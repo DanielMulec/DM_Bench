@@ -24,8 +24,12 @@ A folder on disk together with its **Sessions**.
 
 ### Modules and Plugins
 
+**Core**:
+The part of DM Bench that every **Module** stands on: **Projects**, **Sessions** and their **Session Records**, the **Harness Contract**, the connection to **Clients**, and the frame of the interface.
+_Avoid_: Kernel, base, platform
+
 **Module**:
-A part that DM Bench ships itself, such as the session view, a Kanban board or a **Harness Adapter**. A change inside one Module leaves every other Module working.
+A part that DM Bench ships itself on top of the **Core**, such as the session view, a Kanban board or a **Harness Adapter**. A Module never uses another Module, so changing one or switching it off leaves every other Module working.
 _Avoid_: Feature, component, extension
 
 **Plugin**:
