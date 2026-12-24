@@ -12,5 +12,4 @@ The interface is built with web technology (React, Tailwind and shadcn/ui compon
 
 - The Host delivers the same interface build to a browser on another device, so the Window's interface shows in a browser as it is. The interface therefore starts in two ways: bundled in the Shell, or fetched from the Host.
 - The interface uses the folder picker and the window controls only where the Shell offers them.
-- The path to the phone is open. The lean is the same web interface bundled into a phone app, with no second interface in React Native as T3 Code and Orca have. It is decided before the first phone slice, after the session view has been tried on the Pixel 6.
-- If the phone gets the web interface, the code editor is CodeMirror 6, because Monaco states that it does not support phone browsers.
+- The phone app does not use this interface: it gets its own in React Native (ADR 0009). A browser on a phone does get it, so it has to work on a narrow touch screen.
