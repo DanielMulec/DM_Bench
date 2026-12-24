@@ -1,0 +1,11 @@
+{
+  "subagents": {
+    "defaultModel": "anthropic/claude-sonnet-5-6",
+    "agentOverrides": {
+      "reviewer": {
+        "model": "openai/gpt-6.2-sol",
+        "thinking": "medium"
+      }
+    }
+  }
+}
