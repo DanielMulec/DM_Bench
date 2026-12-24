@@ -7,18 +7,20 @@ import { PrototypeBar } from "./prototype/prototype-bar"
 import { useSettings } from "./prototype/settings"
 import { loadRecording, useReplay } from "./session/replay"
 import { VariantA } from "./variants/variant-a"
+import { VariantB } from "./variants/variant-b"
 
 // Three variants of the session view, switchable via `?variant=`, replaying a recorded Claude Code session.
 function App() {
-  const { theme } = useSettings()
+  const { theme, variant } = useSettings()
   const { session } = useReplay()
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark")
   }, [theme])
+  const Variant = { A: VariantA, B: VariantB, C: VariantA }[variant]
   return (
     <div className="flex h-dvh flex-col">
       <main className="min-h-0 flex-1">
-        {session ? <VariantA session={session} /> : <p className="p-6 text-sm text-muted-foreground">Reading the recording</p>}
+        {session ? <Variant session={session} /> : <p className="p-6 text-sm text-muted-foreground">Reading the recording</p>}
       </main>
       <PrototypeBar />
     </div>
