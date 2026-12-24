@@ -33,6 +33,8 @@ Each check:
 2. **Waiting asks**: read the end of `~/.pi/agent/extensions/pi-permission-system/logs/pi-permission-system-permission-review.jsonl`. A `permission_request.waiting` entry with no later `approved` for the same requester is a child waiting on a dialog.
 3. **Progress**: new commits in the child's worktree since the last check.
 
+A message sent with `subagent_steer` counts once `subagent_status` shows it as delivered. In `follow_up` mode a message can stay unread until the child finishes, so use the default mode for anything the child must know before it goes on.
+
 ## When a child stalls
 
 A child marked `needs_attention`, with a tool call open and no process running for it, is almost always waiting on a permission dialog. Read the review log before anything else.
