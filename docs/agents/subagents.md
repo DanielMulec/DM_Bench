@@ -46,6 +46,15 @@ Stopping or interrupting a child that runs in a managed worktree ends its conver
 - Relaunch from the kept branch with `options.baseRef: "refs/heads/<kept branch>"`.
 - Have every child create its output file and commit it in its first minutes, then commit after each settled section.
 
+## Go easy on the machine
+
+Daniel's Mac is a fanless MacBook Air M4 with ten cores, four fast and six efficient. It slows itself down when hot, and sustained heat ages the battery. A child's model runs remotely; the local load is the commands it starts.
+
+- **Children at once**: up to six while they read and research, at most two while they build, test or run apps.
+- **Heavy commands** (builds, test suites, searches over large files) run as `taskpolicy -b timeout <seconds> <command>` when nobody is waiting on the result. `taskpolicy -b` keeps the work on the efficient cores, and the time limit ends a runaway.
+- **Each babysit check reads the machine**: `sysctl -n vm.loadavg` and `pmset -g therm`. One process at 100% CPU is one core of ten, so a load of 8 means 80% of the machine.
+- **Back off** when the 5-minute load stays above 8 across two checks, or `pmset -g therm` records a thermal or performance warning: find the busiest process, cancel a runaway command, and launch nothing new until the load is back under 8.
+
 ## Work that deletes
 
 Work that deletes or overwrites happens in a duplicate folder, unless undoing it in the original is trivial.
