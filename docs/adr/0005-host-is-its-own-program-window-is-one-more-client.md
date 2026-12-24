@@ -13,11 +13,11 @@ The Host also does its own Pairing, whichever way a device reaches it. Tailscale
 ## Consequences
 
 - Only the Host changes shared state. A Client sends a request and shows what the Host reports back, for its own requests too. A request sent again after a reconnect is carried out once.
-- The Window is not exempt from access. The app hands it its access at start, with no step for the user, and the Host accepts no connection without access, also from its own machine: a local port is open to every program on that machine and to any web page in a browser. Until Remotes exist the Host is reachable only from its own machine.
-- A channel between the Window and the app around it carries only what exists on the Host machine alone, such as a folder picker or window controls.
+- The Window is not exempt from access. The Shell hands it its access at start, with no step for the user, and the Host accepts no connection without access, also from its own machine: a local port is open to every program on that machine and to any web page in a browser. Until Remotes exist the Host is reachable only from its own machine.
+- A channel between the Window and the Shell carries only what exists on the Host machine alone, such as a folder picker or window controls.
 - A device keeps three things: text typed and not sent, which Session is open, and its own look. Whatever else it stores is a copy that the Host's version replaces.
 - The first answer to a Harness Request wins. The Host records which Client sent each message and each answer.
 - Every request is checked against what the Client's access allows. Only full control exists for now. Whoever may run a Harness can run commands as the Host's user, so a narrower level later limits mistakes and cannot hold back someone determined. T3 Code and Orca both say this of their own permissions.
-- The app starts the Host and stops it on quit, and closing the Window stops neither. The Host never depends on a Window, so running it alone as a background service is a later addition.
+- The Shell starts the Host and stops it on quit, and closing the Window stops neither. The Host never depends on a Window, so running it alone as a background service is a later addition.
 - A Host and a Client can be of different versions. The connection carries a version, and its messages are only ever extended.
 - Every Project and Session belongs to one Host, with ids that cannot collide between Hosts. Nothing else is built for a Client that knows several Hosts.

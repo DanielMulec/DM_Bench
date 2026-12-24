@@ -36,6 +36,10 @@ _Avoid_: Frontend, view
 The **Client** on the Host machine.
 _Avoid_: Desktop app, local client
 
+**Shell**:
+The program on the Host machine that opens the **Window** and starts and stops the **Host**.
+_Avoid_: App, desktop app, wrapper
+
 **Remote**:
 A **Client** on a device other than the Host machine, such as a phone or a browser on another computer.
 _Avoid_: Mobile app
