@@ -14,7 +14,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Subagents
 
-- **Model:** `anthropic/claude-sonnet-5-6` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-6` at up to `high` when Sonnet at `xhigh` falls short. The launching agent chooses model and thinking level within these limits. When Opus 5.6 shows the same problem, fall back to Sonnet 5.5 and then Opus 5.5; `/subagents-models` lists their ids. Change model for a problem the model causes: a child waiting on a permission dialog needs the dialog answered.
+- **Model for building DM Bench:** `anthropic/claude-opus-5-6`, with thinking chosen by the task's complexity up to `xhigh`. The default in `.pi/settings.json` is Sonnet, so name the Opus model in every builder launch.
+- **Model for research, probes and experiments:** `anthropic/claude-sonnet-5-6` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-6` at up to `high` when Sonnet at `xhigh` falls short. When Opus 5.6 shows the same problem, fall back to Sonnet 5.5 and then Opus 5.5; `/subagents-models` lists their ids. Change model for a problem the model causes: a child waiting on a permission dialog needs the dialog answered.
 - **Background only:** every subagent runs in the background, also when a skill launches it, so Daniel and the launching agent can keep talking.
 - **Permissions and babysitting:** subagents run with every permission and never wait on Daniel. The launching agent checks each running child every 3 to 5 minutes and sees its goal through to a delivered result. Read `docs/agents/subagents.md` before launching, and when a child stalls.
 - **Code review:** every sub-agent the `code-review` skill spawns runs on `openai/gpt-6.2-sol` at `medium`, also when `/implement` or `/implement-spec` invokes the skill.
