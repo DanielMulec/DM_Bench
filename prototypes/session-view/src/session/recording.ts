@@ -60,6 +60,12 @@ export class SessionBuilder {
   /** How many recorded messages of each type were read, and what became of them. */
   coverage = new Map<string, { shownAs: string; count: number }>()
 
+  /** First line of the replaced text per edit, for the time before the Harness sends the real patch. */
+  private firstLines: Record<string, number>
+  constructor(firstLines: Record<string, number> = {}) {
+    this.firstLines = firstLines
+  }
+
   private place = new Map<string, { turn: number; parent?: string }>()
   private partial = new Map<string, string>()
   private openBlock: string | null = null
@@ -78,6 +84,7 @@ export class SessionBuilder {
     if (line.permissionRequest) return this.note("permissionRequest", "Harness Request", this.request(line.permissionRequest))
     if (line.permissionResponse) return this.note("permissionResponse", "answer of the Harness Request", this.answer(line.permissionResponse))
     if (line.control) return this.control(line.control)
+    if (line.rebuiltChange) return this.rebuiltChange(line.rebuiltChange)
     this.message(line.msg)
   }
 
@@ -248,6 +255,14 @@ export class SessionBuilder {
     if (target?.kind === "toolCall" || target?.kind === "fileChange") this.patch(request.about, { status: allowed ? "running" : "denied" })
   }
 
+  /** Not from the Harness: `scripts/rebuild-shell-diffs.ts` added it to the recording. */
+  private rebuiltChange({ after, path, hunks }: any) {
+    this.add({
+      kind: "fileChange", id: `rebuilt-${after}`, at: this.now, endedAt: this.now,
+      path, change: "edited", hunks, ...countLines(hunks), status: "done", rebuilt: true,
+    })
+  }
+
   private control(control: any) {
     if (control.type === "interrupt") {
       this.add({ kind: "notice", notice: "interrupt", id: this.newId("notice"), at: this.now, text: "You stopped this Turn" })
@@ -381,7 +396,7 @@ export class SessionBuilder {
       this.patch(id, { text: input.plan })
     } else if (item?.kind === "fileChange") {
       const hunks =
-        item.change === "created" ? newFile(input.content ?? "") : fromReplacement(input.old_string ?? "", input.new_string ?? "")
+        item.change === "created" ? newFile(input.content ?? "") : fromReplacement(input.old_string ?? "", input.new_string ?? "", this.firstLines[id])
       this.patch(id, { path: input.file_path ? shortPath(input.file_path) : item.path, hunks, ...countLines(hunks) } as Partial<FileChange>)
     }
   }

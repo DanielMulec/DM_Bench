@@ -18,7 +18,7 @@ export function newFile(content: string): Hunk[] {
 }
 
 /** Good enough before the Harness has sent the real patch: shared first and last lines are context, the middle is replaced. */
-export function fromReplacement(before: string, after: string): Hunk[] {
+export function fromReplacement(before: string, after: string, firstLine = 1): Hunk[] {
   const a = before.split("\n")
   const b = after.split("\n")
   let head = 0
@@ -31,7 +31,17 @@ export function fromReplacement(before: string, after: string): Hunk[] {
     ...b.slice(head, b.length - tail).map((text) => ({ sign: "+" as const, text })),
     ...a.slice(a.length - tail).map((text) => ({ sign: " " as const, text })),
   ]
-  return [{ oldStart: 1, newStart: 1, lines }]
+  return [{ oldStart: firstLine, newStart: firstLine, lines }]
+}
+
+/** The last lines of a hunk, with their own line numbers. */
+export function endOfHunk(hunk: Hunk, count: number): Hunk {
+  const skipped = hunk.lines.slice(0, -count)
+  return {
+    oldStart: hunk.oldStart + skipped.filter((line) => line.sign !== "+").length,
+    newStart: hunk.newStart + skipped.filter((line) => line.sign !== "-").length,
+    lines: hunk.lines.slice(-count),
+  }
 }
 
 export function countLines(hunks: Hunk[]) {

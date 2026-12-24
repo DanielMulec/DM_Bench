@@ -669,7 +669,7 @@ function FileSection({ file, openAtFirst }: { file: ChangedFile; openAtFirst: bo
         </span>
         <LineCounts added={file.added} removed={file.removed} className="ml-auto" />
       </button>
-      {open && <Diff hunks={file.hunks} path={file.path} lines={90} className="border-t" />}
+      {open && <Diff hunks={file.hunks} path={file.path} lines={90} rebuilt={file.changes.some((change) => change.rebuilt)} className="border-t" />}
     </section>
   )
 }

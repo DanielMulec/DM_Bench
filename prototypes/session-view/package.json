@@ -4,8 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host --port 5199 --strictPort",
-    "build": "tsc -b && vite build",
+    "prepare-recording": "node scripts/prepare-recording.ts",
+    "dev": "pnpm prepare-recording && vite --host --port 5199 --strictPort",
+    "build": "pnpm prepare-recording && tsc -b && vite build",
     "preview": "vite preview --host --port 5199 --strictPort"
   },
   "dependencies": {

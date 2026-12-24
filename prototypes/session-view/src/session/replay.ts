@@ -18,6 +18,7 @@ type ReplayState = {
 
 let state: ReplayState = { session: null, starts: [], live: false, paused: false }
 let lines: RecordedLine[] = []
+let firstLines: Record<string, number> = {}
 let finished: Session | null = null
 let startLines: number[] = []
 let builder = new SessionBuilder()
@@ -42,22 +43,7 @@ function withLength(session: Session, length: Settings["length"]): Session {
 }
 
 export async function loadRecording() {
-  const text = await (await fetch("/fixture.jsonl")).text()
-  lines = text
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line) as RecordedLine)
-  const full = new SessionBuilder()
-  let turns = 0
-  lines.forEach((line, index) => {
-    full.read(line)
-    if (full.session.turns.length > turns) {
-      turns = full.session.turns.length
-      startLines.push(index)
-    }
-  })
-  full.settle()
-  finished = full.session
+  finished = (await (await fetch("/recording/finished.json")).json()) as Session
   fourCopies = copies(finished, 4)
   const starts = finished.turns.map((turn) => {
     const opening = turn.items.find((item) => item.kind === "userMessage")
@@ -67,6 +53,24 @@ export async function loadRecording() {
   apply(getSettings(), null)
   onSettings(apply)
 }
+
+/** The lines are only fetched once someone starts the live replay. */
+let loadingLines: Promise<void> | undefined
+async function loadLines() {
+  const live = (await (await fetch("/recording/live.json")).json()) as { firstLines: typeof firstLines; lines: RecordedLine[] }
+  const full = new SessionBuilder(live.firstLines)
+  let turns = 0
+  live.lines.forEach((line, index) => {
+    full.read(line)
+    if (full.session.turns.length > turns) {
+      turns = full.session.turns.length
+      startLines.push(index)
+    }
+  })
+  firstLines = live.firstLines
+  lines = live.lines
+}
+const isLive = (settings: Settings) => settings.session === "recorded" && settings.mode === "live"
 
 function apply(settings: Settings, before: Settings | null) {
   if (!finished) return
@@ -78,6 +82,11 @@ function apply(settings: Settings, before: Settings | null) {
     cancelAnimationFrame(frame)
     return publish({ session: withLength(finished, settings.length), live: false, paused: false })
   }
+  if (!lines.length) {
+    publish({ session: null, live: false })
+    loadingLines ??= loadLines()
+    return void loadingLines.then(() => isLive(getSettings()) && startLive())
+  }
   const sameReplay = before?.mode === "live" && before.session === "recorded" && before.turn === settings.turn
   if (!sameReplay) return startLive()
   draw()
@@ -85,7 +94,7 @@ function apply(settings: Settings, before: Settings | null) {
 
 export function startLive() {
   cancelAnimationFrame(frame)
-  builder = new SessionBuilder()
+  builder = new SessionBuilder(firstLines)
   const first = startLines[Math.min(getSettings().turn, startLines.length) - 1]
   for (cursor = 0; cursor < first; cursor++) builder.read(lines[cursor])
   now = lines[first].t

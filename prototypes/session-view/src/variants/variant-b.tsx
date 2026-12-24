@@ -15,6 +15,7 @@ import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
 import { sidebarProjects } from "@/session/made-up"
+import { endOfHunk } from "@/session/diff"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
 import { useNow } from "@/session/replay"
 import {
@@ -418,7 +419,7 @@ function GroupLine({ group, requests, time, rowId }: { group: ToolGroup; request
 const FileLine = memo(function FileLine({ item, time, request }: { item: FileChange; time?: string; request?: HarnessRequest }) {
   const settled = item.status === "done" || item.status === "failed" || item.status === "denied"
   // While the text of a file is still arriving, its last lines say more than its first.
-  const hunks = item.status === "preparing" && item.hunks[0] ? [{ ...item.hunks[0], newStart: Math.max(1, item.hunks[0].lines.length - 11), lines: item.hunks[0].lines.slice(-12) }] : item.hunks
+  const hunks = item.status === "preparing" && item.hunks[0] ? [endOfHunk(item.hunks[0], 12)] : item.hunks
   return (
     <Line time={time} icon={<FileDiffIcon className="size-3.5" />} className="py-1.5">
       <div className="overflow-hidden rounded-md border">
@@ -429,7 +430,7 @@ const FileLine = memo(function FileLine({ item, time, request }: { item: FileCha
           <StatusMark status={item.status} />
           <LineCounts added={item.added} removed={item.removed} className="ml-auto" />
         </div>
-        {hunks.length > 0 && item.status !== "waiting" && <Diff hunks={hunks} path={item.path} lines={12} ready={settled} className="border-t" />}
+        {hunks.length > 0 && item.status !== "waiting" && <Diff hunks={hunks} path={item.path} lines={12} ready={settled} rebuilt={item.rebuilt} className="border-t" />}
       </div>
     </Line>
   )

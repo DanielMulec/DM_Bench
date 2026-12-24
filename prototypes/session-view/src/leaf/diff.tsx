@@ -1,7 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
-import { loadHighlighter } from "@/lib/highlighter"
 import { cn } from "@/lib/utils"
 import type { Hunk } from "@/session/types"
 
@@ -17,7 +16,7 @@ function useHighlightedHunk(hunk: Hunk, path: string, ready: boolean) {
     const known = highlighted.get(hunk)
     if (known) return setLines(known)
     let stopped = false
-    void loadHighlighter(LANGUAGES[path.split(".").at(-1) ?? ""] ?? "").then(async (highlighter) => {
+    void import("@/lib/highlighter").then(({ loadHighlighter }) => loadHighlighter(LANGUAGES[path.split(".").at(-1) ?? ""] ?? "")).then(async (highlighter) => {
       if (!highlighter) return
       const done: ReactNode[] = []
       let state: Parameters<typeof highlighter.highlight>[1]
@@ -66,12 +65,14 @@ export const Diff = memo(function Diff({
   path,
   lines = Infinity,
   ready = true,
+  rebuilt,
   className,
 }: {
   hunks: Hunk[]
   path: string
   lines?: number
   ready?: boolean
+  rebuilt?: boolean
   className?: string
 }) {
   const [all, setAll] = useState(false)
@@ -80,6 +81,7 @@ export const Diff = memo(function Diff({
   let left = cut ? lines : Infinity
   return (
     <div className={cn("min-w-0", className)}>
+      {rebuilt && <p className="border-b border-dashed px-3 py-1.5 font-sans text-xs text-muted-foreground">diff rebuilt from the folder, not from the harness</p>}
       <div className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
         <pre className="w-max min-w-full py-1.5 font-mono text-xs leading-5" dir="ltr">
           {hunks.map((hunk, index) => {

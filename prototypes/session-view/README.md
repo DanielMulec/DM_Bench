@@ -28,10 +28,14 @@ Everything the bar switches is in the URL: `variant`, `session` (`recorded`, `ma
 
 ## The recording
 
-`public/fixture.jsonl` is not in git. It is a redacted recording of one Claude Code run made on 2026-12-24 with the Claude Agent SDK (11,596 lines, 5.7 MB). It stays out of git until its content is cleared for publishing. Copy it in once:
+`recording/fixture.jsonl` is not in git. It is a redacted recording of one Claude Code run made on 2026-12-24 with the Claude Agent SDK (11,596 lines, 5.7 MB). It stays out of git until its content is cleared for publishing. Copy it in once:
 
 ```sh
-cp ~/Projekte/dm-bench-scratch/session-view-capture/fixture.jsonl public/
+mkdir -p recording
+cp ~/Projekte/dm-bench-scratch/session-view-capture/fixture.jsonl recording/
+node scripts/rebuild-shell-diffs.ts   # the one diff the recording lacks, from the scratch clone
 ```
+
+`pnpm build` and `pnpm dev` turn it into the files under `public/recording/` that the page loads. They stay out of git too.
 
 Its shape is described in `references/snapshots/2026-12-24/session-view-capture/report.md` in the main checkout.

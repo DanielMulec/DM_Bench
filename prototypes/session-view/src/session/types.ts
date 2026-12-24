@@ -37,6 +37,8 @@ export type FileChange = Base & {
   removed: number
   status: WorkStatus
   output?: string
+  /** The Harness sent no diff for this change; it was built from the folder. */
+  rebuilt?: boolean
 }
 export type Question = {
   question: string

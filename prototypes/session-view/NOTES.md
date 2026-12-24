@@ -33,13 +33,24 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 
 ## Known weak spots
 
-- Files changed by a shell command have no diff in the recording. `scripts/check-records.py` was edited that way in Turn 2, so it is missing from the changed files.
-- Before a file change is allowed, its diff has line numbers starting at 1; the real ones come with the result.
 - Two edits to one file in a Turn show as two sets of hunks, not as one combined diff.
 - The message box, Stop, New Session, attach and the suggested message do nothing.
 - Copy buttons do nothing on the phone: browsers offer no clipboard over plain http.
-- The first load reads 5.7 MB and the script is 1.4 MB (452 kB gzipped).
 - With `length=5` the made-up Session stays at its own length.
+
+## Second pass: the gaps closed
+
+- **First load.** `pnpm build` now runs `scripts/prepare-recording.ts`, which writes two files the page needs: the finished Session, and the lines for the live replay, fetched only when someone starts it. It stops if the shortened lines give another Session than the full recording. The syntax highlighter is now a script of its own, loaded once code is in view.
+
+  | | before | after |
+  | --- | --- | --- |
+  | Recording, first load | 5.76 MB, 861 kB sent | 1.27 MB, 316 kB sent |
+  | Main script | 1.43 MB, 446 kB sent | 1.26 MB, 392 kB sent |
+  | Added when live starts | nothing | 3.38 MB, 518 kB sent |
+
+  "Sent" is what `pnpm preview` puts on the wire. The highlighter (167 kB, 54 kB sent) still loads right after the first draw when code is in view. What is left in the main script is mostly React, Base UI and Streamdown with its Markdown parsers, all needed for the first draw.
+- **`check-records.py` in Turn 2** has its diff, +68 −9, labelled "diff rebuilt from the folder, not from the harness". `scripts/rebuild-shell-diffs.ts` takes it from the scratch clone (`3019689` to `3e7b2ab`). Checked: running the recorded command on the old file gives the clone's file byte for byte. It was the only project file a shell command edited; the generated pages under `site/`, which git ignores, are not shown.
+- **Line numbers before a change is allowed** are the real ones for all 15 edits. They come from `originalFile` in the recorded results, the file as it was right before each edit. DM Bench would have to read the file itself at that moment.
 
 ## Measured
 

@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true, "noUnusedLocals": true, "types": ["vite/client", "node"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "scripts", "vite.config.ts"]
 }

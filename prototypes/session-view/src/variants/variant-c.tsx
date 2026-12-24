@@ -28,6 +28,7 @@ import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { useMedia } from "@/leaf/use-media"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
+import { endOfHunk } from "@/session/diff"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
 import { useNow } from "@/session/replay"
 import {
@@ -595,8 +596,7 @@ const WorkItem = memo(function WorkItem({ item, request, since, last, rowId }: {
       return <WorkCall call={item} request={request} since={since} last={last} rowId={rowId} />
     case "fileChange": {
       const settled = item.status === "done" || item.status === "failed" || item.status === "denied"
-      const lines = item.hunks[0]?.lines
-      const hunks = item.status === "preparing" && lines ? [{ oldStart: 1, newStart: Math.max(1, lines.length - 17), lines: lines.slice(-18) }] : item.hunks
+      const hunks = item.status === "preparing" && item.hunks[0] ? [endOfHunk(item.hunks[0], 18)] : item.hunks
       return (
         <Node since={since} last={last} mark={<FileDiffIcon />}>
           <div className={WORK_TITLE}>
@@ -606,7 +606,7 @@ const WorkItem = memo(function WorkItem({ item, request, since, last, rowId }: {
             <LineCounts added={item.added} removed={item.removed} />
             <StatusMark status={item.status} />
           </div>
-          {hunks.length > 0 && <Diff hunks={hunks} path={item.path} lines={24} ready={settled} className="mt-1 overflow-hidden rounded-md border bg-background/50" />}
+          {hunks.length > 0 && <Diff hunks={hunks} path={item.path} lines={24} ready={settled} rebuilt={item.rebuilt} className="mt-1 overflow-hidden rounded-md border bg-background/50" />}
         </Node>
       )
     }
