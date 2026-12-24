@@ -34,7 +34,6 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 ## Known weak spots
 
 - Two edits to one file in a Turn show as two sets of hunks, not as one combined diff.
-- Copy buttons do nothing on the phone: browsers offer no clipboard over plain http.
 
 ## Second pass: the gaps closed
 
@@ -54,6 +53,7 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 - **Sending** adds the message as the first item of a new Turn, marked "not sent: prototype". While a Turn works, the message goes into that Turn, drawn like the two recorded examples. When only a subagent is still running, no Turn is working, so it becomes a new Turn. Enter sends and Shift+Enter starts a line; on a touch screen Enter starts a line. A text beginning with "/" is drawn as a Slash Command. Messages and drafts survive a change of variant and are gone after a reload; restarting the live replay drops the ones sent in it.
 - **Attach** adds the same drawn screenshot each time, with a button to remove it. There is no file picker.
 - **The suggested message** goes into the message box, after any text already there, and disappears once a message is sent.
+- **Copy** falls back to `document.execCommand("copy")` where the browser offers no clipboard API, as over plain http. The button turns into a check mark for two seconds, and in A the time next to it reads "Copied". Checked at http://100.123.102.3:5199, where the page has no clipboard API.
 - **Found besides:** `length=5` did nothing in the made-up Session and now repeats it. Length and Rewound are hidden in the prototype bar where they have no effect. Picked Harness Options no longer carry over to the next Session. A sidebar entry without content shows its own title and is in the URL.
 
 ## Measured

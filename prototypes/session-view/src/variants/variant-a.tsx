@@ -32,6 +32,7 @@ import { SessionList } from "@/leaf/session-list"
 import { EmptySession, ProjectSidebar, SidebarOnlySession, SidebarSheet } from "@/leaf/sidebar"
 import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { useMedia } from "@/leaf/use-media"
+import { copyText } from "@/lib/copy-text"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
 import { attachImage, takeSuggestion } from "@/session/draft"
@@ -615,12 +616,10 @@ const Footer = memo(function Footer({ turn, at, answer }: { turn: Turn; at: stri
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Copy the answer"
+            aria-label={copied ? "Copied" : "Copy the answer"}
             onClick={() => {
-              if (!navigator.clipboard) return
-              void navigator.clipboard.writeText(answer)
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1500)
+              void copyText(answer).then(setCopied)
+              setTimeout(() => setCopied(false), 2000)
             }}
           >
             {copied ? <CheckIcon /> : <CopyIcon />}
@@ -629,7 +628,7 @@ const Footer = memo(function Footer({ turn, at, answer }: { turn: Turn; at: stri
         <Button variant="ghost" size="icon-sm" aria-label="Usage of this Turn" aria-expanded={details} onClick={() => setDetails(!details)}>
           <EllipsisIcon />
         </Button>
-        <span className="ml-1 text-xs tabular-nums">{at}</span>
+        <span className="ml-1 text-xs tabular-nums">{copied ? "Copied" : at}</span>
       </div>
       {details && <TurnDetails turn={turn} className="mt-1 mb-3 ml-2 rounded-xl border p-3.5 text-foreground" />}
     </div>
