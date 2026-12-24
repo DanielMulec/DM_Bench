@@ -15,5 +15,5 @@ agy->client agentCapabilities {"sessionCapabilities": {"resume": {}, "close": {}
 client->agy {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/dmbench-probes/harness-extension-points/project-plain", "additionalDirectories": ["/tmp/dmbench-probes/harness-extension-points/agy/bundle-acp"], "mcpServers": [], "_meta": {"antigravity": {"systemPrompt": {"append": "The system prompt codeword is CERULEAN."}}}}}
 agy->client tool_call call_<id> {"Arguments": {}, "ServerName": "dmbenchdir", "ToolName": "dmbench_ping"}
 agy->client session/request_permission call_<id> options=['allow_once', 'reject_once']
-agent text: ping=pong-agy-acpdir; skills=<user and built-in skills>, dmbench-acpdir-skill; mcp=cua, cua-driver.
-(skills other than dmbench-acpdir-skill and the servers cua, cua-driver are the user's own or built in)
+agent text: ping=pong-agy-acpdir; skills=<user and built-in skills>, dmbench-acpdir-skill; mcp=<the user's own servers>
+(the other skills and the listed servers are the user's own or built in)

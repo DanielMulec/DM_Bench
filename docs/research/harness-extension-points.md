@@ -251,5 +251,5 @@ On this machine:
 
 - The home folder path is written as `~`. No email address, account id, organisation id, token, key or cookie appears.
 - Session, conversation, thread and tool-call ids were replaced with `<id>` in the excerpts.
-- The evidence files are excerpts: the raw logs, which contain the user's lists of skills, hooks, plugins and servers, were not copied. In the Antigravity excerpt the user's skill names are replaced.
+- The evidence files are excerpts: the raw logs, which contain the user's lists of skills, hooks, plugins and servers, were not copied. In the Antigravity excerpt the user's skill and server names are replaced.
 - Every value in the user's configuration files is left out; only the shape is shown.
