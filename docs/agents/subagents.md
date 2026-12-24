@@ -6,6 +6,10 @@ For the agent that launches subagents in this repo. Models and the code-review r
 
 A goal you hand to a subagent stays yours until its result is delivered and checked. Each launch ends in one of two states: the result is in, or Daniel has been told what is still open and why.
 
+## Stay available to Daniel
+
+Launch subagents in the background, so Daniel and you can keep talking while they work. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one. Blocking on a child inside a turn (`subagent_wait`, `sleep`) is for the moment a result is needed to answer him.
+
 ## Permissions
 
 Daniel wants subagents to run with every permission and never wait on him.
