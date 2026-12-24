@@ -8,7 +8,7 @@ A goal you hand to a subagent stays yours until its result is delivered and chec
 
 ## Stay available to Daniel
 
-Every subagent runs in the background, so Daniel and you can keep talking while it works. Launch without `async: false`, also when a skill does the launching. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one.
+Every subagent runs in the background, so Daniel and you can keep talking while it works. Launch without `async: false`, also when a skill does the launching. Background describes the run, which leaves the conversation free. An app a subagent operates, such as T3 Code, Orca or a harness's own window, may sit in front on the screen when macOS requires that. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one.
 
 ## Permissions
 
