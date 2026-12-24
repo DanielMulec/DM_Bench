@@ -13,7 +13,7 @@ All file citations are to two shallow clones, read on 2026-12-24 and not altered
 | `t3code` (`pingdotgg/t3code`) | `fa1b6d7fcf09d70078c60f68d6860765f3045faf` | 2026-12-24T01:56:54-08:00 |
 | `orca` (`stablyai/orca`) | `bcf5e20a769d983f8f407b3952423469fe700707` | 2026-12-24T01:58:34-08:00 |
 
-Words used here: **Harness**, **Model**, **Session**, **Project**, **Host** and **Remote** are used as in `GLOSSARY.md`. Both apps say "provider" for a Harness. T3 Code says "environment" for one server on a Host, "thread" for a Session, and "provider session" or "native thread" for the Harness's own conversation. An **adapter** is the code that translates one Harness's protocol into the app's own model. **RPC** (remote procedure call) is calling a named method on the other side of a connection.
+Words used here: **Harness**, **Model**, **Session**, **Project**, **Host** and **Remote** are used as in `GLOSSARY.md`. Both apps say "provider" or "agent" for a Harness. T3 Code says "environment" for one server on a Host, "thread" for a Session, and "provider session" or "native thread" for the Harness's own conversation. Orca says "runtime" for its host process logic, "chat" or "agent session" for a Session, and "provider handle" for the reference to the Harness's own conversation. A **PTY** (pseudo-terminal) is the operating-system object that makes a program believe it is talking to a terminal. An **adapter** is the code that translates one Harness's protocol into the app's own model. **RPC** (remote procedure call) is calling a named method on the other side of a connection.
 
 "States" marks what a document or the code says. "Inference" marks my reading of it. Neither app was built or run, and no Harness was run.
 
@@ -32,6 +32,44 @@ Words used here: **Harness**, **Model**, **Session**, **Project**, **Host** and 
 **Is the desktop window a client of the same host process the phone talks to? Yes.** The architecture document states that web, desktop and mobile control the environment over authenticated RPC, and that "the desktop app bundles a server, but its renderer follows the same boundary" (`t3code/docs/internals/01_architecture.md:3-6`). The renderer gets the local server's address through the Electron bridge (`getLocalEnvironmentBootstraps`, `t3code/apps/web/src/environments/primary/target.ts:91`) and then uses the same connection code as every other client. Electron's own message channel (IPC) is used for things only the local machine has: window, updates, SSH setup, preview webview, native speech (`t3code/apps/desktop/src/ipc/methods/`).
 
 Cost visible in the documents: closing the desktop app's last window stops its server, so unattended Remote access needs the separate background service (`t3code/docs/user/remote-access.md:9`). The desktop app can also run with no local server and act only as a Remote (`t3code/docs/user/remote-access.md:151-153`).
+
+### Orca
+
+Orca's architecture document puts it in one sentence: the **runtime** owns Projects, workspaces, terminals and agents on one machine and answers one RPC protocol; the desktop app hosts a runtime, and so does a headless server; windows, the command line, phones and other computers are its clients (`orca/docs/ARCHITECTURE.md:5`).
+
+| Part | What it is | State it holds |
+|---|---|---|
+| Electron main process | Windows and operating-system integration; by default also hosts the runtime (`orca/docs/ARCHITECTURE.md:54`) | Session records and chat history, in SQLite in the profile folder (see Sessions) |
+| Terminal daemon | A detached process holding terminal sessions, scrollback and screen state so they survive an app restart (`:56`). It can also keep a structured chat's Harness process running across a restart, which the app reattaches to (`orca/src/main/claude/relay/claude-kept-agent-connection.ts:94-99`; `orca/src/main/provider-relay/app-provider-relays.ts:105-109`) | Live terminals and Harness processes |
+| `orca-terminal-host` | A small Rust program that owns the PTYs and nothing else (`:57`; `orca/native/orca-terminal-host/README.md:1-3`) | PTY handles |
+| `orcad` | The same runtime without Electron, for servers, SSH hosts and Linux-on-Windows (WSL) (`orca/docs/ARCHITECTURE.md:58`) | Its own records on its own machine |
+| Renderer | The React window. The web client is the same interface with the window's bridge object (`window.api`) rewritten on top of the network connection (`:60`) | Interface state, including the tab and pane layout |
+| Phone app (`mobile/`) | React Native (`:62`) | Cache, drafts, queued sends (`orca/docs/site/content/docs/mobile.mdx:96`) |
+| Cloud (`cloud/`) | Relay that passes frames between a phone and a Host, plus a push-notification gateway (`orca/docs/ARCHITECTURE.md:63`, `orca/cloud/README.md:3-7`) | No Session record |
+
+An opt-in switch moves the whole desktop runtime out of the main process into a supervised child process (`orca/docs/ARCHITECTURE.md:55`).
+
+**Is the desktop window a client of the same host process the phone talks to? The same process, yes. A pure client of the same protocol, no.** The phone connects to a WebSocket server that the runtime opens inside the desktop app; it listens on the local machine only until a device is paired (`orca/src/main/startup/runtime-startup/main-process-runtime-launch.ts:67-73`). The window reaches the runtime over Electron IPC in three different ways:
+
+1. A generic `runtime:call` channel that runs the same method dispatcher the network uses (`orca/src/main/ipc/runtime.ts:143-199`).
+2. Many window-only channels beside it. For example, Git status for a local folder goes through `window.api.git.status`, while the same request for a remote runtime goes through the `git.status` RPC method (`orca/src/renderer/src/runtime/source-control/git/runtime-git-status-client.ts:48-76`). 46 files under `orca/src/main/ipc/` register IPC handlers.
+3. Terminal bytes on their own `pty:data` channel; a phone joins the same path only at the RPC layer (`orca/docs/ARCHITECTURE.md:91-104`).
+
+Some state also flows the other way. The window publishes its tab and pane layout up to the runtime, and that publication is what phones are shown (`runtime:syncWindowGraph`, `orca/src/main/ipc/runtime.ts:67-118`; `orca/src/shared/remote-runtime/session-graph/runtime-session-contracts.ts:184-203`). Comments about "main-owned panes" and "layout-owner" windows show this ownership is being moved into the host part way (inference).
+
+One cost of the second path is recorded: a phone saw no terminal output because terminals run by the daemon forwarded their bytes to the desktop window but not into the runtime that feeds phones (`orca/mobile/terminal-output-streaming-findings.md`, "Root cause found").
+
+### Side by side
+
+| Question | T3 Code | Orca |
+|---|---|---|
+| Host process | A separate Node server, started by the desktop app or as a service | The runtime inside Electron's main process, or `orcad` headless |
+| Window and phone use one protocol | Yes; IPC only for machine-local features | No; shared dispatcher plus many window-only IPC channels |
+| Window closed | Server stops unless the background service is installed | Runtime stops with the app; terminals and kept Harness processes live on in the daemon (inference for the case of an ordinary quit) |
+| Headless | Same server program | A second build of the runtime (`orcad`), kept Electron-free by a CI check |
+| Interface-only state on the Host | Project files, Sessions, settings | Also the window's tab layout |
+
+Trade-off visible: T3 Code paid for a separate process from the start and gets one client path. Orca began with the desktop window and the logic in one app (inference from the shape of the code) and now carries two paths, a layout that lives partly in the window, and a CI ratchet to keep the runtime free of Electron (`orca/config/scripts/static-analysis/process-boundaries/check-runtime-electron-ratchet.mjs:1-3`).
 
 ## Connection
 
@@ -63,6 +101,53 @@ Credentials: a one-time pairing token lives 5 minutes (`t3code/apps/server/src/a
 One documented fact bears on organisations: the permissions that run agents or terminals "already grant OS-user execution", so withholding the management permissions from a paired device "would not be a real boundary" (`t3code/docs/internals/04_environment-auth.md:18-21`).
 
 **Cost visible.** Remote support is why the connection code has one retry owner, route ranking, probing after sleep, partial snapshots and replay limits (`t3code/docs/internals/09_connection-runtime.md` throughout). The agents file lists "data sent over websockets" as a recurring performance regression (`t3code/AGENTS.md`, "Performance without compromise").
+
+### Orca
+
+**Protocol.** Orca has its own request-and-reply protocol: a method name, parameters checked against schemas in `orca/src/shared/rpc-contract/`, plus subscriptions and binary channels. It runs over a Unix socket or named pipe (command line), a WebSocket (phones and other computers), a relay link, and Electron IPC (the window) (`orca/src/main/runtime/rpc/transports/`; `orca/docs/ARCHITECTURE.md:87-105`). The generated method catalogue has about 1,370 entries (`orca/src/shared/rpc-contract/rpc-params-catalog.generated.ts:1311-2690`). Client and Host versions may differ: there is a protocol version with a minimum, and a list of named capabilities the Host advertises (`orca/src/shared/remote-runtime/protocol/protocol-version.ts:54-60` and the list after it).
+
+**Keeping several clients in step.**
+
+- Each Session has a **journal** on the Host, its ordered history. A client subscribes with a cursor made of an *epoch* (which copy of the journal) and a sequence number (`orca/src/shared/agent-session/journal/agent-session-journal-identity.ts:4-8`). Any reason the cursor cannot be honoured (epoch changed, cursor ahead or compacted, gap, unreadable schema) forces a full reload of the snapshot (`agent-session-journal-types.ts:480-486`).
+- Every change a client sends carries its own operation id, the **fence** it expects (a counter that rises each time a different process takes over the conversation) and a hash of the payload (`orca/src/shared/rpc-contract/structured-agent-session/structured-agent-session-mutation-envelope.ts`). The Host can so reject stale or repeated changes.
+- An approval or question is resolved by compare-and-set, "so competing clients cannot invoke the provider callback twice", and records which client answered (`agent-session-journal-types.ts:135-158`).
+- Follow-up messages queued while the Harness works live on the Host, with edit leases so two clients do not edit one at once (`journal_queue_cards`, `journal_edit_leases` in `orca/src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts:257-281`).
+- Terminals have a problem chats do not: one screen size. The runtime tracks which side is the **driver** of a terminal (`idle`, `desktop` or one `mobile` client) (`orca/src/shared/remote-runtime/session-graph/runtime-session-contracts.ts:37-40`).
+- Drafts stay on each client; I found no method that syncs them (inference from the method catalogue).
+
+**Remote access and pairing.**
+
+| Route | How it works |
+|---|---|
+| LAN, Tailscale or other private network | A pairing link or QR code carrying the address; default port 6768. The documented recommendation is the desktop app on both computers over Tailscale (`orca/docs/site/content/docs/remote-servers.mdx:54-65`). I found no use of `tailscale serve` in `orca/src/`; Orca only uses the Tailscale address |
+| Orca Relay (vendor cloud) | Host and phone each open an outbound WebSocket to a relay cell, which splices the two (`orca/cloud/README.md:3-7`). Needs an Orca sign-in (`orca/docs/site/content/docs/mobile.mdx:58`) |
+| SSH and WSL | The desktop app installs `orcad` on the other machine and connects through a tunnel (`orca/docs/ARCHITECTURE.md:36-44,58`) |
+| Browser | The same interface served over a pairing link (`:60`) |
+
+Traffic between a paired device and the Host is end-to-end encrypted on top of the connection, with the same handshake whether it goes directly or through the relay (`orca/src/shared/remote-runtime/control/remote-runtime-authenticated-channel.ts:5-7`; NaCl box with an AES-256-GCM option, `e2ee/node/e2ee-crypto.ts`, `e2ee/paired-e2ee-v2-client-session.ts:59`). I did not read the relay server to confirm what it can see.
+
+Pairing offers expire after 10 minutes for a phone and one hour for a computer (`orca/src/main/runtime/rpc/server/pairing/pairing-offer-expiry.ts:14-15`). Each paired device then has its own revocable token (`remote-servers.mdx:127`) until revoked (`mobile.mdx:67`). `orca serve` refuses public internet addresses unless told otherwise (`remote-servers.mdx:183-189`).
+
+**Permissions.** A device is paired as `mobile` or `runtime` (another computer) (`runtime-session-contracts.ts:35`). Phones may call only the methods in an allowlist, which is the same table that routes them (`orca/src/main/runtime/rpc/server/runtime-rpc-mobile-method-routing.ts:12-14`). Every method also declares one of eight permission tiers, from `workspace` (which "equals running commands as this host's user") to `host-admin` and `pairing-admin` (`orca/src/main/runtime/rpc/callers/rpc-method-permission.ts:1-36`). The user documentation says pairing "is not an enterprise read-only or per-repository sandbox" (`mobile.mdx:71`).
+
+**The phone runs code the Host sends.** The paired desktop can deliver the phone's web interface and JavaScript itself, without an app-store update; the documentation says this makes the desktop part of the phone's trust boundary (`mobile.mdx:73`).
+
+**Cost visible.** A reported case of an Android-over-Tailscale session that looked connected but ignored input had three causes in the phone's connection code: a reconnect loop that gave up for good after 12 attempts, a half-open socket found only after about 28 seconds, and screens holding a closed client (`orca/mobile/issue-5049-unresponsive-session-findings.md`).
+
+### Side by side
+
+| Question | T3 Code | Orca |
+|---|---|---|
+| Declared methods | 283 | about 1,370 |
+| Resume after a drop | Sequence number plus event-log id; replay or snapshot | Epoch plus sequence; reload on any mismatch |
+| Stale change protection | Command receipts, server-side serialisation | Fence plus operation id on each change |
+| Vendor cloud path | Cloudflare tunnel per Host; relay not in the data path | Own relay in the data path, with end-to-end encryption |
+| Tailscale | Address, optionally `tailscale serve` for HTTPS | Address only |
+| Pairing offer | 5 minutes, one use | 10 or 60 minutes |
+| Device limits | Scopes per device | Device kind, phone allowlist, permission tiers |
+| Multiple users | Not modelled: one owner, several devices (inference) | Not studied; the code has "teammate" views (`orca/src/main/ipc/runtime.ts:149`) |
+
+Trade-off visible in both: any client allowed to run an agent can already run commands as the Host's user, and both say so in writing. Finer device permissions therefore limit mistakes and narrow clients, not a determined holder of a full grant.
 
 ## Harnesses
 
