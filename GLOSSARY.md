@@ -44,6 +44,10 @@ _Avoid_: App, desktop app, wrapper
 A **Client** on a device other than the Host machine, such as a phone or a browser on another computer.
 _Avoid_: Mobile app
 
+**Phone App**:
+The **Remote** installed on a phone, with an interface of its own.
+_Avoid_: Mobile app, mobile client
+
 **Pairing**:
 Giving the **Client** on one device access to a **Host**. The word sign-in is kept for a user signing in to a **Harness**.
 _Avoid_: Sign-in, login
