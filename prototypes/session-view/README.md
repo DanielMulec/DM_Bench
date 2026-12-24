@@ -2,7 +2,29 @@
 
 Three variants of the session view, switchable via `?variant=`, replaying a recorded Claude Code session.
 
-The question it answers: **what does a Session look like in DM Bench?** This is throwaway code on the branch `prototype/session-view`; nothing here is meant to reach `main`.
+The question it answers: **what does a Session look like in DM Bench?** This is throwaway code on the branch `prototype/session-view`; nothing here is meant to reach `main`. `NOTES.md` holds what was built, chosen and measured.
+
+## Start it
+
+```sh
+pnpm install
+pnpm build && pnpm preview   # the build to judge smoothness with
+pnpm dev                     # the same page with live reload, slower
+```
+
+Both listen on port 5199 on all interfaces: http://localhost:5199 on the Mac, http://100.123.102.3:5199 on the phone over Tailscale. Only one of the two can run at a time.
+
+## The variants
+
+| | Name | Where the work lives |
+| --- | --- | --- |
+| A | Answer first | behind one line per finished Turn; diffs in a panel on the right |
+| B | Everything in the line | in the line itself, in the order it happened; no side panel |
+| C | Conversation and work side by side | in a second pane, one Turn at a time; on the phone a second tab |
+
+The yellow bar is not part of any design. `←` and `→` switch the variant. In the live replay it can pause, start again and hold at the next Harness Request (the hand). An answer button in a Harness Request plays the answer that was recorded, whichever button it is. Its two numbers are the longest frame and the count of frames over 50 ms in the last five seconds.
+
+Everything the bar switches is in the URL: `variant`, `session` (`recorded`, `made-up`), `mode` (`finished`, `live`), `turn`, `speed` (1, 4, 16), `length` (1, 5), `rewound` (`hidden`, `fold`, `dimmed`), `theme`.
 
 ## The recording
 

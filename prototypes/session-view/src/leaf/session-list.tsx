@@ -8,6 +8,7 @@ const TOP_SPACE = 20
 
 /** Where the reader is, so that switching the variant keeps the same Turn in view. */
 const place: { turnId?: string; atEnd: boolean } = { atEnd: true }
+export const turnInView = () => (place.atEnd ? null : (place.turnId ?? null))
 
 /**
  * A long, scrolling list that only mounts the rows near the viewport.
@@ -86,7 +87,7 @@ export function SessionList<Row extends { id: string; turnId: string }>({
     setAway(!following.current && fromEnd > 240)
     if (keepsPlace) {
       place.atEnd = following.current
-      place.turnId = rows[list.current?.findItemIndex(top + 40) ?? 0]?.turnId
+      place.turnId = rows[list.current?.findItemIndex(top + element.clientHeight / 3) ?? 0]?.turnId
     }
   }
   const moves = () => {

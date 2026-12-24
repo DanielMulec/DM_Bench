@@ -112,8 +112,9 @@ function CodeBlockCopyButton({
         className={cn(className)}
         onClick={(event) => {
           onClick?.(event)
+          // Over plain http, as on the phone, the browser offers no clipboard.
           navigator.clipboard
-            .writeText(value)
+            ?.writeText(value)
             .then(() => setCopied(true))
             .catch(() => {})
         }}

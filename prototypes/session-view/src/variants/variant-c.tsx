@@ -22,7 +22,7 @@ import { Chevron, Spinner, StatusMark, SubagentIcon, TodoLines, ToolIcon } from 
 import { Markdown } from "@/leaf/markdown"
 import { Output } from "@/leaf/output"
 import { AnsweredQuestions, RequestAnswers, RequestDetail, RequestQuestions } from "@/leaf/request"
-import { SessionList } from "@/leaf/session-list"
+import { SessionList, turnInView } from "@/leaf/session-list"
 import { ProjectSidebar, SidebarOnlySession, SidebarSheet } from "@/leaf/sidebar"
 import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { useMedia } from "@/leaf/use-media"
@@ -151,7 +151,7 @@ export function VariantC({ session }: { session: Session }) {
   const settings = useSettings()
   const openVersion = useOpenVersion()
   const split = useMedia("(min-width: 900px)")
-  const [picked, setPicked] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(turnInView)
   const [tab, setTab] = useState<"conversation" | "work">("conversation")
   const rows = useMemo(() => {
     void openVersion
@@ -197,7 +197,7 @@ export function VariantC({ session }: { session: Session }) {
           <span className="contents lg:hidden [&_button]:md:inline-flex! [&_button]:lg:hidden!">
             <SidebarSheet attention>{(close) => <ProjectSidebar state={state} onPick={close} />}</SidebarSheet>
           </span>
-          <h1 className="min-w-0 truncate text-sm font-medium">{session.title}</h1>
+          <h1 className="min-w-0 truncate text-sm font-medium">{settings.session === "sidebar-only" ? "Made-up Session" : session.title}</h1>
         </header>
         {settings.session === "sidebar-only" ? (
           <SidebarOnlySession />

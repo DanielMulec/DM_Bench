@@ -174,7 +174,7 @@ export function VariantA({ session }: { session: Session }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2 px-4 max-md:px-3">
           <SidebarSheet attention>{(close) => <ProjectSidebar state={state} onPick={close} />}</SidebarSheet>
-          <h1 className="min-w-0 truncate text-sm font-medium">{session.title}</h1>
+          <h1 className="min-w-0 truncate text-sm font-medium">{settings.session === "sidebar-only" ? "Made-up Session" : session.title}</h1>
           <Button
             variant="ghost"
             size="sm"
@@ -605,7 +605,8 @@ const Footer = memo(function Footer({ turn, at, answer }: { turn: Turn; at: stri
             size="icon-sm"
             aria-label="Copy the answer"
             onClick={() => {
-              void navigator.clipboard?.writeText(answer)
+              if (!navigator.clipboard) return
+              void navigator.clipboard.writeText(answer)
               setCopied(true)
               setTimeout(() => setCopied(false), 1500)
             }}

@@ -107,8 +107,8 @@ export function VariantB({ session }: { session: Session }) {
         <header className="flex h-10 shrink-0 items-center gap-2 border-b px-4 text-[13px] max-md:h-12 max-md:px-3">
           <SidebarSheet attention>{(close) => <StateSidebar state={state} onPick={close} />}</SidebarSheet>
           {state !== "finished" && <SessionStateMark state={state} />}
-          <span className="shrink-0 text-muted-foreground max-md:hidden">{project?.name}</span>
-          <h1 className="min-w-0 truncate font-medium">{session.title}</h1>
+          <span className="shrink-0 text-muted-foreground max-md:hidden">{settings.session !== "sidebar-only" && project?.name}</span>
+          <h1 className="min-w-0 truncate font-medium">{settings.session === "sidebar-only" ? "Made-up Session" : session.title}</h1>
         </header>
         {settings.session === "sidebar-only" ? (
           <SidebarOnlySession />
