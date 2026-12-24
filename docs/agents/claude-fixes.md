@@ -10,7 +10,7 @@ Read "Where a text goes", "Any model", and the section of the child's model.
 
 - **Where Anthropic measured it.** In the system prompt, at its end unless the entry says otherwise.
 - **For one launch.** Append the text to the end of the brief. The brief reaches the child as its first user message, so this placement is not the measured one, and the comparison is not run here.
-- **For every launch of an agent.** The text belongs in the agent's file under `.pi/agents/`, which is its system prompt. That edit shows Daniel a dialog (`docs/agents/subagents.md`, Permissions).
+- **For every launch of an agent.** The text belongs in the agent's file under `.pi/agents/`, which is its system prompt.
 - **For a running child.** Send the text with `subagent_steer`. A system prompt changes only between conversations.
 - **"The user" in a text** is you, the launching agent.
 - **A child on the `claude-code` adapter** gets Claude Code's own prompts, and Anthropic says its texts are not needed there.
