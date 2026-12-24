@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Mechanical checks on the planning records: the wayfinder map, its tickets and the ADRs.
+
+Run before a ticket is reported closed. Exits 1 when it finds something.
+The rules that need judgement are in docs/agents/record-standards.md.
+
+Usage: scripts/check-records.py [map issue number]
+       Without a number it takes the open issue labelled wayfinder:map.
+"""
+import datetime
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+BARE_ID = re.compile(r"(?<![\w/&])#\d+\b")
+RESOLUTION_DATE = re.compile(r"Decided with Daniel on (\d{1,2} [A-Z][a-z]+ \d{4})")
+
+
+def gh(*args):
+    return json.loads(subprocess.check_output(["gh", *args], cwd=REPO_ROOT))
+
+
+def find_map():
+    maps = gh("issue", "list", "--label", "wayfinder:map", "--state", "open", "--json", "number")
+    if len(maps) != 1:
+        sys.exit(f"expected one open issue labelled wayfinder:map, found {len(maps)}: pass its number")
+    return maps[0]["number"]
+
+
+def unlinked_titles(text, titles):
+    found = []
+    for title in titles:
+        for match in re.finditer(re.escape(title), text):
+            linked = text[: match.start()].endswith("[") and text[match.end() :].startswith("](")
+            if not linked:
+                found.append(title)
+                break
+    return found
+
+
+def check_tracker(map_number):
+    problems = []
+    repo = gh("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
+    children = gh("api", "--paginate", f"repos/{repo}/issues/{map_number}/sub_issues")
+    fields = "title,body,state,comments"
+    tickets = {map_number: gh("issue", "view", str(map_number), "--json", fields)}
+    for child in children:
+        tickets[child["number"]] = gh("issue", "view", str(child["number"]), "--json", fields)
+    titles = {number: ticket["title"] for number, ticket in tickets.items()}
+
+    for number, ticket in tickets.items():
+        name = f'"{ticket["title"]}"'
+        comments = ticket["comments"]
+        is_map = number == map_number
+        if is_map and comments:
+            problems.append(f"{name}: the map has {len(comments)} comment(s); the map is its body")
+        elif not is_map and ticket["state"] == "OPEN" and comments:
+            problems.append(f"{name}: open ticket with {len(comments)} comment(s); a comment holds only the resolution")
+        elif not is_map and ticket["state"] == "CLOSED" and len(comments) != 1:
+            problems.append(f"{name}: closed ticket with {len(comments)} comments; the resolution is one comment")
+
+        parts = [("body", ticket["body"])] + [("resolution comment", c["body"]) for c in comments]
+        others = [title for other, title in titles.items() if other != number]
+        for where, text in parts:
+            ids = sorted(set(BARE_ID.findall(text)))
+            if ids:
+                problems.append(f"{name}, {where}: bare ids {', '.join(ids)}; name the ticket and wrap its link")
+            for title in unlinked_titles(text, others):
+                problems.append(f'{name}, {where}: "{title}" is named without its link')
+
+        for comment in comments:
+            stated = RESOLUTION_DATE.search(comment["body"])
+            if not stated:
+                continue
+            posted = datetime.datetime.fromisoformat(comment["createdAt"].replace("Z", "+00:00")).astimezone()
+            if stated.group(1) != f"{posted.day} {posted:%B %Y}":
+                problems.append(f"{name}, resolution comment: says {stated.group(1)}, posted {posted.day} {posted:%B %Y}")
+    return problems
+
+
+def check_adrs():
+    problems = []
+    files = sorted((REPO_ROOT / "docs" / "adr").glob("*.md"))
+    for position, path in enumerate(files, start=1):
+        match = re.fullmatch(r"(\d{4})-[a-z0-9-]+\.md", path.name)
+        if not match:
+            problems.append(f"{path.name}: file name is not NNNN-slug.md")
+            continue
+        if int(match.group(1)) != position:
+            problems.append(f"{path.name}: number {match.group(1)} where {position:04d} is next in sequence")
+        if not path.read_text().startswith("# "):
+            problems.append(f"{path.name}: first line is not a '# title'")
+    return problems
+
+
+def main():
+    map_number = int(sys.argv[1]) if len(sys.argv) > 1 else find_map()
+    problems = check_adrs() + check_tracker(map_number)
+    for problem in problems:
+        print(f"- {problem}")
+    print(f"{len(problems)} finding(s)" if problems else "records clean")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()
