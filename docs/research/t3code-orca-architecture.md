@@ -308,6 +308,61 @@ The tables are named `orchestration_v2_projection_*`, plus `orchestration_v2_eve
 
 **Cost visible.** When a change restarts and resumes the same native conversation and the old process still has background work, T3 holds the queue; a handoff to a new conversation proceeds and leaves the busy process up (`t3code/apps/server/src/orchestration-v2/Orchestrator.ts:3450-3480`). Between two accounts of Codex, continuing one conversation needs a shared `CODEX_HOME` and a "shadow home" (`t3code/docs/user/providers-codex.md:16-36`); Claude threads can only move between instances sharing a configuration directory (`providers-claude.md:25`). Migrating from V1 kept messages but not live Harness sessions, run records, checkpoints, tool activity or approvals (`t3code/docs/user/thread-migration.md:5-12`).
 
+### Orca
+
+**Where and who owns it.** For structured chat the Host owns the record, in a SQLite database, `agent-session-domain.db`, in the Orca profile folder (`orca/src/main/native-chat/agent-session-journal/database/journal-host-database.ts:17-25`; it replaced `agent-session-journal.db`, and before that older files, hence many `journal-legacy-*` files). The Harness keeps its own transcript; Orca stores a reference to it and can import from it when its own record is behind (`reconcileAtRestHistory`, `orca/src/main/native-chat/agent-session-wire/providers/structured-agent-session-adapter-account.ts`; `catchUpGoneRun`, `structured-agent-session-adapter.ts:176-395`).
+
+For a Harness in a **terminal** there is no such record: Orca holds terminal scrollback and status, and lists past conversations by scanning the transcript files the Harness left on disk (`orca/docs/site/content/docs/agents/session-history.mdx:8`).
+
+**What is stored per structured Session.**
+
+| Record | Content | Source |
+|---|---|---|
+| Session record (one JSON document) | Where it runs (Host, WSL distro, workspace), the Harness, a chain of provider handles, the account directory, options including Model, permission mode, name, launch arguments, fork origin, pending Harness switch, a lease | `orca/src/shared/agent-session/lifecycle/agent-session-record.ts:128-200` |
+| Provider handle chain | For each Harness conversation: protocol, Harness, the Harness's own id, an adapter-private resume cursor, and whether it was created, adopted, resumed or forked. At most 256 links | `lifecycle/provider-handles/agent-session-provider-handle.ts:36-75` |
+| Lease | Which process may write to the conversation, with the fence counter | `agent-session-record.ts:97-126` |
+| Journal items | The rendered history, one row per item with its JSON body | `journal_items` in `journal-domain-schema-001.ts:93-147` |
+| Queue, submissions, receipts, tabs, attachment claims | Unsent follow-ups and proof of what reached the Harness | `journal-domain-schema-001.ts` |
+
+Tool output and diffs are stored with a head, the original length and a hash, and marked if cut (`agent-session-journal-types.ts:68-78`).
+
+The single-writer lease reflects a real hazard: if the same conversation is open in a terminal that might still write to it, chat refuses to send (`native-chat.mdx:131`).
+
+**When the Model changes mid-Session.** The record keeps the new Model in its options. Orca applies it to the running process where the protocol allows (for Claude, the SDK's `setModel`: `orca/src/main/claude/structured/launch/claude-structured-options.ts:159`), restarts the process where it must (`:31-56`), and writes a "model switched" row into the history.
+
+**When the Harness changes mid-Session.** Orca's code supports switching Harness inside one chat, and the release flag is on (`orca/src/shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release.ts:2`). The user documentation I read describes only "Hand off to agent", which opens separate work; I did not run the app to see the in-chat control.
+
+1. The pick is staged and applies to the next turn, once the old Harness owes no work such as background tasks (`structured-agent-session-provider-switch-commit.ts:73-110`).
+2. The record keeps the same Session id and changes its Harness. The handle chain is emptied, and the old chain is set aside in a pending **handoff** (`orca/src/main/runtime/agent-session/records/agent-session-record-provider-switch.ts:75-156`).
+3. A row "Switched from X to Y" is added to the history (`structured-agent-session-provider-handoff.ts`, `writeOwedProviderSwitchDivider`).
+4. The next message carries a text excerpt of the earlier conversation, between a preamble telling the agent to treat it as background and a closing line (`structured-agent-session-provider-handoff.ts:50-58,257-340`). The budget is 36,000 characters (`orca/src/shared/agent-session/requests/agent-session-context-budget.ts:3`). The first request and the latest exchange have priority, tool evidence is budgeted separately, reasoning is left out (`orca/src/shared/native-chat/transcript/agent-session-handoff-context.ts:17-130`). The text is assembled from the journal; I found no Model call (inference).
+5. The handoff is cleared once the new Harness accepts a turn (`structured-agent-session-handover.ts:297-300`).
+
+**Switching back.** Before the new Harness has accepted anything, switching back restores the old Harness conversation exactly (`canRestorePreviousProviderHandleChain`, `agent-session-record-provider-switch.ts:50-72`). After that the old handle chain is gone from the pending handoff, so switching back starts a new conversation with another excerpt (inference from the same function).
+
+**Permissions across a switch.** A switch never widens what the chat may do, and a chat that asks for approval cannot move to a Harness that cannot ask (`structured-agent-session-provider-handoff.ts:151-183`).
+
+**Other routes.** A chat can be forked, or a copy continued in a terminal and the reverse; the original is unchanged (`native-chat.mdx`, "Continue a conversation in chat or the terminal"). An earlier design that handed one conversation between terminal and chat in place was removed; the record still reads its old values so older data loads (`agent-session-record.ts:76-81`).
+
+**Cost visible.** Persisted shapes may only be extended, never tightened, because older apps and phones read them (`agent-session-journal-schemas.ts:1-6`), and a newer row version makes older builds keep a chat read-only (`agent-session-journal-types.ts:29-37`).
+
+### Side by side
+
+| Question | T3 Code | Orca |
+|---|---|---|
+| Owner of the record | Server, SQLite | Host runtime, SQLite (structured chat only) |
+| Shape | Normalised tables for thread, runs, items, handoffs | A record document plus an item journal |
+| Harness conversation | One provider thread per Harness used, all kept | One active handle chain; the previous one only until the switch is used |
+| Model change | Policy chooses reuse, switch, restart or handoff | Apply live or restart |
+| Harness change | New native conversation with a handoff | The same |
+| Handoff budget | 16,000 tokens by default, configurable | 36,000 characters, fixed |
+| Switching back | Resumes the earlier conversation and sends only what it missed | Starts a new conversation once the other Harness has been used |
+| Handoff recorded | The exact text, omissions and delivery status | A pending flag and a divider row; I did not find the sent text stored |
+
+Both answer the question DM Bench's vision raises the same way: neither translates one Harness's transcript file into another's. Each keeps its own record of the Session and, on a switch, tells the new Harness a budgeted summary-by-selection in plain text. Reasoning, raw tool state and (in T3 Code's documented case) attachments are lost to the new Harness.
+
+Trade-off visible: T3 Code's keeping of every provider thread makes switching back cheap and preserves the Harness's own memory of its earlier turns, at the cost of more records and a transfer bookkeeping layer. Orca's single chain is simpler and loses that memory.
+
 ## Modules
 
 ### T3 Code
