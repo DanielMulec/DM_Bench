@@ -1,9 +1,5 @@
 # DM Bench
 
-## IMPORTANT
-
-This document is solely the inspiration for the goal. DO NOT DESIGN FOR THIS ENDGOAL YET. NOT UNDER ANY SINGLE CIRCUMSTANCE. We are going for a Matt Pocock Vertical Slice route in this project.
-
 ## Inspirations for orchestration/interface layer
 
 * T3code ([https://t3.codes/](https://t3.codes/))
