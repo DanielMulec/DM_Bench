@@ -16,9 +16,9 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 
 ## Libraries, and why
 
-- **Markdown: Streamdown 2.8** (react-markdown's successor for streams, the one shadcn's docs point to). It closes unfinished Markdown and renders finished blocks once. Its own styling is switched off; shadcn's `typeset.css` styles the text.
+- **Markdown: Streamdown 2.8** (made for streamed text, and the one shadcn's docs point to). It closes unfinished Markdown and renders finished blocks once. Its own styling is switched off; shadcn's `typeset.css` styles the text.
 - **Diffs: own renderer, about 100 lines, on shadcn's Shiki highlighter.** The recording already carries line patches, so no diff needs computing. `@pierre/diffs`, which T3 Code and Orca use, brings side-by-side view, workers and a shadow root; that seemed too much for blocks inside a scrolling list on a phone. Not compared by running it. Colouring runs 40 lines at a time so that a long diff does not hold up a frame.
-- **Long lists: virtua 0.56.** Small, measures row heights itself, corrects the position when rows above change. Following the end while text streams is our own code (`leaf/session-list.tsx`). shadcn's MessageScroller was looked at and left out: its items use `content-visibility` and stay mounted, and B has well over a thousand rows at ×5.
+- **Long lists: virtua 0.56.** Small, measures row heights itself, corrects the position when rows above change. Following the end while text streams is our own code (`leaf/session-list.tsx`). shadcn's MessageScroller was looked at and left out: its items use `content-visibility` and stay mounted, and B has about 1020 rows at ×5, many of them diffs.
 - **shadcn/ui, Base UI style (nova)**: trace, code-block, bubble, message, questionnaire, sheet, dropdown-menu, button, collapsible. shadcn's AI Elements are now patterns made of these parts, not a package; A's work lines follow the Tool, Reasoning and Queue patterns.
 - **Oxc React Compiler**: works with `react({ compiler: true })`; the built bundle contains its memo cache. Its effect was not measured against a build without it.
 
