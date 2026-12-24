@@ -1,6 +1,6 @@
 # DM Bench owns the Session Record
 
-DM Bench keeps its own Session Record on the Host: one line of the Session Items the Harness Adapters report, in the order they happened, and the source of everything DM Bench shows of that Session. A Harness Conversation is the Harness's working memory: a Session points to it and uses it only to let that Harness continue. We chose this because Claude Code's own file has an internal format that changes between versions and is deleted after 30 days by default, and because the Harnesses keep their conversations in unrelated formats, so a Session whose record lived in one of them could not outlive a Harness switch. T3 Code and Orca do the same wherever they drive a harness without a terminal.
+DM Bench keeps its own Session Record on the Host: one line of the Session Items the Harness Adapters report, in the order they happened, and the source of everything DM Bench shows of that Session. A Harness Conversation is the Harness's working memory: a Session points to it and uses it only to let that Harness continue. We chose this because Claude Code's own file has an internal format that changes between versions and is deleted after 30 days by default, and because each Harness keeps its conversations in a format of its own (from the research on the other harnesses, not re-checked), so a record that lived in one of them would be tied to that Harness. T3 Code and Orca do the same wherever they drive a harness without a terminal.
 
 ## Considered Options
 
