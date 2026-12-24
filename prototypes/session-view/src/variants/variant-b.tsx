@@ -17,7 +17,7 @@ import { useSettings } from "@/prototype/settings"
 import { sidebarProjects } from "@/session/made-up"
 import { endOfHunk } from "@/session/diff"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
-import { useNow } from "@/session/replay"
+import { stopTurn, useNow } from "@/session/replay"
 import {
   clock,
   currentActivity,
@@ -335,7 +335,7 @@ const ItemRow = memo(function ItemRow({
           <button type="button" aria-expanded={open} onClick={() => setRow(!open)} className="flex min-h-8 w-full items-center gap-2 text-left text-xs text-muted-foreground/80 tabular-nums hover:text-foreground">
             <span className="shrink-0">
               {turn?.status === "interrupted" ? "Stopped after" : "Finished in"} {duration(item.durationMs)}
-              <span className="max-sm:hidden">, {tokens(item.tokensOut)} tokens written</span>, ${item.costUsd.toFixed(2)}
+              <span className="max-sm:hidden">, {tokens(item.tokensOut)} tokens written</span>{item.costUsd !== undefined && `, $${item.costUsd.toFixed(2)}`}
             </span>
             <span className="h-px flex-1 bg-border" />
             <Chevron open={open} />
@@ -417,7 +417,7 @@ function GroupLine({ group, requests, time, rowId }: { group: ToolGroup; request
 }
 
 const FileLine = memo(function FileLine({ item, time, request }: { item: FileChange; time?: string; request?: HarnessRequest }) {
-  const settled = item.status === "done" || item.status === "failed" || item.status === "denied"
+  const settled = ["done", "failed", "denied", "stopped"].includes(item.status)
   // While the text of a file is still arriving, its last lines say more than its first.
   const hunks = item.status === "preparing" && item.hunks[0] ? [endOfHunk(item.hunks[0], 12)] : item.hunks
   return (
@@ -573,7 +573,7 @@ function MessageLine({ session, working, pending, onShow }: { session: Session; 
             className="field-sizing-content max-h-[30dvh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground/80 max-md:text-base"
           />
           {working && !draft ? (
-            <Button variant="outline" size="sm" className="mb-0.5 min-h-8 max-md:min-h-9">
+            <Button variant="outline" size="sm" className="mb-0.5 min-h-8 max-md:min-h-9" onClick={stopTurn}>
               <SquareIcon className="size-2.5 fill-current" /> Stop
             </Button>
           ) : (

@@ -11,7 +11,7 @@ export function TurnDetails({ turn, className }: { turn: Turn; className?: strin
     ["Tokens written", tokens(usage.tokensOut)],
     ["Tokens read", tokens(usage.tokensIn)],
     ["Read from cache", tokens(usage.tokensCached)],
-    ["List price", `$${usage.costUsd.toFixed(2)}`],
+    ...(usage.costUsd === undefined ? [] : [["List price", `$${usage.costUsd.toFixed(2)}`]]),
   ]
   return (
     <div className={cn("flex min-w-0 flex-col gap-3 text-xs", className)}>

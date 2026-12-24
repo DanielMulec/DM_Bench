@@ -34,11 +34,12 @@ export function Spinner({ className }: { className?: string }) {
   )
 }
 
-/** Only what is not normal gets a mark: running, failed, denied. */
+/** Only what is not normal gets a mark: running, failed, denied, stopped. */
 export function StatusMark({ status }: { status: WorkStatus }) {
   if (status === "running" || status === "preparing") return <Spinner className="size-3" />
   if (status === "waiting") return <HandIcon className="size-3.5 shrink-0 text-waiting" />
   if (status === "failed") return <span className="shrink-0 text-xs text-removed">failed</span>
+  if (status === "stopped") return <span className="shrink-0 text-xs text-muted-foreground">stopped</span>
   if (status === "denied") {
     return (
       <span className="flex shrink-0 items-center gap-1 text-xs text-waiting">

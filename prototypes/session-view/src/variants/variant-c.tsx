@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
 import { endOfHunk } from "@/session/diff"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
-import { useNow } from "@/session/replay"
+import { stopTurn, useNow } from "@/session/replay"
 import {
   changedFiles,
   currentActivity,
@@ -461,7 +461,7 @@ function Reply({ session, state, pending }: { session: Session; state: ReturnTyp
           className="field-sizing-content max-h-[30dvh] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-muted-foreground/80 max-md:min-h-9 max-md:py-2 max-md:text-base"
         />
         {working && !draft ? (
-          <Button variant="secondary" size="icon-sm" aria-label="Stop" className="max-md:size-9">
+          <Button variant="secondary" size="icon-sm" aria-label="Stop" onClick={stopTurn} className="max-md:size-9">
             <SquareIcon className="size-3 fill-current" />
           </Button>
         ) : (
@@ -588,14 +588,14 @@ const WorkItem = memo(function WorkItem({ item, request, since, last, rowId }: {
       return (
         <Node since={since} last={last} mark={item.streaming ? <Spinner className="size-3" /> : <span className="size-1.5 rounded-full bg-muted-foreground/60" />}>
           <p className="py-1 pr-14 text-[13px] leading-5 wrap-break-word whitespace-pre-line text-muted-foreground">
-            {item.text.trim() || <span className="shimmer">Thinking{item.tokens ? `, ${tokens(item.tokens)} tokens` : ""}</span>}
+            {item.text.trim() || <span className={cn(item.streaming && "shimmer")}>Thinking{item.tokens ? `, ${tokens(item.tokens)} tokens` : ""}</span>}
           </p>
         </Node>
       )
     case "toolCall":
       return <WorkCall call={item} request={request} since={since} last={last} rowId={rowId} />
     case "fileChange": {
-      const settled = item.status === "done" || item.status === "failed" || item.status === "denied"
+      const settled = ["done", "failed", "denied", "stopped"].includes(item.status)
       const hunks = item.status === "preparing" && item.hunks[0] ? [endOfHunk(item.hunks[0], 18)] : item.hunks
       return (
         <Node since={since} last={last} mark={<FileDiffIcon />}>

@@ -34,7 +34,7 @@ import { useMedia } from "@/leaf/use-media"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
-import { useNow } from "@/session/replay"
+import { stopTurn, useNow } from "@/session/replay"
 import {
   changedFiles,
   clock,
@@ -762,7 +762,7 @@ function MessageBox({ session, working }: { session: Session; working: boolean }
         <HarnessOptionMenu option="model" value={session.model} />
         <HarnessOptionMenu option="thinking" value="high" className="max-sm:px-1" />
         {working && !draft ? (
-          <Button size="icon-sm" aria-label="Stop" className="ml-1 rounded-full max-md:size-9">
+          <Button size="icon-sm" aria-label="Stop" onClick={stopTurn} className="ml-1 rounded-full max-md:size-9">
             <SquareIcon className="size-3 fill-current" />
           </Button>
         ) : (

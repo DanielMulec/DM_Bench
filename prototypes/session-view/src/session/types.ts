@@ -4,7 +4,7 @@ export type DiffLine = { sign: " " | "+" | "-"; text: string }
 export type Hunk = { oldStart: number; newStart: number; lines: DiffLine[] }
 
 export type ToolKind = "read" | "edit" | "command" | "search" | "web" | "other"
-export type WorkStatus = "preparing" | "waiting" | "running" | "done" | "failed" | "denied"
+export type WorkStatus = "preparing" | "waiting" | "running" | "done" | "failed" | "denied" | "stopped"
 export type Todo = { key: string; id?: string; text: string; status: "pending" | "in_progress" | "completed" }
 
 type Base = { id: string; at: number; endedAt?: number }
@@ -92,7 +92,8 @@ export type Usage = Base & {
   tokensIn: number
   tokensOut: number
   tokensCached: number
-  costUsd: number
+  /** Only the Harness knows it. A Turn stopped in the prototype has none. */
+  costUsd?: number
   modelCalls: number
 }
 export type Unknown = Base & { kind: "unknown"; type: string; raw: unknown }

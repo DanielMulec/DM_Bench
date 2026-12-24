@@ -141,6 +141,15 @@ export function setPaused(paused: boolean) {
   publish({ paused })
 }
 
+/** Ends the running Turn and the replay with it. */
+export function stopTurn() {
+  if (!state.live) return
+  cancelAnimationFrame(frame)
+  builder.stop(now)
+  draw()
+  publish({ live: false, paused: false })
+}
+
 /** Runs the replay forward to the next Harness Request and holds there. */
 export function holdAtNextRequest(which?: "permission" | "question" | "planApproval") {
   if (!state.live) return

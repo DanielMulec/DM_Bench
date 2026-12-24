@@ -71,6 +71,7 @@ export class SessionBuilder {
   private openBlock: string | null = null
   private agentCallOfTask = new Map<string, string>()
   private costSoFar = 0
+  private usageSoFar = { tokensIn: 0, tokensOut: 0, tokensCached: 0, modelCalls: 0 }
   private counter = 0
   private now = 0
 
@@ -130,6 +131,7 @@ export class SessionBuilder {
     if (number === Math.max(...REWOUND_TURNS) + 1) {
       for (const rewound of REWOUND_TURNS) this.patchTurn(rewound - 1, { rewound: true })
     }
+    this.usageSoFar = { tokensIn: 0, tokensOut: 0, tokensCached: 0, modelCalls: 0 }
     this.session.turns = [
       ...this.session.turns,
       { id: `turn-${number}`, number, startedAt: this.now, startedBy, status: "working", items: [], signals: this.early },
@@ -265,10 +267,31 @@ export class SessionBuilder {
 
   private control(control: any) {
     if (control.type === "interrupt") {
-      this.add({ kind: "notice", notice: "interrupt", id: this.newId("notice"), at: this.now, text: "You stopped this Turn" })
+      this.interruptNotice()
       return this.note("control interrupt", "notice")
     }
     this.signal(`control ${control.type}`, "state of the Turn", control)
+  }
+
+  private interruptNotice() {
+    this.add({ kind: "notice", notice: "interrupt", id: this.newId("notice"), at: this.now, text: "You stopped this Turn" })
+  }
+
+  /** The stop button. The Turn ends as the interrupted one in the recording does; whatever was still running stops with it. */
+  stop(at: number) {
+    this.now = at
+    this.partial.clear()
+    const index = this.session.turns.length - 1
+    const { status, startedAt } = this.session.turns[index]
+    if (status === "working") {
+      this.interruptNotice()
+      this.add({ kind: "usage", id: this.newId("usage"), at, durationMs: at - startedAt, ...this.usageSoFar })
+      this.patchTurn(index, { status: "interrupted", endedAt: at })
+    }
+    this.session.turns = this.session.turns.map((turn) => {
+      const items = withNothingRunning(turn.items, at)
+      return items === turn.items ? turn : { ...turn, items }
+    })
   }
 
   // ---- messages of the Harness
@@ -322,6 +345,15 @@ export class SessionBuilder {
       if (delta.type === "thinking_delta" && item?.kind === "thinking") this.patch(id, { text: item.text + delta.thinking })
     }
     if (event.type === "content_block_stop") this.openBlock = null
+    if (event.type === "message_delta" && event.usage) {
+      const soFar = this.usageSoFar
+      this.usageSoFar = {
+        tokensIn: soFar.tokensIn + event.usage.input_tokens + event.usage.cache_creation_input_tokens,
+        tokensOut: soFar.tokensOut + event.usage.output_tokens,
+        tokensCached: soFar.tokensCached + event.usage.cache_read_input_tokens,
+        modelCalls: soFar.modelCalls + 1,
+      }
+    }
   }
 
   private assistant(msg: any) {
@@ -540,6 +572,23 @@ export class SessionBuilder {
       if (item.kind === "toolCall" && item.status === "preparing") this.patch(item.id, { status: "failed" } as Partial<ToolCall>)
     }
   }
+}
+
+/** A request nobody answered goes away; what it asked about shows as stopped. */
+function withNothingRunning(items: SessionItem[], at: number): SessionItem[] {
+  const next = items
+    .filter((item) => !(item.kind === "harnessRequest" && item.status === "pending"))
+    .map((item): SessionItem => {
+      if ((item.kind === "assistantText" || item.kind === "thinking") && item.streaming) return { ...item, streaming: false, endedAt: at }
+      if (item.kind === "notice" && item.running) return { ...item, running: false }
+      const unfinished = "status" in item && ["preparing", "waiting", "running"].includes(item.status)
+      if ((item.kind === "toolCall" || item.kind === "fileChange") && unfinished) return { ...item, status: "stopped", endedAt: at }
+      if (item.kind === "subagent" && unfinished) {
+        return { ...item, status: "stopped", endedAt: at, activity: undefined, items: withNothingRunning(item.items, at) }
+      }
+      return item
+    })
+  return next.length === items.length && next.every((item, index) => item === items[index]) ? items : next
 }
 
 function permissionTitle(toolName: string, input: any) {
