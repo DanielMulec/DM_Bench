@@ -36,8 +36,8 @@ const components = {
     )
   ),
   table: ({ node: _node, className: _className, ...props }: ElementProps) => (
-    <div className="typeset-scroll">
-      <table {...props} />
+    <div className="max-md:overflow-x-auto">
+      <table {...props} className="max-md:min-w-[34rem]" />
     </div>
   ),
   a: ({ node: _node, className: _className, ...props }: ElementProps & ComponentProps<"a">) => (
@@ -67,7 +67,7 @@ export const Markdown = memo(function Markdown({
       components={components}
       controls={false}
       linkSafety={{ enabled: false }}
-      className={cn("typeset min-w-0 space-y-0 wrap-break-word", dense ? "typeset-dense" : "typeset-answer", className)}
+      className={cn("typeset min-w-0 wrap-break-word", dense ? "typeset-dense" : "typeset-answer", className)}
     >
       {text}
     </Streamdown>

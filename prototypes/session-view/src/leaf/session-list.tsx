@@ -20,6 +20,7 @@ export function SessionList<Row extends { id: string; turnId: string }>({
   jumpLabel = "Latest",
   jumpClassName,
   keepsPlace = false,
+  showRow,
   footer,
 }: {
   rows: Row[]
@@ -28,6 +29,8 @@ export function SessionList<Row extends { id: string; turnId: string }>({
   jumpLabel?: ReactNode
   jumpClassName?: string
   keepsPlace?: boolean
+  /** A row to bring into view, for example a Harness Request further up. A new object asks again. */
+  showRow?: { id: string } | null
   footer?: ReactNode
 }) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -59,6 +62,15 @@ export function SessionList<Row extends { id: string; turnId: string }>({
     toEnd()
     return () => observer.disconnect()
   }, [])
+
+  useEffect(() => {
+    if (!showRow) return
+    const index = rows.findIndex((row) => row.id === showRow.id)
+    if (index < 0) return
+    following.current = false
+    list.current?.scrollToIndex(index, { align: "center" })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRow])
 
   const onScroll = () => {
     const element = scroller.current!

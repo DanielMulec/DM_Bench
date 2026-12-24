@@ -156,6 +156,11 @@ body { overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color:
 /* The answer of a Turn, and the same rules one size smaller for the dense variant. */
 .typeset-answer { --typeset-size: 0.9375rem; --typeset-leading: 1.65; --typeset-flow: 0.95em; }
 .typeset-dense { --typeset-size: 0.8125rem; --typeset-leading: 1.6; --typeset-flow: 0.75em; }
+/* Typeset enlarges text by an eighth below 48rem; from these sizes that lands at 15.75 and 13.5 px. */
+@media (max-width: 47.99rem) {
+  .typeset-answer { --typeset-size: 0.875rem; }
+  .typeset-dense { --typeset-size: 0.75rem; }
+}
 .typeset :where(h1) { font-size: 1.3em; }
 .typeset :where(h2) { font-size: 1.15em; }
 .typeset :where(h3) { font-size: 1.02em; }

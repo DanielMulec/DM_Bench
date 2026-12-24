@@ -184,8 +184,9 @@ export function describeTool(call: ToolCall): ToolWords {
       const description = text(input.description)
       const command = text(input.command)
       if (call.tool === "search" && !description) return { verb: "Searched", running: "Searching", target: command, mono: true }
+      // Claude Code describes most commands in words, "Run the tests". That reads better than the command, which is one click away.
       return description
-        ? { verb: "Ran", running: "Running", target: lowerFirst(description) }
+        ? { verb: "", running: "", target: description }
         : { verb: "Ran", running: "Running", target: command, mono: !!command }
     }
     case "Read":
@@ -201,10 +202,6 @@ export function describeTool(call: ToolCall): ToolWords {
     default:
       return { verb: "Used", running: "Using", target: call.name }
   }
-}
-
-function lowerFirst(value: string) {
-  return /^[A-Z][a-z]/.test(value) ? value[0].toLowerCase() + value.slice(1) : value
 }
 
 /** "Ran 3 commands, read 2 files" */
@@ -259,3 +256,21 @@ export function pathParts(path: string) {
   const slash = path.lastIndexOf("/")
   return { folder: path.slice(0, slash + 1), name: path.slice(slash + 1) }
 }
+
+/** "Edited 3 files, ran 4 commands, updated the todo list" for any run of work. */
+export function summarizeWork(items: SessionItem[]) {
+  const calls = items.filter((item): item is ToolCall => item.kind === "toolCall")
+  const files = new Set(items.flatMap((item) => (item.kind === "fileChange" ? [item.path] : [])))
+  const words: string[] = []
+  if (files.size) words.push(files.size === 1 ? `edited ${pathParts([...files][0]).name}` : `edited ${files.size} files`)
+  if (calls.length) words.push(lowerCaseFirst(summarizeTools(calls)))
+  if (items.some((item) => item.kind === "todoList") && words.length < 2) words.push("updated the todo list")
+  if (!words.length && items.some((item) => item.kind === "thinking")) {
+    const ms = items.reduce((sum, item) => sum + (item.endedAt ? item.endedAt - item.at : 0), 0)
+    words.push(ms >= 1000 ? `thought for ${duration(ms)}` : "thought briefly")
+  }
+  if (!words.length) words.push("changed the permission mode")
+  const sentence = words.join(", ")
+  return sentence[0].toUpperCase() + sentence.slice(1)
+}
+const lowerCaseFirst = (value: string) => value[0].toLowerCase() + value.slice(1)
