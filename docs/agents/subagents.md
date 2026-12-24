@@ -8,7 +8,7 @@ A goal you hand to a subagent stays yours until its result is delivered and chec
 
 ## Stay available to Daniel
 
-Launch subagents in the background, so Daniel and you can keep talking while they work. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one. Blocking on a child inside a turn (`subagent_wait`, `sleep`) is for the moment a result is needed to answer him.
+Every subagent runs in the background, so Daniel and you can keep talking while it works. Launch without `async: false`, also when a skill does the launching. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one.
 
 ## Permissions
 
