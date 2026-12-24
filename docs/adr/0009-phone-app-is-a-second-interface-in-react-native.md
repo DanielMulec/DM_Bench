@@ -10,5 +10,5 @@ The Phone App gets its own interface, built in React Native, as T3 Code and Orca
 
 - Every feature the phone shows is built twice. T3 Code requires each user-visible change on all its clients in the same pull request.
 - The Client's connection and state code is kept apart from the components (ADR 0006), so the Phone App reuses it. T3 Code shares such code between its web and phone clients.
-- A web library such as a code editor runs inside a web view in a React Native app; T3 Code's and Orca's phone apps both include one. The phone therefore no longer decides between Monaco and CodeMirror 6.
+- A web library such as a code editor runs inside a web view in a React Native app; T3 Code's and Orca's phone apps both include one. Whether Monaco or CodeMirror 6 works in that web view is not verified: Monaco's README answers "Is the editor supported in mobile browsers or mobile web app frameworks?" with "No.", CodeMirror's home page lists "Mobile Support" (`monaco_README.md:104` and `cm_home.txt:11` under `references/snapshots/2026-12-24/stack-options/`), and nothing was run on a phone.
 - A browser on a phone still gets the web interface from the Host, so that interface has to work on a narrow touch screen too.

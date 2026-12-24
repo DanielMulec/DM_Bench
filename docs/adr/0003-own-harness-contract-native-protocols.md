@@ -1,6 +1,6 @@
-# Own harness contract, each adapter speaks its harness's own protocol
+# Own Harness Contract, each Harness Adapter speaks its harness's own protocol
 
-DM Bench defines its own Harness Contract, and each Harness Adapter translates between that contract and the protocol its harness's vendor offers: the Agent SDK for Claude Code, the Agent Client Protocol (ACP) for Antigravity, RPC mode for Pi, the app server for Codex. We did not adopt ACP as the contract, because only Antigravity speaks it natively and it has no place for things the other harnesses carry. T3 Code and Orca route these four harnesses the same way, each under a shared event model of its own.
+DM Bench defines its own Harness Contract, and each Harness Adapter translates between that contract and the protocol its harness's vendor offers: Claude Code's own JSON protocol, the Agent Client Protocol (ACP) for Antigravity, RPC mode for Pi, the app server for Codex. We did not adopt ACP as the contract, because only Antigravity speaks it natively and it has no place for things the other harnesses carry. T3 Code and Orca route these four harnesses the same way, each under a shared event model of its own.
 
 ## Considered Options
 
@@ -8,8 +8,7 @@ DM Bench defines its own Harness Contract, and each Harness Adapter translates b
 
 ## Consequences
 
-- A harness moves to ACP when its vendor supports ACP natively. Until then its adapter speaks the vendor's own protocol.
-- The part of the Antigravity adapter that speaks ACP is kept separate from the Antigravity-specific part, so a later ACP harness such as GitHub Copilot can reuse it. Nothing is built for a second ACP harness before one is added.
-- No code outside a Harness Adapter checks which harness is running. An adapter declares its Capabilities, Harness Options and Slash Commands, and the interface draws from those.
-- A feature a harness lacks is shown as unavailable. Rebuilding one inside DM Bench is a separate decision per feature, and a permission setting the harness does not enforce is never shown as if it did.
-- The Claude Code adapter uses Anthropic's Agent SDK for TypeScript, pointed at the user's installed `claude`, so the part of DM Bench that runs adapters runs on Node. The SDK and `claude -p` speak the same protocol, so leaving the SDK later changes only that adapter.
+- A harness moves to ACP when its vendor supports ACP natively. Until then its Harness Adapter speaks the vendor's own protocol.
+- The part of Antigravity's Harness Adapter that speaks ACP is kept separate from the Antigravity-specific part, so a later ACP harness such as GitHub Copilot can reuse it. Nothing is built for a second ACP harness before one is added.
+- No code outside a Harness Adapter checks which harness is running. A Harness Adapter declares its Capabilities, Harness Options and Slash Commands, and the interface draws from those.
+- DM Bench does not imitate what a harness lacks: rebuilding a feature inside DM Bench is a separate decision per feature, and a permission setting the harness does not enforce is never shown as if it did. What the interface does with a missing feature is point 8 of the resolution of "The contract between DM Bench and a harness".

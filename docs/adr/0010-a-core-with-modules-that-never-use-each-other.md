@@ -12,7 +12,7 @@ DM Bench is a Core with Modules on top of it. A Module is one workspace package 
 ## Consequences
 
 - The Core owns Slots, named places that a Module fills. A view is shown because its Module filled a Slot, where T3 Code and Orca wire their built-in parts into the frame by name. A Slot is created when a Module needs it; slice 1 has one for a Harness and one for the view in the main area.
-- A Harness Adapter is a Module in its own package from the first commit. A check fails when a Harness's name appears in code outside its package, apart from the list that registers the adapters, which makes the rule of ADR 0003 mechanical. T3 Code has the same package rule on paper, and its Claude, Codex and Antigravity adapters still sit inside its server.
+- A Harness Adapter is a Module in its own package from the first commit. A check fails when a Harness's name appears in code outside its package, apart from the list that registers the Harness Adapters, which makes the rule of ADR 0003 mechanical. T3 Code has the same package rule on paper, and its Claude, Codex and Antigravity adapters still sit inside its server.
 - The import rules are checked mechanically on every commit.
 - Moving something into a shared library is a deliberate step each time two Modules need the same thing. While DM Bench runs, a Module reaches another only through the Core.
 - Each Module keeps its own data. The Core never reads it, and a Module reaches the Core's data only through the Core's public functions.
