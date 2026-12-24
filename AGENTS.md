@@ -20,4 +20,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Reference code
 
-`references/t3code` and `references/orca` are gitignored shallow clones of `pingdotgg/t3code` and `stablyai/orca`. Read them when a decision turns on how either app solves a problem. They exist only in the main checkout, so from a worktree reach them through the main checkout's path.
+`references/` holds gitignored shallow clones of public code: the apps T3 Code and Orca, and the harnesses' own repos and SDKs. `ls references/` lists them. Read one when a decision turns on how it solves a problem or what a harness accepts, and write the solution fresh for DM Bench (ADR 0001). They exist only in the main checkout, so from a worktree reach them through the main checkout's path.
