@@ -34,9 +34,11 @@ export function removeImage(alt: string) {
   setDraft({ images: getDraft().images.filter((image) => image.alt !== alt) })
 }
 
+export const focusMessageBox = () => document.querySelector<HTMLTextAreaElement>("textarea[data-message-box]")?.focus()
+
 /** Puts a suggested message into the message box, after anything already typed there. */
 export function takeSuggestion(suggestion: string) {
   const { text } = getDraft()
   if (!text.includes(suggestion)) setDraft({ text: text.trim() ? `${text.trimEnd()}\n\n${suggestion}` : suggestion })
-  document.querySelector<HTMLTextAreaElement>("textarea[data-message-box]")?.focus()
+  focusMessageBox()
 }

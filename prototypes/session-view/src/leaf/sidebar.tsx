@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { cn } from "@/lib/utils"
 import { setSettings, useSettings } from "@/prototype/settings"
+import { focusMessageBox } from "@/session/draft"
 import type { SidebarSession } from "@/session/made-up"
 import { openNewSession, useReplay, useSidebarProjects } from "@/session/replay"
 import type { SessionState } from "@/session/types"
@@ -22,7 +23,8 @@ export function useOpenedSession() {
 }
 
 export function SidebarHead({ onPick }: { onPick?: () => void }) {
-  const project = useReplay().session?.project ?? ""
+  const { session } = useReplay()
+  const project = session?.project ?? ""
   return (
     <div className="flex h-12 shrink-0 items-center justify-between pr-2 pl-4">
       <span className="text-[15px] font-semibold tracking-tight">DM Bench</span>
@@ -34,6 +36,8 @@ export function SidebarHead({ onPick }: { onPick?: () => void }) {
         className="text-muted-foreground max-md:size-10"
         onClick={() => {
           openNewSession(project)
+          // Already in an empty Session: nothing opens, so show where to write.
+          if (session?.made === "new" && !session.turns.length) focusMessageBox()
           onPick?.()
         }}
       >

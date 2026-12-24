@@ -49,11 +49,23 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 - **`check-records.py` in Turn 2** has its diff, +68 −9, labelled "diff rebuilt from the folder, not from the harness". `scripts/rebuild-shell-diffs.ts` takes it from the scratch clone (`3019689` to `3e7b2ab`). Checked: running the recorded command on the old file gives the clone's file byte for byte. It was the only project file a shell command edited; the generated pages under `site/`, which git ignores, are not shown.
 - **Line numbers before a change is allowed** are the real ones for all 15 edits. They come from `originalFile` in the recorded results, the file as it was right before each edit. DM Bench would have to read the file itself at that moment.
 - **Stop** ends the running Turn and the replay. The Turn then looks like the interrupted one in the recording (Turn 10): "You stopped this Turn", and "stopped after" with the time. A running tool call or subagent shows "stopped", and a Harness Request nobody answered goes away. The tokens are those of the finished model calls so far; the price is left out, because only the Harness knows it. Between two Turns, while only subagents work, Stop stops them. In A there is no Stop while a Harness Request takes the place of the message box; that is A's design and stays.
-- **New Session** opens an empty Session in the Project of the open Session, with the message box and its Harness Options. It appears in the sidebar and takes its title from the first message. Pressed again, it returns to the one that is still empty.
+- **New Session** opens an empty Session in the Project of the open Session, with the message box and its Harness Options. It appears in the sidebar and takes its title from the first message. Pressed again, it returns to the one that is still empty and puts the cursor in the message box.
 - **Sending** adds the message as the first item of a new Turn, marked "not sent: prototype". While a Turn works, the message goes into that Turn, drawn like the two recorded examples. When only a subagent is still running, no Turn is working, so it becomes a new Turn. Enter sends and Shift+Enter starts a line; on a touch screen Enter starts a line. A text beginning with "/" is drawn as a Slash Command. Messages and drafts survive a change of variant and are gone after a reload; restarting the live replay drops the ones sent in it.
 - **Attach** adds the same drawn screenshot each time, with a button to remove it. There is no file picker.
 - **The suggested message** goes into the message box, after any text already there, and disappears once a message is sent.
 - **Copy** falls back to `document.execCommand("copy")` where the browser offers no clipboard API, as over plain http. The button turns into a check mark for two seconds, and in A the time next to it reads "Copied". Checked at http://100.123.102.3:5199, where the page has no clipboard API.
+- **Whole live runs**, Turn 1 to the end at 16×, about 84 s each. Nothing broke, so nothing had to be fixed. Headless Chrome on the MacBook, no throttling; the frame meter read every 4.5 s, and every frame counted as well:
+
+  | Variant, width | meter: longest frame | meter: over 50 ms | frames in the run | longest of them |
+  | --- | --- | --- | --- | --- |
+  | B, 1440 px | 33 ms | 0 | 5050 | 33 ms |
+  | B, 412 px | 33 ms | 0 | 5054 | 33 ms |
+  | A, 412 px | 33 ms | 0 | 5053 | 33 ms |
+  | C, 1440 px | 33 ms | 0 | 5052 | 33 ms |
+  | C, 412 px | 33 ms | 0 | 5055 | 33 ms |
+
+  A at 1440 px was not run whole. Chrome reports "ResizeObserver loop completed with undelivered notifications" during a run (95 to about 320 times); it is a notice, and no frame was late because of it.
+- **Search for more dead controls:** a script clicked every button in reach, in each variant at both widths. Only choices already picked, such as the open Session, change nothing.
 - **Found besides:** `length=5` did nothing in the made-up Session and now repeats it. Length and Rewound are hidden in the prototype bar where they have no effect. Picked Harness Options no longer carry over to the next Session. A sidebar entry without content shows its own title and is in the URL.
 
 ## Measured
@@ -77,4 +89,4 @@ Scrolling up through the finished Session at ×5 with touch gestures, about 6 s.
 | B | 1, 50 ms | 5, 117 ms |
 | C | 0, 50 ms | 2, 150 ms |
 
-Nothing was run on the Pixel 6; that is the test this prototype is for.
+Nothing was run on the Pixel 6, in either pass; that is the test this prototype is for.
