@@ -1,8 +1,15 @@
 # How T3 Code and Orca split host and clients, drive harnesses and store sessions
 
-Research for ticket #4. Work in progress.
+Research for ticket #4.
 
 ## Short answer
+
+1. Both put all durable state on the Host (SQLite) and drive the Harnesses there; phones, browsers and other computers are Remotes of it.
+2. T3 Code runs a separate server, and its desktop window uses the same RPC protocol as the phone. Orca runs its host logic inside the desktop app; the window shares the process and the method dispatcher but also has many private IPC channels.
+3. Both drive Claude Code (Agent SDK), Codex (`app-server`), Pi (`--mode rpc`) and Antigravity (`agy acp`) without a terminal. Each translates them into one event model, with declared capabilities and an escape hatch for what does not fit.
+4. Orca also runs any command-line agent in a real terminal, and its chat view over such a terminal still reads the screen and the Harness's transcript files. T3 Code's conversation needs no terminal.
+5. Both keep their own Session record and never convert one Harness's transcript into another's. A Harness switch starts a new Harness conversation and hands it a budgeted text excerpt.
+6. Both are TypeScript, Electron, React and React Native. T3 Code separates modules as workspace packages; Orca as folders with registries.
 
 ## Sources and how to read this file
 
@@ -15,7 +22,7 @@ All file citations are to two shallow clones, read on 2026-12-24 and not altered
 
 Words used here: **Harness**, **Model**, **Session**, **Project**, **Host** and **Remote** are used as in `GLOSSARY.md`. Both apps say "provider" or "agent" for a Harness. T3 Code says "environment" for one server on a Host, "thread" for a Session, and "provider session" or "native thread" for the Harness's own conversation. Orca says "runtime" for its host process logic, "chat" or "agent session" for a Session, and "provider handle" for the reference to the Harness's own conversation. A **PTY** (pseudo-terminal) is the operating-system object that makes a program believe it is talking to a terminal. An **adapter** is the code that translates one Harness's protocol into the app's own model. **RPC** (remote procedure call) is calling a named method on the other side of a connection.
 
-"States" marks what a document or the code says. "Inference" marks my reading of it. Neither app was built or run, and no Harness was run.
+A statement with a file citation is what that source says or what that code does. **"(inference)"** marks my own reading where no source says it outright, and "trade-off" paragraphs are my reading throughout. Within a row or paragraph about one file, a bare file name or `:line` refers to the file cited just before it. Neither app was built or run, and no Harness was run.
 
 ## Processes
 
@@ -438,6 +445,51 @@ One point bears on DM Bench's vision: Monaco is in Orca's desktop interface, whi
 
 ## Could not verify
 
+- **Behaviour at run time.** Nothing was built or run. All statements about what happens come from code, comments and documents.
+- **Orca's in-chat Harness switch.** The code and release flag are there; the user documentation I read does not describe it, and I did not see the control.
+- **Orca's relay.** I did not read the relay server, so "the relay only sees encrypted frames" rests on a client-side comment about end-to-end encryption.
+- **Orca's window layout ownership.** The move from window to host is part done; which workspaces use which path was not traced.
+- **Orca's multi-user features** ("teammate" views, bot sharing): seen in the code, not studied.
+- **What happens to Orca's kept Harness processes on an ordinary quit**, as opposed to an update or restart.
+- **Completeness of "I found no" statements** (draft sync, Orca MCP server, Model call in a handoff, stored handoff text, `tailscale serve` in Orca, a plugin system in T3 Code). Each rests on searches of very large code bases.
+- **Why either project chose its stack.** No written reasons found beyond those quoted.
+- **Trade-offs from history.** Both clones are shallow, so commit messages and earlier designs could not be read. Only two T3 Code pull requests were fetched.
+- **Line counts** include comments and measure size, not difficulty.
+
 ## Facts the waiting decisions should weigh
 
+These are facts and trade-offs. The decisions are open.
+
+**Host and Remote**
+
+- A separate host process with one protocol for every client, the desktop window included, is what T3 Code does. Orca's window has a second path, and its findings record a bug from that split: phones saw no terminal output.
+- A desktop app that owns the host stops serving Remotes when it closes. T3 Code adds a background service; Orca adds `orcad` and a detached daemon.
+- Reconnection over phone networks is where Orca recorded failures (parked retry, half-open socket). Both apps resume by cursor and fall back to a full snapshot.
+- Clients and Hosts update at different times. Both advertise capabilities instead of requiring equal versions, and both say persisted and wire shapes can only grow safely.
+- Permission to run an agent is permission to run commands as the Host's user. Both apps say so. This limits what roles can guarantee on one Host, which matters for the vision's user management.
+- For the invite link in the vision: both use a short-lived pairing offer exchanged for a revocable per-device credential. T3 Code's offer works once and lasts 5 minutes; Orca's lasts 10 or 60 minutes.
+
+**Harness contract**
+
+- Both ended with a small required core and many optional, capability-declared operations. T3 Code's interface file is 1,171 lines and Orca's adapter type about 400 plus its parts; neither stayed small.
+- The Claude Code adapter is large in both. A contract designed from Claude Code alone would not show what ACP and Pi lack (ticket #3).
+- The open choice on missing features: emulate (Orca: approvals, rewind, fork) or degrade honestly (T3 Code: no emulated permission modes). The vision's one permission setting across Harnesses meets this choice directly.
+- Whether unknown Harness output is kept or dropped is a contract decision: Orca keeps the raw frame and draws unknown rows as nothing, T3 Code types unknown tools as `dynamic_tool` and drops newer row types on older clients.
+- Offering the app's own functions to agents (for cross-Harness subagents) was done two ways: an injected MCP server (T3 Code, also usable by outside bots) and a command-line program plus skills (Orca).
+
+**Who owns the Session record**
+
+- Both apps own it and treat the Harness's conversation as a referenced, replaceable thing. Neither found it necessary to translate transcript formats.
+- What the new Harness gets on a switch is text selected from the app's record, so the record must hold messages and tool activity in a neutral form from the first day.
+- Keeping one Harness conversation per Harness used (T3 Code) makes switching back cheap. Keeping one (Orca) is simpler and forgets.
+- If a Harness can also be used outside the app on the same conversation, the two records drift. Orca carries a lease and reconciliation code for this; the vision's later session import meets the same thing.
+
+**Modules and stack**
+
+- Neither app can add a Harness without changing app code, except Orca through a terminal and both for simple ACP agents. The vision's plug-and-play goal is beyond what either did here.
+- Rendering without any terminal is achievable for the four Harnesses DM Bench plans first: both do it. T3 Code still interprets colour codes and cursor movements inside command output, and both fall back to a terminal for some sign-ins or installs.
+- The TypeScript and web-technology stack hypothesis matches what both chose. Orca's added native code follows from owning terminals, which DM Bench rules out, and from computer use, which the vision wants to display (inference).
+
 ## What was removed before publishing
+
+Nothing. The research read public repositories only. The file holds no tokens, keys, account ids or personal addresses.
