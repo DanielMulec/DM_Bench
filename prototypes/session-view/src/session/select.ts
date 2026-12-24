@@ -101,6 +101,18 @@ export const changedFiles = cached((turn: Turn): ChangedFile[] => {
   return [...files.values()]
 })
 
+/** While a Session streams, only its last Turn changes. The rows of all others are built once. */
+export function rowsPerTurn<Row>(build: (turn: Turn, session: Session, key: string) => Row[]) {
+  const cache = new WeakMap<Turn, { key: string; rows: Row[] }>()
+  return (turn: Turn, session: Session, key: string) => {
+    const known = cache.get(turn)
+    if (known?.key === key) return known.rows
+    const rows = build(turn, session, key)
+    cache.set(turn, { key, rows })
+    return rows
+  }
+}
+
 export type PendingRequest = { request: HarnessRequest; turn: Turn }
 
 const pendingInTurn = cached((turn: Turn): PendingRequest[] => {
@@ -170,7 +182,8 @@ export function duration(ms: number) {
 }
 
 export function clock(session: Session, at: number) {
-  return new Date(session.epoch + at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+  const time = new Date(session.epoch + at)
+  return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`
 }
 
 const text = (value: unknown) => (typeof value === "string" ? value : "")

@@ -96,7 +96,7 @@ export function SidebarSheet({ children, attention }: { children: (close: () => 
         <MenuIcon className="size-5" />
         {attention && <span className="absolute top-2 right-2 size-2 rounded-full bg-waiting" />}
       </SheetTrigger>
-      <SheetContent side="left" showCloseButton={false} className="w-[19rem] max-w-[85vw] gap-0 p-0">
+      <SheetContent side="left" showCloseButton={false} className="bottom-11! h-auto! w-[19rem] max-w-[85vw] gap-0 p-0">
         <SheetHeader className="sr-only">
           <SheetTitle>Sessions</SheetTitle>
           <SheetDescription>Pick a Session</SheetDescription>

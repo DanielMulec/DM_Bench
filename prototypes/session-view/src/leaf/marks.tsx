@@ -11,7 +11,6 @@ import {
   SearchIcon,
   SquareTerminalIcon,
   WrenchIcon,
-  XIcon,
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
@@ -90,5 +89,8 @@ export function TodoLines({ todos, active, className }: { todos: Todo[]; active?
   )
 }
 
-export const SubagentIcon = BotIcon
-export const CloseIcon = XIcon
+/** Background work: a subagent or a command that runs on its own. */
+export function SubagentIcon({ task = "subagent", className }: { task?: "subagent" | "backgroundCommand"; className?: string }) {
+  const Icon = task === "subagent" ? BotIcon : SquareTerminalIcon
+  return <Icon className={className} />
+}

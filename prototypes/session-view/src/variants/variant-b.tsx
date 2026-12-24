@@ -26,6 +26,7 @@ import {
   isQuietRequest,
   pendingRequests,
   requestsByItem,
+  rowsPerTurn,
   runningSubagents,
   stateOfSession,
   summarizeTools,
@@ -45,37 +46,39 @@ type Row = { id: string; turnId: string; dim?: boolean; time?: string } & (
   | { row: "rewoundFold"; count: number; open: boolean }
 )
 
-function rowsOf(session: Session, display: ReturnType<typeof useSettings>["rewound"]): Row[] {
-  const rows: Row[] = []
+const rowsOfTurn = rowsPerTurn((turn, session, firstRewound): Row[] => {
+  const requests = requestsByItem(turn.items)
   let shownTime = ""
-  let previous: Turn | undefined
-  for (const entry of visibleTurns(session.turns, display, isOpen)) {
-    if (entry.row === "rewoundFold") {
-      rows.push({ row: "rewoundFold", id: entry.id, turnId: entry.turns[0].id, count: entry.turns.length, open: entry.open })
-      continue
+  const rows = groupToolCalls(turn.items).map((item, index): Row => {
+    const time = clock(session, item.at)
+    const row: Row = {
+      row: "item",
+      id: `${turn.id}/${item.id}`,
+      turnId: turn.id,
+      dim: turn.rewound,
+      time: time === shownTime ? undefined : time,
+      item,
+      requests,
+      turn: item.kind === "usage" ? turn : undefined,
+      rewoundLabel: firstRewound === "first" && index === 0,
     }
-    const { turn } = entry
-    const requests = requestsByItem(turn.items)
-    const firstRewound = turn.rewound && !previous?.rewound
-    previous = turn
-    groupToolCalls(turn.items).forEach((item, index) => {
-      const time = clock(session, item.at)
-      rows.push({
-        row: "item",
-        id: `${turn.id}/${item.id}`,
-        turnId: turn.id,
-        dim: turn.rewound,
-        time: time === shownTime ? undefined : time,
-        item,
-        requests,
-        turn: item.kind === "usage" ? turn : undefined,
-        rewoundLabel: firstRewound && index === 0,
-      })
-      shownTime = time
-    })
-    if (turn.status === "working") rows.push({ row: "live", id: `${turn.id}/live`, turnId: turn.id, turn })
-  }
+    shownTime = time
+    return row
+  })
+  if (turn.status === "working") rows.push({ row: "live", id: `${turn.id}/live`, turnId: turn.id, turn })
   return rows
+})
+
+function rowsOf(session: Session, display: ReturnType<typeof useSettings>["rewound"]): Row[] {
+  let previous: Turn | undefined
+  return visibleTurns(session.turns, display, isOpen).flatMap((entry): Row[] => {
+    if (entry.row === "rewoundFold") {
+      return [{ row: "rewoundFold", id: entry.id, turnId: entry.turns[0].id, count: entry.turns.length, open: entry.open }]
+    }
+    const first = entry.turn.rewound && !previous?.rewound ? "first" : ""
+    previous = entry.turn
+    return rowsOfTurn(entry.turn, session, first)
+  })
 }
 
 export function VariantB({ session }: { session: Session }) {
@@ -184,7 +187,7 @@ function StateSidebar({ state, onPick }: { state: SessionState; onPick?: () => v
   )
 }
 
-function RowView({ row }: { row: Row }) {
+const RowView = memo(function RowView({ row }: { row: Row }) {
   if (row.row === "rewoundFold") {
     return (
       <Line icon={<RotateCcwIcon className="size-3.5" />}>
@@ -206,7 +209,7 @@ function RowView({ row }: { row: Row }) {
       <ItemRow item={row.item} time={row.time} request={requestOf(row.item, row.requests)} rowId={row.id} turn={row.turn} requests={row.requests} />
     </div>
   )
-}
+})
 
 function requestOf(item: Entry, requests: Map<string, HarnessRequest>) {
   return item.kind === "toolGroup" ? undefined : requests.get(item.id)
@@ -480,7 +483,7 @@ const SubagentLine = memo(function SubagentLine({ item, time, rowId }: { item: S
   const requests = requestsByItem(item.items)
   const waiting = item.items.filter((nested): nested is HarnessRequest => nested.kind === "harnessRequest" && nested.status === "pending")
   return (
-    <Line time={time} icon={<SubagentIcon className="size-3.5" />}>
+    <Line time={time} icon={<SubagentIcon task={item.task} className="size-3.5" />}>
       <button type="button" aria-expanded={open} onClick={() => setRow(!open)} className={LINE_BUTTON}>
         <span className="min-w-0 truncate">
           <span className="text-foreground">{item.title}</span>

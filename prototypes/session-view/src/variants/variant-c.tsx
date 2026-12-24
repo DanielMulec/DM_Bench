@@ -38,6 +38,7 @@ import {
   partsOfTurn,
   pendingRequests,
   requestsByItem,
+  rowsPerTurn,
   runningSubagents,
   stateOfSession,
   tokens,
@@ -74,43 +75,49 @@ const isWork = (item: SessionItem) =>
 
 const hasWork = (turn: Turn) => turn.items.some(isWork)
 
-function talkRows(session: Session, display: ReturnType<typeof useSettings>["rewound"]): TalkRow[] {
+const talkRowsOfTurn = rowsPerTurn((turn, _session, firstRewound): TalkRow[] => {
   const rows: TalkRow[] = []
-  let previous: Turn | undefined
-  for (const entry of visibleTurns(session.turns, display, isOpen)) {
-    if (entry.row === "rewoundFold") {
-      rows.push({ row: "rewoundFold", id: entry.id, turnId: entry.turns[0].id, count: entry.turns.length, open: entry.open })
-      continue
-    }
-    const { turn } = entry
-    const base = (id: string) => ({ id: `${turn.id}/${id}`, turnId: turn.id, dim: turn.rewound })
-    const parts = partsOfTurn(turn)
-    if (parts.opening) rows.push({ ...base("opening"), row: "message", message: parts.opening, rewoundLabel: turn.rewound && !previous?.rewound })
-    previous = turn
-    if (hasWork(turn)) rows.push({ ...base("work"), row: "work", turn })
-    for (const item of turn.items) {
-      if (item === parts.opening) continue
-      if (item.kind === "userMessage") rows.push({ ...base(item.id), row: "message", message: item })
-      else if (item.kind === "assistantText") rows.push({ ...base(item.id), row: "text", item, answer: parts.answer.includes(item) })
-      else if (item.kind === "suggestedMessage") rows.push({ ...base(item.id), row: "suggested", text: item.text })
-      else if (item.kind === "notice" && item.notice !== "retry" && item.notice !== "permissionMode") rows.push({ ...base(item.id), row: "notice", item })
-      else if (item.kind === "harnessRequest") {
-        const plan = item.request === "planApproval" ? turn.items.find((other): other is ProposedPlan => other.id === item.about) : undefined
-        if (item.status === "pending") rows.push({ ...base(item.id), row: "pending", request: item, plan })
-        else if (plan) rows.push({ ...base(item.id), row: "plan", item: plan })
-        else {
-          const last = rows.at(-1)
-          if (last?.row === "answered" && item.request === "permission" && last.requests[0].request === "permission") last.requests.push(item)
-          else rows.push({ ...base(item.id), row: "answered", requests: [item] })
-        }
-      } else if (item.kind === "subagent") {
-        for (const nested of item.items) {
-          if (nested.kind === "harnessRequest" && nested.status === "pending") rows.push({ ...base(nested.id), row: "pending", request: nested })
-        }
+  const base = (id: string) => ({ id: `${turn.id}/${id}`, turnId: turn.id, dim: turn.rewound })
+  const parts = partsOfTurn(turn)
+  if (parts.opening) rows.push({ ...base("opening"), row: "message", message: parts.opening, rewoundLabel: firstRewound === "first" })
+  if (hasWork(turn)) rows.push({ ...base("work"), row: "work", turn })
+  for (const item of turn.items) {
+    if (item === parts.opening) continue
+    if (item.kind === "userMessage") rows.push({ ...base(item.id), row: "message", message: item })
+    else if (item.kind === "assistantText") rows.push({ ...base(item.id), row: "text", item, answer: parts.answer.includes(item) })
+    else if (item.kind === "suggestedMessage") rows.push({ ...base(item.id), row: "suggested", text: item.text })
+    else if (item.kind === "notice" && item.notice !== "retry" && item.notice !== "permissionMode") rows.push({ ...base(item.id), row: "notice", item })
+    else if (item.kind === "harnessRequest") {
+      const plan = item.request === "planApproval" ? turn.items.find((other): other is ProposedPlan => other.id === item.about) : undefined
+      if (item.status === "pending") rows.push({ ...base(item.id), row: "pending", request: item, plan })
+      else if (plan) rows.push({ ...base(item.id), row: "plan", item: plan })
+      else {
+        const last = rows.at(-1)
+        if (last?.row === "answered" && item.request === "permission" && last.requests[0].request === "permission") last.requests.push(item)
+        else rows.push({ ...base(item.id), row: "answered", requests: [item] })
       }
     }
   }
+  // Subagents ask long after they started, so what they wait for comes last.
+  for (const item of turn.items) {
+    if (item.kind !== "subagent") continue
+    for (const nested of item.items) {
+      if (nested.kind === "harnessRequest" && nested.status === "pending") rows.push({ ...base(nested.id), row: "pending", request: nested })
+    }
+  }
   return rows
+})
+
+function talkRows(session: Session, display: ReturnType<typeof useSettings>["rewound"]): TalkRow[] {
+  let previous: Turn | undefined
+  return visibleTurns(session.turns, display, isOpen).flatMap((entry): TalkRow[] => {
+    if (entry.row === "rewoundFold") {
+      return [{ row: "rewoundFold", id: entry.id, turnId: entry.turns[0].id, count: entry.turns.length, open: entry.open }]
+    }
+    const first = entry.turn.rewound && !previous?.rewound ? "first" : ""
+    previous = entry.turn
+    return talkRowsOfTurn(entry.turn, session, first)
+  })
 }
 
 type WorkRow = { id: string; turnId: string; item: SessionItem; request?: HarnessRequest; since: number; last: boolean }
@@ -553,7 +560,7 @@ function PinnedTodos({ todos, active }: { todos: Parameters<typeof TodoLines>[0]
 }
 
 /** A mark on the line, the time since the Turn began, and the thing itself. */
-function Node({ mark, since, last, children }: { mark: ReactNode; since: number; last?: boolean; children: ReactNode }) {
+function Node({ mark, since, last, children }: { mark: ReactNode; since?: number; last?: boolean; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-2">
       <span className="relative flex flex-col items-center">
@@ -561,7 +568,7 @@ function Node({ mark, since, last, children }: { mark: ReactNode; since: number;
         {!last && <span className="absolute top-6 bottom-0 w-px bg-border" />}
       </span>
       <div className="relative min-w-0 pb-4">
-        <span className="absolute top-1.5 right-0 font-mono text-[10.5px] text-muted-foreground/60 tabular-nums">+{duration(since)}</span>
+        {since !== undefined && <span className="absolute top-1.5 right-0 font-mono text-[10.5px] text-muted-foreground/60 tabular-nums">+{duration(since)}</span>}
         {children}
       </div>
     </div>
@@ -678,7 +685,7 @@ function WorkSubagent({ item, since, last, rowId }: { item: Subagent; since: num
   // While it runs, the last steps are in view; everything opens on a click.
   const shown = open ? steps : running ? steps.slice(-3) : []
   return (
-    <Node since={since} last={last} mark={<SubagentIcon />}>
+    <Node last={last} mark={<SubagentIcon task={item.task} />}>
       <div className="overflow-hidden rounded-md border bg-background/40">
         <button type="button" aria-expanded={open} onClick={() => setRow(!open)} className="flex min-h-10 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-muted/40">
           <span className="min-w-0 flex-1">
@@ -690,6 +697,7 @@ function WorkSubagent({ item, since, last, rowId }: { item: Subagent; since: num
           </span>
           <StatusMark status={item.status} />
           <Chevron open={open} />
+          <span className="font-mono text-[10.5px] text-muted-foreground/60 tabular-nums">+{duration(since)}</span>
         </button>
         {(shown.length > 0 || item.report) && (
           <div className="border-t px-2 pt-2">

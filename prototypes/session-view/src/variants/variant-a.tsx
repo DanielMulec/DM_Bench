@@ -1,5 +1,6 @@
 import {
   ArrowUpIcon,
+  BrainIcon,
   CheckIcon,
   CopyIcon,
   EllipsisIcon,
@@ -45,6 +46,7 @@ import {
   pathParts,
   pendingRequests,
   requestsByItem,
+  rowsPerTurn,
   runningSubagents,
   stateOfSession,
   summarizeWork,
@@ -105,41 +107,44 @@ function workRows(turn: Turn, items: SessionItem[], dim: boolean | undefined, an
   return rows
 }
 
-function rowsOf(session: Session, display: ReturnType<typeof useSettings>["rewound"]): Row[] {
+const rowsOfTurn = rowsPerTurn((turn, session, key): Row[] => {
   const rows: Row[] = []
-  let previous: Turn | undefined
-  for (const entry of visibleTurns(session.turns, display, isOpen)) {
-    if (entry.row === "rewoundFold") {
-      rows.push({ row: "rewoundFold", id: entry.id, turnId: entry.turns[0].id, foldId: entry.id, count: entry.turns.length, open: entry.open })
-      continue
-    }
-    const { turn } = entry
-    const dim = turn.rewound
-    const base = (id: string) => ({ id: `${turn.id}/${id}`, turnId: turn.id, dim })
-    const parts = partsOfTurn(turn)
-    const rewoundLabel = dim && !previous?.rewound
-    previous = turn
-    if (parts.opening) rows.push({ ...base("opening"), row: "message", message: parts.opening, rewoundLabel })
-    if (turn.status === "working") {
-      rows.push({ ...base("working"), row: "working", turn })
-      rows.push(...workRows(turn, turn.items.filter((item) => item !== parts.opening), dim, parts.answer))
-      continue
-    }
-    for (const message of parts.added) rows.push({ ...base(message.id), row: "message", message })
-    if (parts.work.length) {
-      const open = isOpen(`${turn.id}/worked`)
-      rows.push({ ...base("worked"), row: "worked", turn, open })
-      if (open) rows.push(...workRows(turn, parts.work, dim, []))
-    }
-    for (const item of parts.answer) rows.push({ ...base(item.id), row: "text", item, answer: true })
-    for (const item of parts.notices) rows.push({ ...base(item.id), row: "notice", item })
-    if (changedFiles(turn).length) rows.push({ ...base("files"), row: "files", turn })
-    rows.push({ ...base("footer"), row: "footer", turn, at: clock(session, turn.endedAt ?? turn.startedAt), answer: parts.answer.map((item) => item.text).join("\n\n") })
-    for (const item of parts.suggestions) {
-      if (item.kind === "suggestedMessage") rows.push({ ...base(item.id), row: "suggested", text: item.text })
-    }
+  const dim = turn.rewound
+  const base = (id: string) => ({ id: `${turn.id}/${id}`, turnId: turn.id, dim })
+  const parts = partsOfTurn(turn)
+  if (parts.opening) rows.push({ ...base("opening"), row: "message", message: parts.opening, rewoundLabel: key.includes("first") })
+  if (turn.status === "working") {
+    rows.push({ ...base("working"), row: "working", turn })
+    rows.push(...workRows(turn, turn.items.filter((item) => item !== parts.opening), dim, parts.answer))
+    return rows
+  }
+  for (const message of parts.added) rows.push({ ...base(message.id), row: "message", message })
+  if (parts.work.length) {
+    const open = key.includes("open")
+    rows.push({ ...base("worked"), row: "worked", turn, open })
+    if (open) rows.push(...workRows(turn, parts.work, dim, []))
+  }
+  for (const item of parts.answer) rows.push({ ...base(item.id), row: "text", item, answer: true })
+  for (const item of parts.notices) rows.push({ ...base(item.id), row: "notice", item })
+  if (changedFiles(turn).length) rows.push({ ...base("files"), row: "files", turn })
+  rows.push({ ...base("footer"), row: "footer", turn, at: clock(session, turn.endedAt ?? turn.startedAt), answer: parts.answer.map((item) => item.text).join("\n\n") })
+  for (const item of parts.suggestions) {
+    if (item.kind === "suggestedMessage") rows.push({ ...base(item.id), row: "suggested", text: item.text })
   }
   return rows
+})
+
+function rowsOf(session: Session, display: ReturnType<typeof useSettings>["rewound"]): Row[] {
+  let previous: Turn | undefined
+  return visibleTurns(session.turns, display, isOpen).flatMap((entry): Row[] => {
+    if (entry.row === "rewoundFold") {
+      return [{ row: "rewoundFold", id: entry.id, turnId: entry.turns[0].id, foldId: entry.id, count: entry.turns.length, open: entry.open }]
+    }
+    const { turn } = entry
+    const first = turn.rewound && !previous?.rewound ? "first" : ""
+    previous = turn
+    return rowsOfTurn(turn, session, `${first} ${isOpen(`${turn.id}/worked`) ? "open" : ""}`)
+  })
 }
 
 export function VariantA({ session }: { session: Session }) {
@@ -197,7 +202,7 @@ export function VariantA({ session }: { session: Session }) {
         ? changes && <aside className="w-[42%] max-w-[46rem] shrink-0 border-l bg-panel">{changes}</aside>
         : (
           <Sheet open={!!changes} onOpenChange={(open) => !open && setPanel(null)}>
-            <SheetContent side="right" showCloseButton={false} className="w-full! max-w-none! gap-0 p-0">
+            <SheetContent side="right" showCloseButton={false} className="bottom-11! h-auto! w-full! max-w-none! gap-0 p-0">
               <SheetTitle className="sr-only">Changes</SheetTitle>
               <SheetDescription className="sr-only">The files this Turn changed</SheetDescription>
               {changes}
@@ -208,9 +213,9 @@ export function VariantA({ session }: { session: Session }) {
   )
 }
 
-function RowView({ row, onOpenFile }: { row: Row; onOpenFile: OpenFile }) {
+const RowView = memo(function RowView({ row, onOpenFile }: { row: Row; onOpenFile: OpenFile }) {
   return <div className={cn(row.dim && "opacity-45 transition-opacity hover:opacity-80")}>{rowContent(row, onOpenFile)}</div>
-}
+})
 
 function rowContent(row: Row, onOpenFile: OpenFile): ReactNode {
   switch (row.row) {
@@ -329,7 +334,15 @@ function Steps({ row, onOpenFile }: { row: StepsRow; onOpenFile: OpenFile }) {
       <TraceCollapsibleTrigger className="min-h-7">
         <TraceLine status={running ? "running" : undefined}>
           <TraceIcon>
-            {items.some((item) => item.kind === "fileChange") ? <FileDiffIcon /> : <ToolIcon tool={firstTool?.kind === "toolCall" ? firstTool.tool : "other"} />}
+            {items.some((item) => item.kind === "fileChange") ? (
+              <FileDiffIcon />
+            ) : firstTool?.kind === "toolCall" ? (
+              <ToolIcon tool={firstTool.tool} />
+            ) : items.some((item) => item.kind === "todoList") ? (
+              <ListTodoIcon />
+            ) : (
+              <BrainIcon />
+            )}
           </TraceIcon>
           <TraceTitle>{title}</TraceTitle>
         </TraceLine>
@@ -445,7 +458,7 @@ const SubagentRow = memo(function SubagentRow({ item, rowId }: { item: Subagent;
   return (
     <div className="my-1.5 overflow-hidden rounded-xl border">
       <button type="button" aria-expanded={open} onClick={() => setRow(!open)} className="flex min-h-12 w-full items-center gap-3 px-3.5 py-2 text-left hover:bg-muted/40">
-        <SubagentIcon className="size-4 shrink-0 text-muted-foreground" />
+        <SubagentIcon task={item.task} className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{item.title}</span>
           <span className="block truncate text-xs text-muted-foreground">
