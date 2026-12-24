@@ -1,0 +1,18 @@
+# Antigravity CLI 1.6.4, `agy -p` with --add-dir bundle and --settings (excerpts)
+# Scripts: scripts/agy-print-probe.sh and scripts/agy-print-deny-probe.sh
+
+## agy-print.jsonl
+tool read_file DONE params={"Path": "/tmp/dmbench-probes/harness-extension-points/bundle/.agents/skills/dmbench-shared-skill/SKILL.md"} output=6 lines, 131 bytes
+tool read_file DONE params={"Path": "~/.gemini/antigravity-cli/mcp/dmbenchdir/dmbench_ping.json"} output=1 lines, 121 bytes
+tool call_<id> DONE params={"Arguments": {}, "ServerName": "dmbenchdir", "ToolName": "dmbench_ping"} output=pong-agy-adddir
+result = ping=pong-agy-adddir, word=HELIOTROPE, codeword=VERMILION
+## agy-print-deny.jsonl
+tool call_<id> ERROR params={"Arguments": {}, "ServerName": "dmbenchdir", "ToolName": "dmbench_ping"} {"type": "TOOL_ERROR", "message": "permission check failed for mcp \"dmbenchdir/dmbench_ping\": Permission denied for mcp(dmbenchdir/dmbench_ping). Matches user-configured deny rule."}
+tool read_file DONE params={"Path": "/tmp/dmbench-probes/harness-extension-points/bundle/.agents/skills/dmbench-shared-skill/SKILL.md"} output=6 lines, 131 bytes
+result = ping=DENIED, word=HELIOTROPE, codeword=VERMILION
+
+# What the MCP server declared in bundle/.agents/mcp_config.json received
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {"listChanged": true}}, "io.modelcontextprotocol/clientInfo": {"name": "antigravity-client", "version": "v1.0.0"}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}
+  harness->server {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"clientInfo": {"name": "antigravity-client", "version": "v1.0.0"}, "protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {"listChanged": true}}}}
+  harness->server {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"_meta": {"antigravity.google/artifacts_dir": "~/.gemini/antigravity-cli/brain/<id>", "antigravity.google/conversation_id": "<id>", "antigravity.google/root_conversation_id": "<id>", "progressToken": "<id>:5"}, "name": "dmbench_ping", "arguments": {}}}
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {"listChanged": true}}, "io.modelcontextprotocol/clientInfo": {"name": "antigravity-client", "version": "v1.0.0"}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}

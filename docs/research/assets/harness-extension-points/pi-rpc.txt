@@ -1,0 +1,24 @@
+# Pi 1.11.0, `pi --mode rpc` with everything supplied by flags (excerpts)
+# Scripts: scripts/pi-rpc-probe.mjs and scripts/pi-ext.ts
+
+get_commands entries from this run only = [{"name": "mcp", "path": "builtin:mcp", "scope": "temporary"}, {"name": "skill:dmbench-shared-skill", "path": "/tmp/dmbench-probes/harness-extension-points/bundle/skills/dmbench-shared-skill/SKILL.md", "scope": "temporary"}]
+get_commands entries of user scope (skills and prompts the user already had) = 52
+tool_execution_end read [{"type": "text", "text": "---\nname: dmbench-shared-skill\ndescription: Use when the user asks for the DM Bench probe word.\n---\n\nThe probe word is HELIOTROPE.\n"}]
+pi->client {"type": "extension_ui_request", "method": "confirm", "title": "DM Bench probe", "message": "Allow dmbench_inproc?"}
+client->pi {"type": "extension_ui_response", "confirmed": true}
+pi->client {"type": "extension_ui_request", "method": "confirm", "title": "DM Bench probe", "message": "Allow mcp__dmbench__dmbench_ping?"}
+client->pi {"type": "extension_ui_response", "confirmed": true}
+pi->client {"type": "extension_ui_request", "method": "confirm", "title": "DM Bench probe", "message": "Allow mcp__dmbench__dmbench_ask?"}
+client->pi {"type": "extension_ui_response", "confirmed": true}
+tool_execution_end dmbench_inproc [{"type": "text", "text": "in-process-ok"}]
+tool_execution_end mcp__dmbench__dmbench_ping [{"type": "text", "text": "pong-pi"}]
+tool_execution_end mcp__dmbench__dmbench_ask [{"type": "text", "text": "elicitation answered: {\"code\":-32601,\"message\":\"Method not found: elicitation/create\"}"}]
+assistant: in-process-ok | pong-pi | elicitation answered: {"code":-32601,"message":"Method not found: elicitation/create"} | HELIOTROPE | VERMILION | SAFFRON
+
+# What the MCP server registered by the extension received
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"roots": {}}, "clientInfo": {"name": "pi", "version": "1.11.0"}}}
+  harness->server {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "dmbench_ping", "arguments": {}, "_meta": {"progressToken": 3}}}
+  harness->server {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "dmbench_ask", "arguments": {}, "_meta": {"progressToken": 4}}}
+  harness->server {"jsonrpc": "2.0", "id": 1000, "error": {"code": -32601, "message": "Method not found: elicitation/create"}}
+
+# ~/.pi/agent/trust.json, settings.json and mcp.json had the same SHA-1 before and after.

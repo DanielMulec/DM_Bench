@@ -1,0 +1,18 @@
+# Claude Code 2.1.358, `claude -p` with everything supplied by flags (excerpts)
+# Command: scripts/claude-probe.sh
+
+init.mcp_servers = [{"name": "dmbench", "status": "connected", "source": "dynamic"}]
+init.permissionMode = auto   (from the user settings, which were still loaded)
+init.plugins[dmbench] = [{"name": "dmbench-bundle", "source": "dmbench-bundle@inline"}]
+init.skills matching dmbench = ["dmbench-bundle:dmbench-shared-skill"]
+result = dmbench_ping: pong-claude-cli | dmbench_ask: elicitation answered: {"action":"cancel"} | probe word: HELIOTROPE | bundle instruction codeword: VERMILION
+
+# What the MCP server received
+  harness->server {"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "2.1.358", "description": "Anthropic's agentic coding tool", "websiteUrl": "https://claude.com/claude-code"}, "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": true}, "elicitation": {"form": {}, "url": {}}, "extensions": {"io.modelcontextprotocol/tasks": {}}}}}}
+  harness->server {"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"roots": {"listChanged": true}, "elicitation": {"form": {}, "url": {}}}, "clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "2.1.358", "description": "Anthropic's agentic coding tool", "websiteUrl": "https://claude.com/claude-code"}}, "jsonrpc": "2.0", "id": 0}
+  harness->server {"method": "tools/call", "params": {"name": "dmbench_ping", "arguments": {}, "_meta": {"claudecode/toolUseId": "toolu_<id>", "progressToken": 3}}, "jsonrpc": "2.0", "id": 3}
+  harness->server {"method": "tools/call", "params": {"name": "dmbench_ask", "arguments": {}, "_meta": {"claudecode/toolUseId": "toolu_<id>", "progressToken": 4}}, "jsonrpc": "2.0", "id": 4}
+  harness->server {"result": {"action": "cancel"}, "jsonrpc": "2.0", "id": 1000}
+
+# Hooks passed with --settings ran: hook_event_name values seen: SessionStart, PreToolUse
+# ~/.claude/settings.json and the user MCP list had the same SHA-1 before and after (checked by the first run).

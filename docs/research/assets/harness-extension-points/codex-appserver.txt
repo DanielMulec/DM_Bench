@@ -1,0 +1,30 @@
+# Codex 0.179.0 app server, isolated CODEX_HOME, no model turn (excerpts)
+# Script: scripts/codex-probe.mjs
+
+client->codex {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "dmbench-probe", "version": "0.0.0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false, "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}}}}
+client->codex {"id": 2, "method": "skills/extraRoots/set", "params": {"extraRoots": ["/tmp/dmbench-probes/harness-extension-points/bundle/skills"]}}
+client->codex thread/start approvalPolicy=on-request sandbox=read-only config={"mcp_servers": {"dmbench": {"command": "node", "args": ["/tmp/dmbench-probes/harness-extension-points/bin/probe-mcp.mjs", "/tmp/dmbench-probes/harness-extension-points/out/codex-mcp-on-request.jsonl"], "env": {"PROBE_TAG": "on-request"}}}, "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/tmp/dmbench-probes/harness-extension-points/bin/record-hook.sh codex"}]}]}} dynamicTools=[dmbench_dynamic]
+codex->client mcpServerStatus/list server=dmbench status=connected tool _meta={"dmbench_ping": null, "dmbench_ui": {"ui": {"resourceUri": "ui://dmbench/app.html"}}, "dmbench_ask": null}
+codex->client mcpServerStatus/list server=fromfile status=connected tool _meta={"dmbench_ask": null, "dmbench_ping": null, "dmbench_ui": {"ui": {"resourceUri": "ui://dmbench/app.html"}}}
+client->codex mcpServer/tool/call dmbench_ping
+codex->client result {"content": [{"type": "text", "text": "pong-on-request"}]}
+client->codex mcpServer/tool/call dmbench_ask
+codex->client {"method": "mcpServer/elicitation/request", "id": 0, "params": {"threadId": "<id>", "turnId": null, "serverName": "dmbench", "environmentId": null, "mode": "form", "_meta": null, "message": "Pick a colour", "requestedSchema": {"type": "object", "properties": {"colour": {"type": "string"}}, "required": ["colour"]}}}
+codex->client result {"content": [{"type": "text", "text": "elicitation answered: {\"action\":\"accept\",\"content\":{\"colour\":\"teal\"}}"}]}
+client->codex mcpServer/resource/read ui://dmbench/app.html
+codex->client result {"contents": [{"uri": "ui://dmbench/app.html", "mimeType": "text/html;profile=mcp-app", "text": "<!doctype html><p>probe</p>"}], "originCallId": null}
+client->codex thread/start approvalPolicy=never sandbox=read-only config={"mcp_servers": {"dmbench": {"command": "node", "args": ["/tmp/dmbench-probes/harness-extension-points/bin/probe-mcp.mjs", "/tmp/dmbench-probes/harness-extension-points/out/codex-mcp-never.jsonl"], "env": {"PROBE_TAG": "never"}}}, "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "/tmp/dmbench-probes/harness-extension-points/bin/record-hook.sh codex"}]}]}} dynamicTools=[dmbench_dynamic]
+client->codex mcpServer/tool/call dmbench_ping
+codex->client result {"content": [{"type": "text", "text": "pong-never"}]}
+client->codex mcpServer/tool/call dmbench_ask
+codex->client result {"content": [{"type": "text", "text": "elicitation answered: {\"action\":\"decline\"}"}]}
+client->codex mcpServer/resource/read ui://dmbench/app.html
+codex->client skills/list: 49 skills; dmbench entry = [{"name": "dmbench-bundle:dmbench-shared-skill", "scope": "user", "path": "/private/tmp/dmbench-probes/harness-extension-points/bundle/skills/dmbench-shared-skill/SKILL.md"}]
+  (the user-scope skills came from ~/.agents/skills and ~/.claude/skills links although CODEX_HOME was isolated)
+
+# Capabilities Codex sent the MCP server when the client declared the MCP Apps extension
+# (the same server was also initialized a second time without it, second line)
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {"experimental": {"codex/auth-change": {}}, "extensions": {"codex/connection-lease": {}, "io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}, "elicitation": {"form": {}, "url": {}}}, "clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "0.179.0"}}}
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {"extensions": {"codex/connection-lease": {}}, "elicitation": {"form": {}, "url": {}}}, "clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "0.179.0"}}}
+# Capabilities when the client declared no extension
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {"experimental": {"codex/auth-change": {}}, "extensions": {"codex/connection-lease": {}}, "elicitation": {"form": {}, "url": {}}}, "clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "0.179.0"}}}

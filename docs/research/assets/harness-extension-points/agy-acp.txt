@@ -1,0 +1,18 @@
+# Antigravity CLI 1.6.4, `agy acp` with a client-supplied MCP server (excerpts)
+# Script: scripts/agy-acp-mcp-probe.mjs
+
+client->agy {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientInfo": {"name": "dmbench-probe", "version": "0.0.0"}, "clientCapabilities": {"elicitation": {"form": {}}}}}
+agy->client agentCapabilities {"sessionCapabilities": {"resume": {}, "close": {}, "load": {}, "list": {}, "additionalDirectories": {}, "fork": {}}, "mcpCapabilities": {"http": true}, "_meta": {"antigravity": {"tier": true, "systemPrompt": {"append": true}, "autoReview": true, "turnUsage": true}}}
+client->agy {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/dmbench-probes/harness-extension-points/project-plain", "mcpServers": [{"name": "dmbench", "command": "/opt/homebrew/bin/node", "args": ["/tmp/dmbench-probes/harness-extension-points/bin/probe-mcp.mjs", "/tmp/dmbench-probes/harness-extension-points/out/agy-mcp-acp.jsonl"], "env": [{"name": "PROBE_TAG", "value": "agy-acp"}]}]}}
+agy->client tool_call read_file {"Path": "~/.gemini/antigravity-cli/mcp/dmbench/dmbench_ping.json"}
+agy->client tool_call read_file {"Path": "~/.gemini/antigravity-cli/mcp/dmbench/dmbench_ask.json"}
+agy->client tool_call call_<id> {"Arguments": {}, "ServerName": "dmbench", "ToolName": "dmbench_ping"}
+agy->client session/request_permission call_<id> options=['allow_once', 'reject_once']
+agy->client tool_call call_<id> {"Arguments": {}, "ServerName": "dmbench", "ToolName": "dmbench_ask"}
+agy->client session/request_permission call_<id> options=['allow_once', 'reject_once']
+agent text: pong-agy-acp | elicitation answered: {"action":"cancel"}
+
+# What that MCP server received (note: elicitation was answered "cancel" and never reached the ACP client)
+  harness->server {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {"listChanged": true}}, "io.modelcontextprotocol/clientInfo": {"name": "antigravity-client", "version": "v1.0.0"}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}
+  harness->server {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"clientInfo": {"name": "antigravity-client", "version": "v1.0.0"}, "protocolVersion": "2025-11-25", "capabilities": {"elicitation": {"form": {}, "url": {}}, "roots": {"listChanged": true}}}}
+  harness->server {"jsonrpc": "2.0", "id": 1000, "result": {"action": "cancel"}}

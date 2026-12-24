@@ -1,0 +1,19 @@
+# Antigravity CLI 1.6.4, `agy acp`: an additional directory and an appended system prompt (excerpts)
+# Script: scripts/agy-acp-dir-probe.mjs (the second run adds --include-default-customizations=false and a different prompt)
+
+## Run 1
+client->agy {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientInfo": {"name": "dmbench-probe", "version": "0.0.0"}, "clientCapabilities": {}}}
+agy->client agentCapabilities {"sessionCapabilities": {"resume": {}, "close": {}, "load": {}, "list": {}, "additionalDirectories": {}, "fork": {}}, "mcpCapabilities": {"http": true}, "_meta": {"antigravity": {"tier": true, "systemPrompt": {"append": true}, "autoReview": true, "turnUsage": true}}}
+client->agy {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/dmbench-probes/harness-extension-points/project-plain", "additionalDirectories": ["/tmp/dmbench-probes/harness-extension-points/agy/bundle-acp"], "mcpServers": [], "_meta": {"antigravity": {"systemPrompt": {"append": "The system prompt codeword is CERULEAN."}}}}}
+agy->client tool_call read_file {"Path": "/tmp/dmbench-probes/harness-extension-points/agy/bundle-acp/.agents/skills/dmbench-acpdir-skill/SKILL.md"}
+agent text: ping=NONE, word=BERGAMOT, rules=MAGENTA, system=CERULEAN
+hook declared in bundle-acp/.agents/hooks.json ran: PreInvocation
+
+## Run 2: agy acp --include-default-customizations=false
+client->agy {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientInfo": {"name": "dmbench-probe", "version": "0.0.0"}, "clientCapabilities": {}}}
+agy->client agentCapabilities {"sessionCapabilities": {"resume": {}, "close": {}, "load": {}, "list": {}, "additionalDirectories": {}, "fork": {}}, "mcpCapabilities": {"http": true}, "_meta": {"antigravity": {"tier": true, "systemPrompt": {"append": true}, "autoReview": true, "turnUsage": true}}}
+client->agy {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/tmp/dmbench-probes/harness-extension-points/project-plain", "additionalDirectories": ["/tmp/dmbench-probes/harness-extension-points/agy/bundle-acp"], "mcpServers": [], "_meta": {"antigravity": {"systemPrompt": {"append": "The system prompt codeword is CERULEAN."}}}}}
+agy->client tool_call call_<id> {"Arguments": {}, "ServerName": "dmbenchdir", "ToolName": "dmbench_ping"}
+agy->client session/request_permission call_<id> options=['allow_once', 'reject_once']
+agent text: ping=pong-agy-acpdir; skills=<user and built-in skills>, dmbench-acpdir-skill; mcp=cua, cua-driver.
+(skills other than dmbench-acpdir-skill and the servers cua, cua-driver are the user's own or built in)

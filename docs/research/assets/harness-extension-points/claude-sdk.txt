@@ -1,0 +1,14 @@
+# Claude Agent SDK driving claude 2.1.358, settingSources: [] (excerpts)
+# Script: scripts/claude-sdk-probe.mjs
+
+init {"mcp":[{"name":"dmbench","status":"connected","source":"dynamic"},{"name":"dmbench_host","status":"connected","source":"sdk"}],"permissionMode":"default","plugins":["dmbench-bundle","cc-plugin-agents-md","cc-plugin-telemetry","cc-plugin-privacy","cc-plugin-plugin-authoring","cc-plugin-flag-gate","cc-plugin-flag","cc-plugin-verbs"],"skills":["dmbench-bundle:dmbench-shared-skill"]}
+result in-process-ok pid=7408 | pong-claude-sdk | elicitation answered: {"action":"accept","content":{"colour":"teal"}} | VERMILION
+host saw {"hooks":["ToolSearch","mcp__dmbench_host__dmbench_inproc","mcp__dmbench__dmbench_ping","mcp__dmbench__dmbench_ask"],"canUseTool":["mcp__dmbench_host__dmbench_inproc","mcp__dmbench__dmbench_ping","mcp__dmbench__dmbench_ask"],"elicitation":[{"server":"dmbench","message":"Pick a colour","mode":"form"}],"inprocess":1}
+PROBE-DONE
+
+# What the stdio MCP server received
+  harness->server {"jsonrpc": "2.0", "id": "server-discover-probe-1", "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "2.1.358", "description": "Anthropic's agentic coding tool", "websiteUrl": "https://claude.com/claude-code"}, "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": true}, "elicitation": {"form": {}, "url": {}}, "extensions": {"io.modelcontextprotocol/tasks": {}}}}}}
+  harness->server {"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"roots": {"listChanged": true}, "elicitation": {"form": {}, "url": {}}}, "clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "2.1.358", "description": "Anthropic's agentic coding tool", "websiteUrl": "https://claude.com/claude-code"}}, "jsonrpc": "2.0", "id": 0}
+  harness->server {"method": "tools/call", "params": {"name": "dmbench_ping", "arguments": {}, "_meta": {"claudecode/toolUseId": "toolu_<id>", "progressToken": 3}}, "jsonrpc": "2.0", "id": 3}
+  harness->server {"method": "tools/call", "params": {"name": "dmbench_ask", "arguments": {}, "_meta": {"claudecode/toolUseId": "toolu_<id>", "progressToken": 4}}, "jsonrpc": "2.0", "id": 4}
+  harness->server {"result": {"action": "accept", "content": {"colour": "teal"}}, "jsonrpc": "2.0", "id": 1000}

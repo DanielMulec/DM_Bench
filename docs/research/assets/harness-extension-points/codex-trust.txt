@@ -1,0 +1,12 @@
+# Codex 0.179.0, isolated CODEX_HOME: elicitation under full access, project trust, and hook trust (excerpts)
+# Script: scripts/codex-probe2.mjs
+
+full-access elicitation: {"content":[{"type":"text","text":"elicitation answered: {\"action\":\"accept\",\"content\":{\"colour\":\"teal\"}}"}]}
+config.toml changed by thread/start: true
+added lines: 
+[projects."/private/tmp/dmbench-probes/harness-extension-points/project"]
+trust_level = "trusted"
+
+hooks/list with -c: [{"key":"/<session-flags>/config.toml:session_start:0:0","eventName":"sessionStart","handlerType":"command","command":"/tmp/dmbench-probes/harness-extension-points/bin/record-hook.sh codex","async":false,"matcher":null,"timeoutSec":600,"statusMessage":null,"additionalContextLimit":null,"sourcePath":"/<session-flags>/config.toml","source":"sessionFlags","pluginId":null,"environmentId":null,"displayOrder":0,"enabled":true,"isManaged":false,"currentHash":"sha256:f2c86d2099ede86c3f09b6889e1b7ff39926cff8237c75fc0030819b00e83432","trustStatus":"untrusted"}]
+hooks/list with -c trust: [{"key":"/<session-flags>/config.toml:session_start:0:0","source":"sessionFlags","trustStatus":"trusted"}]
+PROBE-DONE

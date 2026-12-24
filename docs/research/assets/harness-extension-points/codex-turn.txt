@@ -1,0 +1,11 @@
+# Codex 0.179.0 app server, one model turn on gpt-6-luna with the user sign-in, read-only sandbox, ephemeral (excerpts)
+# Script: scripts/codex-turn-probe.mjs
+
+codex->client hook/completed event=sessionStart source=sessionFlags status=completed
+codex->client item/tool/call dmbench_dynamic
+codex->client mcpServer/elicitation/request server=dmbench _meta.codex_approval_kind=mcp_tool_call persist=['session', 'always']
+codex->client mcpToolCall dmbench/dmbench_ping status=completed mcpAppUi=None
+codex->client agentMessage: dynamic-ok; pong-turn; HELIOTROPE; CERULEAN
+
+# Hooks from the user ~/.codex/hooks.json also ran in this session (source "user").
+# ~/.codex/config.toml had the same SHA-1 before and after.
