@@ -22,6 +22,16 @@ _Avoid_: Transcript, history, log
 **Project**:
 A folder on disk together with its **Sessions**.
 
+### Modules and Plugins
+
+**Module**:
+A part that DM Bench ships itself, such as the session view, a Kanban board or a **Harness Adapter**. A change inside one Module leaves every other Module working.
+_Avoid_: Feature, component, extension
+
+**Plugin**:
+A part that a user adds to a running DM Bench and that DM Bench did not ship.
+_Avoid_: Extension, add-on, module
+
 ### Host and Clients
 
 **Host**:
