@@ -1,0 +1,31 @@
+# Experiments: running the apps and harnesses
+
+For the agent about to say how T3 Code, Orca or a harness behaves. Launching and babysitting the subagent that does the run: `docs/agents/subagents.md`.
+
+## Observe behaviour, read structure
+
+The running app is the primary source for behaviour. The code under `references/` is the primary source for how that code is organised.
+
+- **Observe in the running app**: what the user sees and has to approve, what happens when something fails, what works without a restart, how long it takes, which processes exist.
+- **Read under `references/`**: what imports what, where state lives, which shapes a protocol accepts, what a rule in a config file says.
+
+Every behaviour claim that reaches Daniel is one of two things: observed, with its evidence file named, or marked "not run" with the reason it was only read.
+
+The installed app and the clone under `references/` can be different versions. Record both in the report.
+
+## What is on this machine
+
+- **Orca**: `/Applications/Orca.app`, with its `orca` command line inside the app bundle.
+- **T3 Code**: `/Applications/T3 Code (Beta).app` and the `t3` command.
+- **Harnesses**: `claude`, `agy`, `pi` and `codex` are on the path. GitHub Copilot is not installed.
+- **Scratch folder**: `~/Projekte/dm-bench-scratch/<probe name>/`. It is outside this checkout, and macOS leaves it alone where it empties `/tmp`.
+- **Evidence**: `references/snapshots/<date>/<probe name>/`, local only. The subagent creates `report.md` there in its first minutes and extends it after each step, next to the screenshots and command output it cites.
+
+## A run
+
+- **Who**: a background subagent, on the model `AGENTS.md` names for probes. An app it operates may sit in front on Daniel's screen.
+- **How**: the `cua-driver` skill drives a window, and an app's own command line where it has one. Harnesses run through Herdr.
+- **Daniel's real data**: Orca and T3 Code hold his real projects, sessions and settings. A probe works in test projects and in copies inside the scratch folder, and leaves his as it found them. At the end it removes what it installed, puts changed settings back, and reports anything that remains.
+- **A step only Daniel can take** (a system permission dialog, a sign-in): the subagent skips it, notes it in the report and goes on, and the launching agent tells Daniel.
+- **Antigravity**: run `agy` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Without it Antigravity updated itself during a probe.
+- **Starting `pi` itself** waits on Daniel: see Permissions in `docs/agents/subagents.md`.
