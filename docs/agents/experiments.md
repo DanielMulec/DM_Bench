@@ -2,14 +2,16 @@
 
 For the agent about to say how T3 Code, Orca or a harness behaves. Launching and babysitting the subagent that does the run: `docs/agents/subagents.md`.
 
-## Observe behaviour, read structure
+## Read first, run for the rest
 
-The running app is the primary source for behaviour. The code under `references/` is the primary source for how that code is organised.
+The code under `references/` is the first source, for behaviour too. A run costs time, Daniel's subscriptions and leftovers in his apps, so it is for what the code cannot answer well enough for the decision at hand.
 
-- **Observe in the running app**: what the user sees and has to approve, what happens when something fails, what works without a restart, how long it takes, which processes exist.
-- **Read under `references/`**: what imports what, where state lives, which shapes a protocol accepts, what a rule in a config file says.
+- **Read under `references/`**: what imports what, where state lives, which shapes a protocol accepts, what a rule in a config file says, and what the interface draws under which condition.
+- **Run the app** when reading leaves the decision open: what happens when something fails, what works without a restart, how long it takes, which processes exist, and what the installed version does where it may differ from the clone.
 
-Every behaviour claim that reaches Daniel is one of two things: observed, with its evidence file named, or marked "not run" with the reason it was only read.
+Before a run, write down what the records and the code already answer and the question that stays open, and tell Daniel both. The run is for that question alone.
+
+Every behaviour claim that reaches Daniel is one of two things: observed, with its evidence file named, or marked "not run" with the path and line it was read at.
 
 The installed app and the clone under `references/` can be different versions. Record both in the report.
 

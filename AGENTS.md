@@ -20,7 +20,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - **Background only:** every subagent runs in the background, also when a skill launches it, so Daniel and the launching agent can keep talking.
 - **Permissions and babysitting:** subagents run with every permission and never wait on Daniel. The launching agent checks each running child every 3 to 5 minutes with `scripts/babysit.sh` and sees its goal through to a delivered result. Read `docs/agents/subagents.md` before launching, and when a child stalls.
 - **Code review:** every sub-agent the `code-review` skill spawns runs on `openai/gpt-6.2-sol` at `medium`, also when `/implement` or `/implement-spec` invokes the skill.
-- **Primary source for behaviour:** what T3 Code, Orca or a harness does when it runs is observed in the running app, by a background subagent. How their code is organised is read under `references/`. A behaviour claim taken only from docs or code is reported as "not run". Read `docs/agents/experiments.md` before the first run.
+- **Read first, run for the rest:** how T3 Code, Orca or a harness behaves is read in the code under `references/`. A background subagent runs the app only for what the code cannot answer well enough for the decision at hand. A behaviour claim taken only from docs or code is reported as "not run". Read `docs/agents/experiments.md` before launching a run.
 
 ## Local reference material
 
