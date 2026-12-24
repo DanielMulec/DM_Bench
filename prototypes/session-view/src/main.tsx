@@ -21,7 +21,7 @@ function App() {
   return (
     <div className="flex h-dvh flex-col">
       <main className="min-h-0 flex-1">
-        {session ? <Variant session={session} /> : <p className="p-6 text-sm text-muted-foreground">Reading the recording</p>}
+        {session ? <Variant key={session.id} session={session} /> : <p className="p-6 text-sm text-muted-foreground">Reading the recording</p>}
       </main>
       <PrototypeBar />
     </div>

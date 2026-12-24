@@ -1,6 +1,6 @@
 import type { Session, SessionState } from "./types.ts"
 
-const screenshot = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="360" height="640" viewBox="0 0 360 640" font-family="sans-serif">
+export const screenshot = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="360" height="640" viewBox="0 0 360 640" font-family="sans-serif">
 <rect width="360" height="640" fill="#f4f1ea"/><rect width="360" height="72" fill="#1f3b4d"/><text x="20" y="46" fill="#fff" font-size="20" font-weight="600">Weather station</text>
 <rect x="20" y="96" width="320" height="150" rx="14" fill="#fff"/><text x="40" y="136" font-size="15" fill="#667">Outside</text><text x="40" y="206" font-size="60" font-weight="700" fill="#1f3b4d">-3.4°</text>
 <rect x="20" y="266" width="470" height="150" rx="14" fill="#fff"/><text x="40" y="306" font-size="15" fill="#667">Last 24 hours</text>
@@ -75,16 +75,15 @@ export type SidebarSession = {
   state: SessionState
   harness: "Claude Code" | "Codex" | "Pi"
   age: string
-  opens?: "recorded" | "made-up"
 }
 export type SidebarProject = { name: string; sessions: SidebarSession[] }
 
-/** Made up around the two Sessions that open. */
+/** Made up around the two Sessions that have content, `recorded` and `made-up`. */
 export const sidebarProjects: SidebarProject[] = [
   {
     name: "dm-bench",
     sessions: [
-      { id: "recorded", title: "Tests for the scripts and a docs site", state: "finished", harness: "Claude Code", age: "now", opens: "recorded" },
+      { id: "recorded", title: "Tests for the scripts and a docs site", state: "finished", harness: "Claude Code", age: "now" },
       { id: "d2", title: "Compare list libraries for long Sessions", state: "working", harness: "Codex", age: "4m" },
       { id: "d3", title: "Rename Thread to Session in the docs", state: "unread", harness: "Pi", age: "1h" },
       { id: "d4", title: "Pairing Link: how long is it valid", state: "finished", harness: "Claude Code", age: "2d" },
@@ -93,7 +92,7 @@ export const sidebarProjects: SidebarProject[] = [
   {
     name: "weather-station",
     sessions: [
-      { id: "made-up", title: "Every kind of Session Item (made up)", state: "finished", harness: "Claude Code", age: "3h", opens: "made-up" },
+      { id: "made-up", title: "Every kind of Session Item (made up)", state: "finished", harness: "Claude Code", age: "3h" },
       { id: "w2", title: "Move the sensor readings to SQLite", state: "waiting", harness: "Codex", age: "12m" },
       { id: "w3", title: "Night mode for the display", state: "finished", harness: "Claude Code", age: "5d" },
     ],

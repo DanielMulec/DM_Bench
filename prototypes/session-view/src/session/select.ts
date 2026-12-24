@@ -45,6 +45,7 @@ export const partsOfTurn = cached((turn: Turn) => {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
     if (item.kind === "assistantText") answer.unshift(item)
+    else if (item.kind === "userMessage" && item.notSent) continue
     else if (item.kind !== "usage" && item.kind !== "notice" && item.kind !== "suggestedMessage") break
   }
   const work = items.filter(

@@ -34,9 +34,7 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 ## Known weak spots
 
 - Two edits to one file in a Turn show as two sets of hunks, not as one combined diff.
-- The message box, Stop, New Session, attach and the suggested message do nothing.
 - Copy buttons do nothing on the phone: browsers offer no clipboard over plain http.
-- With `length=5` the made-up Session stays at its own length.
 
 ## Second pass: the gaps closed
 
@@ -52,6 +50,11 @@ Yes. A count over the whole recording gives 11,596 read messages for 11,596 line
 - **`check-records.py` in Turn 2** has its diff, +68 −9, labelled "diff rebuilt from the folder, not from the harness". `scripts/rebuild-shell-diffs.ts` takes it from the scratch clone (`3019689` to `3e7b2ab`). Checked: running the recorded command on the old file gives the clone's file byte for byte. It was the only project file a shell command edited; the generated pages under `site/`, which git ignores, are not shown.
 - **Line numbers before a change is allowed** are the real ones for all 15 edits. They come from `originalFile` in the recorded results, the file as it was right before each edit. DM Bench would have to read the file itself at that moment.
 - **Stop** ends the running Turn and the replay. The Turn then looks like the interrupted one in the recording (Turn 10): "You stopped this Turn", and "stopped after" with the time. A running tool call or subagent shows "stopped", and a Harness Request nobody answered goes away. The tokens are those of the finished model calls so far; the price is left out, because only the Harness knows it. Between two Turns, while only subagents work, Stop stops them. In A there is no Stop while a Harness Request takes the place of the message box; that is A's design and stays.
+- **New Session** opens an empty Session in the Project of the open Session, with the message box and its Harness Options. It appears in the sidebar and takes its title from the first message. Pressed again, it returns to the one that is still empty.
+- **Sending** adds the message as the first item of a new Turn, marked "not sent: prototype". While a Turn works, the message goes into that Turn, drawn like the two recorded examples. When only a subagent is still running, no Turn is working, so it becomes a new Turn. Enter sends and Shift+Enter starts a line; on a touch screen Enter starts a line. A text beginning with "/" is drawn as a Slash Command. Messages and drafts survive a change of variant and are gone after a reload; restarting the live replay drops the ones sent in it.
+- **Attach** adds the same drawn screenshot each time, with a button to remove it. There is no file picker.
+- **The suggested message** goes into the message box, after any text already there, and disappears once a message is sent.
+- **Found besides:** `length=5` did nothing in the made-up Session and now repeats it. Length and Rewound are hidden in the prototype bar where they have no effect. Picked Harness Options no longer carry over to the next Session. A sidebar entry without content shows its own title and is in the URL.
 
 ## Measured
 

@@ -7,7 +7,8 @@ export type Variant = "A" | "B" | "C"
 /** Everything the prototype bar switches. It lives in the URL, so a reload or a shared link shows the same thing. */
 export type Settings = {
   variant: Variant
-  session: "recorded" | "made-up" | "sidebar-only"
+  /** `recorded`, `made-up`, another entry of the sidebar, or `new-<n>-<Project>`. */
+  session: string
   mode: "finished" | "live"
   turn: number
   speed: 1 | 4 | 16

@@ -25,14 +25,16 @@ import { Diff, LineCounts } from "@/leaf/diff"
 import { ContextRing, HarnessOptionMenu } from "@/leaf/harness-options"
 import { Chevron, StatusMark, SubagentIcon, TodoLines, TodoMark, ToolIcon } from "@/leaf/marks"
 import { Markdown } from "@/leaf/markdown"
+import { AttachedImages, MessageField, NOT_SENT, useMessageBox } from "@/leaf/message-box"
 import { Output } from "@/leaf/output"
 import { AnsweredQuestions, RequestAnswers, RequestDetail, RequestQuestions } from "@/leaf/request"
 import { SessionList } from "@/leaf/session-list"
-import { ProjectSidebar, SidebarOnlySession, SidebarSheet } from "@/leaf/sidebar"
+import { EmptySession, ProjectSidebar, SidebarOnlySession, SidebarSheet } from "@/leaf/sidebar"
 import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { useMedia } from "@/leaf/use-media"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
+import { attachImage, takeSuggestion } from "@/session/draft"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
 import { stopTurn, useNow } from "@/session/replay"
 import {
@@ -127,7 +129,7 @@ const rowsOfTurn = rowsPerTurn((turn, session, key): Row[] => {
   for (const item of parts.answer) rows.push({ ...base(item.id), row: "text", item, answer: true })
   for (const item of parts.notices) rows.push({ ...base(item.id), row: "notice", item })
   if (changedFiles(turn).length) rows.push({ ...base("files"), row: "files", turn })
-  rows.push({ ...base("footer"), row: "footer", turn, at: clock(session, turn.endedAt ?? turn.startedAt), answer: parts.answer.map((item) => item.text).join("\n\n") })
+  if (parts.usage) rows.push({ ...base("footer"), row: "footer", turn, at: clock(session, turn.endedAt ?? turn.startedAt), answer: parts.answer.map((item) => item.text).join("\n\n") })
   for (const item of parts.suggestions) {
     if (item.kind === "suggestedMessage") rows.push({ ...base(item.id), row: "suggested", text: item.text })
   }
@@ -174,7 +176,7 @@ export function VariantA({ session }: { session: Session }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2 px-4 max-md:px-3">
           <SidebarSheet attention>{(close) => <ProjectSidebar state={state} onPick={close} />}</SidebarSheet>
-          <h1 className="min-w-0 truncate text-sm font-medium">{settings.session === "sidebar-only" ? "Made-up Session" : session.title}</h1>
+          <h1 className="min-w-0 truncate text-sm font-medium">{session.title}</h1>
           <Button
             variant="ghost"
             size="sm"
@@ -187,13 +189,17 @@ export function VariantA({ session }: { session: Session }) {
             <span className="max-md:sr-only">Changes</span>
           </Button>
         </header>
-        {settings.session === "sidebar-only" ? (
+        {session.made === "sidebarOnly" ? (
           <SidebarOnlySession />
         ) : (
           <>
-            <SessionList rows={rows} keepsPlace className="mx-auto w-full max-w-[46rem] px-4">
-              {(row) => <RowView row={row} onOpenFile={openFile} />}
-            </SessionList>
+            {session.turns.length || session.made !== "new" ? (
+              <SessionList rows={rows} keepsPlace className="mx-auto w-full max-w-[46rem] px-4">
+                {(row) => <RowView row={row} onOpenFile={openFile} />}
+              </SessionList>
+            ) : (
+              <EmptySession project={session.project} className="mx-auto w-full max-w-[46rem] px-7 max-md:px-5" />
+            )}
             <Dock session={session} pending={pending} />
           </>
         )}
@@ -249,7 +255,7 @@ function rowContent(row: Row, onOpenFile: OpenFile): ReactNode {
       return <Footer turn={row.turn} at={row.at} answer={row.answer} />
     case "suggested":
       return (
-        <button type="button" className="mb-2 flex w-full items-center gap-3 rounded-xl border border-dashed px-3.5 py-2.5 text-left text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground">
+        <button type="button" onClick={() => takeSuggestion(row.text)} className="mb-2 flex w-full items-center gap-3 rounded-xl border border-dashed px-3.5 py-2.5 text-left text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground">
           <span className="min-w-0 flex-1">{row.text}</span>
           <ArrowUpIcon className="size-4 shrink-0" />
         </button>
@@ -275,17 +281,23 @@ const MessageRow = memo(function MessageRow({ message, rewoundLabel }: { message
       <MessageContent className="items-end gap-1.5">
         {rewoundLabel && <span className="text-xs text-muted-foreground">Rewound from here</span>}
         {message.images?.map((image) => <img key={image.alt} src={image.src} alt={image.alt} className="max-h-56 rounded-xl border" />)}
-        <Bubble align="end" variant="muted" className="max-w-[85%]">
-          <BubbleContent className={cn("rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap", message.slashCommand && "font-mono text-sm")}>
-            {long && !whole ? `${message.text.slice(0, 520).trimEnd()}…` : message.text}
-            {long && (
-              <button type="button" className="mt-1 block text-[13px] text-muted-foreground hover:text-foreground" onClick={() => setWhole(!whole)}>
-                {whole ? "Show less" : "Show all"}
-              </button>
-            )}
-          </BubbleContent>
-        </Bubble>
-        {message.whileWorking && <span className="px-1 text-xs text-muted-foreground">Sent while Claude was working</span>}
+        {message.text && (
+          <Bubble align="end" variant="muted" className="max-w-[85%]">
+            <BubbleContent className={cn("rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap", message.slashCommand && "font-mono text-sm")}>
+              {long && !whole ? `${message.text.slice(0, 520).trimEnd()}…` : message.text}
+              {long && (
+                <button type="button" className="mt-1 block text-[13px] text-muted-foreground hover:text-foreground" onClick={() => setWhole(!whole)}>
+                  {whole ? "Show less" : "Show all"}
+                </button>
+              )}
+            </BubbleContent>
+          </Bubble>
+        )}
+        {(message.whileWorking || message.notSent) && (
+          <span className="px-1 text-xs text-muted-foreground">
+            {message.notSent ? (message.whileWorking ? `Added while Claude was working, ${NOT_SENT}` : NOT_SENT) : "Sent while Claude was working"}
+          </span>
+        )}
       </MessageContent>
     </Message>
   )
@@ -741,19 +753,18 @@ function RequestInPlace({ pending }: { pending: PendingRequest[] }) {
 }
 
 function MessageBox({ session, working }: { session: Session; working: boolean }) {
-  const [draft, setDraft] = useState("")
+  const { text, images, empty, send } = useMessageBox()
   return (
     <div className="rounded-2xl border bg-card shadow-lg focus-within:border-foreground/25">
-      <textarea
-        aria-label="Message"
-        rows={1}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+      <AttachedImages images={images} className="px-4 pt-4" />
+      <MessageField
+        text={text}
+        onSend={send}
         placeholder={working ? "Add something while Claude works" : "Message Claude, or / for a Slash Command"}
         className="field-sizing-content max-h-[30dvh] min-h-11 w-full resize-none bg-transparent px-4 pt-3 text-[15px] outline-none placeholder:text-muted-foreground/80"
       />
       <div className="flex items-center gap-0.5 px-2 pb-2">
-        <Button variant="ghost" size="icon-sm" aria-label="Attach a file" className="text-muted-foreground max-md:size-9">
+        <Button variant="ghost" size="icon-sm" aria-label="Attach a file" onClick={attachImage} className="text-muted-foreground max-md:size-9">
           <PlusIcon />
         </Button>
         <HarnessOptionMenu option="permissionMode" value={session.permissionMode} icon={<ShieldIcon className="size-3.5" />} hideName />
@@ -761,12 +772,12 @@ function MessageBox({ session, working }: { session: Session; working: boolean }
         <ContextRing used={session.contextTokens} size={session.contextWindow} weekly={session.weeklyLimitUsed} />
         <HarnessOptionMenu option="model" value={session.model} />
         <HarnessOptionMenu option="thinking" value="high" className="max-sm:px-1" />
-        {working && !draft ? (
+        {working && empty ? (
           <Button size="icon-sm" aria-label="Stop" onClick={stopTurn} className="ml-1 rounded-full max-md:size-9">
             <SquareIcon className="size-3 fill-current" />
           </Button>
         ) : (
-          <Button size="icon-sm" aria-label="Send" disabled={!draft} className="ml-1 rounded-full max-md:size-9">
+          <Button size="icon-sm" aria-label="Send" disabled={empty} onClick={send} className="ml-1 rounded-full max-md:size-9">
             <ArrowUpIcon />
           </Button>
         )}

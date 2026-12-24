@@ -20,15 +20,17 @@ import { Diff, LineCounts } from "@/leaf/diff"
 import { ContextRing, HarnessOptionMenu } from "@/leaf/harness-options"
 import { Chevron, Spinner, StatusMark, SubagentIcon, TodoLines, ToolIcon } from "@/leaf/marks"
 import { Markdown } from "@/leaf/markdown"
+import { AttachedImages, MessageField, NOT_SENT, useMessageBox } from "@/leaf/message-box"
 import { Output } from "@/leaf/output"
 import { AnsweredQuestions, RequestAnswers, RequestDetail, RequestQuestions } from "@/leaf/request"
 import { SessionList, turnInView } from "@/leaf/session-list"
-import { ProjectSidebar, SidebarOnlySession, SidebarSheet } from "@/leaf/sidebar"
+import { EmptySession, ProjectSidebar, SidebarOnlySession, SidebarSheet } from "@/leaf/sidebar"
 import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { useMedia } from "@/leaf/use-media"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
 import { endOfHunk } from "@/session/diff"
+import { attachImage, takeSuggestion } from "@/session/draft"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
 import { stopTurn, useNow } from "@/session/replay"
 import {
@@ -170,15 +172,19 @@ export function VariantC({ session }: { session: Session }) {
 
   const conversation = (
     <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <SessionList
-        rows={rows}
-        keepsPlace
-        jumpLabel={pending.length ? "Waiting for you" : "Latest"}
-        jumpClassName={pending.length ? "border-waiting/50 text-waiting" : undefined}
-        className="mx-auto w-full max-w-[42rem] px-5 max-md:px-4"
-      >
-        {(row) => <TalkRowView row={row} selected={split && row.turnId === selected?.id} onPick={pick} />}
-      </SessionList>
+      {session.turns.length || session.made !== "new" ? (
+        <SessionList
+          rows={rows}
+          keepsPlace
+          jumpLabel={pending.length ? "Waiting for you" : "Latest"}
+          jumpClassName={pending.length ? "border-waiting/50 text-waiting" : undefined}
+          className="mx-auto w-full max-w-[42rem] px-5 max-md:px-4"
+        >
+          {(row) => <TalkRowView row={row} selected={split && row.turnId === selected?.id} onPick={pick} />}
+        </SessionList>
+      ) : (
+        <EmptySession project={session.project} className="mx-auto w-full max-w-[42rem] px-6 max-md:px-4" />
+      )}
       <Reply session={session} state={state} pending={pending} />
     </section>
   )
@@ -198,9 +204,9 @@ export function VariantC({ session }: { session: Session }) {
           <span className="contents lg:hidden [&_button]:md:inline-flex! [&_button]:lg:hidden!">
             <SidebarSheet attention>{(close) => <ProjectSidebar state={state} onPick={close} />}</SidebarSheet>
           </span>
-          <h1 className="min-w-0 truncate text-sm font-medium">{settings.session === "sidebar-only" ? "Made-up Session" : session.title}</h1>
+          <h1 className="min-w-0 truncate text-sm font-medium">{session.title}</h1>
         </header>
-        {settings.session === "sidebar-only" ? (
+        {session.made === "sidebarOnly" ? (
           <SidebarOnlySession />
         ) : split ? (
           <div className="flex min-h-0 flex-1">
@@ -245,7 +251,10 @@ function talkContent(row: TalkRow, selected: boolean, onPick: (turn: Turn) => vo
       return (
         <div className={cn("pb-2.5", row.message.whileWorking ? "pt-3" : "pt-7")}>
           {row.rewoundLabel && <p className="mb-2 text-xs text-muted-foreground">Rewound from here</p>}
-          <p className="mb-1 text-xs font-medium text-muted-foreground">{row.message.whileWorking ? "You, while Claude was working" : "You"}</p>
+          <p className="mb-1 text-xs font-medium text-muted-foreground">
+            {row.message.whileWorking ? "You, while Claude was working" : "You"}
+            {row.message.notSent && `, ${NOT_SENT}`}
+          </p>
           {row.message.images?.map((image) => <img key={image.alt} src={image.src} alt={image.alt} className="mb-2 max-h-48 rounded-lg border" />)}
           <p className={cn("text-[15px] leading-relaxed font-medium whitespace-pre-wrap", row.message.slashCommand && "font-mono text-sm")}>{row.message.text}</p>
         </div>
@@ -265,7 +274,7 @@ function talkContent(row: TalkRow, selected: boolean, onPick: (turn: Turn) => vo
       return <TalkNotice rowId={row.id} notice={row.item} />
     case "suggested":
       return (
-        <button type="button" className="mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-left text-sm text-muted-foreground hover:text-foreground">
+        <button type="button" onClick={() => takeSuggestion(row.text)} className="mt-3 flex w-full items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-left text-sm text-muted-foreground hover:text-foreground">
           <span className="min-w-0 flex-1">{row.text}</span>
           <ArrowUpIcon className="size-4 shrink-0" />
         </button>
@@ -438,7 +447,7 @@ function TalkNotice({ rowId, notice }: { rowId: string; notice: Notice }) {
 }
 
 function Reply({ session, state, pending }: { session: Session; state: ReturnType<typeof stateOfSession>; pending: PendingRequest[] }) {
-  const [draft, setDraft] = useState("")
+  const { text, images, empty, send } = useMessageBox()
   const subagents = runningSubagents(session)
   const working = state !== "finished"
   return (
@@ -448,27 +457,28 @@ function Reply({ session, state, pending }: { session: Session; state: ReturnTyp
           <Spinner className="size-3" /> {subagents.length === 1 ? `${subagents[0].title}: still working` : `${subagents.length} subagents are still working`}
         </p>
       )}
-      <div className="flex items-end gap-1.5 rounded-lg border bg-card p-1.5 focus-within:border-foreground/25">
-        <Button variant="ghost" size="icon-sm" aria-label="Attach a file" className="text-muted-foreground max-md:size-9">
-          <PlusIcon />
-        </Button>
-        <textarea
-          aria-label="Message"
-          rows={1}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder={pending.length ? "Or tell Claude what to do instead" : working ? "Add something while Claude works" : "Reply to Claude"}
-          className="field-sizing-content max-h-[30dvh] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-muted-foreground/80 max-md:min-h-9 max-md:py-2 max-md:text-base"
-        />
-        {working && !draft ? (
-          <Button variant="secondary" size="icon-sm" aria-label="Stop" onClick={stopTurn} className="max-md:size-9">
-            <SquareIcon className="size-3 fill-current" />
+      <div className="rounded-lg border bg-card p-1.5 focus-within:border-foreground/25">
+        <AttachedImages images={images} className="px-1.5 pt-2 pb-2.5" />
+        <div className="flex items-end gap-1.5">
+          <Button variant="ghost" size="icon-sm" aria-label="Attach a file" onClick={attachImage} className="text-muted-foreground max-md:size-9">
+            <PlusIcon />
           </Button>
-        ) : (
-          <Button size="icon-sm" aria-label="Send" disabled={!draft} className="max-md:size-9">
-            <ArrowUpIcon />
-          </Button>
-        )}
+          <MessageField
+            text={text}
+            onSend={send}
+            placeholder={pending.length ? "Or tell Claude what to do instead" : working ? "Add something while Claude works" : session.turns.length ? "Reply to Claude" : "Message Claude"}
+            className="field-sizing-content max-h-[30dvh] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-muted-foreground/80 max-md:min-h-9 max-md:py-2 max-md:text-base"
+          />
+          {working && empty ? (
+            <Button variant="secondary" size="icon-sm" aria-label="Stop" onClick={stopTurn} className="max-md:size-9">
+              <SquareIcon className="size-3 fill-current" />
+            </Button>
+          ) : (
+            <Button size="icon-sm" aria-label="Send" disabled={empty} onClick={send} className="max-md:size-9">
+              <ArrowUpIcon />
+            </Button>
+          )}
+        </div>
       </div>
       <div className="-mx-1 flex items-center">
         <HarnessOptionMenu option="model" value={session.model} className="text-xs" />

@@ -7,17 +7,18 @@ import { Diff, LineCounts } from "@/leaf/diff"
 import { ContextRing, HarnessOptionMenu } from "@/leaf/harness-options"
 import { Chevron, SessionStateMark, Spinner, StatusMark, SubagentIcon, TodoLines, ToolIcon } from "@/leaf/marks"
 import { Markdown } from "@/leaf/markdown"
+import { AttachedImages, MessageField, NOT_SENT, useMessageBox } from "@/leaf/message-box"
 import { Output } from "@/leaf/output"
 import { AnsweredQuestions, RequestAnswers, RequestDetail, RequestQuestions } from "@/leaf/request"
 import { SessionList } from "@/leaf/session-list"
-import { SidebarHead, SidebarOnlySession, SidebarSheet, stateInSidebar, useOpenedSession } from "@/leaf/sidebar"
+import { EmptySession, SidebarHead, SidebarOnlySession, SidebarSheet, stateInSidebar, useOpenedSession } from "@/leaf/sidebar"
 import { Raw, TurnDetails } from "@/leaf/turn-details"
 import { cn } from "@/lib/utils"
 import { useSettings } from "@/prototype/settings"
-import { sidebarProjects } from "@/session/made-up"
+import { attachImage, takeSuggestion } from "@/session/draft"
 import { endOfHunk } from "@/session/diff"
 import { isOpen, setOpen, useOpen, useOpenVersion } from "@/session/open-state"
-import { stopTurn, useNow } from "@/session/replay"
+import { stopTurn, useNow, useSidebarProjects } from "@/session/replay"
 import {
   clock,
   currentActivity,
@@ -92,7 +93,6 @@ export function VariantB({ session }: { session: Session }) {
   }, [session, settings.rewound, openVersion])
   const state = stateOfSession(session)
   const pending = pendingRequests(session)
-  const project = sidebarProjects.find((entry) => entry.name === session.project)
 
   const showPending = ({ request, turn }: PendingRequest) => {
     const holder = turn.items.find((item) => item === request || (item.kind === "subagent" && item.items.includes(request)))
@@ -108,23 +108,27 @@ export function VariantB({ session }: { session: Session }) {
         <header className="flex h-10 shrink-0 items-center gap-2 border-b px-4 text-[13px] max-md:h-12 max-md:px-3">
           <SidebarSheet attention>{(close) => <StateSidebar state={state} onPick={close} />}</SidebarSheet>
           {state !== "finished" && <SessionStateMark state={state} />}
-          <span className="shrink-0 text-muted-foreground max-md:hidden">{settings.session !== "sidebar-only" && project?.name}</span>
-          <h1 className="min-w-0 truncate font-medium">{settings.session === "sidebar-only" ? "Made-up Session" : session.title}</h1>
+          <span className="shrink-0 text-muted-foreground max-md:hidden">{session.project}</span>
+          <h1 className="min-w-0 truncate font-medium">{session.title}</h1>
         </header>
-        {settings.session === "sidebar-only" ? (
+        {session.made === "sidebarOnly" ? (
           <SidebarOnlySession />
         ) : (
           <>
-            <SessionList
-              rows={rows}
-              keepsPlace
-              showRow={shown}
-              jumpLabel={pending.length ? "Waiting for you" : "Latest"}
-              jumpClassName={pending.length ? "border-waiting/50 text-waiting" : undefined}
-              className="w-full max-w-[64rem] pr-4 pl-3 max-md:px-3"
-            >
-              {(row) => <RowView row={row} />}
-            </SessionList>
+            {session.turns.length || session.made !== "new" ? (
+              <SessionList
+                rows={rows}
+                keepsPlace
+                showRow={shown}
+                jumpLabel={pending.length ? "Waiting for you" : "Latest"}
+                jumpClassName={pending.length ? "border-waiting/50 text-waiting" : undefined}
+                className="w-full max-w-[64rem] pr-4 pl-3 max-md:px-3"
+              >
+                {(row) => <RowView row={row} />}
+              </SessionList>
+            ) : (
+              <EmptySession project={session.project} className="w-full max-w-[64rem] px-3 md:pl-[4.75rem]" />
+            )}
             <MessageLine session={session} working={state !== "finished"} pending={pending} onShow={showPending} />
           </>
         )}
@@ -136,6 +140,7 @@ export function VariantB({ session }: { session: Session }) {
 /** One list across Projects. What needs you comes first. */
 function StateSidebar({ state, onPick }: { state: SessionState; onPick?: () => void }) {
   const { opened, openSession } = useOpenedSession()
+  const sidebarProjects = useSidebarProjects()
   const entries = sidebarProjects.flatMap((project) => project.sessions.map((entry) => ({ entry, project: project.name, state: stateInSidebar(entry, state) })))
   const groups: [string, SessionState[]][] = [
     ["Waiting for you", ["waiting"]],
@@ -144,7 +149,7 @@ function StateSidebar({ state, onPick }: { state: SessionState; onPick?: () => v
   ]
   return (
     <nav aria-label="Sessions by state" className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
-      <SidebarHead />
+      <SidebarHead onPick={onPick} />
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         {groups.map(([name, states]) => {
           const members = entries.filter((row) => states.includes(row.state)).sort((a, b) => states.indexOf(a.state) - states.indexOf(b.state))
@@ -251,7 +256,8 @@ const ItemRow = memo(function ItemRow({
         <Line time={time} icon={item.whileWorking ? <CornerDownRightIcon className="size-3.5" /> : undefined} className="pt-4 pb-1.5">
           <div className="rounded-md border-l-2 border-foreground/70 bg-foreground/[0.06] px-3 py-2">
             {item.images?.map((image) => <img key={image.alt} src={image.src} alt={image.alt} className="mb-2 max-h-40 rounded-md border" />)}
-            <p className={cn("text-sm leading-relaxed whitespace-pre-wrap", item.slashCommand && "font-mono text-[13px]")}>{item.text}</p>
+            {item.text && <p className={cn("text-sm leading-relaxed whitespace-pre-wrap", item.slashCommand && "font-mono text-[13px]")}>{item.text}</p>}
+            {item.notSent && <p className="mt-1 text-xs text-muted-foreground">{item.whileWorking ? `Added while Claude was working, ${NOT_SENT}` : NOT_SENT}</p>}
           </div>
         </Line>
       )
@@ -358,7 +364,7 @@ const ItemRow = memo(function ItemRow({
     case "suggestedMessage":
       return (
         <Line time={time} icon={<ArrowUpIcon className="size-3.5" />}>
-          <button type="button" className="rounded-md border border-dashed px-3 py-1.5 text-left text-[13px] text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => takeSuggestion(item.text)} className="rounded-md border border-dashed px-3 py-1.5 text-left text-[13px] text-muted-foreground hover:text-foreground">
             {item.text}
           </button>
         </Line>
@@ -541,7 +547,7 @@ function LiveLine({ turn }: { turn: Turn }) {
 
 /** The message box as the last line of the list, not as a card. */
 function MessageLine({ session, working, pending, onShow }: { session: Session; working: boolean; pending: PendingRequest[]; onShow: (pending: PendingRequest) => void }) {
-  const [draft, setDraft] = useState("")
+  const { text, images, empty, send } = useMessageBox()
   const subagents = runningSubagents(session)
   // A request of a subagent sits further up, at the subagent's row.
   const elsewhere = pending.filter((entry) => entry.request.askedBy)
@@ -563,27 +569,26 @@ function MessageLine({ session, working, pending, onShow }: { session: Session; 
             <Spinner className="size-3" /> {subagents.length === 1 ? `${subagents[0].title}: still working` : `${subagents.length} subagents are still working`}
           </p>
         )}
+        <AttachedImages images={images} className="pt-3.5" />
         <div className="flex items-end gap-2 pt-1.5">
-          <textarea
-            aria-label="Message"
-            rows={1}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+          <MessageField
+            text={text}
+            onSend={send}
             placeholder={working ? "Add something while Claude works" : "Message, or / for a Slash Command"}
             className="field-sizing-content max-h-[30dvh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground/80 max-md:text-base"
           />
-          {working && !draft ? (
+          {working && empty ? (
             <Button variant="outline" size="sm" className="mb-0.5 min-h-8 max-md:min-h-9" onClick={stopTurn}>
               <SquareIcon className="size-2.5 fill-current" /> Stop
             </Button>
           ) : (
-            <Button size="sm" disabled={!draft} className="mb-0.5 min-h-8 max-md:min-h-9">
+            <Button size="sm" disabled={empty} onClick={send} className="mb-0.5 min-h-8 max-md:min-h-9">
               Send
             </Button>
           )}
         </div>
         <div className="-ml-2 flex items-center pb-1">
-          <Button variant="ghost" size="icon-sm" aria-label="Attach a file" className="text-muted-foreground">
+          <Button variant="ghost" size="icon-sm" aria-label="Attach a file" onClick={attachImage} className="text-muted-foreground">
             <PaperclipIcon className="size-3.5" />
           </Button>
           <HarnessOptionMenu option="model" value={session.model} className="text-xs" />

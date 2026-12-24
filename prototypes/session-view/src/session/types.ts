@@ -14,6 +14,8 @@ export type UserMessage = Base & {
   text: string
   /** Sent while the Turn was already working. */
   whileWorking?: boolean
+  /** Written in the prototype. No Harness got it. */
+  notSent?: boolean
   slashCommand?: boolean
   images?: { src: string; alt: string }[]
 }
@@ -128,10 +130,14 @@ export type Turn = {
   items: SessionItem[]
   signals: Signal[]
   rewound?: boolean
+  /** Made by a message written in the prototype; nothing in the recording belongs to it. */
+  own?: boolean
 }
 
 export type Session = {
   id: string
+  /** An empty Session made with New Session, or one of the sidebar entries that have no content. */
+  made?: "new" | "sidebarOnly"
   title: string
   project: string
   /** Wall clock of t = 0. */

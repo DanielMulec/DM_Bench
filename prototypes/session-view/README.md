@@ -24,7 +24,7 @@ Both listen on port 5199 on all interfaces: http://localhost:5199 on the Mac, ht
 
 The yellow bar is not part of any design. `←` and `→` switch the variant. In the live replay it can pause, start again and hold at the next Harness Request (the hand). An answer button in a Harness Request plays the answer that was recorded, whichever button it is. Its two numbers are the longest frame and the count of frames over 50 ms in the last five seconds.
 
-Everything the bar switches is in the URL: `variant`, `session` (`recorded`, `made-up`), `mode` (`finished`, `live`), `turn`, `speed` (1, 4, 16), `length` (1, 5), `rewound` (`hidden`, `fold`, `dimmed`), `theme`.
+Everything the bar switches is in the URL: `variant`, `session` (`recorded`, `made-up`, a new one such as `new-1-dm-bench`, or another sidebar entry), `mode` (`finished`, `live`), `turn`, `speed` (1, 4, 16), `length` (1, 5), `rewound` (`hidden`, `fold`, `dimmed`), `theme`.
 
 ## The recording
 

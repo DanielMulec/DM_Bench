@@ -8,6 +8,9 @@ const TOP_SPACE = 20
 
 /** Where the reader is, so that switching the variant keeps the same Turn in view. */
 const place: { turnId?: string; atEnd: boolean } = { atEnd: true }
+const lists = new Set<() => void>()
+/** After sending: back to the end of the conversation, wherever the reader was. */
+export const followEnd = () => lists.forEach((toEnd) => toEnd())
 export const turnInView = () => (place.atEnd ? null : (place.turnId ?? null))
 
 /**
@@ -74,6 +77,16 @@ export function SessionList<Row extends { id: string; turnId: string }>({
     list.current?.scrollToIndex(index, { align: "center" })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showRow])
+
+  useEffect(() => {
+    if (!keepsPlace) return
+    const toEnd = () => {
+      following.current = true
+      scroller.current!.scrollTop = scroller.current!.scrollHeight
+    }
+    lists.add(toEnd)
+    return () => void lists.delete(toEnd)
+  }, [keepsPlace])
 
   const onScroll = () => {
     const element = scroller.current!

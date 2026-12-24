@@ -13,6 +13,7 @@ import type {
   ToolCall,
   ToolKind,
   Turn,
+  UserMessage,
 } from "./types.ts"
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the recording is read as is; its shapes are in the capture report. */
@@ -75,9 +76,14 @@ export class SessionBuilder {
   private counter = 0
   private now = 0
 
-  private get turn() {
-    return this.session.turns.at(-1)
+  /** The Turn the recording is in. Turns of messages written in the prototype are passed over. */
+  private get index() {
+    return this.session.turns.findLastIndex((turn) => !turn.own)
   }
+  private get turn(): Turn | undefined {
+    return this.session.turns[this.index]
+  }
+  private recordedTurns = 0
 
   read(line: RecordedLine) {
     this.now = line.t
@@ -110,13 +116,12 @@ export class SessionBuilder {
 
   private signal(type: string, shownAs: string, raw: unknown) {
     this.note(type, shownAs)
-    const turns = this.session.turns
-    if (!turns.length) return this.early.push({ type, shownAs, count: 1, first: raw })
-    const turn = turns[turns.length - 1]
+    const turn = this.turn
+    if (!turn) return this.early.push({ type, shownAs, count: 1, first: raw })
     const signals: Signal[] = turn.signals.some((signal) => signal.type === type)
       ? turn.signals.map((signal) => (signal.type === type ? { ...signal, count: signal.count + 1 } : signal))
       : [...turn.signals, { type, shownAs, count: 1, first: raw }]
-    this.patchTurn(turns.length - 1, { signals })
+    this.patchTurn(this.index, { signals })
   }
   private early: Signal[] = []
 
@@ -128,8 +133,9 @@ export class SessionBuilder {
 
   private startTurn(startedBy: Turn["startedBy"]) {
     const number = this.session.turns.length + 1
-    if (number === Math.max(...REWOUND_TURNS) + 1) {
-      for (const rewound of REWOUND_TURNS) this.patchTurn(rewound - 1, { rewound: true })
+    if (++this.recordedTurns === Math.max(...REWOUND_TURNS) + 1) {
+      const recorded = this.session.turns.filter((turn) => !turn.own)
+      for (const rewound of REWOUND_TURNS) this.patchTurn(this.session.turns.indexOf(recorded[rewound - 1]), { rewound: true })
     }
     this.usageSoFar = { tokensIn: 0, tokensOut: 0, tokensCached: 0, modelCalls: 0 }
     this.session.turns = [
@@ -147,7 +153,7 @@ export class SessionBuilder {
       return
     }
     if (!this.turn) this.startTurn("background")
-    const index = this.session.turns.length - 1
+    const index = this.index
     this.place.set(item.id, { turn: index })
     this.patchTurn(index, { items: [...this.session.turns[index].items, item] })
   }
@@ -193,6 +199,14 @@ export class SessionBuilder {
     const whileWorking = this.turn?.status === "working"
     if (!whileWorking) this.startTurn("user")
     this.add({ kind: "userMessage", id: sent.uuid, at: this.now, text, whileWorking, slashCommand: text.startsWith("/") })
+  }
+
+  /** A message written in the prototype: into the working Turn, or as a Turn of its own. */
+  addOwnMessage(message: UserMessage, at: number) {
+    if (this.turn?.status === "working") {
+      this.now = at
+      this.add({ ...message, at, whileWorking: true })
+    } else this.session.turns = [...this.session.turns, ownTurn(message, at, this.session.turns.length + 1)]
   }
 
   private request(asked: any) {
@@ -281,7 +295,7 @@ export class SessionBuilder {
   stop(at: number) {
     this.now = at
     this.partial.clear()
-    const index = this.session.turns.length - 1
+    const index = this.index
     const { status, startedAt } = this.session.turns[index]
     if (status === "working") {
       this.interruptNotice()
@@ -551,7 +565,7 @@ export class SessionBuilder {
   }
 
   private result(msg: any) {
-    const index = this.session.turns.length - 1
+    const index = this.index
     const usage = msg.usage ?? {}
     this.add({
       kind: "usage",
@@ -572,6 +586,11 @@ export class SessionBuilder {
       if (item.kind === "toolCall" && item.status === "preparing") this.patch(item.id, { status: "failed" } as Partial<ToolCall>)
     }
   }
+}
+
+/** A Turn that only holds what the user wrote. No answer is made up. */
+export function ownTurn(message: UserMessage, at: number, number: number): Turn {
+  return { id: `turn-${message.id}`, number, own: true, startedAt: at, endedAt: at, startedBy: "user", status: "finished", items: [{ ...message, at }], signals: [] }
 }
 
 /** A request nobody answered goes away; what it asked about shows as stopped. */

@@ -99,12 +99,16 @@ export function PrototypeBar() {
           <Choice label="Speed" value={settings.speed} options={[[1, "1×"], [4, "4×"], [16, "16×"]]} onPick={(speed) => setSettings({ speed })} />
         </Labelled>
       )}
-      <Labelled label="Length">
-        <Choice label="Length" value={settings.length} options={[[1, "×1"], [5, "×5"]]} onPick={(length) => setSettings({ length })} />
-      </Labelled>
-      <Labelled label="Rewound (made up)">
-        <Choice label="Rewound Turns" value={settings.rewound} options={[["hidden", "Hidden"], ["fold", "One row"], ["dimmed", "Dimmed"]]} onPick={(rewound) => setSettings({ rewound })} />
-      </Labelled>
+      {(recorded || settings.session === "made-up") && (
+        <Labelled label="Length">
+          <Choice label="Length" value={settings.length} options={[[1, "×1"], [5, "×5"]]} onPick={(length) => setSettings({ length })} />
+        </Labelled>
+      )}
+      {recorded && (
+        <Labelled label="Rewound (made up)">
+          <Choice label="Rewound Turns" value={settings.rewound} options={[["hidden", "Hidden"], ["fold", "One row"], ["dimmed", "Dimmed"]]} onPick={(rewound) => setSettings({ rewound })} />
+        </Labelled>
+      )}
     </>
   )
 
