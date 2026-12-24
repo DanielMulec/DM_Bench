@@ -33,8 +33,12 @@ A part that DM Bench ships itself on top of the **Core**, such as the session vi
 _Avoid_: Feature, component, extension
 
 **Plugin**:
-A part that a user adds to a running DM Bench and that DM Bench did not ship.
+A part that a user adds to a running DM Bench and that DM Bench did not ship. A Plugin adds to DM Bench itself, where an MCP server or a skill adds to a **Harness**.
 _Avoid_: Extension, add-on, module
+
+**Slot**:
+A named place in the **Core** that a **Module** or a **Plugin** fills, such as the view in the main area of the interface.
+_Avoid_: Contribution point, extension point, hook
 
 ### Host and Clients
 
