@@ -59,7 +59,7 @@ An opt-in switch moves the whole desktop runtime out of the main process into a 
 **Is the desktop window a client of the same host process the phone talks to? The same process, yes. A pure client of the same protocol, no.** The phone connects to a WebSocket server that the runtime opens inside the desktop app; it listens on the local machine only until a device is paired (`orca/src/main/startup/runtime-startup/main-process-runtime-launch.ts:67-73`). The window reaches the runtime over Electron IPC in three different ways:
 
 1. A generic `runtime:call` channel that runs the same method dispatcher the network uses (`orca/src/main/ipc/runtime.ts:143-199`).
-2. Many window-only channels beside it. For example, Git status for a local folder goes through `window.api.git.status`, while the same request for a remote runtime goes through the `git.status` RPC method (`orca/src/renderer/src/runtime/source-control/git/runtime-git-status-client.ts:48-76`). 46 files under `orca/src/main/ipc/` register IPC handlers.
+2. Many window-only channels beside it. For example, Git status for a local folder goes through `window.api.git.status`, while the same request for a remote runtime goes through the `git.status` RPC method (`orca/src/renderer/src/runtime/source-control/git/runtime-git-status-client.ts:48-76`). 46 files under `orca/src/main/ipc/` call `ipcMain.handle` to register such handlers.
 3. Terminal bytes on their own `pty:data` channel; a phone joins the same path only at the RPC layer (`orca/docs/ARCHITECTURE.md:91-104`).
 
 Some state also flows the other way. The window publishes its tab and pane layout up to the runtime, and that publication is what phones are shown (`runtime:syncWindowGraph`, `orca/src/main/ipc/runtime.ts:67-118`; `orca/src/shared/remote-runtime/session-graph/runtime-session-contracts.ts:184-203`). Comments about "main-owned panes" and "layout-owner" windows show this ownership is being moved into the host part way (inference).
@@ -133,7 +133,7 @@ One documented fact bears on organisations: the permissions that run agents or t
 
 Traffic between a paired device and the Host is end-to-end encrypted on top of the connection, with the same handshake whether it goes directly or through the relay (`orca/src/shared/remote-runtime/control/remote-runtime-authenticated-channel.ts:5-7`; NaCl box with an AES-256-GCM option, `e2ee/node/e2ee-crypto.ts`, `e2ee/paired-e2ee-v2-client-session.ts:59`). I did not read the relay server to confirm what it can see.
 
-Pairing offers expire after 10 minutes for a phone and one hour for a computer (`orca/src/main/runtime/rpc/server/pairing/pairing-offer-expiry.ts:14-15`). Each paired device then has its own revocable token (`remote-servers.mdx:127`) until revoked (`mobile.mdx:67`). `orca serve` refuses public internet addresses unless told otherwise (`remote-servers.mdx:183-189`).
+Pairing offers expire after 10 minutes for a phone and one hour for a computer (`orca/src/main/runtime/rpc/server/pairing/pairing-offer-expiry.ts:14-15`), and with current versions stop working once the device has saved its own sign-in (`orca/docs/site/content/docs/mobile.mdx:59`). Each paired device then has its own revocable token (`remote-servers.mdx:127`) until revoked (`mobile.mdx:67`). `orca serve` refuses public internet addresses unless told otherwise (`remote-servers.mdx:183-189`).
 
 **Permissions.** A device is paired as `mobile` or `runtime` (another computer) (`runtime-session-contracts.ts:35`). Phones may call only the methods in an allowlist, which is the same table that routes them (`orca/src/main/runtime/rpc/server/runtime-rpc-mobile-method-routing.ts:12-14`). Every method also declares one of eight permission tiers, from `workspace` (which "equals running commands as this host's user") to `host-admin` and `pairing-admin` (`orca/src/main/runtime/rpc/callers/rpc-method-permission.ts:1-36`). The user documentation says pairing "is not an enterprise read-only or per-repository sandbox" (`mobile.mdx:71`).
 
@@ -150,7 +150,7 @@ Pairing offers expire after 10 minutes for a phone and one hour for a computer (
 | Stale change protection | Command receipts, server-side serialisation | Fence plus operation id on each change |
 | Vendor cloud path | Cloudflare tunnel per Host; relay not in the data path | Own relay in the data path, with end-to-end encryption |
 | Tailscale | Address, optionally `tailscale serve` for HTTPS | Address only |
-| Pairing offer | 5 minutes, one use | 10 or 60 minutes |
+| Pairing offer | 5 minutes, one use | 10 or 60 minutes; with current versions it also stops working once the device saves its own sign-in (`mobile.mdx:59`) |
 | Device limits | Scopes per device | Device kind, phone allowlist, permission tiers |
 | Multiple users | Not modelled: one owner, several devices (inference) | Not studied; the code has "teammate" views (`orca/src/main/ipc/runtime.ts:149`) |
 
@@ -187,13 +187,15 @@ The file is 1,171 lines and has 21 typed error classes.
 
 **How it stays the same across Harnesses.** A capability record with 11 groups of flags and values (sessions, threads, turns, streaming, tools, approvals, planning, subagents, context, checkpointing, identity) plus runtime-policy enforcement (`orchestrationV2.ts:375-521`). The rule is that orchestration and clients read capabilities and never Harness names (`t3code/docs/internals/03_providers.md:3-5`), that a permission mode the Harness does not enforce is not faked (`:47-50`), and that missing features degrade, for example fork becomes a text handoff (`:44-46`).
 
+On permissions the code goes further than that rule suggests. Each adapter declares one of two enforcement levels, `native` or `client-boundary` (`orchestrationV2.ts:491-495`). The ACP adapter and the Pi adapter declare `client-boundary` (`t3code/packages/provider-acp/src/server/capabilities.ts:95`, `t3code/packages/provider-pi/src/server/capabilities.ts:4`). For ACP Registry agents T3 itself answers the agent's approval requests according to the thread's permission mode (`t3code/docs/user/providers-acp.md:35-41`; `t3code/packages/provider-acp/src/server/clientPolicy.ts:257-308`). For Pi, a T3 extension loaded into Pi intercepts each tool call and asks (`t3code/packages/provider-pi/src/server/mcpExtension.ts:622`; `t3code/docs/user/providers-pi.md:22-28`).
+
 **What falls outside it.**
 
 - Any tool without its own type becomes `dynamic_tool`, with `input` and `output` typed as unknown (`orchestrationV2.ts:2491-2503`).
 - A thread snapshot may carry an untyped `providerPayload` (`ProviderAdapter.ts:751-758`).
 - Newer item types a client does not know are dropped by the decoder (`orchestrationV2.ts:2510-2535`).
 - Harness-specific quirks live inside adapters. The documented traps (lazy option advertisement, early Stop, work outliving a turn) are listed at `03_providers.md:97-117`.
-- ACP agents that deviate from the specification get no workaround (`03_providers.md:14-21`).
+- ACP agents that deviate from the specification get no workaround: that is the stated rule (`03_providers.md:14-21`). The ACP Registry package does hold small per-agent files (`copilotAcp.ts`, `kimiAcp.ts`, `devinAcp.ts` and others, 53 to 264 lines each, in `t3code/packages/provider-acp-registry/src/server/`).
 
 **Tools in the other direction.** T3 injects its own authenticated MCP server (MCP, Model Context Protocol, is how a Harness is given extra tools) into each thread (`03_providers.md:75-76`). Through it an agent can delegate to another Harness or Model, read and message other threads, and schedule tasks (`t3code/apps/server/src/mcp/toolkits/orchestrator/tools.ts:86-391`). The same endpoint is open to outside agents with OAuth (`t3code/docs/user/outside-agents.md`).
 
@@ -201,7 +203,7 @@ The file is 1,171 lines and has 21 typed error classes.
 
 **Terminal dependence and `node-pty`.** `node-pty` (a library that runs a program in a pseudo-terminal) is imported by T3's built-in terminal only (`t3code/apps/server/src/terminal/NodePtyAdapter.ts:42`, wired at `t3code/apps/server/src/server.ts:325`); the desktop app also loads it in a check for Windows Subsystem for Linux (`t3code/apps/desktop/src/wsl/DesktopWslEnvironment.ts:500-525`). The terminal is a user feature (`t3code/docs/user/terminal.md`), also runs project setup scripts, parsing shell output for a marker (`t3code/apps/server/src/project/ProjectSetupScriptRunner.ts:296-345`), and is the fallback for signing in to a Harness ("Do it in a terminal instead", `t3code/docs/user/providers-claude.md:12`). Conversation rendering does not use it.
 
-Separately, ACP lets an agent ask the client to run a command for it (`terminal/create`). T3 offers this to ACP Registry agents and runs the command as an ordinary child process with captured output, not in a pseudo-terminal (`t3code/packages/provider-acp/src/server/clientTerminals.ts:10-11,160-170`; `t3code/packages/provider-acp-registry/src/server/adapter.ts:437`).
+Separately, ACP lets an agent ask the client to run a command for it (`terminal/create`). Among the ACP Registry agents T3 offers this to Devin only, and runs the command as an ordinary child process with captured output, not in a pseudo-terminal (`t3code/packages/provider-acp/src/server/clientTerminals.ts:10-11,160-170`; `t3code/packages/provider-acp-registry/src/server/adapter.ts:433-441`).
 
 **Cost visible.** Line counts at this commit, comments included: Claude adapter 19,302, Codex adapter 11,881, shared ACP adapter 13,643, Pi adapter (`packages/provider-pi/src/server/adapter.ts`) 5,797, orchestrator 21,587. The current orchestration ("V2") replaced an earlier one in pull request [#2829](https://github.com/pingdotgg/t3code/pull/2829) (opened 2026-05-27, merged 2026-10-02, +380,729 / −203,651 lines in 1,912 files, fetched 2026-12-24), whose description lists many issues it closes, including identity of messages, queue ownership and delegated children. Adapter behaviour is tested with replay fixtures recorded from the real Harness (`03_providers.md:89-95`).
 
@@ -238,7 +240,7 @@ The documentation disagrees with itself about the default: one page says agents 
 
 Adapters reach the journal by two routes. ACP and Pi emit a neutral stream of timeline events (turn open and end, item open, update and close, text delta, request open, context usage and so on; `orca/src/main/native-chat/agent-session-timeline/provider-timeline-event.ts:57-160`) which one shared assembler turns into rows. The Claude and Codex drivers have their own translators that write journal rows directly (for example `orca/src/main/codex/structured/journal/codex-structured-journal-sink.ts`); I found no use of the timeline assembler in either folder.
 
-**How it stays the same across Harnesses.** Capabilities are declared per definition, with the rule "Branch on declared capabilities, not agent names. Sessions may narrow them" but never widen them (`orca/src/shared/agent-session/capabilities/agent-session-capabilities.ts:1-31`). Where a Harness lacks a feature, Orca often emulates it: rewind and fork become a fresh Harness conversation that is handed the kept history (`portableRewind`, `fork: 'portable'`, `orca/src/main/acp/session/acp-structured-agent-definitions.ts:34-41`), and a queued message stands in for mid-turn steering. Permission handling is declared as `provider` (the Harness enforces it) for Claude, Codex and Pi, and `orca` for ACP Harnesses, meaning Orca answers the approval requests the Harness chooses to send according to the chat's setting; the code notes this "is not sandboxing" (`agent-session-capabilities.ts:29-30`; `acp-structured-agent-definitions.ts:53`).
+**How it stays the same across Harnesses.** Capabilities are declared per definition, with the rule "Branch on declared capabilities, not agent names. Sessions may narrow them" but never widen them (`orca/src/shared/agent-session/capabilities/agent-session-capabilities.ts:1-31`). Where a Harness lacks a feature, Orca often emulates it: rewind and fork become a fresh Harness conversation that is handed the kept history (`portableRewind`, `fork: 'portable'`, `orca/src/main/acp/session/acp-structured-agent-definitions.ts:34-41`), and a queued message stands in for mid-turn steering. Permission handling is declared as `provider` (the Harness enforces it) for Claude, Codex and Pi, and `orca` for ACP Harnesses, meaning Orca answers the approval requests the Harness chooses to send according to the chat's setting; the code notes this "is not sandboxing" (`agent-session-capabilities.ts:29-30`; `acp-structured-agent-definitions.ts:53`). Pi chats offer no permission modes at all, because "Pi asks no approvals, so its chats run with every tool it has" (`orca/src/shared/agent-launch/permissions/agent-chat-permission-support.ts:82-84`).
 
 **What falls outside it.**
 
@@ -262,17 +264,18 @@ Structured chat needs no PTY for the conversation, and Orca's ACP client declare
 | Claude Code, Codex, Pi, Antigravity | Agent SDK, `app-server`, `--mode rpc`, `agy acp` | The same four routes |
 | Any other CLI | Only through ACP or a written adapter | Through the terminal |
 | Required adapter surface | Nine session operations plus `openSession`, capabilities and transition planning | Six operations plus definition and metadata |
-| Where Harness differences live | Inside adapters; strict ACP for third-party agents, no per-agent workarounds | Adapters plus per-Harness ACP dialects |
+| Where Harness differences live | Inside adapters; a stated strict-ACP rule for third-party agents, with small per-agent files | Adapters plus per-Harness ACP dialects |
 | Shared model | 27 turn-item types | 7 core item kinds plus message blocks and cards |
 | Unknown data | Dropped by older readers (turn items); `dynamic_tool` for unknown tools | Kept and left undrawn; raw frame stored in a status row |
-| Missing permission modes | Never emulated | Orca answers approvals for ACP Harnesses |
+| Permissions for ACP agents | T3 answers approval requests per thread mode (`client-boundary`) | Orca answers approval requests per chat mode (`approvalEnforcement: 'orca'`) |
+| Permissions for Pi | Added by a T3 extension inside Pi | None offered |
 | Tools for agents | MCP server injected into each thread | Command-line program plus skills |
 | Terminal in the conversation | None | Optional surface, and the only one for many Harnesses and for WSL/SSH |
 
 Trade-offs visible:
 
 - **Reach against uniformity.** Orca's terminal route supports any command-line agent on day one, at the cost of a second and third way to show a conversation, screen reading, hooks and transcript decoders. T3 Code supports fewer Harnesses and has one way.
-- **Strict against tolerant ACP.** T3 Code declines workarounds, so a deviating agent degrades. Orca writes a dialect per agent, so more features work and there is more code to maintain per agent.
+- **Strict against tolerant ACP.** T3 Code's rule is to decline workarounds, so a deviating agent degrades. Orca writes a dialect per agent, so more features work and there is more code to maintain per agent.
 - **Both route the four Harnesses DM Bench plans first the same way**, and both still have large Harness-specific adapters for Claude and Codex. A small shared event list did not keep adapters small (inference from the line counts).
 
 ## Sessions
@@ -463,18 +466,19 @@ These are facts and trade-offs. The decisions are open.
 **Host and Remote**
 
 - A separate host process with one protocol for every client, the desktop window included, is what T3 Code does. Orca's window has a second path, and its findings record a bug from that split: phones saw no terminal output.
-- A desktop app that owns the host stops serving Remotes when it closes. T3 Code adds a background service; Orca adds `orcad` and a detached daemon.
+- A desktop app that owns the host stops serving Remotes when it closes. For unattended machines T3 Code adds a background service and Orca a headless build (`orcad`). Orca's detached daemon keeps processes alive but does not serve Remotes (inference).
 - Reconnection over phone networks is where Orca recorded failures (parked retry, half-open socket). Both apps resume by cursor and fall back to a full snapshot.
-- Clients and Hosts update at different times. Both advertise capabilities instead of requiring equal versions, and both say persisted and wire shapes can only grow safely.
+- Clients and Hosts update at different times. Both advertise capabilities instead of requiring equal versions (`t3code/docs/internals/05_remote.md:77-79`; Orca's `protocol-version.ts`), and both require stored or transmitted data to stay readable across versions (`01_architecture.md:46-48`; Orca's `agent-session-journal-schemas.ts:1-6`).
 - Permission to run an agent is permission to run commands as the Host's user. Both apps say so. This limits what roles can guarantee on one Host, which matters for the vision's user management.
-- For the invite link in the vision: both use a short-lived pairing offer exchanged for a revocable per-device credential. T3 Code's offer works once and lasts 5 minutes; Orca's lasts 10 or 60 minutes.
+- For the invite link in the vision: both use a short-lived pairing offer exchanged for a revocable per-device credential. T3 Code's offer works once and lasts 5 minutes; Orca's lasts 10 or 60 minutes and, with current versions, dies once used.
 
 **Harness contract**
 
 - Both ended with a small required core and many optional, capability-declared operations. T3 Code's interface file is 1,171 lines and Orca's adapter type about 400 plus its parts; neither stayed small.
 - The Claude Code adapter is large in both. A contract designed from Claude Code alone would not show what ACP and Pi lack (ticket #3).
-- The open choice on missing features: emulate (Orca: approvals, rewind, fork) or degrade honestly (T3 Code: no emulated permission modes). The vision's one permission setting across Harnesses meets this choice directly.
-- Whether unknown Harness output is kept or dropped is a contract decision: Orca keeps the raw frame and draws unknown rows as nothing, T3 Code types unknown tools as `dynamic_tool` and drops newer row types on older clients.
+- Both apps end up enforcing permissions themselves where a Harness cannot: both answer approval requests for ACP agents, and T3 Code adds approvals to Pi with an extension while Orca offers Pi no modes. Such enforcement covers only what the Harness asks about or what a hook can intercept, and is not a sandbox. The vision's one permission setting across Harnesses meets this directly.
+- For other missing features, both fall back to a text handoff (fork in both, rewind in Orca) or switch the capability off.
+- Whether unknown Harness output is kept or dropped is a contract decision. Orca keeps the raw payload of a message it does not handle, and keeps but does not draw row kinds from newer builds. T3 Code types unknown tools as `dynamic_tool` and older clients drop newer row types.
 - Offering the app's own functions to agents (for cross-Harness subagents) was done two ways: an injected MCP server (T3 Code, also usable by outside bots) and a command-line program plus skills (Orca).
 
 **Who owns the Session record**
