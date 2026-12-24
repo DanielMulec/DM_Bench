@@ -1,6 +1,6 @@
 # A Session moves to another Harness through a Handoff
 
-When a Session switches to a Harness that has no Harness Conversation of that Session to resume, the Harness starts a fresh one and receives a Handoff: an account of the Session so far, written as text from the Session Record (ADR 0004) and stored in it as sent. We chose text because it depends on no Harness's own storage format. T3 Code and Orca both hand over text from their own record, and T3 Code gives only Codex its history directly (read in their code, not run; the sources are in the resolution of [Who owns the session record](https://github.com/DanielMulec/DM_Bench/issues/6)).
+When a Session switches to a Harness that has no Harness Conversation of that Session to resume, the Harness starts a fresh one and receives a Handoff: an account of the Session so far, written as text from the Session Record (ADR 0004) and stored in it as sent. Handoffs are built with the second Harness, so slice 1 has none. We chose text because it depends on no Harness's own storage format. T3 Code and Orca both hand over text from their own record, and T3 Code gives only Codex its history directly (read in their code, not run; the sources are in the resolution of [Who owns the session record](https://github.com/DanielMulec/DM_Bench/issues/6)).
 
 ## Considered Options
 
