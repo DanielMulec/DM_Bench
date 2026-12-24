@@ -28,4 +28,3 @@ The installed app and the clone under `references/` can be different versions. R
 - **Daniel's real data**: Orca and T3 Code hold his real projects, sessions and settings. A probe works in test projects and in copies inside the scratch folder, and leaves his as it found them. At the end it removes what it installed, puts changed settings back, and reports anything that remains.
 - **A step only Daniel can take** (a system permission dialog, a sign-in): the subagent skips it, notes it in the report and goes on, and the launching agent tells Daniel.
 - **Antigravity**: run `agy` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Without it Antigravity updated itself during a probe.
-- **Starting `pi` itself** waits on Daniel: see Permissions in `docs/agents/subagents.md`.
