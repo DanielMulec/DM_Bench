@@ -15,6 +15,10 @@ The LLM a **Harness** runs.
 One conversation inside a **Project**. It stays the same **Session** when its **Harness** or **Model** is switched.
 _Avoid_: Chat session, chat thread, thread
 
+**Session Record**:
+What DM Bench itself keeps of a **Session** on the **Host**: its **Session Items** in the order they happened, and the source of everything DM Bench shows of it. It is separate from any **Harness Conversation**.
+_Avoid_: Transcript, history, log
+
 **Project**:
 A folder on disk together with its **Sessions**.
 
@@ -37,8 +41,12 @@ The part of DM Bench that drives one **Harness** and translates between that Har
 _Avoid_: Driver, provider
 
 **Harness Conversation**:
-The conversation as a **Harness** keeps it in its own storage. A **Session** refers to it.
+The conversation as a **Harness** keeps it in its own storage, as that Harness's working memory. A **Session** refers to every one it has used.
 _Avoid_: Thread, harness session
+
+**Handoff**:
+The account of a **Session** so far that DM Bench writes from the **Session Record** and gives to a newly started **Harness Conversation**.
+_Avoid_: Summary, translation, transfer
 
 **Turn**:
 One stretch of work by a **Harness**, from when it starts working until it stops. A Turn can start without a message from the user.
