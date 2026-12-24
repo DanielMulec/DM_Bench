@@ -22,13 +22,31 @@ _Avoid_: Transcript, history, log
 **Project**:
 A folder on disk together with its **Sessions**.
 
+### Host and Clients
+
 **Host**:
-The machine the **Harnesses** run on.
+The DM Bench program that runs the **Harnesses** and keeps the **Session Records**. The computer it runs on is the Host machine.
 _Avoid_: Server, desktop
 
+**Client**:
+Anything that shows DM Bench and controls a **Host**: the **Window** or a **Remote**.
+_Avoid_: Frontend, view
+
+**Window**:
+The **Client** on the Host machine.
+_Avoid_: Desktop app, local client
+
 **Remote**:
-A device that views and controls a **Host**, such as a phone or a browser on another machine.
-_Avoid_: Client, mobile app
+A **Client** on a device other than the Host machine, such as a phone or a browser on another computer.
+_Avoid_: Mobile app
+
+**Pairing**:
+Giving the **Client** on one device access to a **Host**. The word sign-in is kept for a user signing in to a **Harness**.
+_Avoid_: Sign-in, login
+
+**Pairing Link**:
+The one-time link that starts a **Pairing**.
+_Avoid_: Invite link
 
 ### Driving a Harness
 
