@@ -1,2 +1,5 @@
 # Local-only material we keep needing: cloned third-party repositories and dated copies of vendor pages; see AGENTS.md
 /references/
+
+# Runtime files of the pi-subagents extension (cleanup plans, views)
+/.pi/subagents/
