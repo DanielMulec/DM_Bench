@@ -375,6 +375,28 @@ Trade-off visible: T3 Code's keeping of every provider thread makes switching ba
 - Server features are services called by thin transport handlers, so the WebSocket, MCP tools, scheduled tasks and command line all reach the same method (`t3code/docs/internals/02_effect-services.md:8-26`).
 - Cost visible: every user-visible feature must ship on web, desktop, and two phone apps in the same pull request, and every adapter needs a decision for it (`t3code/AGENTS.md`, "Hit every surface").
 
+### Orca
+
+- One application package with folders by process: `src/main`, `src/renderer`, `src/shared`, `src/preload`, `src/cli`; `mobile/` and `cloud/` are separate workspaces (`orca/pnpm-workspace.yaml:1-9`). Only one library, the process launcher, is split out as its own package (`orca/src/packages/process-host/README.md`).
+- The architecture document has a "Where does X go?" table that names the folder for each kind of addition (`orca/docs/ARCHITECTURE.md:71-85`).
+- **Harnesses** each have a folder (`orca/src/main/<agent>/`) and are listed in registries; shared code looks them up there (`structured-agent-definition.ts:1`: the registry owns lookup "instead of agent-name branches"). The registration switch still names `pi`, `codex`, `claude` and `acp`, plus special cases for Cursor and OpenCode (`orca/src/main/runtime/agent-session/installation/structured-agent-runtime-registrations.ts`).
+- **Source control** goes through one `ForgeProvider` shape (find the repository, find a review, create a review) with GitHub, GitLab, Bitbucket, Azure DevOps and Gitea implementations (`orca/src/main/source-control/forge-provider.ts:47-60`). Issue trackers are a separate list of four (`orca/src/shared/work-items/task-providers.ts:1`).
+- **Process boundaries** are checked by tooling: a CI script fails if the runtime, the headless server, the command line or the structured-chat folders import Electron (`check-runtime-electron-ratchet.mjs:1-30`).
+- **Plugins**: a manifest-based system with data-only, sandboxed-interface and trusted-worker levels, installed from catalogues (`orca/docs/reference/plugin-authoring.md:19-28`).
+- Cost visible: one package means boundaries rest on convention, lint rules and custom scripts.
+
+### Side by side
+
+| Question | T3 Code | Orca |
+|---|---|---|
+| Unit of separation | Workspace packages with import rules | Folders in one package with registries and checks |
+| A Harness | A package (except Claude, Codex, Antigravity) | A folder under `src/main/` |
+| A forge | A package each, with server and shared halves | An object behind one interface |
+| Shared client logic | `client-runtime`, used by web and both phone apps | `src/shared/`, partly imported by the phone app |
+| Third-party plugins | None found | A plugin system |
+
+Trade-off visible: T3 Code's packages make a forbidden import a lint error, and its largest adapters still sit inside the server. Neither app can switch a Harness feature on or off as an installed module; in both, adding a structured Harness means code in the app (Orca's terminal route and a new ACP agent in T3 Code's registry excepted).
+
 ## Stack
 
 ### T3 Code
@@ -391,6 +413,28 @@ Trade-off visible: T3 Code's keeping of every provider thread makes switching ba
 Sources: `t3code/apps/*/package.json`, `t3code/docs/internals/06_t3-connect.md`, `t3code/apps/mobile-nitro/README.md`.
 
 **Documented reasons.** The pull request that introduced the Nitro client as a trial ([#49141](https://github.com/pingdotgg/t3code/pull/49141), merged 2026-12-05, fetched 2026-12-24) reports measurements in its favour: against the React Native release build, 37% smaller on the iOS simulator, 24% smaller JavaScript bytecode, and about 14% less idle memory on one simulator. I found no written reason for Electron, React Native or Effect in the internal documents I read (the Effect document gives rules for using it, not why it was chosen).
+
+### Orca
+
+| Layer | Choice |
+|---|---|
+| Language | TypeScript 7; Rust and platform code for native helpers (`orca/native/`); Node 24 |
+| Host runtime | Inside Electron main, or plain Node (`orcad`); SQLite through Node's built-in `node:sqlite` |
+| Window and web interface | React 19, Vite, Zustand, Tailwind 4, Radix, xterm.js (terminal), Monaco (code editor) |
+| Desktop shell | Electron 45.8.0, electron-builder |
+| Phone | React Native 0.88 with Expo 58, xterm.js in a web view, plus web pages the Host can deliver |
+| Protocol and checks | zod schemas, `ws` WebSockets, `tweetnacl` encryption |
+| Cloud | Orca Relay, push gateway and connector contract in `orca/cloud/` |
+
+Sources: `orca/package.json:248-441`, `orca/mobile/package.json:37-85`, `orca/src/main/sqlite/sync-database.ts:3`, `orca/mobile/terminal-output-streaming-findings.md`, `orca/cloud/README.md`.
+
+**Documented reasons.** I found no written reason for Electron, React Native or Rust in the documents I searched. Reasons are given for smaller choices, mostly in code comments, such as why the runtime must stay free of Electron (it also runs headless, `orca/docs/ARCHITECTURE.md:77`).
+
+### Side by side
+
+The two chose the same base: TypeScript everywhere, a Node host, SQLite, React, Electron and React Native. They differ inside it. T3 Code is built on the Effect framework and typed RPC, keeps native code small and is trying a second phone renderer for speed and size. Orca uses plain TypeScript with zod, carries much more native code (PTY host, computer use, operating-system integration) and ships xterm.js and Monaco.
+
+One point bears on DM Bench's vision: Monaco is in Orca's desktop interface, while its phone app does not use it (no `monaco` in `orca/mobile/package.json`), in line with the finding of ticket #15 that Monaco rules out phones.
 
 ## Could not verify
 
