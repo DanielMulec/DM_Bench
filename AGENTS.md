@@ -14,14 +14,19 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Subagents
 
-- **Model for building DM Bench:** `anthropic/claude-opus-5-6`, with thinking chosen by the task's complexity up to `xhigh`. The default in `.pi/settings.json` is Sonnet, so name the Opus model in every builder launch.
-- **Model for research, probes and experiments:** `anthropic/claude-sonnet-5-6` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-6` at up to `high` when Sonnet at `xhigh` falls short. When Opus 5.6 shows the same problem, fall back to Sonnet 5.5 and then Opus 5.5; `/subagents-models` lists their ids. Change model for a problem the model causes: a child waiting on a permission dialog needs the dialog answered.
+- **Building DM Bench:** the `worker` agent, which `.pi/settings.json` pins to `anthropic/claude-opus-5-6`, with thinking chosen by the task's complexity up to `xhigh`.
+- **Research, probes and experiments:** the `research-worker`, `scout` and `researcher` agents, on `anthropic/claude-sonnet-5-6` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-6` at up to `high` when Sonnet at `xhigh` falls short. When Opus 5.6 shows the same problem, fall back to Sonnet 5.5 and then Opus 5.5; `/subagents-models` lists their ids. Change model for a problem the model causes.
 - **Briefs:** read `docs/agents/briefs.md` before writing a child's brief or picking its thinking level. When a Claude child stops early, asks too much, changes what nobody asked for, over-researches or reports thinly, `docs/agents/claude-fixes.md` has the text Anthropic tested for that model.
 - **Background only:** every subagent runs in the background, also when a skill launches it, so Daniel and the launching agent can keep talking.
-- **Permissions and babysitting:** subagents run with every permission and never wait on Daniel. The launching agent checks each running child every 3 to 5 minutes and sees its goal through to a delivered result. Read `docs/agents/subagents.md` before launching, and when a child stalls.
+- **Permissions and babysitting:** subagents run with every permission and never wait on Daniel. The launching agent checks each running child every 3 to 5 minutes with `scripts/babysit.sh` and sees its goal through to a delivered result. Read `docs/agents/subagents.md` before launching, and when a child stalls.
 - **Code review:** every sub-agent the `code-review` skill spawns runs on `openai/gpt-6.2-sol` at `medium`, also when `/implement` or `/implement-spec` invokes the skill.
 - **Primary source for behaviour:** what T3 Code, Orca or a harness does when it runs is observed in the running app, by a background subagent. How their code is organised is read under `references/`. A behaviour claim taken only from docs or code is reported as "not run". Read `docs/agents/experiments.md` before the first run.
 
 ## Local reference material
 
-`references/` is the gitignored, local-only home for material we keep needing: shallow clones of public code (the apps T3 Code and Orca, the harnesses' own repos and SDKs) and dated copies of vendor pages under `references/snapshots/<date>/`. `ls references/` lists it. Move anything worth keeping from a scratch folder here: macOS empties `/tmp`. Read one when a decision turns on how it solves a problem or what a harness accepts, and write the solution fresh for DM Bench (ADR 0001). They exist only in the main checkout, so from a worktree reach them through the main checkout's path.
+`references/` is the gitignored, local-only home for material we keep needing: shallow clones of public code (the apps T3 Code and Orca, the harnesses' own repos and SDKs) and dated copies of vendor pages under `references/snapshots/<date>/`. `ls references/` lists it, and `.ignore` keeps it searchable: `ffgrep`, `fffind` and `rg` cover it, so give a search for DM Bench's own files `exclude: 'references/'` when reference hits crowd the result. Move anything worth keeping from a scratch folder here: macOS empties `/tmp`. Read one when a decision turns on how it solves a problem or what a harness accepts, and write the solution fresh for DM Bench (ADR 0001). They exist only in the main checkout, so from a worktree reach them through the main checkout's path.
+
+## Session start and ticket close
+
+- **A new Pi session for Daniel:** `scripts/new-session.sh <tab label>` opens a Herdr tab in this repo with Pi on the project's model and connects Telegram.
+- **Closing a wayfinder ticket:** before reporting it closed, run the record review in `docs/agents/record-standards.md`.

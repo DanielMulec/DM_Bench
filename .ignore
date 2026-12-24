@@ -1,0 +1,3 @@
+# Search tools (ffgrep, fffind, rg) skip what git ignores. references/ is gitignored and still has to
+# be searchable, so it is taken back in here. Git itself does not read this file.
+!/references/
