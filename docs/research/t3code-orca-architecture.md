@@ -42,7 +42,8 @@ Cost visible in the documents: closing the desktop app's last window stops its s
 **Keeping several clients in step.**
 
 - Clients send commands. The server's orchestrator serialises them and decides events without doing I/O. Events, the current-state tables, command receipts and an "outbox" of side effects are committed in one database transaction, then subscribers are told (`t3code/docs/internals/01_architecture.md:30-44`). A command acknowledgement means the intent was saved, not that the Harness did anything yet.
-- A client subscribes to a thread. It resumes from a sequence number plus the identifier of the event log, so a database restored from backup cannot silently reuse numbers (`t3code/docs/internals/09_connection-runtime.md:83-86`). If replaying would be too large, the server sends a snapshot instead (`decideThreadResume`, `t3code/apps/server/src/orchestration-v2/ThreadStream.ts`).
+- A client holds two kinds of live subscription: one for the "shell" (the list of Projects and threads) and one per open thread (`orchestration.subscribeShell` and `subscribeThread`, `t3code/packages/contracts/src/orchestrationV2.ts:4540-4541`).
+- A client subscribes to a thread. It resumes from a sequence number plus the identifier of the event log, so a database restored from backup cannot silently reuse numbers (`t3code/docs/internals/09_connection-runtime.md:83-86`). If replaying would be too large, the server sends a snapshot instead (`decideThreadResume`, `t3code/apps/server/src/orchestration-v2/ThreadStream.ts:128-147`).
 - Answering a permission request or question is a command; a second answer is rejected because the request is no longer `pending` (`t3code/apps/server/src/orchestration-v2/Orchestrator.ts:13814-13819`).
 - Reconnection never replays a change the client tried to make; each operation owns its own retry and de-duplication (`t3code/docs/internals/09_connection-runtime.md:99-100`).
 - Unsent drafts stay on the client; I found no RPC that syncs them (no `draft` in `packages/contracts/src/rpc.ts`). Which thread is open on screen is also per client (inference from the same boundary).
@@ -57,7 +58,7 @@ Cost visible in the documents: closing the desktop app's last window stops its s
 | SSH | The desktop app downloads the runtime to the remote machine, starts or reuses a server and forwards the port (`t3code/docs/user/remote-access.md:69-76`) |
 | T3 Connect | The vendor's cloud: Clerk for accounts, a relay for linking, and a Cloudflare tunnel per Host. HTTP and WebSocket traffic goes through the tunnel; the relay itself is not in the data path (`t3code/docs/internals/06_t3-connect.md:3-5`). The relay is a "trusted broker" (`:16-26`, `:68-74`) |
 
-Credentials: a one-time pairing token lives 5 minutes (`t3code/apps/server/src/auth/PairingGrantStore.ts:326`), a session 30 days and renews while used (`t3code/apps/server/src/auth/SessionStore.ts:496`, `t3code/docs/user/remote-access.md:46`), and a WebSocket ticket 5 minutes so that long-lived tokens never appear in URLs (`SessionStore.ts:497`, `t3code/docs/internals/04_environment-auth.md:40-43`). Every RPC method declares a required permission scope (18 scope literals in `t3code/packages/contracts/src/auth.ts`). DPoP (a way of binding a token to a key the client holds) is supported (`04_environment-auth.md:35-39`).
+Credentials: a one-time pairing token lives 5 minutes (`t3code/apps/server/src/auth/PairingGrantStore.ts:326`), a session 30 days and renews while used (`t3code/apps/server/src/auth/SessionStore.ts:496`, `t3code/docs/user/remote-access.md:46`), and a WebSocket ticket 5 minutes so that long-lived tokens never appear in URLs (`SessionStore.ts:497`, `t3code/docs/internals/04_environment-auth.md:34-37`). Every RPC method is mapped to a required permission scope, enforced by the type checker (`t3code/apps/server/src/auth/RpcAuthorization.ts:278`). There are 17 grantable scopes plus one retired one (`t3code/packages/contracts/src/auth.ts:31-82`). DPoP (a way of binding a token to a key the client holds) is supported (`04_environment-auth.md:29-33`).
 
 One documented fact bears on organisations: the permissions that run agents or terminals "already grant OS-user execution", so withholding the management permissions from a paired device "would not be a real boundary" (`t3code/docs/internals/04_environment-auth.md:18-21`).
 
@@ -73,9 +74,9 @@ One documented fact bears on organisations: the permissions that run agents or t
 |---|---|---|
 | Claude Code | `@anthropic-ai/claude-agent-sdk` (0.3.326) `query()`, pointed at the user's `claude` binary, with `includePartialMessages`, a `canUseTool` callback, `resume`/`resumeSessionAt`, and the `claude_code` system prompt preset plus appended T3 text | `t3code/apps/server/package.json`; `t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:2975-3090` |
 | Codex | `codex app-server` child process, through the repo's own client package `effect-codex-app-server` | `t3code/apps/server/src/provider/codexLaunchArgs.ts:27` |
-| Antigravity | Google's `agy acp` mode, spoken with the Agent Client Protocol (ACP, an open JSON-RPC protocol between editors and agents), with a T3-managed installation and home directory | `t3code/apps/server/src/provider/antigravityAuthSupport.ts:798-815`; `t3code/docs/user/providers-antigravity.md:1-3` |
+| Antigravity | Google's `agy acp` mode, spoken with the Agent Client Protocol (ACP, an open JSON-RPC protocol between editors and agents), with a T3-owned profile directory and sign-in. A compatible `agy` on `PATH` is used if present, else T3 installs a managed copy | `t3code/apps/server/src/provider/antigravityAuthSupport.ts:798-815`; `t3code/docs/user/providers-antigravity.md:3-18` |
 | Pi | `pi --mode rpc` child process, plus a T3 extension loaded with `--extension` | `t3code/packages/provider-pi/src/server/mcpInjection.ts:279-300` |
-| Others | OpenCode, Cursor, Kiro, Muse, fx, and a generic ACP Registry driver (which also lists Copilot, Devin, Droid, Kimi and others) | `t3code/apps/server/src/provider/builtInDrivers.ts:31-42`; `t3code/packages/provider-acp-registry/src/server/` |
+| Others | OpenCode, Cursor, Kiro, Muse, fx, and a generic ACP Registry driver. Copilot, Devin, Droid and Kimi are reached through the ACP driver, which has a small file for each | `t3code/apps/server/src/provider/builtInDrivers.ts:31-42`; `t3code/packages/provider-acp-registry/src/server/` |
 
 No Harness is driven by reading a terminal screen.
 
@@ -88,7 +89,7 @@ No Harness is driven by reading a terminal screen.
 |---|---|
 | `ensureThread`, `resumeThread`, `startTurn`, `steerTurn`, `interruptTurn`, `respondToRuntimeRequest`, `readThreadSnapshot`, `rollbackThread`, `forkThread` | `injectHistory`, `resumeTurn`, `compactThread`, prepared background compaction, `applyModelSelection`, `applyThreadTitle`, `stopTask`, `stopSubagent`, `unloadThread`, MCP sign-in, MCP apps, `uploadFeedback`, several background-work probes |
 
-The file is 1,171 lines and has 20 typed error classes.
+The file is 1,171 lines and has 21 typed error classes.
 
 **The shared event model.** An adapter emits 17 event kinds (`ProviderAdapter.ts:155-325`): session, thread and turn updates, `turn_item.updated`, streamed `command_output.delta`, `runtime_request.updated` (approval or question), `plan.updated`, `subagent.updated`, background-work events and `turn.terminal`. What the interface renders is a list of *turn items* with 27 types, such as `assistant_message`, `reasoning`, `command_execution`, `file_change`, `approval_request`, `user_input_request`, `todo_list`, `proposed_plan`, `subagent`, `compaction`, `handoff` and `error` (`t3code/packages/contracts/src/orchestrationV2.ts:2246-2505`).
 
@@ -96,17 +97,21 @@ The file is 1,171 lines and has 20 typed error classes.
 
 **What falls outside it.**
 
-- Any tool without its own type becomes `dynamic_tool`, with `input` and `output` typed as unknown (`orchestrationV2.ts`, last member of the turn-item union).
+- Any tool without its own type becomes `dynamic_tool`, with `input` and `output` typed as unknown (`orchestrationV2.ts:2491-2503`).
 - A thread snapshot may carry an untyped `providerPayload` (`ProviderAdapter.ts:751-758`).
 - Newer item types a client does not know are dropped by the decoder (`orchestrationV2.ts:2510-2535`).
 - Harness-specific quirks live inside adapters. The documented traps (lazy option advertisement, early Stop, work outliving a turn) are listed at `03_providers.md:97-117`.
 - ACP agents that deviate from the specification get no workaround (`03_providers.md:14-21`).
 
-**Tools in the other direction.** T3 injects its own authenticated MCP server (MCP, Model Context Protocol, is how a Harness is given extra tools) into each thread (`03_providers.md:75-76`). Through it an agent can delegate to another Harness or Model, read and message other threads, and schedule tasks (`t3code/apps/server/src/mcp/toolkits/orchestrator/tools.ts:86-363`). The same endpoint is open to outside agents with OAuth (`t3code/docs/user/outside-agents.md`).
+**Tools in the other direction.** T3 injects its own authenticated MCP server (MCP, Model Context Protocol, is how a Harness is given extra tools) into each thread (`03_providers.md:75-76`). Through it an agent can delegate to another Harness or Model, read and message other threads, and schedule tasks (`t3code/apps/server/src/mcp/toolkits/orchestrator/tools.ts:86-391`). The same endpoint is open to outside agents with OAuth (`t3code/docs/user/outside-agents.md`).
 
-**Terminal dependence and `node-pty`.** `node-pty` (a library that runs a program in a pseudo-terminal) is imported only by T3's built-in terminal (`apps/server/src/terminal/`, wired in `server.ts`). That terminal is a user feature (`t3code/docs/user/terminal.md`), also runs project setup scripts, parsing shell output for a marker (`t3code/apps/server/src/project/ProjectSetupScriptRunner.ts:291-330`), and is the fallback for signing in to a Harness ("Do it in a terminal instead", `t3code/docs/user/providers-claude.md:12`). Conversation rendering does not use it.
+**Rendering without a terminal.** Adapters turn Harness messages into the turn items above, and the clients draw those as their own components. One piece of terminal emulation remains: command output is text that may hold colour codes and cursor movements, so a shared function keeps the last 64 lines cursor-addressable and turns colour codes into styled spans (`t3code/packages/shared/src/terminalOutput.ts:10-15,47-50`, used by `t3code/apps/web/src/components/chat/CommandOutputPanel.tsx:3`).
 
-**Cost visible.** Line counts at this commit, comments included: Claude adapter 19,302, Codex adapter 11,881, shared ACP adapter 13,643, Pi adapter 5,797, orchestrator 21,587. The current orchestration ("V2") replaced an earlier one in pull request [#2829](https://github.com/pingdotgg/t3code/pull/2829) (opened 2026-05-27, merged 2026-10-02, +380,729 / −203,651 lines in 1,912 files, fetched 2026-12-24), whose description lists many issues it closes, including identity of messages, queue ownership and delegated children. Adapter behaviour is tested with replay fixtures recorded from the real Harness (`03_providers.md:89-95`).
+**Terminal dependence and `node-pty`.** `node-pty` (a library that runs a program in a pseudo-terminal) is imported by T3's built-in terminal only (`t3code/apps/server/src/terminal/NodePtyAdapter.ts:42`, wired at `t3code/apps/server/src/server.ts:325`); the desktop app also loads it in a check for Windows Subsystem for Linux (`t3code/apps/desktop/src/wsl/DesktopWslEnvironment.ts:500-525`). The terminal is a user feature (`t3code/docs/user/terminal.md`), also runs project setup scripts, parsing shell output for a marker (`t3code/apps/server/src/project/ProjectSetupScriptRunner.ts:296-345`), and is the fallback for signing in to a Harness ("Do it in a terminal instead", `t3code/docs/user/providers-claude.md:12`). Conversation rendering does not use it.
+
+Separately, ACP lets an agent ask the client to run a command for it (`terminal/create`). T3 offers this to ACP Registry agents and runs the command as an ordinary child process with captured output, not in a pseudo-terminal (`t3code/packages/provider-acp/src/server/clientTerminals.ts:10-11,160-170`; `t3code/packages/provider-acp-registry/src/server/adapter.ts:437`).
+
+**Cost visible.** Line counts at this commit, comments included: Claude adapter 19,302, Codex adapter 11,881, shared ACP adapter 13,643, Pi adapter (`packages/provider-pi/src/server/adapter.ts`) 5,797, orchestrator 21,587. The current orchestration ("V2") replaced an earlier one in pull request [#2829](https://github.com/pingdotgg/t3code/pull/2829) (opened 2026-05-27, merged 2026-10-02, +380,729 / −203,651 lines in 1,912 files, fetched 2026-12-24), whose description lists many issues it closes, including identity of messages, queue ownership and delegated children. Adapter behaviour is tested with replay fixtures recorded from the real Harness (`03_providers.md:89-95`).
 
 ## Sessions
 
@@ -137,14 +142,16 @@ The tables are named `orchestration_v2_projection_*`, plus `orchestration_v2_eve
 | Nothing relevant | reuse the running session |
 | Model or option, adapter says it can apply it | switch in the same session |
 | Permission mode, working directory, or another instance that shares the same Harness data directory, or adapter needs it | restart the Harness process and resume its native conversation |
-| Different Harness, or an instance with a different data directory (`continuationKey`) | new native conversation with a **handoff** |
+| Different Harness, or an instance with a different data directory (`continuationKey`), or no conversation yet, or the adapter demands it for a Model change | new native conversation with a **handoff** |
 | Instance unavailable or adapter cannot classify | reject |
 
-**What the handoff is.** T3 does not convert one Harness's transcript into another's format. It selects messages and key activity from its own record into a text block, within a budget of 16,000 tokens by default (1,024 to 64,000) (`t3code/packages/provider-core/src/server/handoffBudget.ts:16-22`). The user documentation says reasoning traces, raw tool-call state and attachments are not copied, omitted history is referenced so the agent can fetch it with a thread-reading tool, and Codex receives historical messages directly where supported (`t3code/docs/user/portable-handoffs.md:5-12`). No Model is called to summarise in the path I read (`prepareProviderHandoff` in `ContextHandoffService.ts` selects and renders; the strategy is named `full_thread_summary` all the same).
+**What the handoff is.** T3 does not convert one Harness's transcript into another's format. It selects messages and key activity from its own record into a text block, within a budget of 16,000 tokens by default (1,024 to 64,000) (`t3code/packages/provider-core/src/server/handoffBudget.ts:16-22`). The user documentation says reasoning traces, raw tool-call state and attachments are not copied, omitted history is referenced so the agent can fetch it with a thread-reading tool, and Codex receives historical messages directly where supported (`t3code/docs/user/portable-handoffs.md:5-12`). No Model is called to summarise in the path I read (`prepareProviderHandoff` selects and renders the text itself, `t3code/apps/server/src/orchestration-v2/ContextHandoffService.ts:651-750`; the strategy is named `full_thread_summary` all the same).
 
 **Switching back.** If the thread already has a native conversation for the target Harness, only the runs since it last saw the thread are handed over (`delta_since_target_last_seen`); otherwise the whole history (`full_thread_summary`) (`Orchestrator.ts:11035-11135`).
 
-**Cost visible.** A switch while the old process still has background work holds the queue (`Orchestrator.ts:3484-3507`). Between two accounts of Codex, continuing one conversation needs a shared `CODEX_HOME` and a "shadow home" (`t3code/docs/user/providers-codex.md:16-36`); Claude threads can only move between instances sharing a configuration directory (`providers-claude.md:25`). Migrating from V1 kept messages but not live Harness sessions, run records, checkpoints, tool activity or approvals (`t3code/docs/user/thread-migration.md:5-12`).
+**Other routes in and out.** T3 can scan for and import sessions that Claude Code, Codex or Pi created outside T3 (`t3code/packages/contracts/src/agentSessions.ts:5`; `rpc.ts:1968-1980`). A thread can also move to another Host with its conversation and code; the original then becomes read-only (`t3code/docs/user/remote-access.md:113-121`).
+
+**Cost visible.** When a change restarts and resumes the same native conversation and the old process still has background work, T3 holds the queue; a handoff to a new conversation proceeds and leaves the busy process up (`t3code/apps/server/src/orchestration-v2/Orchestrator.ts:3450-3480`). Between two accounts of Codex, continuing one conversation needs a shared `CODEX_HOME` and a "shadow home" (`t3code/docs/user/providers-codex.md:16-36`); Claude threads can only move between instances sharing a configuration directory (`providers-claude.md:25`). Migrating from V1 kept messages but not live Harness sessions, run records, checkpoints, tool activity or approvals (`t3code/docs/user/thread-migration.md:5-12`).
 
 ## Modules
 
@@ -152,7 +159,7 @@ The tables are named `orchestration_v2_projection_*`, plus `orchestration_v2_eve
 
 - A pnpm monorepo: `apps/*` and `packages/*` (`t3code/pnpm-workspace.yaml`).
 - `packages/contracts` holds wire schemas only; `packages/client-runtime` holds all non-rendering client logic, shared by web and both phone apps (`t3code/docs/internals/18_client-parity.md:28-36`).
-- Each Harness is meant to be a `packages/provider-<name>` package that imports only `provider-core`, contracts and shared, and reaches the server through a `ProviderHost` interface (`t3code/docs/internals/03_providers.md:22-26`). Pi, Cursor, OpenCode, Kiro, Muse, fx and ACP follow this. **Claude, Codex and Antigravity have their adapters inside the server** (`apps/server/src/orchestration-v2/Adapters/`, `apps/server/src/provider/`), the three largest or most special ones.
+- Each Harness is meant to be a `packages/provider-<name>` package that imports only `provider-core`, contracts and shared, and reaches the server through a `ProviderHost` interface (`t3code/docs/internals/03_providers.md:22-26`). Pi, Cursor, OpenCode, Kiro, Muse, fx and ACP follow this. **Claude, Codex and Antigravity have their adapters inside the server** (`t3code/apps/server/src/orchestration-v2/Adapters/`, `t3code/apps/server/src/provider/`), so three of the four Harnesses DM Bench plans first do not follow the package rule yet.
 - Source control follows the same pattern: `source-control-core` plus one package per forge (GitHub, GitLab, Azure DevOps, Bitbucket, Forgejo and others), each with a `server/` half and a `shared/` half (`t3code/packages/source-control-*`). Issue trackers (Linear, Jira) and secret providers are also separate packages.
 - Boundaries are partly enforced by lint: restricted imports, including on forge `shared/` folders, and custom rules in `oxlint-plugin-t3code` (`t3code/vite.config.ts:532-800`).
 - Server features are services called by thin transport handlers, so the WebSocket, MCP tools, scheduled tasks and command line all reach the same method (`t3code/docs/internals/02_effect-services.md:8-26`).
@@ -164,16 +171,16 @@ The tables are named `orchestration_v2_projection_*`, plus `orchestration_v2_eve
 
 | Layer | Choice |
 |---|---|
-| Language | TypeScript. Effect framework on server and shared code. A small Rust resource monitor (`t3code/native/`) |
+| Language | TypeScript. Effect framework on server and shared code. Small native helpers in Swift, C and Rust (`t3code/native/`) |
 | Server | Node, SQLite |
-| Web interface | React, Vite, TanStack Router, Zustand, Tailwind, Base UI, Tiptap (composer), `ghostty` terminal package |
+| Web interface | React, Vite, TanStack Router, Zustand, Tailwind, Base UI, Tiptap (composer), `@t3tools/terminal-ghostty` (built on the Ghostty terminal library) for the built-in terminal |
 | Desktop shell | Electron 44.13.3, electron-builder |
 | Phone | React Native 0.88 with Expo 58; a second client on Nitro UI (Margelo's renderer on the Hermes engine with UIKit and AndroidX, no React Native) |
-| Cloud | Cloudflare Workers, tunnels, Postgres; Clerk for accounts |
+| Cloud | Cloudflare Workers and tunnels, Postgres (`t3code/infra/relay/package.json`); Clerk for accounts |
 
 Sources: `t3code/apps/*/package.json`, `t3code/docs/internals/06_t3-connect.md`, `t3code/apps/mobile-nitro/README.md`.
 
-**Documented reasons.** The pull request that introduced the Nitro client ([#49141](https://github.com/pingdotgg/t3code/pull/49141), merged 2026-12-05, fetched 2026-12-24) gives measured reasons: against the React Native release build, 37% smaller on the iOS simulator, 24% smaller JavaScript bytecode, and about 14% less idle memory on one simulator. I found no written reason for Electron, React Native or Effect in the internal documents I read (the Effect document gives rules for using it, not why it was chosen).
+**Documented reasons.** The pull request that introduced the Nitro client as a trial ([#49141](https://github.com/pingdotgg/t3code/pull/49141), merged 2026-12-05, fetched 2026-12-24) reports measurements in its favour: against the React Native release build, 37% smaller on the iOS simulator, 24% smaller JavaScript bytecode, and about 14% less idle memory on one simulator. I found no written reason for Electron, React Native or Effect in the internal documents I read (the Effect document gives rules for using it, not why it was chosen).
 
 ## Could not verify
 
