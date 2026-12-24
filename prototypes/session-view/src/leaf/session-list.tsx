@@ -20,6 +20,7 @@ export function SessionList<Row extends { id: string; turnId: string }>({
   jumpLabel = "Latest",
   jumpClassName,
   keepsPlace = false,
+  startsAtEnd = true,
   showRow,
   footer,
 }: {
@@ -29,6 +30,7 @@ export function SessionList<Row extends { id: string; turnId: string }>({
   jumpLabel?: ReactNode
   jumpClassName?: string
   keepsPlace?: boolean
+  startsAtEnd?: boolean
   /** A row to bring into view, for example a Harness Request further up. A new object asks again. */
   showRow?: { id: string } | null
   footer?: ReactNode
@@ -36,7 +38,7 @@ export function SessionList<Row extends { id: string; turnId: string }>({
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const list = useRef<VirtualizerHandle>(null)
-  const following = useRef(true)
+  const following = useRef(startsAtEnd)
   const readerMoves = useRef(false)
   const lastTop = useRef(0)
   const [away, setAway] = useState(false)
