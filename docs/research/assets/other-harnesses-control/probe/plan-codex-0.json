@@ -1,0 +1,5 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/codex-project", "steps": [
+ {"method":"initialize","params":{"clientInfo":{"name":"dmbench_probe","title":"DM Bench probe","version":"0.0.0"}}},
+ {"method":"account/read","params":{}},
+ {"method":"model/list","params":{}}
+]}

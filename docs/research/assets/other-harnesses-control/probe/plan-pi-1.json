@@ -1,0 +1,17 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "steps": [
+  { "send": { "type": "get_state" } },
+  { "send": { "type": "get_available_thinking_levels" } },
+  { "send": { "type": "prompt", "message": "Read README.md, then use bash to run: python3 -c 'from calc import add; print(add(2,3))'. Then edit README.md to append the line 'checked'. Reply in one short sentence." }, "until": "settled" },
+  { "send": { "type": "prompt", "message": "Run the bash command: sleep 30. Then say finished." }, "until": "tool_execution_start" },
+  { "sleep": 3 },
+  { "send": { "type": "abort" } },
+  { "send": { "type": "set_model", "provider": "openai", "modelId": "gpt-6.2-sol" } },
+  { "send": { "type": "set_thinking_level", "level": "medium" } },
+  { "send": { "type": "prompt", "message": "Think step by step about what 17*23 is, run bash 'sleep 6', then answer with the number." }, "until": "tool_execution_start" },
+  { "send": { "type": "prompt", "message": "Also append the word steered.", "streamingBehavior": "steer" } },
+  { "waitFor": "agent_settled" },
+  { "send": { "type": "get_session_stats" } },
+  { "send": { "type": "get_commands" } },
+  { "send": { "type": "get_tree" } },
+  { "send": { "type": "get_state" } }
+] }

@@ -1,0 +1,10 @@
+{"type": "thread.started", "thread_id": "01a2a7a3-9055-7652-ae6c-3fd29bc697e1"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.", "severity": "warning"}}
+{"type": "item.completed", "item": {"id": "item_1", "type": "error", "message": "`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.", "severity": "warning"}}
+{"type": "turn.started"}
+{"type": "item.started", "item": {"id": "item_2", "type": "tool_call", "tool": "exec"}}
+{"type": "item.started", "item": {"id": "item_3", "type": "command_execution", "command": "/bin/zsh -lc \"python3 -c 'from calc import add; print(add(2,3))'\"", "aggregated_output": "", "exit_code": null, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_3", "type": "command_execution", "command": "/bin/zsh -lc \"python3 -c 'from calc import add; print(add(2,3))'\"", "aggregated_output": "-1\n", "exit_code": 0, "status": "completed"}}
+{"type": "item.completed", "item": {"id": "item_2", "type": "tool_call", "tool": "exec"}}
+{"type": "item.completed", "item": {"id": "item_4", "type": "agent_message", "text": "-1", "phase": "final_answer"}}
+{"type": "turn.completed", "usage": {"input_tokens": 31678, "cached_input_tokens": 27053, "cache_write_input_tokens": 0, "output_tokens": 74, "reasoning_output_tokens": 0}}

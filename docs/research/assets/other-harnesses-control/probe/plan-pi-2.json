@@ -1,0 +1,10 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "steps": [
+  { "send": { "type": "get_state" } },
+  { "send": { "type": "set_model", "provider": "openai", "modelId": "gpt-6-luna" } },
+  { "send": { "type": "set_thinking_level", "level": "low" } },
+  { "ui": { "confirmed": false } },
+  { "send": { "type": "prompt", "message": "What did I ask you first? Then run the bash command: touch rejected.txt . If it is blocked, say so. Answer in one or two short sentences." }, "until": "settled" },
+  { "ui": { "confirmed": true } },
+  { "send": { "type": "prompt", "message": "Run the bash command: echo allowed . Answer in one word." }, "until": "settled" },
+  { "send": { "type": "get_entries" } }
+] }

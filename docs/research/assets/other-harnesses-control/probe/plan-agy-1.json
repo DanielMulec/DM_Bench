@@ -1,0 +1,2 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "sessionFile": "/tmp/dmbench-probes/other-harnesses-control/out/agy-session.txt",
+  "steps": [ { "do": "new" }, { "do": "save" } ] }

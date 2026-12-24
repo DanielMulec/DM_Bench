@@ -1,0 +1,3 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "steps": [
+  { "send": { "type": "prompt", "message": "A farmer has a wolf, a goat, a cabbage and a sheep-dog that guards the goat only when the farmer is away. The boat holds the farmer plus one. Can all cross? Reason carefully, then answer in two sentences." }, "until": "settled" }
+] }

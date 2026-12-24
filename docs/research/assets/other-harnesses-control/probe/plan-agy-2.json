@@ -1,0 +1,11 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "sessionFile": "/tmp/dmbench-probes/other-harnesses-control/out/agy-session.txt",
+  "steps": [
+    { "do": "new" }, { "do": "save" },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "model", "value": "gemini-helium" } },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "thought_level", "value": "low" } },
+    { "do": "prompt", "permission": "allow_once", "text": "Read calc.py, fix the bug in add by editing the file, then run: python3 -c 'from calc import add; print(add(2,3))'. Reply with one short sentence." },
+    { "do": "prompt", "permission": "reject_once", "text": "Run the shell command: touch rejected.txt . If it is not allowed, say so in one sentence." },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "model", "value": "gemini-4-carbon" } },
+    { "do": "prompt", "permission": "allow_once", "cancelAfter": "tool_call", "cancelDelayMs": 4000, "text": "Run the shell command: sleep 40 . Then say finished." },
+    { "do": "prompt", "text": "What did I ask you first? One short sentence." }
+  ] }

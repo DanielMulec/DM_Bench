@@ -1,0 +1,14 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "sessionFile": "/tmp/dmbench-probes/other-harnesses-control/out/agy-session.txt",
+  "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "elicitation": { "form": {} }, "subagents": {}, "plan": {} },
+  "steps": [
+    { "do": "call", "method": "session/list", "params": { "cwd": "$project" } },
+    { "do": "call", "method": "session/load", "params": { "sessionId": "$saved", "cwd": "$project", "mcpServers": [] }, "adopt": true },
+    { "do": "call", "method": "session/resume", "params": { "sessionId": "$saved", "cwd": "$project", "mcpServers": [] } },
+    { "do": "call", "method": "session/fork", "params": { "sessionId": "$saved", "cwd": "$project", "mcpServers": [] }, "adopt": true },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "model", "value": "gemini-4-hydrogen" } },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "thought_level", "value": "high" } },
+    { "do": "call", "method": "session/set_mode", "params": { "sessionId": "$current", "modeId": "plan" } },
+    { "do": "call", "method": "session/set_mode", "params": { "sessionId": "$current", "modeId": "default" } },
+    { "do": "prompt", "text": "/usage" },
+    { "do": "prompt", "permission": "reject_once", "text": "First think about it, then use your ask_question tool to ask me whether I prefer tabs or spaces. After that, spawn one subagent whose only task is to reply with the word pong. Then stop." }
+  ] }

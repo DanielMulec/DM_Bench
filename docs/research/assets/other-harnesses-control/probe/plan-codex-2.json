@@ -1,0 +1,10 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/codex-project", "threadFile": "/tmp/dmbench-probes/other-harnesses-control/out/codex-thread.txt", "steps": [
+ {"method":"initialize","params":{"clientInfo":{"name":"dmbench_probe","title":"DM Bench probe","version":"0.0.0"}}},
+ {"method":"thread/list","params":{"cwd":"$project","limit":5}},
+ {"method":"thread/resume","params":{"threadId":"$saved","excludeTurns":true,"sandbox":"read-only","approvalPolicy":"untrusted"}},
+ {"method":"thread/turns/list","params":{"threadId":"$thread","limit":2,"sortDirection":"asc"}},
+ {"decision":"accept","method":"turn/start","until":"completed","params":{"threadId":"$thread","model":"gpt-6-luna","effort":"low","input":[{"type":"text","text":"Fix the bug in add in calc.py. Use the apply_patch tool to edit it. The sandbox is read-only, so the edit will ask me for approval; that is expected, go ahead. Reply in one short sentence."}]}},
+ {"method":"turn/start","until":"completed","params":{"threadId":"$thread","model":"gpt-6.2-sol","effort":"high","summary":"detailed","input":[{"type":"text","text":"Without running any command: what is the smallest positive integer with exactly 14 divisors whose digit sum is prime? Keep your plan up to date with the update_plan tool (two steps), then answer in one sentence."}]}},
+ {"method":"thread/fork","params":{"threadId":"$thread","excludeTurns":true,"sandbox":"read-only","approvalPolicy":"untrusted"}},
+ {"method":"turn/start","until":"completed","params":{"threadId":"$thread","model":"gpt-6-luna","effort":"low","input":[{"type":"text","text":"Spawn one subagent whose only task is to reply with the word pong, wait for it, then repeat the word."}]}}
+]}

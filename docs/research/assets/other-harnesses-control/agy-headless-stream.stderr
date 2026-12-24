@@ -1,0 +1,3 @@
+warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)
+error: stream input message event "control_request" is not supported yet
+exit=2

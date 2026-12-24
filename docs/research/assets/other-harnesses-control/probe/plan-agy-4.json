@@ -1,0 +1,10 @@
+{ "cwd": "/tmp/dmbench-probes/other-harnesses-control/project", "sessionFile": "/tmp/dmbench-probes/other-harnesses-control/out/agy-session-2.txt",
+  "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "elicitation": { "form": {} }, "subagents": {}, "plan": {} },
+  "steps": [
+    { "do": "new" },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "model", "value": "gemini-helium" } },
+    { "do": "call", "method": "session/set_config_option", "params": { "sessionId": "$current", "configId": "thought_level", "value": "low" } },
+    { "do": "prompt", "permission": "allow_once", "text": "Invoke one subagent whose only task is to read README.md and report its first line. Wait for it, then repeat the line. Do nothing else." },
+    { "do": "prompt", "permission": "allow_once", "text": "Run the shell command: sleep 12 . Then reply with the word finished.", "steer": { "after": "tool_call", "text": "Also append the word steered to your final reply." } },
+    { "do": "call", "method": "session/close", "params": { "sessionId": "$current" } }
+  ] }

@@ -1,0 +1,7 @@
+{"type": "thread.started", "thread_id": "01a2a7a2-3db3-7fa3-8bf0-fc6c58ad6351"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.", "severity": "warning"}}
+{"type": "item.completed", "item": {"id": "item_1", "type": "error", "message": "`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.", "severity": "warning"}}
+{"type": "item.completed", "item": {"id": "item_2", "type": "error", "message": "This session was recorded with model `gpt-6.2-sol` but is resuming with `gpt-6-luna`. Consider switching back to `gpt-6.2-sol` as it may affect Codex performance.", "severity": "warning"}}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"id": "item_3", "type": "agent_message", "text": "You first asked me to read `calc.py`, fix the bug in `add`, and run a Python check.", "phase": "final_answer"}}
+{"type": "turn.completed", "usage": {"input_tokens": 635494, "cached_input_tokens": 518071, "cache_write_input_tokens": 0, "output_tokens": 973, "reasoning_output_tokens": 109}}
