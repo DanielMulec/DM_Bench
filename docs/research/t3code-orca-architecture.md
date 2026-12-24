@@ -4,11 +4,11 @@ Research for ticket #4.
 
 ## Short answer
 
-1. Both put all durable state on the Host (SQLite) and drive the Harnesses there; phones, browsers and other computers are Remotes of it.
+1. Both run the Harnesses and keep the Session record (SQLite) on the Host; phones, browsers and other computers are Remotes of it.
 2. T3 Code runs a separate server, and its desktop window uses the same RPC protocol as the phone. Orca runs its host logic inside the desktop app; the window shares the process and the method dispatcher but also has many private IPC channels.
 3. Both drive Claude Code (Agent SDK), Codex (`app-server`), Pi (`--mode rpc`) and Antigravity (`agy acp`) without a terminal. Each translates them into one event model, with declared capabilities and an escape hatch for what does not fit.
 4. Orca also runs any command-line agent in a real terminal, and its chat view over such a terminal still reads the screen and the Harness's transcript files. T3 Code's conversation needs no terminal.
-5. Both keep their own Session record and never convert one Harness's transcript into another's. A Harness switch starts a new Harness conversation and hands it a budgeted text excerpt.
+5. Neither converts one Harness's transcript into another's. A Harness switch starts a new Harness conversation and hands it a budgeted text excerpt of the app's own record.
 6. Both are TypeScript, Electron, React and React Native. T3 Code separates modules as workspace packages; Orca as folders with registries.
 
 ## Sources and how to read this file
@@ -72,7 +72,7 @@ One cost of the second path is recorded: a phone saw no terminal output because 
 |---|---|---|
 | Host process | A separate Node server, started by the desktop app or as a service | The runtime inside Electron's main process, or `orcad` headless |
 | Window and phone use one protocol | Yes; IPC only for machine-local features | No; shared dispatcher plus many window-only IPC channels |
-| Window closed | Server stops unless the background service is installed | Runtime stops with the app; terminals and kept Harness processes live on in the daemon (inference for the case of an ordinary quit) |
+| Desktop app closed | Its server stops unless the background service is installed (`remote-access.md:9`) | Remotes lose the direct connection (`mobile.mdx:63`); terminals and kept Harness processes can live on in the daemon (inference for an ordinary quit) |
 | Headless | Same server program | A second build of the runtime (`orcad`), kept Electron-free by a CI check |
 | Interface-only state on the Host | Project files, Sessions, settings | Also the window's tab layout |
 
@@ -111,7 +111,7 @@ One documented fact bears on organisations: the permissions that run agents or t
 
 ### Orca
 
-**Protocol.** Orca has its own request-and-reply protocol: a method name, parameters checked against schemas in `orca/src/shared/rpc-contract/`, plus subscriptions and binary channels. It runs over a Unix socket or named pipe (command line), a WebSocket (phones and other computers), a relay link, and Electron IPC (the window) (`orca/src/main/runtime/rpc/transports/`; `orca/docs/ARCHITECTURE.md:87-105`). The generated method catalogue has about 1,370 entries (`orca/src/shared/rpc-contract/rpc-params-catalog.generated.ts:1311-2690`). Client and Host versions may differ: there is a protocol version with a minimum, and a list of named capabilities the Host advertises (`orca/src/shared/remote-runtime/protocol/protocol-version.ts:54-60` and the list after it).
+**Protocol.** Orca has its own request-and-reply protocol: a method name, parameters checked against schemas in `orca/src/shared/rpc-contract/`, plus subscriptions and binary channels. It runs over a Unix socket or named pipe (command line), a WebSocket (phones and other computers), a relay link, and Electron IPC (the window) (`orca/src/main/runtime/rpc/transports/`; `orca/docs/ARCHITECTURE.md:87-105`). The generated method catalogue has about 1,370 entries (`orca/src/shared/rpc-contract/rpc-params-catalog.generated.ts:1311-2690`). Client and Host versions may differ: there is a protocol version with a minimum, and a list of named capabilities the Host advertises (`orca/src/shared/remote-runtime/protocol/protocol-version.ts:50-58` and the capability list after it).
 
 **Keeping several clients in step.**
 
@@ -234,7 +234,7 @@ The documentation disagrees with itself about the default: one page says agents 
 3. An *adapter* (`providers/structured-agent-session-adapter.ts:176-395` and the three files it extends). Required: `open`, `acquire` (start or attach the process), `dispatch` (send input), `cancelTurn`, `answerPrompt`, `setOption`. Dozens of optional members cover rewind, fork, compaction, goals, MCP, naming, account switching and restart recovery.
 4. For ACP, a launch description plus a **dialect**, per-Harness code for behaviour beyond the standard (`orca/src/main/acp/acp-dialects/`; the contract alone is 451 lines).
 
-**The shared event model** is Orca's journal. Its item kinds are `message`, `tool-call`, `diff`, `approval`, `question`, `status`, `turn` and a few Orca cards such as agent hand-offs (`orca/src/shared/agent-session/journal/agent-session-journal-types.ts:315-323`). A message holds blocks: text, tool call, tool result, image reference, subagent, subagent group and background task (`agent-session-journal-schemas.ts:47-100`).
+**The shared event model** is Orca's journal. Its item kinds are `message`, `tool-call`, `diff`, `approval`, `question`, `status`, `turn` and a few Orca cards such as agent hand-offs (`orca/src/shared/agent-session/journal/agent-session-journal-types.ts:315-323`). A message holds blocks: text, tool call, tool result, image reference, subagent, subagent group and background task (`agent-session-journal-schemas.ts:40-99`).
 
 Adapters reach the journal by two routes. ACP and Pi emit a neutral stream of timeline events (turn open and end, item open, update and close, text delta, request open, context usage and so on; `orca/src/main/native-chat/agent-session-timeline/provider-timeline-event.ts:57-160`) which one shared assembler turns into rows. The Claude and Codex drivers have their own translators that write journal rows directly (for example `orca/src/main/codex/structured/journal/codex-structured-journal-sink.ts`); I found no use of the timeline assembler in either folder.
 
@@ -242,10 +242,10 @@ Adapters reach the journal by two routes. ACP and Pi emit a neutral stream of ti
 
 **What falls outside it.**
 
-- A provider message with no matching kind becomes a `status` row that keeps the raw payload, size-bounded, beside a readable line (`providerFrame`, `orca/src/main/native-chat/agent-session-wire/providers/unhandled-provider-frame.ts:185-215`).
+- A provider message with no matching kind becomes a `status` row that keeps the raw payload, size-bounded, beside a readable line (`providerFrame`, `orca/src/main/native-chat/agent-session-wire/providers/unhandled-provider-frame.ts:106-215`).
 - Tool input is typed `unknown`.
 - A reader that meets a kind written by a newer build keeps it and draws nothing, and never deletes it (`agent-session-journal-schemas.ts:1-6`, `agent-session-journal-open-union.ts`).
-- Harness names still appear in shared paths, for example Codex-only branches when unknown messages are worded (`unhandled-provider-frame.ts:150-200`).
+- Harness names still appear in shared paths, for example Codex-only branches when unknown messages are worded (`unhandled-provider-frame.ts:115-200`).
 
 **Tools in the other direction.** Orca offers its own functions to agents as an `orca` command-line program plus Agent Skills (instruction folders the Harness loads), for example `orca orchestration send` to message another agent (`orca/skills/`; `orca/docs/site/content/docs/cli/orchestration.mdx:10`). I found no MCP server exposing Orca's functions; the MCP server code I saw bridges the user's own MCP servers.
 
@@ -331,7 +331,7 @@ For a Harness in a **terminal** there is no such record: Orca holds terminal scr
 | Journal items | The rendered history, one row per item with its JSON body | `journal_items` in `journal-domain-schema-001.ts:93-147` |
 | Queue, submissions, receipts, tabs, attachment claims | Unsent follow-ups and proof of what reached the Harness | `journal-domain-schema-001.ts` |
 
-Tool output and diffs are stored with a head, the original length and a hash, and marked if cut (`agent-session-journal-types.ts:68-78`).
+A finished tool call's saved output is capped at 64 KiB, keeping its start and end (`orca/src/main/native-chat/agent-session-journal/journal-tool-output-cap.ts:14-15`); copies sent to clients may be cut further and are marked, with the original length and a hash (`agent-session-journal-types.ts:45-56`).
 
 The single-writer lease reflects a real hazard: if the same conversation is open in a terminal that might still write to it, chat refuses to send (`native-chat.mdx:131`).
 
@@ -486,7 +486,7 @@ These are facts and trade-offs. The decisions are open.
 
 **Modules and stack**
 
-- Neither app can add a Harness without changing app code, except Orca through a terminal and both for simple ACP agents. The vision's plug-and-play goal is beyond what either did here.
+- Adding a Harness without changing app code is possible only through Orca's terminal route and, in T3 Code, for ACP agents (from a registry or a local command). The vision's plug-and-play goal goes beyond what either did here.
 - Rendering without any terminal is achievable for the four Harnesses DM Bench plans first: both do it. T3 Code still interprets colour codes and cursor movements inside command output, and both fall back to a terminal for some sign-ins or installs.
 - The TypeScript and web-technology stack hypothesis matches what both chose. Orca's added native code follows from owning terminals, which DM Bench rules out, and from computer use, which the vision wants to display (inference).
 
