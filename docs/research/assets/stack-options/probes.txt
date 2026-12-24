@@ -1,0 +1,32 @@
+# Probes run on 2026-12-24 (MacBook, Apple Silicon). No harness was run.
+# Home directory shown as ~. Code-signing team identifier removed.
+
+## sw_vers
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+
+## node --version
+v26.11.1
+
+## which bun deno cargo flutter
+(none found)
+
+## harness install locations (links read, programs not run)
+~/.local/bin/claude -> ~/.local/share/claude/versions/2.1.358 
+/opt/homebrew/bin/codex -> /opt/homebrew/Caskroom/codex/0.179.0/bin/codex 
+/opt/homebrew/bin/pi -> ../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js 
+~/.local/bin/agy 
+
+## head -1 of the installed pi entry point
+#!/usr/bin/env node
+
+## codesign -dvv on the claude binary from @anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.358
+Identifier=com.anthropic.claude-code
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=662597 flags=0x10000(runtime) hashes=20695+7 location=embedded
+Authority=Developer ID Application: Anthropic PBC (<team id removed>)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=24.12.2026 at 03:01:57
+Runtime Version=26.5.0

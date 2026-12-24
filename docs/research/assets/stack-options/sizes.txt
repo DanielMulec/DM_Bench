@@ -1,0 +1,32 @@
+# Sizes read on 2026-12-24. Bytes.
+
+## Claude Agent SDK 0.3.358 manifest.json (claude binary per platform)
+darwin-arm64 339743312
+darwin-x64 318247952
+linux-arm64 350676552
+linux-x64 326460080
+linux-arm64-musl 341996568
+linux-x64-musl 317101264
+win32-x64 328540832
+win32-arm64 348887200
+
+## npm view @openai/codex@0.180.0-darwin-arm64 dist.unpackedSize
+388522030
+
+## installed agy binary (stat)
+315470000
+
+## Electron 45.8.2 release assets
+electron-v45.8.2-darwin-arm64.zip 121176633
+electron-v45.8.2-linux-x64.zip 124257934
+electron-v45.8.2-win32-x64.zip 158598101
+
+## Node downloads (Content-Length)
+https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz 53188409
+https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz 58495756
+
+## Bun 1.5.0 and Deno 2.9.10 release assets
+bun-darwin-aarch64.zip 67869248
+bun-linux-x64.zip 79855488
+bun-windows-x64.zip 81664439
+deno-aarch64-apple-darwin.zip 39611127
