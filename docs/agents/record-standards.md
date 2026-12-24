@@ -7,7 +7,7 @@ For the session that has just recorded a ticket's answer, and for the reviewer i
 Run it after recording and before telling Daniel the ticket is closed.
 
 1. **Mechanical check**: `scripts/check-records.py`. It finds comments on open tickets, bare ticket ids, ticket names without their link, a resolution date that differs from the day it was posted, and ADR files out of sequence. Fix every finding.
-2. **Reviewer**: launch one background `reviewer` subagent with a fresh context. Give it the ticket's name and link, the commit range of this session (`git diff <first commit>^..HEAD -- docs GLOSSARY.md`), the names of the tickets whose Questions were edited, and this file. It reads the resolution comment, the map and those tickets with `gh`, applies every rule below, and returns each finding with the rule's name and the text it found, or "no findings".
+2. **Reviewer**: export the tickets with `scripts/check-records.py --export ~/Projekte/dm-bench-scratch/record-review/tickets.md`, because the `reviewer` agent has no shell to run `gh` or `git` with. Then launch one background `reviewer` subagent with a fresh context. Give it the ticket's name, the path of the export, the paths of the ADRs and other files this session added or changed, the names of the tickets whose Questions were edited, and this file. It applies every rule below and returns each finding with the rule's name and the text it found, or "no findings".
 3. **Fix and report**: fix what it found, then tell Daniel what was found and fixed. A finding you disagree with goes to Daniel with both views.
 
 The session that wrote a record reads it the way it meant it, which is why a second agent does the review.

@@ -4,8 +4,10 @@
 Run before a ticket is reported closed. Exits 1 when it finds something.
 The rules that need judgement are in docs/agents/record-standards.md.
 
-Usage: scripts/check-records.py [map issue number]
+Usage: scripts/check-records.py [map issue number] [--export FILE]
        Without a number it takes the open issue labelled wayfinder:map.
+       --export FILE also writes the map and every ticket (title, state, body, comments) to FILE
+       as Markdown, for a reviewer subagent that has no shell to run gh with.
 """
 import datetime
 import json
@@ -41,7 +43,16 @@ def unlinked_titles(text, titles):
     return found
 
 
-def check_tracker(map_number):
+def export(tickets, path):
+    parts = []
+    for number, ticket in tickets.items():
+        parts.append(f"# Issue {number}: {ticket['title']} [{ticket['state']}]\n\n## Body\n\n{ticket['body']}\n")
+        for comment in ticket["comments"]:
+            parts.append(f"## Comment on issue {number}, posted {comment['createdAt']}\n\n{comment['body']}\n")
+    pathlib.Path(path).write_text("\n".join(parts))
+
+
+def check_tracker(map_number, export_path=None):
     problems = []
     repo = gh("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     children = gh("api", "--paginate", f"repos/{repo}/issues/{map_number}/sub_issues")
@@ -50,6 +61,8 @@ def check_tracker(map_number):
     for child in children:
         tickets[child["number"]] = gh("issue", "view", str(child["number"]), "--json", fields)
     titles = {number: ticket["title"] for number, ticket in tickets.items()}
+    if export_path:
+        export(tickets, export_path)
 
     for number, ticket in tickets.items():
         name = f'"{ticket["title"]}"'
@@ -97,8 +110,14 @@ def check_adrs():
 
 
 def main():
-    map_number = int(sys.argv[1]) if len(sys.argv) > 1 else find_map()
-    problems = check_adrs() + check_tracker(map_number)
+    args = sys.argv[1:]
+    export_path = None
+    if "--export" in args:
+        at = args.index("--export")
+        export_path = args[at + 1]
+        del args[at : at + 2]
+    map_number = int(args[0]) if args else find_map()
+    problems = check_adrs() + check_tracker(map_number, export_path)
     for problem in problems:
         print(f"- {problem}")
     print(f"{len(problems)} finding(s)" if problems else "records clean")
