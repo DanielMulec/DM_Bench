@@ -198,6 +198,76 @@ Separately, ACP lets an agent ask the client to run a command for it (`terminal/
 
 **Cost visible.** Line counts at this commit, comments included: Claude adapter 19,302, Codex adapter 11,881, shared ACP adapter 13,643, Pi adapter (`packages/provider-pi/src/server/adapter.ts`) 5,797, orchestrator 21,587. The current orchestration ("V2") replaced an earlier one in pull request [#2829](https://github.com/pingdotgg/t3code/pull/2829) (opened 2026-05-27, merged 2026-10-02, +380,729 / −203,651 lines in 1,912 files, fetched 2026-12-24), whose description lists many issues it closes, including identity of messages, queue ownership and delegated children. Adapter behaviour is tested with replay fixtures recorded from the real Harness (`03_providers.md:89-95`).
 
+### Orca
+
+Orca shows a Harness in three ways, and the difference matters for DM Bench:
+
+| Surface | What runs | Where the messages on screen come from |
+|---|---|---|
+| **Terminal** | The Harness's own terminal interface in a PTY. "Any CLI agent" works (`orca/docs/site/content/docs/agents/supported.mdx:8`) | The terminal itself, drawn by a terminal emulator |
+| **Terminal-backed chat** | The same running terminal program | The Harness's transcript files on disk, decoded per Harness (`orca/src/main/native-chat/transcript-decoding/`); input is pasted into the PTY |
+| **Structured chat** | The Harness driven through a programmatic protocol, no terminal | Orca's own journal |
+
+The documentation disagrees with itself about the default: one page says agents open in their terminal interface by default (`orca/docs/site/content/docs/migrate-from-conductor.mdx:128`), another that Chat is preselected at first-run setup while existing users keep their choice (`orca/docs/site/content/docs/agents/native-chat.mdx:16-20`). The phone defaults to the terminal (`orca/docs/site/content/docs/mobile.mdx:86`).
+
+**How each Harness is driven in structured chat.**
+
+| Harness | Route | Evidence |
+|---|---|---|
+| Claude Code | `@anthropic-ai/claude-agent-sdk` (0.3.346), with the user's `claude` or a copy Orca installs | `orca/package.json:248`; `orca/src/main/claude/`; `orca/src/main/runtime/agent-session/installation/structured-agent-runtime-metadata.ts` (`cliChatProgram`) |
+| Codex | `codex app-server` child process, which several chats may share | `orca/src/main/codex/structured/launch/codex-structured-launch-resolution.ts:291`; `orca/src/main/codex/app-server/shared-servers/` |
+| Pi | `pi --mode rpc` child process plus Orca's Pi extensions | `orca/src/main/pi/rpc/launch/rpc-launch.ts:196-209` |
+| Antigravity | `agy acp` (ACP), on the user's own `agy` sign-in for a Google account, else on a home directory Orca owns | `orca/src/main/antigravity/antigravity-acp-launch-spec.ts:1-2` |
+| Copilot and 21 others | ACP, one launch description each (23 ACP entries including Antigravity and Copilot) | `orca/src/main/acp/launch/acp-launch-registry.ts:211-235` |
+
+**The interface an adapter implements.** Four pieces:
+
+1. A *definition*: the Harness's capabilities and which saved options it accepts (`orca/src/main/native-chat/agent-session-wire/providers/structured-agent-definition.ts:18-48`).
+2. *Metadata*: how to find the program, list models, pick the account and decide where it can run (`orca/src/main/runtime/agent-session/installation/structured-agent-runtime-registration-types.ts:129-158`).
+3. An *adapter* (`providers/structured-agent-session-adapter.ts:176-395` and the three files it extends). Required: `open`, `acquire` (start or attach the process), `dispatch` (send input), `cancelTurn`, `answerPrompt`, `setOption`. Dozens of optional members cover rewind, fork, compaction, goals, MCP, naming, account switching and restart recovery.
+4. For ACP, a launch description plus a **dialect**, per-Harness code for behaviour beyond the standard (`orca/src/main/acp/acp-dialects/`; the contract alone is 451 lines).
+
+**The shared event model** is Orca's journal. Its item kinds are `message`, `tool-call`, `diff`, `approval`, `question`, `status`, `turn` and a few Orca cards such as agent hand-offs (`orca/src/shared/agent-session/journal/agent-session-journal-types.ts:315-323`). A message holds blocks: text, tool call, tool result, image reference, subagent, subagent group and background task (`agent-session-journal-schemas.ts:47-100`).
+
+Adapters reach the journal by two routes. ACP and Pi emit a neutral stream of timeline events (turn open and end, item open, update and close, text delta, request open, context usage and so on; `orca/src/main/native-chat/agent-session-timeline/provider-timeline-event.ts:57-160`) which one shared assembler turns into rows. The Claude and Codex drivers have their own translators that write journal rows directly (for example `orca/src/main/codex/structured/journal/codex-structured-journal-sink.ts`); I found no use of the timeline assembler in either folder.
+
+**How it stays the same across Harnesses.** Capabilities are declared per definition, with the rule "Branch on declared capabilities, not agent names. Sessions may narrow them" but never widen them (`orca/src/shared/agent-session/capabilities/agent-session-capabilities.ts:1-31`). Where a Harness lacks a feature, Orca often emulates it: rewind and fork become a fresh Harness conversation that is handed the kept history (`portableRewind`, `fork: 'portable'`, `orca/src/main/acp/session/acp-structured-agent-definitions.ts:34-41`), and a queued message stands in for mid-turn steering. Permission handling is declared as `provider` (the Harness enforces it) for Claude, Codex and Pi, and `orca` for ACP Harnesses, meaning Orca answers the approval requests the Harness chooses to send according to the chat's setting; the code notes this "is not sandboxing" (`agent-session-capabilities.ts:29-30`; `acp-structured-agent-definitions.ts:53`).
+
+**What falls outside it.**
+
+- A provider message with no matching kind becomes a `status` row that keeps the raw payload, size-bounded, beside a readable line (`providerFrame`, `orca/src/main/native-chat/agent-session-wire/providers/unhandled-provider-frame.ts:185-215`).
+- Tool input is typed `unknown`.
+- A reader that meets a kind written by a newer build keeps it and draws nothing, and never deletes it (`agent-session-journal-schemas.ts:1-6`, `agent-session-journal-open-union.ts`).
+- Harness names still appear in shared paths, for example Codex-only branches when unknown messages are worded (`unhandled-provider-frame.ts:150-200`).
+
+**Tools in the other direction.** Orca offers its own functions to agents as an `orca` command-line program plus Agent Skills (instruction folders the Harness loads), for example `orca orchestration send` to message another agent (`orca/skills/`; `orca/docs/site/content/docs/cli/orchestration.mdx:10`). I found no MCP server exposing Orca's functions; the MCP server code I saw bridges the user's own MCP servers.
+
+**Terminal dependence and `node-pty`.** Terminals are central to Orca. A Rust PTY host does the work, with a patched `node-pty` as fallback (`orca/docs/ARCHITECTURE.md:57`); `node-pty` is also used for plain SSH terminals and WSL discovery (`orca/src/main/ssh/plain-ssh-terminal/plain-ssh-terminal-sessions.ts:3`, `orca/src/main/wsl/discovery/wsl-console-running-distros.ts:47`). Outside structured chat, Orca learns what an agent is doing from hooks that post to a local server, and from status escape codes the program writes into its terminal output (`orca/src/main/agent-hooks/README.md`). Terminal-backed chat also reads the terminal screen: after pasting a message it reads the Harness's input line until the whole text shows, then presses Enter (`orca/src/renderer/src/components/native-chat/session/terminal/send/native-chat-paste-landed.ts:46-60`), and some slash commands that open a full-screen menu switch the user to the terminal (`orca/src/shared/native-chat/input/commands/native-chat-slash-commands.ts:24`).
+
+Structured chat needs no PTY for the conversation, and Orca's ACP client declares that it offers no terminal and no file access to the agent (`orca/src/main/acp/protocol/acp-session-runtime-options.ts:44-49`). The terminal still appears for installing Antigravity and for some sign-ins (`native-chat.mdx:31,36`), and WSL and SSH sessions fall back to terminal-backed chat (`native-chat.mdx:10`).
+
+**Cost visible.** At this commit the Claude, Codex, Pi and ACP folders hold about 173,000 lines and the structured-chat folder (`src/main/native-chat/`) about 180,000, tests excluded (counted with `git diff --shortstat`). A lint rule caps files at 300 lines (`orca/.oxlintrc.json:534`), which explains the very large number of small files. Orca also has to reconcile its journal with transcripts the Harness writes itself, for instance in many `orca/src/main/antigravity/antigravity-transcript-reconcile*` files.
+
+### Side by side
+
+| Question | T3 Code | Orca |
+|---|---|---|
+| Claude Code, Codex, Pi, Antigravity | Agent SDK, `app-server`, `--mode rpc`, `agy acp` | The same four routes |
+| Any other CLI | Only through ACP or a written adapter | Through the terminal |
+| Required adapter surface | Nine session operations plus `openSession`, capabilities and transition planning | Six operations plus definition and metadata |
+| Where Harness differences live | Inside adapters; strict ACP for third-party agents, no per-agent workarounds | Adapters plus per-Harness ACP dialects |
+| Shared model | 27 turn-item types | 7 core item kinds plus message blocks and cards |
+| Unknown data | Dropped by older readers (turn items); `dynamic_tool` for unknown tools | Kept and left undrawn; raw frame stored in a status row |
+| Missing permission modes | Never emulated | Orca answers approvals for ACP Harnesses |
+| Tools for agents | MCP server injected into each thread | Command-line program plus skills |
+| Terminal in the conversation | None | Optional surface, and the only one for many Harnesses and for WSL/SSH |
+
+Trade-offs visible:
+
+- **Reach against uniformity.** Orca's terminal route supports any command-line agent on day one, at the cost of a second and third way to show a conversation, screen reading, hooks and transcript decoders. T3 Code supports fewer Harnesses and has one way.
+- **Strict against tolerant ACP.** T3 Code declines workarounds, so a deviating agent degrades. Orca writes a dialect per agent, so more features work and there is more code to maintain per agent.
+- **Both route the four Harnesses DM Bench plans first the same way**, and both still have large Harness-specific adapters for Claude and Codex. A small shared event list did not keep adapters small (inference from the line counts).
+
 ## Sessions
 
 ### T3 Code
