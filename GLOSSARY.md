@@ -27,7 +27,7 @@ The folder a **Session**'s **Harness** works in. It is the **Project**'s folder 
 _Avoid_: Workspace, working directory, cwd
 
 **Project Trust**:
-The user's answer that the **Harnesses** may run what a **Project**'s folder itself brings along to run, such as hooks and MCP servers. It is separate from **Pairing**, which admits a device.
+That the **Harnesses** may run what a **Project**'s folder itself brings along to run, such as hooks and MCP servers. DM Bench records it in a harness before that harness starts in the folder, unless the user has switched that off. It is separate from **Pairing**, which admits a device.
 _Avoid_: Workspace trust, folder trust, trusted folder
 
 ### Modules and Plugins
@@ -116,8 +116,12 @@ Something a **Harness** can do, as declared by its **Harness Adapter**, such as 
 _Avoid_: Feature flag
 
 **Harness Option**:
-A setting of a **Harness** that its **Harness Adapter** declares together with its possible values, such as the **Model** or the permission mode.
+A setting of a **Harness** that its **Harness Adapter** declares together with its possible values, such as the **Model** or the thinking level.
 _Avoid_: Setting, config
+
+**Permission Mode**:
+One of DM Bench's own settings for how much a **Harness** may do without asking the user. Each **Harness Adapter** turns it into its harness's own mode.
+_Avoid_: Runtime mode, approval mode
 
 **Slash Command**:
 A command of a **Harness** that the user starts by name from the message box.
