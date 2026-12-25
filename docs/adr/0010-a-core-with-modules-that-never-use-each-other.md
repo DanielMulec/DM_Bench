@@ -6,12 +6,12 @@ DM Bench is a Core with Modules on top of it. A Module is one workspace package 
 
 - **Folders in one package, with rules added where a boundary hurt**, as Orca has: rejected for the reason above.
 - **Modules may use each other's public surface, with declared dependencies**: rejected. Switching one Module off would take those that depend on it with it. What two Modules need moves down into a shared library: the code editor is a library, used by both the editor Module and the Git Module.
-- **The session view as part of the Core**: rejected. The Slots would then be built with nothing filling them, or added later when the second Module arrives. As the first Module, the session view proves the rule in slice 1.
+- **The session view as part of the Core**: rejected. The Slots would then be built with nothing filling them, or added later when the second Module arrives. As the first Module, the session view proves the rule in vertical slice 1.
 - **Our own parts behind the Plugin wall as well** (ADR 0011): rejected. Neither app does it, and in Orca the wall costs about 100 MB for each running part.
 
 ## Consequences
 
-- The Core owns Slots, named places that a Module fills. A view is shown because its Module filled a Slot, where T3 Code and Orca wire their built-in parts into the frame by name. A Slot is created when a Module needs it; slice 1 has one for a Harness and one for the view in the main area.
+- The Core owns Slots, named places that a Module fills. A view is shown because its Module filled a Slot, where T3 Code and Orca wire their built-in parts into the frame by name. A Slot is created when a Module needs it; vertical slice 1 has one for a Harness and one for the view in the main area.
 - A Harness Adapter is a Module in its own package from the first commit. A check fails when a Harness's name appears in code outside its Harness Adapter's package, apart from the list that registers the Harness Adapters, which makes the rule of ADR 0003 mechanical. T3 Code has the same package rule on paper, and its Claude, Codex and Antigravity adapters still sit inside its server.
 - The import rules are checked mechanically on every commit.
 - Moving something into a shared library is a deliberate step each time two Modules need the same thing. While DM Bench runs, a Module reaches another only through the Core.

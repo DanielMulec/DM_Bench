@@ -133,7 +133,7 @@ In the future I want to be able to map our own better looking and better reading
 
 ## Importing older sessions
 
-I want to be able to import older sessions that were started outside of DM Bench, for example in the Claude Code terminal, into DM Bench. This is for a future slice.
+I want to be able to import older sessions that were started outside of DM Bench, for example in the Claude Code terminal, into DM Bench. This is for a future vertical slice.
 
 ## Installer
 

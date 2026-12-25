@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Mechanical checks on the planning records: the wayfinder map, its tickets and the ADRs.
+"""Mechanical checks on the planning records: the wayfinder map, its tickets, the ADRs and the
+other tracked Markdown files.
 
 Run before a ticket is reported closed. Exits 1 when it finds something.
 The rules that need judgement are in docs/agents/record-standards.md.
@@ -19,6 +20,10 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 BARE_ID = re.compile(r"(?<![\w/&])#\d+\b")
 RESOLUTION_DATE = re.compile(r"Decided with Daniel on (\d{1,2} [A-Z][a-z]+ \d{4})")
+# The unit DM Bench is built in is a "vertical slice", written in full every time.
+BARE_SLICE = re.compile(r"(?<![.\w])(?<!vertical[\s-])slices?\b", re.IGNORECASE)
+# Other things that are called slices, each listed as the exact phrase the records use.
+OTHER_SLICES = ["store of 53 slices"]  # Zustand's word for a part of a store, in the facts about Orca
 
 
 def gh(*args):
@@ -30,6 +35,16 @@ def find_map():
     if len(maps) != 1:
         sys.exit(f"expected one open issue labelled wayfinder:map, found {len(maps)}: pass its number")
     return maps[0]["number"]
+
+
+def bare_slices(text):
+    for phrase in OTHER_SLICES:
+        text = text.replace(phrase, "")
+    return [text[max(0, m.start() - 20) : m.end() + 10].replace("\n", " ") for m in BARE_SLICE.finditer(text)]
+
+
+def slice_problems(where, text):
+    return [f'{where}: "…{found}…" says slice; write "vertical slice"' for found in bare_slices(text)]
 
 
 def unlinked_titles(text, titles):
@@ -77,7 +92,9 @@ def check_tracker(map_number, export_path=None):
 
         parts = [("body", ticket["body"])] + [("resolution comment", c["body"]) for c in comments]
         others = [title for other, title in titles.items() if other != number]
+        problems += slice_problems(f"{name}, title", ticket["title"])
         for where, text in parts:
+            problems += slice_problems(f"{name}, {where}", text)
             ids = sorted(set(BARE_ID.findall(text)))
             if ids:
                 problems.append(f"{name}, {where}: bare ids {', '.join(ids)}; name the ticket and wrap its link")
@@ -109,6 +126,14 @@ def check_adrs():
     return problems
 
 
+def check_words():
+    problems = []
+    tracked = subprocess.check_output(["git", "ls-files", "*.md"], cwd=REPO_ROOT, text=True).split()
+    for name in tracked:
+        problems += slice_problems(name, (REPO_ROOT / name).read_text())
+    return problems
+
+
 def main():
     args = sys.argv[1:]
     export_path = None
@@ -117,7 +142,7 @@ def main():
         export_path = args[at + 1]
         del args[at : at + 2]
     map_number = int(args[0]) if args else find_map()
-    problems = check_adrs() + check_tracker(map_number, export_path)
+    problems = check_adrs() + check_words() + check_tracker(map_number, export_path)
     for problem in problems:
         print(f"- {problem}")
     print(f"{len(problems)} finding(s)" if problems else "records clean")

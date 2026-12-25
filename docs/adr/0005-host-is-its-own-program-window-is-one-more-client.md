@@ -4,7 +4,7 @@ The Host is a program of its own that runs the Harnesses and holds everything sh
 
 ## Considered Options
 
-- **The host logic inside the desktop app, called directly by the window**, as Orca does: less to build for a first slice that has only a Window, rejected for the reason above. Orca now needs a CI check to keep its host logic free of Electron and is moving window-owned state into the host.
+- **The host logic inside the desktop app, called directly by the window**, as Orca does: less to build for a first vertical slice that has only a Window, rejected for the reason above. Orca now needs a CI check to keep its host logic free of Electron and is moving window-owned state into the host.
 - **A mirrored screen**, one reading of the vision's "everything that happens on the phone also happens on the MacBook": rejected. The Host would have to track what each screen shows, and two devices could not look at different Sessions. We read the sentence as shared state: what one Client does is done on the Host and shows live in every other Client.
 
 ## Consequences
