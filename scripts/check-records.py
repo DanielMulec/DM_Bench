@@ -111,14 +111,31 @@ def check_tracker(map_number, export_path=None):
     return problems
 
 
+def replaced_adr_numbers():
+    """Numbers of ADRs that were deleted because a later ADR replaced them. A number is never reused."""
+    deleted = subprocess.run(
+        ["git", "log", "--diff-filter=D", "--name-only", "--format=", "--", "docs/adr"],
+        cwd=REPO_ROOT, capture_output=True, text=True,
+    ).stdout + subprocess.run(
+        ["git", "diff", "--cached", "--diff-filter=D", "--name-only", "--", "docs/adr"],
+        cwd=REPO_ROOT, capture_output=True, text=True,
+    ).stdout
+    return {int(number) for number in re.findall(r"docs/adr/(\d{4})-", deleted)}
+
+
 def check_adrs():
     problems = []
     files = sorted((REPO_ROOT / "docs" / "adr").glob("*.md"))
-    for position, path in enumerate(files, start=1):
+    replaced = replaced_adr_numbers()
+    position = 0
+    for path in files:
         match = re.fullmatch(r"(\d{4})-[a-z0-9-]+\.md", path.name)
         if not match:
             problems.append(f"{path.name}: file name is not NNNN-slug.md")
             continue
+        position += 1
+        while position in replaced and position != int(match.group(1)):
+            position += 1
         if int(match.group(1)) != position:
             problems.append(f"{path.name}: number {match.group(1)} where {position:04d} is next in sequence")
         if not path.read_text().startswith("# "):

@@ -21,6 +21,10 @@ The reviewer reads these first; this file repeats none of them.
 - `docs/agents/issue-tracker.md`: "Wayfinding operations"
 - the map's Notes
 
+## When a decision replaces an ADR
+
+The new ADR gets the next number and names the old approach under its Considered Options, with why it was dropped. The old file is removed in the same commit; Git keeps it. Its number is not used again, and `scripts/check-records.py` accepts the gap. The resolution that links the old ADR gets a line naming the new one, with the link changed to the old file at its last commit.
+
 ## Rules that need judgement
 
 Each rule names a defect found in the records of 24 December 2026.
