@@ -45,11 +45,11 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "Who owns the session record", point 5: messages, thinking, diffs and images are stored whole
 
 - **DM Bench:** none of these four is cut when saved.
-- **T3 Code:** cuts diffs before saving them. `apps/server/src/orchestration-v2/WireProjection.ts:33`: "const MAX_DETAIL_STRING_BYTES = 32_768;", used by `boundFileChangeForStorage` (`:359`: "/** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */"), which runs on the way into the database (`ProviderEventIngestor.ts:813`: "boundFileChangeForStorage("). Messages and reasoning: I found no cap on the way into the database. With the opt-in setting "Delete old tool calls" it later also deletes reasoning (see the "nothing is removed" entry).
-- **Orca:** keeps them whole. A finished diff is saved with `journalPayload`, which never truncates (`src/main/native-chat/agent-session-journal/item-lifecycle/journal-payload-bounds.ts:54`: "truncated: false"; `:23`: "// Running revisions retain previews; completed content remains whole."; used for diffs at `src/main/codex/structured/items/codex-structured-item-translation.ts:131`: "patch: journalPayload(patch)").
+- **T3 Code:** cuts diffs before saving them. `apps/server/src/orchestration-v2/WireProjection.ts:33`: "const MAX_DETAIL_STRING_BYTES = 32_768;", used by `boundFileChangeForStorage` (`:359`: "/** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */"), which runs on the way into the database (`ProviderEventIngestor.ts:813`: "boundFileChangeForStorage("). Messages and reasoning: I found no cap on the way into the database. Large images the user attaches are shrunk before they are saved (`apps/web/src/lib/imageCompression.ts:543`: "const fitted = resize ? await fitImageFileToMaxEdge(file) : null;"). With the opt-in setting "Delete old tool calls" it later also deletes reasoning (see the "nothing is removed" entry).
+- **Orca:** keeps them whole for chats it records live. A finished diff is saved with `journalPayload`, which never truncates (`src/main/native-chat/agent-session-journal/item-lifecycle/journal-payload-bounds.ts:54`: "truncated: false"; `:23`: "// Running revisions retain previews; completed content remains whole."; used for diffs at `src/main/codex/structured/items/codex-structured-item-translation.ts:131`: "patch: journalPayload(patch)"). On import it does cut bulky parts, assistant prose excepted (same bounds file, `:150`: "/** Bound bulk-bearing blocks on import while keeping assistant prose whole. */").
 - **Class:** Orca only. T3 Code cuts a diff at 32 KiB.
 - **What forced it:** nothing recorded. The point states it without a reason.
-- **Following the apps would be:** the apps differ on diffs; both keep message and thinking text as far as I found, and both keep images the user sends as files (inferred).
+- **Following the apps would be:** the apps differ on diffs; both keep message and thinking text of live Turns whole, as far as I found (inferred).
 <!--/E-->
 
 <!--E:6.5c-->
@@ -188,7 +188,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "What the session view looks like", point 2: a Harness Request takes the place of the message box, with the answers the Harness offers
 
 - **DM Bench:** while a permission, question or plan approval waits, the message box is replaced by it.
-- **T3 Code:** keeps the message box. An approval is a card in the conversation (`apps/web/src/components/chat/MessagesTimeline.tsx:1841`: "<TimelinePendingApprovalRow key={approval.requestId} approval={approval} />"), and the box below invites a message instead (`ChatComposer.tsx:5384`: ": gt`Send a message to decline and redirect the agent`"). A question is a panel docked above the box (`ChatComposer.tsx:5107-5110`: "<ComposerPendingUserInputPanel").
+- **T3 Code:** keeps the message box. An approval is a card in the conversation (`apps/web/src/components/chat/MessagesTimeline.tsx:1841`: "<TimelinePendingApprovalRow key={approval.requestId} approval={approval} />"), and the box below invites a message instead (`ChatComposer.tsx:5384`: ": gt`Send a message to decline and redirect the agent`"). A question is a panel docked above the box (`ChatComposer.tsx:5110`: "<ComposerPendingUserInputPanel").
 - **Orca:** puts the card where the message box was: `src/renderer/src/components/native-chat/NativeChatStructuredSession.tsx:152`: "const composerShown = (prompt === null || promptsUnanswerable) && readFailure?.final !== true".
 - **Class:** Orca only.
 - **What forced it:** Daniel's own choice, as recorded: "this looks much better than a request card with the message box below it, as variants B and C have" (the resolution's report of what Daniel said).
@@ -257,7 +257,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 
 - **Class:** both.
 - T3 Code: `docs/internals/01_architecture.md:32`: "Orchestration state is decided as events, and persisted projections are the source of truth once".
-- Orca (chat without a terminal): `src/main/native-chat/agent-session-journal/database/journal-host-database.ts:24`: "return join(stateDirectory, 'agent-session-domain.db')". Its terminal-backed chats instead read the harness's transcript files (`docs/site/content/docs/agents/native-chat.mdx:14`), a surface DM Bench rules out.
+- Orca (chat without a terminal): `src/main/native-chat/agent-session-journal/database/journal-host-database.ts:24`: "return join(stateDirectory, 'agent-session-domain.db')". Its terminal-backed chats instead read the harness's transcript files (`docs/site/content/docs/agents/native-chat.mdx:12`), a surface DM Bench rules out.
 <!--/E-->
 
 <!--E:6.1b-->
