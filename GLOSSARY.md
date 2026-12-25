@@ -16,7 +16,7 @@ One conversation inside a **Project**. It stays the same **Session** when its **
 _Avoid_: Chat session, chat thread, thread
 
 **Session Record**:
-What DM Bench itself keeps of a **Session** on the **Host**: its **Session Items** in the order they happened, and the source of everything DM Bench shows of it. It is separate from any **Harness Conversation**.
+What DM Bench itself keeps of a **Session** on the **Host**: its **Session Items** in the order they happened. Everything DM Bench shows of what happened in a Session comes from it. It is separate from any **Harness Conversation**.
 _Avoid_: Transcript, history, log
 
 **Project**:
