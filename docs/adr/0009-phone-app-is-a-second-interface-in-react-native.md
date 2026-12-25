@@ -1,10 +1,10 @@
 # The Phone App is a second interface in React Native
 
-The Phone App gets its own interface, built in React Native, as T3 Code and Orca have. The recommendation was the web interface of ADR 0007 bundled into a phone app, which is one interface to build. Daniel chose React Native, following the two apps; earlier in the decision he had asked that people notice no loss of performance on desktop or phone, and nobody had measured how fast the web interface draws on the Pixel 6.
+The Phone App gets its own interface, built in React Native, as T3 Code has. The recommendation was the web interface of ADR 0007 bundled into a phone app, which is one interface to build. Daniel chose React Native, following T3 Code and Orca, when the record said both phone apps were built that way; earlier in the decision he had asked that people notice no loss of performance on desktop or phone, and nobody had measured how fast the web interface draws on the Pixel 6.
 
 ## Considered Options
 
-- **The same web interface bundled into a phone app**, with Capacitor as the candidate: the recommendation, because every later feature is built once.
+- **The same web interface bundled into a phone app**, with Capacitor as the candidate: the recommendation, because every later feature is built once. Orca's phone app is closer to this than the record said when Daniel chose. Its components are written in React Native, yet it shows its session and files screens as a web page that the desktop delivers into a web view: "The desktop serves the bundle" (`references/orca/mobile/app/h/[hostId]/session/[worktreeId].tsx:31`) and "The phone session renders in the host-served page" (`references/orca/mobile/web-entry/web-overrides.json`), both read on 25 December 2026 and not run. Daniel kept React Native that day, knowing this.
 
 ## Consequences
 
