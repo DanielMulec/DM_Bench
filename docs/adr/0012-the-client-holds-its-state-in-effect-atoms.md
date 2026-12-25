@@ -1,6 +1,6 @@
 # The Client holds its state in Effect atoms
 
-The Client keeps all its state in Effect's atoms, bound to React by `@effect/atom-react`: what the Host reports, and the three things a device keeps itself (ADR 0005). There is no second state library. We chose this because the Client's connection and state code is Effect and is reused by the Phone App (ADRs 0006 and 0009), and atoms ship inside the pinned `effect` 4.2.0. T3 Code holds everything from its server in atoms, in a package its phone app shares, and that phone app uses atoms only.
+The Client keeps all its state in Effect's atoms, bound to React by `@effect/atom-react`: what the Host reports, and the three things a device keeps itself (ADR 0005). There is no second state library. We chose this because the Client's connection and state code is Effect and is reused by the Phone App (ADRs 0006 and 0009), and atoms ship inside the pinned `effect` 4.2.0. T3 Code holds everything from its server in atoms, in a package its phone app shares, and that phone app has no second state library: what only one screen needs, such as which rows are unfolded, it keeps in React's own state (`references/t3code/apps/mobile/src/features/threads/ThreadFeed.tsx:1717`, read).
 
 ## Considered Options
 
