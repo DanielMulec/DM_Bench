@@ -12,7 +12,7 @@ pnpm build && pnpm preview   # the build to judge smoothness with
 pnpm dev                     # the same page with live reload, slower
 ```
 
-Both listen on port 5199 on all interfaces: http://localhost:5199 on the Mac, http://100.123.102.3:5199 on the phone over Tailscale. Only one of the two can run at a time.
+Both listen on port 5199 on all interfaces: http://localhost:5199 on the Mac, http://<Tailscale address of the Mac>:5199 on the phone over Tailscale. Only one of the two can run at a time.
 
 ## The variants
 
