@@ -26,6 +26,10 @@ A folder on disk together with its **Sessions**.
 The folder a **Session**'s **Harness** works in. It is the **Project**'s folder unless the Session has a folder of its own, such as a Git worktree.
 _Avoid_: Workspace, working directory, cwd
 
+**Project Trust**:
+The user's answer that the **Harnesses** may run what a **Project**'s folder itself brings along to run, such as hooks and MCP servers. It is separate from **Pairing**, which admits a device.
+_Avoid_: Workspace trust, folder trust, trusted folder
+
 ### Modules and Plugins
 
 **Core**:
