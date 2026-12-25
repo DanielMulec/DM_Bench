@@ -1,6 +1,6 @@
 # Which decisions on the technology stack and the mechanical checks follow T3 Code, Orca, both or neither
 
-Read in the clones under `references/` on 25 December 2026: T3 Code at commit `fa1b6d7f`, Orca at `bcf5e20a`. Neither app was started. Paths are relative to the app's clone. "Inferred" marks my own conclusions. This report classifies; it recommends nothing.
+Read in the clones under `references/` on 25 December 2026: T3 Code at commit `fa1b6d7f`, Orca at `bcf5e20a`. Neither app was started. Paths are relative to the app's clone. "Inferred" marks my own conclusions. This report classifies; it recommends nothing. A path under `docs/` or ending in `AGENTS.md` or `README.md` is a design note or written instruction; other paths are code or configuration.
 
 ## Progress
 
@@ -135,7 +135,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 
 - **DM Bench:** each Client has exactly one connection that carries everything.
 - **T3 Code:** one WebSocket route carries all calls and streams. `apps/server/src/ws.ts:5183`: `"/ws",`; `packages/client-runtime/src/rpc/session.ts:613`: "RpcClient.makeProtocolSocket({".
-- **Orca:** for directly paired computers it opens further sockets, one per live stream; only some hosts use "one link". `src/shared/remote-runtime/requests/remote-runtime-subscription-dial.ts:210`: "ws = new WebSocket(connection.endpoint, connectOptions)"; `src/shared/remote-runtime/control/remote-runtime-one-link.ts:36`: "// Test-only: direct hosts use one link too, so the paired suites run in both modes." and `:39`: "// Support's local off switch: every host keeps a socket per stream, as before one link."
+- **Orca:** for directly paired computers it opens further sockets, one per live stream; only some hosts use "one link". `src/shared/remote-runtime/requests/remote-runtime-subscription-dial.ts:210`: "ws = new WebSocket(connection.endpoint, connectOptions)"; `src/shared/remote-runtime/control/remote-runtime-one-link.ts:37`: "// Test-only: direct hosts use one link too, so the paired suites run in both modes." and `:39`: "// Support's local off switch: every host keeps a socket per stream, as before one link."
 - **Class:** T3 Code only.
 - **What forced it:** an earlier decision: ADR 0006 and Effect RPC (ADR 0008).
 - **Following the apps would be:** they differ; both use WebSockets (inferred).
@@ -292,7 +292,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 - **T3 Code:** no complexity limit. Searched `vite.config.ts`, its own rule plugin and `package.json` for `complexity` and `cognitive`; in the probe, `eslint/complexity` is in a group it does not switch on.
 - **Orca:** none either (same search over its lint configs). It limits file length instead (see D47).
 - **Class:** neither, not in the apps.
-- **What forced it:** Daniel's own choice, on his starting list (D11). He kept the tool's default number against the recommendation where one was made: "the standards".
+- **What forced it:** Daniel's own starting list (quoted in D11). The session recommended this limit too. The number is the tool's default, "the standards" in his words.
 - **Following the apps would be:** no complexity limit (inferred).
 
 ### D26. Issue 12, point 7 (part): cyclomatic complexity limit of 20 (how many paths through one function)
@@ -301,7 +301,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 - **T3 Code:** none (as D25).
 - **Orca:** none (as D25).
 - **Class:** neither, not in the apps.
-- **What forced it:** Daniel's own choice against the recommendation: "The recommendation was cognitive only, because plain cyclomatic fails a flat `switch`; Daniel chose both".
+- **What forced it:** Daniel's own choice against the recommendation: "The recommendation was cognitive only, because plain cyclomatic fails a flat `switch`; Daniel chose both". He also overruled a second recommendation to set it at 15.
 - **Following the apps would be:** no complexity limit (inferred).
 
 ### D27. Issue 12, point 11 (part): dependency-cruiser (a separate import-checking tool) checks the Module rules; no lint import rules for them
@@ -325,7 +325,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 ### D29. Issue 12, point 11 (part): import cycles are forbidden
 
 - **DM Bench:** no two files or packages may import each other in a circle.
-- **T3 Code:** only cycles between built web chunks. `apps/web/vite.config.ts:263`: "this.error(`Chunk import cycle: ${[...path.slice(start), fileName].join(\" -> \")}`);".
+- **T3 Code:** only cycles between built web chunks. `apps/web/vite.config.ts:264`: "this.error(`Chunk import cycle: ${[...path.slice(start), fileName].join(\" -> \")}`);".
 - **Orca:** forbids file cycles in CI, type-only ones excepted. `config/oxlint-code-quality-native-plugins.json:17`: `"import/no-cycle": ["warn", { "ignoreTypes": true }],`, run with `--deny-warnings` (`.github/workflows/pr.yml:473`), so a warning fails.
 - **Class:** Orca only.
 - **What forced it:** nothing recorded.
@@ -370,7 +370,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 ### D34. Issue 12, point 18 (part): the hook's lint includes type errors and Effect rules
 
 - **DM Bench:** yes.
-- **T3 Code:** does this for staged files: `scripts/lint-staged.ts` runs `effect-tsgo vp lint` on them (lines 15-19) and the config it reads has `typeCheck: true` (`vite.config.ts:973`). That type errors then stop the commit is inferred, not run.
+- **T3 Code:** does this for staged files: `scripts/lint-staged.ts` runs `effect-tsgo vp lint` on them (lines 11-21) and the config it reads has `typeCheck: true` (`vite.config.ts:973`). That type errors then stop the commit is inferred, not run.
 - **Orca:** its hook runs no type check: `package.json:428`: `"oxlint --no-error-on-unmatched-pattern",` (no `--type-aware`), no typecheck command among lines 427-436. No Effect.
 - **Class:** T3 Code only.
 - **What forced it:** an earlier decision: ADR 0006 for the Effect rules; nothing recorded for types in the hook.
@@ -389,7 +389,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 
 - **DM Bench:** every push and every pull request gets the full set.
 - **T3 Code:** pull requests and pushes to `main`, skipping jobs the change cannot affect. `.github/workflows/ci.yml:3-7`: "on:" "pull_request:" "push:" "branches:" "- main".
-- **Orca:** the full set on pull requests only (`.github/workflows/pr.yml:4`: "pull_request:"); a push to `main` only lints the changed files (`.github/workflows/main-push-lint.yml:1-2`: "name: Main push lint").
+- **Orca:** the full set on pull requests only (`.github/workflows/pr.yml:5`: "pull_request:"); a push to `main` only lints the changed files (`.github/workflows/main-push-lint.yml:1-2`: "name: Main push lint").
 - **Class:** T3 Code only. (Judgement call: T3 Code covers `main` but not other branches without a pull request.)
 - **What forced it:** nothing recorded.
 - **Following the apps would be:** full checks on pull requests (both); they differ on pushes to `main` (inferred).
@@ -416,7 +416,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 
 - **DM Bench:** ready-made chat parts (message, message scroller, code block) copied from shadcn.
 - **T3 Code:** its own chat components; no AI Elements found (searched `apps/web` for `ai-elements`, `AI Elements`, `message-scroller`). For the long list it uses `apps/web/package.json:32`: `"@legendapp/list": "catalog:",`.
-- **Orca:** its own chat components; no AI Elements in the source (one mention in a bug note). `package.json:284`: `"@tanstack/react-virtual": "^3.14.34",`.
+- **Orca:** its own chat components; no AI Elements in the source (the words appear only in a bug note and in search tests). `package.json:284`: `"@tanstack/react-virtual": "^3.14.34",`.
 - **Class:** neither, solved differently.
 - **What forced it:** nothing recorded.
 - **Following the apps would be:** write the chat components yourselves (both did) (inferred).
@@ -442,7 +442,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 ### D42. Issue 12, point 17 (part): no end-to-end test of the Electron app at the start
 
 - **DM Bench:** no test that starts the real app.
-- **T3 Code:** CI starts the built desktop app. `.github/workflows/ci.yml:294`: `started desktop-launch "Open the seeded thread in the built desktop app"`.
+- **T3 Code:** CI starts the built desktop app. `.github/workflows/ci.yml:295`: `started desktop-launch "Open the seeded thread in the built desktop app"`.
 - **Orca:** Playwright tests drive Electron (`package.json:204`: `"test:e2e": "pnpm run ensure:electron-runtime && npx playwright test ...`), advisory in CI (`.github/workflows/pr.yml:1454`: "# Keep E2E advisory while main’s scheduled suite is red").
 - **Class:** neither, solved differently. (Both apps are far past their start.)
 - **What forced it:** nothing recorded.
@@ -496,7 +496,7 @@ Ordered by how much of DM Bench would be built differently if the decision chang
 ### D48. Issue 12, "Left out": no size budgets
 
 - **DM Bench:** nothing limits how big the built app may grow.
-- **T3 Code:** has one. `apps/web/scripts/verify-eager-chunks.ts:15`: "const maxEagerChunks = 24;".
+- **T3 Code:** has one. `apps/web/scripts/verify-eager-chunks.ts:14`: "const maxEagerChunks = 24;".
 - **Orca:** has one. `config/build-plugins/main-chunk-budget.json:2`: `"maxUnpackedMainChunks": 37`.
 - **Class:** neither, solved differently (both have budgets; leaving them out follows neither).
 - **What forced it:** nothing recorded.
@@ -689,7 +689,7 @@ In the order of the record. "T3" = T3 Code.
 - **B14. Point 16 (part): no coverage threshold.** Class: both. No threshold found in T3's Vite test settings or Orca's `config/vitest.config.ts` (searched `coverage`).
 - **B15. Point 18 (part): a pre-commit hook formats and lints the staged files.** Class: both. T3: `.vite-hooks/pre-commit:1`: "vp staged". Orca: `.husky/pre-commit:2`: "lint-staged --quiet".
 - **B16. Point 18 (part): the hook runs no tests and no knip.** Class: both. T3: `vite.config.ts:396`: format and lint only. Orca: `package.json:427-436`: lint and format commands only.
-- **B17. Point 21 (part): CI runs lint, type check and tests on pull requests, on Linux.** Class: both. T3: `.github/workflows/ci.yml:4`: "pull_request:". Orca: `.github/workflows/pr.yml:4`: "pull_request:".
+- **B17. Point 21 (part): CI runs lint, type check and tests on pull requests, on Linux.** Class: both. T3: `.github/workflows/ci.yml:4`: "pull_request:". Orca: `.github/workflows/pr.yml:5`: "pull_request:".
 - **B18. Point 24 (part): an exception list for the minimum package age.** Class: both. T3: `pnpm-workspace.yaml:389`: "minimumReleaseAgeExclude:". Orca: `pnpm-workspace.yaml:12`: "minimumReleaseAgeExclude:".
 - **B19. Point 25 (part): automatic dependency update pull requests stay off.** Class: both. T3: no `dependabot.yml` or Renovate file in the clone. Orca: `.github/dependabot.yml:3`: "# Automate only bundled ripgrep’s single pin; its hash invalidates SSH cache. Other dependency updates stay manual."
 - **B20. "Left out": no spell check.** Class: both. No `cspell`, `typos` or `codespell` in either app's `package.json` or workflows (searched).
@@ -744,7 +744,7 @@ Issue 12: "Orca's desktop configs set none themselves, and the base config they 
 
 ### C07. "Neither app has an equivalent" to dependency-cruiser and the Harness-name rule
 
-Issue 12: "**dependency-cruiser and the Harness-name rule**: neither app has an equivalent." Partial equivalents exist. Orca follows imports with a script (`config/scripts/static-analysis/process-boundaries/check-runtime-electron-ratchet.mjs:3`: "esbuild reachability catches cross-file edges lint cannot"), forbids cycles (`config/oxlint-code-quality-native-plugins.json:17`), and fences two Claude strings into one file (`config/ast-grep/rules/claude-chat-entrypoint.yml`). T3 Code fails a web build on chunk cycles (`apps/web/vite.config.ts:263`).
+Issue 12: "**dependency-cruiser and the Harness-name rule**: neither app has an equivalent." Partial equivalents exist. Orca follows imports with a script (`config/scripts/static-analysis/process-boundaries/check-runtime-electron-ratchet.mjs:3`: "esbuild reachability catches cross-file edges lint cannot"), forbids cycles (`config/oxlint-code-quality-native-plugins.json:17`), and fences two Claude strings into one file (`config/ast-grep/rules/claude-chat-entrypoint.yml`). T3 Code fails a web build on chunk cycles (`apps/web/vite.config.ts:264`).
 
 ### C08. How T3 Code switches rules off
 

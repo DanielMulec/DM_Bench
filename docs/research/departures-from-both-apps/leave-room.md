@@ -45,11 +45,11 @@ Area: ticket "Does the architecture leave room for the rest of the vision" (issu
 - 6a done (both) — a Session stores its Working Folder
 - 6b done (Orca only) — a Harness Conversation never changes folder
 - 6c done (both) — a Git worktree per Session added to the vision for a later slice
-- 7a open — phone code editor: Monaco or CodeMirror in a web view, probed later
-- 7b open — fallback: a simpler editor on the phone
-- 8a open — access can be given to a bot or Plugin and is checked on every request
-- 8b open — both doors (MCP server, command line) fit, reaching the same Host functions
-- 8c open — whether a command line alone is enough, carried to issue 14
+- 7a done (neither, solved differently) — phone code editor: Monaco or CodeMirror in a web view, probed later
+- 7b done (Orca only) — fallback: a simpler editor on the phone
+- 8a done (mix) — access can be given to a bot or Plugin and is checked on every request
+- 8b done (both) — both doors (MCP server, command line) fit, reaching the same Host functions
+- 8c done (no decision to compare) — whether a command line alone is enough, carried to issue 14
 - 9 open — mail bridge as a Plugin that sends in as an outside sender
 - 10a open — Plugin interface options: sandboxed frame in a Slot
 - 10b open — Plugin interface options: web view in the Phone App
@@ -216,4 +216,43 @@ A worktree is a second checkout of the same repository in its own folder, so two
 - **Class:** both.
 - **T3 Code:** `docs/user/thread-sidebar.md:3` "Choose **New worktree** when a task needs its own Git branch and working directory".
 - **Orca:** `docs/site/content/docs/model/worktrees.mdx:8` "every task gets its own on-disk copy of the repo via `git worktree`." (Orca gives one to every task by default.)
+
+### [7a] Point 7: the code editor on the phone is meant to be Monaco or CodeMirror 6 in a web view, chosen after a probe of both on the Pixel 6
+
+Monaco (the editor inside VS Code) and CodeMirror are ready-made code editors written for web pages. A web view is a web page shown inside a phone app.
+
+- **DM Bench:** the plan is a real code editor on the phone; which one is chosen when it is built, after trying both.
+- **T3 Code:** its phone app has no code editor; files are for reading. No `package.json` in the clone's root or `apps/` names Monaco or CodeMirror (searched), and the one place the React Native phone app writes a project file that I found saves a proposed plan: `apps/mobile/src/features/threads/ProposedPlanCard.tsx:30` "const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });". (Its trial second phone app has the same kind of use in `apps/mobile-nitro/src/features/thread/Timeline.tsx:1849`.)
+- **Orca:** its phone uses a web view for its session and files screens, but edits code in a plain text field: `mobile/src/files/preview/MobileFilePreviewEditableSource.tsx:49` "<TextInput". Neither `mobile/package.json` nor the web page names Monaco or CodeMirror for the phone; Monaco is desktop only (`package.json:358` `"monaco-editor": "^0.55.1",`, root package; `mobile/package.json` has no match).
+- **Class:** neither, solved differently. Neither phone app has a full code editor.
+- **What forced it:** a sentence of `VISION.md:35`: "have, on the one hand, a code editor available that is equal to the power of the one in VS Code, made it be from Monaco or because of ThinkingMobile, made it be CodeMirror6."
+- **Following the apps would be:** no full code editor on the phone: at most a plain text field (inferred).
+
+### [7b] Point 7: the fallback is a simpler editor on the phone, as Orca has
+
+- **DM Bench:** if neither library works on the phone, the phone gets a plain editor.
+- **T3 Code:** has no code editor on the phone at all (see 7a).
+- **Orca:** does exactly this: `mobile/src/files/preview/MobileFilePreviewEditableSource.tsx:49` "<TextInput" for code files.
+- **Class:** Orca only. T3 Code offers reading only.
+- **What forced it:** nothing recorded. The reason in the record is Orca's example: "a simpler editor on the phone, as Orca has". The resolution also says the question put to Daniel wrongly claimed both apps took this fallback.
+- **Following the apps would be:** the apps differ; in common is that neither puts a desktop-grade editor on the phone (inferred).
+
+### [8a] Point 8: access can be given to something that is not a device, such as a bot or a Plugin, and is checked on every request; Pairing is widened for it later
+
+- **DM Bench:** a bot or a Plugin gets its own access, checked like a phone's.
+- **T3 Code:** gives a bot its own access. Its command line issues one marked as a bot: `apps/server/src/cli/thread.ts:309` `client: { deviceType: "bot" },`; an outside agent is approved by the user with a level (`docs/user/outside-agents.md:32-33`, user doc: "**Read only**: Inspect projects, threads, providers, and models.") and every request to `/mcp` is checked (`apps/server/src/mcp/McpHttpServer.ts:449-451` "(yield* registry.resolve(token)) ??" ... "clients.value.authenticate(request)"). It has no Plugins.
+- **Orca:** gives a Plugin its own access: the user approves a list of rights and each call is checked, `src/main/plugins/workers/host-api/plugin-host-methods.ts:80` "code: 'capability_denied',". It gives a bot on the command line no access of its own: on the same computer the command line uses the Host's one owner token (`src/main/runtime/rpc/server/runtime-rpc-request-admission.ts:243-244` "if (request.authToken === this.authToken) {" / "return { request, callerScope: OWNER_RPC_CALLER_SCOPE }"), and from another computer it pairs like a device (lead: earlier scout report, `src/cli/runtime/client.ts`).
+- **Class:** mix. Separate access for a bot is T3 Code's part; separate access for a Plugin is Orca's part.
+- **What forced it:** a sentence of `VISION.md:128`: "I would like to be able to provide our app as an MCP or API then to those bots as well." (For Plugins: ADR 0011, they reach DM Bench only through a declared door.)
+- **Following the apps would be:** every caller is checked on every request; T3 Code shows a bot with its own grant, Orca a Plugin with its own grant (inferred).
+
+### [8b] Point 8: both doors, an MCP server and a command line, fit, and each would reach the same Host functions through the same access check
+
+- **Class:** both, for the rule that any bot door ends in the same Host functions behind a check. The apps differ in which doors they have; DM Bench has not chosen one.
+- **T3 Code:** has both, and the command line goes through the MCP server: `apps/server/src/cli/thread.ts:316` `endpoint: new URL("/mcp", origin).href,`.
+- **Orca:** has a command line and no MCP server of its own; the command line calls the same methods as the clients: `docs/ARCHITECTURE.md:38` (design note) "cli -- Unix socket / named pipe --> main".
+
+### [8c] Point 8: whether a command line alone is enough is carried to "Order of the vertical slices after the first"
+
+- **Class:** no decision to compare. It is left open for a later ticket.
 
