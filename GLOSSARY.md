@@ -122,3 +122,13 @@ _Avoid_: Setting, config
 **Slash Command**:
 A command of a **Harness** that the user starts by name from the message box.
 _Avoid_: Command
+
+### Copies of DM Bench
+
+**Installed Copy**:
+The built DM Bench in the Applications folder that a person works in.
+_Avoid_: Live install, release, production
+
+**Development Copy**:
+A DM Bench started from a checkout to try changes, with its own name, icon and data. It never opens the data of the **Installed Copy**.
+_Avoid_: Dev build, dev instance
