@@ -298,7 +298,7 @@ The facts are sourced above; the weighing in each point is my inference. None of
 5. **The editor on the phone** is the hardest requirement: Monaco says no, CodeMirror 6 says yes with ongoing phone bugs. This choice can be made apart from the shell.
 6. **Push notifications** decide more than they seem to: web push works from a self-hosted Host; native push needs credentials or a relay.
 7. **Node is the common denominator** of the Harness routes and of Electron.
-8. **Slice 1 runs on the MacBook only** (issue #1). The phone path need not be built then, but the Host-Remote protocol and a web interface that a phone could use are what keep the options open (inference).
+8. **Vertical slice 1 runs on the MacBook only** (issue #1). The phone path need not be built then, but the Host-Remote protocol and a web interface that a phone could use are what keep the options open (inference).
 9. **Outside this ticket, but it touches the Claude route:** the Agent SDK documentation says Anthropic does not allow third-party developers to offer claude.ai login or rate limits in their products without approval [S103]. The vision relies on the user's own subscription. This belongs to ticket #2 and the Harness contract (#5).
 
 ## Clones, probes and what was removed
