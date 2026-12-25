@@ -22,6 +22,10 @@ _Avoid_: Transcript, history, log
 **Project**:
 A folder on disk together with its **Sessions**.
 
+**Working Folder**:
+The folder a **Session**'s **Harness** works in. It is the **Project**'s folder unless the Session has a folder of its own, such as a Git worktree.
+_Avoid_: Workspace, working directory, cwd
+
 ### Modules and Plugins
 
 **Core**:

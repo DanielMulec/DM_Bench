@@ -64,6 +64,10 @@ While Claude Code, Codex CLI, Antigravity, Pi (with extensions) offer their “i
 
 Example: Claude Fable 5.2 in Claude Code in our app, using Gemini 4 Hydrogen in Antigravity as subagents.
 
+## Parallel sessions in their own Git worktrees
+
+When several sessions run in parallel in the same project, I want to be able to give each one its own Git worktree, so the agents don't step on each other's files. T3 Code and Orca both work this way. This is for a future vertical slice.
+
 ## Platforms
 
 1. macOS
