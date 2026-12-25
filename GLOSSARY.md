@@ -82,6 +82,14 @@ _Avoid_: Sign-in, login
 The one-time link that starts a **Pairing**.
 _Avoid_: Invite link
 
+**Client Request**:
+Something a **Client** asks the **Host** to change, such as sending a message, answering a **Harness Request** or stopping a **Turn**.
+_Avoid_: Command, operation, mutation
+
+**Receipt**:
+What the **Host** keeps of a **Client Request** it has accepted or refused, so that the same Client Request arriving a second time is not carried out again.
+_Avoid_: Acknowledgement, command receipt
+
 ### Driving a Harness
 
 **Harness Contract**:
