@@ -20,7 +20,7 @@ The installed app and the clone under `references/` can be different versions. R
 - **Orca**: `/Applications/Orca.app`, with its `orca` command line inside the app bundle.
 - **T3 Code**: `/Applications/T3 Code (Beta).app` and the `t3` command.
 - **Codex for desktop**: inside `/Applications/ChatGPT.app`.
-- **Claude Code for Desktop**: `/Applications/Claude.app`. It was signed out and outdated on 24 December 2026, so a probe of it needs Daniel to sign in first.
+- **Claude Code for Desktop**: `/Applications/Claude.app`, signed in and current (20.3155.1) on 25 December 2026. It holds Daniel's private chats and real sessions. It is closed source, so Anthropic's pages are its "read" source (`references/snapshots/2026-12-25/claude-desktop-docs/`), and the code inside the app bundle is Anthropic's and stays unread.
 - **Harnesses**: `claude`, `agy`, `pi` and `codex` are on the path. GitHub Copilot is not installed.
 - **Scratch folder**: `~/Projekte/dm-bench-scratch/<probe name>/`. It is outside this checkout, and macOS leaves it alone where it empties `/tmp`.
 - **Evidence**: `references/snapshots/<date>/<probe name>/`, local only. The subagent creates `report.md` there in its first minutes and extends it after each step, next to the screenshots and command output it cites.
@@ -30,6 +30,7 @@ The installed app and the clone under `references/` can be different versions. R
 - **Who**: a background subagent, on the model `AGENTS.md` names for probes. An app it operates may sit in front on Daniel's screen.
 - **How**: the `cua-driver` skill drives a window, and an app's own command line where it has one. Harnesses run through Herdr.
 - **Clicks need the window in front**: Codex, T3 Code and Orca ignored clicks sent to a background window on 24 December 2026 (`references/snapshots/2026-12-24/session-view-looks/report.md`).
+- **Claude.app**: its page content has an accessibility tree only when the app was started with `--force-renderer-accessibility`. Plain buttons take clicks in the background; pop-up menus and key presses need it in front, and Daniel's typing then lands in it, so check first that he is away (`ioreg -c IOHIDSystem`, `HIDIdleTime`). A new local session is reachable from his other devices, because Remote Control is on by his setting, and after a test session is deleted the app opens one of his own. Method and leftovers of the first run: `references/snapshots/2026-12-25/claude-desktop-session-view-looks/report.md`.
 - **Daniel's real data**: Orca and T3 Code hold his real projects, sessions and settings. A probe works in test projects and in copies inside the scratch folder, and leaves his as it found them. At the end it removes what it installed, puts changed settings back, and reports anything that remains.
 - **A step only Daniel can take** (a system permission dialog, a sign-in): the subagent skips it, notes it in the report and goes on, and the launching agent tells Daniel.
 - **Antigravity**: run `agy` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Without it Antigravity updated itself during a probe.
