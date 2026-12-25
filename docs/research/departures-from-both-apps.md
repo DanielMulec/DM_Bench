@@ -240,7 +240,7 @@ Part 5 of each report lists the sentences in ADRs and resolutions that the code 
 - **ADR 0012 and [What a module is and what keeps modules apart](https://github.com/DanielMulec/DM_Bench/issues/9)**, "that phone app uses atoms only". T3 Code's phone app has no second state library (`apps/mobile/package.json` lists no Zustand), and it keeps what one screen needs in React's own state: `apps/mobile/src/features/threads/ThreadFeed.tsx:1717`, "const [expanded, setExpanded] = useState(props.initiallyOpen);", and `useState` in about 300 of its files.
 - **ADR 0009 and [The technology stack](https://github.com/DanielMulec/DM_Bench/issues/8)**, React Native "as T3 Code has". See point 4 under "What stands out".
 
-All of them, by report: driving a Harness 7, the Session Record 7, the Host and its Clients 4 groups, the stack 11, Modules 7, rebuilt features 7, leave-room 9. None of them has been applied to a record.
+All of them, by report: driving a Harness 7, the Session Record 7, the Host and its Clients 4 groups, the stack 11, Modules 7, rebuilt features 7, leave-room 9. The first two of the three above were applied on 25 December 2026: to the resolution of the research ticket on the two apps, and to ADR 0012 with the fact table of the Module ticket. Every other correction waits for the ticket that takes up its area.
 
 ## Lines opened by the launching session
 
