@@ -56,7 +56,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "Who owns the session record", point 5: each Turn records its Harness, Model, options and usage
 
 - **DM Bench:** every Turn's row says which Harness and Model ran it, with which options, and what it used.
-- **T3 Code:** does this. A run (one Turn) stores `providerInstanceId` and the Model selection with its options (`packages/contracts/src/orchestrationV2.ts:975-976`: "providerInstanceId: ProviderInstanceId," / "modelSelection: ModelSelection,"; `modelSelection.ts:12`: "options: Schema.optionalKey(ProviderOptionSelections),"), and the harness's own turn stores the model reported and token use (`orchestrationV2.ts:1568`: "tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),"). The permission mode is kept on the thread, not per run.
+- **T3 Code:** does this. A run (one Turn) stores `providerInstanceId` and the Model selection with its options (`packages/contracts/src/orchestrationV2.ts:975-976`: "providerInstanceId: ProviderInstanceId," / "modelSelection: ModelSelection,"; `packages/contracts/src/modelSelection.ts:12`: "options: Schema.optionalKey(ProviderOptionSelections),"), and the harness's own turn stores the model reported and token use (`orchestrationV2.ts:1568`: "tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),"). The permission mode is kept on the thread, not per run.
 - **Orca:** its turn row holds state, outcome, times and how full the context window is, and no Harness, Model or options: `src/shared/agent-session/journal/agent-journal-turn-lifecycle.ts:12`: "export type AgentJournalTurnLifecycle = {" (fields through `:37`), `:32`: "contextUsage?: AgentSessionContextUsage". It writes a separate divider row when the Model is switched (`src/shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch.ts:95`: "`model-switch:${fence}:...`").
 - **Class:** T3 Code only.
 - **What forced it:** nothing recorded. (VISION.md asks for usage "Tokens per chat session" and "Tokens per LLM", lines 122 to 125, but the record does not cite it.)
@@ -67,8 +67,8 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "Who owns the session record", point 5: raw harness messages are kept only for rows the Harness Adapter does not understand
 
 - **DM Bench:** an unknown harness message becomes a row that keeps the raw message; known ones keep no raw copy in the record.
-- **T3 Code:** has no "unknown" row. Its list of item types (`packages/contracts/src/orchestrationV2.ts`, from `:2075`) has none; an unknown tool becomes "dynamic_tool" with untyped input and output (`:2494`: "type: Schema.Literal(\"dynamic_tool\"),"). Raw harness traffic goes to a separate log file outside the thread (`apps/server/src/config.ts:182`: "providerEventLogPath: join(providerLogsDir, \"events.log\"),"; `Adapters/ClaudeAdapter.ts:1385`, `makeClaudeAgentSdkProtocolLogger`).
-- **Orca:** does this. An unhandled frame becomes a status row that keeps the raw payload, size-limited: `src/main/native-chat/agent-session-wire/providers/unhandled-provider-frame.ts:107`: "export function unhandledProviderFrameJournalItem("; the limit is `agent-session-journal/item-lifecycle/journal-payload-bounds.ts:29`: "export const PROVIDER_FRAME_PAYLOAD_LIMITS: JournalPayloadLimits = { inlineHeadBytes: 16 * 1024 }".
+- **T3 Code:** has no "unknown" row. Its list of item types (`packages/contracts/src/orchestrationV2.ts`, from `:2075`) has none; an unknown tool becomes "dynamic_tool" with untyped input and output (`:2493`: "type: Schema.Literal(\"dynamic_tool\"),"). Raw harness traffic goes to a separate log file outside the thread (`apps/server/src/config.ts:182`: "providerEventLogPath: join(providerLogsDir, \"events.log\"),"; `Adapters/ClaudeAdapter.ts:1385`, `makeClaudeAgentSdkProtocolLogger`).
+- **Orca:** does this. An unhandled frame becomes a status row that keeps the raw payload, size-limited: `src/main/native-chat/agent-session-wire/providers/unhandled-provider-frame.ts:106`: "export function unhandledProviderFrameJournalItem("; the limit is `agent-session-journal/item-lifecycle/journal-payload-bounds.ts:29`: "export const PROVIDER_FRAME_PAYLOAD_LIMITS: JournalPayloadLimits = { inlineHeadBytes: 16 * 1024 }".
 - **Class:** Orca only.
 - **What forced it:** an earlier decision in part: "the contract's unknown row" comes from "The contract between DM Bench and a harness" (issue 5). No words of Daniel on keeping raw messages in this ticket.
 - **Following the apps would be:** the apps differ; neither copies every raw message into the history a user sees (inferred).
@@ -79,7 +79,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 
 - **DM Bench:** the message says which device or interface it came in through, with the Remote named.
 - **T3 Code:** records the kind of channel, not which device: `packages/contracts/src/orchestrationV2.ts:107-113`: "OrchestrationV2CreationSource = Schema.Literals([ \"web\", \"mobile\", \"mcp\", \"provider\", \"server\", ])".
-- **Orca:** records the device: `src/shared/agent-session/journal/agent-journal-typed-by.ts:8-18`: "export type AgentJournalTypedBy = | { by: 'host' } | { by: 'device' deviceId: string ... computer?: string phone?: string } | { by: 'agent'; ...".
+- **Orca:** records the device: `src/shared/agent-session/journal/agent-journal-typed-by.ts:8-19`: "export type AgentJournalTypedBy = | { by: 'host' } | { by: 'device' deviceId: string ... computer?: string phone?: string } | { by: 'agent'; ...".
 - **Class:** Orca only. T3 Code can tell web from phone from agent interface, not one phone from another.
 - **What forced it:** nothing recorded.
 - **Following the apps would be:** both record whether a person or an agent interface sent the message; naming the device is Orca's addition (inferred).
@@ -89,7 +89,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### ADR 0013 and "Who owns the session record", point 7: the Handoff is stored in the Session Record as sent
 
 - **DM Bench:** the exact text given to the newly started Harness Conversation is saved.
-- **T3 Code:** does this. `packages/contracts/src/orchestrationV2.ts:1520-1521`: "summaryMessageId: Schema.NullOr(MessageId)," / "summaryText: Schema.String," in the saved handoff record, with what was left out and whether it arrived (`:1524-1545`).
+- **T3 Code:** does this. `packages/contracts/src/orchestrationV2.ts:1513-1514`: "summaryMessageId: Schema.NullOr(MessageId)," / "summaryText: Schema.String," in the saved handoff record, with what was left out and whether it arrived (`:1515-1537`).
 - **Orca:** builds the text when it sends and does not save it. `src/main/native-chat/agent-session-wire/delivery/structured-agent-session-handover.ts:87-91` adds `providerHandoffText` to the outgoing message only, while the saved row is prepared from the user's own `body` (`prepareHandover({ clientMessageId, fence, turnScope: scope, body })`). I found no other write of that text.
 - **Class:** T3 Code only.
 - **What forced it:** nothing recorded in the resolution. ADR 0013 states it without a reason.
@@ -101,7 +101,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 
 - **DM Bench:** earlier Harness Conversations stay on the Session and are resumed where that still works.
 - **T3 Code:** does this. It keeps one "provider thread" per harness conversation and looks the earlier one up on switching back: `apps/server/src/orchestration-v2/Orchestrator.ts:10791-10797`: "const targetProviderThread = isProviderSwitch && !canResumeAcrossInstances ? rootProviderThreadsForProvider(projection, modelSelection.instanceId, ...)[0]".
-- **Orca:** keeps the old one only until the new harness has accepted a Turn. A switch empties the list (`src/main/runtime/agent-session/records/agent-session-record-provider-switch.ts:150`: "providerHandleChain: [],") and sets the old one aside in a pending handoff, which restores it if you switch straight back (`:53-72`) and is cleared afterwards (`delivery/structured-agent-session-handover.ts:104`: "await ctx.clearProviderHandoff?.()"). After that, switching back starts a new conversation with an excerpt (inferred from those lines).
+- **Orca:** keeps the old one only until the new harness has accepted a Turn. A switch empties the list (`src/main/runtime/agent-session/records/agent-session-record-provider-switch.ts:142`: "providerHandleChain: [],") and sets the old one aside in a pending handoff, which restores it if you switch straight back (`:50-68`) and is cleared afterwards (`delivery/structured-agent-session-handover.ts:105`: "await ctx.clearProviderHandoff?.()"). After that, switching back starts a new conversation with an excerpt (inferred from those lines).
 - **Class:** T3 Code only.
 - **What forced it:** the session's reason, recorded in the point: "Keeping only the current one later would need no change to stored data; the other direction would." No words of Daniel.
 - **Following the apps would be:** the apps differ; both can return to the previous harness conversation immediately after a switch that nothing has used yet (inferred).
@@ -134,7 +134,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 
 - **DM Bench:** the Harness's id is what says "this is the same item".
 - **T3 Code:** takes the app's own ids as primary and the harness's as references, which can be empty: `docs/internals/03_providers.md:9`: "App IDs are primary; provider IDs are refs."; `packages/contracts/src/orchestrationV2.ts:2100`: "nativeItemRef: Schema.NullOr(OrchestrationV2ProviderRef),". Its import refresh compares role and text, not ids (`apps/server/src/project/AgentSessionImporter.ts:317`: "stored[index]?.role === message.role && stored[index]?.text === message.text").
-- **Orca:** matches catch-up rows against saved rows by a key built from the harness's ids: `src/main/claude/transcripts/claude-transcript-import-batches.ts:68`: "const existing = saved(agentJournalItemKey(row.identity))". It notes that this is not identity for every harness: `src/shared/agent-session/journal/agent-session-journal-identity.ts:31`: "Codex renumbers items on resume, so persisted item IDs are not identity; Claude preserves UUIDs on fork".
+- **Orca:** matches catch-up rows against saved rows by a key built from the harness's ids: `src/main/claude/transcripts/claude-transcript-import-batches.ts:67`: "const existing = saved(agentJournalItemKey(row.identity))". It notes that this is not identity for every harness: `src/shared/agent-session/journal/agent-session-journal-identity.ts:31`: "Codex renumbers items on resume, so persisted item IDs are not identity; Claude preserves UUIDs on fork".
 - **Class:** Orca only, with that limit for Codex.
 - **What forced it:** nothing recorded. The open ticket "What identifies a Session Item and what catching up may change" (issue 25) reopens this.
 - **Following the apps would be:** the apps differ; both give each item an identity of their own on the app side and do not rely on the harness's id alone for every harness (inferred).
@@ -145,7 +145,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 
 - **DM Bench:** what is already recorded and finished stays exactly as it is.
 - **T3 Code:** has no catching up after its own turns (entry above), and where it does refresh, for an imported thread that has not run, it changes saved messages: `apps/server/src/project/AgentSessionImporter.ts:316-320`: "const changed = thread.messages.flatMap((message, index) => stored[index]?.role === message.role && stored[index]?.text === message.text ? [] : messageEvents({ threadId, index, message }),".
-- **Orca:** revises rows that already exist, finished or not: `src/main/claude/transcripts/claude-transcript-import-batches.ts:69-70`: "if (existing && row.kind === 'item') { batch.revise(row, { canonicalItemId: existing.itemId, revision: existing.revision })". Importing an adopted conversation can replace the chat's rows with the harness's (`src/main/native-chat/agent-session-wire/acquisition/structured-agent-session-adopted-import.ts:152`: "kind: 'epoch-replace',"), which removes rows that are not in the new set (`agent-session-journal/journal-domain-context-replacement.ts:145`).
+- **Orca:** revises rows that already exist, finished or not: `src/main/claude/transcripts/claude-transcript-import-batches.ts:68-69`: "if (existing && row.kind === 'item') { batch.revise(row, { canonicalItemId: existing.itemId, revision: existing.revision })". Importing an adopted conversation can replace the chat's rows with the harness's (`src/main/native-chat/agent-session-wire/acquisition/structured-agent-session-adopted-import.ts:152`: "kind: 'epoch-replace',"), which removes rows that are not in the new set (`agent-session-journal/journal-domain-context-replacement.ts:145`).
 - **Class:** neither, solved differently. Both let the harness's history correct what was saved.
 - **What forced it:** nothing recorded. The review ticket (issue 23, finding 22) later noted that the resolution "took 'adds and completes' from Orca and left out that Orca also revises an existing row"; issue 25 reopens it.
 - **Following the apps would be:** when the harness's history holds a different version of an item the app read back, the app takes the harness's version (inferred).
@@ -166,7 +166,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### ADR 0004, ADR 0013 and "Who owns the session record", point 12: when the Harness Conversation is gone, the Session stays readable and continues through a Handoff once Handoffs exist
 
 - **DM Bench:** the same Session goes on in a fresh Harness Conversation that receives a Handoff.
-- **T3 Code:** does this. When resuming fails it starts a fresh native session with a handoff: `apps/server/src/orchestration-v2/ProviderTurnStartService.ts:2916`: "yield* Effect.logWarning(\"Recovering provider context in a fresh native session\", {" (reason "resume_failed", `:2927`). It does not do so while another client is writing (`:2906-2913`).
+- **T3 Code:** does this. When resuming fails it starts a fresh native session with a handoff: `apps/server/src/orchestration-v2/ProviderTurnStartService.ts:2916`: "yield* Effect.logWarning(\"Recovering provider context in a fresh native session\", {" (reason "resume_failed", `:2928`). It does not do so while another client is writing (`:2906-2913`).
 - **Orca:** the chat stays readable from its own record and does not continue by itself; it says to start a new chat: `src/shared/agent-session/failures/agent-session-failure-words.ts:167-168`: "savedConversationMissing: (context, _fact, _surface, say) => joinSentences([say('savedConversationMissing', agent(say, context)), say('startNewChat')]),". I found no automatic fresh start.
 - **Class:** T3 Code only for continuing. (Staying readable: both.)
 - **What forced it:** an earlier decision in the same ticket: the Handoff of point 7. No words of Daniel.
@@ -221,8 +221,8 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "What the session view looks like", point 5: the changed files' diffs open in a panel on the right (not inline in the conversation)
 
 - **DM Bench:** the card opens the diffs beside the conversation.
-- **T3 Code:** does this: `apps/web/src/components/chat/useRightPanelActions.ts:347`: "useRightPanelStore.getState().open(activeThreadRef, \"diff\");".
-- **Orca:** shows diffs inside the conversation: inline diff cards in the work, and the changed-files card expands to its patches (`src/renderer/src/components/native-chat/tools/diffs/NativeChatTurnDiffRollup.tsx:59`: "const { open, setOpen } = useNativeChatDisclosure(disclosureKey, false)"). Its open-file action opens the file's current version in an editor, not a diff (`files/use-native-chat-changed-file-open.ts:41`: "tooltip: t('components.native-chat.tool.openCurrentFile', '{{action}} (current version)', {").
+- **T3 Code:** does this: `apps/web/src/components/chat/useRightPanelActions.ts:346`: "useRightPanelStore.getState().open(activeThreadRef, \"diff\");".
+- **Orca:** shows diffs inside the conversation: inline diff cards in the work, and the changed-files card expands to its patches (`src/renderer/src/components/native-chat/tools/diffs/NativeChatTurnDiffRollup.tsx:57`: "const { open, setOpen } = useNativeChatDisclosure(disclosureKey, false)"). Its open-file action opens the file's current version in an editor, not a diff (`files/use-native-chat-changed-file-open.ts:35`: "tooltip: t('components.native-chat.tool.openCurrentFile', '{{action}} (current version)', {").
 - **Class:** T3 Code only.
 - **What forced it:** part of variant A, "not commented on separately by Daniel".
 - **Following the apps would be:** the apps differ; both can show a Turn's diff without leaving the Session (inferred). Point 5's card (from Orca) together with this panel (from T3 Code) is a mix of the two apps.
@@ -232,7 +232,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "What the session view looks like", point 5: the sidebar lists Projects with their Sessions underneath
 
 - **DM Bench:** Sessions are grouped under their Project.
-- **T3 Code:** by default one list across all Projects, sorted into sections by state (Pinned, Active, Working, Snoozed, Settled). Grouping into project folders is an opt-in setting, off at first: `packages/contracts/src/settings.ts:609`: "boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),".
+- **T3 Code:** by default one list across all Projects, sorted into sections by state: `apps/web/src/components/Sidebar.tsx:2541`: "const items: SidebarListItem[] = [{ kind: \"marker\", marker: \"pinned-header\" }];" followed by active and working rows (`:2545-2550`), with headers "Pinned", "Working", "Snoozed", "Settled" (`:4340-4413`). Grouping into project folders is an opt-in setting, off at first: `packages/contracts/src/settings.ts:609`: "boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),".
 - **Orca:** groups by repository by default, with each chat's row under its worktree (a worktree is a separate checkout folder of the same repository): `src/shared/orca-profiles/constants.ts:136`: "groupBy: 'repo',". It also has a flat "Threads" list, off unless enabled.
 - **Class:** Orca only. A judgement call: T3 Code has the grouping as an option.
 - **What forced it:** a sentence of `VISION.md`, line 18: "I have available a sidebar on the left in which I can create new projects, open projects, create chat sessions in the projects". The point itself records no reason.
@@ -296,7 +296,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### Point 5: a single tool output has a high safety limit that keeps its start and end and records the original size
 
 - **Class:** both.
-- T3 Code: `apps/server/src/orchestration-v2/toolItemStorage.ts:21`: "const MAX_STORED_TEXT_LENGTH = 128 * 1024;" and `:32`: "return `${head}\n[${text.length - head.length - tail.length} characters removed]\n${tail}`;" (an app's own result, for an MCP app, is exempt, `:70`).
+- T3 Code: `apps/server/src/orchestration-v2/toolItemStorage.ts:17`: "const MAX_STORED_TEXT_LENGTH = 128 * 1024;" and `:28`: "return `${head}\n[${text.length - head.length - tail.length} characters removed]\n${tail}`;" (an MCP app's own call is exempt, `:60`).
 - Orca: `src/main/native-chat/agent-session-journal/journal-tool-output-cap.ts:14`: "export const JOURNAL_TOOL_OUTPUT_CAP_BYTES = 64 * 1024"; the marker says "output truncated when saved, N bytes in total" (`:17`).
 <!--/E-->
 
@@ -312,8 +312,8 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### Point 6: every message records who sent it (a user, another Session, or an outside sender)
 
 - **Class:** both, with a limit: neither app names the person typing at the Host's own window (part 6).
-- T3 Code: `packages/contracts/src/orchestrationV2.ts:101`: "export const OrchestrationV2Actor = Schema.Literals([\"user\", \"agent\", \"system\"]);", `:1775`: "senderThreadId: Schema.optional(ThreadId),", and a guest's name (`composerContext.ts:323`: "name: TrimmedNonEmptyString...").
-- Orca: `src/shared/agent-session/journal/agent-session-journal-types.ts:85-87`: "/** Present on a message another agent sent through Orca; absent, the person's. ... */ from?: AgentMessageSource"; a paired device's account name (`agent-journal-typed-by.ts:8-18`).
+- T3 Code: `packages/contracts/src/orchestrationV2.ts:104`: "export const OrchestrationV2Actor = Schema.Literals([\"user\", \"agent\", \"system\"]);", `:1775`: "senderThreadId: Schema.optional(ThreadId),", and a guest's name (`packages/contracts/src/composerContext.ts:323`: "name: TrimmedNonEmptyString...").
+- Orca: `src/shared/agent-session/journal/agent-session-journal-types.ts:85-87`: "/** Present on a message another agent sent through Orca; absent, the person's. ... */ from?: AgentMessageSource"; a paired device's account name (`agent-journal-typed-by.ts:8-19`).
 <!--/E-->
 
 <!--E:6.6c-->
@@ -336,8 +336,8 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### Point 7: a Model switch inside one Harness stays in the same Harness Conversation where the Harness allows it
 
 - **Class:** both.
-- T3 Code: the rule is in `apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.ts:29-84` (reuse or switch in session unless the adapter demands a new one).
-- Orca: `src/main/claude/structured/launch/claude-structured-options.ts:159` (applies the Model to the running process through the SDK's `setModel`).
+- T3 Code: `apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.ts:77`: "return { type: \"switch_model_in_session\" };" (other outcomes of the same function restart and resume, or start fresh with a handoff).
+- Orca: `src/main/claude/structured/launch/claude-structured-options.ts:159`: "? () => session.connection.setModel(input.value, { timeoutMs })".
 <!--/E-->
 
 <!--E:6.8a-->
@@ -361,7 +361,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 
 - **Class:** both. Both also pair the number with an identity of the history it counts, which this point does not mention (part 6).
 - T3 Code: `docs/internals/09_connection-runtime.md:83`: "A replay cursor is a sequence number plus the `eventLogId` it came with."
-- Orca: `src/shared/agent-session/journal/agent-session-journal-identity.ts:6-9`: "export type AgentJournalCursor = { epoch: string sequence: number }".
+- Orca: `src/shared/agent-session/journal/agent-session-journal-identity.ts:5-8`: "export type AgentJournalCursor = { epoch: string sequence: number }".
 <!--/E-->
 
 <!--E:6.8d-->
@@ -392,7 +392,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### Point 10: an imported session becomes a normal Session: its history is read into a Session Record and DM Bench continues that Harness Conversation itself
 
 - **Class:** both.
-- T3 Code: `apps/server/src/project/AgentSessionImporter.ts` builds a thread from the transcript's messages and binds the harness's conversation id to it ("nativeThreadRef: { driver, nativeId: nativeThreadId, strength: \"strong\", },"). It imports the message text, and can leave out earlier messages (`:142`).
+- T3 Code: `apps/server/src/project/AgentSessionImporter.ts:425-427`: "nativeThreadRef: { driver, nativeId: nativeThreadId," binds the harness's conversation to the new thread. It imports message text only, and can leave out earlier messages (`:142`: "earlier ... not imported").
 - Orca: `docs/site/content/docs/migrate-from-conductor.mdx:132`: "To continue a Claude Code or Codex conversation as a chat, choose **Resume in New Chat** from the session's menu instead." (The same page's **Resume** runs it in a terminal without importing.)
 <!--/E-->
 
@@ -416,7 +416,7 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### "What the session view looks like", point 1: one centred column, the user's message a bubble on the right, the answer plain text
 
 - **Class:** both.
-- T3 Code: `apps/web/src/index.css:1141-1145`: ".chat-content-lane { margin-inline: auto; ... max-width: var(--chat-content-max-width);" and `components/chat/TimelineUserMessageRow.tsx:1151`: "className=\"group @container flex flex-col items-end gap-1\"".
+- T3 Code: `apps/web/src/index.css:1141-1145`: ".chat-content-lane { margin-inline: auto; ... max-width: var(--chat-content-max-width);" and `components/chat/TimelineUserMessageRow.tsx:1149`: "className=\"group @container flex flex-col items-end gap-1\"".
 - Orca: `src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts:60`: "'mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-4 px-[5px]'" and `messages/rows/NativeChatUserBubble.tsx:15`: "'min-w-0 max-w-[80%] rounded-xl border ...'".
 <!--/E-->
 
@@ -432,16 +432,16 @@ Area: ADR 0004, ADR 0013, ticket "Who owns the session record" (issue 6, points 
 ### Point 1: opening the line shows thinking and tool calls as rows
 
 - **Class:** both (both group consecutive tool calls under one summary row, as DM Bench's prototype A also did).
-- T3 Code: `apps/web/src/components/chat/MessagesTimeline.logic.ts:2576-2705` groups consecutive work entries into one row that opens (read in code).
-- Orca: `src/shared/native-chat/transcript/folding/native-chat-work-run.ts:64-100` merges adjacent work rows, thoughts included, into one run that opens (read in code).
+- T3 Code: `apps/web/src/components/chat/MessagesTimeline.logic.ts:2581`: "const groupedEntries = [timelineEntry.entry];", which then collects the following work entries into one row that opens (`:2584-2589`).
+- Orca: `src/shared/native-chat/transcript/folding/native-chat-work-run.ts:70`: "if (open.length > 1 && hasCall) {" (adjacent work rows, thoughts included, become one run that opens).
 <!--/E-->
 
 <!--E:10.5d-->
 ### Point 5: a sidebar mark for working, waiting for the user, and finished and unread
 
 - **Class:** both.
-- T3 Code: `apps/web/src/components/sidebar/SidebarThreadRow.tsx:743-845` (labels "Working", "Approval", "Input", "Done" for unread).
-- Orca: `src/renderer/src/components/agent/status/AgentStateDot.tsx:129-208` (spinner, "needs you" mark, unread and read check marks).
+- T3 Code: `apps/web/src/components/sidebar/SidebarThreadRow.tsx:750`: ": gt({ context: \"thread status\" })`Working`," and `:807`: "label: gt({ context: \"thread status\" })`Done`," (shown when unread; `Approval` and `Input` labels sit between).
+- Orca: `src/renderer/src/components/agent/status/AgentStateDot.tsx:152`: "// Unread completions stand out in emerald; read completions settle quietly." and `:186`: "// Blocked waits on the user like waiting/permission, so it shares the needs-you glyph; red stays for failed." (working is a spinner, `:135`).
 <!--/E-->
 
 <!--E:10.5f-->
