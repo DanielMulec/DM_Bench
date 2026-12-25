@@ -1,6 +1,6 @@
 # Effect RPC over one WebSocket carries the connection
 
-A Client talks to the Host over one WebSocket that carries Effect RPC in its own JSON format, with plain HTTP on the same port for large content such as images. The Host's methods are Effect code (ADR 0006), and Effect RPC already ships streaming answers, reconnecting, noticing a dead connection and a hook before every method for the access check (ADR 0014). T3 Code's connection is built the same way.
+A Client talks to the Host over one WebSocket that carries Effect RPC in its own JSON format, with plain HTTP on the same port for large content such as images. The Host's methods are Effect code (ADR 0006), and Effect RPC already ships streaming answers, reconnecting, noticing a dead connection and a hook before every method for the access check (ADR 0014). T3 Code's connection uses the same library. It switches the library's own reconnecting and pinging off and does both itself (`references/t3code/packages/client-runtime/src/rpc/session.ts:614-618`, `references/t3code/docs/internals/09_connection-runtime.md:9-10`, read, not run).
 
 ## Considered Options
 
