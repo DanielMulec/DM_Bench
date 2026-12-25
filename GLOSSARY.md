@@ -27,7 +27,7 @@ The folder a **Session**'s **Harness** works in. It is the **Project**'s folder 
 _Avoid_: Workspace, working directory, cwd
 
 **Project Trust**:
-That the **Harnesses** may run what a **Project**'s folder itself brings along to run, such as hooks and MCP servers. DM Bench records it in a harness before that harness starts in the folder, unless the user has switched that off. It is separate from **Pairing**, which admits a device.
+DM Bench's setting, on at first, under which it records a **Project**'s folder as trusted in the **Harnesses** that keep such a record, so that they run what the folder brings along, such as hooks and MCP servers. It is separate from **Pairing**, which admits a device.
 _Avoid_: Workspace trust, folder trust, trusted folder
 
 ### Modules and Plugins
