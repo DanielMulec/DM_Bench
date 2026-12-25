@@ -9,6 +9,6 @@ A harness's settings, MCP, hook, skill and plugin files are the user's, and they
 
 ## Consequences
 
-- What DM Bench supplies for its own purposes goes to one Harness Conversation through the options that conversation starts with, so nothing stays behind in the user's setup. A feature another app builds by installing a hook or an MCP entry is built in DM Bench from what the harness reports and from those options.
+- A feature another app builds by installing a hook or an MCP entry has to be built in DM Bench another way, such as from what the harness reports and from the options a Harness Conversation starts with.
 - What a harness writes itself, as it would in the terminal, is not a write by DM Bench: its conversation files, its caches and its file history.
 - Giving a Project Trust is such an action by the user, so a Harness Adapter may then record the folder as trusted in its harness.
