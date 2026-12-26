@@ -164,9 +164,3 @@ _Avoid_: Live install, release, production
 **Development Copy**:
 A DM Bench started from a checkout to try changes, with its own name and icon and, by default, its own data.
 _Avoid_: Dev build, dev instance
-
-### Building DM Bench
-
-**Milestone**:
-A state of DM Bench that a person can use for a stated purpose, reached by building several vertical slices in order.
-_Avoid_: Phase, release, version

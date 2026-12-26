@@ -8,17 +8,16 @@ A goal you hand to a subagent stays yours until its result is delivered and chec
 
 ## Stay available to Daniel
 
-Every subagent runs in the background, so Daniel and you can keep talking while it works. Launch without `async: false`, also when a skill does the launching. Background describes the run, which leaves the conversation free. An app a subagent operates, such as T3 Code, Orca or a harness's own window, may sit in front on the screen when macOS requires that. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one.
+Every subagent runs in the background, so Daniel and you can keep talking while it works. Launch without `async: false`, also when a skill does the launching. The exception is a skill that itself says foreground, as `/code-review` does for its two sub-agents. Background describes the run, which leaves the conversation free. An app a subagent operates, such as T3 Code, Orca or a harness's own window, may sit in front on the screen when macOS requires that. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one.
 
-### No waiting in the foreground
+### No waiting on another pane in the foreground
 
-A command that waits blocks the conversation until it returns, and Daniel can only abort it. So the session he talks to never runs one. Daniel set this rule on 26 December 2026, after a `herdr agent prompt --wait` to another agent's pane, under a 600-second limit, locked the conversation.
+This is about talking to an agent that runs in another Herdr pane, in a harness of its own. A `herdr` command that waits for that agent blocks the conversation until it returns, and Daniel can only abort it. Daniel set the rule on 26 December 2026, after a `herdr agent prompt --wait` under a 600-second limit locked the conversation. It covers nothing else: subagents, a skill's own foreground steps and ordinary commands are not touched by it.
 
-- **Never in the foreground**: `herdr agent prompt --wait`, `herdr agent wait`, `herdr pane wait-output`, a `sleep` of more than a few seconds, a loop that polls, and any other call whose length depends on another agent, an app or the network. A long time limit on the call does not make it acceptable: the limit is how long Daniel is locked out.
-- **Talking to an agent in another Herdr pane**: send with `herdr agent prompt <pane> "<text>"` and no `--wait`, tell Daniel it is sent, and end the turn or go on with other work. Read the reply with one short `herdr agent read <pane> --source recent`, when Daniel's next message arrives or when a one-off timer wakes you: `subagent_schedule({ op: "create", name: "read reply", script: "return 'read the reply in pane <pane>'", at: "+2m", sessionOnly: true })`.
-- **A long command of your own** (a build, a test suite, a large search) goes to a background subagent, as above.
+- **Never in the session Daniel talks to**: `herdr … --wait`, `herdr agent wait`, `herdr agent attach` and `herdr pane wait-output`.
+- **The way**: send with `herdr agent prompt <pane> "<text>"` and no `--wait`, tell Daniel it is sent, and end the turn or go on with other work. Read the reply with one short `herdr agent read <pane> --source recent`, when Daniel's next message arrives or when a one-off timer wakes you: `subagent_schedule({ op: "create", name: "read reply", script: "return 'read the reply in pane <pane>'", at: "+2m", sessionOnly: true })`.
 
-A Pi extension in this repo enforces the rule: `.pi/extensions/no-foreground-wait/`. In the terminal session it blocks the waiting `herdr` commands, a `sleep` of more than 5 seconds, `subagent_wait` and a subagent launched with `async: false`, also when a codemode script makes the call. It refuses a bash time limit above 60 seconds and gives a bash call without a limit one of 60 seconds. Background subagents are not affected. The rules are in `rules.ts` there, checked with `node --test .pi/extensions/no-foreground-wait/rules.test.ts`. Pi loads the extension at session start or on `/reload`.
+A Pi extension in this repo enforces the rule: `.pi/extensions/no-foreground-wait/`. In the terminal session it blocks those four `herdr` commands, also when a codemode script makes the call, and nothing else. The rules are in `rules.ts` there, checked with `node --test .pi/extensions/no-foreground-wait/rules.test.ts`. Pi loads the extension at session start or on `/reload`.
 
 ## Permissions
 
