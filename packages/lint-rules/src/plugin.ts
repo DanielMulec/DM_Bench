@@ -2,7 +2,7 @@
  * The lint rules of DM Bench's own, as an oxlint plugin named `dm-bench`.
  */
 import { definePlugin, defineRule } from "vite-plus/lint/plugins";
-import type { Ranged } from "vite-plus/lint/plugins";
+import type { ESTree, Ranged } from "vite-plus/lint/plugins";
 
 import { harnessNames } from "./harness-names.ts";
 
@@ -102,7 +102,160 @@ const noHarnessName = defineRule({
   },
 });
 
+// A comment of Effect's own that switches off one of its rules.
+const effectSwitchOff = /^[\s*]*@effect-diagnostics/u;
+
+/**
+ * A comment that switches off a lint rule says why, after `--`, in every form of such a
+ * comment. A switch-off comment of Effect's own fails whatever it says: every Effect rule
+ * DM Bench runs is a lint rule, so the lint's form, which asks for the reason, always exists.
+ */
+const requireSuppressionReason = defineRule({
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Requires a reason after `--` on every comment that switches off a rule.",
+    },
+  },
+  create: (context) => ({
+    Program: () => {
+      for (const comment of context.sourceCode.getAllComments()) {
+        if (effectSwitchOff.test(comment.value)) {
+          context.report({
+            loc: comment.loc,
+            message:
+              "Switch the Effect rule off as a lint rule: `oxlint-disable-next-line effecttsgo/<rule> -- <reason>`.",
+          });
+        }
+      }
+      for (const directive of context.sourceCode.getDisableDirectives().directives) {
+        if (directive.type !== "enable" && directive.justification.trim() === "") {
+          context.report({
+            loc: directive.node.loc,
+            message: "Say why the rule is switched off: end the comment with `-- <reason>`.",
+          });
+        }
+      }
+    },
+  }),
+});
+
+const realTimers = new Set(["setTimeout", "setInterval", "setImmediate"]);
+const globalObjects = new Set(["globalThis", "window", "self", "global"]);
+const timerModules = new Set(["timers", "node:timers", "timers/promises", "node:timers/promises"]);
+const effectSleeps = new Set(["sleep", "delay"]);
+const effectRunners = new Set([
+  "runCallback",
+  "runFork",
+  "runPromise",
+  "runPromiseExit",
+  "runSync",
+  "runSyncExit",
+]);
+
+const testers = new Set(["it", "test"]);
+const liveTesters = new Set(["live", "scopedLive"]);
+const testClockTesters = new Set(["effect", "scoped", "layer"]);
+
+// The name a callee starts from and the names it goes on with: `it.live.skipIf(x)` is `it`
+// with `live` and `skipIf`.
+const calleeNames = (callee: ESTree.Node): { root: string; members: ReadonlyArray<string> } => {
+  const members: Array<string> = [];
+  let current = callee;
+  for (;;) {
+    if (current.type === "MemberExpression") {
+      members.unshift(current.property.type === "Identifier" ? current.property.name : "");
+      current = current.object;
+    } else if (current.type === "CallExpression") {
+      current = current.callee;
+    } else {
+      return { root: current.type === "Identifier" ? current.name : "", members };
+    }
+  }
+};
+
+// The clock a call that is handed an Effect runs it on: Effect's test clock in `it.effect`
+// and its kin, the live clock in `it.live`, in `TestClock.withLive` and where `Effect` runs
+// it itself; nothing when the call does not decide.
+const clockOf = (call: ESTree.CallExpression): "live" | "test" | undefined => {
+  const { root, members } = calleeNames(call.callee);
+  const [first = ""] = members;
+  if (testers.has(root)) {
+    if (liveTesters.has(first)) {
+      return "live";
+    }
+    return testClockTesters.has(first) ? "test" : undefined;
+  }
+  const live =
+    (root === "TestClock" && first === "withLive") ||
+    (root === "Effect" && effectRunners.has(first));
+  return live ? "live" : undefined;
+};
+
+// Whether a call runs on the live clock, by the nearest call around it that decides.
+const runsOnLiveClock = (node: ESTree.Node): boolean => {
+  for (let current = node.parent; current !== null; current = current.parent) {
+    const clock = current.type === "CallExpression" ? clockOf(current) : undefined;
+    if (clock !== undefined) {
+      return clock === "live";
+    }
+  }
+  return false;
+};
+
+/**
+ * No test waits on real time, as a trial: in a test file or its support files (where the
+ * lint's configuration turns it on), a wait on a real timer and a sleep on the live clock
+ * fail. A test waits for the event itself or moves Effect's test clock. Polling for a state
+ * of the page, which the Window's journeys do, is no such wait.
+ */
+const noRealTimeWaitInTests = defineRule({
+  meta: {
+    type: "problem",
+    docs: { description: "Forbids a wait on a real timer and a sleep on the live clock in tests." },
+  },
+  create: (context) => {
+    const report = (node: Ranged) =>
+      context.report({
+        node,
+        message:
+          "A test waits on real time: wait for the event itself, or move Effect's test clock with `TestClock.adjust`.",
+      });
+    return {
+      ImportDeclaration: (node) => {
+        if (timerModules.has(node.source.value)) {
+          report(node);
+        }
+      },
+      CallExpression: (node) => {
+        const { callee } = node;
+        const realTimer =
+          (callee.type === "Identifier" && realTimers.has(callee.name)) ||
+          (callee.type === "MemberExpression" &&
+            callee.object.type === "Identifier" &&
+            globalObjects.has(callee.object.name) &&
+            callee.property.type === "Identifier" &&
+            realTimers.has(callee.property.name));
+        const effectSleep =
+          callee.type === "MemberExpression" &&
+          callee.object.type === "Identifier" &&
+          callee.object.name === "Effect" &&
+          callee.property.type === "Identifier" &&
+          effectSleeps.has(callee.property.name);
+        if (realTimer || (effectSleep && runsOnLiveClock(node))) {
+          report(callee);
+        }
+      },
+    };
+  },
+});
+
 export default definePlugin({
   meta: { name: "dm-bench" },
-  rules: { "no-own-text-attribute": noOwnTextAttribute, "no-harness-name": noHarnessName },
+  rules: {
+    "no-own-text-attribute": noOwnTextAttribute,
+    "no-harness-name": noHarnessName,
+    "require-suppression-reason": requireSuppressionReason,
+    "no-real-time-wait-in-tests": noRealTimeWaitInTests,
+  },
 });

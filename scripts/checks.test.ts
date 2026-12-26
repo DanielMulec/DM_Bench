@@ -338,6 +338,23 @@ const lint = (copy: string) => {
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
+// The lines of the lint's output that report on one file.
+const reportsOn = (output: string, file: string) =>
+  output
+    .split("\n")
+    .filter((line) => line.startsWith(`${file}:`))
+    .join("\n");
+
+// Where a planted comment that switches something off goes.
+const switchOffFile = (name: string) => `packages/core/src/switch-off-${name}.ts`;
+
+// Plants each file in one copy of this working tree and lints it once.
+const lintPlanted = (files: Record<string, string>) => {
+  const copy = copyOfWorkingTree();
+  plant(copy, files);
+  return lint(copy).output;
+};
+
 describe("the lint", { timeout: 60_000 }, () => {
   it("fails a component that holds a text of its own, as a child or as an attribute", () => {
     const asChild = copyOfWorkingTree();
@@ -402,6 +419,176 @@ describe("the lint", { timeout: 60_000 }, () => {
     expect(status, output).toBe(0);
   });
 
+  it("fails a comment that switches off a lint rule without a reason, in each form, and passes it with one", () => {
+    const rule = "eslint/no-debugger";
+    const forms = {
+      "next-line": (reason: string) => `// oxlint-disable-next-line ${rule}${reason}\n  debugger;`,
+      "same-line": (reason: string) => `debugger; // oxlint-disable-line ${rule}${reason}`,
+      "block-next-line": (reason: string) =>
+        `/* oxlint-disable-next-line ${rule}${reason} */\n  debugger;`,
+      "block-range": (reason: string) =>
+        `/* oxlint-disable ${rule}${reason} */\n  debugger;\n  /* oxlint-enable ${rule} */`,
+      "eslint-next-line": (reason: string) =>
+        `// eslint-disable-next-line ${rule}${reason}\n  debugger;`,
+      "eslint-same-line": (reason: string) => `debugger; // eslint-disable-line ${rule}${reason}`,
+      "eslint-block-range": (reason: string) =>
+        `/* eslint-disable ${rule}${reason} */\n  debugger;\n  /* eslint-enable ${rule} */`,
+    };
+    const planted = Object.fromEntries(
+      Object.entries(forms).flatMap(([form, written]) => [
+        [switchOffFile(form), `export const stop = () => {\n  ${written("")}\n};\n`],
+        [
+          switchOffFile(`${form}-reasoned`),
+          `export const stop = () => {\n  ${written(" -- the planted pause on purpose")}\n};\n`,
+        ],
+      ]),
+    );
+
+    const output = lintPlanted(planted);
+
+    for (const form of Object.keys(forms)) {
+      expect(reportsOn(output, switchOffFile(form)), form).toContain("require-suppression-reason");
+      expect(reportsOn(output, switchOffFile(`${form}-reasoned`)), form).toBe("");
+    }
+  });
+
+  it("fails a switch-off comment of Effect's own, with and without a reason", () => {
+    const comments = {
+      "effect-next-line": "// @effect-diagnostics-next-line globalDate:off",
+      "effect-next-line-reasoned":
+        "// @effect-diagnostics-next-line globalDate:off -- the planted clock on purpose",
+      "effect-file": "/* @effect-diagnostics globalDate:off */",
+      "effect-file-reasoned": "/* @effect-diagnostics globalDate:off -- the planted clock */",
+    };
+
+    const output = lintPlanted(
+      Object.fromEntries(
+        Object.entries(comments).map(([name, comment]) => [
+          switchOffFile(name),
+          `${comment}\nexport const now = () => Date.now();\n`,
+        ]),
+      ),
+    );
+
+    for (const name of Object.keys(comments)) {
+      expect(reportsOn(output, switchOffFile(name)), name).toContain("require-suppression-reason");
+    }
+  });
+
+  it("fails a comment that switches off the type checker without a reason", () => {
+    const comments = {
+      "ts-expect-error": "// @ts-expect-error",
+      "ts-expect-error-block": "/* @ts-expect-error */",
+      "ts-ignore": "// @ts-ignore",
+      "ts-nocheck": "// @ts-nocheck",
+    };
+
+    const output = lintPlanted(
+      Object.fromEntries(
+        Object.entries(comments).map(([name, comment]) => [
+          switchOffFile(name),
+          `${comment}\nexport const count: number = "one";\n`,
+        ]),
+      ),
+    );
+
+    for (const name of Object.keys(comments)) {
+      expect(reportsOn(output, switchOffFile(name)), name).toContain("ban-ts-comment");
+    }
+  });
+
+  it("fails a test that waits on a real timer or sleeps on the live clock, in test files and their support files", () => {
+    const planted = {
+      "packages/core/src/waits-on-timer.test.ts": [
+        'import { expect, it } from "vite-plus/test";',
+        'it("waits", async () => {',
+        "  await new Promise((resolve) => setTimeout(resolve, 100));",
+        "  expect(1).toBe(1);",
+        "});",
+      ],
+      "packages/core/src/waits-on-global-timer.test.ts": [
+        'import { expect, it } from "vite-plus/test";',
+        'it("waits", async () => {',
+        "  await new Promise((resolve) => globalThis.setTimeout(resolve, 100));",
+        "  expect(1).toBe(1);",
+        "});",
+      ],
+      "packages/core/src/waits-on-timer-promise.test.ts": [
+        'import { setTimeout as sleep } from "node:timers/promises";',
+        'import { expect, it } from "vite-plus/test";',
+        'it("waits", async () => {',
+        "  await sleep(100);",
+        "  expect(1).toBe(1);",
+        "});",
+      ],
+      "packages/core/src/sleeps-live.test.ts": [
+        'import { assert, it } from "@effect/vitest";',
+        'import { Effect } from "effect";',
+        'it.live("sleeps", () =>',
+        "  Effect.gen(function* () {",
+        '    yield* Effect.sleep("1 second");',
+        "    assert.isTrue(true);",
+        "  }),",
+        ");",
+      ],
+      "packages/core/src/sleeps-run.test.ts": [
+        'import { Effect } from "effect";',
+        'import { expect, it } from "vite-plus/test";',
+        'it("sleeps", async () => {',
+        '  await Effect.runPromise(Effect.sleep("1 second"));',
+        "  expect(1).toBe(1);",
+        "});",
+      ],
+      "programs/window/test-support/waits.ts": [
+        "export const waitABit = () => new Promise((resolve) => setTimeout(resolve, 100));",
+      ],
+    };
+
+    const output = lintPlanted(
+      Object.fromEntries(
+        Object.entries(planted).map(([file, lines]) => [file, `${lines.join("\n")}\n`]),
+      ),
+    );
+
+    for (const file of Object.keys(planted)) {
+      expect(reportsOn(output, file), file).toContain("no-real-time-wait-in-tests");
+    }
+  });
+
+  it("passes a test that moves Effect's test clock and a journey that polls for a state of the page", () => {
+    const planted = {
+      "packages/core/src/moves-test-clock.test.ts": [
+        'import { assert, it } from "@effect/vitest";',
+        'import { Effect, Fiber } from "effect";',
+        'import { TestClock } from "effect/testing";',
+        'it.effect("sleeps on the test clock", () =>',
+        "  Effect.gen(function* () {",
+        '    const sleeping = yield* Effect.forkChild(Effect.sleep("1 second"));',
+        '    yield* TestClock.adjust("1 second");',
+        "    yield* Fiber.join(sleeping);",
+        "    assert.isTrue(true);",
+        "  }),",
+        ");",
+      ],
+      "programs/window/src/polls.browser.test.ts": [
+        'import { expect, it } from "vite-plus/test";',
+        'it("polls for a state of the page", async () => {',
+        '  await expect.poll(() => document.title).toBe("");',
+        "});",
+      ],
+    };
+
+    const output = lintPlanted(
+      Object.fromEntries(
+        Object.entries(planted).map(([file, lines]) => [file, `${lines.join("\n")}\n`]),
+      ),
+    );
+
+    for (const file of Object.keys(planted)) {
+      expect(reportsOn(output, file), file).toBe("");
+    }
+  });
+
   it("passes this working tree", () => {
     const { output, status } = lint(copyOfWorkingTree());
 
@@ -409,8 +596,8 @@ describe("the lint", { timeout: 60_000 }, () => {
   });
 });
 
-const git = (copy: string, args: ReadonlyArray<string>) =>
-  spawnSync("git", args, { cwd: copy, encoding: "utf8" });
+const git = (copy: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
+  spawnSync("git", args, { cwd: copy, encoding: "utf8", env: { ...process.env, ...env } });
 
 // A Git repository of this working tree with packages of its own, installed from the
 // local store, which also installs the hooks; its first commit already runs them.
@@ -425,51 +612,63 @@ const repositoryOfWorkingTree = (): string => {
   });
   expect(installed.status, `${installed.stdout}${installed.stderr}`).toBe(0);
   git(copy, ["add", "--all"]);
-  const started = git(copy, ["commit", "--quiet", "--message", "start"]);
+  const started = git(copy, ["commit", "--quiet", "--message", "Start (#1)"]);
   expect(started.status, `${started.stdout}${started.stderr}`).toBe(0);
   git(copy, ["tag", "start"]);
   return copy;
 };
 
-const commit = (copy: string, files: Record<string, string>) => {
+const commit = (
+  copy: string,
+  files: Record<string, string>,
+  options: ReadonlyArray<string> = ["--message", "Change (#1)"],
+) => {
   plant(copy, files);
   git(copy, ["add", ...Object.keys(files)]);
-  const run = git(copy, ["commit", "--message", "change"]);
+  const run = git(copy, ["commit", ...options]);
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
-describe("the pre-commit hook", { timeout: 120_000 }, () => {
-  let copy = "";
+// A repository of this working tree for a describe block, kept until its end and reset to
+// its first commit after each test.
+const repositoryForTests = () => {
+  const repository = { folder: "" };
   const kept: Array<string> = [];
   beforeAll(() => {
-    copy = repositoryOfWorkingTree();
+    repository.folder = repositoryOfWorkingTree();
     kept.push(...copies.splice(0));
   }, 300_000);
   afterEach(() => {
-    git(copy, ["reset", "--hard", "--quiet", "start"]);
-    git(copy, ["clean", "-d", "--force", "--quiet"]);
+    git(repository.folder, ["checkout", "--quiet", "--force", "main"]);
+    git(repository.folder, ["reset", "--hard", "--quiet", "start"]);
+    git(repository.folder, ["clean", "-d", "--force", "--quiet"]);
   });
   afterAll(() => {
     for (const folder of kept) {
       rmSync(folder, { recursive: true, force: true });
     }
   });
+  return repository;
+};
+
+describe("the pre-commit hook", { timeout: 120_000 }, () => {
+  const repository = repositoryForTests();
 
   it("formats the staged files and commits them formatted", () => {
-    const { output, status } = commit(copy, {
+    const { output, status } = commit(repository.folder, {
       "packages/core/src/spacing.ts": "export const   spacing=1\n",
     });
 
     expect(status, output).toBe(0);
-    expect(git(copy, ["show", "HEAD:packages/core/src/spacing.ts"]).stdout).toBe(
+    expect(git(repository.folder, ["show", "HEAD:packages/core/src/spacing.ts"]).stdout).toBe(
       "export const spacing = 1;\n",
     );
   });
 
   it("blocks a commit that breaks a file outside the commit", () => {
-    const shapes = git(copy, ["show", "HEAD:packages/core/src/shapes.ts"]).stdout;
+    const shapes = git(repository.folder, ["show", "HEAD:packages/core/src/shapes.ts"]).stdout;
 
-    const { output, status } = commit(copy, {
+    const { output, status } = commit(repository.folder, {
       "packages/core/src/shapes.ts": shapes.replace(
         "export const connectionPath",
         "export const pathOfTheConnection",
@@ -481,11 +680,124 @@ describe("the pre-commit hook", { timeout: 120_000 }, () => {
   });
 
   it("runs no tests", () => {
-    const { output, status } = commit(copy, {
+    const { output, status } = commit(repository.folder, {
       "packages/core/src/fails.test.ts":
         'import { expect, it } from "vite-plus/test";\n\nit("fails", () => {\n  expect(1).toBe(2);\n});\n',
     });
 
     expect(status, output).toBe(0);
+  });
+});
+
+describe("the commit-msg hook", { timeout: 120_000 }, () => {
+  const repository = repositoryForTests();
+  const change = { "packages/core/src/spacing.ts": "export const spacing = 1;\n" };
+  // A commit whose message is written in the editor, which Git hands over with its comment
+  // lines and, with `--verbose`, the scissors line and the diff below it.
+  const commitEdited = (
+    message: string,
+    files: Record<string, string>,
+    options: ReadonlyArray<string> = [],
+  ) => {
+    plant(repository.folder, { ...files, ".message": message });
+    git(repository.folder, ["add", ...Object.keys(files)]);
+    // The editor `true` leaves the message as it is.
+    const run = git(
+      repository.folder,
+      ["commit", "--edit", "--file", ".message", "--cleanup=strip", ...options],
+      { GIT_EDITOR: "true" },
+    );
+    return { status: run.status, output: `${run.stdout}${run.stderr}` };
+  };
+
+  it("rejects a message that names no ticket, and says what is missing", () => {
+    const { output, status } = commit(repository.folder, change, [
+      "--message",
+      "Change the spacing",
+    ]);
+
+    expect(output).toContain("names no ticket");
+    expect(output).toContain("No ticket: <why>");
+    expect(status).not.toBe(0);
+    expect(git(repository.folder, ["log", "--format=%s", "-1"]).stdout).toBe("Start (#1)\n");
+  });
+
+  it("accepts a message with the ticket's number or a line that says why there is none", () => {
+    const numbered = commit(repository.folder, change, [
+      "--message",
+      "Change the spacing, for the first vertical slice (#12)",
+    ]);
+    const unticketed = commit(
+      repository.folder,
+      { "packages/core/src/spacing.ts": "export const spacing = 2;\n" },
+      ["--message", "Change the spacing\n\nNo ticket: a typo in a comment"],
+    );
+
+    expect(numbered.status, numbered.output).toBe(0);
+    expect(unticketed.status, unticketed.output).toBe(0);
+  });
+
+  it("rejects a message whose only number is in a comment line or below the scissors line", () => {
+    const inComment = commitEdited("Change the spacing\n\n# for #12\n", change);
+    // With `--verbose`, the change's diff with the number goes below the scissors line.
+    const belowScissors = commitEdited(
+      "Change the spacing\n",
+      { "packages/core/src/spacing.ts": "// for #12\nexport const spacing = 1;\n" },
+      ["--verbose"],
+    );
+
+    expect(inComment.output).toContain("names no ticket");
+    expect(inComment.status).not.toBe(0);
+    expect(belowScissors.output).toContain("names no ticket");
+    expect(belowScissors.status).not.toBe(0);
+  });
+
+  it("rejects a message that says slice without vertical, by the records' pattern", () => {
+    const { output, status } = commit(repository.folder, change, [
+      "--message",
+      "Build the next slice (#12)",
+    ]);
+
+    expect(output).toContain('write "vertical slice"');
+    expect(status).not.toBe(0);
+  });
+
+  it("runs in a new Git worktree once pnpm install ran there", () => {
+    const worktree = join(mkdtempSync(join(tmpdir(), "dm-bench-checks-")), "worktree");
+    copies.push(dirname(worktree));
+    git(repository.folder, ["worktree", "add", "--quiet", "-b", "elsewhere", worktree]);
+    const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
+      cwd: worktree,
+      encoding: "utf8",
+    });
+
+    const { output, status } = commit(worktree, change, ["--message", "Change the spacing"]);
+
+    expect(installed.status, `${installed.stdout}${installed.stderr}`).toBe(0);
+    expect(output).toContain("names no ticket");
+    expect(status).not.toBe(0);
+    git(repository.folder, ["worktree", "remove", "--force", worktree]);
+  });
+
+  it("holds Git's own messages for a merge and a revert to the same rule", () => {
+    git(repository.folder, ["checkout", "--quiet", "-b", "side"]);
+    const onSide = commit(repository.folder, change, [
+      "--message",
+      "Change the spacing\n\nNo ticket: a planted change",
+    ]);
+    git(repository.folder, ["checkout", "--quiet", "main"]);
+    const merged = git(repository.folder, ["merge", "--no-ff", "--no-edit", "side"]);
+    git(repository.folder, ["merge", "--abort"]);
+    // Git's revert commits without the hook; its message meets the hook where the revert is
+    // committed by `git commit`, as after a conflict.
+    git(repository.folder, ["checkout", "--quiet", "side"]);
+    git(repository.folder, ["revert", "--no-commit", "HEAD"]);
+    const reverted = git(repository.folder, ["commit", "--no-edit"]);
+
+    expect(onSide.status, onSide.output).toBe(0);
+    expect(`${merged.stdout}${merged.stderr}`).toContain("names no ticket");
+    expect(merged.status).not.toBe(0);
+    expect(`${reverted.stdout}${reverted.stderr}`).toContain("names no ticket");
+    expect(reverted.status).not.toBe(0);
   });
 });
