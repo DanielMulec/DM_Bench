@@ -151,3 +151,11 @@ Today's record says one check, inside a test that exists anyway, that usage is s
 - Orca: checks the context reading it saves on a turn.
 
 Proposal: What both share: one check, inside a test that exists anyway, of whatever shape Q13 decides.
+
+# After the record was written
+
+Asked on 26 December 2026, after the resolution was posted and the record had been checked against the skills:
+
+1. Do the fourteen points in the resolution say what you meant? Daniel: "Yes".
+2. ADR 0026 (usage is read from the Harness Conversations a Harness keeps) is yours to accept; say no and it is removed. Daniel: "Agree".
+3. ADR 0004 stays and is not replaced, against the reviewer of the record, because its decision has not changed. Daniel: "Agree".
