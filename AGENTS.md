@@ -31,4 +31,3 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 ## Session start and ticket close
 
 - **A new Pi session for Daniel:** `scripts/new-session.sh <tab label>` opens a Herdr tab in this repo with Pi on the project's model and connects Telegram.
-- **Closing a wayfinder ticket:** before reporting it closed, run the record review in `docs/agents/record-standards.md`.
