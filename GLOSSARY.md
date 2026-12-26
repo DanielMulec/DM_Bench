@@ -127,6 +127,10 @@ _Avoid_: Event, row, entry
 A **Session Item** that a **Harness** waits on until it is answered: a permission, a question or a plan approval.
 _Avoid_: Prompt, approval
 
+**Queued Message**:
+A message the **Host** has accepted for a **Session** and that waits until the **Harness** can take it. It is not a **Session Item** while it waits.
+_Avoid_: Queued turn, queue card, follow-up
+
 **Capability**:
 Something a **Harness** can do, as declared by its **Harness Adapter**, such as taking images or forking a **Harness Conversation**.
 _Avoid_: Feature flag
