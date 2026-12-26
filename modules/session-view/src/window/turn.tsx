@@ -3,11 +3,21 @@
  * tool calls show as rows as they are saved; once it has ended, its work folds behind one
  * line that says how long it worked, with the answer below it. A Harness Request shows as a
  * row only once it can no longer be answered; an answered permission's tool call shows what
- * happened.
+ * happened. A Turn that a known reason stopped ends with a notice that names the way out.
  */
-import { text } from "@dm-bench/core/texts";
+import { dateAndTime, text } from "@dm-bench/core/texts";
 import type { TextKey } from "@dm-bench/core/texts";
-import type { HarnessRequest, SessionItem, ToolCall, TurnEndReason } from "@dm-bench/core/shapes";
+import type {
+  HarnessDescription,
+  HarnessRequest,
+  SessionItem,
+  StopReason,
+  ToolCall,
+  TurnEnd as SavedTurnEnd,
+  TurnEndReason,
+} from "@dm-bench/core/shapes";
+import { Button } from "@dm-bench/ui/button";
+import { CodeBlock, CodeBlockContent } from "@dm-bench/ui/code-block";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import {
   Trace,
@@ -276,11 +286,121 @@ const TurnEnd = ({
   </div>
 );
 
+/** What a notice says in DM Bench's words, and the command it shows, when it shows one. */
+const noticeOf = (
+  stop: StopReason,
+  harness: HarnessDescription,
+): { readonly sentence: string; readonly command: string | null } => {
+  switch (stop._tag) {
+    case "HarnessMissing":
+      return {
+        sentence: text("session.notice.harnessMissing", { harness: harness.name }),
+        command: harness.installCommand,
+      };
+    case "NotSignedIn":
+      return {
+        sentence: text("session.notice.notSignedIn", { harness: harness.name }),
+        command: harness.signInCommand,
+      };
+    case "UsageLimit":
+      return {
+        sentence: text("session.notice.usageLimit", {
+          harness: harness.name,
+          resetsAt: dateAndTime(stop.resetsAt),
+        }),
+        command: null,
+      };
+    case "ConversationGone":
+      return {
+        sentence: text("session.notice.conversationGone", {
+          harness: harness.name,
+          setting: harness.conversationRetentionSetting,
+        }),
+        command: null,
+      };
+  }
+};
+
+/** What a notice offers: a new Session in the open Session's Project, opened at once. */
+export interface NoticeActions {
+  readonly startSession: () => void;
+  /** Whether a new Session is being started, during which the offer takes nothing more. */
+  readonly starting: boolean;
+}
+
+// A Turn that a known reason stopped: the reason and the way out in DM Bench's words, with
+// what the Harness Adapter knows of the way out, and the Harness's own words beside them.
+// DM Bench runs no command and changes no setting; nothing is sent again by itself.
+const Notice = ({
+  stop,
+  harness,
+  words,
+  actions,
+}: {
+  readonly stop: StopReason;
+  readonly harness: HarnessDescription;
+  readonly words: string | null;
+  readonly actions: NoticeActions;
+}) => {
+  const { command, sentence } = noticeOf(stop, harness);
+  return (
+    <div
+      data-turn-end="failed"
+      data-stop-reason={stop._tag}
+      className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
+    >
+      <p>{sentence}</p>
+      {command === null ? null : (
+        <CodeBlock>
+          <CodeBlockContent className="text-foreground">{command}</CodeBlockContent>
+        </CodeBlock>
+      )}
+      {words === null ? null : <p className="whitespace-pre-wrap text-foreground">{words}</p>}
+      {stop._tag === "ConversationGone" ? (
+        <Button
+          type="button"
+          className="self-start"
+          disabled={actions.starting}
+          onClick={actions.startSession}
+        >
+          {text("session.notice.newSession")}
+        </Button>
+      ) : null}
+    </div>
+  );
+};
+
+// Why a Turn that did not complete ended: a notice when a known reason stopped it and the
+// Harness Adapter describes the way out, otherwise the end as it is.
+const EndOfTurn = ({
+  end,
+  harness,
+  actions,
+}: {
+  readonly end: SavedTurnEnd;
+  readonly harness: HarnessDescription | null;
+  readonly actions: NoticeActions;
+}) => {
+  if (end.stopReason !== null && harness !== null) {
+    return <Notice stop={end.stopReason} harness={harness} words={end.message} actions={actions} />;
+  }
+  return isNoticed(end.reason) ? <TurnEnd reason={end.reason} words={end.message} /> : null;
+};
+
 /**
  * A Turn: its rows while it runs; once ended, its work folded behind one line, then its answer,
  * and, when it did not complete, why.
  */
-export const TurnView = ({ shown }: { readonly shown: ShownTurn }) => {
+export const TurnView = ({
+  shown,
+  harness,
+  actions,
+}: {
+  readonly shown: ShownTurn;
+  /** The Harness that sending a message reaches, whose words a notice needs; null when none is. */
+  readonly harness: HarnessDescription | null;
+  readonly actions: NoticeActions;
+}) => {
   if (shown.turn === undefined || !turnEnded(shown)) {
     return (
       <div data-turn={shown.id} data-state="running" className="flex flex-col gap-2">
@@ -309,9 +429,7 @@ export const TurnView = ({ shown }: { readonly shown: ShownTurn }) => {
       {shown.answer.map((item) => (
         <AnswerTextItem key={item.id} item={item} />
       ))}
-      {end !== null && isNoticed(end.reason) ? (
-        <TurnEnd reason={end.reason} words={end.message} />
-      ) : null}
+      {end === null ? null : <EndOfTurn end={end} harness={harness} actions={actions} />}
     </div>
   );
 };

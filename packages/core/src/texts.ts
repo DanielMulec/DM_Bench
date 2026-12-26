@@ -1,7 +1,10 @@
 /**
- * Every text of the interface, in English, behind the one function `text`. No component
- * holds a text of its own, so that a second language changes no component.
+ * Every text of the interface, in English, behind the one function `text`, and the way the
+ * interface says a date. No component holds a text of its own, so that a second language
+ * changes no component.
  */
+import { DateTime } from "effect";
+
 const english = {
   "window.title": "DM Bench",
   "frame.connecting": "Connecting to DM Bench…",
@@ -67,6 +70,15 @@ const english = {
   "session.turn.failedWithoutWords": "The Turn failed, and the Harness gave no reason.",
   "session.turn.cut": "Cut off: DM Bench stopped while this Turn ran.",
   "session.turn.stopped": "Stopped: you stopped this Turn.",
+  "session.notice.harnessMissing":
+    "{harness} is not installed on this computer, so the Turn could not start. Install it with this command in a terminal, then send your message again:",
+  "session.notice.notSignedIn":
+    "{harness} is not signed in, so the Turn could not run. Sign in with this command in a terminal, then send your message again:",
+  "session.notice.usageLimit":
+    "You have reached a usage limit of {harness}. It resets on {resetsAt}. Send your message again after that.",
+  "session.notice.conversationGone":
+    "{harness} no longer has the conversation of this Session, so this Session cannot go on. {harness} removes its conversations after the time its setting {setting} names. Start a new Session to go on; this one stays as it is.",
+  "session.notice.newSession": "Start a new Session",
 } as const;
 
 export type TextKey = keyof typeof english;
@@ -74,3 +86,10 @@ export type TextKey = keyof typeof english;
 /** The interface's text for a key, with each `{name}` in it replaced by its value. */
 export const text = (key: TextKey, values: Readonly<Record<string, string>> = {}): string =>
   english[key].replaceAll(/\{(\w+)\}/gu, (whole, name: string) => values[name] ?? whole);
+
+/**
+ * A moment as the interface says it: its date and its time of day, in the Window's time
+ * zone, such as "December 27, 2026 at 3:00 PM".
+ */
+export const dateAndTime = (at: DateTime.DateTime): string =>
+  DateTime.formatLocal(at, { locale: "en", dateStyle: "long", timeStyle: "short" });

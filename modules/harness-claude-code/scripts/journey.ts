@@ -3,7 +3,8 @@
  * for making a recording: a Host on a throwaway Data Folder with the Claude Code Harness
  * Adapter, a Project for an empty scratch folder, a Session and its messages, each sent once
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
- * user while its answer streams if asked, each Harness Request answered as told; then the
+ * user while its answer streams if asked, the Harness Conversation's own file moved away
+ * before the second Turn if asked, each Harness Request answered as told; then the
  * Host stops, or it is stopped while the last answer streams. It runs on real time and spends
  * the user's usage.
  */
@@ -13,10 +14,13 @@ import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { Allow, Deny, SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Clock, Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Clock, Data, Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import type { PlatformError } from "effect";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
@@ -75,6 +79,12 @@ const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   return seen.filter((entry) => now.has(entry));
 };
 
+/** The first Turn named no Harness Conversation, so there is no file of it to move away. */
+class NoConversationNamed extends Data.TaggedError("NoConversationNamed")<{
+  /** The scratch folder the first Turn ran in. */
+  readonly workingFolder: string;
+}> {}
+
 /** How the journey answers each Harness Request: with an answer, or by stopping its Turn. */
 export type RequestReply = Allow | Deny | "stop";
 
@@ -91,6 +101,12 @@ export interface JourneyOptions {
    * message once that Turn has ended and its Claude Code processes are gone.
    */
   readonly stopFirstTurn?: boolean;
+  /**
+   * Moves the file in which Claude Code keeps the Harness Conversation of the first Turn out
+   * of Claude Code's folders before the second message is sent, as when Claude Code has
+   * removed it, so that the next Turns resume a conversation that is gone.
+   */
+  readonly loseConversation?: boolean;
   /**
    * Stops the Host once the answer to the last message streams, and then starts a Host again
    * on the same Data Folder to read the Session as it holds it.
@@ -177,6 +193,9 @@ const sendEach = Effect.fnUntraced(function* (
   sessionId: SessionId,
   messages: ReadonlyArray<string>,
   options: JourneyOptions,
+  loseConversation: (
+    conversationId: string | null,
+  ) => Effect.Effect<void, NoConversationNamed | PlatformError.PlatformError>,
 ) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -189,6 +208,10 @@ const sendEach = Effect.fnUntraced(function* (
   let runningWhenStopped: ReadonlyArray<string> = [];
   let leftAfterTurnStop: ReadonlyArray<string> = [];
   for (const [index, text] of messages.entries()) {
+    if (index === 1 && options.loseConversation === true) {
+      const [first] = heldOf(updates).turns.values();
+      yield* loseConversation(first?.conversation.conversationId ?? null);
+    }
     const messageId = SessionItemId.make(randomUUID());
     messageIds.push(messageId);
     yield* client.SendMessage({ sessionId, itemId: messageId, text });
@@ -252,6 +275,19 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
   const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
   const access = Redacted.make(randomBytes(24).toString("base64url"));
+  // Claude Code keeps a conversation in a file named by its id, in a folder of its projects
+  // named after the working folder's real path.
+  const lostFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-lost-" });
+  const loseConversation = (conversationId: string | null) =>
+    Effect.gen(function* () {
+      if (conversationId === null) {
+        return yield* new NoConversationNamed({ workingFolder });
+      }
+      const claudeFolder = process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude");
+      const projectFolder = realpathSync(workingFolder).replaceAll(/[^a-zA-Z0-9]/gu, "-");
+      const file = join(claudeFolder, "projects", projectFolder, `${conversationId}.jsonl`);
+      yield* fs.rename(file, join(lostFolder, `${conversationId}.jsonl`));
+    });
   const hostOn = startHost({
     dataFolder,
     port: 0,
@@ -267,7 +303,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const session = yield* client.StartSession({ projectId: project.id });
       return {
         sessionId: session.id,
-        ...(yield* sendEach(client, session.id, messages, options)),
+        ...(yield* sendEach(client, session.id, messages, options, loseConversation)),
       };
     }),
   );

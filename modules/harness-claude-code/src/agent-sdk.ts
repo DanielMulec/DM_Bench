@@ -24,6 +24,12 @@ export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
   readonly message: string;
 }> {}
 
+/** No `claude` is on the search path, so Claude Code is not installed or cannot be found. */
+export class ClaudeMissing extends Data.TaggedError("ClaudeMissing")<{
+  /** The folders that were searched. */
+  readonly searched: ReadonlyArray<string>;
+}> {}
+
 export interface QueryParams {
   readonly prompt: AsyncIterable<SDKUserMessage>;
   /** The options of the query; which Claude Code runs is the Agent SDK's to find. */
@@ -43,7 +49,9 @@ export interface AgentQuery {
 
 export interface AgentSdk {
   /** Starts Claude Code on a query; closing the scope ends Claude Code. */
-  readonly query: (params: QueryParams) => Effect.Effect<AgentQuery, AgentSdkFailed, Scope.Scope>;
+  readonly query: (
+    params: QueryParams,
+  ) => Effect.Effect<AgentQuery, AgentSdkFailed | ClaudeMissing, Scope.Scope>;
 }
 
 const failed = (cause: unknown) =>
@@ -58,17 +66,18 @@ const isExecutable = (file: string): boolean => {
   }
 };
 
-/** The user's installed `claude`, as found on the PATH; never the copy the SDK bundles. */
-const installedClaude = Effect.suspend(() => {
-  const found = (process.env["PATH"] ?? "")
-    .split(delimiter)
-    .filter((folder) => folder.length > 0)
-    .map((folder) => join(folder, "claude"))
-    .find(isExecutable);
-  return found === undefined
-    ? Effect.fail(new AgentSdkFailed({ message: "Claude Code's `claude` is not on the PATH." }))
-    : Effect.succeed(found);
-});
+/**
+ * The user's installed `claude`, as found on the search path, read when a query starts; never
+ * the copy the SDK bundles.
+ */
+const installedClaude = (searchPath: () => string | undefined) =>
+  Effect.suspend(() => {
+    const searched = (searchPath() ?? "").split(delimiter).filter((folder) => folder.length > 0);
+    const found = searched.map((folder) => join(folder, "claude")).find(isExecutable);
+    return found === undefined
+      ? Effect.fail(new ClaudeMissing({ searched }))
+      : Effect.succeed(found);
+  });
 
 /**
  * How long Claude Code is given to end once its query is closed; the Agent SDK itself gives
@@ -139,10 +148,13 @@ const claudeProcess = () => {
   return { start, awaitEnd, stderr: () => stderr.trim() };
 };
 
-/** The real Agent SDK, on the user's installed Claude Code. */
-export const agentSdk: AgentSdk = {
+/**
+ * The real Agent SDK, on the user's installed Claude Code, as found on the search path that
+ * `searchPath` gives when a query starts.
+ */
+export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => ({
   query: Effect.fnUntraced(function* (params: QueryParams) {
-    const executable = yield* installedClaude;
+    const executable = yield* installedClaude(searchPath);
     const claude = claudeProcess();
     const running = yield* Effect.acquireRelease(
       Effect.try({
@@ -181,4 +193,7 @@ export const agentSdk: AgentSdk = {
       ),
     };
   }),
-};
+});
+
+/** The real Agent SDK, on the user's installed Claude Code, as found on the `PATH`. */
+export const agentSdk: AgentSdk = agentSdkSearching(() => process.env["PATH"]);

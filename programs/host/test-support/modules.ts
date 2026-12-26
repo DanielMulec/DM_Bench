@@ -1,14 +1,23 @@
 /**
  * The list that registers the Modules of the Hosts that tests run against: the Harness
- * Adapter plays a recording of the real Harness where its SDK would deliver the messages.
+ * Adapter plays a recording of the real Harness where its SDK would deliver the messages, or
+ * finds its Harness missing.
  */
 import type { HostModule } from "@dm-bench/core/host";
-import { claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
+import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
 import { recordedMessages, replayRecording } from "@dm-bench/harness-claude-code/recordings";
 
 /** The Modules of a test Host whose Harness answers with the recording of that name. */
 export const replayingHostModules = (recording: string): ReadonlyArray<HostModule> => [
   claudeCodeAdapter({ sdk: replayRecording(recording) }),
+];
+
+/**
+ * The Modules of a test Host whose Harness is not installed: the real Harness Adapter finds
+ * no `claude` on a search path that names no folder, and starts nothing.
+ */
+export const missingHarnessModules = (): ReadonlyArray<HostModule> => [
+  claudeCodeAdapter({ sdk: agentSdkSearching(() => "") }),
 ];
 
 /** The recording of a plain text answer in Markdown. */

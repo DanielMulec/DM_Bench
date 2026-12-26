@@ -121,4 +121,14 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE session_items ADD COLUMN subagent_parent_id TEXT`;
     }),
   },
+  {
+    id: 6,
+    name: "stop-reasons-of-turns",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // What stopped a Turn that failed, when its Harness Adapter knew it, as JSON; null for
+      // every other end and while the Turn runs.
+      yield* sql`ALTER TABLE turns ADD COLUMN stop_reason TEXT`;
+    }),
+  },
 ];

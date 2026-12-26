@@ -8,7 +8,7 @@ import { Cause, Clock, Duration, Effect, Exit, Semaphore, Stream } from "effect"
 import type { HarnessAdapter, HarnessReport, TurnInput, TurnStart } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
-import type { SessionId, SessionItemId, TurnEndReason, TurnUsage } from "./shapes.ts";
+import type { SessionId, SessionItemId, StopReason, TurnEndReason, TurnUsage } from "./shapes.ts";
 
 /** How often the text of a Turn's open Session Items is saved while it changes. */
 const textSaveInterval = Duration.millis(400);
@@ -28,6 +28,7 @@ export interface TurnToRun {
 interface TurnEnding {
   readonly reason: TurnEndReason;
   readonly message: string | null;
+  readonly stopReason: StopReason | null;
   readonly usage: TurnUsage | null;
 }
 
@@ -93,7 +94,7 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     const at = yield* Clock.currentTimeMillis;
     turn = {
       ...turn,
-      end: { at, reason: ending.reason, message: ending.message },
+      end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
       usage: ending.usage,
     };
     turnChanged = true;
@@ -125,7 +126,7 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
           : Effect.andThen(change(item), save);
       }
       case "TurnEnded":
-        return end({ reason: report.reason, message: report.message, usage: report.usage });
+        return end(report);
     }
   };
 
@@ -150,5 +151,5 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       : "The Harness stopped without ending the Turn.",
     ...(Exit.isFailure(reported) ? [reported.cause] : []),
   );
-  yield* end({ reason: "failed", message: null, usage: null });
+  yield* end({ reason: "failed", message: null, stopReason: null, usage: null });
 });

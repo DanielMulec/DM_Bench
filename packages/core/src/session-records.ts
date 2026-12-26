@@ -31,6 +31,7 @@ import {
   SessionId,
   SessionItemId,
   SessionNotFound,
+  StopReason,
   Turn,
   TurnConversation,
   TurnEnd,
@@ -62,6 +63,7 @@ export interface TurnWrite {
     readonly at: number;
     readonly reason: TurnEndReason;
     readonly message: string | null;
+    readonly stopReason: StopReason | null;
   } | null;
   readonly usage: TurnUsage | null;
 }
@@ -106,6 +108,7 @@ const TurnRow = Schema.Struct({
   ended_at: Schema.NullOr(Schema.Int),
   end_reason: Schema.NullOr(TurnEndReason),
   end_message: Schema.NullOr(Schema.String),
+  stop_reason: Schema.NullOr(Schema.fromJsonString(StopReason)),
   usage: Schema.NullOr(Schema.fromJsonString(TurnUsage)),
   conversation: Schema.String,
   harness: Schema.String,
@@ -149,12 +152,14 @@ const toTurn = (row: typeof TurnRow.Type) =>
             at: DateTime.makeUnsafe(row.ended_at),
             reason: row.end_reason,
             message: row.end_message,
+            stopReason: row.stop_reason,
           }),
     usage: row.usage,
   });
 
 const encodeContent = Schema.encodeSync(Schema.fromJsonString(ItemContent));
 const encodeUsage = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(TurnUsage)));
+const encodeStopReason = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(StopReason)));
 
 // The kind of a Session Item, as it is saved: a kind this DM Bench does not know keeps its own.
 const kindOf = (content: ItemContent): string =>
@@ -225,7 +230,8 @@ export class SessionRecords extends Context.Service<
         }),
         Result: TurnRow,
         execute: ({ ids, sessionId }) =>
-          sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message, t.usage,
+          sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message, t.stop_reason,
+                t.usage,
                 c.id AS conversation, c.harness, c.conversation_id
               FROM turns t JOIN harness_conversations c ON c.id = t.harness_conversation_id
               WHERE t.session_id = ${sessionId}
@@ -258,13 +264,13 @@ export class SessionRecords extends Context.Service<
 
       const writeTurn = (sessionId: SessionId, turn: TurnWrite) =>
         sql`INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at,
-              end_reason, end_message, usage)
+              end_reason, end_message, stop_reason, usage)
             VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
               ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
-              ${encodeUsage(turn.usage)})
+              ${encodeStopReason(turn.end?.stopReason ?? null)}, ${encodeUsage(turn.usage)})
             ON CONFLICT (id) DO UPDATE SET ended_at = excluded.ended_at,
               end_reason = excluded.end_reason, end_message = excluded.end_message,
-              usage = excluded.usage`;
+              stop_reason = excluded.stop_reason, usage = excluded.usage`;
 
       const writeConversation = (sessionId: SessionId, conversation: ConversationWrite) =>
         sql`INSERT INTO harness_conversations (id, session_id, harness, conversation_id, resume_at)
@@ -433,7 +439,8 @@ export class SessionRecords extends Context.Service<
           UPDATE session_items SET closing = 'cancelled'
           WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
         const turns = yield* sql<{ readonly id: string }>`
-          UPDATE turns SET ended_at = ${now}, end_reason = 'hostStopped', end_message = NULL
+          UPDATE turns SET ended_at = ${now}, end_reason = 'hostStopped', end_message = NULL,
+            stop_reason = NULL
           WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id`;
         return new SessionChange({
           number: yield* nextNumber(sessionId),

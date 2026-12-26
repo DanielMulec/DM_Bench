@@ -3,11 +3,27 @@
  * nothing the recorder leaves out, and no path of the Mac or account it was made on.
  */
 import { assert, describe, it } from "@effect/vitest";
+import { Schema } from "effect";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+
 import { readRecording, recordingsFolder } from "./recordings.ts";
 import { leakedPaths, tidied } from "./scrubbing.ts";
+
+// The first line of a recording: the version of Claude Code it was made from, or how and why
+// it was written by hand.
+const decodeAbout = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      about: Schema.Struct({
+        claudeCode: Schema.optional(Schema.String),
+        writtenByHand: Schema.optional(Schema.String),
+      }),
+    }),
+  ),
+);
 
 const recordings = readdirSync(recordingsFolder)
   .filter((file) => file.endsWith(".jsonl"))
@@ -23,6 +39,14 @@ describe("the committed recordings", () => {
       for (const entry of readRecording(name)) {
         assert.deepStrictEqual(tidied(entry), [entry]);
       }
+    });
+
+    it(`${name} was made from the real Claude Code, or says that it was written by hand`, () => {
+      const [first = ""] = readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8").split(
+        "\n",
+      );
+      const { about } = decodeAbout(first);
+      assert.notStrictEqual(about.claudeCode === undefined, about.writtenByHand === undefined);
     });
 
     it(`${name} names no path of the Mac it was made on`, () => {
@@ -49,6 +73,46 @@ describe("the check of a recording's paths", () => {
       leakedPaths(
         '{"cwd":"/scratch/work","dir":"-scratch-work","c":"/Users/someone/.claude","tmp":"/tmp/claude-someone"}',
       ),
+      [],
+    );
+  });
+});
+
+// A report of the account's limits, as Claude Code delivers it.
+const limit = (
+  info: Extract<SDKMessage, { type: "rate_limit_event" }>["rate_limit_info"],
+): SDKMessage => ({
+  type: "rate_limit_event",
+  rate_limit_info: info,
+  uuid: "00000000-0000-4000-8000-000000000000",
+  session_id: "a-conversation",
+});
+
+describe("what the recorder keeps of the account's limits", () => {
+  it("keeps a limit that rejects the account, with only the limit and when it resets", () => {
+    const rejected = limit({
+      status: "rejected",
+      resetsAt: 1_798_351_200,
+      rateLimitType: "five_hour",
+      utilization: 1,
+      overageStatus: "rejected",
+      isUsingOverage: false,
+    });
+
+    assert.deepStrictEqual(tidied({ t: 5, out: rejected }), [
+      {
+        t: 5,
+        out: limit({ status: "rejected", resetsAt: 1_798_351_200, rateLimitType: "five_hour" }),
+      },
+    ]);
+  });
+
+  it("leaves out every other report of the account's limits", () => {
+    assert.deepStrictEqual(
+      [
+        ...tidied({ t: 5, out: limit({ status: "allowed", utilization: 0.2 }) }),
+        ...tidied({ t: 6, out: limit({ status: "allowed_warning", resetsAt: 1_798_351_200 }) }),
+      ],
       [],
     );
   });

@@ -10,12 +10,16 @@ import type { RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
   Approve,
+  ConversationGone,
   Deny,
+  HarnessMissing,
   ItemSubagent,
+  NotSignedIn,
   Permission,
   SessionItemId,
   ToolCall,
   TurnUsage,
+  UsageLimit,
   UserMessage,
 } from "@dm-bench/core/shapes";
 import type { RequestAnswer, SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
@@ -40,7 +44,15 @@ import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import { agentSdk, claudeCodeAdapter, harnessName, stopLimit } from "./host.ts";
+import {
+  agentSdk,
+  claudeCodeAdapter,
+  conversationRetentionSetting,
+  harnessName,
+  installCommand,
+  signInCommand,
+  stopLimit,
+} from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 
@@ -49,6 +61,10 @@ const plainTextAnswer = "plain-text-answer";
 const toolCalls = "tool-calls";
 const subagent = "subagent";
 const questionAndPlan = "question-and-plan";
+const usageLimit = "usage-limit";
+const conversationGone = "conversation-gone";
+// When the usage limit of the recording resets: 27 December 2026 at 06:00 UTC.
+const resetsAt = Date.UTC(2026, 11, 27, 6);
 const folder = "/Users/someone/code/app";
 
 // What a recording holds: the message handed in, and of what Claude Code delivered its
@@ -259,6 +275,33 @@ describe("the Claude Code Harness Adapter", () => {
 
       assert.strictEqual(described.harness?.name, harnessName);
     }),
+  );
+
+  it.effect(
+    "tells the Client Claude Code's install command, sign-in command and setting for how long it keeps its conversations",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+
+        const described = yield* client.DescribeHost();
+
+        assert.deepStrictEqual(
+          [
+            described.harness?.installCommand,
+            described.harness?.signInCommand,
+            described.harness?.conversationRetentionSetting,
+          ],
+          [installCommand, signInCommand, conversationRetentionSetting],
+        );
+        assert.deepStrictEqual(
+          [installCommand, signInCommand, conversationRetentionSetting],
+          [
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            "claude auth login",
+            "cleanupPeriodDays",
+          ],
+        );
+      }),
   );
 
   it.effect(
@@ -704,6 +747,8 @@ describe("the Claude Code Harness Adapter", () => {
 
         assert.strictEqual(failed.turns[0]?.end?.reason, "failed");
         assert.strictEqual(failed.turns[0]?.end?.message, "Not logged in · Please run /login");
+        // Claude Code marked its failure as a failed sign-in.
+        assert.deepStrictEqual(failed.turns[0]?.end?.stopReason, new NotSignedIn({}));
         // Claude Code's words come once, as the Turn's end, and not as an answer.
         assert.deepStrictEqual(
           failed.items.map((item) => item.content._tag),
@@ -714,7 +759,7 @@ describe("the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a Turn whose Claude Code is not installed ends as failed with the reason, and the Session takes the next message",
+    "a Turn whose Claude Code is not installed ends as failed because the Harness is missing, with no words in the field for Claude Code's, and the Session takes the next message",
     () =>
       Effect.gen(function* () {
         const emptyFolder = yield* throwawayDataFolder;
@@ -739,8 +784,103 @@ describe("the Claude Code Harness Adapter", () => {
         const next = yield* Effect.exit(send(client, sessionId));
 
         assert.strictEqual(failed.turns[0]?.end?.reason, "failed");
-        assert.include(failed.turns[0]?.end?.message, "`claude` is not on the PATH");
+        assert.strictEqual(failed.turns[0]?.end?.message, null);
+        assert.deepStrictEqual(failed.turns[0]?.end?.stopReason, new HarnessMissing({}));
         assert.isTrue(Exit.isSuccess(next));
+      }),
+  );
+
+  it.effect(
+    "a Turn that reaches a usage limit ends as failed with when the limit resets and Claude Code's own words, also after the Host was stopped and started again, and nothing is sent once that time has passed",
+    () =>
+      Effect.gen(function* () {
+        // The clock stands an hour before the limit resets on 27 December 2026 at 06:00 UTC.
+        yield* TestClock.setTime(resetsAt - Duration.toMillis(Duration.hours(1)));
+        const dataFolder = yield* throwawayDataFolder;
+        const [message = ""] = recordedMessages(usageLimit);
+        const hostOnUsageLimit = hostOn(dataFolder, { recording: usageLimit });
+        const { sessionId, stopped } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOnUsageLimit);
+            const sessionId = yield* startSession(client);
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId, message);
+            yield* playToTheEnd(client, sessionId, follower);
+            return { sessionId, stopped: yield* wholeOf(client, sessionId) };
+          }),
+        );
+
+        const host = yield* hostOnUsageLimit;
+        const reopened = yield* wholeOf(yield* connect(host), sessionId);
+        yield* TestClock.adjust("2 hours");
+        const afterReset = yield* wholeOf(yield* connect(host), sessionId);
+
+        const end = stopped.turns[0]?.end;
+        assert.strictEqual(end?.reason, "failed");
+        assert.strictEqual(end?.message, "You've hit your limit · resets 3pm (Asia/Tokyo)");
+        assert.deepStrictEqual(
+          end?.stopReason,
+          new UsageLimit({ resetsAt: DateTime.makeUnsafe(resetsAt) }),
+        );
+        assert.deepStrictEqual(reopened.turns, stopped.turns);
+        assert.deepStrictEqual(afterReset.turns, stopped.turns);
+        assert.deepStrictEqual(afterReset.items, stopped.items);
+      }),
+  );
+
+  it.effect(
+    "a Turn whose Harness Conversation is gone ends as failed because it is gone, with Claude Code's own words, and so does a further message in the Session",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [first = "", second = "", further = ""] = recordedMessages(conversationGone);
+        const hostOnGone = hostOn(dataFolder, { recording: conversationGone });
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOnGone);
+            const sessionId = yield* startSession(client);
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId, first);
+            yield* playToTheEnd(client, sessionId, follower);
+            yield* send(client, sessionId, second);
+            yield* playToTheEnd(client, sessionId, follower);
+            return sessionId;
+          }),
+        );
+
+        const client = yield* connect(yield* hostOnGone);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, further);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const conversation = recordedOf(conversationGone).conversation ?? "";
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => [turn.end?.reason, turn.end?.stopReason ?? null]),
+          [
+            ["completed", null],
+            ["failed", new ConversationGone({})],
+            ["failed", new ConversationGone({})],
+          ],
+        );
+        assert.deepStrictEqual(
+          whole.turns.slice(1).map((turn) => turn.end?.message),
+          [
+            `No conversation found with session ID: ${conversation}`,
+            `No conversation found with session ID: ${conversation}`,
+          ],
+        );
+        // Claude Code started no new conversation: every Turn ran on the one it named first.
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.conversation.conversationId),
+          [conversation, conversation, conversation],
+        );
+        // What the first Turn did stays readable.
+        assert.deepStrictEqual(
+          whole.items.map((item) => item.content._tag),
+          ["UserMessage", "AnswerText", "UserMessage", "UserMessage"],
+        );
+        assert.strictEqual(textOf(whole.items[1]), "ok");
       }),
   );
 });

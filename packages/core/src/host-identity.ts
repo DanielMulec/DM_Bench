@@ -20,7 +20,13 @@ export class HostIdentity extends Context.Service<
       const slot = yield* HarnessSlot;
       const harness = Option.match(slot, {
         onNone: () => null,
-        onSome: ({ adapter }) => new HarnessDescription({ name: adapter.name }),
+        onSome: ({ adapter }) =>
+          new HarnessDescription({
+            name: adapter.name,
+            installCommand: adapter.installCommand,
+            signInCommand: adapter.signInCommand,
+            conversationRetentionSetting: adapter.conversationRetentionSetting,
+          }),
       });
       const hostRow = SqlSchema.findOne({
         Request: Schema.Void,

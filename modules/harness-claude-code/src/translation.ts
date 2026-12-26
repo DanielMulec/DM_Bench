@@ -1,27 +1,32 @@
 /**
  * The translation of what Claude Code delivers through the Agent SDK into the reports of the
  * Harness Contract, for one Turn: the answer's text, thinking and tool calls, of the main
- * agent and of its subagents, and Claude Code's asks whether a tool may run. It passes over
- * every message it has no kind of Session Item for.
+ * agent and of its subagents, Claude Code's asks whether a tool may run, and what stopped a
+ * Turn that failed. It passes over every message it has no kind of Session Item for.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
 import {
   AnswerText,
+  ConversationGone,
   HarnessRequest,
+  NotSignedIn,
   Permission,
   SessionItemId,
   Thinking,
   ToolCall,
   TurnUsage,
+  UsageLimit,
 } from "@dm-bench/core/shapes";
-import type { PermissionAnswer } from "@dm-bench/core/shapes";
+import type { PermissionAnswer, StopReason } from "@dm-bench/core/shapes";
+import { DateTime } from "effect";
 import { createHash } from "node:crypto";
 
 type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
 type AssistantBlock = AssistantMessage["message"]["content"][number];
 type UserMessage = Extract<SDKMessage, { type: "user" }>;
 type StreamEvent = Extract<SDKMessage, { type: "stream_event" }>["event"];
+type RateLimitEvent = Extract<SDKMessage, { type: "rate_limit_event" }>;
 
 /**
  * The id of a Session Item: computed from the Harness Conversation and what Claude Code names
@@ -260,6 +265,11 @@ export class Translation {
   readonly #answeredBy = new Set<string>();
   // The words of the last error message Claude Code made up, for a result that names none.
   #errorWords: string | null = null;
+  // Whether Claude Code made up an error message for a failed sign-in.
+  #signInFailed = false;
+  // When the usage limit that Claude Code last reported as rejecting the account resets, in
+  // milliseconds since 1970; null while no limit rejects it.
+  #limitResetsAt: number | null = null;
   // Whether the user stopped the Turn, whose result then ends it as interrupted.
   #stopped = false;
 
@@ -381,9 +391,19 @@ export class Translation {
         return [...this.#position(message), ...this.#assistant(message)];
       case "result":
         return [this.#result(message)];
+      case "rate_limit_event":
+        return this.#rateLimit(message);
       default:
         return [];
     }
+  }
+
+  // A usage limit that rejects the account, with when it resets; any other report of the
+  // account's limits ends the rejection.
+  #rateLimit(message: RateLimitEvent): ReadonlyArray<HarnessReport> {
+    const { resetsAt, status } = message.rate_limit_info;
+    this.#limitResetsAt = status === "rejected" && resetsAt !== undefined ? resetsAt * 1000 : null;
+    return [];
   }
 
   #system(message: Extract<SDKMessage, { type: "system" }>): ReadonlyArray<HarnessReport> {
@@ -484,6 +504,7 @@ export class Translation {
     // A message Claude Code makes up for an error, such as a missing sign-in, is no answer:
     // its words end the Turn, with the result.
     if (message.error !== undefined) {
+      this.#signInFailed ||= message.error === "authentication_failed";
       const words = message.message.content.flatMap((block) =>
         block.type === "text" ? [block.text] : [],
       );
@@ -573,18 +594,39 @@ export class Translation {
     const usage = usageOf(message, this.#resumed, this.#answeredBy);
     // Claude Code reports a stopped Turn as an error during its work; the user stopped it.
     if (this.#stopped) {
-      return { _tag: "TurnEnded", reason: "interrupted", message: null, usage };
+      return { _tag: "TurnEnded", reason: "interrupted", message: null, stopReason: null, usage };
     }
     if (message.subtype === "success" && !message.is_error) {
-      return { _tag: "TurnEnded", reason: "completed", message: null, usage };
+      return { _tag: "TurnEnded", reason: "completed", message: null, stopReason: null, usage };
     }
     const named = message.subtype === "success" ? message.result : message.errors.join("\n");
     return {
       _tag: "TurnEnded",
       reason: "failed",
       message: named.trim().length > 0 ? named : (this.#errorWords ?? message.subtype),
+      stopReason: this.#stopReasonOf(message),
       usage,
     };
+  }
+
+  /**
+   * What stopped a Turn that failed, as far as Claude Code tells: it refused to start because
+   * the conversation to resume was not found, it marked its failure as a failed sign-in, or it
+   * reported a usage limit that rejects the account.
+   */
+  #stopReasonOf(message: ResultMessage): StopReason | null {
+    if (
+      message.subtype !== "success" &&
+      message.startup_failure_reason === "resume_target_not_found"
+    ) {
+      return new ConversationGone({});
+    }
+    if (this.#signInFailed) {
+      return new NotSignedIn({});
+    }
+    return this.#limitResetsAt === null
+      ? null
+      : new UsageLimit({ resetsAt: DateTime.makeUnsafe(this.#limitResetsAt) });
   }
 
   #key(message: string, block: number): string {

@@ -587,14 +587,23 @@ describe("the session view", () => {
     expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
   });
 
-  it("shows the Harness's own words when a Turn fails, and the message box sends again", async () => {
-    const { items, playUntil, window } = await sessionInWindow({ recording: "failing-turn" });
+  it("shows the Harness's own words beside DM Bench's when a Turn fails, and the message box sends again", async () => {
+    const { host, items, playUntil, window } = await sessionInWindow({ recording: "failing-turn" });
     const message = await commands.recordedMessage("failing-turn");
+    const harness = await harnessOf(host);
     await sendIn(window, message);
 
     await playUntil(turnEnded);
 
-    await expect.element(regionIn(window).getByText(text("session.turn.failed"))).toBeVisible();
+    // The Harness was not signed in: the notice says so, with the command to run.
+    await expect
+      .element(
+        regionIn(window).getByText(text("session.notice.notSignedIn", { harness: harness.name })),
+      )
+      .toBeVisible();
+    await expect
+      .element(regionIn(window).getByText(harness.signInCommand, { exact: true }))
+      .toBeVisible();
     await expect
       .element(regionIn(window).getByText("Not logged in · Please run /login", { exact: true }))
       .toBeVisible();
@@ -697,6 +706,15 @@ const userMessagesIn = (saved: { readonly items: ReadonlyArray<SessionItem> } | 
 
 const allTurnsEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
   saved.turns.length > 0 && saved.turns.every((turn) => turn.end !== null);
+
+/** The Harness of the Host, as its Harness Adapter describes it. */
+const harnessOf = async (host: RunningHost) => {
+  const { harness } = await askHost(host, (client) => client.DescribeHost());
+  if (harness === null) {
+    throw new Error("The Host has no Harness.");
+  }
+  return harness;
+};
 const toolCallIn = (items: ReadonlyArray<SessionItem>, tool: string) =>
   items.find((item) => item.content._tag === "ToolCall" && item.content.tool === tool);
 
@@ -1108,5 +1126,133 @@ describe("a Harness Request in the session view", () => {
       .toHaveTextContent(text("session.notAnswered.unreachable"));
     await expect.element(requestCardIn(window)).toBeVisible();
     await expect.element(buttonIn(window, "session.request.allow")).toBeEnabled();
+  });
+});
+
+// The recordings of a usage limit, written by hand, and of a Harness Conversation that is
+// gone before the second message, with a further message after it.
+const usageLimit = "usage-limit";
+const conversationGone = "conversation-gone";
+// When the recording's usage limit resets: 27 December 2026 at 06:00 UTC, which is 3:00 PM in
+// the time zone the journeys run in, Asia/Tokyo.
+const resetsAt = Date.UTC(2026, 11, 27, 6);
+const hour = 60 * 60 * 1000;
+
+/** The notices the page shows, each with what stopped its Turn and its paragraphs. */
+const noticesIn = (all: (selector: string) => ReadonlyArray<Element>) =>
+  all("[data-stop-reason]").map((notice) => ({
+    stop: notice.getAttribute("data-stop-reason"),
+    texts: [...notice.querySelectorAll("p, pre")].map((part) => part.textContent),
+  }));
+
+describe("the notices of a Turn that a known reason stopped", () => {
+  it("says that the Harness is missing and shows the install command, with no words in the place of the Harness's", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "missing",
+    });
+    const harness = await harnessOf(host);
+    await sendIn(window, "Hello");
+
+    const saved = await playUntil(turnEnded);
+
+    expect(saved.turns[0]?.end?.message).toBeNull();
+    await expect
+      .poll(() => noticesIn(all))
+      .toEqual([
+        {
+          stop: "HarnessMissing",
+          texts: [
+            text("session.notice.harnessMissing", { harness: harness.name }),
+            harness.installCommand,
+          ],
+        },
+      ]);
+    expect(regionIn(window).getByText(text("session.turn.failedWithoutWords")).query()).toBeNull();
+    // What stopped the Turn is there after a reload and after the Host started again.
+    const shown = noticesIn(all);
+    const hostId = await hostIdOf(host);
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder, recording: "missing" });
+    const again = openWindow(addressOf(hostId, sessionId()));
+    await expect.poll(() => noticesIn(again.all)).toEqual(shown);
+  });
+
+  it("says when a usage limit resets, as a date and a time of day in the Window's time zone, and sends nothing once that time has passed", async () => {
+    const { all, host, items, playUntil, sessionId, window } = await sessionInWindow({
+      recording: usageLimit,
+      clockAt: resetsAt - hour,
+    });
+    const harness = await harnessOf(host);
+    await sendIn(window, await commands.recordedMessage(usageLimit));
+
+    await playUntil(turnEnded);
+
+    await expect
+      .poll(() => noticesIn(all))
+      .toEqual([
+        {
+          stop: "UsageLimit",
+          texts: [
+            text("session.notice.usageLimit", {
+              harness: harness.name,
+              resetsAt: "December 27, 2026 at 3:00 PM",
+            }),
+            "You've hit your limit · resets 3pm (Asia/Tokyo)",
+          ],
+        },
+      ]);
+    await commands.advanceClock(host.url, 2 * hour);
+    const later = await savedSession(host, sessionId());
+    expect(later?.turns).toHaveLength(1);
+    expect(userMessagesIn(later)).toHaveLength(1);
+    expect(items().filter((item) => item.side === "end")).toHaveLength(1);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+  });
+
+  it("says that the Harness Conversation is gone and names the setting; a further message says the same, and the button starts and opens a new Session in the same Project, while the old one stays readable", async () => {
+    const { address, all, host, playUntil, window } = await sessionInWindow({
+      recording: conversationGone,
+    });
+    const harness = await harnessOf(host);
+    const [first = "", second = "", further = ""] =
+      await commands.recordedMessages(conversationGone);
+    await sendIn(window, first);
+    await playUntil(allTurnsEnded);
+    await sendIn(window, second);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    const notice = {
+      stop: "ConversationGone",
+      texts: [
+        text("session.notice.conversationGone", {
+          harness: harness.name,
+          setting: harness.conversationRetentionSetting,
+        }),
+        expect.stringMatching(/^No conversation found with session ID: /u),
+      ],
+    };
+    await expect.poll(() => noticesIn(all)).toEqual([notice]);
+    await sendIn(window, further);
+    const old = await playUntil((saved) => saved.turns.length === 3 && allTurnsEnded(saved));
+    await expect.poll(() => noticesIn(all)).toEqual([notice, notice]);
+    const oldAddress = address();
+
+    await window
+      .getByRole("button", { name: text("session.notice.newSession") })
+      .first()
+      .click();
+
+    await expect.poll(address).not.toBe(oldAddress);
+    const projects = await sessionsOf(host);
+    expect(projects.map((project) => project.folder)).toEqual([app]);
+    expect(projects[0]?.sessions).toHaveLength(2);
+    expect(address()).toBe(addressOf(await hostIdOf(host), projects[0]?.sessions[1] ?? ""));
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    expect(noticesIn(all)).toEqual([]);
+    // The old Session stays as it was, readable.
+    const reopened = openWindow(oldAddress);
+    await expect.element(regionIn(reopened.window).getByText("ok", { exact: true })).toBeVisible();
+    await expect.poll(() => noticesIn(reopened.all)).toEqual([notice, notice]);
+    expect(reopened.items().map((item) => item.id)).toEqual(old.items.map((item) => item.id));
   });
 });

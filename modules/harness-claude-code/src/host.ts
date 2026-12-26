@@ -11,20 +11,29 @@ import type {
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import { PermissionAnswer } from "@dm-bench/core/shapes";
+import { HarnessMissing, PermissionAnswer } from "@dm-bench/core/shapes";
 import type { RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
 import { Deferred, Duration, Effect, Queue, Schema, Stream } from "effect";
 import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
-import type { AgentSdk } from "./agent-sdk.ts";
+import type { AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
 import { Translation } from "./translation.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
-export { agentSdk } from "./agent-sdk.ts";
+export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
 
 /** The name the interface shows for this Harness. */
 export const harnessName = "Claude Code";
+
+/** The command that installs Claude Code, from its own documentation; DM Bench never runs it. */
+export const installCommand = "curl -fsSL https://claude.ai/install.sh | bash";
+
+/** The command that signs Claude Code in; DM Bench never runs it. */
+export const signInCommand = "claude auth login";
+
+/** Claude Code's setting for how many days it keeps its conversations; DM Bench never changes it. */
+export const conversationRetentionSetting = "cleanupPeriodDays";
 
 // The text with which a question to the user and a plan approval are answered no.
 const refusal = "DM Bench cannot ask the user yet, so it answers no to this request.";
@@ -190,7 +199,23 @@ const promptOf = (start: TurnStart) => {
 };
 
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
-  Stream.make({ _tag: "TurnEnded", reason: "failed", message, usage: null });
+  Stream.make({ _tag: "TurnEnded", reason: "failed", message, stopReason: null, usage: null });
+
+// A Turn that could not start: Claude Code is missing, which the Harness Adapter found out
+// itself, so the Turn's end holds no words of Claude Code's and the diagnosis goes to the
+// log; or Claude Code failed to start, in its own words.
+const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<HarnessReport> =>
+  error._tag === "AgentSdkFailed"
+    ? failedTurn(error.message)
+    : Stream.fromEffect(
+        Effect.as(Effect.logWarning("No `claude` is on the PATH.", { searched: error.searched }), {
+          _tag: "TurnEnded",
+          reason: "failed",
+          message: null,
+          stopReason: new HarnessMissing({}),
+          usage: null,
+        } satisfies HarnessReport),
+      );
 
 /**
  * How long Claude Code is given to end a Turn the user stopped; after it, the Turn ends as
@@ -202,6 +227,7 @@ const interruptedTurn: HarnessReport = {
   _tag: "TurnEnded",
   reason: "interrupted",
   message: null,
+  stopReason: null,
   usage: null,
 };
 
@@ -333,7 +359,7 @@ const claudeCodeTurn = (
         ),
       );
     }),
-  ).pipe(Stream.catch((error) => failedTurn(error.message)));
+  ).pipe(Stream.catch(notStarted));
 
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
@@ -344,6 +370,9 @@ export interface ClaudeCodeOptions {
 export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule => {
   const harnessAdapter: HarnessAdapter = {
     name: harnessName,
+    installCommand,
+    signInCommand,
+    conversationRetentionSetting,
     runTurn: runTurn(options.sdk ?? agentSdk),
   };
   return { id: "claude-code", harnessAdapter };

@@ -1,10 +1,11 @@
 /**
  * Makes a recording of the real Claude Code: `node scripts/record.ts <name>
- * [--stop-first-turn] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]]
- * <message>…`, run from this
+ * [--stop-first-turn] [--lose-conversation] [--answer allow|deny|stop [--words <words>]
+ * [--answer-after <seconds>]] <message>…`, run from this
  * package on a Mac where Claude Code is signed in. It runs the journey of the live check with
  * the messages, one Turn each in one Session, the first stopped by the user while its answer
- * streams when `--stop-first-turn` is given, each Harness Request allowed, denied with the
+ * streams when `--stop-first-turn` is given, the Harness Conversation's own file moved away
+ * before the second message when `--lose-conversation` is given, each Harness Request allowed, denied with the
  * words given or stopped as `--answer` says, each after it waited `--answer-after` seconds
  * when that is given, on the cheapest Model, and writes what the
  * Harness Adapter handed to the Agent SDK and what the Agent SDK delivered to
@@ -30,10 +31,11 @@ import type { RequestReply } from "./journey.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--stop-first-turn] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--stop-first-turn] [--lose-conversation] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message> [<message>…]";
 
 // The recording's name, which names its file, its messages, whether the first Turn is
-// stopped, and how each Harness Request is answered.
+// stopped, whether the Harness Conversation's own file is moved away before the second
+// message, and how each Harness Request is answered.
 const RecordArguments = Schema.Struct({
   name: Schema.String.check(
     Schema.makeFilter(
@@ -43,6 +45,7 @@ const RecordArguments = Schema.Struct({
   ),
   messages: Schema.NonEmptyArray(Schema.String),
   stopFirstTurn: Schema.Boolean,
+  loseConversation: Schema.Boolean,
   answer: Schema.optional(Schema.Literals(["allow", "deny", "stop"])),
   words: Schema.optional(Schema.String),
   answerAfter: Schema.optional(Schema.FiniteFromString.check(Schema.isGreaterThan(0))),
@@ -76,6 +79,7 @@ const readArguments = Effect.try(() =>
     args: argv.slice(2),
     options: {
       "stop-first-turn": { type: "boolean", default: false },
+      "lose-conversation": { type: "boolean", default: false },
       answer: { type: "string" },
       words: { type: "string" },
       "answer-after": { type: "string" },
@@ -89,6 +93,7 @@ const readArguments = Effect.try(() =>
       name: positionals[0],
       messages: positionals.slice(1),
       stopFirstTurn: values["stop-first-turn"],
+      loseConversation: values["lose-conversation"],
       answer: values.answer,
       words: values.words,
       answerAfter: values["answer-after"],
@@ -98,7 +103,8 @@ const readArguments = Effect.try(() =>
 );
 
 const program = Effect.gen(function* () {
-  const { answer, answerAfter, messages, name, stopFirstTurn, words } = yield* readArguments;
+  const { answer, answerAfter, loseConversation, messages, name, stopFirstTurn, words } =
+    yield* readArguments;
   const reply = replyOf(answer, words);
   // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
@@ -106,6 +112,7 @@ const program = Effect.gen(function* () {
   const result = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, entries), messages, {
       stopFirstTurn,
+      loseConversation,
       ...(reply === undefined ? null : { reply }),
       ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
     }),
@@ -119,6 +126,9 @@ const program = Effect.gen(function* () {
     made: DateTime.formatIsoDate(yield* DateTime.now),
     messages,
     ...(stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
+    ...(loseConversation
+      ? { lost: "the Harness Conversation's own file, before the second message" }
+      : null),
     ...(answer === undefined
       ? null
       : { requests: answer, ...(words === undefined ? null : { words }) }),

@@ -4,15 +4,15 @@
  * this Mac's paths. `scripts/record.ts` writes recordings with it, and a test checks every
  * committed recording against it. `recordings/README.md` has the way.
  */
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 
 import type { Entry } from "./recordings.ts";
 
-// What a recording leaves out: the account's usage and limits, and what lists this Mac's
-// hooks, Skills, Plugins and commands.
+// What a recording leaves out: what lists this Mac's hooks, Skills, Plugins and commands. The
+// account's usage and limits are left out too, apart from a limit that rejects the account.
 const leftOut = new Set([
-  "rate_limit_event",
   "system/hook_started",
   "system/hook_progress",
   "system/hook_response",
@@ -42,6 +42,25 @@ const kindOf = (message: object): string => {
 const withoutAccountFields = (message: object): object =>
   Object.fromEntries(Object.entries(message).filter(([key]) => !accountFields.has(key)));
 
+// Of a report of the account's limits, the one that rejects the account, which stops its
+// Turn, with no more than what tells that: the limit and when it resets. Every other report
+// is the account's own data.
+const rejectedLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }>) => {
+  const { rateLimitType, resetsAt, status } = message.rate_limit_info;
+  return status === "rejected"
+    ? [
+        {
+          ...message,
+          rate_limit_info: {
+            status,
+            ...(resetsAt === undefined ? null : { resetsAt }),
+            ...(rateLimitType === undefined ? null : { rateLimitType }),
+          },
+        },
+      ]
+    : [];
+};
+
 /** A line of a recording as it is written: without what is left out. */
 export const tidied = (entry: Entry): ReadonlyArray<object> => {
   if (!("out" in entry)) {
@@ -50,6 +69,9 @@ export const tidied = (entry: Entry): ReadonlyArray<object> => {
   const kind = kindOf(entry.out);
   if (leftOut.has(kind) || leftOut.has(entry.out.type)) {
     return [];
+  }
+  if (entry.out.type === "rate_limit_event") {
+    return rejectedLimit(entry.out).map((out) => ({ t: entry.t, out }));
   }
   // The streamed pieces of a tool call's input: a path in them can be cut in two and so
   // escape the replacement of paths. The whole input follows in the assistant message.

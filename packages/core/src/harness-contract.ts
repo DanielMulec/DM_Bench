@@ -10,6 +10,7 @@ import type {
   ItemContent,
   RequestAnswer,
   SessionItemId,
+  StopReason,
   TurnEndReason,
   TurnUsage,
 } from "./shapes.ts";
@@ -117,8 +118,13 @@ export interface ItemReported {
 interface TurnEnded {
   readonly _tag: "TurnEnded";
   readonly reason: TurnEndReason;
-  /** The Harness's own words on why, when it gave any. */
+  /**
+   * The Harness's own words on why, when it gave any; never the Harness Adapter's own, which
+   * go to the log.
+   */
   readonly message: string | null;
+  /** What stopped a Turn that failed, when the Harness Adapter knows it. */
+  readonly stopReason: StopReason | null;
   /** The usage totals the Harness reported for the Turn, when it reported any. */
   readonly usage: TurnUsage | null;
 }
@@ -134,6 +140,15 @@ export type HarnessReport =
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
+  /** The command that installs the Harness, which the interface shows when it is missing. */
+  readonly installCommand: string;
+  /** The command that signs the Harness in, which the interface shows when it is not. */
+  readonly signInCommand: string;
+  /**
+   * The name of the Harness's setting that decides how long it keeps its conversations, which
+   * the interface names when a Harness Conversation is gone.
+   */
+  readonly conversationRetentionSetting: string;
   /**
    * Starts a Turn and streams what the Harness reports until the Turn ends, taking the
    * Turn's `inputs` while it runs. A Harness Request is reported as an open Session Item, and

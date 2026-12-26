@@ -6,14 +6,15 @@
  * and again once the user is back at the end.
  */
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { WindowClient } from "@dm-bench/core/client";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
 import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import { MessageScroller } from "@dm-bench/ui/message-scroller";
 import type { RequestAnswer, SessionItem, SessionItemId } from "@dm-bench/core/shapes";
-import { Exit } from "effect";
-import { AsyncResult } from "effect/reactivity";
+import { Effect, Exit } from "effect";
+import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
 
@@ -27,6 +28,7 @@ import {
 import type { ConnectionFailure, NotAnswered, NotSent, ShownEntry } from "../client.ts";
 import { RequestCard } from "./request-card.tsx";
 import { TurnView } from "./turn.tsx";
+import type { NoticeActions } from "./turn.tsx";
 
 // The user's message, on the right. Until the Host's copy takes its place under the same
 // id, it is shown as sending.
@@ -53,13 +55,21 @@ const Bubble = ({
   </Message>
 );
 
-const Entry = ({ entry }: { readonly entry: ShownEntry }) =>
+const Entry = ({
+  entry,
+  harness,
+  actions,
+}: {
+  readonly entry: ShownEntry;
+  readonly harness: MainViewProps["harness"];
+  readonly actions: NoticeActions;
+}) =>
   entry._tag === "Message" ? (
     <Bubble id={entry.id} sending={entry.sending}>
       {entry.text}
     </Bubble>
   ) : (
-    <TurnView shown={entry} />
+    <TurnView shown={entry} harness={harness} actions={actions} />
   );
 
 /** A Client Request of the message box or of a request card that was not carried out, and why. */
@@ -155,6 +165,11 @@ const MessageBox = ({
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
+  // Starts a new Session in the open Session's Project and opens it, as the frame's control
+  // does; the frame says why when it did not happen.
+  const startSession = Atom.keepAlive(
+    runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession)),
+  );
 
   const SessionView = ({ open, harness }: MainViewProps) => {
     const atoms = atomsOf(open.session.ref);
@@ -163,6 +178,11 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const send = useAtomSet(atoms.send, { mode: "promiseExit" });
     const stopTurn = useAtomSet(atoms.stop, { mode: "promiseExit" });
     const answerRequest = useAtomSet(atoms.answer, { mode: "promiseExit" });
+    const newSession = useAtomSet(startSession);
+    const actions: NoticeActions = {
+      startSession: () => newSession(),
+      starting: AsyncResult.isWaiting(useAtomValue(startSession)),
+    };
     const [draft, setDraft] = useState("");
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     // The request an answer or a stop is on its way for, until the Host has taken it.
@@ -238,7 +258,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           contentClassName="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6"
         >
           {shownSession(record, pending).map((entry) => (
-            <Entry key={entry.id} entry={entry} />
+            <Entry key={entry.id} entry={entry} harness={harness} actions={actions} />
           ))}
         </MessageScroller>
         <form

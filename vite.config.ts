@@ -172,7 +172,9 @@ export default defineConfig({
           browser: {
             enabled: true,
             headless: true,
-            provider: playwright(),
+            // One time zone on every computer, so that a time of day the Window shows is the
+            // same on every run; one without summer time, and far from UTC.
+            provider: playwright({ contextOptions: { timezoneId: "Asia/Tokyo" } }),
             instances: [{ browser: "chromium" }],
             commands: hostCommands,
           },

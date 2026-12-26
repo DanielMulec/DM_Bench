@@ -69,4 +69,42 @@ describe("the translation of Claude Code's messages", () => {
       "Not logged in · Please run /login",
     ]);
   });
+
+  it("names no stop reason for a Turn that failed for a reason the interface has no notice for", () => {
+    const messages = queryOf("usage-limit", "first").flatMap(
+      (message): ReadonlyArray<SDKMessage> => {
+        if (message.type === "rate_limit_event") {
+          return [];
+        }
+        return message.type === "assistant"
+          ? [{ ...message, error: "server_error" as const }]
+          : [message];
+      },
+    );
+
+    const end = turnEnd(translated(messages, false));
+
+    assert.deepStrictEqual(
+      end?._tag === "TurnEnded" ? [end.reason, end.message, end.stopReason] : undefined,
+      ["failed", "You've hit your limit · resets 3pm (Asia/Tokyo)", null],
+    );
+  });
+
+  it("reads a usage limit only from a report that it rejects the account", () => {
+    const messages = queryOf("usage-limit", "first").map((message): SDKMessage =>
+      message.type === "rate_limit_event"
+        ? {
+            ...message,
+            rate_limit_info: { ...message.rate_limit_info, status: "allowed_warning" as const },
+          }
+        : message,
+    );
+
+    const end = turnEnd(translated(messages, false));
+
+    assert.deepStrictEqual(end?._tag === "TurnEnded" ? [end.reason, end.stopReason] : undefined, [
+      "failed",
+      null,
+    ]);
+  });
 });

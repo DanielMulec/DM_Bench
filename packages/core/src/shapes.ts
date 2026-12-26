@@ -2,7 +2,7 @@
  * The message shapes of the connection between a Client and the Host: declared once and
  * checked on both sides.
  */
-import { Schema, SchemaTransformation } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 
 /**
@@ -11,9 +11,11 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * Session Records: opening a Session and sending a message, version 4 a Turn's usage totals,
  * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut, version 5
  * thinking, tool calls and the subagent of a Session Item, version 6 stopping a running Turn,
- * version 7 the Harness Request and answering it.
+ * version 7 the Harness Request and answering it, version 8 what stopped a Turn and the
+ * Harness's install command, sign-in command and setting for how long it keeps its
+ * conversations.
  */
-export const connectionVersion = 7;
+export const connectionVersion = 8;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -257,11 +259,47 @@ export class SessionItem extends Schema.Class<SessionItem, { readonly brand: uni
 export const TurnEndReason = Schema.Literals(["completed", "failed", "interrupted", "hostStopped"]);
 export type TurnEndReason = typeof TurnEndReason.Type;
 
+/** What stopped a Turn: the Harness is not installed, or cannot be found where it is looked for. */
+export class HarnessMissing extends Schema.TaggedClass<
+  HarnessMissing,
+  { readonly brand: unique symbol }
+>()("HarnessMissing", {}) {}
+
+/** What stopped a Turn: the Harness is not signed in. */
+export class NotSignedIn extends Schema.TaggedClass<
+  NotSignedIn,
+  { readonly brand: unique symbol }
+>()("NotSignedIn", {}) {}
+
+/** What stopped a Turn: the account reached a usage limit of the Harness, until it resets. */
+export class UsageLimit extends Schema.TaggedClass<UsageLimit, { readonly brand: unique symbol }>()(
+  "UsageLimit",
+  {
+    /** When the limit resets, as the Harness reported it. */
+    resetsAt: Schema.DateTimeUtcFromMillis,
+  },
+) {}
+
+/** What stopped a Turn: the Harness no longer has the Harness Conversation the Turn resumed. */
+export class ConversationGone extends Schema.TaggedClass<
+  ConversationGone,
+  { readonly brand: unique symbol }
+>()("ConversationGone", {}) {}
+
+/**
+ * What stopped a Turn that failed, when its Harness Adapter knew it: one of the four reasons
+ * the interface has a notice for, each with the way out.
+ */
+export const StopReason = Schema.Union([HarnessMissing, NotSignedIn, UsageLimit, ConversationGone]);
+export type StopReason = typeof StopReason.Type;
+
 export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symbol }>("TurnEnd")({
   at: Schema.DateTimeUtcFromMillis,
   reason: TurnEndReason,
   /** The Harness's own words on why the Turn ended, when it gave any. */
   message: Schema.NullOr(Schema.String),
+  /** What stopped the Turn, when its Harness Adapter knew it; null for every other end. */
+  stopReason: Schema.NullOr(StopReason).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
 }) {}
 
 /** The Harness Conversation a Turn ran on. */
@@ -332,12 +370,21 @@ export class SessionChange extends Schema.TaggedClass<
 export const SessionUpdate = Schema.Union([WholeSession, SessionChange]);
 export type SessionUpdate = typeof SessionUpdate.Type;
 
-/** The Harness the Host drives, as its Harness Adapter names it for the interface. */
+/**
+ * The Harness the Host drives, as its Harness Adapter describes it for the interface: its
+ * name, and the words the interface's notices need, which only the Harness Adapter knows.
+ */
 export class HarnessDescription extends Schema.Class<
   HarnessDescription,
   { readonly brand: unique symbol }
 >("HarnessDescription")({
   name: Schema.String,
+  /** The command that installs the Harness, which the user runs in a terminal. */
+  installCommand: Schema.String,
+  /** The command that signs the Harness in, which the user runs in a terminal. */
+  signInCommand: Schema.String,
+  /** The name of the Harness's setting that decides how long it keeps its conversations. */
+  conversationRetentionSetting: Schema.String,
 }) {}
 
 export class HostDescription extends Schema.Class<

@@ -1,12 +1,13 @@
 /**
  * The real Hosts that the Window's journeys run against, as the connection's tests start
  * them: in this process, on a throwaway Data Folder that this file made, a free port and a
- * clock of their own that only a journey moves. Their Harness plays a recording, or is not
- * there. The browser tests start, move and stop them through Vitest's browser commands,
+ * clock of their own that only a journey moves. Their Harness plays a recording, is missing
+ * from the computer, or no Harness Adapter is there. The browser tests start, move and stop them through Vitest's browser commands,
  * which run here, in Node.
  */
 import { databaseFileName, startHost as startCoreHost } from "@dm-bench/core/host";
 import {
+  missingHarnessModules,
   plainTextAnswer,
   recordedMessage,
   recordedMessages,
@@ -30,12 +31,17 @@ export interface RunningHost {
 export interface HostOptions {
   /** The Data Folder of an earlier Host of these tests; a new one when not named. */
   readonly dataFolder?: string;
-  /** The recording the Harness plays, or null for a Host without a Harness Adapter. */
-  readonly recording?: string | null;
+  /**
+   * The recording the Harness plays, "missing" for a Harness that is not installed, or null
+   * for a Host without a Harness Adapter.
+   */
+  readonly recording?: string | "missing" | null;
   /** The port, as an earlier Host had it, so that its Clients find this one; a free one when not named. */
   readonly port?: number;
   /** The Window's access, as an earlier Host had it; a new one when not named. */
   readonly access?: string;
+  /** Where the Host's clock stands at its start, in milliseconds since 1970; 0 when not named. */
+  readonly clockAt?: number;
 }
 
 interface Started {
@@ -61,12 +67,18 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
     scope: Scope.makeUnsafe(),
   };
   try {
+    await started.runtime.runPromise(TestClock.setTime(options.clockAt ?? 0));
     const host = await started.runtime.runPromise(
       startCoreHost({
         dataFolder,
         port: options.port ?? 0,
         access: Redacted.make(access),
-        modules: recording === null ? [] : replayingHostModules(recording),
+        modules:
+          recording === null
+            ? []
+            : recording === "missing"
+              ? missingHarnessModules()
+              : replayingHostModules(recording),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);
