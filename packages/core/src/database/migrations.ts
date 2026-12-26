@@ -143,4 +143,23 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE sessions ADD COLUMN plan INTEGER NOT NULL DEFAULT 0`;
     }),
   },
+  {
+    id: 8,
+    name: "harness-option-picks",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // A Session's picks of Harness Options, filed under the Harness Adapter whose options
+      // they are: for each option with a pick, the Harness's own id of the value picked. An
+      // option without a row is on Default, as every option of a Session from before is.
+      yield* sql`
+        CREATE TABLE harness_option_picks (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          harness TEXT NOT NULL,
+          option TEXT NOT NULL,
+          value TEXT NOT NULL,
+          PRIMARY KEY (session_id, harness, option)
+        ) STRICT
+      `;
+    }),
+  },
 ];

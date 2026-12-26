@@ -8,7 +8,7 @@ import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { SessionId } from "@dm-bench/core/shapes";
-import type { PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
+import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -25,9 +25,11 @@ declare module "vite-plus/test/browser" {
     endHosts: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
     recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
-    recordedSettings: (
-      recording?: string,
-    ) => Promise<{ readonly permissionMode: PermissionMode; readonly plan: boolean }>;
+    recordedSettings: (recording?: string) => Promise<{
+      readonly permissionMode: PermissionMode;
+      readonly plan: boolean;
+      readonly picks: OptionPicks;
+    }>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
   }
 }
@@ -420,6 +422,10 @@ const sessionInWindow = async (options?: HostOptions, height?: number) => {
   // With no Harness, or one that is missing, no recording plays.
   if (options?.recording !== null && options?.harnessMissing !== true) {
     const settings = await commands.recordedSettings(options?.recording);
+    // A pick is taken once the Harness has said what it can be set to.
+    if (Object.keys(settings.picks).length > 0) {
+      await untilDeclared(host, sessionId());
+    }
     await askHost(host, (client) =>
       client.ChangeSessionSettings({ sessionId: sessionId(), ...settings }),
     );
@@ -445,6 +451,32 @@ const sessionInWindow = async (options?: HostOptions, height?: number) => {
     }
   };
   return { host, ...opened, sessionId, playUntil };
+};
+
+// What the Session is set to, with what is declared, as the Host tells it now.
+const settingsTold = async (host: RunningHost, sessionId: SessionId) => {
+  const head = await askHost(host, (client) =>
+    client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead),
+  );
+  if (head._tag === "None") {
+    throw new Error("The Host told nothing of the Session's settings.");
+  }
+  return head.value;
+};
+
+/**
+ * Moves the Host's clock in steps of 100 ms until the Harness has said what it can be set to
+ * and the Host declares its Harness Options, for at most a minute; what the Host tells then.
+ */
+const untilDeclared = async (host: RunningHost, sessionId: SessionId) => {
+  for (let step = 0; step < 600; step += 1) {
+    const told = await settingsTold(host, sessionId);
+    if (told.declared.options.length > 0) {
+      return told;
+    }
+    await commands.advanceClock(host.url, 100);
+  }
+  throw new Error("The Host declared no Harness Option within a minute.");
 };
 
 const turnEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
@@ -1613,5 +1645,153 @@ describe("the Permission Mode and Plan in the message box", () => {
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.notChanged.unreachable"));
     await expect.element(planSwitchIn(window)).not.toBeChecked();
+  });
+});
+
+// The recording of a Turn on a Model the user picked, with Claude Code's start-up answer.
+const pickedModel = "picked-model";
+
+const modelIn = (window: FrameLocator) =>
+  window.getByRole("combobox", { name: text("session.model") });
+
+const thinkingLevelIn = (window: FrameLocator) =>
+  window.getByRole("combobox", { name: text("session.thinkingLevel") });
+
+// The names a choice list of the page offers, in their order.
+const offeredIn = (all: (selector: string) => ReadonlyArray<Element>, label: string) =>
+  all(`select[aria-label="${label}"] option`).map((option) => option.textContent);
+
+// The names of the values the Host declares for a Harness Option, in their order.
+const declaredNames = (
+  told: Awaited<ReturnType<typeof settingsTold>>,
+  option: "model" | "thinkingLevel",
+) => told.declared.options.find(({ id }) => id === option)?.values.map(({ name }) => name) ?? [];
+
+describe("the Model and the thinking level in the message box", () => {
+  it("draws no picker until the Harness has said what it has, then one for the Model and one for the thinking level, each with Default first and then what the Harness declares, in its order and under its names", async () => {
+    const host = await startHost({ recording: pickedModel });
+    const { address, all, window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+    // The Session opened without waiting for the Harness's answer.
+    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    expect(modelIn(window).query()).toBeNull();
+    expect(thinkingLevelIn(window).query()).toBeNull();
+
+    const told = await untilDeclared(host, sessionIdIn(address()));
+
+    await expect.element(modelIn(window)).toHaveValue("");
+    await expect.element(thinkingLevelIn(window)).toHaveValue("");
+    const onDefault = text("session.option.default");
+    expect(offeredIn(all, text("session.model"))).toEqual([
+      onDefault,
+      ...declaredNames(told, "model"),
+    ]);
+    expect(offeredIn(all, text("session.thinkingLevel"))).toEqual([
+      onDefault,
+      ...declaredNames(told, "thinkingLevel"),
+    ]);
+    expect(declaredNames(told, "model").length).toBeGreaterThan(1);
+  });
+
+  // A Model without thinking levels has no thinking level picker, and the level picked before
+  // goes back to Default; "Approve for me" is greyed out with the reason for a Model that does
+  // not report that it can run it.
+  it('offers the thinking levels of the picked Model, and greys out "Approve for me" for a Model that cannot run it', async () => {
+    const host = await startHost({ recording: pickedModel });
+    const { address, all, window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+    await expect.element(permissionModeIn(window)).toBeVisible();
+    const sessionId = sessionIdIn(address());
+    const told = await untilDeclared(host, sessionId);
+    const levels = told.declared.options.find(({ id }) => id === "thinkingLevel")?.values ?? [];
+    const highest = levels.at(-1)?.id ?? "";
+    // The recording's Model has no thinking levels and does not report that it can run
+    // "Approve for me".
+    const { picks } = await commands.recordedSettings(pickedModel);
+    const withoutLevels = picks["model"] ?? "";
+    const approveForMe = window.getByRole("option", {
+      name: text("session.permissionMode.approveForMe"),
+    });
+
+    await thinkingLevelIn(window).selectOptions(highest);
+    await expect.element(thinkingLevelIn(window)).toHaveValue(highest);
+    await expect.element(approveForMe).toBeEnabled();
+    await modelIn(window).selectOptions(withoutLevels);
+
+    await expect.element(modelIn(window)).toHaveValue(withoutLevels);
+    await expect.poll(() => thinkingLevelIn(window).query()).toBeNull();
+    await expect.element(approveForMe).toBeDisabled();
+    await expect
+      .element(approveForMe)
+      .toHaveAccessibleDescription(text("session.permissionMode.unsupported"));
+    expect((await settingsOfSession(host, sessionId))?.picks).toEqual({ model: withoutLevels });
+
+    await modelIn(window).selectOptions(text("session.option.default"));
+    await expect.element(thinkingLevelIn(window)).toHaveValue("");
+    await expect.element(approveForMe).toBeEnabled();
+    expect(offeredIn(all, text("session.thinkingLevel"))).toHaveLength(levels.length + 1);
+    expect((await settingsOfSession(host, sessionId))?.picks).toEqual({});
+  });
+
+  it("saves a pick with its Session and shows it after a reload and after the Host was stopped and started again", async () => {
+    const host = await startHost({ recording: pickedModel });
+    const { address, reload, window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+    await expect.element(permissionModeIn(window)).toBeVisible();
+    const sessionId = sessionIdIn(address());
+    const told = await untilDeclared(host, sessionId);
+    const picked = told.declared.options.find(({ id }) => id === "model")?.values.at(-1)?.id ?? "";
+
+    await modelIn(window).selectOptions(picked);
+    await expect.element(modelIn(window)).toHaveValue(picked);
+    await reload();
+    await expect.element(modelIn(window)).toHaveValue(picked);
+
+    await commands.stopHost(host.url);
+    const again = await startHost({
+      recording: pickedModel,
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    const reopened = openWindow(addressOf(await hostIdOf(again), sessionId));
+    await untilDeclared(again, sessionId);
+    await expect.element(modelIn(reopened.window)).toHaveValue(picked);
+  });
+
+  it("greys out the pickers with the reason while a Turn runs, and the Turn runs on the picked Model", async () => {
+    const { playUntil, window } = await sessionInWindow({
+      recording: pickedModel,
+    });
+    const { picks } = await commands.recordedSettings(pickedModel);
+    await expect.element(modelIn(window)).toHaveValue(picks["model"] ?? "");
+    await sendIn(window, await commands.recordedMessage(pickedModel));
+    const reason = text("session.settings.turnRunning");
+
+    await expect.element(modelIn(window)).toBeDisabled();
+    await expect.element(modelIn(window)).toHaveAccessibleDescription(reason);
+    const saved = await playUntil(turnEnded);
+
+    await expect.element(modelIn(window)).toBeEnabled();
+    await expect.element(modelIn(window)).not.toHaveAttribute("aria-description");
+    expect(saved.turns[0]?.end?.reason).toBe("completed");
+    expect(saved.turns[0]?.usage?.models).toContain(picks["model"]);
+  });
+
+  it("draws no picker when the Harness is missing, and the Session opens and a sent message ends its Turn as before", async () => {
+    const { all, host, playUntil, window } = await sessionInWindow({ harnessMissing: true });
+    await commands.advanceClock(host.url, 1000);
+
+    await sendIn(window, "Hello");
+    const saved = await playUntil(turnEnded);
+
+    expect(saved.turns[0]?.end?.stopReason?._tag).toBe("HarnessMissing");
+    await expect.poll(() => noticesIn(all).map(({ stop }) => stop)).toEqual(["HarnessMissing"]);
+    expect(all("[data-session-settings]")).toHaveLength(1);
+    expect(modelIn(window).query()).toBeNull();
+    expect(thinkingLevelIn(window).query()).toBeNull();
   });
 });

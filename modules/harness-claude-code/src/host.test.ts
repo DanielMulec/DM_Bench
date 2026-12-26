@@ -17,6 +17,7 @@ import {
   HarnessMissing,
   ItemSubagent,
   KeepPlanning,
+  modelOption,
   NotSignedIn,
   OwnAnswer,
   Permission,
@@ -26,6 +27,7 @@ import {
   SessionItemId,
   SessionSettings,
   SettingsOfSession,
+  thinkingLevelOption,
   ToolCall,
   TurnUsage,
   UsageLimit,
@@ -55,12 +57,14 @@ import type { CanUseTool, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import {
   agentSdk,
+  agentSdkSearching,
   claudeCodeAdapter,
   conversationRetentionSetting,
   harnessName,
   installCommand,
   modeChangeLimit,
   signInCommand,
+  startUpLimit,
   stopLimit,
 } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
@@ -922,11 +926,13 @@ const watchedSdk = (sdk: AgentSdk) => {
   const ended: Array<"finished" | "stopped" | "failed"> = [];
   const happened: Array<string> = [];
   const watched: AgentSdk = {
+    startUp: sdk.startUp,
     query: (params) =>
       Effect.gen(function* () {
         const running = yield* sdk.query(params);
         yield* Effect.addFinalizer(() => Effect.sync(() => happened.push("query ended")));
         return {
+          startUpAnswer: running.startUpAnswer,
           messages: running.messages.pipe(
             Stream.onExit((exit) =>
               Effect.sync(() => {
@@ -960,6 +966,7 @@ const watchedSdk = (sdk: AgentSdk) => {
  * completes `toldToStop` when it is.
  */
 const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): AgentSdk => ({
+  startUp: sdk.startUp,
   query: (params) =>
     Effect.tap(sdk.query(params), () =>
       Effect.addFinalizer(() =>
@@ -1169,11 +1176,13 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
  * never answers the interrupt and never ends by itself, as a Claude Code that hangs.
  */
 const deafToStop = (sdk: AgentSdk): AgentSdk => ({
+  startUp: sdk.startUp,
   query: (params) =>
     Effect.gen(function* () {
       const running = yield* sdk.query(params);
       const interrupted = yield* Deferred.make<void>();
       return {
+        startUpAnswer: running.startUpAnswer,
         messages: running.messages.pipe(
           Stream.interruptWhen(Deferred.await(interrupted)),
           Stream.concat(Stream.never),
@@ -1185,7 +1194,7 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
 });
 
 /** An Agent SDK whose Claude Code never gets started, as one that hangs at its start. */
-const neverStarting: AgentSdk = { query: () => Effect.never };
+const neverStarting: AgentSdk = { startUp: Effect.never, query: () => Effect.never };
 
 const stoppedTurn = "stopped-turn";
 const [stoppedTask = "", afterTheStop = ""] = recordedMessages(stoppedTurn);
@@ -1419,6 +1428,7 @@ const refusalOf = (
  * ask about a tool, as it does for some tools and some of the user's own rules.
  */
 const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
+  startUp: sdk.startUp,
   query: (params) => {
     const { canUseTool } = params.options;
     return sdk.query(
@@ -1458,6 +1468,7 @@ const askingAhead = (recording: string): AgentSdk => {
   );
   const sdk = replayRecording(recording);
   return {
+    startUp: sdk.startUp,
     query: (params) =>
       Effect.gen(function* () {
         const { canUseTool } = params.options;
@@ -1891,6 +1902,7 @@ const settingsOf = (client: HostClient, sessionId: SessionId) =>
 const modeNoting = (sdk: AgentSdk) => {
   const started: Array<{ readonly permissionMode: unknown; readonly bypass: unknown }> = [];
   const noting: AgentSdk = {
+    startUp: sdk.startUp,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -2621,6 +2633,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
  * answers it.
  */
 const deafToModeChange = (sdk: AgentSdk): AgentSdk => ({
+  startUp: sdk.startUp,
   query: (params) =>
     Effect.map(sdk.query(params), (running) => ({
       ...running,
@@ -2634,6 +2647,7 @@ const askingWithInput = (
   tool: string,
   input: Parameters<CanUseTool>[1],
 ): AgentSdk => ({
+  startUp: sdk.startUp,
   query: (params) => {
     const { canUseTool } = params.options;
     return sdk.query(
@@ -2754,5 +2768,547 @@ describe("what Claude Code gives a question and a plan approval in the Claude Co
           assert.strictEqual(permissionOf(request)?.tool, "AskUserQuestion");
         }
       }),
+  );
+});
+
+const pickedModel = "picked-model";
+const notSignedIn = "not-signed-in";
+
+// Claude Code's start-up answers in a recording: the one it gave without a message, then
+// those of its queries.
+const startUpsOf = (recording: string) =>
+  readRecording(recording).flatMap((entry) => ("startUp" in entry ? [entry] : []));
+
+// The Models Claude Code's start-up answer without a message offers in the recording, as
+// Claude Code names them, without its own entry for the Model it picks itself.
+const offeredModels = (recording: string) =>
+  (startUpsOf(recording)[0]?.startUp.models ?? []).filter(({ value }) => value !== "default");
+
+const modelOf = (recording: string, value: string) =>
+  startUpsOf(recording)[0]?.startUp.models.find((model) => model.value === value);
+
+const optionOf = (settings: SettingsOfSession, id: string) =>
+  settings.declared.options.find((option) => option.id === id);
+
+const valuesOf = (settings: SettingsOfSession, id: string) =>
+  optionOf(settings, id)?.values.map((value) => value.id);
+
+/**
+ * Moves the clock on in steps of a second, with a request to the Host after each, so that the
+ * connection's pings are answered on the way, as they are when time passes.
+ */
+const passTime = Effect.fnUntraced(function* (client: HostClient, duration: Duration.Input) {
+  const millis = Duration.toMillis(Duration.fromInputUnsafe(duration));
+  for (let passed = 0; passed < millis; passed += 1000) {
+    yield* TestClock.adjust(Math.min(1000, millis - passed));
+    yield* client.DescribeHost();
+  }
+});
+
+/**
+ * A Client that follows the Session's settings: what it was told last, and the clock moved
+ * in steps of 100 ms, with a request to the Host after each, until what it was told holds,
+ * for at most a minute.
+ */
+const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const told = yield* Queue.unbounded<SettingsOfSession>();
+  yield* client.OpenSessionSettings({ sessionId }).pipe(
+    Stream.runForEach((settings) => Queue.offer(told, settings)),
+    Effect.forkScoped,
+  );
+  let last = yield* Queue.take(told);
+  const latest = Effect.map(Queue.clear(told), (newer) => {
+    last = newer.at(-1) ?? last;
+    return last;
+  });
+  const until = Effect.fnUntraced(function* (holds: (settings: SettingsOfSession) => boolean) {
+    for (let step = 0; step < 600 && !holds(yield* latest); step += 1) {
+      yield* TestClock.adjust("100 millis");
+      yield* client.DescribeHost();
+    }
+    return yield* latest;
+  });
+  return { first: last, latest, until };
+});
+
+const declaresOptions = (settings: SettingsOfSession) => settings.declared.options.length > 0;
+
+/** The Agent SDK of a recording, which counts the start-up answers asked of it without a message. */
+const countingStartUps = (sdk: AgentSdk) => {
+  let asked = 0;
+  const counting: AgentSdk = {
+    query: sdk.query,
+    startUp: Effect.suspend(() => {
+      asked += 1;
+      return sdk.startUp;
+    }),
+  };
+  return { sdk: counting, asked: () => asked };
+};
+
+/** The Agent SDK of a recording, which notes the Model and effort level each query hands Claude Code. */
+const pickNoting = (sdk: AgentSdk) => {
+  const handed: Array<{ readonly model: unknown; readonly effort: unknown }> = [];
+  const noting: AgentSdk = {
+    startUp: sdk.startUp,
+    query: (params) =>
+      Effect.andThen(
+        Effect.sync(() =>
+          handed.push({ model: params.options.model, effort: params.options.effort }),
+        ),
+        sdk.query(params),
+      ),
+  };
+  return { sdk: noting, handed };
+};
+
+/**
+ * An Agent SDK whose Claude Code never gives its start-up answer without a message; it counts
+ * the Claude Code processes it starts for it and those that ended.
+ */
+const silentAtStartUp = (sdk: AgentSdk) => {
+  const processes = { started: 0, ended: 0 };
+  const silent: AgentSdk = {
+    query: sdk.query,
+    startUp: Effect.scoped(
+      Effect.andThen(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            processes.started += 1;
+          }),
+          () =>
+            Effect.sync(() => {
+              processes.ended += 1;
+            }),
+        ),
+        Effect.never,
+      ),
+    ),
+  };
+  return { sdk: silent, processes };
+};
+
+const newSession = (client: HostClient) =>
+  Effect.gen(function* () {
+    const project = yield* client.ProjectForFolder({ folder });
+    return (yield* client.StartSession({ projectId: project.id })).id;
+  });
+
+describe("the Model and the thinking level in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "asks no start-up answer at the Host's start; a Session's settings open without waiting for it, and the Harness Options show once it arrived",
+    () =>
+      Effect.gen(function* () {
+        const counting = countingStartUps(replayRecording(pickedModel));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: counting.sdk }),
+        );
+        const sessionId = yield* newSession(client);
+        const askedBeforeOpening = counting.asked();
+
+        const settings = yield* followSettings(client, sessionId);
+        const answered = yield* settings.until(declaresOptions);
+
+        assert.strictEqual(askedBeforeOpening, 0);
+        assert.deepStrictEqual(settings.first.declared.options, []);
+        const models = offeredModels(pickedModel);
+        assert.deepStrictEqual(
+          optionOf(answered, modelOption)?.values.map(({ id, name }) => [id, name]),
+          models.map(({ displayName, value }) => [value, displayName]),
+        );
+        assert.strictEqual(models.length, 14);
+        assert.strictEqual(optionOf(answered, modelOption)?.name, null);
+        // On Default, the thinking levels are those of the Model Claude Code picks itself.
+        assert.deepStrictEqual(
+          valuesOf(answered, thinkingLevelOption),
+          modelOf(pickedModel, "default")?.supportedEffortLevels,
+        );
+        assert.deepStrictEqual(
+          answered.declared.options.map((option) => option.id),
+          [modelOption, thinkingLevelOption],
+        );
+        assert.deepStrictEqual(answered.settings.picks, {});
+        assert.deepStrictEqual(answered.declared.unsupportedModes, []);
+      }),
+  );
+
+  it.effect(
+    "asks for the start-up answer once and keeps it: further Sessions and settings opened again start no further Claude Code process for it",
+    () =>
+      Effect.gen(function* () {
+        const counting = countingStartUps(replayRecording(pickedModel));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: counting.sdk }),
+        );
+        const first = yield* newSession(client);
+        yield* (yield* followSettings(client, first)).until(declaresOptions);
+
+        const second = yield* newSession(client);
+        const opened = yield* settingsOf(client, second);
+        const reopened = yield* settingsOf(client, first);
+
+        assert.strictEqual(counting.asked(), 1);
+        assert.isTrue(declaresOptions(opened));
+        assert.isTrue(declaresOptions(reopened));
+      }),
+  );
+
+  it.effect(
+    "offers the thinking levels of the picked Model; a Model without the picked level puts it back on Default, and a Model without levels has none",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: pickedModel }),
+        );
+        const sessionId = yield* newSession(client);
+        const settings = yield* followSettings(client, sessionId);
+        yield* settings.until(declaresOptions);
+
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [thinkingLevelOption]: "xhigh" },
+        });
+        const onXhigh = yield* settingsOf(client, sessionId);
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [modelOption]: "claude-opus-4-6" },
+        });
+        const withoutXhigh = yield* settingsOf(client, sessionId);
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [modelOption]: "claude-haiku-4-5-20251001" },
+        });
+        const withoutLevels = yield* settingsOf(client, sessionId);
+
+        assert.deepStrictEqual(onXhigh.settings.picks, { [thinkingLevelOption]: "xhigh" });
+        assert.deepStrictEqual(withoutXhigh.settings.picks, { [modelOption]: "claude-opus-4-6" });
+        assert.deepStrictEqual(
+          valuesOf(withoutXhigh, thinkingLevelOption),
+          modelOf(pickedModel, "claude-opus-4-6")?.supportedEffortLevels,
+        );
+        assert.notInclude(valuesOf(withoutXhigh, thinkingLevelOption) ?? [], "xhigh");
+        assert.isUndefined(optionOf(withoutLevels, thinkingLevelOption));
+        assert.deepStrictEqual(withoutLevels.settings.picks, {
+          [modelOption]: "claude-haiku-4-5-20251001",
+        });
+      }),
+  );
+
+  it.effect(
+    'declares "Approve for me" as one the picked Model cannot run when it does not report that it can run auto mode',
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: pickedModel }),
+        );
+        const sessionId = yield* newSession(client);
+        const onDefault = yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [modelOption]: "claude-haiku-4-5-20251001" },
+        });
+        const withoutAutoMode = yield* settingsOf(client, sessionId);
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "haiku" } });
+        const withAutoMode = yield* settingsOf(client, sessionId);
+
+        assert.deepStrictEqual(onDefault.declared.unsupportedModes, []);
+        assert.isUndefined(modelOf(pickedModel, "claude-haiku-4-5-20251001")?.supportsAutoMode);
+        assert.deepStrictEqual(withoutAutoMode.declared.unsupportedModes, ["approveForMe"]);
+        assert.deepStrictEqual(withAutoMode.declared.unsupportedModes, []);
+      }),
+  );
+
+  it.effect(
+    "refuses a pick Claude Code does not declare and a pick while a Turn runs, with the reason, and puts an option back on Default",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: pickedModel }),
+        );
+        const sessionId = yield* startSession(client, pickedModel);
+        // Before the start-up answer arrived, no Harness Option is declared.
+        const tooEarly = yield* Effect.flip(
+          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "haiku" } }),
+        );
+        yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+        const noSuchModel = yield* Effect.flip(
+          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "no-such-model" } }),
+        );
+        const noSuchLevel = yield* Effect.flip(
+          client.ChangeSessionSettings({
+            sessionId,
+            picks: { [modelOption]: "claude-haiku-4-5-20251001", [thinkingLevelOption]: "low" },
+          }),
+        );
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: recordedSettings(pickedModel).picks,
+        });
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, recordedOf(pickedModel).message);
+        const whileRunning = yield* Effect.flip(
+          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } }),
+        );
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
+        const back = yield* settingsOf(client, sessionId);
+
+        const reasons = [tooEarly, noSuchModel, noSuchLevel, whileRunning].map((refused) =>
+          refused._tag === "SettingsRefused" ? refused.reason : refused._tag,
+        );
+        assert.deepStrictEqual(reasons, [
+          "notDeclared",
+          "notDeclared",
+          "notDeclared",
+          "turnRunning",
+        ]);
+        assert.include(noSuchModel.message, "no-such-model");
+        assert.include(noSuchLevel.message, `Harness Option ${thinkingLevelOption}`);
+        assert.include(whileRunning.message, "Turn is running");
+        assert.deepStrictEqual(back.settings.picks, {});
+      }),
+  );
+
+  it.effect(
+    "runs the next Turn on the picked Model, whose name the usage holds; it hands Claude Code the picked thinking level, and nothing on Default",
+    () =>
+      Effect.gen(function* () {
+        const noting = pickNoting(replayRecording(pickedModel));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: noting.sdk }),
+        );
+        const onDefault = yield* startSession(client);
+        yield* (yield* followSettings(client, onDefault)).until(declaresOptions);
+        const defaultFollower = yield* follow(client, onDefault);
+        yield* send(client, onDefault, recordedOf(pickedModel).message);
+        yield* playToTheEnd(client, onDefault, defaultFollower);
+
+        const picked = yield* startSession(client, pickedModel);
+        yield* client.ChangeSessionSettings({
+          sessionId: picked,
+          picks: recordedSettings(pickedModel).picks,
+        });
+        const pickedFollower = yield* follow(client, picked);
+        yield* send(client, picked, recordedOf(pickedModel).message);
+        yield* playToTheEnd(client, picked, pickedFollower);
+        const whole = yield* wholeOf(client, picked);
+
+        const withLevel = yield* startSession(client);
+        yield* client.ChangeSessionSettings({
+          sessionId: withLevel,
+          picks: { [modelOption]: "haiku", [thinkingLevelOption]: "low" },
+        });
+        const levelFollower = yield* follow(client, withLevel);
+        yield* send(client, withLevel, recordedOf(pickedModel).message);
+        yield* playToTheEnd(client, withLevel, levelFollower);
+
+        assert.deepStrictEqual(noting.handed, [
+          { model: undefined, effort: undefined },
+          { model: "claude-haiku-4-5-20251001", effort: undefined },
+          { model: "haiku", effort: "low" },
+        ]);
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.include(whole.turns[0]?.usage?.models ?? [], "claude-haiku-4-5-20251001");
+        assert.strictEqual(
+          textOf(whole.items.find((item) => item.content._tag === "AnswerText")),
+          "ok",
+        );
+      }),
+  );
+
+  it.effect(
+    "saves a pick with its Session and keeps it after the Host was stopped and started again; a pick no longer declared is on Default and is handed to no Turn",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const pick = { [modelOption]: "claude-haiku-4-5-20251001" };
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { recording: pickedModel }));
+            const sessionId = yield* startSession(client, notSignedIn);
+            yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+            yield* client.ChangeSessionSettings({ sessionId, picks: pick });
+            return sessionId;
+          }),
+        );
+
+        const kept = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { recording: pickedModel }));
+            return yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+          }),
+        );
+        // Not signed in, Claude Code offers fewer Models, and not the one picked.
+        const noting = pickNoting(replayRecording(notSignedIn));
+        const fewer = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { sdk: noting.sdk }));
+            const settings = yield* (yield* followSettings(client, sessionId)).until(
+              declaresOptions,
+            );
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId, recordedOf(notSignedIn).message);
+            yield* playToTheEnd(client, sessionId, follower);
+            return settings;
+          }),
+        );
+        const again = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { recording: pickedModel }));
+            return yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+          }),
+        );
+
+        assert.deepStrictEqual(kept.settings.picks, pick);
+        assert.deepStrictEqual(fewer.settings.picks, {});
+        assert.notInclude(valuesOf(fewer, modelOption) ?? [], pick[modelOption]);
+        assert.deepStrictEqual(noting.handed, [{ model: undefined, effort: undefined }]);
+        // Nothing was changed, so the pick is still saved, and back once it is offered again.
+        assert.deepStrictEqual(again.settings.picks, pick);
+      }),
+  );
+
+  it.effect("keeps the picks when an approved plan turns Plan off", () =>
+    Effect.gen(function* () {
+      // The recording of the approved plan was made on Default: the picks are noted and left
+      // out before it plays.
+      const handed: Array<unknown> = [];
+      const played = replayRecording(planApprovedAcceptEdits);
+      const sdk: AgentSdk = {
+        startUp: replayRecording(pickedModel).startUp,
+        query: ({ options: { effort, model, ...options }, prompt }) =>
+          Effect.andThen(
+            Effect.sync(() => handed.push({ model, effort })),
+            played.query({ prompt, options }),
+          ),
+      };
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
+      const sessionId = yield* startSession(client, planApprovedAcceptEdits);
+      yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+      const picks = { [modelOption]: "haiku", [thinkingLevelOption]: "low" };
+      yield* client.ChangeSessionSettings({ sessionId, picks });
+      const follower = yield* follow(client, sessionId);
+      yield* send(client, sessionId, recordedOf(planApprovedAcceptEdits).message);
+      yield* playToTheEnd(client, sessionId, follower, { answer: approvingPlans });
+      const after = yield* settingsOf(client, sessionId);
+
+      assert.deepStrictEqual(handed, [{ model: "haiku", effort: "low" }]);
+      assert.deepStrictEqual(
+        after.settings,
+        new SessionSettings({
+          permissionMode: recordedSettings(planApprovedAcceptEdits).permissionMode,
+          plan: false,
+          picks,
+        }),
+      );
+    }),
+  );
+
+  it.effect("offers, when Claude Code is not signed in, the Models it then lists", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(
+        yield* hostOn(yield* throwawayDataFolder, { recording: notSignedIn }),
+      );
+      const sessionId = yield* newSession(client);
+
+      const answered = yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+
+      const models = offeredModels(notSignedIn);
+      assert.deepStrictEqual(
+        optionOf(answered, modelOption)?.values.map(({ id, name }) => [id, name]),
+        models.map(({ displayName, value }) => [value, displayName]),
+      );
+      assert.strictEqual(models.length, 4);
+    }),
+  );
+
+  it.effect(
+    "a Turn's own start-up answer replaces the kept one, so that what Claude Code offers shows without a restart of the Host",
+    () =>
+      Effect.gen(function* () {
+        // Asked without a message, Claude Code gives no start-up answer; its Turn gives one.
+        const sdk: AgentSdk = {
+          startUp: replayRecording(plainTextAnswer).startUp,
+          query: replayRecording(notSignedIn).query,
+        };
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
+        const sessionId = yield* startSession(client, notSignedIn);
+        const settings = yield* followSettings(client, sessionId);
+        yield* client.DescribeHost();
+        const beforeTheTurn = yield* settings.latest;
+
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, recordedOf(notSignedIn).message);
+        yield* playToTheEnd(client, sessionId, follower);
+        const afterTheTurn = yield* settings.until(declaresOptions);
+
+        assert.deepStrictEqual(beforeTheTurn.declared.options, []);
+        assert.deepStrictEqual(
+          valuesOf(afterTheTurn, modelOption),
+          offeredModels(notSignedIn).map(({ value }) => value),
+        );
+      }),
+  );
+
+  it.effect(
+    "with Claude Code missing, declares no Harness Option, the Session's settings open, and a sent message ends its Turn as before",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: agentSdkSearching(() => "") }),
+        );
+        const sessionId = yield* newSession(client);
+        const settings = yield* followSettings(client, sessionId);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual((yield* settings.latest).declared.options, []);
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => [turn.end?.reason, turn.end?.stopReason]),
+          [["failed", new HarnessMissing({})]],
+        );
+      }),
+  );
+
+  it.effect(
+    "gives up the start-up answer after its limit and ends the Claude Code process it started for it",
+    () =>
+      Effect.gen(function* () {
+        const silent = silentAtStartUp(replayRecording(pickedModel));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: silent.sdk }),
+        );
+        const sessionId = yield* newSession(client);
+        const settings = yield* followSettings(client, sessionId);
+        yield* passTime(client, Duration.subtract(startUpLimit, Duration.millis(1)));
+        const beforeTheLimit = { ...silent.processes };
+        yield* passTime(client, Duration.millis(1));
+        const opened = yield* settingsOf(client, sessionId);
+
+        assert.deepStrictEqual(beforeTheLimit, { started: 1, ended: 0 });
+        assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
+        assert.deepStrictEqual((yield* settings.latest).declared.options, []);
+        assert.deepStrictEqual(opened.declared.options, []);
+      }),
+  );
+
+  it.effect("the Host's stop ends the Claude Code process started for the start-up answer", () =>
+    Effect.gen(function* () {
+      const silent = silentAtStartUp(replayRecording(pickedModel));
+      const dataFolder = yield* throwawayDataFolder;
+      const whileAsking = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* connect(yield* hostOn(dataFolder, { sdk: silent.sdk }));
+          yield* followSettings(client, yield* newSession(client));
+          return { ...silent.processes };
+        }),
+      );
+
+      assert.deepStrictEqual(whileAsking, { started: 1, ended: 0 });
+      assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
+    }),
   );
 });

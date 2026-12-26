@@ -11,12 +11,16 @@
  * a request, under Full access with a rule of Claude Code's own that asks about Write and
  * checks that the request is shown and waits for the user, and under Plan and checks that
  * nothing was written into the Project until the user approved the plan, that the file was
- * written then, and that Plan is off afterwards. After each run it checks that no Claude Code process
+ * written then, and that Plan is off afterwards. It picks a Model and a thinking level, with
+ * Claude Code's own setting for the Model taken away, and checks that the Turn ran on that
+ * Model. Each run first takes Claude Code's start-up answer, and it checks that the answer
+ * came and that its process ended after it. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
  * new folder. Plan leaves a plan file in Claude Code's own folder of plans, which it names. It is in no hook, not in `pnpm check` and not in CI:
  * CI has no signed-in Claude Code, and a live run can fail for reasons outside the code.
  */
 import { NodeRuntime } from "@effect/platform-node";
+import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
 
@@ -69,6 +73,11 @@ const streamChecks = (result: JourneyResult): ReadonlyArray<Check> => {
 };
 
 const processChecks = (result: JourneyResult): ReadonlyArray<Check> => [
+  [
+    "Claude Code gave its start-up answer, with Models, and its process for it ended",
+    result.declaredAtStart?.declared.options.some(({ id }) => id === modelOption) === true &&
+      result.leftAfterStartUp.length === 0,
+  ],
   ["a Claude Code process ran while the answer streamed", result.runningDuringTurn.length > 0],
   ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
 ];
@@ -344,6 +353,33 @@ const planChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
+// The Model and thinking level the run on a pick picks, as Claude Code names them: the cheapest
+// Model, which Claude Code does not pick itself once its own setting is taken away.
+const picks = { [modelOption]: cheapestModel, [thinkingLevelOption]: "low" };
+
+// On a picked Model and thinking level, the Turn runs on that Model.
+const pickChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const turns = [...heldOf(result.updates).turns.values()];
+  const models = turns.flatMap((turn) => turn.usage?.models ?? []);
+  return [
+    ...streamChecks(result),
+    [
+      "Claude Code declared the picked Model and thinking level",
+      result.declaredAtStart?.declared.options.some(
+        ({ id, values }) =>
+          id === modelOption && values.some((value) => value.id === cheapestModel),
+      ) === true,
+    ],
+    completedTurn(result),
+    [
+      `the Turn's usage names a ${cheapestModel} Model and no other kind`,
+      models.some((model) => model.includes(cheapestModel)) &&
+        models.every((model) => model.includes(cheapestModel)),
+    ],
+    ...processChecks(result),
+  ];
+};
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -387,6 +423,12 @@ const program = Effect.gen(function* () {
     replies: ["approve"],
   });
   const plansLeft = plansWritten();
+  // Claude Code's own setting for the Model is taken away, so that only the pick names it.
+  delete process.env["ANTHROPIC_MODEL"];
+  const picked = yield* Effect.scoped(
+    liveJourney(agentSdk, ["Reply with the single word ok."], { picks }),
+  );
+  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
@@ -405,6 +447,7 @@ const program = Effect.gen(function* () {
       "The same tool call under Plan, on Full access, with the plan approved:",
       planChecks(planned),
     )),
+    ...(yield* report("A Turn on a picked Model and thinking level:", pickChecks(picked))),
   ];
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
@@ -421,6 +464,7 @@ const program = Effect.gen(function* () {
     ...fullAccess.leftAfterStop,
     ...askedUnderFullAccess.leftAfterStop,
     ...planned.leftAfterStop,
+    ...picked.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

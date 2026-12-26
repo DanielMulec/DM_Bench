@@ -9,6 +9,7 @@ import type {
   HarnessAdapter,
   HarnessReport,
   ItemReported,
+  OptionsAnswer,
   TurnInput,
   TurnStart,
 } from "./harness-contract.ts";
@@ -25,6 +26,8 @@ export interface TurnToRun {
   readonly start: TurnStart;
   /** What the Turn takes while it runs, such as a stop, in the order it was handed over. */
   readonly inputs: Stream.Stream<TurnInput>;
+  /** Takes what the Harness said at the Turn's start that it can be set to. */
+  readonly optionsAnswered: (answer: OptionsAnswer) => Effect.Effect<void>;
   readonly turn: TurnWrite;
   readonly conversation: ConversationWrite;
   /** The user's message the Turn started with, as it was saved. */
@@ -118,6 +121,8 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
 
   const take = (report: HarnessReport): Effect.Effect<void> => {
     switch (report._tag) {
+      case "OptionsAnswered":
+        return run.optionsAnswered(report.answer);
       case "ConversationNamed":
         return Effect.andThen(changeConversation({ conversationId: report.conversationId }), save);
       case "ResumePositionMoved":

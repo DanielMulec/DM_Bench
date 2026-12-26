@@ -4,10 +4,12 @@
  * would deliver its messages, a recording lets the real Harness Adapter run without a
  * sign-in; the time between its lines passes on Effect's clock, so that a test moves it.
  *
- * A recording is a JSON Lines file in `recordings/`: `{"about": …}` first, then for each
- * query, one Turn, `{"query": …}` with the conversation it resumed and the mode Claude Code
- * was started in, one `{"t": …, "in": …}` for each message handed in, one `{"t": …, "out": …}`
- * for each message delivered, one
+ * A recording is a JSON Lines file in `recordings/`: `{"about": …}` first, then
+ * `{"t": …, "startUp": …}` with Claude Code's start-up answer when it was asked for one without
+ * a message, then for each query, one Turn, `{"query": …}` with the conversation it resumed,
+ * the mode Claude Code was started in and the Model and effort level it was handed, one
+ * `{"t": …, "startUp": …}` with the query's own start-up answer, one `{"t": …, "in": …}` for
+ * each message handed in, one `{"t": …, "out": …}` for each message delivered, one
  * `{"t": …, "ask": …, "answer": …}` for each time Claude Code asked whether a tool may run,
  * with the Harness Adapter's answer, and `{"t": …, "answered": …}` where that answer was
  * given, and one `{"t": …, "call": …}` for each call the Harness Adapter made to Claude Code
@@ -22,29 +24,33 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Clock, Duration, Effect, Queue, Schema, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Queue, Schema, Stream } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SessionSettings } from "@dm-bench/core/shapes";
 
-import { AgentSdkFailed } from "./agent-sdk.ts";
+import { AgentSdkFailed, StartUpAnswer } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, QueryParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes, settableModes } from "./modes.ts";
 import type { SettableMode } from "./modes.ts";
+import { picksOf } from "./options.ts";
 
 /** The folder that holds the recordings. */
 export const recordingsFolder = join(import.meta.dirname, "../recordings");
 
 /**
- * The conversation a query resumed, and where, and the mode Claude Code was started in, with
- * whether bypassing its permissions was permitted, as the Harness Adapter handed them in.
+ * The conversation a query resumed, and where, the mode Claude Code was started in, with
+ * whether bypassing its permissions was permitted, and the Model and effort level it was
+ * handed, each only when it was handed one, as the Harness Adapter handed them in.
  */
 const QueryStart = Schema.Struct({
   resume: Schema.NullOr(Schema.String),
   resumeSessionAt: Schema.NullOr(Schema.String),
   permissionMode: Schema.NullOr(Schema.String),
   allowDangerouslySkipPermissions: Schema.Boolean,
+  model: Schema.optionalKey(Schema.String),
+  effort: Schema.optionalKey(Schema.String),
 });
 type QueryStart = typeof QueryStart.Type;
 
@@ -78,6 +84,7 @@ const Line = Schema.Union([
   }),
   Schema.Struct({ t: Schema.Finite, answered: Schema.String }),
   Schema.Struct({ t: Schema.Finite, call: Call }),
+  Schema.Struct({ t: Schema.Finite, startUp: StartUpAnswer }),
 ]);
 type Line = typeof Line.Type;
 
@@ -127,13 +134,15 @@ interface Ask {
 }
 
 /**
- * One line of a recording: the start of a query, or, at its time, a message handed in, a
- * message delivered, what Claude Code asked about a tool with the answer it was given, where
- * that answer was given, by the id of the tool call, or a call the Harness Adapter made to
- * Claude Code.
+ * One line of a recording: the start of a query, or, at its time, Claude Code's start-up
+ * answer, a message handed in, a message delivered, what Claude Code asked about a tool with
+ * the answer it was given, where that answer was given, by the id of the tool call, or a call
+ * the Harness Adapter made to Claude Code. A start-up answer before the first query is the one
+ * Claude Code gave without a message, timed from when it was asked.
  */
 export type Entry =
   | { readonly query: QueryStart }
+  | { readonly t: number; readonly startUp: StartUpAnswer }
   | { readonly t: number; readonly in: SDKUserMessage }
   | { readonly t: number; readonly out: SDKMessage }
   | { readonly t: number; readonly ask: Ask; readonly answer: PermissionResult | null }
@@ -171,6 +180,9 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
   }
   if ("answered" in line) {
     return [{ t: line.t, answered: line.answered }];
+  }
+  if ("startUp" in line) {
+    return [{ t: line.t, startUp: line.startUp }];
   }
   if ("in" in line && isUserMessage(line.in)) {
     return [{ t: line.t, in: line.in }];
@@ -240,13 +252,16 @@ const callText = (call: Call): string => JSON.stringify(call);
 
 type Played = Exclude<Entry, { readonly query: QueryStart }>;
 
+type StartUpEntry = Extract<Entry, { readonly startUp: StartUpAnswer }>;
+
 interface RecordedQuery {
   readonly start: QueryStart;
   readonly entries: ReadonlyArray<Played>;
 }
 
 // The queries of a recording, each with the lines that follow its start. A line before the
-// first start belongs to no query, and the recording is refused whole.
+// first start belongs to no query, and the recording is refused whole; only the start-up
+// answer Claude Code gave without a message comes before it.
 const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> =>
   entries.reduce<Array<{ start: QueryStart; entries: Array<Played> }>>((queries, entry) => {
     if ("query" in entry) {
@@ -254,6 +269,9 @@ const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> 
       return queries;
     }
     const last = queries.at(-1);
+    if (last === undefined && "startUp" in entry) {
+      return queries;
+    }
     if (last === undefined) {
       throw new Error(
         `A recording's line comes before its first query line: ${JSON.stringify(entry)}`,
@@ -263,24 +281,34 @@ const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> 
     return queries;
   }, []);
 
+// The start-up answer Claude Code gave without a message, which comes before the first query.
+const askedStartUp = (entries: ReadonlyArray<Entry>): StartUpEntry | undefined => {
+  const first = entries.find((entry) => "query" in entry || "startUp" in entry);
+  return first !== undefined && "startUp" in first ? first : undefined;
+};
+
 const startOf = (options: {
   readonly resume?: string | undefined;
   readonly resumeSessionAt?: string | undefined;
   readonly permissionMode?: string | undefined;
   readonly allowDangerouslySkipPermissions?: boolean | undefined;
+  readonly model?: string | undefined;
+  readonly effort?: string | number | undefined;
 }): QueryStart => ({
   resume: options.resume ?? null,
   resumeSessionAt: options.resumeSessionAt ?? null,
   permissionMode: options.permissionMode ?? null,
   allowDangerouslySkipPermissions: options.allowDangerouslySkipPermissions ?? false,
+  ...(options.model === undefined ? null : { model: options.model }),
+  ...(options.effort === undefined ? null : { effort: String(options.effort) }),
 });
 
 /**
  * What a Session is set to for the recording's first query to play: the settings under which
- * the Harness Adapter starts Claude Code in the mode the recording was made in, and sets it to
- * the mode the recording's first query was set to, as on an approved plan. Under Plan, every
- * Permission Mode but Full access starts Claude Code alike; where no call tells them apart,
- * the first of them is given.
+ * the Harness Adapter starts Claude Code in the mode the recording was made in, handing it the
+ * Model and effort level the recording was handed, and sets it to the mode the recording's
+ * first query was set to, as on an approved plan. Under Plan, every Permission Mode but Full
+ * access starts Claude Code alike; where no call tells them apart, the first of them is given.
  */
 export const recordedSettings = (name: string): SessionSettings => {
   const [first] = queriesOf(readRecording(name));
@@ -295,9 +323,10 @@ export const recordedSettings = (name: string): SessionSettings => {
       (setTo === undefined || claudeCodeMode(settings.permissionMode) === setTo)
     );
   };
+  const picks = picksOf({ model: first?.start.model, effort: first?.start.effort });
   const found = [false, true]
     .flatMap((plan) =>
-      permissionModes.map((permissionMode) => new SessionSettings({ permissionMode, plan })),
+      permissionModes.map((permissionMode) => new SessionSettings({ permissionMode, plan, picks })),
     )
     .find(fits);
   if (found === undefined) {
@@ -318,10 +347,21 @@ export const recordedSettings = (name: string): SessionSettings => {
  * does, an interrupt and the query's end give up every ask still waiting for its answer;
  * beside that, a call the recording does not hold changes nothing in what it delivers, but
  * fails the next call it holds.
+ * A query gives its start-up answer where the recording holds one, and none when it holds
+ * none. Asked for a start-up answer without a message, it gives the one the recording holds,
+ * at its time, and fails when it holds none.
  */
 export const replayRecording = (name: string): AgentSdk => {
-  const queries = queriesOf(readRecording(name));
+  const recording = readRecording(name);
+  const queries = queriesOf(recording);
+  const asked = askedStartUp(recording);
   return {
+    startUp:
+      asked === undefined
+        ? Effect.fail(
+            new AgentSdkFailed({ message: `The recording ${name} holds no start-up answer.` }),
+          )
+        : Effect.as(Effect.sleep(Duration.millis(asked.t)), asked.startUp),
     query: Effect.fnUntraced(function* ({ options, prompt }: QueryParams) {
       const start = startOf(options);
       const entries = queries.find(
@@ -341,6 +381,7 @@ export const replayRecording = (name: string): AgentSdk => {
           Effect.sync(() => made.push(madeNow)),
           Queue.offer(calls, madeNow),
         ).pipe(Effect.asVoid);
+      const startedUp = yield* Deferred.make<StartUpAnswer>();
       const handedIn = prompt[Symbol.asyncIterator]();
       const replaced = new Map<string, string>();
       const replace = (recorded: string | undefined, now: string | undefined) => {
@@ -483,12 +524,18 @@ export const replayRecording = (name: string): AgentSdk => {
         }
         const wait = Duration.millis(Math.max(0, entry.t - played));
         played = Math.max(played, entry.t);
+        if ("startUp" in entry) {
+          return Stream.fromEffectDrain(
+            Effect.andThen(Effect.sleep(wait), Deferred.succeed(startedUp, entry.startUp)),
+          );
+        }
         if ("ask" in entry) {
           return Stream.fromEffectDrain(Effect.andThen(Effect.sleep(wait), ask(entry)));
         }
         return Stream.fromEffect(Effect.as(Effect.sleep(wait), withReplaced(entry.out, replaced)));
       };
       return {
+        startUpAnswer: Deferred.await(startedUp),
         messages: Stream.fromIterable(entries).pipe(Stream.flatMap(play)),
         interrupt: Effect.andThen(giveUpAsks, call("interrupt")),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
@@ -502,6 +549,13 @@ export const replayRecording = (name: string): AgentSdk => {
  * a recording, each at its time on Effect's clock.
  */
 export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk => ({
+  startUp: Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const started = clock.currentTimeMillisUnsafe();
+    const answer = yield* sdk.startUp;
+    entries.push({ t: clock.currentTimeMillisUnsafe() - started, startUp: answer });
+    return answer;
+  }),
   query: Effect.fnUntraced(function* (params: QueryParams) {
     const clock = yield* Clock.Clock;
     const started = clock.currentTimeMillisUnsafe();
@@ -534,6 +588,11 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           };
     const running = yield* sdk.query({ ...params, prompt: prompt(), options });
     return {
+      startUpAnswer: Effect.tap(running.startUpAnswer, (answer) =>
+        Effect.sync(() => {
+          entries.push({ t: since(), startUp: answer });
+        }),
+      ),
       messages: running.messages.pipe(
         Stream.tap((message) =>
           Effect.sync(() => {

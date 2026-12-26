@@ -1,8 +1,9 @@
 /**
  * The journey of the Host's connection against the real Claude Code, for the live check and
  * for making a recording: a Host on a throwaway Data Folder with the Claude Code Harness
- * Adapter, a Project for an empty scratch folder, a Session set to the Permission Mode and
- * Plan asked for, and its messages, each sent once
+ * Adapter, a Project for an empty scratch folder, a Session whose settings are opened, which
+ * asks Claude Code for its start-up answer, set to the Permission Mode, Plan and the picks of
+ * Harness Options asked for once that answer arrived, and its messages, each sent once
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
  * user while its answer streams if asked, the Harness Conversation's own file moved away
  * before the second Turn if asked, each Harness Request answered as told, one reply after the
@@ -24,11 +25,13 @@ import {
 } from "@dm-bench/core/shapes";
 import type {
   HarnessRequest,
+  OptionPicks,
   PermissionMode,
   RequestAnswer,
   SessionId,
   SessionSettings,
   SessionUpdate,
+  SettingsOfSession,
   WholeSession,
 } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -40,7 +43,7 @@ import { mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { claudeCodeAdapter } from "../src/host.ts";
+import { claudeCodeAdapter, startUpLimit } from "../src/host.ts";
 import { projectFolderName } from "../src/scrubbing.ts";
 import type { AgentSdk } from "../src/host.ts";
 
@@ -181,6 +184,11 @@ export interface JourneyOptions {
   /** Whether Plan is on in the Session; off when not named. */
   readonly plan?: boolean;
   /**
+   * The picks of Harness Options the Session is set to once Claude Code's start-up answer
+   * declared them, as Claude Code names their values; each option is on Default when not named.
+   */
+  readonly picks?: OptionPicks;
+  /**
    * Rules of Claude Code's own that ask about a tool, such as `Write`, written into the
    * scratch folder's own settings of Claude Code, as a user's settings would hold them.
    */
@@ -217,6 +225,10 @@ export interface JourneyOptions {
 }
 
 export interface JourneyResult {
+  /** What the Session's settings told once Claude Code's start-up answer arrived, if it did. */
+  readonly declaredAtStart: SettingsOfSession | undefined;
+  /** The `claude` processes still running a while after Claude Code's start-up answer arrived. */
+  readonly leftAfterStartUp: ReadonlyArray<string>;
   /** Every update the Session's stream delivered while the Host ran, the whole Session first. */
   readonly updates: ReadonlyArray<SessionUpdate>;
   /** The ids under which the messages were sent, in their order. */
@@ -267,6 +279,32 @@ const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
     yield* Effect.sleep("200 millis");
   }
   return stillRunning(seen);
+});
+
+/**
+ * Opens the Session's settings, which asks Claude Code for its start-up answer, and waits
+ * until the answer declared Harness Options or the Harness Adapter's limit for it, with some
+ * room, is up; what the settings told then, and the `claude` processes still running a while
+ * after it.
+ */
+const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const told = yield* Queue.unbounded<SettingsOfSession>();
+  yield* client.OpenSessionSettings({ sessionId }).pipe(
+    Stream.runForEach((settings) => Queue.offer(told, settings)),
+    Effect.forkScoped,
+  );
+  const answered = yield* Effect.gen(function* () {
+    for (;;) {
+      const settings = yield* Queue.take(told);
+      if (settings.declared.options.length > 0) {
+        return settings;
+      }
+    }
+  }).pipe(Effect.timeoutOption(Duration.sum(startUpLimit, Duration.seconds(5))));
+  return {
+    declaredAtStart: Option.getOrUndefined(answered),
+    leftAfterStartUp: yield* awaitGone(claudeProcesses()),
+  };
 });
 
 /** Answers the Harness Request with the reply, at once or once it has waited `replyAfter`. */
@@ -443,12 +481,14 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const client = yield* connectToHost({ url: host.url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
+      const startUp = yield* awaitStartUp(client, session.id);
       yield* client.ChangeSessionSettings({
         sessionId: session.id,
         ...(options.permissionMode === undefined
           ? null
           : { permissionMode: options.permissionMode }),
         ...(options.plan === undefined ? null : { plan: options.plan }),
+        ...(options.picks === undefined ? null : { picks: options.picks }),
       });
       const sent = yield* sendEach(client, session.id, messages, options, loseConversation, () =>
         readdirSync(workingFolder),
@@ -456,7 +496,12 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const settingsAfter = yield* client
         .OpenSessionSettings({ sessionId: session.id })
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-      return { sessionId: session.id, ...sent, settingsAfter: settingsAfter.settings };
+      return {
+        sessionId: session.id,
+        ...startUp,
+        ...sent,
+        settingsAfter: settingsAfter.settings,
+      };
     }),
   );
   const leftAfterStop = [

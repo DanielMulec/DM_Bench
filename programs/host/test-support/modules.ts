@@ -31,12 +31,15 @@ export const plainTextAnswer = "plain-text-answer";
 /** The messages the user sent in the recording, one per Turn, which a test sends to play it. */
 export { recordedMessages } from "@dm-bench/harness-claude-code/recordings";
 
-/** What a Session is set to for the recording to play: the mode it was made in. */
+/**
+ * What a Session is set to for the recording to play: the mode it was made in, and the picks
+ * of Harness Options it was made with.
+ */
 export const recordedSettings = (
   recording: string,
-): Pick<SessionSettings, "permissionMode" | "plan"> => {
-  const { permissionMode, plan } = recordedSettingsOf(recording);
-  return { permissionMode, plan };
+): Pick<SessionSettings, "permissionMode" | "plan" | "picks"> => {
+  const { permissionMode, picks, plan } = recordedSettingsOf(recording);
+  return { permissionMode, plan, picks };
 };
 
 /** The message the user sent in the recording's first Turn. */

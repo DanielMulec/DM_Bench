@@ -15,9 +15,11 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * Harness's install command, sign-in command and setting for how long it keeps its
  * conversations, version 9 what a Session is set to: its Permission Mode and Plan, as a stream
  * of its own, and changing it, version 10 the Harness Request's question and plan approval
- * variants and their answers.
+ * variants and their answers, version 11 the Harness Options: what the Harness Adapter
+ * declares of them, the Session's picks, the Permission Modes the picks cannot run, and
+ * picking.
  */
-export const connectionVersion = 10;
+export const connectionVersion = 11;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -74,7 +76,50 @@ export const PermissionMode = Schema.Literals([
 ]);
 export type PermissionMode = typeof PermissionMode.Type;
 
-/** What a Session is set to: its Permission Mode and whether Plan is on. */
+/** The id of the Harness Option for the Model, one of the two every Harness has. */
+export const modelOption = "model";
+
+/** The id of the Harness Option for the thinking level, one of the two every Harness has. */
+export const thinkingLevelOption = "thinkingLevel";
+
+/** A value a Harness Option can take: its id and the name the Harness gives it. */
+export class OptionValue extends Schema.Class<OptionValue, { readonly brand: unique symbol }>(
+  "OptionValue",
+)({
+  /** The Harness's own id of the value, which a Turn hands to the Harness. */
+  id: Schema.String,
+  /** The Harness's own name of the value, as the interface shows it. */
+  name: Schema.String,
+}) {}
+
+/**
+ * A setting of a Harness that its Harness Adapter declares, with its possible values in the
+ * Harness's order. Beside them the interface offers Default, which hands the Harness nothing.
+ */
+export class HarnessOption extends Schema.Class<HarnessOption, { readonly brand: unique symbol }>(
+  "HarnessOption",
+)({
+  /** `modelOption`, `thinkingLevelOption`, or the id of an option of the Harness's own. */
+  id: Schema.String,
+  /**
+   * The Harness's own name of the option, when it gives one; the interface has its own words
+   * for the Model and the thinking level.
+   */
+  name: Schema.NullOr(Schema.String),
+  values: Schema.Array(OptionValue),
+}) {}
+
+/**
+ * A Session's picks of Harness Options: for each option that has a pick, the id of the value
+ * picked. An option without a pick is on Default.
+ */
+export const OptionPicks = Schema.Record(Schema.String, Schema.String);
+export type OptionPicks = typeof OptionPicks.Type;
+
+/**
+ * What a Session is set to: its Permission Mode, whether Plan is on, and its picks of the
+ * Harness Options of its Harness.
+ */
 export class SessionSettings extends Schema.Class<
   SessionSettings,
   { readonly brand: unique symbol }
@@ -82,11 +127,14 @@ export class SessionSettings extends Schema.Class<
   permissionMode: PermissionMode,
   /** Whether Plan is on: the Harness plans first and changes nothing. */
   plan: Schema.Boolean,
+  picks: OptionPicks.pipe(Schema.withConstructorDefault(Effect.succeed({}))),
 }) {}
 
 /**
  * What the Harness Adapter declares that a Session can be set to: its Permission Modes, in
- * its order, and whether it has Plan. With no Harness Adapter, nothing is declared.
+ * its order, whether it has Plan, and the Harness Options for the Session's picks, with the
+ * Permission Modes the Harness does not report it can run with them. With no Harness Adapter,
+ * nothing is declared, and no Harness Option while the Harness has not said what it has.
  */
 export class HarnessDeclarations extends Schema.Class<
   HarnessDeclarations,
@@ -94,6 +142,11 @@ export class HarnessDeclarations extends Schema.Class<
 >("HarnessDeclarations")({
   permissionModes: Schema.Array(PermissionMode),
   plan: Schema.Boolean,
+  options: Schema.Array(HarnessOption).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+  /** Of the declared Permission Modes, those the Harness does not report it can run with the picks. */
+  unsupportedModes: Schema.Array(PermissionMode).pipe(
+    Schema.withConstructorDefault(Effect.succeed([])),
+  ),
 }) {}
 
 /**
@@ -635,10 +688,14 @@ export class AnswerRefused extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-/** A change of what a Session is set to; what it does not name stays as it is. */
+/**
+ * A change of what a Session is set to; what it does not name stays as it is. A pick of null
+ * puts its Harness Option back on Default.
+ */
 export const SettingsChange = Schema.Struct({
   permissionMode: Schema.optionalKey(PermissionMode),
   plan: Schema.optionalKey(Schema.Boolean),
+  picks: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
 });
 export type SettingsChange = typeof SettingsChange.Type;
 

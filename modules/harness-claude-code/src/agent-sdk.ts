@@ -1,9 +1,10 @@
 /**
  * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it: one call that
- * starts Claude Code with a prompt, and on the query it started, the messages Claude Code
- * delivers and the calls the Harness Adapter makes to it while it runs. The tests feed
- * recorded messages in and take the calls at this boundary, so that the rest of the Harness
- * Adapter runs as it does with the real Claude Code.
+ * starts Claude Code with a prompt, and on the query it started, Claude Code's start-up
+ * answer, the messages Claude Code delivers and the calls the Harness Adapter makes to it
+ * while it runs; and one call that takes Claude Code's start-up answer without a message. The
+ * tests feed recorded messages and start-up answers in and take the calls at this boundary,
+ * so that the rest of the Harness Adapter runs as it does with the real Claude Code.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -12,7 +13,7 @@ import type {
   SDKUserMessage,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Data, Duration, Effect, Option, Stream } from "effect";
+import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -38,8 +39,35 @@ export interface QueryParams {
   readonly options: Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
 }
 
+/**
+ * What the Harness Adapter reads of Claude Code's start-up answer: the Models it offers, each
+ * with Claude Code's own id and name of it, its thinking levels (Claude Code's effort levels)
+ * and whether it reports that it can run Claude Code's auto mode. It is checked where it
+ * enters, and the rest of the answer, such as the account, is left out there.
+ */
+export const StartUpAnswer = Schema.Struct({
+  models: Schema.Array(
+    Schema.Struct({
+      value: Schema.String,
+      displayName: Schema.String,
+      supportedEffortLevels: Schema.optionalKey(Schema.Array(Schema.String)),
+      supportsAutoMode: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+});
+export type StartUpAnswer = typeof StartUpAnswer.Type;
+
+const decodeStartUp = (answer: unknown) =>
+  Schema.decodeUnknownEffect(StartUpAnswer)(answer).pipe(
+    Effect.mapError(
+      (issue) => new AgentSdkFailed({ message: `Claude Code's start-up answer: ${issue.message}` }),
+    ),
+  );
+
 /** A query of Claude Code that runs: what it delivers, and the calls it takes meanwhile. */
 export interface AgentQuery {
+  /** Claude Code's start-up answer, which it gives as it starts, before any message. */
+  readonly startUpAnswer: Effect.Effect<StartUpAnswer, AgentSdkFailed>;
   /** The messages Claude Code delivers, in their order. */
   readonly messages: Stream.Stream<SDKMessage, AgentSdkFailed>;
   /**
@@ -59,6 +87,11 @@ export interface AgentSdk {
   readonly query: (
     params: QueryParams,
   ) => Effect.Effect<AgentQuery, AgentSdkFailed | ClaudeMissing, Scope.Scope>;
+  /**
+   * Starts Claude Code with no message, so that it spends no usage, takes its start-up
+   * answer and ends it as a query is ended; interrupting it ends Claude Code the same way.
+   */
+  readonly startUp: Effect.Effect<StartUpAnswer, AgentSdkFailed | ClaudeMissing>;
 }
 
 const failed = (cause: unknown) =>
@@ -155,12 +188,10 @@ const claudeProcess = () => {
   return { start, awaitEnd, stderr: () => stderr.trim() };
 };
 
-/**
- * The real Agent SDK, on the user's installed Claude Code, as found on the search path that
- * `searchPath` gives when a query starts.
- */
-export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => ({
-  query: Effect.fnUntraced(function* (params: QueryParams) {
+// Starts the user's installed Claude Code on a query, tracked from its start, so that closing
+// the scope ends it within a limited time, also while it starts.
+const startQuery = (searchPath: () => string | undefined) =>
+  Effect.fnUntraced(function* (params: QueryParams) {
     const executable = yield* installedClaude(searchPath);
     const claude = claudeProcess();
     const running = yield* Effect.acquireRelease(
@@ -194,6 +225,10 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
         : new AgentSdkFailed({ message: `${error.message}\n${stderr}` });
     };
     return {
+      startUpAnswer: Effect.tryPromise({
+        try: () => running.initializationResult(),
+        catch: withStderr,
+      }).pipe(Effect.flatMap(decodeStartUp)),
       messages: Stream.fromAsyncIterable(running, withStderr),
       interrupt: Effect.tryPromise({ try: () => running.interrupt(), catch: failed }).pipe(
         Effect.asVoid,
@@ -202,9 +237,37 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
         Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
           Effect.asVoid,
         ),
-    };
-  }),
+    } satisfies AgentQuery;
+  });
+
+// A prompt that hands Claude Code no message and stays open until the scope closes.
+const silentPrompt = Effect.gen(function* () {
+  const { promise: closed, resolve: close } = Promise.withResolvers<void>();
+  yield* Effect.addFinalizer(() => Effect.sync(close));
+  async function* prompt(): AsyncGenerator<SDKUserMessage> {
+    await closed;
+    // It ends with no message.
+    yield* [];
+  }
+  return prompt();
 });
+
+/**
+ * The real Agent SDK, on the user's installed Claude Code, as found on the search path that
+ * `searchPath` gives when a query starts.
+ */
+export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => {
+  const start = startQuery(searchPath);
+  return {
+    query: start,
+    startUp: Effect.scoped(
+      Effect.gen(function* () {
+        const running = yield* start({ prompt: yield* silentPrompt, options: {} });
+        return yield* running.startUpAnswer;
+      }),
+    ),
+  };
+};
 
 /** The real Agent SDK, on the user's installed Claude Code, as found on the `PATH`. */
 export const agentSdk: AgentSdk = agentSdkSearching(() => process.env["PATH"]);

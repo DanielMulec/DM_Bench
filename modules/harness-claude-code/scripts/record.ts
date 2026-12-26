@@ -1,10 +1,12 @@
 /**
  * Makes a recording of the real Claude Code: `node scripts/record.ts <name> [--mode <mode>]
- * [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer
- * allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>]
- * <message>…`, run from this package on a Mac where Claude Code is signed in. It runs the
- * journey of the live check with the messages, one Turn each in one Session set to the
- * Permission Mode `--mode` names, with Plan on when `--plan` is given, and with each `--ask`
+ * [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn]
+ * [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words
+ * <words>] [--answer-after <seconds>] <message>…`, run from this package on a Mac where Claude
+ * Code is signed in. It runs the journey of the live check, which first takes Claude Code's
+ * start-up answer, with the messages, one Turn each in one Session set to the Permission Mode
+ * `--mode` names, with Plan on when `--plan` is given, picking the Model and thinking level
+ * `--model` and `--thinking` name as Claude Code names them, and with each `--ask`
  * rule in the scratch folder's own settings of Claude Code, the first stopped by the user
  * while its answer streams when `--stop-first-turn` is given, the Harness Conversation's own
  * file moved away before the second message when `--lose-conversation` is given, the first
@@ -27,6 +29,7 @@ import { parseArgs } from "node:util";
 import { PermissionMode } from "@dm-bench/core/shapes";
 
 import { agentSdk } from "../src/host.ts";
+import { picksOf } from "../src/options.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
@@ -36,7 +39,7 @@ import type { RequestReply } from "./journey.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] <message> [<message>…]";
 
 // The replies the recorder takes, by the name `--answer` gives them.
 const replies = {
@@ -67,6 +70,8 @@ const RecordArguments = Schema.Struct({
   messages: Schema.NonEmptyArray(Schema.String),
   permissionMode: Schema.optional(PermissionMode),
   plan: Schema.Boolean,
+  model: Schema.optional(Schema.String),
+  thinking: Schema.optional(Schema.String),
   askRules: Schema.Array(Schema.String),
   stopFirstTurn: Schema.Boolean,
   loseConversation: Schema.Boolean,
@@ -91,6 +96,8 @@ const readArguments = Effect.try(() =>
     options: {
       mode: { type: "string" },
       plan: { type: "boolean", default: false },
+      model: { type: "string" },
+      thinking: { type: "string" },
       ask: { type: "string", multiple: true, default: [] },
       "stop-first-turn": { type: "boolean", default: false },
       "lose-conversation": { type: "boolean", default: false },
@@ -108,6 +115,8 @@ const readArguments = Effect.try(() =>
       messages: positionals.slice(1),
       permissionMode: values.mode,
       plan: values.plan,
+      model: values.model,
+      thinking: values.thinking,
       askRules: values.ask,
       stopFirstTurn: values["stop-first-turn"],
       loseConversation: values["lose-conversation"],
@@ -126,12 +135,15 @@ const program = Effect.gen(function* () {
     askRules,
     loseConversation,
     messages,
+    model,
     name,
     permissionMode,
     plan,
     stopFirstTurn,
+    thinking,
     words,
   } = yield* readArguments;
+  const picks = picksOf({ model, effort: thinking });
   // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
@@ -140,6 +152,7 @@ const program = Effect.gen(function* () {
     liveJourney(recordingThrough(agentSdk, entries), messages, {
       ...(permissionMode === undefined ? null : { permissionMode }),
       plan,
+      ...(Object.keys(picks).length === 0 ? null : { picks }),
       ...(askRules.length === 0 ? null : { askRules }),
       stopFirstTurn,
       loseConversation,
@@ -159,6 +172,7 @@ const program = Effect.gen(function* () {
     messages,
     ...(permissionMode === undefined ? null : { permissionMode }),
     ...(plan ? { plan } : null),
+    ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
     ...(stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
     ...(loseConversation

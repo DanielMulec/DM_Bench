@@ -45,6 +45,7 @@ import type {
   AskedQuestion,
   HarnessDeclarations,
   HarnessRequest,
+  OptionPicks,
   QuestionAnswer,
   RequestAnswer,
   SendRefusal,
@@ -192,6 +193,8 @@ const waitingTurn = (
 /**
  * Why the change names a value the Harness Adapter does not declare, or undefined when it
  * names none. Plan can always be off; it can be on only where the Harness Adapter declares it.
+ * Any Harness Option can be put back on Default; a pick has to be among the values declared
+ * for the picks the change makes.
  */
 const undeclaredIn = (
   change: ChangeOfSession,
@@ -203,9 +206,32 @@ const undeclaredIn = (
   ) {
     return `The Harness Adapter does not declare the Permission Mode ${change.permissionMode}.`;
   }
-  return change.plan === true && !declared.plan
-    ? "The Harness Adapter does not declare Plan."
-    : undefined;
+  if (change.plan === true && !declared.plan) {
+    return "The Harness Adapter does not declare Plan.";
+  }
+  for (const [option, value] of Object.entries(change.picks ?? {})) {
+    const offered = declared.options.find(({ id }) => id === option);
+    if (value !== null && offered === undefined) {
+      return `The Harness Adapter does not declare the Harness Option ${option}.`;
+    }
+    if (value !== null && !offered?.values.some(({ id }) => id === value)) {
+      return `The Harness Adapter does not declare the value ${value} of the Harness Option ${option}.`;
+    }
+  }
+  return undefined;
+};
+
+// The picks with the change's picks applied: a pick of null leaves its option on Default.
+const picksWith = (picks: OptionPicks, change: SettingsChange["picks"]): OptionPicks => {
+  const applied: Record<string, string> = { ...picks };
+  for (const [option, value] of Object.entries(change ?? {})) {
+    if (value === null) {
+      delete applied[option];
+    } else {
+      applied[option] = value;
+    }
+  }
+  return applied;
 };
 
 const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
@@ -289,13 +315,14 @@ export class Sending extends Context.Service<
         return { harness: slot.value, folder: found.value.folder };
       });
 
-      // What the Session is set to, read as its Turn starts; no change crosses it.
+      // What the Session is set to, read as its Turn starts, with each pick that is no
+      // longer declared back on Default; no change crosses it.
       const settingsFor = (sessionId: SessionId) =>
         Effect.flatMap(
           settings.of(sessionId),
           Option.match({
             onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
-            onSome: Effect.succeed,
+            onSome: (saved) => Effect.map(settings.settle(saved), (settled) => settled.settings),
           }),
         );
 
@@ -351,7 +378,11 @@ export class Sending extends Context.Service<
           Option.isSome(setTo) && setTo.value.plan
             ? settings.save(
                 sessionId,
-                new SessionSettings({ permissionMode: setTo.value.permissionMode, plan: false }),
+                new SessionSettings({
+                  permissionMode: setTo.value.permissionMode,
+                  plan: false,
+                  picks: setTo.value.picks,
+                }),
               )
             : Effect.void,
         );
@@ -364,8 +395,10 @@ export class Sending extends Context.Service<
             resume: resumeOf(conversation),
             permissionMode: setTo.permissionMode,
             plan: setTo.plan,
+            picks: setTo.picks,
           },
           inputs: Stream.fromQueue(inputs),
+          optionsAnswered: settings.answered,
           turn,
           conversation,
           message: userMessage,
@@ -436,15 +469,22 @@ export class Sending extends Context.Service<
             "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
           );
         }
-        const notDeclared = undeclaredIn(change, settings.declared);
-        if (notDeclared !== undefined) {
-          return yield* refuseSettings("notDeclared", notDeclared);
-        }
         const changed = new SessionSettings({
           permissionMode: change.permissionMode ?? current.value.permissionMode,
           plan: change.plan ?? current.value.plan,
+          picks: picksWith(current.value.picks, change.picks),
         });
-        yield* settings.save(change.sessionId, changed);
+        const notDeclared = undeclaredIn(change, yield* settings.declaredFor(changed.picks));
+        if (notDeclared !== undefined) {
+          return yield* refuseSettings("notDeclared", notDeclared);
+        }
+        // A change of the picks puts each pick it leaves undeclared back on Default, as a
+        // thinking level the picked Model lacks; other picks are saved as they are, also one
+        // the Harness does not offer at the moment.
+        yield* settings.save(
+          change.sessionId,
+          change.picks === undefined ? changed : (yield* settings.settle(changed)).settings,
+        );
       });
 
       // Under the same permit as a message, so that no Turn starts between the check and the

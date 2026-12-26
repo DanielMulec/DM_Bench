@@ -8,6 +8,7 @@ import type {
   HarnessAdapter,
   HarnessReport,
   HostModule,
+  OptionsAnswer,
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
@@ -19,6 +20,7 @@ import type { UUID } from "node:crypto";
 import { agentSdk } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
+import { optionsAnswerOf, pickedOptions } from "./options.ts";
 import { Translation } from "./translation.ts";
 import type { AskedRequest } from "./translation.ts";
 
@@ -264,6 +266,50 @@ const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<Harnes
  */
 export const stopLimit = Duration.seconds(5);
 
+/**
+ * How long Claude Code is given for its start-up answer when it is asked without a message;
+ * after it, Claude Code is ended as a Turn's is, and no Harness Option is declared.
+ */
+export const startUpLimit = Duration.seconds(30);
+
+// What Claude Code can be set to, from a start-up answer it gives without a message; null
+// when Claude Code is missing, fails or does not answer within the limit, with the reason in
+// the log.
+const askOptions = (sdk: AgentSdk): Effect.Effect<OptionsAnswer | null> =>
+  sdk.startUp.pipe(
+    Effect.timeoutOption(startUpLimit),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.as(
+            Effect.logWarning("Claude Code gave no start-up answer within the limit."),
+            null,
+          ),
+        onSome: (answer) => Effect.succeed(optionsAnswerOf(answer)),
+      }),
+    ),
+    Effect.catch((error) =>
+      Effect.as(
+        Effect.logWarning(
+          "Claude Code gave no start-up answer.",
+          error._tag === "ClaudeMissing" ? { searched: error.searched } : error.message,
+        ),
+        null,
+      ),
+    ),
+  );
+
+// The Turn's own start-up answer, which replaces what the Host kept; a Turn whose Claude Code
+// gives none, as one that does not start, leaves it as it is.
+const turnStartUp = (running: AgentQuery): Stream.Stream<HarnessReport> =>
+  Stream.fromEffect(running.startUpAnswer).pipe(
+    Stream.map((answer): HarnessReport => ({
+      _tag: "OptionsAnswered",
+      answer: optionsAnswerOf(answer),
+    })),
+    Stream.catch(() => Stream.empty),
+  );
+
 const interruptedTurn: HarnessReport = {
   _tag: "TurnEnded",
   reason: "interrupted",
@@ -413,6 +459,7 @@ const claudeCodeTurn = (
           cwd: start.workingFolder,
           ...resumeOptions(start),
           ...modeOptions(start),
+          ...pickedOptions(start.picks),
           canUseTool,
           includePartialMessages: true,
           // A subagent's text and thinking too, not only its tool calls.
@@ -432,6 +479,7 @@ const claudeCodeTurn = (
       return running.messages.pipe(
         Stream.flatMap((message) => Stream.fromIterable(translation.read(message))),
         Stream.merge(requests, { haltStrategy: "left" }),
+        Stream.merge(turnStartUp(running), { haltStrategy: "left" }),
         Stream.catch((error) =>
           translation.isStopped
             ? Stream.fromEffectDrain(
@@ -455,6 +503,7 @@ export interface ClaudeCodeOptions {
 
 /** The Claude Code Harness Adapter, a Module that fills the Host's Slot for a Harness Adapter. */
 export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule => {
+  const sdk = options.sdk ?? agentSdk;
   const harnessAdapter: HarnessAdapter = {
     name: harnessName,
     installCommand,
@@ -462,7 +511,8 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
     conversationRetentionSetting,
     permissionModes,
     plan: true,
-    runTurn: runTurn(options.sdk ?? agentSdk),
+    askOptions: askOptions(sdk),
+    runTurn: runTurn(sdk),
   };
   return { id: "claude-code", harnessAdapter };
 };

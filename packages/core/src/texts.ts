@@ -54,9 +54,14 @@ const english = {
   "session.permissionMode.acceptEdits": "Accept edits",
   "session.permissionMode.approveForMe": "Approve for me",
   "session.permissionMode.fullAccess": "Full access",
+  "session.permissionMode.unsupported":
+    "The picked Model does not report that it can run this Permission Mode.",
   "session.plan": "Plan",
+  "session.model": "Model",
+  "session.thinkingLevel": "Thinking level",
+  "session.option.default": "Default",
   "session.settings.turnRunning":
-    "A Turn is running. The Permission Mode and Plan can be changed when it has ended.",
+    "A Turn is running. The Model, the thinking level, the Permission Mode and Plan can be changed when it has ended.",
   "session.settingsRefused.sessionNotFound": "Not changed: the Host no longer has this Session.",
   "session.settingsRefused.turnRunning": "Not changed: a Turn is still running in this Session.",
   "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that setting.",

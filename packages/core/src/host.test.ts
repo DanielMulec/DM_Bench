@@ -322,6 +322,26 @@ describe("the Host", () => {
       }),
   );
 
+  it.effect(
+    "refuses a Client of connection version 10, which knew no Harness Option and no pick",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.10",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 11);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.10`,
+        );
+      }),
+  );
+
   it.effect("accepts a Client that offers its own version among others", () =>
     Effect.gen(function* () {
       const host = yield* hostOn(yield* throwawayDataFolder);
@@ -714,6 +734,38 @@ describe("what a Session is set to", () => {
     }),
   );
 
+  it.effect(
+    "with no Harness Adapter, declares no Harness Option, refuses a pick with the reason, and takes Default",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
+        const [, id] = yield* projectAndTwoSessions(host);
+        const sessionId = SessionId.make(id ?? "");
+
+        const { picked, onDefault, after } = yield* asClient(host, (client) =>
+          Effect.gen(function* () {
+            const picked = yield* Effect.flip(
+              client.ChangeSessionSettings({ sessionId, picks: { model: "a-model" } }),
+            );
+            const onDefault = yield* Effect.exit(
+              client.ChangeSessionSettings({ sessionId, picks: { model: null } }),
+            );
+            return { picked, onDefault, after: yield* settingsOf(client, sessionId) };
+          }),
+        );
+
+        assert.strictEqual(
+          picked._tag === "SettingsRefused" ? picked.reason : picked._tag,
+          "notDeclared",
+        );
+        assert.include(picked.message, "does not declare the Harness Option model");
+        assert.isTrue(Exit.isSuccess(onDefault));
+        assert.deepStrictEqual(after.settings.picks, {});
+        assert.deepStrictEqual(after.declared.options, []);
+        assert.deepStrictEqual(after.declared.unsupportedModes, []);
+      }),
+  );
+
   it.effect("refuses the settings of a Session it does not have", () =>
     Effect.gen(function* () {
       const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
@@ -754,6 +806,27 @@ describe("what a Session is set to", () => {
           opened.settings,
           new SessionSettings({ permissionMode: "fullAccess", plan: false }),
         );
+      }),
+  );
+
+  it.effect(
+    "a Session saved before DM Bench kept picks of Harness Options has every option on Default",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [, older] = yield* Effect.scoped(
+          Effect.flatMap(
+            hostOn(dataFolder, { migrations: coreMigrations.slice(0, 7) }),
+            projectAndTwoSessions,
+          ),
+        );
+
+        const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
+          settingsOf(client, SessionId.make(older ?? "")),
+        );
+
+        assert.deepStrictEqual(opened.settings.picks, {});
+        assert.include(tablesIn(dataFolder), "harness_option_picks");
       }),
   );
 });

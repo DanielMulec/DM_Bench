@@ -3,11 +3,13 @@
  * Harness it drives (ADR 0003). It holds what the paths built so far use; each later spec
  * adds what it uses.
  */
-import type { Stream } from "effect";
+import type { Effect, Stream } from "effect";
 
 import type {
+  HarnessOption,
   ItemClosing,
   ItemContent,
+  OptionPicks,
   PermissionMode,
   RequestAnswer,
   SessionItemId,
@@ -42,6 +44,29 @@ export interface TurnStart {
   readonly permissionMode: PermissionMode;
   /** Whether Plan is on in the Session; the Host turns it on only where the Harness Adapter declares Plan. */
   readonly plan: boolean;
+  /**
+   * The Session's picks of the Harness Options, by option; an option without a pick is on
+   * Default, for which the Harness is handed nothing. While the Harness Adapter has said what
+   * the Harness has, the Host hands only picks it declares, and the Session's saved picks as
+   * they are while it has not.
+   */
+  readonly picks: OptionPicks;
+}
+
+/** The Harness Options a Harness Adapter declares for a Session's picks. */
+export interface DeclaredOptions {
+  /** The Harness Options, in the Harness's order. */
+  readonly options: ReadonlyArray<HarnessOption>;
+  /** The Permission Modes the Harness does not report it can run with these picks. */
+  readonly unsupportedModes: ReadonlyArray<PermissionMode>;
+}
+
+/**
+ * What a Harness said it can be set to, as its Harness Adapter read it: for any picks, the
+ * Harness Options it declares with them, as the Model picked decides the thinking levels.
+ */
+export interface OptionsAnswer {
+  readonly declare: (picks: OptionPicks) => DeclaredOptions;
 }
 
 /**
@@ -138,8 +163,18 @@ interface TurnEnded {
   readonly usage: TurnUsage | null;
 }
 
+/**
+ * The Harness said at the Turn's start what it can be set to. It replaces what the Host kept,
+ * so that what the Harness offers after a sign-in shows without a restart of the Host.
+ */
+interface OptionsAnswered {
+  readonly _tag: "OptionsAnswered";
+  readonly answer: OptionsAnswer;
+}
+
 /** What a Harness reports while a Turn runs. */
 export type HarnessReport =
+  | OptionsAnswered
   | ConversationNamed
   | ResumePositionMoved
   | MessageTaken
@@ -162,6 +197,13 @@ export interface HarnessAdapter {
   readonly permissionModes: ReadonlyArray<PermissionMode>;
   /** Whether the Harness has Plan, under which it plans first and changes nothing. */
   readonly plan: boolean;
+  /**
+   * Asks the Harness what it can be set to, without a message, so that it costs no usage;
+   * null when it cannot say, as when it is missing or gives no answer within a limited time.
+   * Interrupting it, as the Host's stop does, ends what it started within a limited time. The
+   * Host asks once in its run, when a Client first needs it, and never at its start.
+   */
+  readonly askOptions: Effect.Effect<OptionsAnswer | null>;
   /**
    * Starts a Turn and streams what the Harness reports until the Turn ends, taking the
    * Turn's `inputs` while it runs. A Harness Request is reported as an open Session Item, and
