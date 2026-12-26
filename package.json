@@ -5,6 +5,7 @@
   "scripts": {
     "check": "pnpm run check:static && pnpm run test",
     "check:static": "effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts",
+    "dev": "node programs/shell/src/development-copy.ts",
     "prepare": "effect-tsgo vp config --no-agent && playwright install --only-shell chromium",
     "test": "effect-tsgo vp test run && node --test .pi/extensions/*/*.test.ts"
   },

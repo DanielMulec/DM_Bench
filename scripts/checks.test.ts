@@ -237,6 +237,33 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(inCore.status).not.toBe(0);
   });
 
+  it("fails an import into the Shell of a Module, of another program and of the Core's Host half, also through another file", () => {
+    const ofModule = copyOfWorkingTree();
+    twoModules(ofModule);
+    plant(ofModule, {
+      "programs/shell/src/probe.ts":
+        'export { alpha } from "../../../modules/alpha/src/index.ts";\n',
+    });
+    const ofProgram = copyOfWorkingTree();
+    plant(ofProgram, {
+      "programs/shell/src/probe.ts": 'export { hostModules } from "../../host/src/modules.ts";\n',
+    });
+    // By path: in a copy, the Core's name leads to this working tree's Core.
+    const ofHostHalf = copyOfWorkingTree();
+    plant(ofHostHalf, {
+      "programs/shell/src/relay.ts":
+        'export { startHost } from "../../../packages/core/src/host.ts";\n',
+      "programs/shell/src/probe.ts": 'export { startHost } from "./relay.ts";\n',
+    });
+
+    for (const copy of [ofModule, ofProgram, ofHostHalf]) {
+      const { output, status } = importCheck(copy);
+
+      expect(output).toContain("shell-imports-no-module-or-host: programs/shell/src/probe.ts");
+      expect(status).not.toBe(0);
+    }
+  });
+
   it("fails an import of React into the Core's connection and state code, also through another file", () => {
     const direct = copyOfWorkingTree();
     plant(direct, {

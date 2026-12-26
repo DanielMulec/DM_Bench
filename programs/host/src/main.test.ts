@@ -16,14 +16,17 @@ const throwawayHome = Effect.gen(function* () {
 
 class HostExited extends Data.TaggedError("HostExited")<{ readonly message: string }> {}
 
-// Starts the Host program as its own process, ended when the scope closes, and waits for
-// the address it reports.
-const startProgram = Effect.fnUntraced(function* (home: string) {
+// Starts the Host program as its own process, with a pipe for its standard input, ended
+// when the scope closes, and waits for the address it reports.
+const startProgram = Effect.fnUntraced(function* (
+  home: string,
+  switches: ReadonlyArray<string> = [],
+) {
   const child = yield* Effect.acquireRelease(
     Effect.sync(() =>
-      spawn(process.execPath, [main, "--port", "0"], {
+      spawn(process.execPath, [main, "--port", "0", ...switches], {
         env: { HOME: home, PATH: process.env["PATH"] ?? "", DM_BENCH_HOST_ACCESS: access },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       }),
     ),
     (child) => Effect.sync(() => child.kill("SIGKILL")),
@@ -52,7 +55,11 @@ const startProgram = Effect.fnUntraced(function* (home: string) {
     Effect.sync(() => child.kill("SIGTERM")),
     Effect.promise(() => exited),
   );
-  return { url, stop };
+  const endInput = Effect.andThen(
+    Effect.sync(() => child.stdin.end()),
+    Effect.promise(() => exited),
+  );
+  return { url, stop, endInput };
 });
 
 describe("the Host program", () => {
@@ -71,6 +78,21 @@ describe("the Host program", () => {
         assert.deepStrictEqual(listed, []);
         assert.isTrue(url.startsWith("ws://127.0.0.1:"));
         assert.isTrue(existsSync(join(home, ".dmbench", "dm-bench.sqlite")));
+        assert.strictEqual(exitCode, 0);
+      }),
+  );
+
+  it.effect(
+    "started with --stop-when-input-ends, stops when its standard input ends while a Client is connected",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* throwawayHome;
+        const { endInput, url } = yield* startProgram(home, ["--stop-when-input-ends"]);
+
+        const client = yield* connectToHost({ url, access: Redacted.make(access) });
+        yield* client.ListProjects();
+        const exitCode = yield* endInput;
+
         assert.strictEqual(exitCode, 0);
       }),
   );

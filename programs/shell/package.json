@@ -1,0 +1,15 @@
+{
+  "name": "@dm-bench/shell",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/main.ts",
+  "exports": {},
+  "dependencies": {
+    "@dm-bench/core": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "vite-plus": "1.12.0"
+  }
+}

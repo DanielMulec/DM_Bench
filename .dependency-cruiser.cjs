@@ -2,7 +2,7 @@
 //
 // Folders: packages/ holds the Core and shared libraries, modules/ holds the Modules (a
 // Harness Adapter's folder starts with `harness-`), programs/ holds the program packages
-// with their registering lists.
+// with their registering lists, and the Shell.
 
 const electron = String.raw`^electron$|(^|/)node_modules/electron/`;
 
@@ -95,6 +95,17 @@ module.exports = {
         path: String.raw`^(programs/host/|packages/core/src/host\.ts$|modules/harness-[^/]+/)`,
       },
       to: { path: electron, reachable: true },
+    },
+    {
+      name: "shell-imports-no-module-or-host",
+      comment:
+        "The Shell imports no Module, no other program and nothing of the Host's code, also through another file: it starts the Host program as a process and loads the interface build (ADR 0005).",
+      severity: "error",
+      from: { path: "^programs/shell/" },
+      to: {
+        path: String.raw`^(modules/|programs/(?!shell/)|packages/core/src/host\.ts$)`,
+        reachable: true,
+      },
     },
   ],
   options: {
