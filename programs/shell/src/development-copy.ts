@@ -33,7 +33,8 @@ if (typeof electron !== "string") {
   throw new TypeError("The electron package gave no path to the Electron binary.");
 }
 
-mkdirSync(dataFolder, { recursive: true });
+// Readable by its owner only, as the Host makes a Data Folder.
+mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
 const args = [shellFolder, `--data-folder=${dataFolder}`, ...(values.visible ? ["--visible"] : [])];
 // A process group of its own, so that a Ctrl+C in the terminal reaches the Shell once,
 // through this command: Electron ends at once on a second such signal.

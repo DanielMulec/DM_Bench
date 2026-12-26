@@ -9,7 +9,7 @@
  * the Window quits neither, and a click on the Dock icon brings the Window back.
  */
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from "electron";
-import type { IpcMainInvokeEvent, OpenDialogOptions } from "electron";
+import type { OpenDialogOptions } from "electron";
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -20,11 +20,11 @@ import { startHostProcess } from "./host-process.ts";
 import type { HostProcess } from "./host-process.ts";
 import { serveInterface } from "./interface.ts";
 import {
+  assertFromInterface,
   contentSecurityPolicy,
   interfaceSchemeSettings,
   interfaceUrl,
-  isInterface,
-  refusePermissions,
+  refuseRequests,
   secureShell,
   windowPreferences,
 } from "./safety.ts";
@@ -67,7 +67,8 @@ if (!visible) {
 }
 
 let quitting = false;
-// The running Host, from when it gave out its address until its process has ended.
+let failed = false;
+// The Host, from its start until its process has ended.
 let host: HostProcess | null = null;
 let hostStopping = false;
 app.on("before-quit", () => {
@@ -76,8 +77,16 @@ app.on("before-quit", () => {
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => app.quit());
 }
-// The Host is stopped, and the Shell waits for it to end, before the Shell ends; a quit
-// asked for again meanwhile waits too.
+// A Shell that cannot go on says why and quits, with an exit code that says it failed.
+const fail = (reason: string) => {
+  if (!failed) {
+    failed = true;
+    report(reason);
+  }
+  app.quit();
+};
+// The Host is stopped, also while it is still starting, and the Shell waits for it to end
+// before it ends itself; a quit asked for again meanwhile waits too.
 app.on("will-quit", (event) => {
   if (host !== null) {
     event.preventDefault();
@@ -89,31 +98,38 @@ app.on("will-quit", (event) => {
     return;
   }
   rmSync(debuggingPortFile, { force: true });
+  if (failed) {
+    event.preventDefault();
+    app.exit(1);
+  }
 });
 // On macOS the Window is hidden instead, and the Shell runs on; elsewhere this quits.
 app.on("window-all-closed", () => app.quit());
 
 // Runs once Electron is ready. Not awaited at the top of this module: Electron is ready
 // only after a main module's top-level awaits have ended, so that would wait forever.
-const openWindow = async () => {
+const startShell = async () => {
   writeFileSync(debuggingPortFile, `${readFileSync(chromiumPortFile, "utf8").split("\n")[0]}\n`);
-  refusePermissions(session.defaultSession);
+  refuseRequests(session.defaultSession);
 
   // The Window's access lives in this process's memory, in the Host's and in the page's.
   const access = randomBytes(32).toString("base64url");
-  const started = await startHostProcess({ program: paths.hostProgram, dataFolder, access });
+  const started = startHostProcess({ program: paths.hostProgram, dataFolder, access });
   host = started;
   void started.ended.then((code) => {
     host = null;
     if (hostStopping) {
       report(`the Host ended with ${code}.`);
     } else {
-      report(`the Host ended by itself with ${code}; the Shell ends too.`);
-      app.quit();
+      fail(`the Host ended by itself with ${code}; the Shell ends too.`);
     }
   });
+  const hostUrl = await started.address;
+  if (quitting) {
+    return;
+  }
 
-  serveInterface(paths.interfaceBuild, contentSecurityPolicy(started.url));
+  serveInterface(paths.interfaceBuild, contentSecurityPolicy(hostUrl));
 
   const window = new BrowserWindow({
     width: 1100,
@@ -122,22 +138,12 @@ const openWindow = async () => {
     webPreferences: windowPreferences(paths.preload),
   });
 
-  // The channel answers the Window's interface only, in its main frame.
-  const fromInterface = (event: IpcMainInvokeEvent) => {
-    if (
-      event.sender !== window.webContents ||
-      event.senderFrame !== window.webContents.mainFrame ||
-      !isInterface(event.senderFrame.url)
-    ) {
-      throw new Error("The Shell's channel answers the Window's interface only.");
-    }
-  };
   ipcMain.handle(channelMessages.hostAddress, (event) => {
-    fromInterface(event);
-    return { url: started.url, access };
+    assertFromInterface(event, window);
+    return { url: hostUrl, access };
   });
   ipcMain.handle(channelMessages.pickFolder, async (event) => {
-    fromInterface(event);
+    assertFromInterface(event, window);
     const options: OpenDialogOptions = { properties: ["openDirectory", "createDirectory"] };
     const picked = visible
       ? await dialog.showOpenDialog(window, options)
@@ -165,12 +171,9 @@ const openWindow = async () => {
   await window.loadURL(interfaceUrl);
 };
 
-// A Shell that cannot open its Window ends; a Host it started then ends with it.
 app
   .whenReady()
-  .then(openWindow)
+  .then(startShell)
   .catch((error: unknown) => {
-    report(error instanceof Error ? error.message : String(error));
-    rmSync(debuggingPortFile, { force: true });
-    app.exit(1);
+    fail(error instanceof Error ? error.message : String(error));
   });

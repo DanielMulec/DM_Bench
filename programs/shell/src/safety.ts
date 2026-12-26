@@ -4,7 +4,14 @@
  * the connection to its Host, and the Shell's channel, and nothing else.
  */
 import { app, shell } from "electron";
-import type { CustomScheme, Session, WebContents, WebPreferences } from "electron";
+import type {
+  BrowserWindow,
+  CustomScheme,
+  IpcMainInvokeEvent,
+  Session,
+  WebContents,
+  WebPreferences,
+} from "electron";
 
 /** The interface is served under its own scheme, never from `file:`. */
 export const interfaceScheme = "dm-bench";
@@ -96,8 +103,11 @@ export const secureShell = (): void => {
   });
 };
 
-/** Every permission request and check of the page refused, devices and screen capture too. */
-export const refusePermissions = (session: Session): void => {
+/**
+ * Every permission request and check of the page refused, devices and screen capture too,
+ * and every download.
+ */
+export const refuseRequests = (session: Session): void => {
   session.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);
   });
@@ -106,6 +116,21 @@ export const refusePermissions = (session: Session): void => {
   session.setDisplayMediaRequestHandler((_request, callback) => {
     callback(null);
   });
+  session.on("will-download", (event) => {
+    event.preventDefault();
+  });
+};
+
+/** The Shell's channel answers the Window's interface only, in its main frame. */
+export const assertFromInterface = (event: IpcMainInvokeEvent, window: BrowserWindow): void => {
+  const contents = window.webContents;
+  if (
+    event.sender !== contents ||
+    event.senderFrame !== contents.mainFrame ||
+    !isInterface(event.senderFrame.url)
+  ) {
+    throw new Error("The Shell's channel answers the Window's interface only.");
+  }
 };
 
 // Only web addresses are handed to the user's browser; no file, script or app address.
@@ -116,7 +141,8 @@ const openInBrowser = (address: string) => {
 };
 
 // Navigating away from the interface is refused, in the page and in any frame; a link that
-// leads away opens in the user's browser. A new window is refused the same way.
+// leads away opens in the user's browser. A new window is refused the same way. The page
+// cannot keep itself open when the Window closes.
 const keepToInterface = (contents: WebContents) => {
   contents.on("will-frame-navigate", (event) => {
     if (!isInterface(event.url)) {
@@ -132,6 +158,9 @@ const keepToInterface = (contents: WebContents) => {
     }
   });
   contents.on("will-attach-webview", (event) => {
+    event.preventDefault();
+  });
+  contents.on("will-prevent-unload", (event) => {
     event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {

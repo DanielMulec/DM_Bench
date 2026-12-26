@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -237,7 +238,7 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(inCore.status).not.toBe(0);
   });
 
-  it("fails an import into the Shell of a Module, of another program and of the Core's Host half, also through another file", () => {
+  it("fails an import into the Shell of a Module, of another program and of the Core's Host half, also through another file or the Client half", () => {
     const ofModule = copyOfWorkingTree();
     twoModules(ofModule);
     plant(ofModule, {
@@ -256,7 +257,18 @@ describe("the import check", { timeout: 60_000 }, () => {
       "programs/shell/src/probe.ts": 'export { startHost } from "./relay.ts";\n',
     });
 
-    for (const copy of [ofModule, ofProgram, ofHostHalf]) {
+    // A Host-only part of the Core, reached through the Core's Client half.
+    const throughClientHalf = copyOfWorkingTree();
+    plant(throughClientHalf, {
+      "packages/core/src/client/held.ts": `import "../projects.ts";\n${readFileSync(
+        join(repo, "packages/core/src/client/held.ts"),
+        "utf8",
+      )}`,
+      "programs/shell/src/probe.ts":
+        'export type { ShellChannel } from "../../../packages/core/src/client.ts";\n',
+    });
+
+    for (const copy of [ofModule, ofProgram, ofHostHalf, throughClientHalf]) {
       const { output, status } = importCheck(copy);
 
       expect(output).toContain("shell-imports-no-module-or-host: programs/shell/src/probe.ts");

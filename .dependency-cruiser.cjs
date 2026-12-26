@@ -99,11 +99,12 @@ module.exports = {
     {
       name: "shell-imports-no-module-or-host",
       comment:
-        "The Shell imports no Module, no other program and nothing of the Host's code, also through another file: it starts the Host program as a process and loads the interface build (ADR 0005).",
+        "The Shell imports no Module, no other program and nothing of the Host's code, also through another file: it starts the Host program as a process and loads the interface build (ADR 0005). Of the Core it reaches only the Client half, for the channel's shape, with the shapes that half stands on.",
       severity: "error",
       from: { path: "^programs/shell/" },
       to: {
-        path: String.raw`^(modules/|programs/(?!shell/)|packages/core/src/host\.ts$)`,
+        path: String.raw`^(modules/|programs/(?!shell/)|packages/core/)`,
+        pathNot: String.raw`^packages/core/src/(client\.ts$|client/|shapes\.ts$)`,
         reachable: true,
       },
     },
