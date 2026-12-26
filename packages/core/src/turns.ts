@@ -133,13 +133,16 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
     return yield* Effect.interrupt;
   }
-  yield* end(
+  if (turn.end !== null) {
+    return;
+  }
+  // The Turn failed without the Harness's own words: the message of a Turn's end is only
+  // ever the Harness's, and what went wrong is logged for whoever looks into it.
+  yield* Effect.logWarning(
     Exit.isFailure(reported)
-      ? {
-          reason: "failed",
-          message: `The Harness Adapter failed: ${Cause.pretty(reported.cause)}`,
-          usage: null,
-        }
-      : { reason: "failed", message: "The Harness stopped without ending the Turn.", usage: null },
+      ? "The Harness Adapter failed."
+      : "The Harness stopped without ending the Turn.",
+    ...(Exit.isFailure(reported) ? [reported.cause] : []),
   );
+  yield* end({ reason: "failed", message: null, usage: null });
 });

@@ -548,7 +548,7 @@ describe("the session view", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(messageBoxIn(window)).toHaveValue("");
     const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
-    // Claude Code remembered the code word of the first message.
+    // The Harness remembered the code word of the first message.
     await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
     expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
   });
@@ -598,7 +598,7 @@ describe("the session view", () => {
   });
 
   it("shows the Session as the Host holds it once the lost connection is back, with no item twice and none missing", async () => {
-    const { host, items, playUntil, sessionId, window } = await sessionInWindow();
+    const { host, items, playUntil, sessionId, shownAnswer, window } = await sessionInWindow();
     await sendIn(window, await commands.recordedMessage());
     await playUntil(answerArriving);
 
@@ -615,6 +615,10 @@ describe("the session view", () => {
     const saved = await savedSession(back, sessionId());
     expect(items().map((item) => item.id)).toEqual(saved?.items.map((item) => item.id));
     expect(new Set(items().map((item) => item.id)).size).toBe(items().length);
+    const answer = answerOf(saved?.items ?? []);
+    expect(shownText(shownAnswer())).toBe(
+      answer?.content._tag === "AnswerText" ? visibleText(answer.content.text) : undefined,
+    );
   });
 });
 

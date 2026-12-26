@@ -145,8 +145,8 @@ export class TurnUsage extends Schema.Class<TurnUsage, { readonly brand: unique 
   /** Input tokens written to the Model's cache. */
   cacheWriteTokens: Schema.Int,
   models: Schema.Array(Schema.String),
-  /** The tokens of all work beside the main agent's. */
-  otherTokens: Schema.Int,
+  /** The tokens of all work beside the main agent's, or null when the Harness did not say. */
+  otherTokens: Schema.NullOr(Schema.Int),
 }) {}
 
 export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>("Turn")({

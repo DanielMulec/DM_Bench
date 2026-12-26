@@ -42,16 +42,28 @@ const isModelTokens = (value: unknown): value is ModelTokens =>
   "cacheCreationInputTokens" in value &&
   typeof value.cacheCreationInputTokens === "number";
 
-// What each Model used in this Turn. `modelUsage` carries what a resumed conversation used
-// before, so the figures since the last result are read where Claude Code gives them.
-const modelsOf = (message: ResultMessage): ReadonlyArray<readonly [string, ModelTokens]> => {
+/**
+ * What each Model used in this Turn, or null when Claude Code did not say. `modelUsage`
+ * carries what a resumed conversation used before, so on a resumed Turn only the figures
+ * since the last result tell this Turn's own.
+ */
+const modelsOf = (
+  message: ResultMessage,
+  resumed: boolean,
+): ReadonlyArray<readonly [string, ModelTokens]> | null => {
   const sinceLast: unknown =
     "model_usage_since_last_result" in message ? message.model_usage_since_last_result : null;
-  const perModel: object =
-    typeof sinceLast === "object" && sinceLast !== null ? sinceLast : message.modelUsage;
-  return Object.entries(perModel).flatMap(([model, tokens]: [string, unknown]) =>
-    isModelTokens(tokens) ? [[model, tokens] as const] : [],
-  );
+  const perModel: object | null =
+    typeof sinceLast === "object" && sinceLast !== null
+      ? sinceLast
+      : resumed
+        ? null
+        : message.modelUsage;
+  return perModel === null
+    ? null
+    : Object.entries(perModel).flatMap(([model, tokens]: [string, unknown]) =>
+        isModelTokens(tokens) ? [[model, tokens] as const] : [],
+      );
 };
 
 const sumOf = (tokens: ModelTokens): number =>
@@ -63,23 +75,29 @@ const sumOf = (tokens: ModelTokens): number =>
 /**
  * The usage totals of a Turn (ADR 0026): the main agent's tokens as Claude Code counts them
  * for its main loop, the Models that worked, and the tokens of everything else they did.
+ * When Claude Code gives no figures of this Turn alone, the Models are those that answered
+ * in it, and the other work is unknown.
  */
-const usageOf = (message: ResultMessage): TurnUsage => {
+const usageOf = (
+  message: ResultMessage,
+  resumed: boolean,
+  answeredBy: ReadonlySet<string>,
+): TurnUsage => {
   const main: ModelTokens = {
     inputTokens: message.usage.input_tokens,
     outputTokens: message.usage.output_tokens,
     cacheReadInputTokens: message.usage.cache_read_input_tokens,
     cacheCreationInputTokens: message.usage.cache_creation_input_tokens,
   };
-  const models = modelsOf(message);
-  const all = models.reduce((total, [, tokens]) => total + sumOf(tokens), 0);
+  const models = modelsOf(message, resumed);
+  const all = models?.reduce((total, [, tokens]) => total + sumOf(tokens), 0) ?? null;
   return new TurnUsage({
     inputTokens: main.inputTokens,
     outputTokens: main.outputTokens,
     cacheReadTokens: main.cacheReadInputTokens,
     cacheWriteTokens: main.cacheCreationInputTokens,
-    models: models.map(([model]) => model),
-    otherTokens: Math.max(0, all - sumOf(main)),
+    models: models?.map(([model]) => model) ?? [...answeredBy],
+    otherTokens: all === null ? null : Math.max(0, all - sumOf(main)),
   });
 };
 
@@ -93,8 +111,16 @@ export class Translation {
   // The text so far of each text block that is still streaming.
   readonly #openTexts = new Map<string, string>();
 
-  constructor(messageId: string) {
+  readonly #resumed: boolean;
+  // The Models that answered in the main conversation.
+  readonly #answeredBy = new Set<string>();
+  // The words of the last error message Claude Code made up, for a result that names none.
+  #errorWords: string | null = null;
+
+  /** `resumed` tells whether the Turn resumed a Harness Conversation. */
+  constructor(messageId: string, resumed: boolean) {
     this.#messageId = messageId;
+    this.#resumed = resumed;
   }
 
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
@@ -181,8 +207,13 @@ export class Translation {
     // A message Claude Code makes up for an error, such as a missing sign-in, is no answer:
     // its words end the Turn, with the result.
     if (message.error !== undefined) {
+      const words = message.message.content.flatMap((block) =>
+        block.type === "text" ? [block.text] : [],
+      );
+      this.#errorWords = words.length > 0 ? words.join("\n") : this.#errorWords;
       return [];
     }
+    this.#answeredBy.add(message.message.model);
     const messageId = message.message.id;
     const first = this.#blocksDelivered.get(messageId) ?? 0;
     this.#blocksDelivered.set(messageId, first + message.message.content.length);
@@ -204,16 +235,15 @@ export class Translation {
   }
 
   #result(message: ResultMessage): HarnessReport {
-    const usage = usageOf(message);
-    if (message.subtype === "success") {
-      return message.is_error
-        ? { _tag: "TurnEnded", reason: "failed", message: message.result, usage }
-        : { _tag: "TurnEnded", reason: "completed", message: null, usage };
+    const usage = usageOf(message, this.#resumed, this.#answeredBy);
+    if (message.subtype === "success" && !message.is_error) {
+      return { _tag: "TurnEnded", reason: "completed", message: null, usage };
     }
+    const named = message.subtype === "success" ? message.result : message.errors.join("\n");
     return {
       _tag: "TurnEnded",
       reason: "failed",
-      message: message.errors.length > 0 ? message.errors.join("\n") : message.subtype,
+      message: named.trim().length > 0 ? named : (this.#errorWords ?? message.subtype),
       usage,
     };
   }

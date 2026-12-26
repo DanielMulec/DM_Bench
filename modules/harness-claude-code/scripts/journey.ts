@@ -100,7 +100,7 @@ export interface JourneyResult {
 }
 
 /** What the Session's stream has delivered so far, by id. */
-const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
+export const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
   items: new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item])),
   turns: new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn])),
 });

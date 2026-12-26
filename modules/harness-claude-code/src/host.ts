@@ -64,7 +64,7 @@ const runTurn =
   (start: TurnStart): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
       const { end, prompt } = promptOf(start);
-      const translation = new Translation(start.message.id);
+      const translation = new Translation(start.message.id, start.resume !== null);
       return sdk
         .query({
           prompt,

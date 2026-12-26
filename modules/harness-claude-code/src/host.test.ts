@@ -14,8 +14,10 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   Clock,
   DateTime,
+  Deferred,
   Effect,
   Exit,
+  Fiber,
   FileSystem,
   Option,
   Queue,
@@ -29,7 +31,7 @@ import { randomUUID } from "node:crypto";
 
 import { agentSdk, claudeCodeAdapter, harnessName } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
-import { readRecording, replayRecording } from "./recordings.ts";
+import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "plain-text-answer";
@@ -158,12 +160,6 @@ const send = (client: HostClient, sessionId: SessionId, text: string = recorded.
     yield* client.SendMessage({ sessionId, itemId, text });
     return itemId;
   });
-
-// The messages a recording was handed, one for each Turn, which a test sends to play it.
-const messagesOf = (name: string): ReadonlyArray<string> =>
-  readRecording(name).flatMap((entry) =>
-    "in" in entry && typeof entry.in.message.content === "string" ? [entry.in.message.content] : [],
-  );
 
 const wholeOf = (client: HostClient, sessionId: SessionId) =>
   Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
@@ -504,6 +500,35 @@ describe("the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
+    "stopping the Host waits a limited time for a Harness Adapter that does not stop, and then ends",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const run = yield* Scope.make();
+        const toldToStop = yield* Deferred.make<void>();
+        const client = yield* connect(
+          yield* hostOn(dataFolder, {
+            sdk: neverStopping(replayRecording(recording), toldToStop),
+          }).pipe(Scope.provide(run)),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+        yield* Deferred.await(toldToStop);
+        yield* TestClock.adjust("9 seconds");
+        const before = stopping.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        const stopped = yield* Fiber.await(stopping);
+
+        assert.isUndefined(before);
+        assert.isTrue(Exit.isSuccess(stopped));
+      }),
+  );
+
+  it.effect(
     "a Client whose connection was lost opens the Session afresh when the Host is back: the Session as the Host holds it, no item twice, none missing",
     () =>
       Effect.gen(function* () {
@@ -547,7 +572,7 @@ describe("the Claude Code Harness Adapter", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const [first = "", second = ""] = messagesOf("second-turn");
+        const [first = "", second = ""] = recordedMessages("second-turn");
         const hostOnSecondTurn = hostOn(dataFolder, { sdk: replayRecording("second-turn") });
         const sessionId = yield* Effect.scoped(
           Effect.gen(function* () {
@@ -600,7 +625,7 @@ describe("the Claude Code Harness Adapter", () => {
         );
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
-        const [message = ""] = messagesOf("failing-turn");
+        const [message = ""] = recordedMessages("failing-turn");
         yield* send(client, sessionId, message);
         yield* playToTheEnd(client, sessionId, follower);
 
@@ -670,3 +695,14 @@ const watchedSdk = (sdk: AgentSdk) => {
   };
   return { sdk: watched, ended };
 };
+
+/**
+ * The Agent SDK of a recording, whose query never finishes stopping once it is ended; it
+ * completes `toldToStop` when it is.
+ */
+const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): AgentSdk => ({
+  query: (params) =>
+    sdk
+      .query(params)
+      .pipe(Stream.ensuring(Effect.andThen(Deferred.succeed(toldToStop, undefined), Effect.never))),
+});

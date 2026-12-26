@@ -8,10 +8,12 @@ import {
   Context,
   Duration,
   Effect,
+  Exit,
   Fiber,
   FiberSet,
   Layer,
   Option,
+  Scope,
   Semaphore,
 } from "effect";
 import { randomUUID } from "node:crypto";
@@ -58,11 +60,16 @@ export class Sending extends Context.Service<
       const slot = yield* HarnessSlot;
       const projects = yield* Projects;
       const records = yield* SessionRecords;
-      // The running Turns. When the Host stops, each is told to stop its Harness, and the
-      // Host waits a limited time for them.
-      const running = yield* FiberSet.make<void>();
+      // The running Turns, in a scope of their own. When the Host stops, each is told to stop
+      // its Harness, and the Host waits for them a limited time only: the closing goes on by
+      // itself while the Host ends.
+      const turnsScope = yield* Scope.make();
+      const running = yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope));
       yield* Effect.addFinalizer(() =>
-        FiberSet.clear(running).pipe(Effect.timeoutOption(stopGrace), Effect.asVoid),
+        Effect.forkDetach(Scope.close(turnsScope, Exit.void)).pipe(
+          Effect.flatMap((closing) => Effect.timeoutOption(Fiber.await(closing), stopGrace)),
+          Effect.asVoid,
+        ),
       );
       // The last Turn of each Session, which a new Turn waits for: a Turn's end is saved
       // before its Harness Adapter has stopped what it ran.
@@ -135,7 +142,8 @@ export class Sending extends Context.Service<
               ),
             ),
           );
-        const before = lastTurns.get(message.sessionId);
+        const sessionId = message.sessionId;
+        const before = lastTurns.get(sessionId);
         const turnRun = runTurn({
           sessionId: message.sessionId,
           adapter: harness.adapter,
@@ -148,16 +156,21 @@ export class Sending extends Context.Service<
           conversation,
           message: userMessage,
         }).pipe(Effect.provideService(SessionRecords, records));
-        lastTurns.set(
-          message.sessionId,
-          yield* FiberSet.run(
-            running,
-            before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
-          ),
+        const fiber = yield* FiberSet.run(
+          running,
+          before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
         );
+        lastTurns.set(sessionId, fiber);
+        fiber.addObserver(() => {
+          if (lastTurns.get(sessionId) === fiber) {
+            lastTurns.delete(sessionId);
+          }
+        });
       });
 
-      const send = (message: Message) => taking.withPermit(take(message));
+      // A message that was saved always starts its Turn, also when its Client goes away
+      // meanwhile; otherwise its open Turn would refuse every later message.
+      const send = (message: Message) => taking.withPermit(Effect.uninterruptible(take(message)));
 
       return Sending.of({ send });
     }),

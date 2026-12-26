@@ -103,20 +103,24 @@ const claudeProcess = () => {
     started.once("exit", onExit);
     return Effect.sync(() => started.off("exit", onExit));
   });
+  // Kills what is left of the process group: Claude Code, if it still runs, and whatever it
+  // started that did not end with it. A group that is gone already is left as it is.
   const killGroup = Effect.sync(() => {
     const pid = child?.pid;
-    if (pid !== undefined && child !== undefined && running(child)) {
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
+    if (pid === undefined) {
+      return;
+    }
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // No process of the group is left.
     }
   });
-  // Waits a limited time for the process to end, and kills it with what it started then.
+  // Waits a limited time for the process to end, kills it with what it started then, and
+  // kills whatever it started that outlived it.
   const awaitEnd = Effect.flatMap(Effect.timeoutOption(ended, processGrace), (done) =>
     Option.isSome(done)
-      ? Effect.void
+      ? killGroup
       : Effect.andThen(killGroup, Effect.timeoutOption(ended, Duration.seconds(1))),
   ).pipe(Effect.asVoid);
   return { start, awaitEnd, stderr: () => stderr.trim() };

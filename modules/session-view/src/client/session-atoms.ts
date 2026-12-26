@@ -34,7 +34,7 @@ export type ShownItem =
   | { readonly _tag: "Pending"; readonly message: PendingMessage };
 
 // The ends of a Turn the user has to be told about: it failed, or DM Bench's stop cut it.
-const toldEnds = new Set(["failed", "hostStopped"]);
+const noticedEndReasons = new Set(["failed", "hostStopped"]);
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
@@ -47,14 +47,14 @@ export const shownItems = (
 ): ReadonlyArray<ShownItem> => {
   const saved = record?.items ?? [];
   const lastOfTurn = new Map(saved.map((item) => [item.turnId, item.id]));
-  const told = new Map(
+  const turnsWithNotice = new Map(
     (record?.turns ?? [])
-      .filter((turn) => turn.end !== null && toldEnds.has(turn.end.reason))
+      .filter((turn) => turn.end !== null && noticedEndReasons.has(turn.end.reason))
       .map((turn) => [turn.id, turn]),
   );
   return [
     ...saved.flatMap((item): ReadonlyArray<ShownItem> => {
-      const turn = item.turnId === null ? undefined : told.get(item.turnId);
+      const turn = item.turnId === null ? undefined : turnsWithNotice.get(item.turnId);
       return turn !== undefined && lastOfTurn.get(item.turnId) === item.id
         ? [
             { _tag: "Saved", item },

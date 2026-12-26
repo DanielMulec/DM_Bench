@@ -73,6 +73,12 @@ export const readRecording = (name: string): ReadonlyArray<Entry> =>
     .filter((line) => line.trim().length > 0)
     .flatMap((line) => entryOf(decodeLine(line)));
 
+/** The messages the recording with that name was handed, one for each Turn, in their order. */
+export const recordedMessages = (name: string): ReadonlyArray<string> =>
+  readRecording(name).flatMap((entry) =>
+    "in" in entry && typeof entry.in.message.content === "string" ? [entry.in.message.content] : [],
+  );
+
 // A message as delivered, with the recorded ids of the messages handed in replaced by the
 // ids of the messages handed in now.
 const withIds = (message: SDKMessage, ids: ReadonlyMap<string, string>): SDKMessage => {

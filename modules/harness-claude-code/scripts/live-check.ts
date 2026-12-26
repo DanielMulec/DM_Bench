@@ -12,7 +12,7 @@ import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
-import { cheapestModel, liveJourney } from "./journey.ts";
+import { cheapestModel, heldOf, liveJourney } from "./journey.ts";
 import type { JourneyResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
@@ -36,16 +36,6 @@ const numberOf = (update: JourneyResult["updates"][number]): number =>
 const textOf = (item: SessionItem | undefined): string =>
   item?.content._tag === "AnswerText" ? item.content.text : "";
 
-// The Session as the stream delivered it, by id.
-const heldOf = (result: JourneyResult) => ({
-  items: new Map(
-    result.updates.flatMap((update) => update.items).map((item) => [item.id, item] as const),
-  ),
-  turns: new Map(
-    result.updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn] as const),
-  ),
-});
-
 const streamChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   const numbers = result.updates.map(numberOf);
   return [
@@ -63,7 +53,7 @@ const processChecks = (result: JourneyResult): ReadonlyArray<Check> => [
 ];
 
 const rememberingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
-  const { items, turns } = heldOf(result);
+  const { items, turns } = heldOf(result.updates);
   const ordered = [...turns.values()];
   const answersOf = (turnId: string | undefined) =>
     [...items.values()].filter(

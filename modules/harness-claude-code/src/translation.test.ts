@@ -1,0 +1,72 @@
+/**
+ * The translation of Claude Code's messages where the recordings show no case of their own:
+ * real recorded messages, with what a case changes taken out of them.
+ */
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { HarnessReport } from "@dm-bench/core/host";
+import { assert, describe, it } from "@effect/vitest";
+
+import { readRecording } from "./recordings.ts";
+import { Translation } from "./translation.ts";
+
+const delivered = (name: string): ReadonlyArray<SDKMessage> =>
+  readRecording(name).flatMap((entry) => ("out" in entry ? [entry.out] : []));
+
+// The messages of one query of a recording: its first or its last.
+const queryOf = (name: string, which: "first" | "last"): ReadonlyArray<SDKMessage> => {
+  const all = delivered(name);
+  const inits = all.flatMap((message, index) =>
+    message.type === "system" && message.subtype === "init" ? [index] : [],
+  );
+  const start = (which === "first" ? inits[0] : inits.at(-1)) ?? 0;
+  const next = inits.find((index) => index > start) ?? all.length;
+  return all.slice(start, next);
+};
+
+const turnEnd = (reports: ReadonlyArray<HarnessReport>) =>
+  reports.find((report) => report._tag === "TurnEnded");
+
+const translated = (messages: ReadonlyArray<SDKMessage>, resumed: boolean) => {
+  const translation = new Translation("a-message", resumed);
+  return messages.flatMap((message) => translation.read(message));
+};
+
+describe("the translation of Claude Code's messages", () => {
+  it("leaves a resumed Turn's other work unknown when Claude Code gives only figures that carry earlier Turns", () => {
+    const messages = queryOf("second-turn", "last").map((message) => {
+      if (message.type !== "result") {
+        return message;
+      }
+      const { model_usage_since_last_result: _sinceLast, ...withoutSinceLast } =
+        message as typeof message & {
+          readonly model_usage_since_last_result?: unknown;
+        };
+      return withoutSinceLast;
+    });
+
+    const end = turnEnd(translated(messages, true));
+
+    assert.strictEqual(end?._tag === "TurnEnded" ? end.usage?.otherTokens : undefined, null);
+    assert.deepStrictEqual(end?._tag === "TurnEnded" ? end.usage?.models : undefined, [
+      "claude-haiku-5-5",
+    ]);
+    assert.strictEqual(end?._tag === "TurnEnded" ? end.usage?.cacheWriteTokens : undefined, 52);
+  });
+
+  it("ends a Turn whose error result names no error in the words of the error message Claude Code made up", () => {
+    const messages = queryOf("failing-turn", "first").map((message): SDKMessage => {
+      if (message.type !== "result" || message.subtype !== "success") {
+        return message;
+      }
+      const { result: _result, is_error: _isError, ...rest } = message;
+      return { ...rest, subtype: "error_during_execution" as const, is_error: true, errors: [] };
+    });
+
+    const end = turnEnd(translated(messages, false));
+
+    assert.deepStrictEqual(end?._tag === "TurnEnded" ? [end.reason, end.message] : undefined, [
+      "failed",
+      "Not logged in · Please run /login",
+    ]);
+  });
+});

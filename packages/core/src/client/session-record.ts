@@ -45,8 +45,18 @@ const missed: Step = { _tag: "Missed" };
 export const reopenInterval = Duration.millis(250);
 
 // The connection's own failure: the Host could not be reached, or the connection was lost.
+// A defect of the protocol, such as an answer that cannot be read, is no such failure.
 const isConnectionLost = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && "_tag" in error && error._tag === "RpcClientError";
+  typeof error === "object" &&
+  error !== null &&
+  "_tag" in error &&
+  error._tag === "RpcClientError" &&
+  "reason" in error &&
+  typeof error.reason === "object" &&
+  error.reason !== null &&
+  "_tag" in error.reason &&
+  typeof error.reason._tag === "string" &&
+  error.reason._tag.startsWith("Socket");
 
 /**
  * Follows a Session through `open`, which opens it on the Host: the record after the whole
