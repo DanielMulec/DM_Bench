@@ -15,7 +15,7 @@ import { argv } from "node:process";
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
-import { liveJourney, useCheapestModel } from "./journey.ts";
+import { cheapestModel, liveJourney } from "./journey.ts";
 
 // What a recording leaves out: the account's usage and limits, and what lists this Mac's
 // hooks, Skills, Plugins and commands.
@@ -69,7 +69,8 @@ const program = Effect.gen(function* () {
   if (name === undefined || message === undefined || !/^[a-z0-9-]+$/u.test(name)) {
     return yield* new Usage({ message: "Run it as: node scripts/record.ts <name> <message>" });
   }
-  useCheapestModel();
+  // The cheapest Model, unless the one who records names another.
+  process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
   const result = yield* Effect.scoped(liveJourney(recordingThrough(agentSdk, entries), message));
   const init = entries.flatMap((entry) =>

@@ -269,11 +269,13 @@ export class SessionRecords extends Context.Service<
         });
       });
 
+      // A change that is saved is also told, also when the saver is interrupted.
       const save = (sessionId: SessionId, changes: Changes) =>
         saving.withPermit(
           sql.withTransaction(write(sessionId, changes)).pipe(
             Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
             Effect.tap((change) => PubSub.publish(published, { sessionId, change })),
+            Effect.uninterruptible,
           ),
         );
 

@@ -14,7 +14,7 @@ One JSON object per line:
 - `{"t": …, "in": …}` for each message the Harness Adapter handed to the Agent SDK.
 - `{"t": …, "out": …}` for each message the Agent SDK delivered, as it delivered it.
 
-`t` is the time in milliseconds since the query started. On playback, a recording takes each message handed in where it took one and puts that message's id in place of the recorded id, so that Claude Code's copy of the message lands on the Session Item the test sent.
+`t` is the time in milliseconds since the query started. On playback, a recording takes each message handed in where it took one, fails when its text is not the recorded text, and puts that message's id in place of the recorded id, so that Claude Code's copy of the message lands on the Session Item the test sent. A test therefore sends the recorded message.
 
 ## Making a recording
 
@@ -34,4 +34,4 @@ After making a recording:
 2. Run `pnpm check`. A test that reads the recording may need the new text, the new times or the new ids.
 3. Add it to the table above.
 
-When Claude Code changes the form of its messages, make the recordings again, and run the live check (`pnpm run live-check`) to find what the recordings do not show.
+When Claude Code changes the form of its messages, make the recordings again, and run the live check (`pnpm run live-check`, always on `haiku`) to find what the recordings do not show.

@@ -2,10 +2,10 @@
  * The open Session as the session view holds it: the Session Record as the Host saved it,
  * and the messages the user sent that the Host's copy has not yet replaced.
  */
-import { followSession, WindowClient } from "@dm-bench/core/client";
+import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionItem } from "@dm-bench/core/shapes";
+import type { SendRefusal, SessionItem } from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
 
@@ -15,9 +15,13 @@ export interface PendingMessage {
   readonly text: string;
 }
 
-/** Why a message was not sent: the Host refused it, or the Host could not be reached. */
+/**
+ * Why a message was not sent: the Host refused it for a reason of its own or refused the
+ * access, or the Host could not be reached; the last two in the words they were reported in.
+ */
 export type NotSent =
-  | { readonly _tag: "Refused"; readonly detail: string }
+  | { readonly _tag: "Refused"; readonly reason: SendRefusal }
+  | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
 /** What the session view shows: the Host's Session Items, then the messages still on their way. */
@@ -41,6 +45,21 @@ export const shownItems = (
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
+const notSentOf = (
+  failure:
+    | { readonly _tag: "SendRefused"; readonly reason: SendRefusal }
+    | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+): NotSent => {
+  switch (failure._tag) {
+    case "SendRefused":
+      return { _tag: "Refused", reason: failure.reason };
+    case "AccessRefused":
+      return { _tag: "AccessRefused", detail: failure.message };
+    case "RpcClientError":
+      return { _tag: "NotReached", detail: failure.message };
+  }
+};
+
 const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   // Followed while the Session is shown.
   const record = runtime.atom(
@@ -51,28 +70,28 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     ),
   );
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
+  const forget = (id: SessionItemId, get: Atom.FnContext) =>
+    Effect.sync(() =>
+      get.set(
+        pending,
+        get(pending).filter((message) => message.id !== id),
+      ),
+    );
   const send = Atom.keepAlive(
-    runtime.fn((text: string, get) =>
-      Effect.gen(function* () {
-        const id = SessionItemId.make(globalThis.crypto.randomUUID());
-        get.set(pending, [...get(pending), { id, text }]);
-        const { client } = yield* connection;
-        yield* client.SendMessage({ sessionId: ref.sessionId, itemId: id, text }).pipe(
-          Effect.mapError((failure): NotSent =>
-            failure._tag === "RpcClientError"
-              ? { _tag: "NotReached", detail: failure.message }
-              : { _tag: "Refused", detail: failure.message },
-          ),
-          Effect.tapError(() =>
-            Effect.sync(() =>
-              get.set(
-                pending,
-                get(pending).filter((message) => message.id !== id),
-              ),
-            ),
-          ),
-        );
-      }),
+    runtime.fn(
+      (text: string, get) =>
+        Effect.gen(function* () {
+          const id = SessionItemId.make(globalThis.crypto.randomUUID());
+          get.set(pending, [...get(pending), { id, text }]);
+          const { client } = yield* connection;
+          yield* client.SendMessage({ sessionId: ref.sessionId, itemId: id, text }).pipe(
+            Effect.mapError(notSentOf),
+            // A message that was not sent, or whose sending was cut off, is no longer shown.
+            Effect.onError(() => forget(id, get)),
+          );
+        }),
+      // Each message is sent to its end; a later one does not cut off an earlier one.
+      { concurrent: true },
     ),
   );
   return { record, pending, send };
@@ -84,7 +103,7 @@ export type SessionAtoms = ReturnType<typeof makeFor>;
 export const makeSessionAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {
   const made = new Map<string, SessionAtoms>();
   return (ref: SessionRef): SessionAtoms => {
-    const key = `${ref.hostId}/${ref.sessionId}`;
+    const key = sessionKey(ref);
     const existing = made.get(key);
     if (existing !== undefined) {
       return existing;

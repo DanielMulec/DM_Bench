@@ -10,7 +10,7 @@ import { NodeRuntime } from "@effect/platform-node";
 import { Console, Data, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
-import { liveJourney, useCheapestModel } from "./journey.ts";
+import { cheapestModel, liveJourney } from "./journey.ts";
 import type { JourneyResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
@@ -59,7 +59,8 @@ const checks = (result: JourneyResult): ReadonlyArray<readonly [string, boolean]
 };
 
 const program = Effect.gen(function* () {
-  useCheapestModel();
+  // Claude Code's own setting for the Model, so that the check runs on the cheapest one.
+  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(
     `Live check against the real Claude Code on ${process.env["ANTHROPIC_MODEL"]}…`,
   );

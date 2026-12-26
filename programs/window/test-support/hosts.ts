@@ -6,7 +6,11 @@
  * which run here, in Node.
  */
 import { startHost as startCoreHost } from "@dm-bench/core/host";
-import { plainTextAnswer, replayingHostModules } from "@dm-bench/host-program/test-modules";
+import {
+  plainTextAnswer,
+  recordedMessage,
+  replayingHostModules,
+} from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes } from "node:crypto";
@@ -45,18 +49,25 @@ export const startHost = async (options: HostOptions = {}): Promise<RunningHost>
   throwaway.add(dataFolder);
   const access = randomBytes(24).toString("base64url");
   const recording = options.recording === undefined ? plainTextAnswer : options.recording;
-  const runtime = ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" }));
-  const scope = await runtime.runPromise(Scope.make());
-  const host = await runtime.runPromise(
-    startCoreHost({
-      dataFolder,
-      port: 0,
-      access: Redacted.make(access),
-      modules: recording === null ? [] : replayingHostModules(recording),
-    }).pipe(Scope.provide(scope)),
-  );
-  running.set(host.url, { runtime, scope });
-  return { url: host.url, access, dataFolder };
+  const started: Started = {
+    runtime: ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" })),
+    scope: Scope.makeUnsafe(),
+  };
+  try {
+    const host = await started.runtime.runPromise(
+      startCoreHost({
+        dataFolder,
+        port: 0,
+        access: Redacted.make(access),
+        modules: recording === null ? [] : replayingHostModules(recording),
+      }).pipe(Scope.provide(started.scope)),
+    );
+    running.set(host.url, started);
+    return { url: host.url, access, dataFolder };
+  } catch (error) {
+    await stop(started);
+    throw error;
+  }
 };
 
 /** Moves a Host's clock on, running everything that was due by then. */
@@ -65,8 +76,11 @@ export const advanceClock = async (url: string, millis: number): Promise<void> =
 };
 
 const stop = async ({ runtime, scope }: Started) => {
-  await runtime.runPromise(Scope.close(scope, Exit.void));
-  await runtime.dispose();
+  try {
+    await runtime.runPromise(Scope.close(scope, Exit.void));
+  } finally {
+    await runtime.dispose();
+  }
 };
 
 /** Tells a Host to stop and waits until it has stopped. */
@@ -93,4 +107,6 @@ export const hostCommands = {
   advanceClock: (_context: unknown, url: string, millis: number) => advanceClock(url, millis),
   stopHost: (_context: unknown, url: string) => stopHost(url),
   endHosts: () => endHosts(),
+  recordedMessage: (_context: unknown, recording?: string) =>
+    recordedMessage(recording ?? plainTextAnswer),
 };

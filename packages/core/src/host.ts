@@ -36,7 +36,6 @@ import {
 export type { Migration } from "./database/database.ts";
 export { coreMigrations } from "./database/migrations.ts";
 export type * from "./harness-contract.ts";
-export { textSaveInterval } from "./turns.ts";
 
 /** What a Module brings to the Host. The Core is handed its Modules as a list at start. */
 export interface HostModule {

@@ -17,34 +17,58 @@ import { realpathSync } from "node:fs";
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
 
-/** The cheapest Model, unless the one who runs the journey names another. */
-export const useCheapestModel = (): void => {
-  process.env["ANTHROPIC_MODEL"] ??= "haiku";
-};
+/** The cheapest Model. */
+export const cheapestModel = "haiku";
 
-/** The `claude` processes that descend from this process, as `ps` lists them. */
-export const claudeProcesses = (): ReadonlyArray<string> => {
-  const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+interface ProcessRow {
+  readonly pid: string;
+  readonly ppid: string;
+  readonly command: string;
+}
+
+const processes = (): ReadonlyArray<ProcessRow> =>
+  execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
     .split("\n")
     .flatMap((line) => {
       const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
-      return match === null ? [] : [{ pid: match[1], ppid: match[2], command: match[3] ?? "" }];
+      return match?.[1] === undefined || match[2] === undefined
+        ? []
+        : [{ pid: match[1], ppid: match[2], command: match[3] ?? "" }];
     });
-  const descendants = new Set([String(process.pid)]);
+
+// The processes below the given ones, the given ones included.
+const withDescendants = (rows: ReadonlyArray<ProcessRow>, roots: ReadonlySet<string>) => {
+  const below = new Set(roots);
   let grown = true;
   while (grown) {
     grown = false;
     for (const row of rows) {
-      if (row.pid !== undefined && !descendants.has(row.pid) && descendants.has(row.ppid ?? "")) {
-        descendants.add(row.pid);
+      if (!below.has(row.pid) && below.has(row.ppid)) {
+        below.add(row.pid);
         grown = true;
       }
     }
   }
-  return rows
-    .filter((row) => row.pid !== String(process.pid) && descendants.has(row.pid ?? ""))
-    .filter((row) => /(^|\/)claude(\s|$)/u.test(row.command))
-    .map((row) => `${row.pid} ${row.command}`);
+  return rows.filter((row) => below.has(row.pid));
+};
+
+const described = (row: ProcessRow) => `${row.pid} ${row.command}`;
+
+/**
+ * The `claude` processes that descend from this process, with every process they started,
+ * as `ps` lists them.
+ */
+export const claudeProcesses = (): ReadonlyArray<string> => {
+  const rows = processes();
+  const ours = withDescendants(rows, new Set([String(process.pid)]));
+  const claude = ours.filter((row) => /(^|\/)claude(\s|$)/u.test(row.command));
+  return withDescendants(rows, new Set(claude.map((row) => row.pid))).map(described);
+};
+
+/** Of the processes given as `claudeProcesses` described them, those that still run. */
+export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const now = new Set(processes().map(described));
+  return seen.filter((entry) => now.has(entry));
 };
 
 export interface JourneyResult {
@@ -54,7 +78,10 @@ export interface JourneyResult {
   readonly messageId: SessionItemId;
   /** The `claude` processes seen while the answer streamed. */
   readonly runningDuringTurn: ReadonlyArray<string>;
-  /** The `claude` processes left after the Host stopped. */
+  /**
+   * The processes left after the Host stopped: those seen while the answer streamed that
+   * still run, wherever they now hang, and any `claude` process still below this one.
+   */
   readonly leftAfterStop: ReadonlyArray<string>;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
@@ -105,7 +132,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (sdk: AgentSdk, te
     updates,
     messageId,
     runningDuringTurn,
-    leftAfterStop: claudeProcesses(),
+    leftAfterStop: [...new Set([...stillRunning(runningDuringTurn), ...claudeProcesses()])],
     workingFolder: paths,
   } satisfies JourneyResult;
 }, Effect.provide(NodeFileSystem.layer));

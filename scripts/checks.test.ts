@@ -323,10 +323,16 @@ describe("the lint", { timeout: 60_000 }, () => {
 
   it("fails a Harness's name in an identifier, a string, a text of the interface and an import path", () => {
     const [first = "", second = "", third = "", fourth = ""] = harnessNames;
+    const escaped = Array.from(
+      { length: first.length },
+      (_, index) => `\\u${first.charCodeAt(index).toString(16).padStart(4, "0")}`,
+    );
     const planted = {
       identifier: `export const ask${title(first)}Twice = 1;\n`,
       string: `export const label = "Working with ${title(second)} now";\n`,
-      interfaceText: `export const Label = () => <p>{"${third.toUpperCase()}_RUN"}</p>;\n`,
+      escapedTemplate: `export const label = \`Working with ${escaped.join("")}\`;\n`,
+      expression: `export const Label = () => <p>{"${third.toUpperCase()}_RUN"}</p>;\n`,
+      interfaceText: `// oxlint-disable-next-line react/jsx-no-literals\nexport const Label = () => <p>Working with ${title(first)}</p>;\n`,
       importPath: `export { Projects } from "@dm-bench/harness-${fourth}/host";\n`,
     };
     const results = Object.entries(planted).map(([name, content]) => {

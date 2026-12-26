@@ -5,10 +5,9 @@
  */
 import { Stream } from "effect";
 
-import type { Session, SessionChange, SessionItem, SessionUpdate, Turn } from "../shapes.ts";
+import type { SessionChange, SessionItem, SessionUpdate, Turn } from "../shapes.ts";
 
 export interface HeldRecord {
-  readonly session: Session;
   /** The number of the newest change applied. */
   readonly newestChange: number;
   /** The Session Items in their order. */
@@ -31,7 +30,6 @@ const replacedById = <A extends { readonly id: string }>(
 export const applyChange = (held: HeldRecord, change: SessionChange): HeldRecord | undefined =>
   change.number === held.newestChange + 1
     ? {
-        session: held.session,
         newestChange: change.number,
         items: replacedById(held.items, change.items).toSorted((a, b) => a.position - b.position),
         turns: replacedById(held.turns, change.turns),
@@ -56,7 +54,6 @@ export const followSession = <E, R>(
         const next =
           update._tag === "WholeSession"
             ? {
-                session: update.session,
                 newestChange: update.session.newestChange,
                 items: update.items,
                 turns: update.turns,

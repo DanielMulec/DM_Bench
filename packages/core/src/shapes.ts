@@ -207,8 +207,16 @@ export class SessionNotFound extends Schema.TaggedError<
   sessionId: SessionId,
 }) {}
 
-/** Why a message was not taken: no Harness is there, or its id is already taken. */
-export const SendRefusal = Schema.Literals(["noHarness", "sessionNotFound", "itemIdTaken"]);
+/**
+ * Why a message was not taken: its id is no UUID, no Harness is there, there is no such
+ * Session, or the Session already holds a Session Item with its id.
+ */
+export const SendRefusal = Schema.Literals([
+  "itemIdInvalid",
+  "noHarness",
+  "sessionNotFound",
+  "itemIdTaken",
+]);
 export type SendRefusal = typeof SendRefusal.Type;
 
 export class SendRefused extends Schema.TaggedError<

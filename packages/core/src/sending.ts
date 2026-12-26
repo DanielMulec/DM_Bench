@@ -17,6 +17,9 @@ import { runTurn } from "./turns.ts";
 // The Window's access is the only access until Pairing comes.
 const windowAccess = "window";
 
+// A Client makes the id of its message as a UUID, which a Harness can take as its own.
+const clientMadeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
 export interface Message {
   readonly sessionId: SessionId;
   readonly itemId: SessionItemId;
@@ -37,6 +40,12 @@ export class Sending extends Context.Service<
       const running = yield* FiberSet.make();
 
       const send = Effect.fn("Sending.send")(function* (message: Message) {
+        if (!clientMadeId.test(message.itemId)) {
+          return yield* new SendRefused({
+            reason: "itemIdInvalid",
+            message: "A message's id is a UUID its Client made.",
+          });
+        }
         if (Option.isNone(slot)) {
           return yield* new SendRefused({
             reason: "noHarness",

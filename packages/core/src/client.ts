@@ -4,6 +4,7 @@
  */
 export { connectToHost } from "./client/connection.ts";
 export type { HostAddress, HostClient } from "./client/connection.ts";
+export { sessionKey } from "./client/held.ts";
 export type { HeldProject, HeldSession, ProjectRef, SessionRef } from "./client/held.ts";
 export { PageAddress } from "./client/page-address.ts";
 export { followSession } from "./client/session-record.ts";

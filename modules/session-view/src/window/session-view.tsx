@@ -17,10 +17,20 @@ import { makeSessionAtoms, shownItems } from "../client.ts";
 import type { NotSent, ShownItem } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 
-const Bubble = ({ id, children }: { readonly id: string; readonly children: string }) => (
-  <Message align="end" data-item-id={id}>
+// The user's message, on the right. Until the Host's copy takes its place under the same
+// id, it is shown as sending.
+const Bubble = ({
+  id,
+  sending,
+  children,
+}: {
+  readonly id: string;
+  readonly sending: boolean;
+  readonly children: string;
+}) => (
+  <Message align="end" data-item-id={id} data-state={sending ? "sending" : "saved"}>
     <MessageContent>
-      <div className="max-w-[80%] rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">
+      <div className="max-w-[80%] self-end rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap group-data-[state=sending]/message:opacity-70">
         {children}
       </div>
     </MessageContent>
@@ -29,12 +39,20 @@ const Bubble = ({ id, children }: { readonly id: string; readonly children: stri
 
 const Item = ({ shown }: { readonly shown: ShownItem }) => {
   if (shown._tag === "Pending") {
-    return <Bubble id={shown.message.id}>{shown.message.text}</Bubble>;
+    return (
+      <Bubble id={shown.message.id} sending>
+        {shown.message.text}
+      </Bubble>
+    );
   }
   const { content, closing, id } = shown.item;
   switch (content._tag) {
     case "UserMessage":
-      return <Bubble id={id}>{content.text}</Bubble>;
+      return (
+        <Bubble id={id} sending={false}>
+          {content.text}
+        </Bubble>
+      );
     case "AnswerText":
       return (
         <Message data-item-id={id}>
@@ -46,10 +64,16 @@ const Item = ({ shown }: { readonly shown: ShownItem }) => {
   }
 };
 
-const notSentText = (reason: NotSent): string =>
-  reason._tag === "Refused"
-    ? text("session.notSent", { detail: reason.detail })
-    : text("session.notReached", { detail: reason.detail });
+const notSentText = (notSent: NotSent): string => {
+  switch (notSent._tag) {
+    case "Refused":
+      return text(`session.refused.${notSent.reason}`);
+    case "AccessRefused":
+      return text("problem.hostRefused", { detail: notSent.detail });
+    case "NotReached":
+      return text("problem.hostUnreachable", { detail: notSent.detail });
+  }
+};
 
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
@@ -72,8 +96,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       setNotSent(undefined);
       const sent = await send(message);
       if (Exit.isFailure(sent)) {
-        // A message that was not sent returns to the message box, with the reason.
-        setDraft(message);
+        // A message that was not sent returns to the message box, with the reason, unless
+        // the user has begun another one there.
+        setDraft((current) => (current === "" ? message : current));
         const failure = sent.cause.reasons.find((reason) => reason._tag === "Fail");
         setNotSent(
           failure?._tag === "Fail"

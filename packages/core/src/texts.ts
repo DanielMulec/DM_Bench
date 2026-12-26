@@ -21,8 +21,10 @@ const english = {
   "session.messageBox": "Message",
   "session.messageBox.placeholder": "Message {harness}",
   "session.send": "Send",
-  "session.notSent": "Not sent: {detail}",
-  "session.notReached": "DM Bench cannot reach its Host: {detail}",
+  "session.refused.itemIdInvalid": "Not sent: the message's id is not one a Client makes.",
+  "session.refused.noHarness": "Not sent: no Harness is there to take the message.",
+  "session.refused.sessionNotFound": "Not sent: the Host no longer has this Session.",
+  "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
 } as const;
 
 export type TextKey = keyof typeof english;

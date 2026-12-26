@@ -23,6 +23,7 @@ declare module "vite-plus/test/browser" {
     advanceClock: (url: string, millis: number) => Promise<void>;
     stopHost: (url: string) => Promise<void>;
     endHosts: () => Promise<void>;
+    recordedMessage: (recording?: string) => Promise<string>;
   }
 }
 
@@ -87,6 +88,34 @@ const openWindow = (address = "") => {
       ),
     /** The elements of the page that a selector names. */
     all: (selector: string) => [...(frame.contentDocument?.querySelectorAll(selector) ?? [])],
+    /** The text the page shows for the answer, as a reader sees it. */
+    shownAnswer: () => {
+      const answer = frame.contentDocument?.querySelector<HTMLElement>(
+        "[data-item-id]:not([data-align=end])",
+      );
+      return answer === null || answer === undefined ? null : answer.innerText;
+    },
+    /**
+     * Records the user's messages the page shows from now on, as the page changes: each time,
+     * the id and the state of every bubble.
+     */
+    watchBubbles: () => {
+      const seen: Array<ReadonlyArray<string>> = [];
+      const observer = new MutationObserver(() => {
+        const bubbles = [
+          ...(frame.contentDocument?.querySelectorAll<HTMLElement>("[data-align=end]") ?? []),
+        ].map((bubble) => `${bubble.dataset["state"]} ${bubble.dataset["itemId"]}`);
+        if (bubbles.join() !== (seen.at(-1) ?? []).join()) {
+          seen.push(bubbles);
+        }
+      });
+      observer.observe(frame.contentDocument?.body ?? document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+      return seen;
+    },
     /** Reloads the page and waits until the new page has loaded. */
     reload: () =>
       new Promise<void>((resolve) => {
@@ -302,7 +331,16 @@ describe("the Window", () => {
 const messageBoxIn = (window: FrameLocator) =>
   window.getByRole("textbox", { name: text("session.messageBox") });
 
-const message = "Answer in Markdown, please.";
+// The Markdown of an answer as a reader sees it once drawn, without signs, spaces and the
+// targets of links, and without HTML that the cleaner takes out with its content.
+const visibleText = (markdown: string) =>
+  markdown
+    .replaceAll(/<script[\s\S]*?<\/script>/gu, "")
+    .replaceAll(/<[^>]*>/gu, "")
+    .replaceAll(/\]\([^)]*\)?/gu, "")
+    .replaceAll(/[\s#*_|[\]`-]/gu, "");
+
+const shownText = (shown: string | null) => (shown === null ? null : visibleText(shown));
 
 const sendIn = async (window: FrameLocator, text: string) => {
   await messageBoxIn(window).fill(text);
@@ -366,40 +404,48 @@ const answerIn = (window: FrameLocator) =>
     .getByRole("heading", { name: "Teas" });
 
 describe("the session view", () => {
-  it("shows a sent message as a bubble on the right, under the id the Host's copy keeps", async () => {
-    const { host, items, sessionId, window } = await sessionInWindow();
+  it("shows a sent message at once as a bubble on the right, and the Host's copy takes its place under the same id", async () => {
+    const { all, host, items, sessionId, watchBubbles, window } = await sessionInWindow();
+    const message = await commands.recordedMessage();
+    const bubbles = watchBubbles();
 
     await sendIn(window, message);
 
-    await expect.element(window.getByText(message)).toBeVisible();
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    const saved = await savedSession(host, sessionId());
-    const copy = saved?.items.find((item) => item.content._tag === "UserMessage");
+    await expect.poll(() => bubbles.at(-1)?.[0]?.startsWith("saved ")).toBe(true);
+    const copy = (await savedSession(host, sessionId()))?.items.find(
+      (item) => item.content._tag === "UserMessage",
+    );
     expect(copy?.content).toMatchObject({ text: message });
-    await expect.poll(items).toEqual([{ id: copy?.id, side: "end", text: message }]);
+    expect(bubbles).toEqual([[`sending ${copy?.id}`], [`saved ${copy?.id}`]]);
+    expect(items()).toEqual([{ id: copy?.id, side: "end", text: message }]);
+    const [row] = all("[data-align=end]");
+    const [bubble] = all("[data-align=end] [data-slot=message-content] > div");
+    const rowBox = row?.getBoundingClientRect();
+    const bubbleBox = bubble?.getBoundingClientRect();
+    expect(Math.abs((bubbleBox?.right ?? 0) - (rowBox?.right ?? 0))).toBeLessThan(1);
+    expect(bubbleBox?.width ?? 0).toBeLessThan((rowBox?.width ?? 0) * 0.9);
   });
 
   it("draws the answer's text while the recording plays, only as the Host saves it, in the steps of the timer", async () => {
-    const { items, playUntil, window } = await sessionInWindow();
-    await sendIn(window, message);
+    const { items, playUntil, shownAnswer, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
     await expect.poll(() => items().length).toBe(1);
-    const shownAnswer = () => items().find((item) => item.side !== "end")?.text ?? null;
 
     let savedText: string | undefined;
-    let shown: string | null = null;
     const shownSteps: Array<string | null> = [];
     await playUntil(turnEnded, async (saved) => {
       const answer = answerOf(saved.items);
       const text = answer?.content._tag === "AnswerText" ? answer.content.text : undefined;
       if (text === savedText) {
         // Nothing was saved in this step, so the page shows what it showed.
-        expect(shownAnswer()).toBe(shown);
+        expect(shownText(shownAnswer())).toBe(shownSteps.at(-1) ?? null);
         return;
       }
       savedText = text;
-      await expect.poll(shownAnswer).not.toBe(shown);
-      shown = shownAnswer();
-      shownSteps.push(shown);
+      const expected = text === undefined ? null : visibleText(text);
+      await expect.poll(() => shownText(shownAnswer())).toBe(expected);
+      shownSteps.push(expected);
     });
 
     expect(shownSteps.length).toBeGreaterThanOrEqual(3);
@@ -416,7 +462,7 @@ describe("the session view", () => {
 
   it("cleans HTML in an answer and inserts no raw HTML into the page", async () => {
     const { all, playUntil, window } = await sessionInWindow();
-    await sendIn(window, message);
+    await sendIn(window, await commands.recordedMessage());
 
     await playUntil(turnEnded);
 
@@ -427,7 +473,7 @@ describe("the session view", () => {
 
   it("shows the answer so far after a reload in the middle of it, then goes on, with no item twice and none missing", async () => {
     const { items, playUntil, reload, window } = await sessionInWindow();
-    await sendIn(window, message);
+    await sendIn(window, await commands.recordedMessage());
     const midway = await playUntil(answerArriving);
 
     await reload();
@@ -443,7 +489,7 @@ describe("the session view", () => {
 
   it("shows the message and the answer as they were after the Host was stopped and started again", async () => {
     const { host, items, playUntil, window } = await sessionInWindow();
-    await sendIn(window, message);
+    await sendIn(window, await commands.recordedMessage());
     await playUntil(turnEnded);
     await expect.element(answerIn(window)).toBeVisible();
     const before = items();
@@ -473,14 +519,12 @@ describe("the session view", () => {
   it("returns a refused message to the message box with the reason when the Host has no Harness", async () => {
     const { items, window } = await sessionInWindow({ recording: null });
 
-    await sendIn(window, message);
+    await sendIn(window, "Hello");
 
-    await expect.element(window.getByRole("alert")).toHaveTextContent(
-      text("session.notSent", {
-        detail: "No Harness Adapter is registered, so no Harness can take a message.",
-      }),
-    );
-    await expect.element(messageBoxIn(window)).toHaveValue(message);
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.noHarness"));
+    await expect.element(messageBoxIn(window)).toHaveValue("Hello");
     expect(items()).toEqual([]);
   });
 });

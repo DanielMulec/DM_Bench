@@ -7,6 +7,7 @@ import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { SqlClient } from "effect/sql";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -480,7 +481,7 @@ describe("the Host", () => {
             const refused = yield* Effect.flip(
               client.SendMessage({
                 sessionId: session.id,
-                itemId: SessionItemId.make("a-message-of-this-test"),
+                itemId: SessionItemId.make(randomUUID()),
                 text: "Hello",
               }),
             );
@@ -508,6 +509,31 @@ describe("the Host", () => {
         assert.strictEqual(whole._tag === "WholeSession" ? whole.session.newestChange : -1, 0);
         assert.strictEqual(reopened._tag, "SessionNotFound");
       }),
+  );
+
+  it.effect("refuses a message whose id is no UUID its Client made", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
+
+      const refused = yield* asClient(host, (client) =>
+        Effect.gen(function* () {
+          const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+          const session = yield* client.StartSession({ projectId: project.id });
+          return yield* Effect.flip(
+            client.SendMessage({
+              sessionId: session.id,
+              itemId: SessionItemId.make("not-a-uuid"),
+              text: "Hello",
+            }),
+          );
+        }),
+      );
+
+      assert.strictEqual(
+        refused._tag === "SendRefused" ? refused.reason : refused._tag,
+        "itemIdInvalid",
+      );
+    }),
   );
 
   it.effect("keeps no table of a Module in its database", () =>

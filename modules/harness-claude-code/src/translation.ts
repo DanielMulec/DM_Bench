@@ -21,11 +21,6 @@ const blockItemId = (conversation: string, message: string, block: number): Sess
       .slice(0, 32),
   );
 
-interface OpenText {
-  readonly id: SessionItemId;
-  readonly text: string;
-}
-
 /** Reads Claude Code's messages of one Turn, whose user message has the id `messageId`. */
 export class Translation {
   readonly #messageId: string;
@@ -33,7 +28,8 @@ export class Translation {
   #streamingMessage = "";
   // Claude Code delivers one complete message for each block, in the order of the blocks.
   readonly #blocksDelivered = new Map<string, number>();
-  readonly #openTexts = new Map<string, OpenText>();
+  // The text so far of each text block that is still streaming.
+  readonly #openTexts = new Map<string, string>();
 
   constructor(messageId: string) {
     this.#messageId = messageId;
@@ -85,7 +81,7 @@ export class Translation {
       case "content_block_delta": {
         const open = this.#openTexts.get(this.#key(this.#streamingMessage, event.index));
         return event.delta.type === "text_delta" && open !== undefined
-          ? this.#textChanged(event.index, `${open.text}${event.delta.text}`)
+          ? this.#textChanged(event.index, `${open}${event.delta.text}`)
           : [];
       }
       default:
@@ -95,7 +91,7 @@ export class Translation {
 
   #textChanged(block: number, text: string): ReadonlyArray<HarnessReport> {
     const id = blockItemId(this.#conversation, this.#streamingMessage, block);
-    this.#openTexts.set(this.#key(this.#streamingMessage, block), { id, text });
+    this.#openTexts.set(this.#key(this.#streamingMessage, block), text);
     return [
       { _tag: "ItemReported", id, rawId: null, content: new AnswerText({ text }), closing: null },
     ];

@@ -95,7 +95,8 @@ const noHarnessName = defineRule({
           check(node, node.value);
         }
       },
-      TemplateElement: (node) => check(node, node.value.raw),
+      // Both as written and as read, so that an escape hides no name.
+      TemplateElement: (node) => check(node, `${node.value.raw} ${node.value.cooked ?? ""}`),
       JSXText: (node) => check(node, node.value),
     };
   },

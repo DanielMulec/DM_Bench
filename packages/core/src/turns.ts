@@ -39,23 +39,26 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   let ending: TurnEnding | undefined;
 
   const saving = yield* Semaphore.make(1);
-  // Saves what changed since the last save, as one change of the Session.
+  // Saves what changed since the last save, as one change of the Session. Once what changed
+  // is taken, it is saved to the end, also when the Turn's end interrupts the timer.
   const save = saving.withPermit(
-    Effect.suspend(() => {
-      const changed = [...changedItems].flatMap((id) => items.get(id) ?? []);
-      const withTurn = turnChanged;
-      changedItems.clear();
-      turnChanged = false;
-      if (changed.length === 0 && !withTurn) {
-        return Effect.void;
-      }
-      return records
-        .save(run.sessionId, {
-          items: changed,
-          ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
-        })
-        .pipe(Effect.asVoid, Effect.orDie);
-    }),
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const changed = [...changedItems].flatMap((id) => items.get(id) ?? []);
+        const withTurn = turnChanged;
+        changedItems.clear();
+        turnChanged = false;
+        if (changed.length === 0 && !withTurn) {
+          return Effect.void;
+        }
+        return records
+          .save(run.sessionId, {
+            items: changed,
+            ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
+          })
+          .pipe(Effect.asVoid, Effect.orDie);
+      }),
+    ),
   );
 
   const change = (item: ItemWrite) =>

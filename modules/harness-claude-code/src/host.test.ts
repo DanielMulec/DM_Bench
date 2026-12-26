@@ -5,13 +5,14 @@
  */
 import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
-import { startHost, textSaveInterval } from "@dm-bench/core/host";
+import { startHost } from "@dm-bench/core/host";
 import type { RunningHost } from "@dm-bench/core/host";
 import { SessionItemId, UserMessage } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, Duration, Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import { Clock, Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import type { Duration } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
@@ -22,20 +23,29 @@ const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "plain-text-answer";
 const folder = "/Users/someone/code/app";
 
-// What Claude Code delivered in the recording: its conversation and the answer's final text.
+// What the recording holds: the message handed in, and of what Claude Code delivered its
+// conversation, the answer's final text and Claude Code's own id of that text.
 const recorded = (() => {
-  const delivered = readRecording(recording).flatMap((entry) =>
-    "out" in entry ? [entry.out] : [],
-  );
+  const entries = readRecording(recording);
+  const handedIn = entries.flatMap((entry) => ("in" in entry ? [entry.in.message.content] : []));
+  const delivered = entries.flatMap((entry) => ("out" in entry ? [entry.out] : []));
   const conversation = delivered.flatMap((message) =>
     message.type === "system" && message.subtype === "init" ? [message.session_id] : [],
   )[0];
-  const answer = delivered.flatMap((message) =>
+  const answers = delivered.flatMap((message) =>
     message.type === "assistant"
-      ? message.message.content.flatMap((block) => (block.type === "text" ? [block.text] : []))
+      ? message.message.content.flatMap((block) =>
+          block.type === "text" ? [{ text: block.text, rawId: message.uuid }] : [],
+        )
       : [],
-  )[0];
-  return { conversation, answer };
+  );
+  const message = handedIn[0];
+  return {
+    message: typeof message === "string" ? message : "",
+    conversation,
+    answer: answers[0]?.text,
+    answerRawId: answers[0]?.rawId,
+  };
 })();
 
 const throwawayDataFolder = Effect.gen(function* () {
@@ -124,7 +134,7 @@ const startSession = (client: HostClient) =>
 const send = (client: HostClient, sessionId: SessionId) =>
   Effect.gen(function* () {
     const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text: "Answer in Markdown, please." });
+    yield* client.SendMessage({ sessionId, itemId, text: recorded.message });
     return itemId;
   });
 
@@ -176,7 +186,7 @@ describe("the Claude Code Harness Adapter", () => {
         assert.strictEqual(messages[0]?.turnId, whole?.turns[0]?.id);
         assert.deepStrictEqual(
           messages[0]?.content,
-          new UserMessage({ text: "Answer in Markdown, please.", sentBy: "window" }),
+          new UserMessage({ text: recorded.message, sentBy: "window" }),
         );
       }),
   );
@@ -200,7 +210,8 @@ describe("the Claude Code Harness Adapter", () => {
         );
         const streaming = texts.filter((entry) => entry.closing === null);
         const closed = texts.filter((entry) => entry.closing !== null);
-        const interval = Duration.toMillis(textSaveInterval);
+        // The ticket's timer: every 400 milliseconds in which the text changed.
+        const interval = 400;
         assert.isAtLeast(streaming.length, 2);
         for (const entry of streaming) {
           assert.strictEqual(entry.at % interval, 0, `text saved at ${entry.at} ms`);
@@ -217,23 +228,39 @@ describe("the Claude Code Harness Adapter", () => {
       }),
   );
 
-  it.effect("numbers each saved change one more than the change before it", () =>
-    Effect.gen(function* () {
-      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+  it.effect(
+    "numbers each saved change one more than the change before it within its Session, also while two Sessions change at once",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const sessions = [yield* startSession(client), yield* startSession(client)];
+        const followers = yield* Effect.forEach(sessions, (sessionId) => follow(client, sessionId));
+        yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId));
 
-      const { steps, whole } = yield* playedSession(client);
+        const received = yield* Effect.gen(function* () {
+          for (;;) {
+            yield* TestClock.adjust("100 millis");
+            const updates = yield* Effect.forEach(sessions, (sessionId, index) =>
+              Effect.flatMap(newestNumber(client, sessionId), (number) =>
+                followers[index]!.upTo(number),
+              ),
+            );
+            if (updates.every(ended)) {
+              return updates;
+            }
+          }
+        });
 
-      const numbers = steps.flatMap((step) => step.changes.map(numberOf));
-      assert.isAtLeast(numbers.length, 4);
-      assert.deepStrictEqual(
-        numbers,
-        numbers.map((_, index) => (numbers[0] ?? 0) + index),
-      );
-      assert.strictEqual(
-        whole?._tag === "WholeSession" ? whole.session.newestChange : -1,
-        numbers.at(-1),
-      );
-    }),
+        for (const updates of received) {
+          const numbers = updates.map(numberOf);
+          assert.strictEqual(updates[0]?._tag, "WholeSession");
+          assert.isAtLeast(numbers.length, 5);
+          assert.deepStrictEqual(
+            numbers,
+            numbers.map((_, index) => (numbers[0] ?? 0) + index),
+          );
+        }
+      }),
   );
 
   it.effect(
@@ -254,7 +281,7 @@ describe("the Claude Code Harness Adapter", () => {
         assert.isDefined(answer);
         assert.strictEqual(answerOf(again)?.id, answer?.id);
         assert.notStrictEqual(again.itemId, first.itemId);
-        assert.isString(answer?.rawId);
+        assert.strictEqual(answer?.rawId, recorded.answerRawId);
         assert.notStrictEqual(answer?.rawId, answer?.id);
         assert.strictEqual(answer?.turnId, turn?.id);
         assert.strictEqual(answer?.closing, "completed");

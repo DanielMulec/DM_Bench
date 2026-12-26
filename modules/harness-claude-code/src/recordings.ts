@@ -14,6 +14,7 @@ import { Clock, Duration, Effect, Schema, Stream } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { AgentSdkFailed } from "./agent-sdk.ts";
 import type { AgentSdk } from "./agent-sdk.ts";
 
 /** The folder that holds the recordings. */
@@ -69,7 +70,8 @@ const withIds = (message: SDKMessage, ids: ReadonlyMap<string, string>): SDKMess
 
 /**
  * An Agent SDK that plays the recording with that name: it reads each message handed in
- * where the recording took one, and delivers the recorded messages at their times.
+ * where the recording took one, fails when that message is not the recorded one, and
+ * delivers the recorded messages at their times.
  */
 export const replayRecording = (name: string): AgentSdk => {
   const entries = readRecording(name);
@@ -78,22 +80,34 @@ export const replayRecording = (name: string): AgentSdk => {
       Stream.suspend(() => {
         const handedIn = prompt[Symbol.asyncIterator]();
         const ids = new Map<string, string>();
+        const mapId = (recorded: string | undefined, now: string | undefined) => {
+          if (recorded !== undefined && now !== undefined) {
+            ids.set(recorded, now);
+          }
+        };
         let played = 0;
-        const play = (entry: Entry): Stream.Stream<SDKMessage> => {
-          if ("in" in entry) {
-            return Stream.fromEffect(
-              Effect.promise(() => handedIn.next()).pipe(
-                Effect.tap((next) =>
-                  Effect.sync(() => {
-                    const recorded = entry.in.uuid;
-                    const now = next.done === true ? undefined : next.value.uuid;
-                    if (recorded !== undefined && now !== undefined) {
-                      ids.set(recorded, now);
-                    }
+        // Takes the next message handed in where the recording took one.
+        const take = (recorded: SDKUserMessage) =>
+          Effect.flatMap(
+            Effect.promise(() => handedIn.next()),
+            (next): Effect.Effect<void, AgentSdkFailed> => {
+              const message = next.done === true ? undefined : next.value;
+              if (
+                JSON.stringify(message?.message.content) !==
+                JSON.stringify(recorded.message.content)
+              ) {
+                return Effect.fail(
+                  new AgentSdkFailed({
+                    message: `The recording took ${JSON.stringify(recorded.message.content)} and was handed ${JSON.stringify(message?.message.content)}.`,
                   }),
-                ),
-              ),
-            ).pipe(Stream.drain);
+                );
+              }
+              return Effect.sync(() => mapId(recorded.uuid, message?.uuid));
+            },
+          );
+        const play = (entry: Entry): Stream.Stream<SDKMessage, AgentSdkFailed> => {
+          if ("in" in entry) {
+            return Stream.fromEffect(take(entry.in)).pipe(Stream.drain);
           }
           const wait = Duration.millis(Math.max(0, entry.t - played));
           played = Math.max(played, entry.t);
