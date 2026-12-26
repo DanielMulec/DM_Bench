@@ -87,7 +87,7 @@ Something a **Client** asks the **Host** to change, such as sending a message, a
 _Avoid_: Command, operation, mutation
 
 **Receipt**:
-What the **Host** keeps of a **Client Request** it has accepted or refused, so that the same Client Request arriving a second time is not carried out again.
+What the **Host** keeps of a **Client Request** it has accepted or refused, so that the same **Client Request** arriving a second time is not carried out again.
 _Avoid_: Acknowledgement, command receipt
 
 **List of Changes**:
