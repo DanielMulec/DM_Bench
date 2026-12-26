@@ -17,9 +17,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * of its own, and changing it, version 10 the Harness Request's question and plan approval
  * variants and their answers, version 11 the Harness Options: what the Harness Adapter
  * declares of them, the Session's picks, the Permission Modes the picks cannot run, and
- * picking.
+ * picking, version 12 the Harness's Capabilities, a message sent into a running Turn, and the
+ * refusal of a command of the Harness while a Turn runs.
  */
-export const connectionVersion = 11;
+export const connectionVersion = 12;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -588,8 +589,24 @@ export const SessionUpdate = Schema.Union([WholeSession, SessionChange]);
 export type SessionUpdate = typeof SessionUpdate.Type;
 
 /**
+ * Something a Harness can do, as its Harness Adapter declares it: take a message while a Turn
+ * runs, into that Turn.
+ */
+export const Capability = Schema.Literals(["messageWhileTurnRuns"]);
+export type Capability = typeof Capability.Type;
+
+/**
+ * Whether a message starts with a command of the Harness: its first word is a `/` followed by
+ * a name with no further slash, such as `/compact`, where a path such as `/Users/someone/file`
+ * is an ordinary message. Such a message is not sent into a running Turn.
+ */
+export const startsWithCommand = (message: string): boolean =>
+  /^\/[^\s/]+(?:\s|$)/u.test(message.trimStart());
+
+/**
  * The Harness the Host drives, as its Harness Adapter describes it for the interface: its
- * name, and the words the interface's notices need, which only the Harness Adapter knows.
+ * name, its Capabilities, and the words the interface's notices need, which only the Harness
+ * Adapter knows.
  */
 export class HarnessDescription extends Schema.Class<
   HarnessDescription,
@@ -602,6 +619,8 @@ export class HarnessDescription extends Schema.Class<
   signInCommand: Schema.String,
   /** The name of the Harness's setting that decides how long it keeps its conversations. */
   conversationRetentionSetting: Schema.String,
+  /** What the Harness can do, as its Harness Adapter declares it. */
+  capabilities: Schema.Array(Capability).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 }) {}
 
 export class HostDescription extends Schema.Class<
@@ -646,7 +665,9 @@ export class SessionNotFound extends Schema.TaggedError<
 /**
  * Why a message was not taken: its id is no UUID, no Harness is there, there is no such
  * Session, a Harness Request waits for its answer in the Session, a Turn is running in the
- * Session, or the Session already holds a Session Item with its id.
+ * Session and the Harness takes no message while one runs, a Turn is running and the message
+ * starts with a command of the Harness, or the Session already holds a Session Item with its
+ * id.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -654,6 +675,7 @@ export const SendRefusal = Schema.Literals([
   "sessionNotFound",
   "requestOpen",
   "turnRunning",
+  "commandWhileTurnRuns",
   "itemIdTaken",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
@@ -749,7 +771,8 @@ export const HostRpcs = RpcGroup.make(
     error: SessionNotFound,
     stream: true,
   }),
-  // Sends a message to a Session under an id its Client made, and starts a Turn with it.
+  // Sends a message to a Session under an id its Client made, and starts a Turn with it, or
+  // hands it to the Turn that runs, where the Harness takes a message while a Turn runs.
   Rpc.make("SendMessage", {
     payload: { sessionId: SessionId, itemId: SessionItemId, text: Schema.String },
     error: SendRefused,

@@ -2,7 +2,10 @@
  * Sending a message, directly: the Host saves the user's message as a Session Item under the
  * id its Client made, starts a Turn in the Project's folder and hands the message to the
  * Harness under that id, with what the Session is set to. The Turn it started takes its inputs
- * from here while it runs: the user's answers to its Harness Requests and the user's stop.
+ * from here while it runs: a further message, where the Harness takes one while a Turn runs,
+ * the user's answers to its Harness Requests and the user's stop. A further message is saved
+ * open in the running Turn and handed to it directly: no queue, no Receipt and no list of work
+ * owed is kept for it.
  * What a Session is set to is changed here too, so that a change and a Turn's start never
  * cross.
  */
@@ -23,7 +26,7 @@ import {
 } from "effect";
 import { randomUUID } from "node:crypto";
 
-import type { ResumedConversation, TurnInput } from "./harness-contract.ts";
+import type { HarnessAdapter, ResumedConversation, TurnInput } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
@@ -37,6 +40,7 @@ import {
   SendRefused,
   SessionSettings,
   SettingsRefused,
+  startsWithCommand,
   takesKindOf,
   TurnId,
   UserMessage,
@@ -56,7 +60,8 @@ import type {
   SettingsChange,
   SettingsRefusal,
 } from "./shapes.ts";
-import { runTurn } from "./turns.ts";
+import { startTurn } from "./turns.ts";
+import type { StartedTurn } from "./turns.ts";
 
 // The Window's access is the only access until Pairing comes.
 const windowAccess = "window";
@@ -155,11 +160,33 @@ const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
   }
 };
 
+/**
+ * Refuses a message while a Turn runs, unless the Harness Adapter declares that its Harness
+ * takes one, and a message that starts with a command of the Harness, which is not dropped
+ * into running work.
+ */
+const refuseWhileRunning = (adapter: HarnessAdapter, text: string) => {
+  if (!adapter.capabilities.includes("messageWhileTurnRuns")) {
+    return refuse(
+      "turnRunning",
+      "A Turn is running in the Session; a message can be sent when it has ended.",
+    );
+  }
+  return startsWithCommand(text)
+    ? refuse(
+        "commandWhileTurnRuns",
+        "A Turn is running in the Session; a message that starts with a command of the Harness can be sent when it has ended.",
+      )
+    : Effect.void;
+};
+
 /** The last Turn of a Session, as Sending holds it while it runs. */
 interface LastTurn {
   readonly id: TurnId;
   readonly fiber: Fiber.Fiber<void>;
   readonly inputs: Queue.Queue<TurnInput>;
+  /** Saves a further message open in the Turn, unless the Turn has ended. */
+  readonly takeMessage: StartedTurn["takeMessage"];
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
@@ -312,7 +339,8 @@ export class Sending extends Context.Service<
       // message started.
       const taking = yield* Semaphore.make(1);
 
-      // The Harness and the Session's folder, unless the message is refused.
+      // The Harness and the Session's folder, and whether a Turn is open in the Session,
+      // unless the message is refused.
       const check = Effect.fnUntraced(function* (message: Message) {
         if (!clientMadeId.test(message.itemId)) {
           return yield* refuse("itemIdInvalid", "A message's id is a UUID its Client made.");
@@ -333,13 +361,48 @@ export class Sending extends Context.Service<
             "A Harness Request waits for its answer in the Session; a message can be sent once it is answered.",
           );
         }
-        if (yield* records.hasOpenTurn(message.sessionId)) {
+        const turnOpen = yield* records.hasOpenTurn(message.sessionId);
+        if (turnOpen) {
+          yield* refuseWhileRunning(slot.value.adapter, message.text);
+        }
+        return { harness: slot.value, folder: found.value.folder, turnOpen };
+      });
+
+      // Saves the message open in the Session's running Turn and hands it to that Turn; false
+      // when the Turn has ended meanwhile, and the message starts a Turn of its own. A Turn
+      // that is stopping takes no message, nor one that this Host did not start.
+      const sendInto = Effect.fnUntraced(function* (message: Message) {
+        const last = lastTurns.get(message.sessionId);
+        if (last === undefined || last.stopping) {
           return yield* refuse(
             "turnRunning",
-            "A Turn is running in the Session; a message can be sent when it has ended.",
+            "A Turn is ending in the Session; a message can be sent when it has ended.",
           );
         }
-        return { harness: slot.value, folder: found.value.folder };
+        const taken = yield* last
+          .takeMessage({
+            id: message.itemId,
+            rawId: null,
+            turnId: last.id,
+            closing: null,
+            subagent: null,
+            content: new UserMessage({ text: message.text, sentBy: windowAccess }),
+          })
+          .pipe(
+            Effect.catchTag("ItemIdTaken", (taken) =>
+              refuse(
+                "itemIdTaken",
+                `The Session already holds a Session Item with the id ${taken.id}.`,
+              ),
+            ),
+          );
+        if (taken) {
+          yield* Queue.offer(last.inputs, {
+            _tag: "SendMessage",
+            message: { id: message.itemId, text: message.text },
+          });
+        }
+        return taken;
       });
 
       // What the Session is set to, read as its Turn starts, with each pick that is no
@@ -355,7 +418,10 @@ export class Sending extends Context.Service<
         );
 
       const take = Effect.fn("Sending.take")(function* (message: Message) {
-        const { folder, harness } = yield* check(message);
+        const { folder, harness, turnOpen } = yield* check(message);
+        if (turnOpen && (yield* sendInto(message))) {
+          return;
+        }
         const setTo = yield* settingsFor(message.sessionId);
         // The Session's Harness Conversation on this Harness is resumed; a Session without
         // one starts a new one.
@@ -414,7 +480,7 @@ export class Sending extends Context.Service<
               )
             : Effect.void,
         );
-        const turnRun = runTurn({
+        const started = yield* startTurn({
           sessionId: message.sessionId,
           adapter: harness.adapter,
           start: {
@@ -434,12 +500,13 @@ export class Sending extends Context.Service<
         }).pipe(Effect.provideService(SessionRecords, records));
         const fiber = yield* FiberSet.run(
           running,
-          before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
+          before === undefined ? started.run : Effect.andThen(Fiber.await(before), started.run),
         );
         lastTurns.set(sessionId, {
           id: turn.id,
           fiber,
           inputs,
+          takeMessage: started.takeMessage,
           answered: new Set(),
           stopping: false,
         });
@@ -450,8 +517,9 @@ export class Sending extends Context.Service<
         });
       });
 
-      // A message that was saved always starts its Turn, also when its Client goes away
-      // meanwhile; otherwise its open Turn would refuse every later message.
+      // A message that was saved always starts its Turn or reaches the running one, also when
+      // its Client goes away meanwhile; otherwise its open Turn would refuse every later
+      // message, or it would stay open.
       const send = (message: Message) => taking.withPermit(Effect.uninterruptible(take(message)));
 
       const stop = (sessionId: SessionId) =>

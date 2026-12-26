@@ -58,7 +58,7 @@ const draw = (turn: Turn, described: HarnessDescription | null) => {
   root = createRoot(container);
   root.render(
     <TurnView
-      shown={{ _tag: "Turn", id: turn.id, turn, work: [], decisions: [], answer: [] }}
+      shown={{ _tag: "Turn", id: turn.id, turn, work: [], kept: [], answer: [] }}
       harness={described}
       actions={{ startSession: () => {}, starting: false }}
     />,

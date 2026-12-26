@@ -1,7 +1,8 @@
 /**
  * A Turn in the session view, variant A of the prototype: while it runs, its thinking and
- * tool calls show as rows as they are saved; once it has ended, its work folds behind one
- * line that says how long it worked, with the questions and plans the user answered and the
+ * tool calls show as rows as they are saved, and a message the user sent into it as a bubble
+ * where it was sent; once it has ended, its work folds behind one line that says how long it
+ * worked, with the messages sent into it, the questions and plans the user answered and the
  * answer below it. An open Harness Request is not drawn in the Turn, one that can no longer be
  * answered shows as a row, and an answered permission's tool call shows what happened. A Turn
  * that a known reason stopped ends with a notice that names the way out.
@@ -34,8 +35,9 @@ import {
 } from "@dm-bench/ui/trace";
 
 import { isDecision, turnEnded, workedFor } from "../client.ts";
-import type { Decision, ShownTurn, WorkRow } from "../client.ts";
+import type { KeptItem, ShownTurn, WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
+import { Bubble, bubbleStateOf } from "./bubble.tsx";
 
 /** A span of time in whole seconds, minutes and hours, as the interface says it. */
 const duration = (millis: number): string => {
@@ -300,7 +302,7 @@ const planAnswerText = (answer: PlanApproval["answer"]): string | null => {
  * the answers given, or the plan drawn as Markdown with the answer given, marked with the
  * subagent that asked where it stands apart from the subagent's rows.
  */
-const DecisionView = ({ item, subagentTask }: Decision) => {
+const DecisionView = ({ item, subagentTask }: KeptItem) => {
   if (item.content._tag !== "HarnessRequest" || item.content.request._tag === "Permission") {
     return null;
   }
@@ -350,10 +352,28 @@ const Row = ({ row }: { readonly row: WorkRow }) => {
     case "HarnessRequest":
       return <RequestRow item={item} request={item.content} />;
     case "UserMessage":
+      return <SentInto item={item} />;
     case "OtherKind":
       return null;
   }
 };
+
+// A message the user sent into the Turn, as a bubble where it was sent.
+const SentInto = ({ item }: { readonly item: SessionItem }) =>
+  item.content._tag === "UserMessage" ? (
+    <Bubble id={item.id} state={bubbleStateOf(item.closing)}>
+      {item.content.text}
+    </Bubble>
+  ) : null;
+
+// What stays in sight of a Turn that ended: a message sent into it, or a question or a plan
+// the user answered.
+const Kept = (kept: KeptItem) =>
+  kept.item.content._tag === "UserMessage" ? (
+    <SentInto item={kept.item} />
+  ) : (
+    <DecisionView {...kept} />
+  );
 
 const WorkRows = ({ rows }: { readonly rows: ReadonlyArray<WorkRow> }) => (
   <Trace>
@@ -510,8 +530,8 @@ const EndOfTurn = ({
 };
 
 /**
- * A Turn: its rows while it runs; once ended, its work folded behind one line, then its answer,
- * and, when it did not complete, why.
+ * A Turn: its rows while it runs; once ended, its work folded behind one line, then what stays
+ * in sight of it, its answer, and, when it did not complete, why.
  */
 export const TurnView = ({
   shown,
@@ -548,8 +568,8 @@ export const TurnView = ({
           </TraceCollapsibleContent>
         </TraceCollapsible>
       )}
-      {shown.decisions.map((decision) => (
-        <DecisionView key={decision.item.id} {...decision} />
+      {shown.kept.map((kept) => (
+        <Kept key={kept.item.id} {...kept} />
       ))}
       {shown.answer.map((item) => (
         <AnswerTextItem key={item.id} item={item} />

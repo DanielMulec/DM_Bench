@@ -13,7 +13,9 @@
  * nothing was written into the Project until the user approved the plan, that the file was
  * written then, and that Plan is off afterwards. It picks a Model and a thinking level, with
  * Claude Code's own setting for the Model taken away, and checks that the Turn ran on that
- * Model. Each run first takes Claude Code's start-up answer, and it checks that the answer
+ * Model. It sends a message into a running Turn while a tool call of it runs and checks that
+ * Claude Code took it into that Turn and that one Turn answered both messages. Each run first
+ * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
  * new folder. Plan leaves a plan file in Claude Code's own folder of plans, which it names. It is in no hook, not in `pnpm check` and not in CI:
@@ -54,6 +56,12 @@ const stoppedTask = [
 const allowedWrite = [
   "Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok.",
 ];
+
+// A task whose tool call runs for a few seconds, and a message sent into its Turn meanwhile.
+const intoRunningTurn = {
+  task: "Use the Bash tool once to run the command sleep 5. Then reply with the single word first.",
+  further: "Then also reply with the single word second.",
+};
 
 const numberOf = (update: JourneyResult["updates"][number]): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
@@ -382,6 +390,49 @@ const pickChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
+// A message sent into the running Turn: Claude Code takes it at its next step, and one Turn
+// answers both messages.
+const sentIntoChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const { items, turns } = heldOf(result.updates);
+  const [turn] = [...turns.values()];
+  const sent = result.sentIntoId === undefined ? undefined : items.get(result.sentIntoId);
+  const answers = [...items.values()].filter(
+    (item) => item.turnId === turn?.id && item.content._tag === "AnswerText",
+  );
+  const answerAfter = answers
+    .flatMap((item) => (item.position > (sent?.position ?? Infinity) ? [textOf(item)] : []))
+    .join("\n")
+    .toLowerCase();
+  const timesEnded = result.updates.filter((update) =>
+    update.turns.some((saved) => saved.id === turn?.id && saved.end !== null),
+  ).length;
+  return [
+    ...streamChecks(result),
+    [
+      "the message sent while the Turn ran was saved open in that Turn",
+      sent !== undefined &&
+        sent.turnId === turn?.id &&
+        result.updates.some((update) =>
+          update.items.some((item) => item.id === sent.id && item.closing === null),
+        ),
+    ],
+    [
+      "Claude Code took it under the id its Client made, and it closed as completed",
+      sent !== undefined && sent.rawId === sent.id && sent.closing === "completed",
+    ],
+    [
+      "one Turn holds both messages and ended once, as completed",
+      turns.size === 1 && turn?.end?.reason === "completed" && timesEnded === 1,
+    ],
+    [
+      "both messages were answered: the answer names first, and second after the second message",
+      answers.map(textOf).join("\n").toLowerCase().includes("first") &&
+        answerAfter.includes("second"),
+    ],
+    ...processChecks(result),
+  ];
+};
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -418,6 +469,12 @@ const program = Effect.gen(function* () {
     askRules: ["Write"],
     replies: ["allow"],
   });
+  const sentInto = yield* Effect.scoped(
+    liveJourney(agentSdk, [intoRunningTurn.task], {
+      permissionMode: "fullAccess",
+      sendWhileRunning: { text: intoRunningTurn.further, when: "toolRuns" },
+    }),
+  );
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
@@ -450,6 +507,7 @@ const program = Effect.gen(function* () {
       planChecks(planned),
     )),
     ...(yield* report("A Turn on a picked Model and thinking level:", pickChecks(picked))),
+    ...(yield* report("A message sent into a running Turn:", sentIntoChecks(sentInto))),
   ];
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
@@ -467,6 +525,7 @@ const program = Effect.gen(function* () {
     ...askedUnderFullAccess.leftAfterStop,
     ...planned.leftAfterStop,
     ...picked.leftAfterStop,
+    ...sentInto.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

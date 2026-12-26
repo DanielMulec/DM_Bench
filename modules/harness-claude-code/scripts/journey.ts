@@ -5,7 +5,8 @@
  * asks Claude Code for its start-up answer, set to the Permission Mode, Plan and the picks of
  * Harness Options asked for once that answer arrived, and its messages, each sent once
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
- * user while its answer streams if asked, the Harness Conversation's own file moved away
+ * user while its answer streams if asked, a message sent into the first Turn while it runs if
+ * asked, then that Turn stopped if asked, the Harness Conversation's own file moved away
  * before the second Turn if asked, each Harness Request answered as told, one reply after the
  * other; then the Host stops, or it is stopped while the last answer streams. It runs on real
  * time and spends the user's usage.
@@ -212,6 +213,19 @@ export interface JourneyOptions {
    */
   readonly stopFirstTurn?: boolean;
   /**
+   * A message sent into the first Turn while it runs: once a tool call of it runs, or once its
+   * answer streams; with `thenStop`, the Turn is stopped as the user does once the message is
+   * saved, and the next message is sent once that Turn has ended and its Claude Code
+   * processes are gone.
+   */
+  readonly sendWhileRunning?:
+    | {
+        readonly text: string;
+        readonly when: "toolRuns" | "answerStreams";
+        readonly thenStop?: boolean;
+      }
+    | undefined;
+  /**
    * Moves the file in which Claude Code keeps the Harness Conversation of the first Turn out
    * of Claude Code's folders before the second message is sent, as when Claude Code has
    * removed it, so that the next Turns resume a conversation that is gone.
@@ -233,13 +247,18 @@ export interface JourneyResult {
   readonly updates: ReadonlyArray<SessionUpdate>;
   /** The ids under which the messages were sent, in their order. */
   readonly messageIds: ReadonlyArray<SessionItemId>;
+  /** With `sendWhileRunning`, the id under which the message was sent into the first Turn. */
+  readonly sentIntoId: SessionItemId | undefined;
   /** The `claude` processes seen while the answer to the last message streamed. */
   readonly runningDuringTurn: ReadonlyArray<string>;
-  /** With `stopFirstTurn`, the `claude` processes seen when the user stopped the first Turn. */
+  /**
+   * With `stopFirstTurn` or a stop after `sendWhileRunning`, the `claude` processes seen when
+   * the user stopped the first Turn.
+   */
   readonly runningWhenStopped: ReadonlyArray<string>;
   /**
-   * With `stopFirstTurn`, the processes seen when the user stopped the first Turn that still
-   * ran a while after the Turn had ended.
+   * With `stopFirstTurn` or a stop after `sendWhileRunning`, the processes seen when the user
+   * stopped the first Turn that still ran a while after the Turn had ended.
    */
   readonly leftAfterTurnStop: ReadonlyArray<string>;
   /**
@@ -358,6 +377,7 @@ const sendEach = Effect.fnUntraced(function* (
   );
   const updates: Array<SessionUpdate> = [];
   const messageIds: Array<SessionItemId> = [];
+  let sentIntoId: SessionItemId | undefined;
   let runningDuringTurn: ReadonlyArray<string> = [];
   let runningWhenStopped: ReadonlyArray<string> = [];
   let leftAfterTurnStop: ReadonlyArray<string> = [];
@@ -381,6 +401,8 @@ const sendEach = Effect.fnUntraced(function* (
     yield* client.SendMessage({ sessionId, itemId: messageId, text });
     const last = index === messages.length - 1;
     const stopTurn = index === 0 && options.stopFirstTurn === true;
+    const sendInto = index === 0 ? options.sendWhileRunning : undefined;
+    const stopAfterSending = sendInto?.thenStop === true;
     const stopHost = last && options.stopHostDuringLastTurn === true;
     let stopped = false;
     const answered = new Set<SessionItemId>();
@@ -397,13 +419,35 @@ const sendEach = Effect.fnUntraced(function* (
         }
       }
     });
-    const answering = () => {
+    const holds = (kind: "AnswerText" | "ToolCall", open: boolean) => {
       const { items } = heldOf(updates);
       const turnId = items.get(messageId)?.turnId;
       return [...items.values()].some(
-        (item) => item.turnId === turnId && item.content._tag === "AnswerText",
+        (item) =>
+          item.turnId === turnId && item.content._tag === kind && (!open || item.closing === null),
       );
     };
+    const answering = () => holds("AnswerText", false);
+    // Sends the message into the running Turn once it is time to.
+    const sendIntoWhenDue = Effect.fnUntraced(function* () {
+      if (sendInto === undefined || sentIntoId !== undefined) {
+        return;
+      }
+      if (sendInto.when === "toolRuns" ? holds("ToolCall", true) : answering()) {
+        sentIntoId = SessionItemId.make(randomUUID());
+        yield* client.SendMessage({ sessionId, itemId: sentIntoId, text: sendInto.text });
+      }
+    });
+    // Stops the Turn as the user does once its answer streams, or once the message sent into
+    // it is saved, when asked.
+    const stopWhenDue = Effect.fnUntraced(function* () {
+      const due = (stopTurn && answering()) || (stopAfterSending && sentIntoId !== undefined);
+      if (due && !stopped) {
+        stopped = true;
+        runningWhenStopped = claudeProcesses();
+        yield* client.StopTurn({ sessionId });
+      }
+    });
     const ended = () =>
       [...heldOf(updates).turns.values()].filter((turn) => turn.end !== null).length > index;
     yield* Effect.gen(function* () {
@@ -413,21 +457,19 @@ const sendEach = Effect.fnUntraced(function* (
         if (last && answering() && runningDuringTurn.length === 0) {
           runningDuringTurn = claudeProcesses();
         }
-        if (stopTurn && answering() && !stopped) {
-          stopped = true;
-          runningWhenStopped = claudeProcesses();
-          yield* client.StopTurn({ sessionId });
-        }
+        yield* sendIntoWhenDue();
+        yield* stopWhenDue();
       }
       // A reply that still waits ends with its Turn, so that it reaches no later one.
     }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
-    if (stopTurn) {
+    if (stopTurn || stopAfterSending) {
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
     }
   }
   return {
     updates,
     messageIds,
+    sentIntoId,
     runningDuringTurn,
     runningWhenStopped,
     leftAfterTurnStop,

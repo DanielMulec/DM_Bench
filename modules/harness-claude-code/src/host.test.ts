@@ -6,7 +6,7 @@
 import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
+import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
   Approve,
@@ -124,18 +124,29 @@ const hostOn = (
     readonly port?: number;
     /** The recording the Harness plays when no `sdk` is named. */
     readonly recording?: string;
+    /**
+     * Whether the Harness Adapter declares no Capability, as one whose Harness takes no message
+     * while a Turn runs.
+     */
+    readonly withoutCapabilities?: boolean;
   } = {},
-) =>
-  startHost({
+) => {
+  const adapter = claudeCodeAdapter({
+    sdk: options.sdk ?? replayRecording(options.recording ?? plainTextAnswer),
+  });
+  return startHost({
     dataFolder,
     port: options.port ?? 0,
     access,
-    modules: [
-      claudeCodeAdapter({
-        sdk: options.sdk ?? replayRecording(options.recording ?? plainTextAnswer),
-      }),
-    ],
+    modules: [options.withoutCapabilities === true ? withoutCapabilities(adapter) : adapter],
   });
+};
+
+// The Harness Adapter of the Module with no Capability declared.
+const withoutCapabilities = (module: HostModule): HostModule =>
+  module.harnessAdapter === undefined
+    ? module
+    : { ...module, harnessAdapter: { ...module.harnessAdapter, capabilities: [] } };
 
 const connect = (host: RunningHost) => connectToHost({ url: host.url, access });
 
@@ -554,10 +565,12 @@ describe("the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "refuses a message while a Turn runs in the Session, with the reason, and takes one once it has ended",
+    "with a Harness Adapter that declares no Capability, refuses a message while a Turn runs in the Session, with the reason, and takes one once it has ended",
     () =>
       Effect.gen(function* () {
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { withoutCapabilities: true }),
+        );
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId);
@@ -3376,5 +3389,329 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
       assert.deepStrictEqual(whileAsking, { started: 1, ended: 0 });
       assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
     }),
+  );
+});
+
+const messageIntoTurn = "message-into-turn";
+const messageNotTaken = "message-not-taken";
+const messageAtFinish = "message-at-finish";
+
+const userMessagesIn = (items: ReadonlyArray<SessionItem>) =>
+  items.filter((item) => item.content._tag === "UserMessage");
+
+// Whether a tool call is running, as the updates so far tell it.
+const toolRunning = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
+  [...itemsIn(received).values()].some(
+    (item) => item.content._tag === "ToolCall" && item.closing === null,
+  );
+
+// Whether an answer's text streams, as the updates so far tell it.
+const answerStreaming = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
+  [...itemsIn(received).values()].some(
+    (item) => item.content._tag === "AnswerText" && item.closing === null,
+  );
+
+/**
+ * Sends the recording's first message in a new Session, plays it until `until` holds, and
+ * sends its second message into the Turn that runs; the Session as saved then.
+ */
+const sentIntoTurn = Effect.fnUntraced(function* (
+  client: HostClient,
+  recording: string,
+  until: (steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) => boolean,
+) {
+  const [first = "", second = ""] = recordedMessages(recording);
+  const sessionId = yield* startSession(client, recording);
+  const follower = yield* follow(client, sessionId);
+  const firstId = yield* send(client, sessionId, first);
+  yield* playToTheEnd(client, sessionId, follower, { until });
+  const secondId = yield* send(client, sessionId, second);
+  return { sessionId, follower, firstId, secondId, atOnce: yield* wholeOf(client, sessionId) };
+});
+
+// The usage totals of the results in a recording, as Claude Code reported each.
+const resultUsagesOf = (recording: string) =>
+  readRecording(recording).flatMap((entry) =>
+    "out" in entry && entry.out.type === "result" ? [entry.out.usage] : [],
+  );
+
+describe("a message sent into a running Turn in the Claude Code Harness Adapter", () => {
+  it.effect("declares that Claude Code takes a message while a Turn runs", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+
+      const described = yield* client.DescribeHost();
+
+      assert.deepStrictEqual(described.harness?.capabilities, ["messageWhileTurnRuns"]);
+    }),
+  );
+
+  it.effect(
+    "saves the message open in the running Turn at once, closes it as completed when Claude Code took it, and one Turn that ends once answers both",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: messageIntoTurn }),
+        );
+
+        const { atOnce, firstId, follower, secondId, sessionId } = yield* sentIntoTurn(
+          client,
+          messageIntoTurn,
+          toolRunning,
+        );
+        const steps = yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const turn = whole.turns[0];
+        const sentInto = atOnce.items.find((item) => item.id === secondId);
+        assert.strictEqual(atOnce.turns.length, 1);
+        assert.isNull(atOnce.turns[0]?.end ?? null);
+        assert.strictEqual(sentInto?.turnId, turn?.id);
+        assert.isNull(sentInto?.closing);
+        assert.deepStrictEqual(
+          sentInto?.content,
+          new UserMessage({ text: recordedMessages(messageIntoTurn)[1] ?? "", sentBy: "window" }),
+        );
+        // Saved after what the Turn did before it: the tool call that ran.
+        assert.deepStrictEqual(
+          atOnce.items.map((item) => item.content._tag),
+          ["UserMessage", "ToolCall", "UserMessage"],
+        );
+        assert.strictEqual(whole.turns.length, 1);
+        assert.strictEqual(turn?.end?.reason, "completed");
+        // The Turn's end was saved once.
+        assert.strictEqual(
+          steps
+            .flatMap((step) => step.changes.flatMap((change) => change.turns))
+            .filter((saved) => saved.end !== null).length,
+          1,
+        );
+        assert.deepStrictEqual(
+          userMessagesIn(whole.items).map((item) => [
+            item.id,
+            item.rawId,
+            item.closing,
+            item.turnId,
+          ]),
+          [
+            [firstId, firstId, "completed", turn?.id ?? null],
+            [secondId, secondId, "completed", turn?.id ?? null],
+          ],
+        );
+        // Claude Code answered both, after it took the second.
+        const answer = whole.items.at(-1);
+        assert.strictEqual(textOf(answer), "first\nsecond");
+        assert.isAbove(answer?.position ?? -1, sentInto?.position ?? 0);
+      }),
+  );
+
+  it.effect(
+    "hands the message to Claude Code under the id its Client made and with no priority of its own",
+    () =>
+      Effect.gen(function* () {
+        const handedIn: Array<unknown> = [];
+        const played = replayRecording(messageIntoTurn);
+        const watching: AgentSdk = {
+          startUp: played.startUp,
+          query: (params) => {
+            async function* prompt() {
+              for await (const message of params.prompt) {
+                handedIn.push(message);
+                yield message;
+              }
+            }
+            return played.query({ ...params, prompt: prompt() });
+          },
+        };
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: watching }));
+
+        const { follower, secondId, sessionId } = yield* sentIntoTurn(
+          client,
+          messageIntoTurn,
+          toolRunning,
+        );
+        yield* playToTheEnd(client, sessionId, follower);
+
+        assert.deepStrictEqual(handedIn.at(-1), {
+          type: "user",
+          message: { role: "user", content: recordedMessages(messageIntoTurn)[1] },
+          parent_tool_use_id: null,
+          uuid: secondId,
+        });
+      }),
+  );
+
+  it.effect(
+    "a message Claude Code had not taken when the Turn was stopped closes as interrupted, the Turn ends at Claude Code's first result, and the message is handed to no later Turn",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(replayRecording(messageNotTaken));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const { follower, secondId, sessionId } = yield* sentIntoTurn(
+          client,
+          messageNotTaken,
+          toolRunning,
+        );
+
+        const stoppedAt = yield* Clock.currentTimeMillis;
+        yield* client.StopTurn({ sessionId });
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 minute");
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.end?.reason),
+          ["interrupted"],
+        );
+        // Claude Code's first result after the stop ended it: the limit of the stop was not
+        // needed.
+        assert.isBelow(endedAt(whole.turns[0]) - stoppedAt, 1000);
+        const notTaken = whole.items.find((item) => item.id === secondId);
+        assert.strictEqual(notTaken?.closing, "interrupted");
+        assert.isNull(notTaken?.rawId);
+        assert.strictEqual(notTaken?.turnId, whole.turns[0]?.id);
+        // Claude Code was ended after its first result, and no other query took the message.
+        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+      }),
+  );
+
+  it.effect(
+    "a message handed in as Claude Code finishes is answered in the same Turn, which ends after that answer, with the usage of both",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: messageAtFinish }),
+        );
+
+        const { follower, secondId, sessionId } = yield* sentIntoTurn(
+          client,
+          messageAtFinish,
+          answerStreaming,
+        );
+        const steps = yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        // Claude Code gave a result before it took the message, which did not end the Turn.
+        const results = resultUsagesOf(messageAtFinish);
+        assert.strictEqual(results.length, 2);
+        assert.strictEqual(whole.turns.length, 1);
+        const turn = whole.turns[0];
+        assert.strictEqual(turn?.end?.reason, "completed");
+        assert.strictEqual(whole.items.find((item) => item.id === secondId)?.closing, "completed");
+        assert.strictEqual(textOf(whole.items.at(-1)), "second");
+        // The end was saved with the answer to the second message or after it, never before.
+        const endedAtStep = steps.findIndex((step) =>
+          step.changes.some((change) => change.turns.some((saved) => saved.end !== null)),
+        );
+        const answeredAtStep = steps.findIndex((step) =>
+          step.changes.some((change) => change.items.some((item) => textOf(item) === "second")),
+        );
+        assert.isAtLeast(answeredAtStep, 0);
+        assert.isAtMost(answeredAtStep, endedAtStep);
+        assert.strictEqual(
+          turn?.usage?.outputTokens,
+          results.reduce((total, usage) => total + usage.output_tokens, 0),
+        );
+        assert.strictEqual(
+          turn?.usage?.inputTokens,
+          results.reduce((total, usage) => total + usage.input_tokens, 0),
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a message that starts with a command of the Harness while a Turn runs, with the reason, and takes a path as an ordinary message",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+
+        const refused = yield* Effect.flip(send(client, sessionId, "/compact keep it short"));
+        const path = yield* send(client, sessionId, "/Users/someone/file needs a look too");
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(refusalOf(refused), "commandWhileTurnRuns");
+        assert.include(refused.message, "command of the Harness");
+        assert.deepStrictEqual(
+          userMessagesIn(whole.items).map(
+            (item) => item.content._tag === "UserMessage" && item.content.text,
+          ),
+          [recorded.message, "/Users/someone/file needs a look too"],
+        );
+        assert.strictEqual(
+          whole.items.find((item) => item.id === path)?.turnId,
+          whole.turns[0]?.id,
+        );
+        assert.strictEqual(whole.turns.length, 1);
+      }),
+  );
+
+  it.effect("a command of the Harness is sent as a message of its own when no Turn runs", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+      const sessionId = yield* startSession(client);
+
+      const sent = yield* Effect.exit(send(client, sessionId, "/compact"));
+
+      assert.isTrue(Exit.isSuccess(sent));
+    }),
+  );
+
+  it.effect(
+    "refuses a message into a running Turn under an id the Session already holds, with the reason",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const sessionId = yield* startSession(client);
+        const itemId = yield* send(client, sessionId);
+
+        const refused = yield* Effect.flip(
+          client.SendMessage({ sessionId, itemId, text: "The same id again" }),
+        );
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(refusalOf(refused), "itemIdTaken");
+        assert.strictEqual(userMessagesIn(whole.items).length, 1);
+      }),
+  );
+
+  it.effect("refuses a message while the running Turn is being stopped, with the reason", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+      const sessionId = yield* startSession(client);
+      yield* send(client, sessionId);
+      yield* client.StopTurn({ sessionId });
+
+      const refused = yield* Effect.flip(send(client, sessionId, "One more thing"));
+
+      assert.strictEqual(refusalOf(refused), "turnRunning");
+    }),
+  );
+
+  it.effect(
+    "a message sent into a Turn that the Host's stop cut is cancelled at the next start, and is handed to no later Turn",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { secondId, sessionId } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(
+              yield* hostOn(dataFolder, { recording: messageIntoTurn }),
+            );
+            return yield* sentIntoTurn(client, messageIntoTurn, toolRunning);
+          }),
+        );
+
+        const client = yield* connect(yield* hostOn(dataFolder, { recording: messageIntoTurn }));
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(whole.turns[0]?.end?.reason, "hostStopped");
+        assert.strictEqual(whole.items.find((item) => item.id === secondId)?.closing, "cancelled");
+      }),
   );
 });

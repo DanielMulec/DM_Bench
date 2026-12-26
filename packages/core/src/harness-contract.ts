@@ -6,6 +6,7 @@
 import type { Effect, Stream } from "effect";
 
 import type {
+  Capability,
   HarnessOption,
   ItemClosing,
   ItemContent,
@@ -90,11 +91,25 @@ interface AnswerRequest {
 }
 
 /**
+ * The user sent a further message while the Turn runs, which DM Bench saved open as a Session
+ * Item of the Turn under the id its Client made. The Harness Adapter hands it to the Harness
+ * under that id, with no priority of its own, where a Harness that has the Capability takes it
+ * into the running Turn; it reports the message taken once the Harness took it, and the Turn
+ * does not end while a message it handed over is still untaken, unless the user stopped it.
+ * DM Bench hands it over only where the Harness Adapter declares the Capability, and never a
+ * second time.
+ */
+interface SendMessage {
+  readonly _tag: "SendMessage";
+  readonly message: { readonly id: SessionItemId; readonly text: string };
+}
+
+/**
  * What a running Turn takes from DM Bench while it runs, in the order DM Bench hands it
  * over. A running Turn takes three inputs: a further message, the answer to a Harness
- * Request, and a stop; the answer and the stop are the ones built so far.
+ * Request, and a stop.
  */
-export type TurnInput = StopTurn | AnswerRequest;
+export type TurnInput = SendMessage | StopTurn | AnswerRequest;
 
 /** The Harness named the Harness Conversation the Turn runs on. */
 interface ConversationNamed {
@@ -112,7 +127,10 @@ interface ResumePositionMoved {
   readonly position: string;
 }
 
-/** The Harness took the user's message, which it names by the raw id it gives. */
+/**
+ * The Harness took a message of the user's in the Turn, the one it started with or one sent
+ * into it, which it names by the raw id it gives.
+ */
 interface MessageTaken {
   readonly _tag: "MessageTaken";
   readonly id: SessionItemId;
@@ -184,6 +202,11 @@ export type HarnessReport =
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
+  /**
+   * What the Harness can do. With `messageWhileTurnRuns`, the Host hands a message sent while
+   * a Turn runs to that Turn; without it, the Host refuses such a message.
+   */
+  readonly capabilities: ReadonlyArray<Capability>;
   /** The command that installs the Harness, which the interface shows when it is missing. */
   readonly installCommand: string;
   /** The command that signs the Harness in, which the interface shows when it is not. */

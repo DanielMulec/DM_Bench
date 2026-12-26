@@ -616,9 +616,10 @@ describe("the session view", () => {
     expect(items()).toEqual([]);
   });
 
-  it("does not send while a Turn runs and says so, and sends again once it has ended, on the Harness Conversation of the first Turn", async () => {
+  it("with a Harness that takes no message while a Turn runs, does not send while a Turn runs and says so, and sends again once it has ended, on the Harness Conversation of the first Turn", async () => {
     const { host, items, playUntil, sessionId, window } = await sessionInWindow({
       recording: "second-turn",
+      withoutCapabilities: true,
     });
     const [first = "", second = ""] = await commands.recordedMessages("second-turn");
     await sendIn(window, first);
@@ -1810,5 +1811,117 @@ describe("the Model and the thinking level in the message box", () => {
     expect(all("[data-session-settings]")).toHaveLength(1);
     expect(modelIn(window).query()).toBeNull();
     expect(thinkingLevelIn(window).query()).toBeNull();
+  });
+});
+
+// The recordings of a message sent into a running Turn: taken at Claude Code's next step, never
+// taken because the user stopped the Turn first.
+const messageIntoTurn = "message-into-turn";
+const messageNotTaken = "message-not-taken";
+
+const toolRunning = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  saved.items.some((item) => item.content._tag === "ToolCall" && item.closing === null);
+
+// The bubble of the user's message with that id, as the Window's page draws it.
+const bubbleOf = (id: string | undefined) =>
+  document
+    .querySelector<HTMLIFrameElement>("[data-testid=window]")
+    ?.contentDocument?.querySelector<HTMLElement>(`[data-align=end][data-item-id="${id ?? ""}"]`) ??
+  undefined;
+
+// Whether the Turn that holds the bubble of that message runs or has ended, as drawn.
+const turnStateAround = (id: string | undefined) =>
+  bubbleOf(id)?.closest("[data-turn]")?.getAttribute("data-state");
+
+describe("a message sent into a running Turn", () => {
+  it("sends while a Turn runs and shows the message at once as a bubble where it was sent; one Turn answers both, and once it folds its work the bubble stays in sight", async () => {
+    const { all, host, playUntil, rows, sessionId, window } = await sessionInWindow({
+      recording: messageIntoTurn,
+    });
+    const [first = "", second = ""] = await commands.recordedMessages(messageIntoTurn);
+    await sendIn(window, first);
+    const running = await playUntil(toolRunning);
+    const tool = running.items.find((item) => item.content._tag === "ToolCall");
+    await expect.poll(() => rows().find((row) => row.id === tool?.id)?.visible).toBe(true);
+    expect(window.getByText(text("session.turnRunning")).query()).toBeNull();
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+
+    await sendIn(window, second);
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
+    const saved = userMessagesIn(await savedSession(host, sessionId()));
+    expect(saved).toHaveLength(2);
+    const sentInto = saved[1];
+    expect(sentInto?.turnId).toBe(running.turns[0]?.id);
+    // Where it was sent: in the running Turn, after the tool call that ran.
+    await expect.poll(() => bubbleOf(sentInto?.id)?.dataset["state"]).toBe("saved");
+    const toolRow = all(`[data-item-id="${tool?.id ?? ""}"]`)[0];
+    expect(turnStateAround(sentInto?.id)).toBe("running");
+    expect(
+      (toolRow?.compareDocumentPosition(bubbleOf(sentInto?.id) ?? document.body) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const finished = await playUntil(allTurnsEnded);
+
+    expect(finished.turns).toHaveLength(1);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    expect(userMessagesIn(finished).map((item) => item.closing)).toEqual([
+      "completed",
+      "completed",
+    ]);
+    await expect
+      .element(window.getByRole("button", { name: workedLineFor(finished) }))
+      .toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => rows().filter((row) => row.visible)).toEqual([]);
+    expect(bubbleOf(sentInto?.id)?.checkVisibility()).toBe(true);
+    expect(turnStateAround(sentInto?.id)).toBe("ended");
+    await expect.element(regionIn(window).getByText(/^first\s+second$/u)).toBeVisible();
+  });
+
+  it("says on its bubble that the Harness did not take a message when the user stopped the Turn first", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: messageNotTaken,
+    });
+    const [first = "", second = ""] = await commands.recordedMessages(messageNotTaken);
+    await sendIn(window, first);
+    await playUntil(toolRunning);
+    await sendIn(window, second);
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
+      .toBe(2);
+
+    await stopButtonIn(window).click();
+    const stopped = await playUntil(turnEnded);
+
+    const notTaken = userMessagesIn(stopped)[1];
+    expect(notTaken?.closing).toBe("interrupted");
+    await expect.poll(() => bubbleOf(notTaken?.id)?.dataset["state"]).toBe("notTaken");
+    await expect
+      .element(regionIn(window).getByText(text("session.message.notTaken")))
+      .toBeVisible();
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+  });
+
+  it("keeps a message that starts with a command of the Harness in the message box with a note while a Turn runs, and sends a path as an ordinary message", async () => {
+    const { host, sessionId, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await expect.element(stopButtonIn(window)).toBeVisible();
+
+    await sendIn(window, "/compact");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("/compact");
+    await expect.element(window.getByText(text("session.commandWhileTurnRuns"))).toBeVisible();
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
+
+    await sendIn(window, "/Users/someone/file needs a look too");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    expect(window.getByText(text("session.commandWhileTurnRuns")).query()).toBeNull();
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
+      .toBe(2);
   });
 });

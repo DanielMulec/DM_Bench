@@ -1,7 +1,8 @@
 /**
- * Running a Turn: what the Harness Adapter reports is saved into the Session Record. Text
- * that streams is saved on a plain timer, every 400 milliseconds in which it changed, and
- * once more when its Session Item closes (ADR 0022); each save is one numbered change.
+ * Running a Turn: what the Harness Adapter reports is saved into the Session Record, and so is
+ * a further message the user sends into it. Text that streams is saved on a plain timer, every
+ * 400 milliseconds in which it changed, and once more when its Session Item closes (ADR 0022);
+ * each save is one numbered change.
  */
 import { Cause, Clock, Duration, Effect, Exit, Semaphore, Stream } from "effect";
 
@@ -14,7 +15,7 @@ import type {
   TurnStart,
 } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
-import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
+import type { ConversationWrite, ItemIdTaken, ItemWrite, TurnWrite } from "./session-records.ts";
 import type { SessionId, SessionItemId, StopReason, TurnEndReason, TurnUsage } from "./shapes.ts";
 
 /** How often the text of a Turn's open Session Items is saved while it changes. */
@@ -24,7 +25,10 @@ export interface TurnToRun {
   readonly sessionId: SessionId;
   readonly adapter: HarnessAdapter;
   readonly start: TurnStart;
-  /** What the Turn takes while it runs, such as a stop, in the order it was handed over. */
+  /**
+   * What the Turn takes while it runs, such as a stop or a further message, in the order it
+   * was handed over; a further message once `takeMessage` saved it.
+   */
   readonly inputs: Stream.Stream<TurnInput>;
   /** Takes what the Harness said at the Turn's start that it can be set to. */
   readonly optionsAnswered: (answer: OptionsAnswer) => Effect.Effect<void>;
@@ -50,13 +54,26 @@ interface TurnEnding {
   readonly usage: TurnUsage | null;
 }
 
-/**
- * Runs a Turn until the Harness ends it, saving what it reports. The Turn's end is saved as
- * soon as the Harness reports it; the Turn runs on until the Harness Adapter has stopped what
- * it ran. When the Turn is interrupted, as when the Host stops, what it reported is saved and
- * the Turn stays open, to be ended at the Host's next start.
- */
-export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
+/** A Turn that DM Bench started, from the moment its message is saved. */
+export interface StartedTurn {
+  /**
+   * Runs the Turn until the Harness ends it, saving what it reports. The Turn's end is saved
+   * as soon as the Harness reports it; the Turn runs on until the Harness Adapter has stopped
+   * what it ran. When the Turn is interrupted, as when the Host stops, what it reported is
+   * saved and the Turn stays open, to be ended at the Host's next start.
+   */
+  readonly run: Effect.Effect<void>;
+  /**
+   * Saves a further message of the user's open as a Session Item of the Turn, after what the
+   * Turn reported before it, unless the Turn has ended: then it saves nothing and gives false.
+   * A message that is saved closes with the Turn, as completed once the Harness took it and as
+   * interrupted when the Turn ended first.
+   */
+  readonly takeMessage: (message: ItemWrite) => Effect.Effect<boolean, ItemIdTaken>;
+}
+
+/** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
+export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   const records = yield* SessionRecords;
   const items = new Map<SessionItemId, ItemWrite>([[run.message.id, run.message]]);
   const changedItems = new Set<SessionItemId>();
@@ -65,27 +82,27 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   let turnChanged = false;
 
   const saving = yield* Semaphore.make(1);
-  // Saves what changed since the last save, as one change of the Session. Once what changed
-  // is taken, it is saved to the end, also when the Turn's end interrupts the timer.
-  const save = saving.withPermit(
-    Effect.uninterruptible(
-      Effect.suspend(() => {
-        const changed = [...changedItems].flatMap((id) => items.get(id) ?? []);
-        const withTurn = turnChanged;
-        changedItems.clear();
-        turnChanged = false;
-        if (changed.length === 0 && !withTurn) {
-          return Effect.void;
-        }
-        return records
-          .save(run.sessionId, {
-            items: changed,
-            ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
-          })
-          .pipe(Effect.asVoid, Effect.orDie);
-      }),
-    ),
+  // Saves what changed since the last save, as one change of the Session, under the permit of
+  // `saving`. Once what changed is taken, it is saved to the end, also when the Turn's end
+  // interrupts the timer.
+  const saveChanged = Effect.uninterruptible(
+    Effect.suspend(() => {
+      const changed = [...changedItems].flatMap((id) => items.get(id) ?? []);
+      const withTurn = turnChanged;
+      changedItems.clear();
+      turnChanged = false;
+      if (changed.length === 0 && !withTurn) {
+        return Effect.void;
+      }
+      return records
+        .save(run.sessionId, {
+          items: changed,
+          ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
+        })
+        .pipe(Effect.asVoid, Effect.orDie);
+    }),
   );
+  const save = saving.withPermit(saveChanged);
 
   const change = (item: ItemWrite) =>
     Effect.sync(() => {
@@ -99,25 +116,55 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       turnChanged = true;
     });
 
-  // Ends the Turn: what is still open was cut short, and the end is saved with it.
+  // Ends the Turn: what is still open was cut short, and the end is saved with it. Under the
+  // permit of `saving`, so that no message is taken into the Turn as it ends.
   const end = Effect.fnUntraced(function* (ending: TurnEnding) {
-    if (turn.end !== null) {
-      return;
-    }
-    for (const item of items.values()) {
-      if (item.closing === null) {
-        yield* change({ ...item, closing: "interrupted" });
-      }
-    }
     const at = yield* Clock.currentTimeMillis;
-    turn = {
-      ...turn,
-      end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
-      usage: ending.usage,
-    };
-    turnChanged = true;
-    yield* save;
+    yield* saving.withPermit(
+      Effect.suspend(() => {
+        if (turn.end !== null) {
+          return Effect.void;
+        }
+        for (const item of items.values()) {
+          if (item.closing === null) {
+            items.set(item.id, { ...item, closing: "interrupted" });
+            changedItems.add(item.id);
+          }
+        }
+        turn = {
+          ...turn,
+          end: {
+            at,
+            reason: ending.reason,
+            message: ending.message,
+            stopReason: ending.stopReason,
+          },
+          usage: ending.usage,
+        };
+        turnChanged = true;
+        return saveChanged;
+      }),
+    );
   });
+
+  const takeMessage = (message: ItemWrite): Effect.Effect<boolean, ItemIdTaken> =>
+    saving.withPermit(
+      Effect.uninterruptible(
+        Effect.suspend(() =>
+          turn.end !== null
+            ? Effect.succeed(false)
+            : saveChanged.pipe(
+                Effect.andThen(records.save(run.sessionId, { newItems: [message] })),
+                Effect.andThen(
+                  Effect.sync(() => {
+                    items.set(message.id, message);
+                    return true;
+                  }),
+                ),
+              ),
+        ),
+      ),
+    );
 
   const take = (report: HarnessReport): Effect.Effect<void> => {
     switch (report._tag) {
@@ -129,7 +176,12 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
         return changeConversation({ resumeAt: report.position });
       case "MessageTaken": {
         const message = items.get(report.id);
-        return message === undefined ? Effect.void : change({ ...message, rawId: report.rawId });
+        if (message === undefined) {
+          return Effect.void;
+        }
+        // A message sent into the Turn closes once the Harness took it, and is saved at once.
+        const taken = change({ ...message, rawId: report.rawId, closing: "completed" });
+        return message.closing === null ? Effect.andThen(taken, save) : taken;
       }
       case "ItemReported": {
         const item = {
@@ -152,26 +204,30 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     }
   };
 
-  const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
-    Stream.takeUntil((report) => report._tag === "TurnEnded"),
-    Stream.runForEach(take),
-    Effect.raceFirst(Effect.forever(Effect.andThen(Effect.sleep(textSaveInterval), save))),
-    Effect.onInterrupt(() => save),
-    Effect.exit,
-  );
-  if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
-    return yield* Effect.interrupt;
-  }
-  if (turn.end !== null) {
-    return;
-  }
-  // The Turn failed without the Harness's own words: the message of a Turn's end is only
-  // ever the Harness's, and what went wrong is logged for whoever looks into it.
-  yield* Effect.logWarning(
-    Exit.isFailure(reported)
-      ? "The Harness Adapter failed."
-      : "The Harness stopped without ending the Turn.",
-    ...(Exit.isFailure(reported) ? [reported.cause] : []),
-  );
-  yield* end({ reason: "failed", message: null, stopReason: null, usage: null });
+  const runIt = Effect.gen(function* () {
+    const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
+      Stream.takeUntil((report) => report._tag === "TurnEnded"),
+      Stream.runForEach(take),
+      Effect.raceFirst(Effect.forever(Effect.andThen(Effect.sleep(textSaveInterval), save))),
+      Effect.onInterrupt(() => save),
+      Effect.exit,
+    );
+    if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
+      return yield* Effect.interrupt;
+    }
+    if (turn.end !== null) {
+      return;
+    }
+    // The Turn failed without the Harness's own words: the message of a Turn's end is only
+    // ever the Harness's, and what went wrong is logged for whoever looks into it.
+    yield* Effect.logWarning(
+      Exit.isFailure(reported)
+        ? "The Harness Adapter failed."
+        : "The Harness stopped without ending the Turn.",
+      ...(Exit.isFailure(reported) ? [reported.cause] : []),
+    );
+    yield* end({ reason: "failed", message: null, stopReason: null, usage: null });
+  });
+
+  return { run: runIt, takeMessage } satisfies StartedTurn;
 });

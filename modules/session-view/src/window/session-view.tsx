@@ -2,7 +2,9 @@
  * The session view, variant A of the prototype ("answer first"): one centred column, the
  * user's message as a bubble on the right, each Turn with its work and its answer as plain
  * text, and the message box at the bottom, with what the Session is set to, whose place a
- * Harness Request that waits for the user's answer takes. The list follows its end while it
+ * Harness Request that waits for the user's answer takes. While a Turn runs, the message box
+ * sends into it where the Harness takes a message while a Turn runs, but for a command of the
+ * Harness, which stays in the message box until the Turn has ended. The list follows its end while it
  * grows, until the user scrolls up, and again once the user is back at the end.
  */
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
@@ -10,7 +12,6 @@ import { WindowClient } from "@dm-bench/core/client";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
 import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
-import { Message, MessageContent } from "@dm-bench/ui/message";
 import { MessageScroller } from "@dm-bench/ui/message-scroller";
 import type {
   RequestAnswer,
@@ -19,6 +20,7 @@ import type {
   SettingsChange,
   SettingsOfSession,
 } from "@dm-bench/core/shapes";
+import { startsWithCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -32,35 +34,11 @@ import {
   waitingRequest,
 } from "../client.ts";
 import type { ConnectionFailure, NotAnswered, NotChanged, NotSent, ShownEntry } from "../client.ts";
+import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { SettingsControls } from "./settings-controls.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
-
-// The user's message, on the right. Until the Host's copy takes its place under the same
-// id, it is shown as sending.
-const Bubble = ({
-  id,
-  sending,
-  children,
-}: {
-  readonly id: string;
-  readonly sending: boolean;
-  readonly children: string;
-}) => (
-  <Message
-    align="end"
-    data-item-id={id}
-    data-kind="UserMessage"
-    data-state={sending ? "sending" : "saved"}
-  >
-    <MessageContent>
-      <div className="max-w-[80%] self-end rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap group-data-[state=sending]/message:opacity-70">
-        {children}
-      </div>
-    </MessageContent>
-  </Message>
-);
 
 const Entry = ({
   entry,
@@ -72,7 +50,7 @@ const Entry = ({
   readonly actions: NoticeActions;
 }) =>
   entry._tag === "Message" ? (
-    <Bubble id={entry.id} sending={entry.sending}>
+    <Bubble id={entry.id} state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}>
       {entry.text}
     </Bubble>
   ) : (
@@ -130,11 +108,31 @@ const failureOf = <E,>(
     : { _tag: "NotReached", detail: String(exit.cause) };
 };
 
+/**
+ * Why the message in the message box is not sent now, or undefined when it is: while a Turn
+ * runs, a Harness that takes no message while a Turn runs takes none, and one that does takes
+ * no command of its own.
+ */
+const heldBecause = (
+  draft: string,
+  running: boolean,
+  harness: MainViewProps["harness"],
+): string | undefined => {
+  if (!running) {
+    return undefined;
+  }
+  if (harness?.capabilities.includes("messageWhileTurnRuns") !== true) {
+    return text("session.turnRunning");
+  }
+  return startsWithCommand(draft) ? text("session.commandWhileTurnRuns") : undefined;
+};
+
 // The message box, with what the Session is set to below the text, and Stop beside Send
 // while a Turn runs.
 const MessageBox = ({
   draft,
   harness,
+  held,
   onDraft,
   onKeyDown,
   onSettings,
@@ -145,6 +143,8 @@ const MessageBox = ({
 }: {
   readonly draft: string;
   readonly harness: MainViewProps["harness"];
+  /** Why the message is not sent now, when it is not. */
+  readonly held: string | undefined;
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly onSettings: (change: SettingsChange) => void;
@@ -156,11 +156,11 @@ const MessageBox = ({
   readonly settling: boolean;
 }) => (
   <>
-    {running ? (
+    {held === undefined ? null : (
       <p role="status" className="text-sm text-muted-foreground">
-        {text("session.turnRunning")}
+        {held}
       </p>
-    ) : null}
+    )}
     <div className="flex flex-col gap-2 rounded-xl border border-border p-2">
       <textarea
         aria-label={text("session.messageBox")}
@@ -189,7 +189,7 @@ const MessageBox = ({
               {text("session.stop")}
             </Button>
           ) : null}
-          <Button type="submit" disabled={running || settling}>
+          <Button type="submit" disabled={held !== undefined || settling}>
             {text("session.send")}
           </Button>
         </div>
@@ -233,8 +233,12 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     const submit = async () => {
       const message = draft;
-      // While a Turn runs, the message stays in the message box until the Turn has ended.
-      if (message.trim().length === 0 || running || settling > 0) {
+      // A message that is not sent now stays in the message box, with the reason beside it.
+      if (
+        message.trim().length === 0 ||
+        heldBecause(message, running, harness) !== undefined ||
+        settling > 0
+      ) {
         return;
       }
       setDraft("");
@@ -338,6 +342,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             <MessageBox
               harness={harness}
               draft={draft}
+              held={heldBecause(draft, running, harness)}
               onDraft={setDraft}
               onKeyDown={onKeyDown}
               running={running}

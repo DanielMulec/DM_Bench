@@ -18,6 +18,20 @@ export const replayingHostModules = (recording: string): ReadonlyArray<HostModul
 ];
 
 /**
+ * The Modules of a test Host whose Harness answers with the recording of that name, and whose
+ * Harness Adapter declares no Capability, as one whose Harness takes no message while a Turn
+ * runs.
+ */
+export const replayingHostModulesWithoutCapabilities = (
+  recording: string,
+): ReadonlyArray<HostModule> =>
+  replayingHostModules(recording).map(({ harnessAdapter, id }) =>
+    harnessAdapter === undefined
+      ? { id }
+      : { id, harnessAdapter: { ...harnessAdapter, capabilities: [] } },
+  );
+
+/**
  * The Modules of a test Host whose Harness is not installed: the real Harness Adapter finds
  * no `claude` on a search path that names no folder, and starts nothing.
  */

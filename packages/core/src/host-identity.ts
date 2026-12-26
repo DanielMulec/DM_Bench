@@ -26,6 +26,7 @@ export class HostIdentity extends Context.Service<
             installCommand: adapter.installCommand,
             signInCommand: adapter.signInCommand,
             conversationRetentionSetting: adapter.conversationRetentionSetting,
+            capabilities: adapter.capabilities,
           }),
       });
       const hostRow = SqlSchema.findOne({

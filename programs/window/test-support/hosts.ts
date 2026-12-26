@@ -13,6 +13,7 @@ import {
   recordedMessages,
   recordedSettings,
   replayingHostModules,
+  replayingHostModulesWithoutCapabilities,
 } from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -36,6 +37,8 @@ export interface HostOptions {
   readonly recording?: string | null;
   /** Whether the Harness is not installed, in place of playing a recording. */
   readonly harnessMissing?: boolean;
+  /** Whether the Harness Adapter declares no Capability, as one that takes no message while a Turn runs. */
+  readonly withoutCapabilities?: boolean;
   /** The port, as an earlier Host had it, so that its Clients find this one; a free one when not named. */
   readonly port?: number;
   /** The Window's access, as an earlier Host had it; a new one when not named. */
@@ -78,7 +81,9 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
             ? missingHarnessModules()
             : recording === null
               ? []
-              : replayingHostModules(recording),
+              : options.withoutCapabilities === true
+                ? replayingHostModulesWithoutCapabilities(recording)
+                : replayingHostModules(recording),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);

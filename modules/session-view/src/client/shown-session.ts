@@ -1,7 +1,8 @@
 /**
  * What the session view shows of a Session, worked out from the Session Record as the Host
  * saved it and the messages still on their way: the user's messages, and each Turn with its
- * work and its answer. A Session Item of a kind this Client does not know is left out.
+ * work and its answer, a message sent into a running Turn among its work, where it was sent.
+ * A Session Item of a kind this Client does not know is left out.
  */
 import type { HeldRecord } from "@dm-bench/core/client";
 import type { SessionItem, SessionItemId, Turn, TurnId } from "@dm-bench/core/shapes";
@@ -24,10 +25,11 @@ export interface WorkRow {
 
 /**
  * A Turn as the session view shows it. While it runs, everything it did so far is its work,
- * in the order it happened. Once it has ended, the text at its end is its answer, the
- * questions and plans the user answered are its decisions, and the rest is its work, which
- * folds behind one line. The tool call with which the Harness asked a question or presented a
- * plan is not shown: its request is.
+ * in the order it happened, the messages the user sent into it among it. Once it has ended,
+ * the text at its end is its answer, the messages the user sent into it and the questions and
+ * plans the user answered stay in sight, and the rest is its work, which folds behind one
+ * line. The tool call with which the Harness asked a question or presented a plan is not
+ * shown: its request is.
  */
 export interface ShownTurn {
   readonly _tag: "Turn";
@@ -35,15 +37,22 @@ export interface ShownTurn {
   /** The Turn as saved; undefined until its first save has arrived. */
   readonly turn: Turn | undefined;
   readonly work: ReadonlyArray<WorkRow>;
-  /** The questions and plan approvals the user answered, once the Turn has ended. */
-  readonly decisions: ReadonlyArray<Decision>;
+  /**
+   * Once the Turn has ended, what stays in sight when its work folds, in the order it
+   * happened: the messages the user sent into it, and the questions and plan approvals the
+   * user answered.
+   */
+  readonly kept: ReadonlyArray<KeptItem>;
   readonly answer: ReadonlyArray<SessionItem>;
 }
 
-/** A question or a plan approval the user answered, with who asked it. */
-export interface Decision {
+/**
+ * A Session Item of a Turn that stays in sight when its work folds: a message the user sent
+ * into the Turn, or a question or a plan approval the user answered, with who asked it.
+ */
+export interface KeptItem {
   readonly item: SessionItem;
-  /** What the subagent that asked was asked to do, or null when the main agent asked. */
+  /** What the subagent that asked was asked to do, or null when the main agent or the user did. */
   readonly subagentTask: string | null;
 }
 
@@ -53,6 +62,8 @@ interface ShownMessage {
   readonly id: SessionItemId;
   readonly text: string;
   readonly sending: boolean;
+  /** How its Session Item closed, or null while it is open or on its way. */
+  readonly closing: SessionItem["closing"];
 }
 
 export type ShownEntry = ShownMessage | ShownTurn;
@@ -132,15 +143,17 @@ const shownTurn = (
   const asking = askingToolCalls(items);
   const shown = items.filter((item) => !asking.has(item.id));
   const answer = ended ? answerOf(shown) : [];
-  const decided = ended ? shown.filter(isDecision) : [];
-  const work = shown.filter((item) => !answer.includes(item) && !decided.includes(item));
-  const decisions = decided.map((item) => ({ item, subagentTask: taskIn(items, item) }));
+  const stays = ended
+    ? shown.filter((item) => item.content._tag === "UserMessage" || isDecision(item))
+    : [];
+  const work = shown.filter((item) => !answer.includes(item) && !stays.includes(item));
+  const kept = stays.map((item) => ({ item, subagentTask: taskIn(items, item) }));
   return {
     _tag: "Turn",
     id,
     turn,
     work: rowsOf(null, groupedBySubagent(work)),
-    decisions,
+    kept,
     answer,
   };
 };
@@ -173,7 +186,7 @@ export const shownSession = (
   const saved = (record?.items ?? []).filter(isKnown);
   const turns = new Map((record?.turns ?? []).map((turn) => [turn.id, turn]));
   // The user's messages, each Turn right after the message that started it, or where its
-  // first item is, and the items each Turn holds.
+  // first item is, and the items each Turn holds, a message sent into it among them.
   const entries: Array<ShownMessage | { readonly _tag: "Turn"; readonly id: TurnId }> = [];
   const turnItems = new Map<TurnId, Array<SessionItem>>();
   const startTurn = (id: TurnId) => {
@@ -183,12 +196,20 @@ export const shownSession = (
     }
   };
   for (const item of saved) {
-    if (item.content._tag === "UserMessage") {
-      entries.push({ _tag: "Message", id: item.id, text: item.content.text, sending: false });
+    const sentInto =
+      item.content._tag === "UserMessage" && item.turnId !== null && turnItems.has(item.turnId);
+    if (item.content._tag === "UserMessage" && !sentInto) {
+      entries.push({
+        _tag: "Message",
+        id: item.id,
+        text: item.content.text,
+        sending: false,
+        closing: item.closing,
+      });
     }
     if (item.turnId !== null) {
       startTurn(item.turnId);
-      if (item.content._tag !== "UserMessage") {
+      if (item.content._tag !== "UserMessage" || sentInto) {
         turnItems.get(item.turnId)?.push(item);
       }
     }
@@ -203,7 +224,7 @@ export const shownSession = (
     ...pending.flatMap((message): ReadonlyArray<ShownEntry> =>
       savedIds.has(message.id)
         ? []
-        : [{ _tag: "Message", id: message.id, text: message.text, sending: true }],
+        : [{ _tag: "Message", id: message.id, text: message.text, sending: true, closing: null }],
     ),
   ];
 };

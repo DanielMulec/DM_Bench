@@ -223,22 +223,46 @@ const resultOf = (
 const isUuid = (id: string): id is UUID =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
 
-// The prompt Claude Code reads: the one message, kept open until the Turn has ended. Claude
-// Code takes a message's id only in the form of a UUID, which is what a Client makes.
+// A message of the user's as Claude Code takes it, under its id, with no priority of its own.
+// Claude Code takes a message's id only in the form of a UUID, which is what a Client makes.
+const userMessageOf = (message: TurnStart["message"]): SDKUserMessage => ({
+  type: "user",
+  message: { role: "user", content: message.text },
+  parent_tool_use_id: null,
+  ...(isUuid(message.id) ? { uuid: message.id } : null),
+});
+
+// The prompt Claude Code reads: the Turn's message, then each message handed in while the Turn
+// runs, in their order, kept open until the Turn has ended.
 const promptOf = (start: TurnStart) => {
-  const { promise: ended, resolve: end } = Promise.withResolvers<void>();
-  const id = start.message.id;
-  const message: SDKUserMessage = {
-    type: "user",
-    message: { role: "user", content: start.message.text },
-    parent_tool_use_id: null,
-    ...(isUuid(id) ? { uuid: id } : null),
-  };
+  const waiting: Array<SDKUserMessage> = [userMessageOf(start.message)];
+  let ended = false;
+  // Settles when a message is handed in or the Turn has ended, for a prompt that waits.
+  let woken = Promise.withResolvers<void>();
   async function* prompt() {
-    yield message;
-    await ended;
+    for (;;) {
+      const next = waiting.shift();
+      if (next !== undefined) {
+        yield next;
+      } else if (ended) {
+        return;
+      } else {
+        await woken.promise;
+        woken = Promise.withResolvers<void>();
+      }
+    }
   }
-  return { prompt: prompt(), end };
+  return {
+    prompt: prompt(),
+    handIn: (message: TurnStart["message"]) => {
+      waiting.push(userMessageOf(message));
+      woken.resolve();
+    },
+    end: () => {
+      ended = true;
+      woken.resolve();
+    },
+  };
 };
 
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
@@ -342,18 +366,27 @@ const runTurn =
   (sdk: AgentSdk) =>
   (start: TurnStart, inputs: Stream.Stream<TurnInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
-      const { end, prompt } = promptOf(start);
+      const { end, handIn, prompt } = promptOf(start);
       const translation = new Translation(start.message.id, start.resume !== null);
       const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
           // The user's inputs, taken from the Turn's start on, also while Claude Code is
-          // still starting: a stop, and the answers to the Turn's Harness Requests.
+          // still starting: a further message, a stop, and the answers to the Turn's Harness
+          // Requests.
           const stop = yield* Deferred.make<void>();
           const started = yield* Deferred.make<AgentQuery>();
           yield* inputs.pipe(
             Stream.runForEach((input) => {
               switch (input._tag) {
+                // Handed to Claude Code as it comes, which takes it at its next step; a Turn
+                // that is over hands nothing in.
+                case "SendMessage":
+                  return Effect.sync(() => {
+                    if (translation.handedIn(input.message)) {
+                      handIn(input.message);
+                    }
+                  });
                 case "StopTurn":
                   return Effect.andThen(
                     Effect.sync(() => {
@@ -497,11 +530,10 @@ const claudeCodeTurn = (
               )
             : failedTurn(error.message),
         ),
-        Stream.concat(
-          Stream.suspend(() =>
-            translation.isStopped ? Stream.make(interruptedTurn) : Stream.empty,
-          ),
-        ),
+        // Messages that end without a result that ends the Turn end it all the same: after a
+        // stop, as interrupted, and after a result held back for a message never taken, as
+        // that result says.
+        Stream.concat(Stream.suspend(() => Stream.fromIterable(translation.endLeft()))),
       );
     }),
   ).pipe(Stream.catch(notStarted));
@@ -516,6 +548,9 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
   const sdk = options.sdk ?? agentSdk;
   const harnessAdapter: HarnessAdapter = {
     name: harnessName,
+    // Claude Code takes a message handed in while it works at its next step, into the same
+    // turn.
+    capabilities: ["messageWhileTurnRuns"],
     installCommand,
     signInCommand,
     conversationRetentionSetting,

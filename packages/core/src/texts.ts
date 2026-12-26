@@ -43,10 +43,18 @@ const english = {
   "session.refused.sessionNotFound": "Not sent: the Host no longer has this Session.",
   "session.refused.requestOpen": "Not sent: a request waits for your answer in this Session.",
   "session.refused.turnRunning": "Not sent: a Turn is still running in this Session.",
+  "session.refused.commandWhileTurnRuns":
+    "Not sent: a command of the Harness is not sent into a running Turn. Send it when the Turn has ended.",
   "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
   "session.notSent.unreachable":
     "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
   "session.turnRunning": "A Turn is running. You can send your message when it has ended.",
+  "session.commandWhileTurnRuns":
+    "A Turn is running. A message that starts with a command of the Harness stays here until the Turn has ended.",
+  "session.message.notTaken":
+    "The Harness did not take this message before its Turn ended. Send it again to have it answered.",
+  "session.message.cancelled":
+    "DM Bench stopped before the Harness took this message. Send it again to have it answered.",
   "session.notStopped.unreachable":
     "Not stopped: DM Bench cannot reach its Host. Stop the Turn again when it is back.",
   "session.permissionMode": "Permission Mode",

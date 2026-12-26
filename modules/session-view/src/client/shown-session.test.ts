@@ -142,7 +142,7 @@ describe("what the session view shows", () => {
     ]);
     expect(
       finished?._tag === "Turn"
-        ? finished.decisions.map((decision) => [decision.item.id, decision.subagentTask])
+        ? finished.kept.map((kept) => [kept.item.id, kept.subagentTask])
         : [],
     ).toEqual([["the-question", "Look around"]]);
     expect(
@@ -150,5 +150,40 @@ describe("what the session view shows", () => {
         ? finished.work.map((row) => [row.item.id, row.subagent.map((inner) => inner.item.id)])
         : [],
     ).toEqual([["the-agent", []]]);
+  });
+
+  it("shows a message sent into a running Turn among its work where it was sent, and keeps it in sight once the Turn ended and folded its work", () => {
+    const tool = item(
+      "the-tool",
+      1,
+      new ToolCall({ tool: "Bash", asked: "sleep 5", result: "", refused: false }),
+    );
+    const sentInto = item("sent-into", 2, new UserMessage({ text: "And then?", sentBy: "window" }));
+    const ended = item("the-end", 3, new AnswerText({ text: "Done, and then this." }));
+    const items = [message, tool, sentInto, ended];
+
+    const running = shownSession({ newestChange: 4, items, turns: [turn(false)] }, []);
+    const [, finished] = shownSession({ newestChange: 4, items, turns: [turn(true)] }, []);
+
+    // The Turn's own message stands before it; the one sent into it is in its work.
+    expect(running.map((entry) => [entry._tag, entry.id])).toEqual([
+      ["Message", "the-message"],
+      ["Turn", turnId],
+    ]);
+    const [, runningTurn] = running;
+    expect(runningTurn?._tag === "Turn" ? runningTurn.work.map((row) => row.item.id) : []).toEqual([
+      "the-tool",
+      "sent-into",
+      "the-end",
+    ]);
+    expect(finished?._tag === "Turn" ? finished.work.map((row) => row.item.id) : []).toEqual([
+      "the-tool",
+    ]);
+    expect(finished?._tag === "Turn" ? finished.kept.map((kept) => kept.item.id) : []).toEqual([
+      "sent-into",
+    ]);
+    expect(finished?._tag === "Turn" ? finished.answer.map((entry) => entry.id) : []).toEqual([
+      "the-end",
+    ]);
   });
 });
