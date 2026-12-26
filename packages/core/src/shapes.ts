@@ -5,8 +5,11 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 
-/** The version of the connection. A Client and a Host of different versions refuse each other. */
-export const connectionVersion = 1;
+/**
+ * The version of the connection. A Client and a Host of different versions refuse each other.
+ * Version 2 brought the Host's id and the date of each Session's newest change.
+ */
+export const connectionVersion = 2;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

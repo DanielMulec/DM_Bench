@@ -44,6 +44,9 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`INSERT INTO host (id) VALUES (${randomUUID()})`;
       // When a Session last changed, in milliseconds since 1970.
       yield* sql`ALTER TABLE sessions ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0`;
+      // The Sessions from before keep the order they were started in, as dates in the first
+      // moments of 1970, before every Session started from now on.
+      yield* sql`UPDATE sessions SET changed_at = rowid`;
     }),
   },
 ];

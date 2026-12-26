@@ -11,7 +11,9 @@ import { connectToHost } from "./connection.ts";
 import type { HostClient } from "./connection.ts";
 import {
   heldProject,
+  heldProjectOf,
   heldSession,
+  heldSessionOf,
   holdListing,
   holdSession,
   latestSession,
@@ -21,16 +23,27 @@ import type { Held, HeldProject, HeldSession, SessionRef } from "./held.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
 
+/**
+ * Why the Window cannot reach its Host, or why what the user asked for did not happen. The
+ * frame says it in the interface's own words, with the detail as it was reported.
+ */
+export type Problem =
+  | { readonly _tag: "NoShellChannel" }
+  | { readonly _tag: "ShellFailed"; readonly detail: string }
+  | { readonly _tag: "HostRefused"; readonly detail: string }
+  | { readonly _tag: "ProjectGone" }
+  | { readonly _tag: "HostUnreachable"; readonly detail: string };
+
 export type WindowState =
   | { readonly _tag: "Connecting" }
-  | { readonly _tag: "Unreachable"; readonly reason: string }
+  | { readonly _tag: "Unreachable"; readonly problem: Problem }
   | {
       readonly _tag: "Connected";
       readonly hostId: HostId;
       readonly held: Held;
       readonly open: Option.Option<SessionRef>;
       /** Why the last thing the user asked for did not happen. */
-      readonly refusal: Option.Option<string>;
+      readonly refusal: Option.Option<Problem>;
     };
 
 export const connecting: WindowState = { _tag: "Connecting" };
@@ -52,22 +65,29 @@ export const openSession = (state: WindowState): Option.Option<OpenSession> => {
   );
 };
 
-const reasonOf = (error: { readonly _tag: string; readonly message?: string }): string =>
-  error.message === undefined || error.message === "" ? error._tag : error.message;
+// What the Shell's channel, the Host and the connection fail with.
+type Failure =
+  | { readonly _tag: "NoShellChannel" }
+  | { readonly _tag: "ShellFailed"; readonly detail: string }
+  | { readonly _tag: "FolderRefused" | "AccessRefused"; readonly message: string }
+  | { readonly _tag: "ProjectNotFound" }
+  | { readonly _tag: "RpcClientError"; readonly message: string };
 
-interface ProjectOfSession {
-  readonly id: ProjectId;
-  readonly folder: string;
-}
-
-const held = (hostId: HostId, project: ProjectOfSession, session: Session) => ({
-  project: { ref: { hostId, projectId: project.id }, folder: project.folder },
-  session: {
-    ref: { hostId, sessionId: session.id },
-    project: { hostId, projectId: session.projectId },
-    changedAt: session.changedAt,
-  },
-});
+const problemOf = (failure: Failure): Problem => {
+  switch (failure._tag) {
+    case "NoShellChannel":
+      return { _tag: "NoShellChannel" };
+    case "ProjectNotFound":
+      return { _tag: "ProjectGone" };
+    case "ShellFailed":
+      return { _tag: "ShellFailed", detail: failure.detail };
+    case "FolderRefused":
+    case "AccessRefused":
+      return { _tag: "HostRefused", detail: failure.message };
+    case "RpcClientError":
+      return { _tag: "HostUnreachable", detail: failure.message };
+  }
+};
 
 interface Connected {
   readonly client: HostClient;
@@ -112,38 +132,42 @@ export class WindowClient extends Context.Service<
         yield* Deferred.succeed(connection, { client, hostId });
       }).pipe(
         Effect.catch((error) =>
-          SubscriptionRef.set(state, { _tag: "Unreachable", reason: reasonOf(error) }),
+          SubscriptionRef.set(state, { _tag: "Unreachable", problem: problemOf(error) }),
         ),
       );
       yield* Effect.forkScoped(connect);
 
-      const opened = (hostId: HostId, project: ProjectOfSession, session: Session) => {
-        const entry = held(hostId, project, session);
+      const opened = (
+        hostId: HostId,
+        project: { readonly id: ProjectId; readonly folder: string },
+        session: Session,
+      ) => {
+        const heldProjectEntry = heldProjectOf(hostId, project);
+        const heldSessionEntry = heldSessionOf(hostId, session);
         return Effect.andThen(
           SubscriptionRef.update(state, (current) =>
             current._tag === "Connected"
               ? {
                   ...current,
-                  held: holdSession(current.held, entry.project, entry.session),
-                  open: Option.some(entry.session.ref),
+                  held: holdSession(current.held, heldProjectEntry, heldSessionEntry),
+                  open: Option.some(heldSessionEntry.ref),
                   refusal: Option.none(),
                 }
               : current,
           ),
-          address.show(Option.some(entry.session.ref)),
+          address.show(Option.some(heldSessionEntry.ref)),
         );
       };
 
-      const refused = (error: { readonly _tag: string; readonly message?: string }) =>
+      const refused = (failure: Failure) =>
         SubscriptionRef.update(state, (current) =>
           current._tag === "Connected"
-            ? { ...current, refusal: Option.some(reasonOf(error)) }
+            ? { ...current, refusal: Option.some(problemOf(failure)) }
             : current,
         );
 
-      const asked = <E extends { readonly _tag: string; readonly message?: string }>(
-        effect: Effect.Effect<void, E>,
-      ) => oneAtATime.withPermit(Effect.catch(effect, refused));
+      const asked = <E extends Failure>(effect: Effect.Effect<void, E>) =>
+        oneAtATime.withPermit(Effect.catch(effect, refused));
 
       const pickFolder = asked(
         Effect.gen(function* () {
@@ -167,8 +191,7 @@ export class WindowClient extends Context.Service<
           }
           const projectId = open.value.project.ref.projectId;
           const session = yield* client.StartSession({ projectId });
-          const project = { id: projectId, folder: open.value.project.folder };
-          yield* opened(hostId, project, session);
+          yield* opened(hostId, { id: projectId, folder: open.value.project.folder }, session);
         }),
       );
 

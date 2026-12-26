@@ -10,6 +10,8 @@
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",
+    "@dm-bench/lint-rules": "workspace:*",
+    "@dm-bench/window-program": "workspace:*",
     "@effect/tsgo": "0.80.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "24.19.5",

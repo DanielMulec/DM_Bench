@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
+import { HostIdentity } from "./host-identity.ts";
 import { Projects } from "./projects.ts";
 import {
   Access,
@@ -175,8 +176,9 @@ export const startHost = Effect.fn("startHost")(function* (
   const handlers = HostRpcs.toLayer(
     Effect.gen(function* () {
       const projects = yield* Projects;
+      const identity = yield* HostIdentity;
       return HostRpcs.of({
-        DescribeHost: () => projects.describeHost,
+        DescribeHost: () => identity.describe,
         ListProjects: () => projects.list,
         ProjectForFolder: ({ folder }) => projects.forFolder(folder),
         StartSession: ({ projectId }) => projects.startSession(projectId),
@@ -190,7 +192,7 @@ export const startHost = Effect.fn("startHost")(function* (
   );
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
-      Layer.provide(Projects.layer),
+      Layer.provide([Projects.layer, HostIdentity.layer]),
       Layer.provide(database),
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));

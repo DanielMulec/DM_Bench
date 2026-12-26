@@ -5,7 +5,7 @@
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
-import { text } from "@dm-bench/core/frame";
+import { text } from "@dm-bench/core/texts";
 import { Effect, Redacted } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page } from "vite-plus/test/browser";
@@ -23,10 +23,11 @@ declare module "vite-plus/test/browser" {
 }
 
 // The stand-in for the Shell's channel.
-const shell: { host: RunningHost | undefined; picks: Array<string> } = {
-  host: undefined,
-  picks: [],
-};
+const shell: {
+  host: RunningHost | undefined;
+  picks: Array<string>;
+  pickerBreaks: boolean;
+} = { host: undefined, picks: [], pickerBreaks: false };
 const standIn: ShellChannel = {
   hostAddress: async () => {
     if (shell.host === undefined) {
@@ -34,7 +35,12 @@ const standIn: ShellChannel = {
     }
     return { url: shell.host.url, access: shell.host.access };
   },
-  pickFolder: async () => shell.picks.shift() ?? null,
+  pickFolder: async () => {
+    if (shell.pickerBreaks) {
+      throw new Error("The picker broke.");
+    }
+    return shell.picks.shift() ?? null;
+  },
 };
 Reflect.set(globalThis, installShellName, (child: Window) => {
   Reflect.set(child, shellChannelName, standIn);
@@ -49,6 +55,7 @@ afterEach(async () => {
   document.body.replaceChildren();
   shell.host = undefined;
   shell.picks = [];
+  shell.pickerBreaks = false;
   await commands.endHosts();
 });
 
@@ -65,7 +72,12 @@ const openWindow = (address = "") => {
     window,
     /** The query of the page's address. */
     address: () => frame.contentWindow?.location.search ?? "",
-    reload: () => frame.contentWindow?.location.reload(),
+    /** Reloads the page and waits until the new page has loaded. */
+    reload: () =>
+      new Promise<void>((resolve) => {
+        frame.addEventListener("load", () => resolve(), { once: true });
+        frame.contentWindow?.location.reload();
+      }),
   };
 };
 
@@ -174,14 +186,27 @@ describe("the Window", () => {
     shell.picks = ["code/app"];
     await pickFolderIn(window);
 
-    await expect
-      .element(window.getByRole("alert"))
-      .toHaveTextContent(
-        text("frame.refused", { reason: "A Project's folder is named by its absolute path." }),
-      );
+    await expect.element(window.getByRole("alert")).toHaveTextContent(
+      text("problem.hostRefused", {
+        detail: "A Project's folder is named by its absolute path.",
+      }),
+    );
     await expect
       .element(window.getByRole("button", { name: text("frame.pickFolder") }))
       .toBeEnabled();
+    expect(await sessionsOf(host)).toEqual([]);
+  });
+
+  it("says why when the Shell's folder picker fails, and stays as it was", async () => {
+    const host = await startHost();
+    const { window } = openWindow();
+
+    shell.pickerBreaks = true;
+    await pickFolderIn(window);
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("problem.shellFailed", { detail: "Error: The picker broke." }));
     expect(await sessionsOf(host)).toEqual([]);
   });
 
@@ -210,7 +235,7 @@ describe("the Window", () => {
 
     const { address, reload, window } = openWindow(named);
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
-    reload();
+    await reload();
 
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
     expect(address()).toBe(named);
@@ -254,6 +279,6 @@ describe("the Window", () => {
 
     await expect
       .element(window.getByRole("status"))
-      .toMatchTextContent(text("frame.unreachable", { reason: "" }));
+      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
   });
 });

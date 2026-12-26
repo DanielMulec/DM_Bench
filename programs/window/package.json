@@ -4,18 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./main": "./src/main.tsx"
+    "./main": "./src/main.ts",
+    "./journeys": "./test-support/journeys.ts"
   },
   "scripts": {
     "build": "effect-tsgo vp build"
   },
   "dependencies": {
-    "@dm-bench/core": "workspace:*",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "@dm-bench/core": "workspace:*"
   },
   "devDependencies": {
-    "@types/react": "19.3.4",
     "effect": "4.2.0"
   }
 }

@@ -4,7 +4,7 @@
  */
 import { DateTime, Option } from "effect";
 
-import type { HostId, ProjectId, ProjectWithSessions, SessionId } from "../shapes.ts";
+import type { HostId, ProjectId, ProjectWithSessions, Session, SessionId } from "../shapes.ts";
 
 export interface ProjectRef {
   readonly hostId: HostId;
@@ -48,22 +48,28 @@ const withoutHost = <A extends { readonly ref: { readonly hostId: HostId } }>(
   hostId: HostId,
 ): Array<[string, A]> => [...entries].filter(([, entry]) => entry.ref.hostId !== hostId);
 
+/** A Project as a Host reported it, filed under that Host. */
+export const heldProjectOf = (
+  hostId: HostId,
+  project: { readonly id: ProjectId; readonly folder: string },
+): HeldProject => ({ ref: { hostId, projectId: project.id }, folder: project.folder });
+
+/** A Session as a Host reported it, filed under that Host. */
+export const heldSessionOf = (hostId: HostId, session: Session): HeldSession => ({
+  ref: { hostId, sessionId: session.id },
+  project: { hostId, projectId: session.projectId },
+  changedAt: session.changedAt,
+});
+
 /** Replaces what is held of one Host with what that Host listed, leaving other Hosts' items. */
 export const holdListing = (
   held: Held,
   hostId: HostId,
   listing: ReadonlyArray<ProjectWithSessions>,
 ): Held => {
-  const projects = listing.map(({ project }): HeldProject => ({
-    ref: { hostId, projectId: project.id },
-    folder: project.folder,
-  }));
+  const projects = listing.map(({ project }) => heldProjectOf(hostId, project));
   const sessions = listing.flatMap(({ sessions }) =>
-    sessions.map((session): HeldSession => ({
-      ref: { hostId, sessionId: session.id },
-      project: { hostId, projectId: session.projectId },
-      changedAt: session.changedAt,
-    })),
+    sessions.map((session) => heldSessionOf(hostId, session)),
   );
   return {
     projects: new Map([

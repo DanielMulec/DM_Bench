@@ -3,10 +3,11 @@ import { strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
 import type { OxlintConfig } from "vite-plus/lint";
 import { playwright } from "vite-plus/test/browser-playwright";
-
-import { windowPlugins } from "./programs/window/vite.config.ts";
-import { hostCommands } from "./programs/window/test-support/hosts.ts";
-import { windowPageForJourneys } from "./programs/window/test-support/page.ts";
+import {
+  buildBeforeJourneys,
+  hostCommands,
+  windowPageForJourneys,
+} from "@dm-bench/window-program/journeys";
 
 type Rules = NonNullable<OxlintConfig["rules"]>;
 
@@ -47,7 +48,7 @@ export default defineConfig({
     env: cloudflare.env,
     // .pi holds the agent harness's own extensions, which are not DM Bench's code.
     ignorePatterns: [...cloudflare.ignorePatterns, ".pi/**"],
-    jsPlugins: ["oxlint-plugin-complexity", "./packages/lint-rules/src/plugin.ts"],
+    jsPlugins: ["oxlint-plugin-complexity", "@dm-bench/lint-rules/plugin"],
     options: {
       reportUnusedDisableDirectives: "error",
     },
@@ -95,6 +96,7 @@ export default defineConfig({
           "packages/core/src/frame/window.tsx",
           "packages/core/src/host.ts",
           "packages/core/src/projects.ts",
+          "packages/core/src/host-identity.ts",
           "packages/core/src/database/*.ts",
           "programs/host/src/main.ts",
         ],
@@ -113,36 +115,19 @@ export default defineConfig({
         },
       },
       {
-        // The Window's journeys: its page in real Chromium, against real Hosts.
-        plugins: [...windowPlugins(), windowPageForJourneys()],
-        // Every package the page loads is bundled before the first test, so that no
-        // bundling found halfway reloads the page under a test.
-        // The page's packages are named as the Window's program package reaches them.
+        // The Window's journeys: the build of its interface in real Chromium, against real
+        // Hosts. The tests are named as the Window's program package reaches its packages.
         root: "programs/window",
+        plugins: [windowPageForJourneys()],
+        // Every package a journey loads is bundled before the first test, so that no
+        // bundling found halfway reloads the page under a test.
         optimizeDeps: {
-          include: [
-            "react",
-            "react/jsx-runtime",
-            "react/jsx-dev-runtime",
-            "react/compiler-runtime",
-            "effect",
-            "effect/http",
-            "effect/reactivity",
-            "effect/rpc",
-            "effect/socket",
-            ...[
-              "react-dom/client",
-              "@effect/atom-react",
-              "@dm-bench/ui > @base-ui/react/button",
-              "@dm-bench/ui > class-variance-authority",
-              "@dm-bench/ui > clsx",
-              "@dm-bench/ui > tailwind-merge",
-            ].map((dependency) => `@dm-bench/core > ${dependency}`),
-          ],
+          include: ["effect", "effect/http", "effect/reactivity", "effect/rpc", "effect/socket"],
         },
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.ts"],
+          globalSetup: [buildBeforeJourneys],
           browser: {
             enabled: true,
             headless: true,

@@ -3,13 +3,17 @@
  * holds a text of its own, so that a second language changes no component.
  */
 const english = {
+  "window.title": "DM Bench",
   "frame.connecting": "Connecting to DM Bench…",
-  "frame.unreachable": "DM Bench cannot be reached: {reason}",
-  "frame.refused": "That did not work: {reason}",
   "frame.emptyState.title": "Start with a folder",
   "frame.emptyState.body":
     "Pick a folder to work in. It becomes a Project, and a Session opens in it.",
   "frame.pickFolder": "Pick a folder",
+  "problem.noShellChannel": "This page has no channel to the Shell.",
+  "problem.shellFailed": "The Shell could not do that: {detail}",
+  "problem.hostRefused": "The Host refused: {detail}",
+  "problem.projectGone": "The Host no longer has this Project.",
+  "problem.hostUnreachable": "DM Bench cannot reach its Host: {detail}",
   "frame.newSession": "New Session",
   "frame.openProject": "Project",
   "frame.mainArea": "Session",

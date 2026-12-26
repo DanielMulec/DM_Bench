@@ -12,7 +12,7 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
 import { connecting, makeWindowAtoms, openSession, windowInPage } from "../client.ts";
-import type { OpenSession, WindowAtoms, WindowState } from "../client.ts";
+import type { OpenSession, Problem, WindowAtoms, WindowState } from "../client.ts";
 import { text } from "../texts.ts";
 import { mainViewOf } from "./slots.ts";
 import type { MainViewProps, WindowModule } from "./slots.ts";
@@ -26,33 +26,60 @@ interface FrameProps {
 const folderName = (folder: string): string =>
   folder.split("/").findLast((part) => part !== "") ?? folder;
 
+const problemText = (problem: Problem): string => {
+  switch (problem._tag) {
+    case "NoShellChannel":
+      return text("problem.noShellChannel");
+    case "ShellFailed":
+      return text("problem.shellFailed", { detail: problem.detail });
+    case "HostRefused":
+      return text("problem.hostRefused", { detail: problem.detail });
+    case "ProjectGone":
+      return text("problem.projectGone");
+    case "HostUnreachable":
+      return text("problem.hostUnreachable", { detail: problem.detail });
+  }
+};
+
 const Refusal = ({ state }: { readonly state: WindowState }) =>
   state._tag === "Connected" && Option.isSome(state.refusal) ? (
     <p role="alert" className="px-3 py-2 text-sm text-destructive">
-      {text("frame.refused", { reason: state.refusal.value })}
+      {problemText(state.refusal.value)}
     </p>
   ) : null;
 
-const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => {
+/** The control that picks a folder, which waits while a folder is being opened. */
+const PickFolder = ({
+  atoms,
+  busy = false,
+  variant,
+  size,
+}: {
+  readonly atoms: WindowAtoms;
+  readonly busy?: boolean;
+  readonly variant?: "default" | "outline";
+  readonly size?: "default" | "lg";
+}) => {
   const pickFolder = useAtomSet(atoms.pickFolder);
   const picking = AsyncResult.isWaiting(useAtomValue(atoms.pickFolder));
   return (
-    <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <h1 className="text-lg font-semibold">{text("frame.emptyState.title")}</h1>
-      <p className="max-w-sm text-sm text-muted-foreground">{text("frame.emptyState.body")}</p>
-      <Button size="lg" disabled={picking} onClick={() => pickFolder()}>
-        {text("frame.pickFolder")}
-      </Button>
-    </main>
+    <Button variant={variant} size={size} disabled={busy || picking} onClick={() => pickFolder()}>
+      {text("frame.pickFolder")}
+    </Button>
   );
 };
 
+const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
+  <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+    <h1 className="text-lg font-semibold">{text("frame.emptyState.title")}</h1>
+    <p className="max-w-sm text-sm text-muted-foreground">{text("frame.emptyState.body")}</p>
+    <PickFolder atoms={atoms} size="lg" />
+  </main>
+);
+
 const SessionFrame = ({ atoms, MainView, open }: FrameProps & { readonly open: OpenSession }) => {
-  const pickFolder = useAtomSet(atoms.pickFolder);
   const startSession = useAtomSet(atoms.startSession);
-  const picking = AsyncResult.isWaiting(useAtomValue(atoms.pickFolder));
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
-  const busy = picking || starting;
   return (
     <>
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
@@ -64,10 +91,8 @@ const SessionFrame = ({ atoms, MainView, open }: FrameProps & { readonly open: O
           {folderName(open.project.folder)}
         </h1>
         <div className="ml-auto flex gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => pickFolder()}>
-            {text("frame.pickFolder")}
-          </Button>
-          <Button disabled={busy} onClick={() => startSession()}>
+          <PickFolder atoms={atoms} variant="outline" busy={starting} />
+          <Button disabled={starting} onClick={() => startSession()}>
             {text("frame.newSession")}
           </Button>
         </div>
@@ -93,7 +118,7 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
       case "Connecting":
         return <Status>{text("frame.connecting")}</Status>;
       case "Unreachable":
-        return <Status>{text("frame.unreachable", { reason: state.reason })}</Status>;
+        return <Status>{problemText(state.problem)}</Status>;
       case "Connected":
         return Option.isSome(open) ? (
           <SessionFrame atoms={atoms} MainView={MainView} open={open.value} />
@@ -114,12 +139,9 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
  * Shows the Window's interface in a page's root element, with the Modules of the program's
  * registering list. The Window connects to the Host the Shell's channel names.
  */
-export const mountWindow = (
-  root: Element,
-  modules: ReadonlyArray<WindowModule>,
-  client: Parameters<typeof makeWindowAtoms>[0] = windowInPage,
-): void => {
-  const atoms = makeWindowAtoms(client);
+export const mountWindow = (root: Element, modules: ReadonlyArray<WindowModule>): void => {
+  const atoms = makeWindowAtoms(windowInPage);
+  document.title = text("window.title");
   createRoot(root).render(
     <StrictMode>
       <RegistryProvider>

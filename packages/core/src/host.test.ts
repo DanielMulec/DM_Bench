@@ -221,8 +221,24 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.include(close.reason, "connection version 1");
+      assert.include(close.reason, `connection version ${connectionVersion}`);
     }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 1, which knew no Host id and no Session dates",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.1",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.include(close.reason, "connection version 2");
+      }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>
@@ -401,6 +417,50 @@ describe("the Host", () => {
         assert.deepStrictEqual(
           listed.flatMap((entry) => entry.sessions.map((session) => session.changedAt)),
           started,
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps the order of the Sessions a DM Bench without Session dates started: the last started changed last",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [app, site] = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder, { migrations: coreMigrations.slice(0, 1) }), (host) =>
+            asClient(host, (client) =>
+              Effect.all([
+                client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
+                client.ProjectForFolder({ folder: "/Users/someone/code/site" }),
+              ]),
+            ),
+          ),
+        );
+        // The Sessions as a DM Bench of migration 1 saved them: app's first, site's, app's second.
+        const started = [
+          ["a1000000-0000-4000-8000-000000000000", app.id],
+          ["b1000000-0000-4000-8000-000000000000", site.id],
+          ["a2000000-0000-4000-8000-000000000000", app.id],
+        ] as const;
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        for (const [id, projectId] of started) {
+          db.prepare("INSERT INTO sessions (id, project_id) VALUES (?, ?)").run(id, projectId);
+        }
+        db.close();
+
+        const listed = yield* asClient(yield* hostOn(dataFolder), (client) =>
+          client.ListProjects(),
+        );
+        const byDate: ReadonlyArray<string> = listed
+          .flatMap((entry) => entry.sessions)
+          .toSorted(
+            (a, b) => DateTime.toEpochMillis(a.changedAt) - DateTime.toEpochMillis(b.changedAt),
+          )
+          .map((session) => session.id);
+
+        assert.deepStrictEqual(
+          byDate,
+          started.map(([id]) => id),
         );
       }),
   );

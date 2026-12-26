@@ -7,7 +7,8 @@
     "./shapes": "./src/shapes.ts",
     "./host": "./src/host.ts",
     "./client": "./src/client.ts",
-    "./frame": "./src/frame.ts"
+    "./frame": "./src/frame.ts",
+    "./texts": "./src/texts.ts"
   },
   "dependencies": {
     "@dm-bench/ui": "workspace:*",

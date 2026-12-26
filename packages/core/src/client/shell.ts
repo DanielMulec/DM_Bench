@@ -18,26 +18,32 @@ export interface ShellChannel {
 /** The name under which the Shell offers its channel on the page's global object. */
 export const shellChannelName = "dmBenchShell";
 
+/** The Shell failed to do what it was asked, or gave an answer of the wrong form. */
 export class ShellFailed extends Schema.TaggedError<
   ShellFailed,
   { readonly brand: unique symbol }
 >()("ShellFailed", {
-  message: Schema.String,
+  /** What the Shell's channel reported, as it reported it. */
+  detail: Schema.String,
 }) {}
+
+/** The page has no channel to the Shell, as when it is opened in a browser of its own. */
+export class NoShellChannel extends Schema.TaggedError<
+  NoShellChannel,
+  { readonly brand: unique symbol }
+>()("NoShellChannel", {}) {}
 
 const OfferedAddress = Schema.Struct({ url: Schema.String, access: Schema.String });
 const PickedFolder = Schema.NullOr(Schema.String);
 
-const ask = <S extends Schema.Top, A>(what: string, schema: S, call: () => Promise<A>) =>
+const ask = <S extends Schema.Top, A>(schema: S, call: () => Promise<A>) =>
   Effect.tryPromise({
     try: call,
-    catch: (cause) => new ShellFailed({ message: `The Shell could not ${what}: ${String(cause)}` }),
+    catch: (cause) => new ShellFailed({ detail: String(cause) }),
   }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(schema)),
     Effect.mapError((cause) =>
-      cause._tag === "ShellFailed"
-        ? cause
-        : new ShellFailed({ message: `The Shell answered ${what} with ${cause.message}` }),
+      cause._tag === "ShellFailed" ? cause : new ShellFailed({ detail: cause.message }),
     ),
   );
 
@@ -45,9 +51,9 @@ const ask = <S extends Schema.Top, A>(what: string, schema: S, call: () => Promi
 export class Shell extends Context.Service<
   Shell,
   {
-    readonly hostAddress: Effect.Effect<HostAddress, ShellFailed>;
+    readonly hostAddress: Effect.Effect<HostAddress, ShellFailed | NoShellChannel>;
     /** The folder the user picked, or none when the picker was closed without one. */
-    readonly pickFolder: Effect.Effect<Option.Option<string>, ShellFailed>;
+    readonly pickFolder: Effect.Effect<Option.Option<string>, ShellFailed | NoShellChannel>;
   }
 >()("dm-bench/core/client/Shell") {
   static readonly layer = (channel: ShellChannel) => Layer.succeed(Shell)(overChannel(channel));
@@ -60,12 +66,10 @@ export class Shell extends Context.Service<
 }
 
 const overChannel = (channel: ShellChannel): Shell["Service"] => ({
-  hostAddress: ask("give the Host's address", OfferedAddress, () => channel.hostAddress()).pipe(
+  hostAddress: ask(OfferedAddress, () => channel.hostAddress()).pipe(
     Effect.map(({ access, url }) => ({ url, access: Redacted.make(access) })),
   ),
-  pickFolder: ask("open the folder picker", PickedFolder, () => channel.pickFolder()).pipe(
-    Effect.map(Option.fromNullishOr),
-  ),
+  pickFolder: ask(PickedFolder, () => channel.pickFolder()).pipe(Effect.map(Option.fromNullishOr)),
 });
 
 const isShellChannel = (value: unknown): value is ShellChannel =>
@@ -76,11 +80,7 @@ const isShellChannel = (value: unknown): value is ShellChannel =>
   "pickFolder" in value &&
   typeof value.pickFolder === "function";
 
-const noChannel = new ShellFailed({
-  message: `The page has no channel to the Shell under the name ${shellChannelName}.`,
-});
-
 const withoutChannel: Shell["Service"] = {
-  hostAddress: Effect.fail(noChannel),
-  pickFolder: Effect.fail(noChannel),
+  hostAddress: Effect.fail(new NoShellChannel()),
+  pickFolder: Effect.fail(new NoShellChannel()),
 };
