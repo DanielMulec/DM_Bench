@@ -330,11 +330,17 @@ describe("the import check", { timeout: 60_000 }, () => {
 
 const title = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 
+// One line per report, `<file>:<line>:<col>: …`, whatever format vp would pick for the
+// terminal or the agent it runs under.
 const lint = (copy: string) => {
-  const run = spawnSync(join(repo, "node_modules/.bin/effect-tsgo"), ["vp", "lint"], {
-    cwd: copy,
-    encoding: "utf8",
-  });
+  const run = spawnSync(
+    join(repo, "node_modules/.bin/effect-tsgo"),
+    ["vp", "lint", "--format=unix"],
+    {
+      cwd: copy,
+      encoding: "utf8",
+    },
+  );
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
