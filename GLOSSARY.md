@@ -54,6 +54,10 @@ _Avoid_: Contribution point, extension point, hook
 The DM Bench program that runs the **Harnesses** and keeps the **Session Records**. The computer it runs on is the Host machine.
 _Avoid_: Server, desktop
 
+**Data Folder**:
+The folder on the Host machine in which the **Host** keeps DM Bench's records. It is separate from every **Project**'s folder.
+_Avoid_: User data, state directory, home
+
 **Client**:
 Anything that shows DM Bench and controls a **Host**: the **Window** or a **Remote**.
 _Avoid_: Frontend, view

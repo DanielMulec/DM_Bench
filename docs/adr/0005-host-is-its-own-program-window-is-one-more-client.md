@@ -11,7 +11,7 @@ The Host is a program of its own that runs the Harnesses and holds everything sh
 
 - Only the Host changes shared state. A Client sends a request and shows what the Host reports back; the one thing it shows early is the user's own message, until the Host's copy replaces it. A request sent again after a reconnect is carried out once.
 - A channel between the Window and the Shell carries only what exists on the Host machine alone, such as a folder picker or window controls.
-- A device keeps three things: text typed and not sent, which Session is open and where it is scrolled, and its own look. The Phone App also keeps messages sent while the Host was unreachable. Whatever else a device stores is a copy that the Host's version replaces.
+- A device keeps three things: text typed and not sent, which Session is open and where it is scrolled, and its own look. The scroll position is kept for the run only and not between runs, as in T3 Code and Orca (point 18 of the resolution of [Where the Host keeps its data](https://github.com/DanielMulec/DM_Bench/issues/20)). The Phone App also keeps messages sent while the Host was unreachable. Whatever else a device stores is a copy that the Host's version replaces.
 - The first answer to a Harness Request wins. The Host records which Client sent each message and each answer.
 - The Shell starts the Host and stops it on quit. The Host never depends on a Window, so running it alone as a background service is a later addition.
 - A Host and a Client can be of different versions, so the connection carries a version.
