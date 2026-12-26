@@ -22,10 +22,10 @@ Observed on 24 December 2026: with the extension loaded, a child's `grep -rn "'-
 
 ## Babysit
 
-Check every running child every 3 to 5 minutes until it has finished. Daniel set that interval: shorter costs too much.
+Check every running child every 5 minutes until it has finished. Daniel set that interval: shorter costs too much.
 
 - **The check**: `scripts/babysit.sh`. It prints each running child with the time since its last update and its worktree's commits, any permission ask waiting on Daniel, and the machine's load and heat.
-- **The timer**: one repeating schedule wakes you, `subagent_schedule({ op: "create", name: "babysit", script: "return 'babysit: run scripts/babysit.sh'", every: "4m", sessionOnly: true, overlap: "skip" })`. Delete it when the last child has finished.
+- **The timer**: one repeating schedule wakes you, `subagent_schedule({ op: "create", name: "babysit", script: "return 'babysit: run scripts/babysit.sh'", every: "5m", sessionOnly: true, overlap: "skip" })`. Delete it when the last child has finished.
 
 A message sent with `subagent_steer` counts once `subagent_status` shows it as delivered. In `follow_up` mode a message can stay unread until the child finishes, so use the default mode for anything the child must know before it goes on.
 
