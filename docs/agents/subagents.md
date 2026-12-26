@@ -18,6 +18,8 @@ A command that waits blocks the conversation until it returns, and Daniel can on
 - **Talking to an agent in another Herdr pane**: send with `herdr agent prompt <pane> "<text>"` and no `--wait`, tell Daniel it is sent, and end the turn or go on with other work. Read the reply with one short `herdr agent read <pane> --source recent`, when Daniel's next message arrives or when a one-off timer wakes you: `subagent_schedule({ op: "create", name: "read reply", script: "return 'read the reply in pane <pane>'", at: "+2m", sessionOnly: true })`.
 - **A long command of your own** (a build, a test suite, a large search) goes to a background subagent, as above.
 
+A Pi extension in this repo enforces the rule: `.pi/extensions/no-foreground-wait/`. In the terminal session it blocks the waiting `herdr` commands, a `sleep` of more than 5 seconds, `subagent_wait` and a subagent launched with `async: false`, also when a codemode script makes the call. It refuses a bash time limit above 60 seconds and gives a bash call without a limit one of 60 seconds. Background subagents are not affected. The rules are in `rules.ts` there, checked with `node --test .pi/extensions/no-foreground-wait/rules.test.ts`. Pi loads the extension at session start or on `/reload`.
+
 ## Permissions
 
 Subagents run with every permission and never wait on Daniel. Three settings on his Mac give that, and none is in this repo:
