@@ -16,7 +16,7 @@ import { useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { makeSessionAtoms, shownSession, turnRunning } from "../client.ts";
-import type { NotSent, ShownEntry } from "../client.ts";
+import type { NotSent, NotTaken, ShownEntry } from "../client.ts";
 import { TurnView } from "./turn.tsx";
 
 // The user's message, on the right. Until the Host's copy takes its place under the same
@@ -53,15 +53,35 @@ const Entry = ({ entry }: { readonly entry: ShownEntry }) =>
     <TurnView shown={entry} />
   );
 
-const notSentText = (notSent: NotSent): string => {
-  switch (notSent._tag) {
+/** What the user asked that the Host did not take, and why. */
+type NotDone =
+  | { readonly _tag: "NotSent"; readonly why: NotSent }
+  | { readonly _tag: "NotStopped"; readonly why: NotTaken };
+
+const notDoneText = (notDone: NotDone): string => {
+  const { why } = notDone;
+  switch (why._tag) {
     case "Refused":
-      return text(`session.refused.${notSent.reason}`);
+      return text(`session.refused.${why.reason}`);
     case "AccessRefused":
-      return text("problem.hostRefused", { detail: notSent.detail });
+      return text("problem.hostRefused", { detail: why.detail });
     case "NotReached":
-      return text("session.notSent.unreachable");
+      return text(
+        notDone._tag === "NotSent"
+          ? "session.notSent.unreachable"
+          : "session.notStopped.unreachable",
+      );
   }
+};
+
+// The failure of what the user asked, or the cause in its own words when it was no failure.
+const failureOf = <E,>(
+  exit: Exit.Failure<unknown, E>,
+): E | { readonly _tag: "NotReached"; readonly detail: string } => {
+  const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+  return failure?._tag === "Fail"
+    ? failure.error
+    : { _tag: "NotReached", detail: String(exit.cause) };
 };
 
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
@@ -73,8 +93,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const record = AsyncResult.getOrElse(useAtomValue(atoms.record), () => undefined);
     const pending = useAtomValue(atoms.pending);
     const send = useAtomSet(atoms.send, { mode: "promiseExit" });
+    const stopTurn = useAtomSet(atoms.stop, { mode: "promiseExit" });
     const [draft, setDraft] = useState("");
-    const [notSent, setNotSent] = useState<NotSent | undefined>(undefined);
+    const [notDone, setNotDone] = useState<NotDone | undefined>(undefined);
     const running = turnRunning(record, pending);
 
     const submit = async () => {
@@ -84,18 +105,21 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         return;
       }
       setDraft("");
-      setNotSent(undefined);
+      setNotDone(undefined);
       const sent = await send(message);
       if (Exit.isFailure(sent)) {
         // A message that was not sent returns to the message box, with the reason, unless
         // the user has begun another one there.
         setDraft((current) => (current === "" ? message : current));
-        const failure = sent.cause.reasons.find((reason) => reason._tag === "Fail");
-        setNotSent(
-          failure?._tag === "Fail"
-            ? failure.error
-            : { _tag: "NotReached", detail: String(sent.cause) },
-        );
+        setNotDone({ _tag: "NotSent", why: failureOf(sent) });
+      }
+    };
+
+    const stop = async () => {
+      setNotDone(undefined);
+      const stopped = await stopTurn();
+      if (Exit.isFailure(stopped)) {
+        setNotDone({ _tag: "NotStopped", why: failureOf(stopped) });
       }
     };
 
@@ -124,9 +148,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             void submit();
           }}
         >
-          {notSent === undefined ? null : (
+          {notDone === undefined ? null : (
             <p role="alert" className="text-sm text-destructive">
-              {notSentText(notSent)}
+              {notDoneText(notDone)}
             </p>
           )}
           {running ? (
@@ -148,6 +172,11 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               onKeyDown={onKeyDown}
               className="min-h-10 flex-1 resize-none bg-transparent px-1 text-sm outline-none"
             />
+            {running ? (
+              <Button type="button" variant="outline" onClick={() => void stop()}>
+                {text("session.stop")}
+              </Button>
+            ) : null}
             <Button type="submit" disabled={running}>
               {text("session.send")}
             </Button>

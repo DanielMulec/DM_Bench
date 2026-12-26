@@ -5,7 +5,7 @@
  */
 import { Cause, Clock, Duration, Effect, Exit, Semaphore, Stream } from "effect";
 
-import type { HarnessAdapter, HarnessReport, TurnStart } from "./harness-contract.ts";
+import type { HarnessAdapter, HarnessReport, TurnInput, TurnStart } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
 import type { SessionId, SessionItemId, TurnEndReason, TurnUsage } from "./shapes.ts";
@@ -17,6 +17,8 @@ export interface TurnToRun {
   readonly sessionId: SessionId;
   readonly adapter: HarnessAdapter;
   readonly start: TurnStart;
+  /** What the Turn takes while it runs, such as a stop, in the order it was handed over. */
+  readonly inputs: Stream.Stream<TurnInput>;
   readonly turn: TurnWrite;
   readonly conversation: ConversationWrite;
   /** The user's message the Turn started with, as it was saved. */
@@ -124,7 +126,7 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     }
   };
 
-  const reported = yield* run.adapter.runTurn(run.start).pipe(
+  const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
     Stream.takeUntil((report) => report._tag === "TurnEnded"),
     Stream.runForEach(take),
     Effect.raceFirst(Effect.forever(Effect.andThen(Effect.sleep(textSaveInterval), save))),

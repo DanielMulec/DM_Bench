@@ -33,6 +33,8 @@ declare module "vite-plus/test/browser" {
 // thinking; and a subagent, with code in its answer.
 const toolCalls = "tool-calls";
 const subagent = "subagent";
+// The recording of a Turn the user stopped while its answer streamed, and a message after it.
+const stoppedTurn = "stopped-turn";
 
 // The stand-in for the Shell's channel.
 const shell: {
@@ -610,6 +612,33 @@ describe("the session view", () => {
     expect(again.window.getByText(text("session.turnRunning")).query()).toBeNull();
   });
 
+  it("shows Stop beside Send while a Turn runs; Stop ends the Turn, which says the user stopped it with its answer so far, and the next message goes on", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: stoppedTurn });
+    const [task = "", next = ""] = await commands.recordedMessages(stoppedTurn);
+    expect(stopButtonIn(window).query()).toBeNull();
+    await sendIn(window, task);
+
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    // Beside Send, in the message box.
+    const buttonNamed = (name: string) =>
+      all("button").find((button) => button.textContent === name);
+    expect(buttonNamed(text("session.stop"))?.parentElement).toBe(
+      buttonNamed(text("session.send"))?.parentElement,
+    );
+    await playUntil(answerArriving);
+    await stopButtonIn(window).click();
+    const stopped = await playUntil(turnEnded);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect.element(regionIn(window).getByText(/^Here are the numbers/u)).toBeVisible();
+    await expect.poll(() => stopButtonIn(window).query()).toBeNull();
+    await sendIn(window, next);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+    await expect.element(regionIn(window).getByText("yes", { exact: true })).toBeVisible();
+  });
+
   it("keeps a message sent while the Host cannot be reached in the message box, with a note that it was not sent", async () => {
     const { host, items, window } = await sessionInWindow();
 
@@ -653,6 +682,9 @@ const regionIn = (window: FrameLocator) =>
 
 const sendButtonIn = (window: FrameLocator) =>
   window.getByRole("button", { name: text("session.send") });
+
+const stopButtonIn = (window: FrameLocator) =>
+  window.getByRole("button", { name: text("session.stop") });
 
 const userMessagesIn = (saved: { readonly items: ReadonlyArray<SessionItem> } | undefined) =>
   (saved?.items ?? []).filter((item) => item.content._tag === "UserMessage");

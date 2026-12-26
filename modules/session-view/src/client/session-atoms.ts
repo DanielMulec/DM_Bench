@@ -1,6 +1,7 @@
 /**
  * The open Session as the session view holds it: the Session Record as the Host saved it,
- * and the messages the user sent that the Host's copy has not yet replaced.
+ * and the messages the user sent that the Host's copy has not yet replaced; and what the
+ * user asks of it: sending a message and stopping the running Turn.
  */
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
@@ -12,13 +13,15 @@ import { Atom } from "effect/reactivity";
 import type { PendingMessage } from "./shown-session.ts";
 
 /**
- * Why a message was not sent: the Host refused it for a reason of its own or refused the
- * access, or the Host could not be reached; the last two in the words they were reported in.
+ * Why the Host did not take what the user asked: it refused the access, or it could not be
+ * reached; in the words they were reported in.
  */
-export type NotSent =
-  | { readonly _tag: "Refused"; readonly reason: SendRefusal }
+export type NotTaken =
   | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
+
+/** Why a message was not sent: the Host refused it for a reason of its own, or did not take it. */
+export type NotSent = { readonly _tag: "Refused"; readonly reason: SendRefusal } | NotTaken;
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
@@ -37,20 +40,22 @@ export const turnRunning = (
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
+const notTakenOf = (failure: {
+  readonly _tag: "AccessRefused" | "RpcClientError";
+  readonly message: string;
+}): NotTaken =>
+  failure._tag === "AccessRefused"
+    ? { _tag: "AccessRefused", detail: failure.message }
+    : { _tag: "NotReached", detail: failure.message };
+
 const notSentOf = (
   failure:
     | { readonly _tag: "SendRefused"; readonly reason: SendRefusal }
     | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
-): NotSent => {
-  switch (failure._tag) {
-    case "SendRefused":
-      return { _tag: "Refused", reason: failure.reason };
-    case "AccessRefused":
-      return { _tag: "AccessRefused", detail: failure.message };
-    case "RpcClientError":
-      return { _tag: "NotReached", detail: failure.message };
-  }
-};
+): NotSent =>
+  failure._tag === "SendRefused"
+    ? { _tag: "Refused", reason: failure.reason }
+    : notTakenOf(failure);
 
 const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   // Followed while the Session is shown.
@@ -86,7 +91,15 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  return { record, pending, send };
+  // Stops the Session's running Turn; when none runs, the Host does nothing.
+  const stop = Atom.keepAlive(
+    runtime.fn(() =>
+      Effect.flatMap(connection, ({ client }) =>
+        client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(notTakenOf)),
+      ),
+    ),
+  );
+  return { record, pending, send, stop };
 };
 
 export type SessionAtoms = ReturnType<typeof makeFor>;

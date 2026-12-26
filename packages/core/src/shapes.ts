@@ -10,9 +10,9 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * Version 2 brought the Host's id and the date of each Session's newest change, version 3 the
  * Session Records: opening a Session and sending a message, version 4 a Turn's usage totals,
  * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut, version 5
- * thinking, tool calls and the subagent of a Session Item.
+ * thinking, tool calls and the subagent of a Session Item, version 6 stopping a running Turn.
  */
-export const connectionVersion = 5;
+export const connectionVersion = 6;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -179,8 +179,8 @@ export class SessionItem extends Schema.Class<SessionItem, { readonly brand: uni
 }) {}
 
 /**
- * Why a Turn ended: the Harness completed it, it failed, it was interrupted, or DM Bench
- * stopped while it ran and ended it at its next start.
+ * Why a Turn ended: the Harness completed it, it failed, it was interrupted, as when the user
+ * stopped it, or DM Bench stopped while it ran and ended it at its next start.
  */
 export const TurnEndReason = Schema.Literals(["completed", "failed", "interrupted", "hostStopped"]);
 export type TurnEndReason = typeof TurnEndReason.Type;
@@ -369,4 +369,7 @@ export const HostRpcs = RpcGroup.make(
     payload: { sessionId: SessionId, itemId: SessionItemId, text: Schema.String },
     error: SendRefused,
   }),
+  // Stops the Session's running Turn, which ends as interrupted; when no Turn runs, it does
+  // nothing.
+  Rpc.make("StopTurn", { payload: { sessionId: SessionId } }),
 ).middleware(Access);

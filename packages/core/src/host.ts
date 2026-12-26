@@ -201,6 +201,7 @@ export const startHost = Effect.fn("startHost")(function* (
         StartSession: ({ projectId }) => projects.startSession(projectId),
         OpenSession: ({ sessionId }) => records.open(sessionId),
         SendMessage: (message) => sending.send(message),
+        StopTurn: ({ sessionId }) => sending.stop(sessionId),
       });
     }),
   );

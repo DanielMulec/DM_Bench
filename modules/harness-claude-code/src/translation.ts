@@ -214,11 +214,18 @@ export class Translation {
   readonly #answeredBy = new Set<string>();
   // The words of the last error message Claude Code made up, for a result that names none.
   #errorWords: string | null = null;
+  // Whether the user stopped the Turn, whose result then ends it as interrupted.
+  #stopped = false;
 
   /** `resumed` tells whether the Turn resumed a Harness Conversation. */
   constructor(messageId: string, resumed: boolean) {
     this.#messageId = messageId;
     this.#resumed = resumed;
+  }
+
+  /** Notes that the user stopped the Turn: the result that follows ends it as interrupted. */
+  stopped(): void {
+    this.#stopped = true;
   }
 
   /** Notes that the Harness Adapter refused the tool call with Claude Code's id `toolUseId`. */
@@ -284,6 +291,8 @@ export class Translation {
       return [];
     }
     const refused = this.#refused.has(result.toolUseId);
+    // A tool call the user's stop cut short comes back as failed.
+    const closing = result.failed ? (this.#stopped ? "interrupted" : "failed") : "completed";
     const call = new ToolCall({
       tool: open.call.tool,
       asked: open.call.asked,
@@ -291,15 +300,7 @@ export class Translation {
       refused,
     });
     this.#toolCalls.set(result.toolUseId, { ...open, call });
-    return [
-      this.#item(
-        open.id,
-        result.toolUseId,
-        open.subagent,
-        call,
-        result.failed ? "failed" : "completed",
-      ),
-    ];
+    return [this.#item(open.id, result.toolUseId, open.subagent, call, closing)];
   }
 
   #streamEvent(event: StreamEvent): ReadonlyArray<HarnessReport> {
@@ -379,7 +380,9 @@ export class Translation {
           block.type === "text"
             ? new AnswerText({ text: block.text })
             : new Thinking({ text: block.type === "thinking" ? block.thinking : "" });
-        return [this.#item(id, message.uuid, subagent, content, "completed")];
+        // Claude Code marks a message that a stop cut short, which may end mid-word.
+        const closing = message.aborted === true ? "interrupted" : "completed";
+        return [this.#item(id, message.uuid, subagent, content, closing)];
       }
       case "tool_use": {
         const open: OpenToolCall = {
@@ -425,6 +428,10 @@ export class Translation {
 
   #result(message: ResultMessage): HarnessReport {
     const usage = usageOf(message, this.#resumed, this.#answeredBy);
+    // Claude Code reports a stopped Turn as an error during its work; the user stopped it.
+    if (this.#stopped) {
+      return { _tag: "TurnEnded", reason: "interrupted", message: null, usage };
+    }
     if (message.subtype === "success" && !message.is_error) {
       return { _tag: "TurnEnded", reason: "completed", message: null, usage };
     }

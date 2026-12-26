@@ -2,8 +2,9 @@
  * The journey of the Host's connection against the real Claude Code, for the live check and
  * for making a recording: a Host on a throwaway Data Folder with the Claude Code Harness
  * Adapter, a Project for an empty scratch folder, a Session and its messages, each sent once
- * the Turn before has ended and followed until its Turn ends; then the Host stops, or it is
- * stopped while the last answer streams. It runs on real time and spends the user's usage.
+ * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
+ * user while its answer streams if asked; then the Host stops, or it is stopped while the
+ * last answer streams. It runs on real time and spends the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
@@ -11,7 +12,7 @@ import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Clock, Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -75,10 +76,15 @@ export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string>
 
 export interface JourneyOptions {
   /**
+   * Stops the first Turn as the user does once its answer streams, and sends the next
+   * message once that Turn has ended and its Claude Code processes are gone.
+   */
+  readonly stopFirstTurn?: boolean;
+  /**
    * Stops the Host once the answer to the last message streams, and then starts a Host again
    * on the same Data Folder to read the Session as it holds it.
    */
-  readonly stopDuringLastTurn?: boolean;
+  readonly stopHostDuringLastTurn?: boolean;
 }
 
 export interface JourneyResult {
@@ -88,12 +94,19 @@ export interface JourneyResult {
   readonly messageIds: ReadonlyArray<SessionItemId>;
   /** The `claude` processes seen while the answer to the last message streamed. */
   readonly runningDuringTurn: ReadonlyArray<string>;
+  /** With `stopFirstTurn`, the `claude` processes seen when the user stopped the first Turn. */
+  readonly runningWhenStopped: ReadonlyArray<string>;
+  /**
+   * With `stopFirstTurn`, the processes seen when the user stopped the first Turn that still
+   * ran a while after the Turn had ended.
+   */
+  readonly leftAfterTurnStop: ReadonlyArray<string>;
   /**
    * The processes left after the Host stopped: those seen while the answer streamed that
    * still run, wherever they now hang, and any `claude` process still below this one.
    */
   readonly leftAfterStop: ReadonlyArray<string>;
-  /** With `stopDuringLastTurn`, the Session as the Host started again holds it. */
+  /** With `stopHostDuringLastTurn`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
@@ -107,9 +120,23 @@ export const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
   turns: new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn])),
 });
 
+// How long the processes of a stopped Turn are given to end after the Turn has ended: the
+// Harness Adapter's own limits, with some room.
+const processesEndWithin = Duration.seconds(15);
+
+/** Waits until none of the processes is left, or the time is up; those still left. */
+const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
+  const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(processesEndWithin);
+  while (stillRunning(seen).length > 0 && (yield* Clock.currentTimeMillis) < until) {
+    yield* Effect.sleep("200 millis");
+  }
+  return stillRunning(seen);
+});
+
 /**
  * Sends each message in the Session once the Turn before has ended, and follows the Session
- * until the last Turn ended, or with `stopDuringLastTurn` until its answer streams.
+ * until the last Turn ended, or with `stopHostDuringLastTurn` until its answer streams. With
+ * `stopFirstTurn`, it stops the first Turn once its answer streams.
  */
 const sendEach = Effect.fnUntraced(function* (
   client: HostClient,
@@ -125,11 +152,16 @@ const sendEach = Effect.fnUntraced(function* (
   const updates: Array<SessionUpdate> = [];
   const messageIds: Array<SessionItemId> = [];
   let runningDuringTurn: ReadonlyArray<string> = [];
+  let runningWhenStopped: ReadonlyArray<string> = [];
+  let leftAfterTurnStop: ReadonlyArray<string> = [];
   for (const [index, text] of messages.entries()) {
     const messageId = SessionItemId.make(randomUUID());
     messageIds.push(messageId);
     yield* client.SendMessage({ sessionId, itemId: messageId, text });
     const last = index === messages.length - 1;
+    const stopTurn = index === 0 && options.stopFirstTurn === true;
+    const stopHost = last && options.stopHostDuringLastTurn === true;
+    let stopped = false;
     const answering = () => {
       const { items } = heldOf(updates);
       const turnId = items.get(messageId)?.turnId;
@@ -140,15 +172,23 @@ const sendEach = Effect.fnUntraced(function* (
     const ended = () =>
       [...heldOf(updates).turns.values()].filter((turn) => turn.end !== null).length > index;
     yield* Effect.gen(function* () {
-      while (!ended() && !(last && options.stopDuringLastTurn === true && answering())) {
+      while (!ended() && !(stopHost && answering())) {
         updates.push(yield* Queue.take(received));
         if (last && answering() && runningDuringTurn.length === 0) {
           runningDuringTurn = claudeProcesses();
         }
+        if (stopTurn && answering() && !stopped) {
+          stopped = true;
+          runningWhenStopped = claudeProcesses();
+          yield* client.StopTurn({ sessionId });
+        }
       }
     }).pipe(Effect.timeout("3 minutes"));
+    if (stopTurn) {
+      leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
+    }
   }
-  return { updates, messageIds, runningDuringTurn };
+  return { updates, messageIds, runningDuringTurn, runningWhenStopped, leftAfterTurnStop };
 });
 
 /**
@@ -187,7 +227,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
     ...new Set([...stillRunning(sent.runningDuringTurn), ...claudeProcesses()]),
   ];
   const afterRestart =
-    options.stopDuringLastTurn === true
+    options.stopHostDuringLastTurn === true
       ? yield* Effect.scoped(
           Effect.gen(function* () {
             const host = yield* hostOn;

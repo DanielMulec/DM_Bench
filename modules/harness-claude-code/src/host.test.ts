@@ -21,6 +21,7 @@ import {
   Clock,
   DateTime,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -31,11 +32,10 @@ import {
   Scope,
   Stream,
 } from "effect";
-import type { Duration } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import { agentSdk, claudeCodeAdapter, harnessName } from "./host.ts";
+import { agentSdk, claudeCodeAdapter, harnessName, stopLimit } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 
@@ -705,23 +705,40 @@ describe("the Claude Code Harness Adapter", () => {
 
 /**
  * The Agent SDK of a recording, watched where the Harness Adapter ends a query: for each
- * query, whether it ended as Claude Code finished or was stopped before.
+ * query, whether its messages ended as Claude Code finished or were stopped before, and in
+ * their order the calls the Harness Adapter made to Claude Code and the end of the query,
+ * which ends Claude Code's process.
  */
 const watchedSdk = (sdk: AgentSdk) => {
   const ended: Array<"finished" | "stopped" | "failed"> = [];
+  const happened: Array<"interrupt" | "query ended"> = [];
   const watched: AgentSdk = {
     query: (params) =>
-      sdk.query(params).pipe(
-        Stream.onExit((exit) =>
-          Effect.sync(() => {
-            ended.push(
-              Exit.isSuccess(exit) ? "finished" : Exit.hasInterrupts(exit) ? "stopped" : "failed",
-            );
-          }),
-        ),
-      ),
+      Effect.gen(function* () {
+        const running = yield* sdk.query(params);
+        yield* Effect.addFinalizer(() => Effect.sync(() => happened.push("query ended")));
+        return {
+          messages: running.messages.pipe(
+            Stream.onExit((exit) =>
+              Effect.sync(() => {
+                ended.push(
+                  Exit.isSuccess(exit)
+                    ? "finished"
+                    : Exit.hasInterrupts(exit)
+                      ? "stopped"
+                      : "failed",
+                );
+              }),
+            ),
+          ),
+          interrupt: Effect.andThen(
+            Effect.sync(() => happened.push("interrupt")),
+            running.interrupt,
+          ),
+        };
+      }),
   };
-  return { sdk: watched, ended };
+  return { sdk: watched, ended, happened };
 };
 
 /**
@@ -730,9 +747,11 @@ const watchedSdk = (sdk: AgentSdk) => {
  */
 const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): AgentSdk => ({
   query: (params) =>
-    sdk
-      .query(params)
-      .pipe(Stream.ensuring(Effect.andThen(Deferred.succeed(toldToStop, undefined), Effect.never))),
+    Effect.tap(sdk.query(params), () =>
+      Effect.addFinalizer(() =>
+        Effect.andThen(Deferred.succeed(toldToStop, undefined), Effect.never),
+      ),
+    ),
 });
 
 const toolCallsIn = (items: ReadonlyArray<SessionItem>) =>
@@ -953,5 +972,191 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
         );
         assert.isTrue(calls.every(({ item }) => item.id !== item.rawId));
       }),
+  );
+});
+
+/**
+ * The Agent SDK of a recording whose Claude Code takes an interrupt and then delivers
+ * nothing more and never ends by itself, as a Claude Code that hangs.
+ */
+const deafToStop = (sdk: AgentSdk): AgentSdk => ({
+  query: (params) =>
+    Effect.gen(function* () {
+      const running = yield* sdk.query(params);
+      const interrupted = yield* Deferred.make<void>();
+      return {
+        messages: running.messages.pipe(
+          Stream.interruptWhen(Deferred.await(interrupted)),
+          Stream.concat(Stream.never),
+        ),
+        interrupt: Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
+      };
+    }),
+});
+
+const stoppedTurn = "stopped-turn";
+const [stoppedTask = "", afterTheStop = ""] = recordedMessages(stoppedTurn);
+
+// The text of the answer Claude Code had written when the user stopped it, as it delivered it.
+const answerWhenStopped = readRecording(stoppedTurn).flatMap((entry) =>
+  "out" in entry && entry.out.type === "assistant" && entry.out.aborted === true
+    ? entry.out.message.content.flatMap((block) => (block.type === "text" ? [block.text] : []))
+    : [],
+)[0];
+
+/**
+ * Sends the recording's task in a new Session, stops the Turn once its answer streams and
+ * plays on until the Turn has ended; the Session as saved then, and when the stop was sent.
+ */
+const stoppedSession = Effect.fnUntraced(function* (client: HostClient) {
+  const sessionId = yield* startSession(client);
+  const follower = yield* follow(client, sessionId);
+  yield* send(client, sessionId, stoppedTask);
+  yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+  const stoppedAt = yield* Clock.currentTimeMillis;
+  yield* client.StopTurn({ sessionId });
+  yield* playToTheEnd(client, sessionId, follower);
+  return { sessionId, follower, stoppedAt, whole: yield* wholeOf(client, sessionId) };
+});
+
+const endedAt = (turn: { readonly end: { readonly at: DateTime.Utc } | null } | undefined) =>
+  turn?.end === null || turn === undefined ? -1 : DateTime.toEpochMillis(turn.end.at);
+
+describe("stopping a Turn in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "a stop interrupts Claude Code; the Turn ends as interrupted with its answer so far, what was open closes as interrupted, and Claude Code's process is ended",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(replayRecording(stoppedTurn));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+
+        const { stoppedAt, whole } = yield* stoppedSession(client);
+        yield* TestClock.adjust("1 second");
+
+        const turn = whole.turns[0];
+        assert.strictEqual(turn?.end?.reason, "interrupted");
+        assert.isNull(turn?.end?.message ?? null);
+        // Claude Code's result followed the interrupt: the limit was not needed.
+        assert.isBelow(endedAt(turn) - stoppedAt, 1000);
+        assert.deepStrictEqual(
+          whole.items.map((item) => [item.content._tag, item.closing]),
+          [
+            ["UserMessage", "completed"],
+            ["AnswerText", "interrupted"],
+          ],
+        );
+        assert.strictEqual(textOf(whole.items[1]), answerWhenStopped);
+        assert.include(answerWhenStopped, "eight\nnine");
+        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+      }),
+  );
+
+  it.effect(
+    "the next message after a stop resumes the Harness Conversation where Claude Code recorded the stop, and is answered in a Turn of its own",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: stoppedTurn }),
+        );
+        const { follower, sessionId } = yield* stoppedSession(client);
+
+        yield* send(client, sessionId, afterTheStop);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const [stopped, next] = whole.turns;
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.end?.reason),
+          ["interrupted", "completed"],
+        );
+        assert.deepStrictEqual(next?.conversation, stopped?.conversation);
+        // Claude Code knew that the user stopped it.
+        assert.strictEqual(textOf(whole.items.at(-1)), "yes");
+        assert.strictEqual(whole.items.at(-1)?.turnId, next?.id);
+      }),
+  );
+
+  it.effect("a stop that arrives as the Turn starts still ends it as interrupted", () =>
+    Effect.gen(function* () {
+      const watched = watchedSdk(replayRecording(stoppedTurn));
+      const client = yield* connect(
+        yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+      );
+      const sessionId = yield* startSession(client);
+      const follower = yield* follow(client, sessionId);
+
+      yield* send(client, sessionId, stoppedTask);
+      yield* client.StopTurn({ sessionId });
+      yield* playToTheEnd(client, sessionId, follower);
+      yield* TestClock.adjust("1 second");
+
+      const whole = yield* wholeOf(client, sessionId);
+      assert.strictEqual(whole.turns[0]?.end?.reason, "interrupted");
+      assert.isTrue(whole.items.every((item) => item.closing !== null));
+      assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+    }),
+  );
+
+  it.effect(
+    "when Claude Code does not end the Turn within the limit, the Turn ends as interrupted and Claude Code's process is ended",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(deafToStop(replayRecording(plainTextAnswer)));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        yield* client.StopTurn({ sessionId });
+        yield* TestClock.adjust(Duration.subtract(stopLimit, Duration.millis(1)));
+        const beforeTheLimit = yield* wholeOf(client, sessionId);
+        const happenedBefore = [...watched.happened];
+        yield* TestClock.adjust("1 millis");
+        yield* playToTheEnd(client, sessionId, follower);
+        const atTheLimit = yield* wholeOf(client, sessionId);
+
+        assert.isNull(beforeTheLimit.turns[0]?.end ?? null);
+        assert.deepStrictEqual(happenedBefore, ["interrupt"]);
+        const turn = atTheLimit.turns[0];
+        assert.strictEqual(turn?.end?.reason, "interrupted");
+        assert.deepStrictEqual(
+          atTheLimit.items.map((item) => [item.content._tag, item.closing]),
+          [
+            ["UserMessage", "completed"],
+            ["Thinking", "completed"],
+            ["AnswerText", "interrupted"],
+          ],
+        );
+        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+      }),
+  );
+
+  it.effect("a stop when no Turn runs does nothing and reports no error", () =>
+    Effect.gen(function* () {
+      const watched = watchedSdk(replayRecording(plainTextAnswer));
+      const client = yield* connect(
+        yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+      );
+      const fresh = yield* startSession(client);
+      const { sessionId } = yield* playedSession(client);
+      const before = yield* newestNumber(client, sessionId);
+
+      const stops = yield* Effect.all([
+        Effect.exit(client.StopTurn({ sessionId: fresh })),
+        Effect.exit(client.StopTurn({ sessionId })),
+      ]);
+      yield* TestClock.adjust("10 seconds");
+
+      assert.isTrue(stops.every(Exit.isSuccess));
+      assert.strictEqual(yield* newestNumber(client, fresh), 0);
+      assert.strictEqual(yield* newestNumber(client, sessionId), before);
+      assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
+      assert.isFalse(watched.happened.includes("interrupt"));
+    }),
   );
 });

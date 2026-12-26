@@ -3,9 +3,11 @@
  * Mac where Claude Code is signed in. Through a real Host and on the cheapest Model, it sends
  * the real Claude Code two tiny messages in one Session and checks that the second Turn
  * remembers the first, it stops the Host in the middle of a Turn and checks how the next
- * start closes it, and it asks for a tool call that Claude Code asks about and checks that it
- * was refused and nothing was written. After each run it checks that no Claude Code process
- * is left. The refusal needs a Claude Code whose own settings do not already allow Write in a
+ * start closes it, it stops a Turn as the user does and checks that the Turn ended as
+ * interrupted, that no Claude Code process is left and that the next message goes on in the
+ * same conversation, and it asks for a tool call that Claude Code asks about and checks that
+ * it was refused and nothing was written. After each run it checks that no Claude Code
+ * process is left. The refusal needs a Claude Code whose own settings do not already allow Write in a
  * new folder. It is in no hook, not in `pnpm check` and not in CI: CI has no signed-in Claude
  * Code, and a live run can fail for reasons outside the code.
  */
@@ -30,6 +32,13 @@ const remembering = [
 // A task long enough that its answer still streams when the Host is stopped.
 const longTask = [
   "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
+];
+
+// A task the user stops while its answer streams, and a message after it that asks Claude
+// Code whether it knows it was stopped.
+const stoppedTask = [
+  longTask[0] ?? "",
+  "Did I stop you before you had finished? Reply with the single word yes or no.",
 ];
 
 // A tool call that Claude Code asks about, which the Harness Adapter refuses.
@@ -130,6 +139,48 @@ const stoppingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
+const stoppedTurnChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const { items, turns } = heldOf(result.updates);
+  const [stopped, next] = [...turns.values()];
+  const itemsOf = (turnId: string | undefined) =>
+    [...items.values()].filter((item) => item.turnId === turnId);
+  const nextAnswer = itemsOf(next?.id)
+    .filter((item) => item.content._tag === "AnswerText")
+    .map(textOf)
+    .join("\n");
+  return [
+    ...streamChecks(result),
+    [
+      "a Claude Code process ran when the user stopped the Turn",
+      result.runningWhenStopped.length > 0,
+    ],
+    ["the stopped Turn ended as interrupted", stopped?.end?.reason === "interrupted"],
+    [
+      "the stopped Turn kept its answer so far, and what was open closed as interrupted",
+      itemsOf(stopped?.id).some(
+        (item) => item.content._tag === "AnswerText" && item.closing === "interrupted",
+      ) && itemsOf(stopped?.id).every((item) => item.closing !== null),
+    ],
+    [
+      "no Claude Code process of the stopped Turn is left once it ended",
+      result.leftAfterTurnStop.length === 0,
+    ],
+    [
+      "the next message ran on the same Harness Conversation and ended as completed",
+      next !== undefined &&
+        stopped !== undefined &&
+        typeof stopped.conversation.conversationId === "string" &&
+        next.conversation.conversationId === stopped.conversation.conversationId &&
+        next.end?.reason === "completed",
+    ],
+    [
+      "Claude Code knew that the user stopped it: the next answer says yes",
+      nextAnswer.toLowerCase().includes("yes"),
+    ],
+    ...processChecks(result),
+  ];
+};
+
 const refusingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   const { items, turns } = heldOf(result.updates);
   const writes = [...items.values()].flatMap((item) =>
@@ -175,17 +226,25 @@ const program = Effect.gen(function* () {
   );
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   const stopped = yield* Effect.scoped(
-    liveJourney(agentSdk, longTask, { stopDuringLastTurn: true }),
+    liveJourney(agentSdk, longTask, { stopHostDuringLastTurn: true }),
+  );
+  const stoppedTurn = yield* Effect.scoped(
+    liveJourney(agentSdk, stoppedTask, { stopFirstTurn: true }),
   );
   const refused = yield* Effect.scoped(liveJourney(agentSdk, refusedWrite));
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
+    ...(yield* report("A Turn the user stopped:", stoppedTurnChecks(stoppedTurn))),
     ...(yield* report("A tool call Claude Code asks about:", refusingChecks(refused))),
   ];
+  for (const left of stoppedTurn.leftAfterTurnStop) {
+    yield* Console.log(`Left after the stopped Turn ended: ${left}`);
+  }
   for (const left of [
     ...twoTurns.leftAfterStop,
     ...stopped.leftAfterStop,
+    ...stoppedTurn.leftAfterStop,
     ...refused.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);

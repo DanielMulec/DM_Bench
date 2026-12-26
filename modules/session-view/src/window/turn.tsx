@@ -4,7 +4,8 @@
  * line that says how long it worked, with the answer below it.
  */
 import { text } from "@dm-bench/core/texts";
-import type { SessionItem, ToolCall, Turn } from "@dm-bench/core/shapes";
+import type { TextKey } from "@dm-bench/core/texts";
+import type { SessionItem, ToolCall, TurnEndReason } from "@dm-bench/core/shapes";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import {
   Trace,
@@ -207,29 +208,39 @@ const WorkRows = ({ rows }: { readonly rows: ReadonlyArray<WorkRow> }) => (
   </Trace>
 );
 
-// A Turn that did not complete: one that failed, with the Harness's own words, or one that
-// DM Bench's stop cut.
-const TurnEnd = ({ turn }: { readonly turn: Turn }) => {
-  const words = turn.end?.message ?? null;
-  return (
-    <div
-      data-turn-end={turn.end?.reason}
-      className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
-    >
-      {turn.end?.reason === "hostStopped" ? (
-        <p>{text("session.turn.cut")}</p>
-      ) : (
-        <>
-          <p>{text(words === null ? "session.turn.failedWithoutWords" : "session.turn.failed")}</p>
-          {words === null ? null : <p className="whitespace-pre-wrap text-foreground">{words}</p>}
-        </>
-      )}
-    </div>
-  );
-};
+// What the interface says of a Turn that did not complete, by why it ended: it failed, the
+// user stopped it, or DM Bench's stop cut it.
+const endTexts = {
+  failed: "session.turn.failed",
+  interrupted: "session.turn.stopped",
+  hostStopped: "session.turn.cut",
+} as const satisfies Partial<Record<TurnEndReason, TextKey>>;
 
-// The ends of a Turn the user has to be told about: it failed, or DM Bench's stop cut it.
-const noticedEndReasons: ReadonlySet<string> = new Set(["failed", "hostStopped"]);
+const isNoticed = (reason: TurnEndReason): reason is keyof typeof endTexts => reason in endTexts;
+
+// A Turn that did not complete: why, in DM Bench's words, and the Harness's own words beside
+// them when it gave any.
+const TurnEnd = ({
+  reason,
+  words,
+}: {
+  readonly reason: keyof typeof endTexts;
+  readonly words: string | null;
+}) => (
+  <div
+    data-turn-end={reason}
+    className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
+  >
+    <p>
+      {text(
+        reason === "failed" && words === null
+          ? "session.turn.failedWithoutWords"
+          : endTexts[reason],
+      )}
+    </p>
+    {words === null ? null : <p className="whitespace-pre-wrap text-foreground">{words}</p>}
+  </div>
+);
 
 /**
  * A Turn: its rows while it runs; once ended, its work folded behind one line, then its answer,
@@ -264,7 +275,9 @@ export const TurnView = ({ shown }: { readonly shown: ShownTurn }) => {
       {shown.answer.map((item) => (
         <AnswerTextItem key={item.id} item={item} />
       ))}
-      {end !== null && noticedEndReasons.has(end.reason) ? <TurnEnd turn={shown.turn} /> : null}
+      {end !== null && isNoticed(end.reason) ? (
+        <TurnEnd reason={end.reason} words={end.message} />
+      ) : null}
     </div>
   );
 };

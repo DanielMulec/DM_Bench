@@ -1,8 +1,9 @@
 /**
  * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it: one call that
- * starts Claude Code with a prompt and streams the messages it delivers. The tests feed
- * recorded messages in at this boundary, so that the rest of the Harness Adapter runs as it
- * does with the real Claude Code.
+ * starts Claude Code with a prompt, and on the query it started, the messages Claude Code
+ * delivers and the calls the Harness Adapter makes to it while it runs. The tests feed
+ * recorded messages in and take the calls at this boundary, so that the rest of the Harness
+ * Adapter runs as it does with the real Claude Code.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -12,6 +13,7 @@ import type {
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Data, Duration, Effect, Option, Stream } from "effect";
+import type { Scope } from "effect";
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
@@ -28,9 +30,20 @@ export interface QueryParams {
   readonly options: Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
 }
 
+/** A query of Claude Code that runs: what it delivers, and the calls it takes meanwhile. */
+export interface AgentQuery {
+  /** The messages Claude Code delivers, in their order. */
+  readonly messages: Stream.Stream<SDKMessage, AgentSdkFailed>;
+  /**
+   * Interrupts what Claude Code does, as a user's stop does: Claude Code records in its
+   * conversation that the user interrupted, and delivers a result.
+   */
+  readonly interrupt: Effect.Effect<void, AgentSdkFailed>;
+}
+
 export interface AgentSdk {
-  /** Starts Claude Code and streams its messages; ending the stream ends Claude Code. */
-  readonly query: (params: QueryParams) => Stream.Stream<SDKMessage, AgentSdkFailed>;
+  /** Starts Claude Code on a query; closing the scope ends Claude Code. */
+  readonly query: (params: QueryParams) => Effect.Effect<AgentQuery, AgentSdkFailed, Scope.Scope>;
 }
 
 const failed = (cause: unknown) =>
@@ -128,42 +141,44 @@ const claudeProcess = () => {
 
 /** The real Agent SDK, on the user's installed Claude Code. */
 export const agentSdk: AgentSdk = {
-  query: (params) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const executable = yield* installedClaude;
-        const claude = claudeProcess();
-        const running = yield* Effect.acquireRelease(
-          Effect.try({
-            try: () =>
-              query({
-                prompt: params.prompt,
-                options: {
-                  ...params.options,
-                  pathToClaudeCodeExecutable: executable,
-                  spawnClaudeCodeProcess: claude.start,
-                },
-              }),
-            catch: failed,
+  query: Effect.fnUntraced(function* (params: QueryParams) {
+    const executable = yield* installedClaude;
+    const claude = claudeProcess();
+    const running = yield* Effect.acquireRelease(
+      Effect.try({
+        try: () =>
+          query({
+            prompt: params.prompt,
+            options: {
+              ...params.options,
+              pathToClaudeCodeExecutable: executable,
+              spawnClaudeCodeProcess: claude.start,
+            },
           }),
-          // Closing the query ends Claude Code's input, and the Agent SDK signals the process
-          // after a short grace; the Harness Adapter waits until the process has ended.
-          (running) =>
-            Effect.andThen(
-              Effect.sync(() => running.close()),
-              claude.awaitEnd,
-            ),
-        );
-        // A failure is told in the Agent SDK's words, with what Claude Code wrote to its
-        // standard error, which the Agent SDK does not see when the Adapter starts Claude Code.
-        const withStderr = (cause: unknown) => {
-          const error = failed(cause);
-          const stderr = claude.stderr();
-          return stderr.length === 0
-            ? error
-            : new AgentSdkFailed({ message: `${error.message}\n${stderr}` });
-        };
-        return Stream.fromAsyncIterable(running, withStderr);
+        catch: failed,
       }),
-    ),
+      // Closing the query ends Claude Code's input, and the Agent SDK signals the process
+      // after a short grace; the Harness Adapter waits until the process has ended.
+      (running) =>
+        Effect.andThen(
+          Effect.sync(() => running.close()),
+          claude.awaitEnd,
+        ),
+    );
+    // A failure is told in the Agent SDK's words, with what Claude Code wrote to its
+    // standard error, which the Agent SDK does not see when the Adapter starts Claude Code.
+    const withStderr = (cause: unknown) => {
+      const error = failed(cause);
+      const stderr = claude.stderr();
+      return stderr.length === 0
+        ? error
+        : new AgentSdkFailed({ message: `${error.message}\n${stderr}` });
+    };
+    return {
+      messages: Stream.fromAsyncIterable(running, withStderr),
+      interrupt: Effect.tryPromise({ try: () => running.interrupt(), catch: failed }).pipe(
+        Effect.asVoid,
+      ),
+    };
+  }),
 };

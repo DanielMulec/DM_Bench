@@ -21,6 +21,7 @@ const english = {
   "session.messageBox": "Message",
   "session.messageBox.placeholder": "Message {harness}",
   "session.send": "Send",
+  "session.stop": "Stop",
   "session.working": "Working…",
   "session.workedFor": "Worked for {duration}",
   "session.thinking": "Thinking",
@@ -42,9 +43,12 @@ const english = {
   "session.notSent.unreachable":
     "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
   "session.turnRunning": "A Turn is running. You can send your message when it has ended.",
+  "session.notStopped.unreachable":
+    "Not stopped: DM Bench cannot reach its Host. Stop the Turn again when it is back.",
   "session.turn.failed": "The Turn failed.",
   "session.turn.failedWithoutWords": "The Turn failed, and the Harness gave no reason.",
   "session.turn.cut": "Cut off: DM Bench stopped while this Turn ran.",
+  "session.turn.stopped": "Stopped: you stopped this Turn.",
 } as const;
 
 export type TextKey = keyof typeof english;
