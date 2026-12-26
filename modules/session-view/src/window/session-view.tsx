@@ -16,6 +16,7 @@ import type {
   RequestAnswer,
   SessionItem,
   SessionItemId,
+  SettingsChange,
   SettingsOfSession,
 } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
@@ -30,14 +31,7 @@ import {
   turnRunning,
   waitingRequest,
 } from "../client.ts";
-import type {
-  ConnectionFailure,
-  NotAnswered,
-  NotChanged,
-  NotSent,
-  SettingsChange,
-  ShownEntry,
-} from "../client.ts";
+import type { ConnectionFailure, NotAnswered, NotChanged, NotSent, ShownEntry } from "../client.ts";
 import { RequestCard } from "./request-card.tsx";
 import { SettingsControls } from "./settings-controls.tsx";
 import { TurnView } from "./turn.tsx";
@@ -147,6 +141,7 @@ const MessageBox = ({
   onStop,
   running,
   settings,
+  settling,
 }: {
   readonly draft: string;
   readonly harness: MainViewProps["harness"];
@@ -157,6 +152,8 @@ const MessageBox = ({
   readonly running: boolean;
   /** What the Session is set to, once the Host has told it. */
   readonly settings: SettingsOfSession | undefined;
+  /** Whether a change of what the Session is set to is on its way, which a message waits for. */
+  readonly settling: boolean;
 }) => (
   <>
     {running ? (
@@ -192,7 +189,7 @@ const MessageBox = ({
               {text("session.stop")}
             </Button>
           ) : null}
-          <Button type="submit" disabled={running}>
+          <Button type="submit" disabled={running || settling}>
             {text("session.send")}
           </Button>
         </div>
@@ -229,12 +226,15 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     // The request an answer or a stop is on its way for, until the Host has taken it.
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
+    // The changes of what the Session is set to that are on their way; a message is not sent
+    // before they have arrived, so that its Turn starts as the user set the Session.
+    const [settling, setSettling] = useState(0);
     const request = waitingRequest(record);
 
     const submit = async () => {
       const message = draft;
       // While a Turn runs, the message stays in the message box until the Turn has ended.
-      if (message.trim().length === 0 || running) {
+      if (message.trim().length === 0 || running || settling > 0) {
         return;
       }
       setDraft("");
@@ -258,7 +258,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     const changeSettings = async (change: SettingsChange) => {
       setFailed(undefined);
+      setSettling((count) => count + 1);
       const changed = await setSettings(change);
+      setSettling((count) => count - 1);
       if (Exit.isFailure(changed)) {
         setFailed({ _tag: "NotChanged", why: failureOf(changed) });
       }
@@ -341,6 +343,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               running={running}
               onStop={() => void stop()}
               settings={settings}
+              settling={settling > 0}
               onSettings={(change) => void changeSettings(change)}
             />
           )}

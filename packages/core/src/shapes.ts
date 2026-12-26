@@ -519,6 +519,13 @@ export class AnswerRefused extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+/** A change of what a Session is set to; what it does not name stays as it is. */
+export const SettingsChange = Schema.Struct({
+  permissionMode: Schema.optionalKey(PermissionMode),
+  plan: Schema.optionalKey(Schema.Boolean),
+});
+export type SettingsChange = typeof SettingsChange.Type;
+
 /**
  * Why a change of what a Session is set to was not taken: there is no such Session, a Turn
  * is running in it, or the Harness Adapter does not declare the value.
@@ -592,11 +599,7 @@ export const HostRpcs = RpcGroup.make(
   }),
   // Changes what the Session is set to, from its next Turn on; what is not named stays.
   Rpc.make("ChangeSessionSettings", {
-    payload: {
-      sessionId: SessionId,
-      permissionMode: Schema.optionalKey(PermissionMode),
-      plan: Schema.optionalKey(Schema.Boolean),
-    },
+    payload: { sessionId: SessionId, ...SettingsChange.fields },
     error: SettingsRefused,
   }),
 ).middleware(Access);

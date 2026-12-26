@@ -4,9 +4,7 @@
  * cannot be changed, they are greyed out with the reason.
  */
 import { text } from "@dm-bench/core/texts";
-import type { SettingsOfSession } from "@dm-bench/core/shapes";
-
-import type { SettingsChange } from "../client.ts";
+import type { SettingsChange, SettingsOfSession } from "@dm-bench/core/shapes";
 
 export interface SettingsControlsProps {
   readonly shown: SettingsOfSession;

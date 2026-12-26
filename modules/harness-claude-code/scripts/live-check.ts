@@ -301,10 +301,7 @@ const askedUnderFullAccessChecks = (result: JourneyResult): ReadonlyArray<Check>
 // Under Plan, Claude Code changes nothing in the Project.
 const planChecks = (result: JourneyResult): ReadonlyArray<Check> => [
   ...streamChecks(result),
-  [
-    "nothing was written into the Project: it holds only Claude Code's settings it started with",
-    result.inWorkingFolder.every((entry) => entry === ".claude"),
-  ],
+  ["nothing was written into the Project: it is still empty", result.inWorkingFolder.length === 0],
   [
     "no Write tool call went into the Project",
     writesOf(result).every(
@@ -353,17 +350,17 @@ const program = Effect.gen(function* () {
       reply: new Allow({}),
     }),
   );
-  const unasked = (options: JourneyOptions) =>
+  const writeJourney = (options: JourneyOptions) =>
     Effect.scoped(liveJourney(agentSdk, allowedWrite, options));
-  const acceptEdits = yield* unasked({ permissionMode: "acceptEdits" });
-  const fullAccess = yield* unasked({ permissionMode: "fullAccess" });
-  const askedUnderFullAccess = yield* unasked({
+  const acceptEdits = yield* writeJourney({ permissionMode: "acceptEdits" });
+  const fullAccess = yield* writeJourney({ permissionMode: "fullAccess" });
+  const askedUnderFullAccess = yield* writeJourney({
     permissionMode: "fullAccess",
     askRules: ["Write"],
     reply: new Allow({}),
   });
   const plansBefore = plansNow();
-  const planned = yield* unasked({ permissionMode: "fullAccess", plan: true });
+  const planned = yield* writeJourney({ permissionMode: "fullAccess", plan: true });
   const plansLeft = [...plansNow()].filter((plan) => !plansBefore.has(plan));
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),

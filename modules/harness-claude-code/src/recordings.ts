@@ -195,14 +195,21 @@ interface RecordedQuery {
   readonly entries: ReadonlyArray<Played>;
 }
 
-// The queries of a recording, each with the lines that follow its start.
+// The queries of a recording, each with the lines that follow its start. A line before the
+// first start belongs to no query, and the recording is refused whole.
 const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> =>
   entries.reduce<Array<{ start: QueryStart; entries: Array<Played> }>>((queries, entry) => {
     if ("query" in entry) {
       queries.push({ start: entry.query, entries: [] });
-    } else {
-      queries.at(-1)?.entries.push(entry);
+      return queries;
     }
+    const last = queries.at(-1);
+    if (last === undefined) {
+      throw new Error(
+        `A recording's line comes before its first query line: ${JSON.stringify(entry)}`,
+      );
+    }
+    last.entries.push(entry);
     return queries;
   }, []);
 

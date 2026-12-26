@@ -8,7 +8,6 @@ export type {
   NotAnswered,
   NotChanged,
   NotSent,
-  SettingsChange,
 } from "./client/session-atoms.ts";
 export {
   shownSession,

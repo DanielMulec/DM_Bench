@@ -86,12 +86,14 @@ export class Settings extends Context.Service<
           ),
         );
 
-      // Subscribed before the settings are read, so that no change falls between the two.
+      // Subscribed and read under the permit of the saves, so that no save falls between the
+      // two and none is told twice.
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const subscription = yield* PubSub.subscribe(published);
-            const first = yield* saving.withPermit(of(sessionId));
+            const [subscription, first] = yield* saving.withPermit(
+              Effect.all([PubSub.subscribe(published), of(sessionId)]),
+            );
             if (Option.isNone(first)) {
               return yield* new SessionNotFound({ sessionId });
             }

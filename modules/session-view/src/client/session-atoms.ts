@@ -9,9 +9,9 @@ import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type {
   AnswerRefusal,
-  PermissionMode,
   RequestAnswer,
   SendRefusal,
+  SettingsChange,
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
@@ -41,12 +41,6 @@ export type NotAnswered =
 export type NotChanged =
   | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
   | ConnectionFailure;
-
-/** A change of what the Session is set to; what it does not name stays. */
-export interface SettingsChange {
-  readonly permissionMode?: PermissionMode;
-  readonly plan?: boolean;
-}
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
@@ -163,14 +157,17 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
-  // Changes what the Session is set to; the Session's settings show the change once it is saved.
+  // Changes what the Session is set to; the Session's settings show the change once it is
+  // saved. Each change is carried to its end; a later one does not cut off an earlier one.
   const changeSettings = Atom.keepAlive(
-    runtime.fn((change: SettingsChange) =>
-      Effect.flatMap(connection, ({ client }) =>
-        client
-          .ChangeSessionSettings({ sessionId: ref.sessionId, ...change })
-          .pipe(Effect.mapError(notChangedOf)),
-      ),
+    runtime.fn(
+      (change: SettingsChange) =>
+        Effect.flatMap(connection, ({ client }) =>
+          client
+            .ChangeSessionSettings({ sessionId: ref.sessionId, ...change })
+            .pipe(Effect.mapError(notChangedOf)),
+        ),
+      { concurrent: true },
     ),
   );
   return { record, pending, send, stop, answer, settings, changeSettings };

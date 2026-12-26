@@ -44,12 +44,12 @@ import type {
   AnswerRefusal,
   HarnessDeclarations,
   HarnessRequest,
-  PermissionMode,
   RequestAnswer,
   SendRefusal,
   SessionId,
   SessionItem,
   SessionItemId,
+  SettingsChange,
   SettingsRefusal,
 } from "./shapes.ts";
 import { runTurn } from "./turns.ts";
@@ -74,12 +74,8 @@ export interface Answer {
   readonly answer: RequestAnswer;
 }
 
-/** A change of what a Session is set to; what it does not name stays as it is. */
-export interface SettingsChange {
-  readonly sessionId: SessionId;
-  readonly permissionMode?: PermissionMode;
-  readonly plan?: boolean;
-}
+/** A change of what a Session is set to, named by its Session. */
+type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
 
 /** How long the Host waits, when it stops, for its running Turns to stop their Harness. */
 const stopGrace = Duration.seconds(10);
@@ -150,7 +146,7 @@ const waitingTurn = (
  * names none. Plan can always be off; it can be on only where the Harness Adapter declares it.
  */
 const undeclaredIn = (
-  change: SettingsChange,
+  change: ChangeOfSession,
   declared: HarnessDeclarations,
 ): string | undefined => {
   if (
@@ -184,7 +180,7 @@ export class Sending extends Context.Service<
      * Changes what the Session is set to, from its next Turn on. It is refused while a Turn
      * runs in the Session and for a value the Harness Adapter does not declare.
      */
-    readonly changeSettings: (change: SettingsChange) => Effect.Effect<void, SettingsRefused>;
+    readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
   }
 >()("dm-bench/core/Sending") {
   static readonly layer = Layer.effect(
@@ -370,7 +366,7 @@ export class Sending extends Context.Service<
 
       const answer = (given: Answer) => taking.withPermit(takeAnswer(given));
 
-      const takeSettings = Effect.fnUntraced(function* (change: SettingsChange) {
+      const takeSettings = Effect.fnUntraced(function* (change: ChangeOfSession) {
         const current = yield* settings.of(change.sessionId);
         if (Option.isNone(current)) {
           return yield* refuseSettings("sessionNotFound", "The Host has no such Session.");
@@ -394,7 +390,7 @@ export class Sending extends Context.Service<
 
       // Under the same permit as a message, so that no Turn starts between the check and the
       // save.
-      const changeSettings = (change: SettingsChange) => taking.withPermit(takeSettings(change));
+      const changeSettings = (change: ChangeOfSession) => taking.withPermit(takeSettings(change));
 
       return Sending.of({ send, stop, answer, changeSettings });
     }),

@@ -35,9 +35,12 @@ export interface TurnStart {
   readonly message: { readonly id: SessionItemId; readonly text: string };
   /** The Harness Conversation to resume, or null to start a new one. */
   readonly resume: ResumedConversation | null;
-  /** The Session's Permission Mode, one the Harness Adapter declares. */
+  /**
+   * The Session's Permission Mode. The Host takes a change of it only to a mode the Harness
+   * Adapter declares; a new Session is on Full access.
+   */
   readonly permissionMode: PermissionMode;
-  /** Whether Plan is on in the Session; only when the Harness Adapter declares Plan. */
+  /** Whether Plan is on in the Session; the Host turns it on only where the Harness Adapter declares Plan. */
   readonly plan: boolean;
 }
 
