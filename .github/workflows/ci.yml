@@ -1,0 +1,23 @@
+# Runs the same as `pnpm check` on every push and pull request, on the Node that
+# package.json pins and pnpm fetches at install.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # Reads the pnpm version from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - name: Scripts run on the pinned Node
+        run: test "$(pnpm exec node --version)" = "v24.24.0"
+      - run: pnpm check

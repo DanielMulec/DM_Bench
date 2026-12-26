@@ -1,0 +1,31 @@
+packages:
+  - "packages/*"
+  - "modules/*"
+  - "programs/*"
+# pnpm refuses a package version younger than three days (in minutes), as a trial.
+minimumReleaseAge: 4320
+# The versions the mechanical-checks probe of 25 December 2026 ran, younger than three days on 26 December.
+minimumReleaseAgeExclude:
+  - "@cloudflare/oxlint-config@0.4.0"
+  - "@effect/tsgo@0.80.0"
+  - "@effect/tsgo-darwin-arm64@0.80.0"
+  - "@effect/tsgo-darwin-x64@0.80.0"
+  - "@effect/tsgo-linux-arm64@0.80.0"
+  - "@effect/tsgo-linux-arm@0.80.0"
+  - "@effect/tsgo-linux-x64@0.80.0"
+  - "@effect/tsgo-win32-arm64@0.80.0"
+  - "@effect/tsgo-win32-x64@0.80.0"
+  - "vite-plus@1.12.0"
+  - "@voidzero-dev/vite-plus-core@8.4.5000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.12.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.12.0"
+# Documented in vite-plus/docs/guide/local-cli.md for a manual install: one copy of Vitest.
+overrides:
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vitest@*: 5.1.2

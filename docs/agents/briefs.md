@@ -32,9 +32,9 @@ A child starts cold: the brief is all it knows. The test is Anthropic's: a capab
 
 The suffix on the model id (`anthropic/claude-sonnet-5-5:high`) is what Anthropic calls effort. It is the main control over how much a child thinks, checks and calls tools. `AGENTS.md` sets the model and the ceiling per kind of work; this table says where to start under that ceiling.
 
-| Model | Start at | Raise | At the edges |
-|---|---|---|---|
-| Opus 5.5 | `medium` | to `xhigh` for a gain you have seen | `xhigh` and `max`: longer turns and more output |
+| Model      | Start at                                                              | Raise                               | At the edges                                                                                                                                                                                      |
+| ---------- | --------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Opus 5.5   | `medium`                                                              | to `xhigh` for a gain you have seen | `xhigh` and `max`: longer turns and more output                                                                                                                                                   |
 | Sonnet 5.5 | `medium` for a well-specified task, `high` for a harder or longer one | to `xhigh` for a gain you have seen | `low`: can skip verifying a change. `low` and `medium`: stops to check in during a long task. `xhigh` and `max`: much longer thinking and replies, and review rounds and related fixes of its own |
 
 - **A level name means a different amount of work on each model.** Pick the level again when the model changes.

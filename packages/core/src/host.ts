@@ -1,0 +1,211 @@
+/**
+ * The Host half of the Core: starts the Host on a Data Folder and a port and answers the
+ * Clients over one WebSocket that carries Effect RPC.
+ */
+import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
+import { Effect, FileSystem, Layer, Option, Redacted, Schema } from "effect";
+import type { Scope } from "effect";
+import { Headers, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+import { Socket } from "effect/socket";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import { join } from "node:path";
+
+import { Database } from "./database/database.ts";
+import type { Migration } from "./database/database.ts";
+import { coreMigrations } from "./database/migrations.ts";
+import { Projects } from "./projects.ts";
+import {
+  Access,
+  AccessRefused,
+  accessHeader,
+  accessProtocolPrefix,
+  connectionPath,
+  connectionVersion,
+  HostRpcs,
+  versionMismatchCloseCode,
+  versionProtocol,
+} from "./shapes.ts";
+
+export type { Migration } from "./database/database.ts";
+export { coreMigrations } from "./database/migrations.ts";
+
+/** What a Module brings to the Host. The Core is handed its Modules as a list at start. */
+export interface HostModule {
+  readonly id: string;
+}
+
+export interface HostOptions {
+  /** The folder in which the Host keeps DM Bench's records. */
+  readonly dataFolder: string;
+  /** The port on the loopback address; 0 lets the system pick a free one. */
+  readonly port: number;
+  /** The Window's access, which the Shell made. */
+  readonly access: Redacted.Redacted<string>;
+  readonly modules: ReadonlyArray<HostModule>;
+  /** The numbered list that tells the data's format; a newer DM Bench has a longer one. */
+  readonly migrations?: ReadonlyArray<Migration>;
+}
+
+export interface RunningHost {
+  /** The address a Client connects to. */
+  readonly url: string;
+  readonly port: number;
+}
+
+export class HostStartRefused extends Schema.TaggedError<
+  HostStartRefused,
+  { readonly brand: unique symbol }
+>()("HostStartRefused", {
+  message: Schema.String,
+}) {}
+
+/** The loopback address: the Host is reachable from its own machine only. */
+const loopback = "127.0.0.1";
+
+/** The name of the Core's one database file in the Data Folder. */
+export const databaseFileName = "dm-bench.sqlite";
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+// The Host keeps no credential in a usable form, only its digest.
+const makeAccessCheck = (access: Redacted.Redacted<string>) => {
+  const expected = digest(Redacted.value(access));
+  return (presented: string | undefined): boolean =>
+    presented !== undefined && timingSafeEqual(digest(presented), expected);
+};
+
+const offeredProtocols = (header: string | undefined): ReadonlyArray<string> =>
+  (header ?? "")
+    .split(",")
+    .map((protocol) => protocol.trim())
+    .filter((protocol) => protocol.length > 0);
+
+const offeredAccess = (protocols: ReadonlyArray<string>): string | undefined =>
+  protocols
+    .find((protocol) => protocol.startsWith(accessProtocolPrefix))
+    ?.slice(accessProtocolPrefix.length);
+
+const isVersionProtocol = (protocol: string): boolean => /^dm-bench\.\d+$/u.test(protocol);
+
+// The Host answers with its own version when the Client offers it, and otherwise with the
+// version the Client offered, so that the Client can be told why it is refused.
+const chooseProtocol = (protocols: Set<string>): string | false =>
+  protocols.has(versionProtocol(connectionVersion))
+    ? versionProtocol(connectionVersion)
+    : ([...protocols].find(isVersionProtocol) ?? false);
+
+const refuseVersion = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  offered: string,
+) {
+  const socket = yield* request.upgrade;
+  // The connection is made when its reader is taken; only then can the close be sent.
+  yield* socket.reader;
+  const writer = yield* socket.writer;
+  yield* writer.write(
+    new Socket.CloseEvent(
+      versionMismatchCloseCode,
+      `This Host speaks connection version ${connectionVersion} and the Client offered ${offered}.`,
+    ),
+  );
+  return HttpServerResponse.empty();
+});
+
+const serveConnection = Effect.fnUntraced(function* (
+  accessFits: (presented: string | undefined) => boolean,
+) {
+  const { httpEffect, protocol } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+  yield* RpcServer.make(HostRpcs).pipe(
+    Effect.provideService(RpcServer.Protocol, protocol),
+    Effect.forkScoped,
+  );
+
+  const connectionApp = Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (new URL(request.url, "http://host").pathname !== connectionPath) {
+      return HttpServerResponse.empty({ status: 404 });
+    }
+    const protocols = offeredProtocols(request.headers["sec-websocket-protocol"]);
+    if (!accessFits(offeredAccess(protocols))) {
+      return HttpServerResponse.text("The connection has no valid access.", { status: 401 });
+    }
+    const version = protocols.find(isVersionProtocol) ?? "no version";
+    if (version !== versionProtocol(connectionVersion)) {
+      return yield* refuseVersion(request, version);
+    }
+    return yield* httpEffect;
+  }).pipe(
+    Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 400 })),
+    Effect.interruptible,
+  );
+  return { connectionApp };
+});
+
+/**
+ * Starts the Host. It runs until the scope closes.
+ */
+export const startHost = Effect.fn("startHost")(function* (
+  options: HostOptions,
+): Effect.fn.Return<RunningHost, HostStartRefused, Scope.Scope | FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(options.dataFolder, { recursive: true, mode: 0o700 }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new HostStartRefused({
+          message: `The Data Folder ${options.dataFolder} could not be made: ${cause.message}`,
+        }),
+    ),
+  );
+
+  const accessFits = makeAccessCheck(options.access);
+  const database = Database.layer(
+    join(options.dataFolder, databaseFileName),
+    options.migrations ?? coreMigrations,
+  );
+  const handlers = HostRpcs.toLayer(
+    Effect.gen(function* () {
+      const projects = yield* Projects;
+      return HostRpcs.of({
+        ListProjects: () => projects.list,
+        ProjectForFolder: ({ folder }) => projects.forFolder(folder),
+        StartSession: ({ projectId }) => projects.startSession(projectId),
+      });
+    }),
+  );
+  const accessCheck = Layer.succeed(Access)((effect, { headers }) =>
+    accessFits(Option.getOrUndefined(Headers.get(headers, accessHeader)))
+      ? effect
+      : Effect.fail(new AccessRefused({ message: "The request has no valid access." })),
+  );
+  const services = yield* Layer.build(
+    Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
+      Layer.provide(Projects.layer),
+      Layer.provide(database),
+    ),
+  ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
+
+  const { connectionApp } = yield* serveConnection(accessFits).pipe(
+    Effect.provideContext(services),
+  );
+  const server = yield* NodeHttpServer.make(() => createServer(), {
+    host: loopback,
+    port: options.port,
+    // Without client tracking, closing the WebSocket server does not wait for the
+    // connections that the server's own shutdown closes after it.
+    websocket: { handleProtocols: chooseProtocol, clientTracking: false },
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new HostStartRefused({
+          message: `The Host could not listen on port ${options.port}: ${cause.message}`,
+        }),
+    ),
+  );
+  yield* server.serve(connectionApp);
+
+  const address = server.address;
+  const port = address._tag === "UnixPathAddress" ? options.port : address.port;
+  return { url: `ws://${loopback}:${port}${connectionPath}`, port };
+}, Effect.provide(NodeFileSystem.layer));

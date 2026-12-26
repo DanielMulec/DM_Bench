@@ -2,13 +2,13 @@
 
 ## Inspirations for orchestration/interface layer
 
-* T3code ([https://t3.codes/](https://t3.codes/))
-* Orca ([https://orca.dev/](https://orca.dev/))
+- T3code ([https://t3.codes/](https://t3.codes/))
+- Orca ([https://orca.dev/](https://orca.dev/))
 
 ## Inspirations for User Interface
 
-* Claude Code for Desktop
-* ChatGPT Codex for Desktop
+- Claude Code for Desktop
+- ChatGPT Codex for Desktop
 
 ## Vision
 
@@ -78,8 +78,8 @@ When several sessions run in parallel in the same project, I want to be able to 
 
 ## First testing devices
 
-* MacBook Air M4
-* Google Pixel 6
+- MacBook Air M4
+- Google Pixel 6
 
 ## First coding agent clis to make work in dm bench
 
@@ -93,13 +93,13 @@ When several sessions run in parallel in the same project, I want to be able to 
 
 In the vein of apps like codexbar, I want to be able to track the subscription and API usage for the coding agents and their LLMs that are used through our apps, allowing to see things like
 
-* Weekly usage limits
-* 5h usage limits
-* Tokens per coding agent
-* Tokens per LLM
-* Tokens per chat session
-* Tokens per project
-* And all of that mixed and matched
+- Weekly usage limits
+- 5h usage limits
+- Tokens per coding agent
+- Tokens per LLM
+- Tokens per chat session
+- Tokens per project
+- And all of that mixed and matched
 
 And all of that displayed beautifully visually
 

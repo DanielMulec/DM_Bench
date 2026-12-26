@@ -1,0 +1,272 @@
+/**
+ * The mechanical checks checking themselves: each test plants a violation in a throwaway
+ * copy of this working tree and runs the real check on it.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
+
+const repo = join(import.meta.dirname, "..");
+const copies: Array<string> = [];
+
+afterEach(() => {
+  for (const copy of copies.splice(0)) {
+    rmSync(copy, { recursive: true, force: true });
+  }
+});
+
+// The tracked and the new files of this working tree, in a throwaway folder.
+const filesOfWorkingTree = (): string => {
+  const copy = mkdtempSync(join(tmpdir(), "dm-bench-checks-"));
+  copies.push(copy);
+  const files = execFileSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+    {
+      cwd: repo,
+      encoding: "utf8",
+    },
+  )
+    .split("\0")
+    .filter((file) => file.length > 0 && existsSync(join(repo, file)));
+  for (const file of files) {
+    mkdirSync(dirname(join(copy, file)), { recursive: true });
+    cpSync(join(repo, file), join(copy, file));
+  }
+  return copy;
+};
+
+// The same, with this working tree's installed packages linked in. Only for checks that
+// read them: anything run through pnpm in such a copy would install into the linked
+// packages of this working tree.
+const copyOfWorkingTree = (): string => {
+  const copy = filesOfWorkingTree();
+  symlinkSync(join(repo, "node_modules"), join(copy, "node_modules"));
+  for (const group of ["packages", "modules", "programs"]) {
+    const groupFolder = join(repo, group);
+    for (const name of existsSync(groupFolder) ? readdirSync(groupFolder) : []) {
+      const installed = join(groupFolder, name, "node_modules");
+      if (existsSync(installed)) {
+        symlinkSync(installed, join(copy, group, name, "node_modules"));
+      }
+    }
+  }
+  return copy;
+};
+
+const plant = (copy: string, files: Record<string, string>) => {
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(copy, file)), { recursive: true });
+    writeFileSync(join(copy, file), content);
+  }
+};
+
+// Two Modules, alpha and beta, where alpha can reach beta by its name.
+const twoModules = (copy: string) => {
+  plant(copy, {
+    "modules/alpha/package.json": JSON.stringify({
+      name: "@dm-bench/alpha",
+      type: "module",
+      exports: { "./index": "./src/index.ts" },
+    }),
+    "modules/alpha/src/index.ts": 'export const alpha = "alpha";\n',
+    "modules/beta/package.json": JSON.stringify({
+      name: "@dm-bench/beta",
+      type: "module",
+      exports: { "./index": "./src/index.ts" },
+    }),
+    "modules/beta/src/index.ts": 'export const beta = "beta";\n',
+  });
+  mkdirSync(join(copy, "modules/alpha/node_modules/@dm-bench"), { recursive: true });
+  symlinkSync(join(copy, "modules/beta"), join(copy, "modules/alpha/node_modules/@dm-bench/beta"));
+};
+
+const importCheck = (copy: string, env: Record<string, string> = {}) => {
+  const run = spawnSync(process.execPath, ["scripts/check-imports.ts"], {
+    cwd: copy,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+  });
+  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
+describe("the import check", { timeout: 60_000 }, () => {
+  it("passes this working tree as it is", () => {
+    const copy = copyOfWorkingTree();
+    twoModules(copy);
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("no import rule broken");
+    expect(status).toBe(0);
+  });
+
+  it("fails an import from one Module into another", () => {
+    const copy = copyOfWorkingTree();
+    twoModules(copy);
+    plant(copy, {
+      "modules/alpha/src/index.ts":
+        'import { beta } from "@dm-bench/beta/index";\nexport const alpha = beta;\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("module-imports-no-module");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an import past a package's listed entry points, by name and by path", () => {
+    const byName = copyOfWorkingTree();
+    plant(byName, {
+      "programs/host/src/deep.ts": 'export { Projects } from "@dm-bench/core/src/projects.ts";\n',
+    });
+    const byPath = copyOfWorkingTree();
+    plant(byPath, {
+      "programs/host/src/deep.ts":
+        'export { Projects } from "../../../packages/core/src/projects.ts";\n',
+    });
+
+    const named = importCheck(byName);
+    const pathed = importCheck(byPath);
+
+    expect(named.output).toContain("no-import-past-entry-points");
+    expect(named.status).not.toBe(0);
+    expect(pathed.output).toContain("no-import-past-entry-points");
+    expect(pathed.status).not.toBe(0);
+  });
+
+  it("fails an import cycle", () => {
+    const copy = copyOfWorkingTree();
+    plant(copy, {
+      "packages/core/src/ring-a.ts":
+        'import { b } from "./ring-b.ts";\nexport const a = () => b();\n',
+      "packages/core/src/ring-b.ts":
+        'import { a } from "./ring-a.ts";\nexport const b = () => a();\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("no-cycle");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an import of Electron into the Host program and into the Core's Host half", () => {
+    const program = copyOfWorkingTree();
+    plant(program, { "programs/host/src/window.ts": 'import "electron";\n' });
+    const coreHostHalf = copyOfWorkingTree();
+    plant(coreHostHalf, {
+      "packages/core/src/database/window.ts": 'import "electron";\nexport const window = 1;\n',
+      "packages/core/src/database/migrations.ts": `import "./window.ts";\n`,
+    });
+
+    const inProgram = importCheck(program);
+    const inCore = importCheck(coreHostHalf);
+
+    expect(inProgram.output).toContain("no-electron-in-host");
+    expect(inProgram.status).not.toBe(0);
+    expect(inCore.output).toContain("no-electron-in-host");
+    expect(inCore.status).not.toBe(0);
+  });
+
+  it("fails when dependency-cruiser's compiler is missing", () => {
+    const copy = copyOfWorkingTree();
+
+    const { output, status } = importCheck(copy, {
+      NODE_OPTIONS: `--import ${join(repo, "scripts/fixtures/hide-typescript.mjs")}`,
+    });
+
+    expect(output).toContain("compiler");
+    expect(status).not.toBe(0);
+  });
+});
+
+const git = (copy: string, args: ReadonlyArray<string>) =>
+  spawnSync("git", args, { cwd: copy, encoding: "utf8" });
+
+// A Git repository of this working tree with packages of its own, installed from the
+// local store, which also installs the hooks.
+const repositoryOfWorkingTree = (): string => {
+  const copy = filesOfWorkingTree();
+  git(copy, ["init", "--quiet", "--initial-branch=main"]);
+  git(copy, ["config", "user.name", "Check"]);
+  git(copy, ["config", "user.email", "check@example.invalid"]);
+  git(copy, ["add", "--all"]);
+  git(copy, ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--message", "start"]);
+  git(copy, ["tag", "start"]);
+  const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
+    cwd: copy,
+    encoding: "utf8",
+  });
+  expect(installed.status, `${installed.stdout}${installed.stderr}`).toBe(0);
+  return copy;
+};
+
+const commit = (copy: string, files: Record<string, string>) => {
+  plant(copy, files);
+  git(copy, ["add", ...Object.keys(files)]);
+  const run = git(copy, ["commit", "--message", "change"]);
+  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
+describe("the pre-commit hook", { timeout: 120_000 }, () => {
+  let copy = "";
+  const kept: Array<string> = [];
+  beforeAll(() => {
+    copy = repositoryOfWorkingTree();
+    kept.push(...copies.splice(0));
+  }, 300_000);
+  afterEach(() => {
+    git(copy, ["reset", "--hard", "--quiet", "start"]);
+    git(copy, ["clean", "-d", "--force", "--quiet"]);
+  });
+  afterAll(() => {
+    for (const folder of kept) {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("formats the staged files and commits them formatted", () => {
+    const { output, status } = commit(copy, {
+      "packages/core/src/spacing.ts": "export const   spacing=1\n",
+    });
+
+    expect(status, output).toBe(0);
+    expect(git(copy, ["show", "HEAD:packages/core/src/spacing.ts"]).stdout).toBe(
+      "export const spacing = 1;\n",
+    );
+  });
+
+  it("blocks a commit that breaks a file outside the commit", () => {
+    const shapes = git(copy, ["show", "HEAD:packages/core/src/shapes.ts"]).stdout;
+
+    const { output, status } = commit(copy, {
+      "packages/core/src/shapes.ts": shapes.replace(
+        "export const connectionPath",
+        "export const pathOfTheConnection",
+      ),
+    });
+
+    expect(output).toContain("connectionPath");
+    expect(status).not.toBe(0);
+  });
+
+  it("runs no tests", () => {
+    const { output, status } = commit(copy, {
+      "packages/core/src/fails.test.ts":
+        'import { expect, it } from "vite-plus/test";\n\nit("fails", () => {\n  expect(1).toBe(2);\n});\n',
+    });
+
+    expect(status, output).toBe(0);
+  });
+});

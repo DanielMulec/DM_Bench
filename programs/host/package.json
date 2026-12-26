@@ -1,0 +1,17 @@
+{
+  "name": "@dm-bench/host-program",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./main": "./src/main.ts"
+  },
+  "dependencies": {
+    "@dm-bench/core": "workspace:*",
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.0"
+  }
+}

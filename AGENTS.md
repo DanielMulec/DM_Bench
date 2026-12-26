@@ -12,6 +12,12 @@ The five default triage labels, each named after its role. See `docs/agents/tria
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Working in the code
+
+- **A new Git worktree:** run `pnpm install` in it before any work. It fetches the pinned Node and installs the Git hooks, and without it Git runs no hook there.
+- **Before reporting done:** run `pnpm check` and see it pass.
+- **Hooks:** every commit runs the pre-commit hook. When it fails, fix what it reports and commit again; never skip a hook (`--no-verify`, `VP_GIT_HOOKS=0`).
+
 ## Subagents
 
 - **Building DM Bench:** the `worker` agent, which `.pi/settings.json` pins to `anthropic/claude-opus-5-5`, with thinking chosen by the task's complexity up to `xhigh`.

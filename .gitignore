@@ -3,3 +3,14 @@
 
 # Runtime files of the pi-subagents extension (cleanup plans, views)
 /.pi/subagents/
+
+# Installed packages, with the pinned Node that pnpm fetches
+node_modules/
+
+# Builds and caches the toolchain writes inside the repo
+dist/
+.vite-temp/
+.vitest-cache/
+
+# A Development Copy's Data Folder, inside its checkout
+/.dmbench/
