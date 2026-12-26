@@ -10,6 +10,7 @@ The Core's database is written by one writer on a worker thread, and reads marke
 ## Consequences
 
 - DM Bench writes the part that does this itself, behind Effect's interface for SQL, as T3 Code did (`references/t3code/packages/shared/src/nodeSqliteClient.ts`), and all access to the Core's database goes through it.
-- The number of reader threads, and whether moving the write-ahead log into the database file gets a thread of its own as in both apps, are left to the spec in [What the first vertical slice contains and how it is cut into thin steps](https://github.com/DanielMulec/DM_Bench/issues/11).
+- The number of reader threads, and whether moving the write-ahead log into the database file gets a thread of its own as in both apps, are left to the spec of the vertical slice that builds the threads.
+- Until then the Core's database runs on one connection on the Host's own thread, behind the same part of DM Bench, so that no caller changes when the threads come. Daniel decided on 26 December 2026 that the threads are built in vertical slice 7 of Milestone 1, with the long Sessions, if a pause is measured (the resolution of [What the first vertical slice contains and how it is cut into thin steps](https://github.com/DanielMulec/DM_Bench/issues/11)).
 - It keeps the thread that answers the Clients free. It does not make every answer quick: a write still waits for the disk on the writer (a reviewer's inference).
 - A Module's database file is run through the same part (ADR 0030).
