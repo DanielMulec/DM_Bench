@@ -352,7 +352,7 @@ const switchOffFile = (name: string) => `packages/core/src/switch-off-${name}.ts
 const lintPlanted = (files: Record<string, string>) => {
   const copy = copyOfWorkingTree();
   plant(copy, files);
-  return lint(copy).output;
+  return lint(copy);
 };
 
 describe("the lint", { timeout: 60_000 }, () => {
@@ -444,7 +444,7 @@ describe("the lint", { timeout: 60_000 }, () => {
       ]),
     );
 
-    const output = lintPlanted(planted);
+    const { output } = lintPlanted(planted);
 
     for (const form of Object.keys(forms)) {
       expect(reportsOn(output, switchOffFile(form)), form).toContain("require-suppression-reason");
@@ -460,12 +460,17 @@ describe("the lint", { timeout: 60_000 }, () => {
       "effect-file": "/* @effect-diagnostics globalDate:off */",
       "effect-file-reasoned": "/* @effect-diagnostics globalDate:off -- the planted clock */",
     };
+    const mentions = {
+      "effect-mentioned":
+        "// Effect's @effect-diagnostics comments are written as lint switch-offs.",
+      "effect-other-word": "// @effect-diagnostics-example is no switch-off.",
+    };
 
-    const output = lintPlanted(
+    const { output } = lintPlanted(
       Object.fromEntries(
-        Object.entries(comments).map(([name, comment]) => [
+        Object.entries({ ...comments, ...mentions }).map(([name, comment]) => [
           switchOffFile(name),
-          `${comment}\nexport const now = () => Date.now();\n`,
+          `${comment}\nexport const one = 1;\n`,
         ]),
       ),
     );
@@ -473,6 +478,30 @@ describe("the lint", { timeout: 60_000 }, () => {
     for (const name of Object.keys(comments)) {
       expect(reportsOn(output, switchOffFile(name)), name).toContain("require-suppression-reason");
     }
+    for (const name of Object.keys(mentions)) {
+      expect(reportsOn(output, switchOffFile(name)), name).toBe("");
+    }
+  });
+
+  it("finds no comment in this working tree that switches off the rule asking for a reason", () => {
+    // The lint cannot see such a comment: it switches off the very report about itself.
+    const found = spawnSync(
+      "git",
+      [
+        "grep",
+        "--untracked",
+        "--line-number",
+        "--extended-regexp",
+        "(oxlint|eslint)-disable.*require-suppression-reason",
+        "--",
+        ".",
+        ":!scripts/checks.test.ts",
+      ],
+      { cwd: repo, encoding: "utf8" },
+    );
+
+    expect(found.stdout).toBe("");
+    expect(found.status, found.stderr).toBe(1);
   });
 
   it("fails a comment that switches off the type checker without a reason", () => {
@@ -490,7 +519,7 @@ describe("the lint", { timeout: 60_000 }, () => {
           `${comment}\nexport const count: number = "one";\n`,
         ]),
       ),
-    );
+    ).output;
 
     for (const name of Object.keys(comments)) {
       expect(reportsOn(output, switchOffFile(name)), name).toContain("ban-ts-comment");
@@ -539,12 +568,31 @@ describe("the lint", { timeout: 60_000 }, () => {
         "  expect(1).toBe(1);",
         "});",
       ],
+      "packages/core/src/sleeps-live-imported.test.ts": [
+        'import { assert, live } from "@effect/vitest";',
+        'import { Effect } from "effect";',
+        'live("sleeps", () =>',
+        "  Effect.gen(function* () {",
+        '    yield* Effect.sleep("1 second");',
+        "    assert.isTrue(true);",
+        "  }),",
+        ");",
+      ],
+      "packages/core/src/sleeps-run-later.test.ts": [
+        'import { Effect } from "effect";',
+        'import { expect, it } from "vite-plus/test";',
+        'it("sleeps", async () => {',
+        '  const pause = Effect.sleep("1 second");',
+        "  await Effect.runPromise(pause);",
+        "  expect(1).toBe(1);",
+        "});",
+      ],
       "programs/window/test-support/waits.ts": [
         "export const waitABit = () => new Promise((resolve) => setTimeout(resolve, 100));",
       ],
     };
 
-    const output = lintPlanted(
+    const { output } = lintPlanted(
       Object.fromEntries(
         Object.entries(planted).map(([file, lines]) => [file, `${lines.join("\n")}\n`]),
       ),
@@ -576,9 +624,13 @@ describe("the lint", { timeout: 60_000 }, () => {
         '  await expect.poll(() => document.title).toBe("");',
         "});",
       ],
+      "programs/window/test-support/cancels.ts": [
+        'import { clearTimeout } from "node:timers";',
+        "export const cancel = clearTimeout;",
+      ],
     };
 
-    const output = lintPlanted(
+    const { output, status } = lintPlanted(
       Object.fromEntries(
         Object.entries(planted).map(([file, lines]) => [file, `${lines.join("\n")}\n`]),
       ),
@@ -587,6 +639,7 @@ describe("the lint", { timeout: 60_000 }, () => {
     for (const file of Object.keys(planted)) {
       expect(reportsOn(output, file), file).toBe("");
     }
+    expect(status, output).toBe(0);
   });
 
   it("passes this working tree", () => {
@@ -622,10 +675,11 @@ const commit = (
   copy: string,
   files: Record<string, string>,
   options: ReadonlyArray<string> = ["--message", "Change (#1)"],
+  env: Record<string, string> = {},
 ) => {
   plant(copy, files);
   git(copy, ["add", ...Object.keys(files)]);
-  const run = git(copy, ["commit", ...options]);
+  const run = git(copy, ["commit", ...options], env);
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
@@ -699,15 +753,14 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
     files: Record<string, string>,
     options: ReadonlyArray<string> = [],
   ) => {
-    plant(repository.folder, { ...files, ".message": message });
-    git(repository.folder, ["add", ...Object.keys(files)]);
+    plant(repository.folder, { ".message": message });
     // The editor `true` leaves the message as it is.
-    const run = git(
+    return commit(
       repository.folder,
-      ["commit", "--edit", "--file", ".message", "--cleanup=strip", ...options],
+      files,
+      ["--edit", "--file", ".message", "--cleanup=strip", ...options],
       { GIT_EDITOR: "true" },
     );
-    return { status: run.status, output: `${run.stdout}${run.stderr}` };
   };
 
   it("rejects a message that names no ticket, and says what is missing", () => {
@@ -735,6 +788,7 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
 
     expect(numbered.status, numbered.output).toBe(0);
     expect(unticketed.status, unticketed.output).toBe(0);
+    expect(git(repository.folder, ["status", "--porcelain"]).stdout).toBe("");
   });
 
   it("rejects a message whose only number is in a comment line or below the scissors line", () => {
@@ -750,6 +804,17 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
     expect(inComment.status).not.toBe(0);
     expect(belowScissors.output).toContain("names no ticket");
     expect(belowScissors.status).not.toBe(0);
+  });
+
+  it("reads Git's comment string and its exact scissors line", () => {
+    git(repository.folder, ["config", "core.commentString", "//"]);
+    const inComment = commitEdited("Change the spacing\n\n// for #12\n", change);
+    git(repository.folder, ["config", "--unset", "core.commentString"]);
+    const likeScissors = commitEdited("Change the spacing\n# - >8 -\nFor #12\n", change);
+
+    expect(inComment.output).toContain("names no ticket");
+    expect(inComment.status).not.toBe(0);
+    expect(likeScissors.status, likeScissors.output).toBe(0);
   });
 
   it("rejects a message that says slice without vertical, by the records' pattern", () => {

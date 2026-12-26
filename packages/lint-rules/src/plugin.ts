@@ -103,7 +103,7 @@ const noHarnessName = defineRule({
 });
 
 // A comment of Effect's own that switches off one of its rules.
-const effectSwitchOff = /^[\s*]*@effect-diagnostics/u;
+const effectSwitchOff = /^[\s*]*@effect-diagnostics(?:-next-line)?(?![\w-])/u;
 
 /**
  * A comment that switches off a lint rule says why, after `--`, in every form of such a
@@ -143,6 +143,8 @@ const requireSuppressionReason = defineRule({
 const realTimers = new Set(["setTimeout", "setInterval", "setImmediate"]);
 const globalObjects = new Set(["globalThis", "window", "self", "global"]);
 const timerModules = new Set(["timers", "node:timers", "timers/promises", "node:timers/promises"]);
+// What Node's timers modules wait with: their timers, and the scheduler of the promises.
+const timerModuleWaits = new Set([...realTimers, "scheduler"]);
 const effectSleeps = new Set(["sleep", "delay"]);
 const effectRunners = new Set([
   "runCallback",
@@ -152,13 +154,14 @@ const effectRunners = new Set([
   "runSync",
   "runSyncExit",
 ]);
+const testClockMoves = new Set(["adjust", "setTime"]);
 
-const testers = new Set(["it", "test"]);
-const liveTesters = new Set(["live", "scopedLive"]);
-const testClockTesters = new Set(["effect", "scoped", "layer"]);
+// The testers of @effect/vitest, as `it.<name>` or imported on their own.
+const liveTesters = new Set(["live"]);
+const testClockTesters = new Set(["effect", "layer"]);
 
-// The name a callee starts from and the names it goes on with: `it.live.skipIf(x)` is `it`
-// with `live` and `skipIf`.
+// The name a callee starts from and the names it goes on with: `it.live.skip(x)` is `it`
+// with `live` and `skip`.
 const calleeNames = (callee: ESTree.Node): { root: string; members: ReadonlyArray<string> } => {
   const members: Array<string> = [];
   let current = callee;
@@ -174,17 +177,20 @@ const calleeNames = (callee: ESTree.Node): { root: string; members: ReadonlyArra
   }
 };
 
+type ClockName = "live" | "test";
+
 // The clock a call that is handed an Effect runs it on: Effect's test clock in `it.effect`
-// and its kin, the live clock in `it.live`, in `TestClock.withLive` and where `Effect` runs
-// it itself; nothing when the call does not decide.
-const clockOf = (call: ESTree.CallExpression): "live" | "test" | undefined => {
+// and `it.layer`, the live clock in `it.live`, in `TestClock.withLive` and where `Effect`
+// runs it itself; nothing when the call does not decide.
+const clockOf = (call: ESTree.CallExpression): ClockName | undefined => {
   const { root, members } = calleeNames(call.callee);
   const [first = ""] = members;
-  if (testers.has(root)) {
-    if (liveTesters.has(first)) {
-      return "live";
-    }
-    return testClockTesters.has(first) ? "test" : undefined;
+  const tester = root === "it" ? first : root;
+  if (liveTesters.has(tester)) {
+    return "live";
+  }
+  if (testClockTesters.has(tester)) {
+    return "test";
   }
   const live =
     (root === "TestClock" && first === "withLive") ||
@@ -192,15 +198,30 @@ const clockOf = (call: ESTree.CallExpression): "live" | "test" | undefined => {
   return live ? "live" : undefined;
 };
 
-// Whether a call runs on the live clock, by the nearest call around it that decides.
-const runsOnLiveClock = (node: ESTree.Node): boolean => {
+// The clock a call runs on, by the nearest call around it that decides.
+const clockAround = (node: ESTree.Node): ClockName | undefined => {
   for (let current = node.parent; current !== null; current = current.parent) {
     const clock = current.type === "CallExpression" ? clockOf(current) : undefined;
     if (clock !== undefined) {
-      return clock === "live";
+      return clock;
     }
   }
-  return false;
+  return undefined;
+};
+
+// `name(...)` on its own or `object.name(...)`, as the two names.
+const calledNames = (callee: ESTree.Node): { object: string; name: string } => {
+  if (callee.type === "Identifier") {
+    return { object: "", name: callee.name };
+  }
+  if (
+    callee.type === "MemberExpression" &&
+    callee.object.type === "Identifier" &&
+    callee.property.type === "Identifier"
+  ) {
+    return { object: callee.object.name, name: callee.property.name };
+  }
+  return { object: "", name: "" };
 };
 
 /**
@@ -221,29 +242,44 @@ const noRealTimeWaitInTests = defineRule({
         message:
           "A test waits on real time: wait for the event itself, or move Effect's test clock with `TestClock.adjust`.",
       });
+    // A sleep that no call around it puts on a clock waits on the live clock unless the file
+    // moves Effect's test clock, which is only known once the whole file is read.
+    const undecidedSleeps: Array<Ranged> = [];
+    let movesTestClock = false;
     return {
       ImportDeclaration: (node) => {
-        if (timerModules.has(node.source.value)) {
-          report(node);
+        if (!timerModules.has(node.source.value)) {
+          return;
+        }
+        // The whole module, or one of the names it waits with.
+        for (const specifier of node.specifiers) {
+          const waits =
+            specifier.type !== "ImportSpecifier" ||
+            (specifier.imported.type === "Identifier" &&
+              timerModuleWaits.has(specifier.imported.name));
+          if (waits) {
+            report(specifier);
+          }
         }
       },
       CallExpression: (node) => {
-        const { callee } = node;
-        const realTimer =
-          (callee.type === "Identifier" && realTimers.has(callee.name)) ||
-          (callee.type === "MemberExpression" &&
-            callee.object.type === "Identifier" &&
-            globalObjects.has(callee.object.name) &&
-            callee.property.type === "Identifier" &&
-            realTimers.has(callee.property.name));
-        const effectSleep =
-          callee.type === "MemberExpression" &&
-          callee.object.type === "Identifier" &&
-          callee.object.name === "Effect" &&
-          callee.property.type === "Identifier" &&
-          effectSleeps.has(callee.property.name);
-        if (realTimer || (effectSleep && runsOnLiveClock(node))) {
-          report(callee);
+        const { object, name } = calledNames(node.callee);
+        if (realTimers.has(name) && (object === "" || globalObjects.has(object))) {
+          report(node.callee);
+        } else if (object === "TestClock" && testClockMoves.has(name)) {
+          movesTestClock = true;
+        } else if (object === "Effect" && effectSleeps.has(name)) {
+          const clock = clockAround(node);
+          if (clock === "live") {
+            report(node.callee);
+          } else if (clock === undefined) {
+            undecidedSleeps.push(node.callee);
+          }
+        }
+      },
+      "Program:exit": () => {
+        if (!movesTestClock) {
+          undecidedSleeps.forEach(report);
         }
       },
     };
