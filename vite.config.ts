@@ -3,6 +3,7 @@ import { strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
 import type { OxlintConfig } from "vite-plus/lint";
 import { playwright } from "vite-plus/test/browser-playwright";
+import react from "@vitejs/plugin-react";
 import {
   buildBeforeJourneys,
   hostCommands,
@@ -64,6 +65,8 @@ export default defineConfig({
       // No component holds a text of its own: every text comes from the one function.
       "react/jsx-no-literals": ["error", { noStrings: true, ignoreProps: true }],
       "dm-bench/no-own-text-attribute": "error",
+      // No code outside a Harness Adapter's package names a Harness (ADRs 0003 and 0010).
+      "dm-bench/no-harness-name": "error",
       // Cognitive complexity from the plugin, whose own cyclomatic count is set out of reach:
       // it counts every `case`. Cyclomatic complexity from oxlint's rule, where the
       // "modified" variant counts a whole `switch` once.
@@ -80,25 +83,42 @@ export default defineConfig({
         rules: switchedOff(effectNativeRules),
       },
       {
+        // The places that may name a Harness: a Harness Adapter's package, the lists that
+        // register the Modules of a program or of its test Hosts, and the list of the words.
+        files: [
+          "modules/harness-*/**",
+          "programs/*/src/modules.ts",
+          "programs/*/test-support/modules.ts",
+          "packages/lint-rules/src/harness-names.ts",
+        ],
+        rules: switchedOff(["dm-bench/no-harness-name"]),
+      },
+      {
         files: ["**/*.test.ts", "**/*.test.tsx"],
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },
       {
         // Effect marks its RPC, socket, HTTP, SQL, file system, Node runtime and atom modules
         // unstable, and @effect/atom-react with them. The connection (ADR 0008), the database
-        // part (ADR 0029), the Host program, the Client's atoms and the frame that binds them
-        // to React (ADR 0012) use them by decision, in these files only; any other file that
-        // wants them is added here on purpose.
+        // part (ADR 0029), the Host program, the scripts that drive a real Harness, the
+        // Client's atoms and the views that bind them to React (ADR 0012) use them by
+        // decision, in these files only; any other file that wants them is added here on
+        // purpose.
         files: [
           "packages/core/src/shapes.ts",
           "packages/core/src/client/connection.ts",
           "packages/core/src/client/window-atoms.ts",
           "packages/core/src/frame/window.tsx",
+          "packages/core/src/frame/slots.ts",
           "packages/core/src/host.ts",
           "packages/core/src/projects.ts",
           "packages/core/src/host-identity.ts",
+          "packages/core/src/session-records.ts",
           "packages/core/src/database/*.ts",
           "programs/host/src/main.ts",
+          "modules/harness-*/scripts/*.ts",
+          "modules/session-view/src/client/session-atoms.ts",
+          "modules/session-view/src/window/session-view.tsx",
         ],
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },
@@ -112,6 +132,20 @@ export default defineConfig({
           name: "node",
           include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
           exclude: ["**/node_modules/**", "**/*.browser.test.ts"],
+        },
+      },
+      {
+        // The components of the Modules, each drawn on its own in real Chromium.
+        plugins: [react()],
+        test: {
+          name: "components",
+          include: ["modules/*/src/**/*.browser.test.tsx"],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright(),
+            instances: [{ browser: "chromium" }],
+          },
         },
       },
       {

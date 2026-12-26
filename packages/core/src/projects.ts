@@ -1,7 +1,7 @@
 /**
  * The Projects and their Sessions, as the Core keeps them in its database.
  */
-import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
+import { Clock, Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
@@ -41,6 +41,10 @@ export class Projects extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<ProjectWithSessions>>;
     readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
     readonly startSession: (projectId: ProjectId) => Effect.Effect<Session, ProjectNotFound>;
+    /** A Session with the folder of its Project, if there is such a Session. */
+    readonly session: (
+      sessionId: SessionId,
+    ) => Effect.Effect<Option.Option<{ readonly session: Session; readonly folder: string }>>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
@@ -72,6 +76,13 @@ export class Projects extends Context.Service<
         Request: SessionId,
         Result: SessionRow,
         execute: (id) => sql`SELECT ${sql.literal(sessionColumns)} FROM sessions WHERE id = ${id}`,
+      });
+      const sessionWithFolder = SqlSchema.findOneOption({
+        Request: SessionId,
+        Result: Schema.Struct({ ...SessionRow.fields, folder: Schema.String }),
+        execute: (id) =>
+          sql`SELECT s.id, s.project_id, s.newest_change, s.changed_at, p.folder
+              FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
       });
 
       const list = Effect.gen(function* () {
@@ -131,7 +142,13 @@ export class Projects extends Context.Service<
           .pipe(Effect.map(toSession), Effect.orDie);
       });
 
-      return Projects.of({ list, forFolder, startSession });
+      const session = (sessionId: SessionId) =>
+        sessionWithFolder(sessionId).pipe(
+          Effect.map(Option.map((row) => ({ session: toSession(row), folder: row.folder }))),
+          Effect.orDie,
+        );
+
+      return Projects.of({ list, forFolder, startSession, session });
     }),
   );
 }

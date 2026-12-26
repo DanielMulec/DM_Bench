@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Exit, FileSystem, Layer, Redacted } from "effect";
+import { DateTime, Effect, Exit, FileSystem, Layer, Option, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
@@ -22,6 +22,8 @@ import {
   accessProtocolPrefix,
   connectionVersion,
   HostRpcs,
+  SessionId,
+  SessionItemId,
   versionProtocol,
 } from "./shapes.ts";
 
@@ -237,7 +239,7 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.include(close.reason, "connection version 2");
+        assert.include(close.reason, `connection version ${connectionVersion}`);
       }),
   );
 
@@ -462,6 +464,49 @@ describe("the Host", () => {
           byDate,
           started.map(([id]) => id),
         );
+      }),
+  );
+
+  it.effect(
+    "starts with no Harness Adapter: it says so, opens a Session, and refuses a message with the reason",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
+
+        const { described, opened, refused, reopened } = yield* asClient(host, (client) =>
+          Effect.gen(function* () {
+            const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+            const session = yield* client.StartSession({ projectId: project.id });
+            const refused = yield* Effect.flip(
+              client.SendMessage({
+                sessionId: session.id,
+                itemId: SessionItemId.make("a-message-of-this-test"),
+                text: "Hello",
+              }),
+            );
+            const firstUpdate = (sessionId: SessionId) =>
+              client.OpenSession({ sessionId }).pipe(Stream.runHead);
+            return {
+              described: yield* client.DescribeHost(),
+              opened: yield* firstUpdate(session.id),
+              refused,
+              reopened: yield* Effect.flip(firstUpdate(SessionId.make("no-such-session"))),
+            };
+          }),
+        );
+
+        assert.isNull(described.harness);
+        assert.strictEqual(
+          refused._tag === "SendRefused" ? refused.reason : refused._tag,
+          "noHarness",
+        );
+        assert.include(refused.message, "No Harness Adapter");
+        assert.isTrue(Option.isSome(opened));
+        const whole = Option.getOrThrow(opened);
+        assert.strictEqual(whole._tag, "WholeSession");
+        assert.deepStrictEqual(whole._tag === "WholeSession" ? whole.items : null, []);
+        assert.strictEqual(whole._tag === "WholeSession" ? whole.session.newestChange : -1, 0);
+        assert.strictEqual(reopened._tag, "SessionNotFound");
       }),
   );
 

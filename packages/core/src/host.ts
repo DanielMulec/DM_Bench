@@ -15,8 +15,12 @@ import { join } from "node:path";
 import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
+import type { HarnessAdapter } from "./harness-contract.ts";
 import { HostIdentity } from "./host-identity.ts";
 import { Projects } from "./projects.ts";
+import { HarnessSlot } from "./harness-slot.ts";
+import { Sending } from "./sending.ts";
+import { SessionRecords } from "./session-records.ts";
 import {
   Access,
   AccessRefused,
@@ -31,11 +35,23 @@ import {
 
 export type { Migration } from "./database/database.ts";
 export { coreMigrations } from "./database/migrations.ts";
+export type * from "./harness-contract.ts";
+export { textSaveInterval } from "./turns.ts";
 
 /** What a Module brings to the Host. The Core is handed its Modules as a list at start. */
 export interface HostModule {
   readonly id: string;
+  /** Fills the Slot for a Harness Adapter. */
+  readonly harnessAdapter?: HarnessAdapter;
 }
+
+/** The Harness Adapter that fills the Slot: the first Module's that fills it. */
+const harnessSlotOf = (modules: ReadonlyArray<HostModule>) =>
+  Option.fromUndefinedOr(
+    modules.flatMap(({ harnessAdapter, id }) =>
+      harnessAdapter === undefined ? [] : [{ id, adapter: harnessAdapter }],
+    )[0],
+  );
 
 export interface HostOptions {
   /** The folder in which the Host keeps DM Bench's records. */
@@ -177,11 +193,15 @@ export const startHost = Effect.fn("startHost")(function* (
     Effect.gen(function* () {
       const projects = yield* Projects;
       const identity = yield* HostIdentity;
+      const records = yield* SessionRecords;
+      const sending = yield* Sending;
       return HostRpcs.of({
         DescribeHost: () => identity.describe,
         ListProjects: () => projects.list,
         ProjectForFolder: ({ folder }) => projects.forFolder(folder),
         StartSession: ({ projectId }) => projects.startSession(projectId),
+        OpenSession: ({ sessionId }) => records.open(sessionId),
+        SendMessage: (message) => sending.send(message),
       });
     }),
   );
@@ -192,8 +212,10 @@ export const startHost = Effect.fn("startHost")(function* (
   );
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
-      Layer.provide([Projects.layer, HostIdentity.layer]),
-      Layer.provide(database),
+      Layer.provide([Sending.layer, HostIdentity.layer]),
+      Layer.provideMerge(SessionRecords.layer),
+      Layer.provideMerge(Projects.layer),
+      Layer.provide([database, Layer.succeed(HarnessSlot)(harnessSlotOf(options.modules))]),
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 

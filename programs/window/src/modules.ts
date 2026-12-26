@@ -3,5 +3,6 @@
  * this list at start and names no Module itself.
  */
 import type { WindowModule } from "@dm-bench/core/frame";
+import { sessionView } from "@dm-bench/session-view/window";
 
-export const windowModules: ReadonlyArray<WindowModule> = [];
+export const windowModules: ReadonlyArray<WindowModule> = [sessionView];

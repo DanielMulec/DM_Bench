@@ -1,10 +1,14 @@
 /**
- * The real Hosts that the Window's journeys run against: the Host program as a process of
- * its own, on a throwaway Data Folder that this file made, and a free port. The browser
- * tests start and stop them through Vitest's browser commands, which run here, in Node.
+ * The real Hosts that the Window's journeys run against, as the connection's tests start
+ * them: in this process, on a throwaway Data Folder that this file made, a free port and a
+ * clock of their own that only a journey moves. Their Harness plays a recording, or is not
+ * there. The browser tests start, move and stop them through Vitest's browser commands,
+ * which run here, in Node.
  */
-import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import { startHost as startCoreHost } from "@dm-bench/core/host";
+import { plainTextAnswer, replayingHostModules } from "@dm-bench/host-program/test-modules";
+import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
+import { TestClock } from "effect/testing";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,96 +20,77 @@ export interface RunningHost {
   readonly dataFolder: string;
 }
 
-const hostProgram = join(import.meta.dirname, "../../host/src/main.ts");
-// Every Host process from its start, so that none is left behind, also one that never
-// reported its address.
-const started = new Set<ChildProcess>();
-const byUrl = new Map<string, ChildProcess>();
+export interface HostOptions {
+  /** The Data Folder of an earlier Host of these tests; a new one when not named. */
+  readonly dataFolder?: string;
+  /** The recording the Harness plays, or null for a Host without a Harness Adapter. */
+  readonly recording?: string | null;
+}
+
+interface Started {
+  readonly runtime: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>;
+  readonly scope: Scope.Closeable;
+}
+
+const running = new Map<string, Started>();
 // The Data Folders this file made; no other folder is used or removed.
 const throwaway = new Set<string>();
 
-// A test run that ends without stopping its Hosts ends them with it.
-process.once("exit", () => {
-  for (const child of started) {
-    child.kill("SIGKILL");
-  }
-});
-
-const untilExit = (child: ChildProcess) =>
-  new Promise<void>((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
-    child.once("exit", () => resolve());
-  });
-
-const stop = async (child: ChildProcess) => {
-  child.kill("SIGTERM");
-  await untilExit(child);
-  started.delete(child);
-};
-
-// Starts the Host program and waits for the address it reports.
-const launch = (dataFolder: string, access: string) =>
-  new Promise<RunningHost>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [hostProgram, "--port", "0", "--data-folder", dataFolder],
-      {
-        env: { PATH: process.env["PATH"] ?? "", DM_BENCH_HOST_ACCESS: access },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    started.add(child);
-    let output = "";
-    const read = (chunk: Buffer) => {
-      output += chunk.toString();
-      const url = /ws:\/\/\S+/u.exec(output)?.[0];
-      if (url !== undefined) {
-        byUrl.set(url, child);
-        resolve({ url, access, dataFolder });
-      }
-    };
-    child.stdout.on("data", read);
-    child.stderr.on("data", read);
-    child.once("exit", (code) => {
-      started.delete(child);
-      reject(new Error(`The Host exited with ${code}: ${output}`));
-    });
-    child.once("error", reject);
-  });
-
 /** Starts a Host on a new throwaway Data Folder, or again on one this file made. */
-export const startHost = async (dataFolder?: string): Promise<RunningHost> => {
-  if (dataFolder !== undefined && !throwaway.has(dataFolder)) {
-    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
+export const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
+  if (options.dataFolder !== undefined && !throwaway.has(options.dataFolder)) {
+    throw new Error(`${options.dataFolder} is no throwaway Data Folder of these tests.`);
   }
-  const folder = dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
-  throwaway.add(folder);
-  return launch(folder, randomBytes(24).toString("base64url"));
+  const dataFolder = options.dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
+  throwaway.add(dataFolder);
+  const access = randomBytes(24).toString("base64url");
+  const recording = options.recording === undefined ? plainTextAnswer : options.recording;
+  const runtime = ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" }));
+  const scope = await runtime.runPromise(Scope.make());
+  const host = await runtime.runPromise(
+    startCoreHost({
+      dataFolder,
+      port: 0,
+      access: Redacted.make(access),
+      modules: recording === null ? [] : replayingHostModules(recording),
+    }).pipe(Scope.provide(scope)),
+  );
+  running.set(host.url, { runtime, scope });
+  return { url: host.url, access, dataFolder };
 };
 
-/** Tells a Host to stop and waits until its process has ended. */
+/** Moves a Host's clock on, running everything that was due by then. */
+export const advanceClock = async (url: string, millis: number): Promise<void> => {
+  await running.get(url)?.runtime.runPromise(TestClock.adjust(millis));
+};
+
+const stop = async ({ runtime, scope }: Started) => {
+  await runtime.runPromise(Scope.close(scope, Exit.void));
+  await runtime.dispose();
+};
+
+/** Tells a Host to stop and waits until it has stopped. */
 export const stopHost = async (url: string): Promise<void> => {
-  const child = byUrl.get(url);
-  byUrl.delete(url);
-  if (child !== undefined) {
-    await stop(child);
+  const started = running.get(url);
+  running.delete(url);
+  if (started !== undefined) {
+    await stop(started);
   }
 };
 
 /** Stops every Host this file started and removes the Data Folders it made. */
 export const endHosts = async (): Promise<void> => {
-  byUrl.clear();
-  await Promise.all([...started].map(stop));
+  const all = [...running.values()];
+  running.clear();
+  await Promise.all(all.map(stop));
   await Promise.all([...throwaway].map((folder) => rm(folder, { recursive: true, force: true })));
   throwaway.clear();
 };
 
 /** The browser commands of the Window's journeys. */
 export const hostCommands = {
-  startHost: (_context: unknown, dataFolder?: string) => startHost(dataFolder),
+  startHost: (_context: unknown, options?: HostOptions) => startHost(options),
+  advanceClock: (_context: unknown, url: string, millis: number) => advanceClock(url, millis),
   stopHost: (_context: unknown, url: string) => stopHost(url),
   endHosts: () => endHosts(),
 };

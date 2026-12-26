@@ -13,6 +13,7 @@ import { createRoot } from "react-dom/client";
 
 import { connecting, makeWindowAtoms, openSession, windowInPage } from "../client.ts";
 import type { OpenSession, Problem, WindowAtoms, WindowState } from "../client.ts";
+import type { HarnessDescription } from "../shapes.ts";
 import { text } from "../texts.ts";
 import { mainViewOf } from "./slots.ts";
 import type { MainViewProps, WindowModule } from "./slots.ts";
@@ -77,7 +78,12 @@ const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
   </main>
 );
 
-const SessionFrame = ({ atoms, MainView, open }: FrameProps & { readonly open: OpenSession }) => {
+const SessionFrame = ({
+  atoms,
+  MainView,
+  open,
+  harness,
+}: FrameProps & { readonly open: OpenSession; readonly harness: HarnessDescription | null }) => {
   const startSession = useAtomSet(atoms.startSession);
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
   return (
@@ -98,7 +104,7 @@ const SessionFrame = ({ atoms, MainView, open }: FrameProps & { readonly open: O
         </div>
       </header>
       <main aria-label={text("frame.mainArea")} className="min-h-0 flex-1 overflow-auto">
-        {MainView === undefined ? null : <MainView open={open} />}
+        {MainView === undefined ? null : <MainView open={open} harness={harness} />}
       </main>
     </>
   );
@@ -121,7 +127,12 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
         return <Status>{problemText(state.problem)}</Status>;
       case "Connected":
         return Option.isSome(open) ? (
-          <SessionFrame atoms={atoms} MainView={MainView} open={open.value} />
+          <SessionFrame
+            atoms={atoms}
+            MainView={MainView}
+            open={open.value}
+            harness={state.harness}
+          />
         ) : (
           <EmptyState atoms={atoms} />
         );
@@ -145,7 +156,7 @@ export const mountWindow = (root: Element, modules: ReadonlyArray<WindowModule>)
   createRoot(root).render(
     <StrictMode>
       <RegistryProvider>
-        <Frame atoms={atoms} MainView={mainViewOf(modules)} />
+        <Frame atoms={atoms} MainView={mainViewOf(modules, { runtime: atoms.runtime })} />
       </RegistryProvider>
     </StrictMode>,
   );

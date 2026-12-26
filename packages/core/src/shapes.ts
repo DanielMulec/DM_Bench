@@ -7,9 +7,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 
 /**
  * The version of the connection. A Client and a Host of different versions refuse each other.
- * Version 2 brought the Host's id and the date of each Session's newest change.
+ * Version 2 brought the Host's id and the date of each Session's newest change, version 3 the
+ * Session Records: opening a Session and sending a message.
  */
-export const connectionVersion = 2;
+export const connectionVersion = 3;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -53,11 +54,127 @@ export class Session extends Schema.Class<Session, { readonly brand: unique symb
   changedAt: Schema.DateTimeUtcFromMillis,
 }) {}
 
+/** The id of a Session Item, unique within its Session. */
+export const SessionItemId = Schema.String.pipe(Schema.brand("SessionItemId"));
+export type SessionItemId = typeof SessionItemId.Type;
+
+export const TurnId = Schema.String.pipe(Schema.brand("TurnId"));
+export type TurnId = typeof TurnId.Type;
+
+/**
+ * How a Session Item closed: as completed or failed, interrupted when its Turn ended before
+ * it finished, or cancelled when DM Bench closed it at its next start.
+ */
+export const ItemClosing = Schema.Literals(["completed", "failed", "interrupted", "cancelled"]);
+export type ItemClosing = typeof ItemClosing.Type;
+
+/** A message the user sent, with the access that sent it. */
+export class UserMessage extends Schema.TaggedClass<
+  UserMessage,
+  { readonly brand: unique symbol }
+>()("UserMessage", {
+  text: Schema.String,
+  sentBy: Schema.String,
+}) {}
+
+/** The text of a Harness's answer, as far as it has arrived. */
+export class AnswerText extends Schema.TaggedClass<AnswerText, { readonly brand: unique symbol }>()(
+  "AnswerText",
+  {
+    text: Schema.String,
+  },
+) {}
+
+/** The kinds of Session Item: one list in the Core (ADR 0010). */
+export const ItemContent = Schema.Union([UserMessage, AnswerText]);
+export type ItemContent = typeof ItemContent.Type;
+
+export class SessionItem extends Schema.Class<SessionItem, { readonly brand: unique symbol }>(
+  "SessionItem",
+)({
+  id: SessionItemId,
+  /** The Harness's own id for what this Session Item is, when it named one. */
+  rawId: Schema.NullOr(Schema.String),
+  turnId: Schema.NullOr(TurnId),
+  /** How it closed, or null while it is open. */
+  closing: Schema.NullOr(ItemClosing),
+  /** Its place in the order of its Session's items. */
+  position: Schema.Int,
+  content: ItemContent,
+}) {}
+
+/** Why a Turn ended. */
+export const TurnEndReason = Schema.Literals(["completed", "failed", "interrupted"]);
+export type TurnEndReason = typeof TurnEndReason.Type;
+
+export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symbol }>("TurnEnd")({
+  at: Schema.DateTimeUtcFromMillis,
+  reason: TurnEndReason,
+  /** The Harness's own words on why the Turn ended, when it gave any. */
+  message: Schema.NullOr(Schema.String),
+}) {}
+
+/** The Harness Conversation a Turn ran on. */
+export class TurnConversation extends Schema.Class<
+  TurnConversation,
+  { readonly brand: unique symbol }
+>("TurnConversation")({
+  /** The Harness Adapter's id. */
+  harness: Schema.String,
+  /** The Harness's own id of the conversation, once the Harness has named it. */
+  conversationId: Schema.NullOr(Schema.String),
+}) {}
+
+export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>("Turn")({
+  id: TurnId,
+  conversation: TurnConversation,
+  startedAt: Schema.DateTimeUtcFromMillis,
+  /** How the Turn ended, or null while it runs. */
+  end: Schema.NullOr(TurnEnd),
+}) {}
+
+/** The whole of a Session as saved, with the number of its newest change in `session`. */
+export class WholeSession extends Schema.TaggedClass<
+  WholeSession,
+  { readonly brand: unique symbol }
+>()("WholeSession", {
+  session: Session,
+  items: Schema.Array(SessionItem),
+  turns: Schema.Array(Turn),
+}) {}
+
+/**
+ * One saved change of a Session: its number, one more than the change before it within the
+ * Session, and the whole of what it changed, as saved.
+ */
+export class SessionChange extends Schema.TaggedClass<
+  SessionChange,
+  { readonly brand: unique symbol }
+>()("SessionChange", {
+  number: Schema.Int,
+  items: Schema.Array(SessionItem),
+  turns: Schema.Array(Turn),
+}) {}
+
+/** What opening a Session streams: the whole Session first, then every later change. */
+export const SessionUpdate = Schema.Union([WholeSession, SessionChange]);
+export type SessionUpdate = typeof SessionUpdate.Type;
+
+/** The Harness the Host drives, as its Harness Adapter names it for the interface. */
+export class HarnessDescription extends Schema.Class<
+  HarnessDescription,
+  { readonly brand: unique symbol }
+>("HarnessDescription")({
+  name: Schema.String,
+}) {}
+
 export class HostDescription extends Schema.Class<
   HostDescription,
   { readonly brand: unique symbol }
 >("HostDescription")({
   id: HostId,
+  /** The Harness that sending a message reaches, or null when no Harness Adapter is there. */
+  harness: Schema.NullOr(HarnessDescription),
 }) {}
 
 export class ProjectWithSessions extends Schema.Class<
@@ -80,6 +197,25 @@ export class FolderRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("FolderRefused", {
   folder: Schema.String,
+  message: Schema.String,
+}) {}
+
+export class SessionNotFound extends Schema.TaggedError<
+  SessionNotFound,
+  { readonly brand: unique symbol }
+>()("SessionNotFound", {
+  sessionId: SessionId,
+}) {}
+
+/** Why a message was not taken: no Harness is there, or its id is already taken. */
+export const SendRefusal = Schema.Literals(["noHarness", "sessionNotFound", "itemIdTaken"]);
+export type SendRefusal = typeof SendRefusal.Type;
+
+export class SendRefused extends Schema.TaggedError<
+  SendRefused,
+  { readonly brand: unique symbol }
+>()("SendRefused", {
+  reason: SendRefusal,
   message: Schema.String,
 }) {}
 
@@ -110,5 +246,17 @@ export const HostRpcs = RpcGroup.make(
     payload: { projectId: ProjectId },
     success: Session,
     error: ProjectNotFound,
+  }),
+  // The whole Session as saved, then every later saved change in order.
+  Rpc.make("OpenSession", {
+    payload: { sessionId: SessionId },
+    success: SessionUpdate,
+    error: SessionNotFound,
+    stream: true,
+  }),
+  // Sends a message to a Session under an id its Client made, and starts a Turn with it.
+  Rpc.make("SendMessage", {
+    payload: { sessionId: SessionId, itemId: SessionItemId, text: Schema.String },
+    error: SendRefused,
   }),
 ).middleware(Access);

@@ -17,6 +17,12 @@ const english = {
   "frame.newSession": "New Session",
   "frame.openProject": "Project",
   "frame.mainArea": "Session",
+  "session.items": "Conversation",
+  "session.messageBox": "Message",
+  "session.messageBox.placeholder": "Message {harness}",
+  "session.send": "Send",
+  "session.notSent": "Not sent: {detail}",
+  "session.notReached": "DM Bench cannot reach its Host: {detail}",
 } as const;
 
 export type TextKey = keyof typeof english;

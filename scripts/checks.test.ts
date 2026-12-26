@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { harnessNames } from "@dm-bench/lint-rules/harness-names";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 const repo = join(import.meta.dirname, "..");
@@ -288,6 +289,8 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 });
 
+const title = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
 const lint = (copy: string) => {
   const run = spawnSync(join(repo, "node_modules/.bin/effect-tsgo"), ["vp", "lint"], {
     cwd: copy,
@@ -316,6 +319,42 @@ describe("the lint", { timeout: 60_000 }, () => {
     expect(child.status).not.toBe(0);
     expect(attribute.output).toContain("no-own-text-attribute");
     expect(attribute.status).not.toBe(0);
+  });
+
+  it("fails a Harness's name in an identifier, a string, a text of the interface and an import path", () => {
+    const [first = "", second = "", third = "", fourth = ""] = harnessNames;
+    const planted = {
+      identifier: `export const ask${title(first)}Twice = 1;\n`,
+      string: `export const label = "Working with ${title(second)} now";\n`,
+      interfaceText: `export const Label = () => <p>{"${third.toUpperCase()}_RUN"}</p>;\n`,
+      importPath: `export { Projects } from "@dm-bench/harness-${fourth}/host";\n`,
+    };
+    const results = Object.entries(planted).map(([name, content]) => {
+      const copy = copyOfWorkingTree();
+      plant(copy, { [`packages/core/src/${name}.tsx`]: content });
+      return { name, ...lint(copy) };
+    });
+
+    for (const { name, output, status } of results) {
+      expect(output, name).toContain("no-harness-name");
+      expect(status, name).not.toBe(0);
+    }
+  });
+
+  it("lets a Harness Adapter's package, a registering list and a comment name a Harness", () => {
+    const [name = ""] = harnessNames;
+    const code = `// Drives ${name}.\nexport const ${name}Adapter = "${name}";\n`;
+    const copy = copyOfWorkingTree();
+    plant(copy, {
+      [`modules/harness-${name}/src/host.ts`]: code,
+      "programs/host/src/modules.ts": `${code}export const hostModules = [];\n`,
+      "packages/core/src/commented.ts": `// A comment may name ${name}.\nexport const commented = 1;\n`,
+    });
+
+    const { output, status } = lint(copy);
+
+    expect(output).not.toContain("no-harness-name");
+    expect(status, output).toBe(0);
   });
 
   it("passes this working tree", () => {

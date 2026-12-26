@@ -1,0 +1,26 @@
+{
+  "name": "@dm-bench/session-view",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./window": "./src/window.ts"
+  },
+  "dependencies": {
+    "@dm-bench/core": "workspace:*",
+    "@dm-bench/ui": "workspace:*",
+    "@effect/atom-react": "4.2.0",
+    "effect": "4.2.0",
+    "react": "19.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-raw": "7.0.0",
+    "rehype-sanitize": "6.0.0",
+    "remark-gfm": "4.0.1",
+    "remend": "1.5.3"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react-dom": "19.3.1"
+  }
+}

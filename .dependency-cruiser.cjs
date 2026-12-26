@@ -33,9 +33,10 @@ module.exports = {
     },
     {
       name: "only-registering-lists-import-modules",
-      comment: "A Module is imported only by the one list that registers the Modules of a program.",
+      comment:
+        "A Module is imported only by the one list that registers the Modules of a program, or by the list that registers the Modules of the program's test Hosts.",
       severity: "error",
-      from: { pathNot: String.raw`^programs/[^/]+/src/modules\.ts$|^modules/` },
+      from: { pathNot: String.raw`^programs/[^/]+/(src|test-support)/modules\.ts$|^modules/` },
       to: { path: "^modules/" },
     },
     {

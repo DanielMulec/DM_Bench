@@ -1,0 +1,133 @@
+/**
+ * Recordings of the real Claude Code: what the Harness Adapter handed to the Agent SDK and
+ * what the Agent SDK delivered, with the time of each line. Played back where the Agent SDK
+ * would deliver its messages, a recording lets the real Harness Adapter run without a
+ * sign-in; the time between its lines passes on Effect's clock, so that a test moves it.
+ *
+ * A recording is a JSON Lines file in `recordings/`: `{"about": …}` first, then one
+ * `{"t": …, "in": …}` for each message handed in and one `{"t": …, "out": …}` for each
+ * message delivered, `t` in milliseconds since the query started. `recordings/README.md`
+ * says how a recording is made.
+ */
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Clock, Duration, Effect, Schema, Stream } from "effect";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { AgentSdk } from "./agent-sdk.ts";
+
+/** The folder that holds the recordings. */
+export const recordingsFolder = join(import.meta.dirname, "../recordings");
+
+const Line = Schema.Union([
+  Schema.Struct({ about: Schema.Unknown }),
+  Schema.Struct({ t: Schema.Finite, in: Schema.Unknown }),
+  Schema.Struct({ t: Schema.Finite, out: Schema.Unknown }),
+]);
+type Line = typeof Line.Type;
+
+const decodeLine = Schema.decodeUnknownSync(Schema.fromJsonString(Line));
+
+const isMessage = (value: unknown): value is SDKMessage =>
+  typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
+
+const isUserMessage = (value: unknown): value is SDKUserMessage =>
+  isMessage(value) && value.type === "user";
+
+/** One line of a recording: a message handed in or a message delivered, at its time. */
+export type Entry =
+  | { readonly t: number; readonly in: SDKUserMessage }
+  | { readonly t: number; readonly out: SDKMessage };
+
+const entryOf = (line: Line): ReadonlyArray<Entry> => {
+  if ("in" in line && isUserMessage(line.in)) {
+    return [{ t: line.t, in: line.in }];
+  }
+  if ("out" in line && isMessage(line.out)) {
+    return [{ t: line.t, out: line.out }];
+  }
+  return [];
+};
+
+/** The entries of the recording with that name. */
+export const readRecording = (name: string): ReadonlyArray<Entry> =>
+  readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .flatMap((line) => entryOf(decodeLine(line)));
+
+// A message as delivered, with the recorded ids of the messages handed in replaced by the
+// ids of the messages handed in now.
+const withIds = (message: SDKMessage, ids: ReadonlyMap<string, string>): SDKMessage => {
+  let text = JSON.stringify(message);
+  for (const [recorded, now] of ids) {
+    text = text.replaceAll(recorded, now);
+  }
+  const parsed: unknown = JSON.parse(text);
+  return isMessage(parsed) ? parsed : message;
+};
+
+/**
+ * An Agent SDK that plays the recording with that name: it reads each message handed in
+ * where the recording took one, and delivers the recorded messages at their times.
+ */
+export const replayRecording = (name: string): AgentSdk => {
+  const entries = readRecording(name);
+  return {
+    query: ({ prompt }) =>
+      Stream.suspend(() => {
+        const handedIn = prompt[Symbol.asyncIterator]();
+        const ids = new Map<string, string>();
+        let played = 0;
+        const play = (entry: Entry): Stream.Stream<SDKMessage> => {
+          if ("in" in entry) {
+            return Stream.fromEffect(
+              Effect.promise(() => handedIn.next()).pipe(
+                Effect.tap((next) =>
+                  Effect.sync(() => {
+                    const recorded = entry.in.uuid;
+                    const now = next.done === true ? undefined : next.value.uuid;
+                    if (recorded !== undefined && now !== undefined) {
+                      ids.set(recorded, now);
+                    }
+                  }),
+                ),
+              ),
+            ).pipe(Stream.drain);
+          }
+          const wait = Duration.millis(Math.max(0, entry.t - played));
+          played = Math.max(played, entry.t);
+          return Stream.fromEffect(Effect.as(Effect.sleep(wait), withIds(entry.out, ids)));
+        };
+        return Stream.fromIterable(entries).pipe(Stream.flatMap(play));
+      }),
+  };
+};
+
+/**
+ * An Agent SDK that passes everything through to another and writes it down as entries of
+ * a recording, each at its time on Effect's clock.
+ */
+export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk => ({
+  query: (params) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const started = clock.currentTimeMillisUnsafe();
+        const since = () => clock.currentTimeMillisUnsafe() - started;
+        async function* prompt() {
+          for await (const message of params.prompt) {
+            entries.push({ t: since(), in: message });
+            yield message;
+          }
+        }
+        return sdk.query({ ...params, prompt: prompt() }).pipe(
+          Stream.tap((message) =>
+            Effect.sync(() => {
+              entries.push({ t: since(), out: message });
+            }),
+          ),
+        );
+      }),
+    ),
+});

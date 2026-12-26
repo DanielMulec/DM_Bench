@@ -49,4 +49,51 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`UPDATE sessions SET changed_at = rowid`;
     }),
   },
+  {
+    id: 3,
+    name: "session-records",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The Harness Conversations of a Session: for each its Harness Adapter and the Harness's
+      // own id of the conversation, which the Harness names after the conversation started.
+      yield* sql`
+        CREATE TABLE harness_conversations (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          harness TEXT NOT NULL,
+          conversation_id TEXT
+        ) STRICT
+      `;
+      yield* sql`CREATE INDEX harness_conversations_by_session ON harness_conversations (session_id)`;
+      // Times in milliseconds since 1970; `end_reason` is null while the Turn runs.
+      yield* sql`
+        CREATE TABLE turns (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          harness_conversation_id TEXT NOT NULL REFERENCES harness_conversations (id),
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          end_reason TEXT,
+          end_message TEXT
+        ) STRICT
+      `;
+      yield* sql`CREATE INDEX turns_by_session ON turns (session_id)`;
+      // The Session Items: an id unique within the Session, the Harness's raw id beside it,
+      // how it closed (null while open), its place in the order and its content as JSON.
+      yield* sql`
+        CREATE TABLE session_items (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          id TEXT NOT NULL,
+          raw_id TEXT,
+          kind TEXT NOT NULL,
+          turn_id TEXT REFERENCES turns (id),
+          closing TEXT,
+          position INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          PRIMARY KEY (session_id, id),
+          UNIQUE (session_id, position)
+        ) STRICT
+      `;
+    }),
+  },
 ];

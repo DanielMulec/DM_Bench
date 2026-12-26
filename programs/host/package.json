@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./main": "./src/main.ts"
+    "./main": "./src/main.ts",
+    "./test-modules": "./test-support/modules.ts"
   },
   "dependencies": {
     "@dm-bench/core": "workspace:*",
+    "@dm-bench/harness-claude-code": "workspace:*",
     "@effect/platform-node": "4.2.0",
     "effect": "4.2.0"
   },

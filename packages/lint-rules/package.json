@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./harness-names": "./src/harness-names.ts",
     "./plugin": "./src/plugin.ts"
   },
   "devDependencies": {
