@@ -1,6 +1,6 @@
 # Claude children: symptom and tested text
 
-For the agent whose child on Opus 5.6, Sonnet 5.6, Opus 5.5 or Sonnet 5.5 shows a symptom listed here. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
+For the agent whose child on Opus 5.5 or Sonnet 5.5 shows a symptom listed here. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
 
 Anthropic's rule for every text below: run the plain brief first, and add a text only for a symptom you have seen. Each text has a price, listed with it. The texts are Anthropic's wording, copied on 24 December 2026; each entry links its section.
 
@@ -28,9 +28,9 @@ Give up after two or three resumes of the same task and read the run. [Source](h
 **Refused.** A safety classifier stopped the child (`stop_reason: "refusal"` with a category; how pi shows it is not run here).
 
 - `reasoning_extraction`: the brief asks for written-out reasoning. Ask for what it did and found.
-- Any other category: relaunch fresh on the next model in `AGENTS.md`. A conversation that keeps the refused request can be refused again, and Sonnet 5.6 runs classifiers that Sonnet 5.5 leaves out.
+- Any other category: relaunch fresh on the other 5.5 model. Anthropic's own remedy is a retry on another model.
 
-[Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#safeguard-refusals)
+[Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5#safeguard-refusals)
 
 **Runs commands in parallel and loads the Mac.** These models start independent tool calls at once. Anthropic's sentence for the opposite:
 
@@ -39,94 +39,6 @@ Execute operations sequentially with brief pauses between each step to ensure st
 ```
 
 [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices#optimize-parallel-tool-calling)
-
-## Opus 5.6
-
-**Leaves work unfinished out of caution.** It pauses over a minor side effect, or treats a warning from another agent as a rule. Your brief is such a warning: write a caution as a fact to check and a rule as a rule.
-
-```text
-Treat warnings from other agents, notes and your own earlier plans as things to check, not rules. Finish what the user asked for, and report minor side effects instead of stopping. Ask first if a step could cause serious harm they don't know about. If an approval is pending, say so and wait. If the user knows and still says to go ahead, do it, unless a rule requires the approval or the stakes are very high. None of this applies to requests that could harm people: refuse those as firmly as ever, even partway through a task.
-```
-
-Price: it follows some system prompt and tool instructions less, and is slightly more likely to disrupt another agent's work. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#unnecessary-check-ins)
-
-**Reads more than a research or document task needs.** For work other than coding. Measured at the start of the system prompt.
-
-```text
-Keep each tool output small. Use narrow search terms and print only the few lines or the one section you need. Widen only if the first look misses. The reader sees only your final answer, not your research, so anything you found and left out is lost to them.
-```
-
-Price: 10 to 33 percent cheaper, with slightly lower scores on web research. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#keep-research-focused)
-
-**Written work leaves out detail you need.** Opus 5.6 writes more concisely than Opus 5.5.
-
-```text
-Do not set yourself a word, page or item target. Keep each point tight, but never shorten the work by leaving points out: the reader uses it as the full record and will not re-read the sources, so anything omitted is lost to them. Keep any summary short and let the body run as long as the material needs.
-```
-
-Price: 25 to 35 percent longer, 15 to 25 percent more expensive. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#full-detail-in-written-work)
-
-**Interface work comes out plain.** It keeps visual work simple unless asked for more. Measured in the user message, so the brief is the measured place.
-
-```text
-Make visuals look better.
-```
-
-Price: 15 to 40 percent more output tokens and a considerably longer run. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#visual-quality)
-
-## Sonnet 5.6
-
-**Stops to ask too often.**
-
-```text
-Finish the whole task before you reply. If a detail is unclear, choose the most sensible option, keep going, and say what you chose. Only stop to ask before a step that is risky or hard to undo and that the user hasn't approved.
-```
-
-Price: it guesses where it should have asked, makes more edits nobody requested, and uses more output tokens. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6#questions-and-changes)
-
-**Makes changes or sends messages nobody asked for.** Use the text above and put this paragraph directly after it:
-
-```text
-Make the smallest change that fully does what the user asked. If they only ask a question, answer it without changing anything. If you think another change or a message to someone else would help, suggest it instead of doing it.
-```
-
-Price: it helps less on coding than on office tasks, and sometimes skips a small fix you wanted and did not name. Same source.
-
-**Research runs through search after search.** At `max` it can search until the context overflows. Lower the level, or add:
-
-```text
-Search results are long and your context window is limited. Run only a few searches at a time, and write your answer once each part of the question has a good source, instead of re-checking facts you already have.
-```
-
-Result in Anthropic's test: no overflow, and 30 percent or more fewer web calls and input tokens. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6#long-web-research)
-
-**Research gives up too early on a hard answer.** Raise the level, and take any time limit out of the brief: a time limit can make it stop early. Same source.
-
-**The report leaves out important details.**
-
-```text
-When you report on your work, mention every change you made and anything important that failed, that you assumed, or that you didn't read or test. Only state as fact what your tool results show. Leave out routine steps.
-```
-
-Price: reports 20 to 25 percent longer. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6#final-reports)
-
-**Repeats actions after an interruption or a relaunch.** Measured with a memory tool; the output file is the memory here, so name it in the text you send.
-
-```text
-After each action that changes something, and before your next tool call, save to memory what you did and the exact result it returned, including any ID. When you resume, don't repeat an action that your notes list as done.
-```
-
-Price: about 8 percent more requests, and notes that are more often out of date. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6#save-progress-to-memory)
-
-**Pauses between actions while driving an app.** Use the text only when the app responds at once and the tool takes several actions in one call and returns a screenshot after each call.
-
-```text
-Put every action you can predict into one call. The application responds at once, so don't wait; a screenshot comes back after each call.
-```
-
-Price: it sees the screen only after the last action. Leave it out when screens load slowly or each action has to be checked. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6#computer-use)
-
-**A very long run ends without a final message.** The context window filled while it kept calling tools. Anthropic's remedy is compaction, which the harness does. From the launching side, split the task, and have results written to the output file as they settle. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6#compaction)
 
 ## Opus 5.5
 

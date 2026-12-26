@@ -3,15 +3,26 @@
   "defaultModel": "claude-fable-5-2",
   "defaultThinkingLevel": "high",
   "subagents": {
-    "defaultModel": "anthropic/claude-sonnet-5-6",
+    "defaultModel": "anthropic/claude-sonnet-5-5",
     "agentOverrides": {
       "reviewer": {
         "model": "openai/gpt-6.2-sol",
         "thinking": "medium"
       },
       "worker": {
-        "model": "anthropic/claude-opus-5-6"
+        "model": "anthropic/claude-opus-5-5"
       }
+    },
+    "modelScope": {
+      "enforce": true,
+      "strict": true,
+      "allow": [
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "openai/*"
+      ]
     }
   }
 }

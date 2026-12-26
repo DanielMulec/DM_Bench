@@ -14,9 +14,10 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Subagents
 
-- **Building DM Bench:** the `worker` agent, which `.pi/settings.json` pins to `anthropic/claude-opus-5-6`, with thinking chosen by the task's complexity up to `xhigh`.
-- **Research, probes and experiments:** the `research-worker`, `scout` and `researcher` agents, on `anthropic/claude-sonnet-5-6` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-6` at up to `high` when Sonnet at `xhigh` falls short. When Opus 5.6 shows the same problem, fall back to Sonnet 5.5 and then Opus 5.5; `/subagents-models` lists their ids. Change model for a problem the model causes.
-- **Briefs:** read `docs/agents/briefs.md` before writing a child's brief or picking its thinking level. When a Claude child stops early, asks too much, changes what nobody asked for, over-researches or reports thinly, `docs/agents/claude-fixes.md` has the text Anthropic tested for that model.
+- **Building DM Bench:** the `worker` agent, which `.pi/settings.json` pins to `anthropic/claude-opus-5-5`, with thinking chosen by the task's complexity up to `xhigh`.
+- **Research, probes and experiments:** the `research-worker`, `scout` and `researcher` agents, on `anthropic/claude-sonnet-5-5` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-5` at up to `high` when Sonnet at `xhigh` falls short. Change model for a problem the model causes.
+- **Claude children run on Sonnet 5.5 or Opus 5.5:** also where a skill names another Claude model, and on the `claude-code` adapter, which needs `claude-sonnet-5-5` or `claude-opus-5-5` named on the launch. Daniel took the 5.6 models out of this project on 26 December 2026. `subagents.modelScope` in `.pi/settings.json` rejects a launch on any model outside its list.
+- **Briefs:** read `docs/agents/briefs.md` before writing a child's brief or picking its thinking level. When a Claude child stops early, asks too much, adds what nobody asked for, skips its checks or is refused, `docs/agents/claude-fixes.md` has the text Anthropic tested for that model.
 - **Background only:** every subagent runs in the background, also when a skill launches it, so Daniel and the launching agent can keep talking.
 - **Permissions and babysitting:** subagents run with every permission and never wait on Daniel. The launching agent checks each running child every 3 to 5 minutes with `scripts/babysit.sh` and sees its goal through to a delivered result. Read `docs/agents/subagents.md` before launching, and when a child stalls.
 - **Code review:** every sub-agent the `code-review` skill spawns runs on `openai/gpt-6.2-sol` at `medium`, also when `/implement` or `/implement-spec` invokes the skill.
