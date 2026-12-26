@@ -8,6 +8,6 @@ When the Host accepts a Client Request, it saves the Receipt, the change and a l
 
 ## Consequences
 
-- The one step needs a store that saves several things together or none of them. That store is the Core's one SQLite database file (ADR 0028).
+- The one step needs a store that saves several things together or none of them. That store is the Core's SQLite database (ADR 0028).
 - Two things about the worker were not decided and are open in [What the first vertical slice contains and how it is cut into thin steps](https://github.com/DanielMulec/DM_Bench/issues/11): the order in which it carries the list out, and whether a piece of work that fails while the Host runs is tried again. T3 Code carries the work of one thread out one piece at a time, oldest first, with exceptions such as generating a title (`references/t3code/apps/server/src/orchestration-v2/EffectOutbox.ts:503-538`), and by default tries a failed piece up to five times in total, also with exceptions (`references/t3code/apps/server/src/orchestration-v2/EffectWorker.ts:861`, `:1063-1074`; all read, not run).
 - Handing a message to a Harness follows a stricter rule than the rest of the list: ADR 0025.
