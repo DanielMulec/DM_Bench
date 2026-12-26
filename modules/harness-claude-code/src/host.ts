@@ -3,7 +3,7 @@
  * through the Agent SDK for TypeScript, on whatever it is signed in with, and never reads,
  * stores or forwards a credential (ADR 0017).
  */
-import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, PermissionResult, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   HarnessAdapter,
   HarnessReport,
@@ -11,7 +11,8 @@ import type {
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import { Deferred, Duration, Effect, Stream } from "effect";
+import type { PermissionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
+import { Deferred, Duration, Effect, Queue, Stream } from "effect";
 import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
@@ -24,18 +25,101 @@ export { agentSdk } from "./agent-sdk.ts";
 /** The name the interface shows for this Harness. */
 export const harnessName = "Claude Code";
 
-// The text with which every request of Claude Code is answered no.
+// The text with which a question to the user and a plan approval are answered no.
 const refusal = "DM Bench cannot ask the user yet, so it answers no to this request.";
 
-// The one place that answers what Claude Code asks about, a question to the user and a plan
-// approval included: until DM Bench can ask the user, the answer is no, and the tool call
-// closes as refused.
+// Claude Code's tools for a question to the user and for presenting a plan for approval,
+// which DM Bench cannot ask the user yet.
+const answeredNo: ReadonlySet<string> = new Set(["AskUserQuestion", "ExitPlanMode"]);
+
+// What Claude Code is told when the user denies a tool call.
+const denial = (words: string | null): string =>
+  words === null
+    ? "The user denied this tool call."
+    : `The user denied this tool call and said: ${words}`;
+
+// What Claude Code is answered on a request it no longer waits for.
+const withdrawn = "The request was withdrawn before the user answered.";
+
+/**
+ * The Harness Requests of a Turn that wait for the user's answer, by the id of their Session
+ * Item. A request whose wait Claude Code gave up, or whose Turn ended, takes no answer.
+ */
+class WaitingRequests {
+  readonly #waiting = new Map<SessionItemId, (answer: PermissionAnswer | null) => void>();
+
+  /** The user's answer, or null when Claude Code no longer waits for one. */
+  wait(id: SessionItemId, signal: AbortSignal): Promise<PermissionAnswer | null> {
+    const { promise, resolve } = Promise.withResolvers<PermissionAnswer | null>();
+    const settle = (answer: PermissionAnswer | null) => {
+      this.#waiting.delete(id);
+      signal.removeEventListener("abort", onAbort);
+      resolve(answer);
+    };
+    const onAbort = () => settle(null);
+    if (signal.aborted) {
+      settle(null);
+      return promise;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    this.#waiting.set(id, settle);
+    return promise;
+  }
+
+  /** Hands the user's answer to the request; an answer a permission does not offer is passed over. */
+  answer(id: SessionItemId, answer: RequestAnswer): void {
+    if (answer._tag === "Allow" || answer._tag === "Deny") {
+      this.#waiting.get(id)?.(answer);
+    }
+  }
+
+  /** Ends every wait, as the Turn ends. */
+  abandonAll(): void {
+    for (const settle of this.#waiting.values()) {
+      settle(null);
+    }
+  }
+}
+
+// The one place that answers what Claude Code asks about: each ask about a tool is a Harness
+// Request that waits for the user's answer, reported as it opens and as it closes. A question
+// to the user and a plan approval are answered no, and their tool calls close as refused.
 const answerRequests =
-  (translation: Translation): CanUseTool =>
-  async (_tool, _input, { toolUseID }) => {
-    translation.refused(toolUseID);
-    return { behavior: "deny", message: refusal };
+  (
+    translation: Translation,
+    waiting: WaitingRequests,
+    report: (report: HarnessReport) => void,
+  ): CanUseTool =>
+  async (tool, input, { blockedPath, decisionReason, signal, title, toolUseID }) => {
+    if (answeredNo.has(tool)) {
+      translation.refused(toolUseID);
+      return { behavior: "deny", message: refusal };
+    }
+    const opened = translation.requestOpened({
+      tool,
+      input,
+      toolUseID,
+      title,
+      decisionReason,
+      blockedPath,
+    });
+    report(opened);
+    const answer = await waiting.wait(opened.id, signal);
+    const closed = translation.requestClosed(toolUseID, answer);
+    if (closed !== undefined) {
+      report(closed);
+    }
+    return resultOf(answer);
   };
+
+const resultOf = (answer: PermissionAnswer | null): PermissionResult => {
+  if (answer === null) {
+    return { behavior: "deny", message: withdrawn };
+  }
+  return answer._tag === "Allow"
+    ? { behavior: "allow" }
+    : { behavior: "deny", message: denial(answer.words) };
+};
 
 const isUuid = (id: string): id is UUID =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
@@ -90,21 +174,31 @@ const runTurn =
     Stream.suspend(() => {
       const { end, prompt } = promptOf(start);
       const translation = new Translation(start.message.id, start.resume !== null);
+      const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
-          // The user's stop, the only input so far, taken from the Turn's start on, also
-          // while Claude Code is still starting.
+          // The user's inputs, taken from the Turn's start on, also while Claude Code is
+          // still starting: a stop, and the answers to the Turn's Harness Requests.
           const stop = yield* Deferred.make<void>();
           yield* inputs.pipe(
-            Stream.take(1),
-            Stream.runForEach(() =>
-              Effect.andThen(
-                Effect.sync(() => translation.stopped()),
-                Deferred.succeed(stop, undefined),
-              ),
-            ),
+            Stream.runForEach((input) => {
+              switch (input._tag) {
+                case "StopTurn":
+                  return Effect.andThen(
+                    Effect.sync(() => translation.stopped()),
+                    Deferred.succeed(stop, undefined),
+                  );
+                case "AnswerRequest":
+                  return Effect.sync(() => waiting.answer(input.request, input.answer));
+              }
+            }),
             Effect.forkScoped,
           );
+          // The requests' reports, which come from Claude Code's asks beside its messages.
+          const requests = yield* Queue.unbounded<HarnessReport>();
+          const canUseTool = answerRequests(translation, waiting, (report) => {
+            Queue.offerUnsafe(requests, report);
+          });
           // When Claude Code has not ended the Turn within the limit of the stop, the Turn
           // ends as interrupted all the same.
           const deadline = Stream.fromEffect(
@@ -113,12 +207,31 @@ const runTurn =
               Effect.as(interruptedTurn),
             ),
           );
-          return Stream.merge(claudeCodeTurn(sdk, start, prompt, translation, stop), deadline, {
-            haltStrategy: "left",
+          const turn = claudeCodeTurn(sdk, start, prompt, translation, {
+            canUseTool,
+            requests: Stream.fromQueue(requests),
+            stop,
           });
+          return Stream.merge(turn, deadline, { haltStrategy: "left" });
         }),
-      ).pipe(Stream.ensuring(Effect.sync(() => end())));
+      ).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            waiting.abandonAll();
+            end();
+          }),
+        ),
+      );
     });
+
+interface TurnControls {
+  /** Answers Claude Code's asks about a tool. */
+  readonly canUseTool: CanUseTool;
+  /** The reports of the Turn's Harness Requests, as they open and close. */
+  readonly requests: Stream.Stream<HarnessReport>;
+  /** The user's stop. */
+  readonly stop: Deferred.Deferred<void>;
+}
 
 // Claude Code's Turn: its messages, translated. A stop interrupts it, so that Claude Code
 // keeps in its conversation that the user stopped it, and the result that follows ends the
@@ -128,7 +241,7 @@ const claudeCodeTurn = (
   start: TurnStart,
   prompt: AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  stop: Deferred.Deferred<void>,
+  { canUseTool, requests, stop }: TurnControls,
 ): Stream.Stream<HarnessReport> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -138,7 +251,7 @@ const claudeCodeTurn = (
           cwd: start.workingFolder,
           ...resumeOptions(start),
           permissionMode: "default",
-          canUseTool: answerRequests(translation),
+          canUseTool,
           includePartialMessages: true,
           // A subagent's text and thinking too, not only its tool calls.
           forwardSubagentText: true,
@@ -155,6 +268,7 @@ const claudeCodeTurn = (
       );
       return running.messages.pipe(
         Stream.flatMap((message) => Stream.fromIterable(translation.read(message))),
+        Stream.merge(requests, { haltStrategy: "left" }),
         Stream.catch((error) =>
           translation.isStopped
             ? Stream.fromEffectDrain(

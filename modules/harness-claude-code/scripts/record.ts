@@ -1,32 +1,39 @@
 /**
  * Makes a recording of the real Claude Code: `node scripts/record.ts <name>
- * [--stop-first-turn] <message>…`, run from this package on a Mac where Claude Code is signed
- * in. It runs the journey of the live check with the messages, one Turn each in one Session,
- * the first stopped by the user while its answer streams when `--stop-first-turn` is given,
- * on the cheapest Model, and writes what the Harness Adapter handed to the Agent SDK and what
- * the Agent SDK delivered to `recordings/<name>.jsonl`, without what tells about this Mac's
- * installation or account.
+ * [--stop-first-turn] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]]
+ * <message>…`, run from this
+ * package on a Mac where Claude Code is signed in. It runs the journey of the live check with
+ * the messages, one Turn each in one Session, the first stopped by the user while its answer
+ * streams when `--stop-first-turn` is given, each Harness Request allowed, denied with the
+ * words given or stopped as `--answer` says, each after it waited `--answer-after` seconds
+ * when that is given, on the cheapest Model, and writes what the
+ * Harness Adapter handed to the Agent SDK and what the Agent SDK delivered to
+ * `recordings/<name>.jsonl`, without what tells about this Mac's installation or account.
  * `recordings/README.md` has the way.
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { Console, Data, DateTime, Effect, Schema } from "effect";
+import { Console, Data, DateTime, Duration, Effect, Schema } from "effect";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { argv } from "node:process";
 import { parseArgs } from "node:util";
+
+import { Allow, Deny } from "@dm-bench/core/shapes";
 
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
 import { cheapestModel, liveJourney } from "./journey.ts";
+import type { RequestReply } from "./journey.ts";
 
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
-const usage = "Run it as: node scripts/record.ts <name> [--stop-first-turn] <message> [<message>…]";
+const usage =
+  "Run it as: node scripts/record.ts <name> [--stop-first-turn] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message> [<message>…]";
 
-// The recording's name, which names its file, its messages, and whether the first Turn is
-// stopped.
+// The recording's name, which names its file, its messages, whether the first Turn is
+// stopped, and how each Harness Request is answered.
 const RecordArguments = Schema.Struct({
   name: Schema.String.check(
     Schema.makeFilter(
@@ -36,12 +43,36 @@ const RecordArguments = Schema.Struct({
   ),
   messages: Schema.NonEmptyArray(Schema.String),
   stopFirstTurn: Schema.Boolean,
+  answer: Schema.optional(Schema.Literals(["allow", "deny", "stop"])),
+  words: Schema.optional(Schema.String),
+  answerAfter: Schema.optional(Schema.FiniteFromString.check(Schema.isGreaterThan(0))),
 });
+
+const replyOf = (
+  answer: "allow" | "deny" | "stop" | undefined,
+  words: string | undefined,
+): RequestReply | undefined => {
+  switch (answer) {
+    case undefined:
+      return undefined;
+    case "allow":
+      return new Allow({});
+    case "deny":
+      return new Deny({ words: words ?? null });
+    case "stop":
+      return "stop";
+  }
+};
 
 const readArguments = Effect.try(() =>
   parseArgs({
     args: argv.slice(2),
-    options: { "stop-first-turn": { type: "boolean", default: false } },
+    options: {
+      "stop-first-turn": { type: "boolean", default: false },
+      answer: { type: "string" },
+      words: { type: "string" },
+      "answer-after": { type: "string" },
+    },
     allowPositionals: true,
     strict: true,
   }),
@@ -51,18 +82,26 @@ const readArguments = Effect.try(() =>
       name: positionals[0],
       messages: positionals.slice(1),
       stopFirstTurn: values["stop-first-turn"],
+      answer: values.answer,
+      words: values.words,
+      answerAfter: values["answer-after"],
     }),
   ),
   Effect.mapError(() => new Usage({ message: usage })),
 );
 
 const program = Effect.gen(function* () {
-  const { messages, name, stopFirstTurn } = yield* readArguments;
+  const { answer, answerAfter, messages, name, stopFirstTurn, words } = yield* readArguments;
+  const reply = replyOf(answer, words);
   // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
   const result = yield* Effect.scoped(
-    liveJourney(recordingThrough(agentSdk, entries), messages, { stopFirstTurn }),
+    liveJourney(recordingThrough(agentSdk, entries), messages, {
+      stopFirstTurn,
+      ...(reply === undefined ? null : { reply }),
+      ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
+    }),
   );
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
@@ -73,6 +112,9 @@ const program = Effect.gen(function* () {
     made: DateTime.formatIsoDate(yield* DateTime.now),
     messages,
     ...(stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
+    ...(answer === undefined
+      ? null
+      : { requests: answer, ...(words === undefined ? null : { words }) }),
     model: init?.model ?? null,
     claudeCode: init?.claude_code_version ?? null,
   };

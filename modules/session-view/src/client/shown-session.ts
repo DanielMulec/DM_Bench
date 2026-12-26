@@ -105,6 +105,21 @@ const shownTurn = (
   return { _tag: "Turn", id, turn, work: rowsOf(null, groupedBySubagent(work)), answer };
 };
 
+/**
+ * The Harness Request that waits for the user's answer: of those open, the one the Harness
+ * asked first. The others follow once it is answered.
+ */
+export const waitingRequest = (record: HeldRecord | undefined): SessionItem | undefined =>
+  (record?.items ?? []).find(
+    (item) => item.content._tag === "HarnessRequest" && item.closing === null,
+  );
+
+/** What the subagent that made a Session Item was asked to do, or null for the main agent. */
+export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null => {
+  const started = (record?.items ?? []).find((other) => other.id === item.subagent?.id);
+  return started?.content._tag === "ToolCall" ? started.content.asked : null;
+};
+
 /** What the session view shows, in the order it happened, the messages on their way last. */
 export const shownSession = (
   record: HeldRecord | undefined,

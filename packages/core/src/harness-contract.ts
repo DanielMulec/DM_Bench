@@ -8,6 +8,7 @@ import type { Stream } from "effect";
 import type {
   ItemClosing,
   ItemContent,
+  RequestAnswer,
   SessionItemId,
   TurnEndReason,
   TurnUsage,
@@ -43,11 +44,22 @@ interface StopTurn {
 }
 
 /**
+ * The user answered a Harness Request of the Turn, which is open and offers that answer. The
+ * Harness goes on as the answer says, and reports the request closed with the answer in it.
+ */
+interface AnswerRequest {
+  readonly _tag: "AnswerRequest";
+  /** The Session Item of the request. */
+  readonly request: SessionItemId;
+  readonly answer: RequestAnswer;
+}
+
+/**
  * What a running Turn takes from DM Bench while it runs, in the order DM Bench hands it
  * over. A running Turn takes three inputs: a further message, the answer to a Harness
- * Request, and a stop; the stop is the one built so far.
+ * Request, and a stop; the answer and the stop are the ones built so far.
  */
-export type TurnInput = StopTurn;
+export type TurnInput = StopTurn | AnswerRequest;
 
 /** The Harness named the Harness Conversation the Turn runs on. */
 interface ConversationNamed {
@@ -124,7 +136,8 @@ export interface HarnessAdapter {
   readonly name: string;
   /**
    * Starts a Turn and streams what the Harness reports until the Turn ends, taking the
-   * Turn's `inputs` while it runs. Ending the stream, early or after the Turn ended, stops
+   * Turn's `inputs` while it runs. A Harness Request is reported as an open Session Item, and
+   * the Turn waits on it until its answer arrives among the inputs. Ending the stream, early or after the Turn ended, stops
    * everything the Harness Adapter runs for the Turn and waits a limited time for the
    * Harness's processes to end. A stop ends the Turn as interrupted within a limited time,
    * also when it arrives before the Harness has started.

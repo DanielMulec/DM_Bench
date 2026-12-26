@@ -3,14 +3,15 @@
  * for making a recording: a Host on a throwaway Data Folder with the Claude Code Harness
  * Adapter, a Project for an empty scratch folder, a Session and its messages, each sent once
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
- * user while its answer streams if asked; then the Host stops, or it is stopped while the
- * last answer streams. It runs on real time and spends the user's usage.
+ * user while its answer streams if asked, each Harness Request answered as told; then the
+ * Host stops, or it is stopped while the last answer streams. It runs on real time and spends
+ * the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
+import type { Allow, Deny, SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Clock, Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { execFileSync } from "node:child_process";
@@ -74,7 +75,17 @@ const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   return seen.filter((entry) => now.has(entry));
 };
 
+/** How the journey answers each Harness Request: with an answer, or by stopping its Turn. */
+export type RequestReply = Allow | Deny | "stop";
+
 export interface JourneyOptions {
+  /** How each Harness Request is answered once it is open; none is answered when not named. */
+  readonly reply?: RequestReply;
+  /**
+   * How long each Harness Request waits before it is answered, so that requests that come
+   * close together wait at once; it is answered as soon as it is open when not named.
+   */
+  readonly replyAfter?: Duration.Duration;
   /**
    * Stops the first Turn as the user does once its answer streams, and sends the next
    * message once that Turn has ended and its Claude Code processes are gone.
@@ -133,6 +144,29 @@ const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
   return stillRunning(seen);
 });
 
+/** Answers the Harness Request as told, at once or once it has waited `replyAfter`. */
+const replyTo = (
+  client: HostClient,
+  sessionId: SessionId,
+  itemId: SessionItemId,
+  { reply, replyAfter }: JourneyOptions,
+) => {
+  const answer =
+    reply === undefined
+      ? Effect.void
+      : reply === "stop"
+        ? client.StopTurn({ sessionId })
+        : client.AnswerRequest({ sessionId, itemId, answer: reply });
+  return replyAfter === undefined
+    ? answer
+    : Effect.sleep(replyAfter).pipe(
+        Effect.andThen(answer),
+        Effect.catch((error) => Effect.logWarning("The answer was refused.", error)),
+        Effect.forkScoped,
+        Effect.asVoid,
+      );
+};
+
 /**
  * Sends each message in the Session once the Turn before has ended, and follows the Session
  * until the last Turn ended, or with `stopHostDuringLastTurn` until its answer streams. With
@@ -162,6 +196,18 @@ const sendEach = Effect.fnUntraced(function* (
     const stopTurn = index === 0 && options.stopFirstTurn === true;
     const stopHost = last && options.stopHostDuringLastTurn === true;
     let stopped = false;
+    const replied = new Set<SessionItemId>();
+    // Answers each Harness Request that is open, once, as told.
+    const reply = Effect.fnUntraced(function* () {
+      const open = [...heldOf(updates).items.values()].filter(
+        (item) =>
+          item.content._tag === "HarnessRequest" && item.closing === null && !replied.has(item.id),
+      );
+      for (const request of open) {
+        replied.add(request.id);
+        yield* replyTo(client, sessionId, request.id, options);
+      }
+    });
     const answering = () => {
       const { items } = heldOf(updates);
       const turnId = items.get(messageId)?.turnId;
@@ -174,6 +220,7 @@ const sendEach = Effect.fnUntraced(function* (
     yield* Effect.gen(function* () {
       while (!ended() && !(stopHost && answering())) {
         updates.push(yield* Queue.take(received));
+        yield* reply();
         if (last && answering() && runningDuringTurn.length === 0) {
           runningDuringTurn = claudeProcesses();
         }

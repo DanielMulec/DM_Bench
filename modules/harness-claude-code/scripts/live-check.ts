@@ -5,13 +5,14 @@
  * remembers the first, it stops the Host in the middle of a Turn and checks how the next
  * start closes it, it stops a Turn as the user does and checks that the Turn ended as
  * interrupted, that no Claude Code process is left and that the next message goes on in the
- * same conversation, and it asks for a tool call that Claude Code asks about and checks that
- * it was refused and nothing was written. After each run it checks that no Claude Code
- * process is left. The refusal needs a Claude Code whose own settings do not already allow Write in a
- * new folder. It is in no hook, not in `pnpm check` and not in CI: CI has no signed-in Claude
- * Code, and a live run can fail for reasons outside the code.
+ * same conversation, and it asks for a tool call that Claude Code asks about, allows it as
+ * the user does and checks that the file was written. After each run it checks that no
+ * Claude Code process is left. The request needs a Claude Code whose own settings do not
+ * already allow Write in a new folder. It is in no hook, not in `pnpm check` and not in CI:
+ * CI has no signed-in Claude Code, and a live run can fail for reasons outside the code.
  */
 import { NodeRuntime } from "@effect/platform-node";
+import { Allow } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
 
@@ -41,8 +42,8 @@ const stoppedTask = [
   "Did I stop you before you had finished? Reply with the single word yes or no.",
 ];
 
-// A tool call that Claude Code asks about, which the Harness Adapter refuses.
-const refusedWrite = [
+// A tool call that Claude Code asks about, which the user allows.
+const allowedWrite = [
   "Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok.",
 ];
 
@@ -181,26 +182,46 @@ const stoppedTurnChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
-const refusingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   const { items, turns } = heldOf(result.updates);
-  const writes = [...items.values()].flatMap((item) =>
-    item.content._tag === "ToolCall" && item.content.tool === "Write"
-      ? [{ closing: item.closing, call: item.content }]
-      : [],
+  const writes = [...items.values()].filter(
+    (item) => item.content._tag === "ToolCall" && item.content.tool === "Write",
+  );
+  const requests = [...items.values()].flatMap((item) =>
+    item.content._tag === "HarnessRequest" ? [{ item, permission: item.content.request }] : [],
   );
   return [
     ...streamChecks(result),
     [
-      "the Write tool call Claude Code asked about was refused and closed as failed",
-      writes.length > 0 &&
-        writes.every(
-          ({ call, closing }) =>
-            closing === "failed" &&
-            call.refused &&
-            (call.result ?? "").includes("DM Bench cannot ask the user yet"),
+      "Claude Code asked about the Write tool call, and the Turn waited on an open Harness Request",
+      requests.length > 0 &&
+        requests.every(({ permission }) => permission.tool === "Write") &&
+        result.updates.some((update) =>
+          update.items.some(
+            (item) => item.content._tag === "HarnessRequest" && item.closing === null,
+          ),
         ),
     ],
-    ["nothing was written into the working folder", result.inWorkingFolder.length === 0],
+    [
+      "the request names its tool call and closed as completed with the user's Allow",
+      requests.every(
+        ({ item, permission }) =>
+          item.closing === "completed" &&
+          permission.answer?._tag === "Allow" &&
+          writes.some((write) => write.id === permission.toolCall),
+      ),
+    ],
+    [
+      "the Write tool call ran and closed as completed",
+      writes.length > 0 &&
+        writes.every(
+          (item) =>
+            item.closing === "completed" &&
+            item.content._tag === "ToolCall" &&
+            !item.content.refused,
+        ),
+    ],
+    ["the file was written into the working folder", result.inWorkingFolder.includes("notes.txt")],
     [
       "the Turn went on and ended as completed",
       [...turns.values()].length === 1 &&
@@ -231,12 +252,14 @@ const program = Effect.gen(function* () {
   const stoppedTurn = yield* Effect.scoped(
     liveJourney(agentSdk, stoppedTask, { stopFirstTurn: true }),
   );
-  const refused = yield* Effect.scoped(liveJourney(agentSdk, refusedWrite));
+  const allowed = yield* Effect.scoped(
+    liveJourney(agentSdk, allowedWrite, { reply: new Allow({}) }),
+  );
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
     ...(yield* report("A Turn the user stopped:", stoppedTurnChecks(stoppedTurn))),
-    ...(yield* report("A tool call Claude Code asks about:", refusingChecks(refused))),
+    ...(yield* report("A tool call Claude Code asks about:", allowingChecks(allowed))),
   ];
   for (const left of stoppedTurn.leftAfterTurnStop) {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);
@@ -245,7 +268,7 @@ const program = Effect.gen(function* () {
     ...twoTurns.leftAfterStop,
     ...stopped.leftAfterStop,
     ...stoppedTurn.leftAfterStop,
-    ...refused.leftAfterStop,
+    ...allowed.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

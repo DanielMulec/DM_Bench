@@ -119,7 +119,10 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
           subagent: report.subagent,
           content: report.content,
         };
-        return report.closing === null ? change(item) : Effect.andThen(change(item), save);
+        // A Harness Request is saved at once, since the Turn waits on its answer.
+        return report.closing === null && report.content._tag !== "HarnessRequest"
+          ? change(item)
+          : Effect.andThen(change(item), save);
       }
       case "TurnEnded":
         return end({ reason: report.reason, message: report.message, usage: report.usage });

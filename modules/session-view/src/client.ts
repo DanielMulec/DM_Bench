@@ -3,6 +3,12 @@
  * with no React, so that another interface uses it as it is.
  */
 export { makeSessionAtoms, turnRunning } from "./client/session-atoms.ts";
-export type { ConnectionFailure, NotSent } from "./client/session-atoms.ts";
-export { shownSession, turnEnded, workedFor } from "./client/shown-session.ts";
+export type { ConnectionFailure, NotAnswered, NotSent } from "./client/session-atoms.ts";
+export {
+  shownSession,
+  subagentTask,
+  turnEnded,
+  waitingRequest,
+  workedFor,
+} from "./client/shown-session.ts";
 export type { ShownEntry, ShownTurn, WorkRow } from "./client/shown-session.ts";

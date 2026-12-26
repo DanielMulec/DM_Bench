@@ -22,6 +22,7 @@ import { Database } from "./database/database.ts";
 import type { SubagentOfItem } from "./harness-contract.ts";
 import { Projects } from "./projects.ts";
 import {
+  HarnessRequest,
   ItemClosing,
   ItemContent,
   ItemSubagent,
@@ -181,6 +182,13 @@ export class SessionRecords extends Context.Service<
     ) => Effect.Effect<Option.Option<ConversationWrite>>;
     /** Whether a Turn of the Session has not ended. */
     readonly hasOpenTurn: (sessionId: SessionId) => Effect.Effect<boolean>;
+    /** Whether a Harness Request of the Session is open. */
+    readonly hasOpenRequest: (sessionId: SessionId) => Effect.Effect<boolean>;
+    /** The Session Item with that id, as saved, if the Session holds one. */
+    readonly item: (
+      sessionId: SessionId,
+      id: SessionItemId,
+    ) => Effect.Effect<Option.Option<SessionItem>>;
     /**
      * Closes what a run of the Host left open, as one change of each Session it touches: each
      * open Session Item as cancelled, each open Turn as ended because DM Bench stopped.
@@ -296,6 +304,23 @@ export class SessionRecords extends Context.Service<
 
       const hasOpenTurn = (sessionId: SessionId) =>
         openTurn(sessionId).pipe(Effect.map(Option.isSome), Effect.orDie);
+
+      const openRequest = SqlSchema.findOneOption({
+        Request: Schema.String,
+        Result: Schema.Struct({ id: Schema.String }),
+        execute: (sessionId) =>
+          sql`SELECT id FROM session_items WHERE session_id = ${sessionId}
+                AND kind = ${HarnessRequest.identifier} AND closing IS NULL LIMIT 1`,
+      });
+
+      const hasOpenRequest = (sessionId: SessionId) =>
+        openRequest(sessionId).pipe(Effect.map(Option.isSome), Effect.orDie);
+
+      const item = (sessionId: SessionId, id: SessionItemId) =>
+        itemsOf({ sessionId, ids: [id] }).pipe(
+          Effect.map((rows) => Option.map(Option.fromUndefinedOr(rows[0]), toItem)),
+          Effect.orDie,
+        );
 
       const refuseTaken = Effect.fnUntraced(function* (
         sessionId: SessionId,
@@ -447,7 +472,15 @@ export class SessionRecords extends Context.Service<
         }
       }).pipe(Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die));
 
-      return SessionRecords.of({ save, open, conversationOf, hasOpenTurn, closeLeftOpen });
+      return SessionRecords.of({
+        save,
+        open,
+        conversationOf,
+        hasOpenTurn,
+        hasOpenRequest,
+        item,
+        closeLeftOpen,
+      });
     }),
   );
 }

@@ -1,12 +1,21 @@
 /**
  * The translation of what Claude Code delivers through the Agent SDK into the reports of the
  * Harness Contract, for one Turn: the answer's text, thinking and tool calls, of the main
- * agent and of its subagents. It passes over every message it has no kind of Session Item
- * for.
+ * agent and of its subagents, and Claude Code's asks whether a tool may run. It passes over
+ * every message it has no kind of Session Item for.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
-import { AnswerText, SessionItemId, Thinking, ToolCall, TurnUsage } from "@dm-bench/core/shapes";
+import {
+  AnswerText,
+  HarnessRequest,
+  Permission,
+  SessionItemId,
+  Thinking,
+  ToolCall,
+  TurnUsage,
+} from "@dm-bench/core/shapes";
+import type { PermissionAnswer } from "@dm-bench/core/shapes";
 import { createHash } from "node:crypto";
 
 type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
@@ -30,6 +39,24 @@ const blockItemId = (conversation: string, message: string, block: number): Sess
 // A tool call's Session Item: by the tool call's own id.
 const toolItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("tool", conversation, toolUseId);
+
+// A Harness Request's Session Item: by the tool call it is about.
+const requestItemId = (conversation: string, toolUseId: string): SessionItemId =>
+  itemId("request", conversation, toolUseId);
+
+/** What Claude Code tells when it asks whether a tool may run, as far as a request shows it. */
+export interface ToolAsk {
+  readonly tool: string;
+  /** The input of the tool call, as Claude Code gives it. */
+  readonly input: unknown;
+  readonly toolUseID: string;
+  /** Claude Code's own sentence for what it asks. */
+  readonly title?: string | undefined;
+  /** Claude Code's own reason for asking. */
+  readonly decisionReason?: string | undefined;
+  /** The path that made Claude Code ask. */
+  readonly blockedPath?: string | undefined;
+}
 
 // The fields of a tool's input that say best what it was asked, in this order.
 const summaryFields = ["command", "file_path", "path", "pattern", "url", "query", "description"];
@@ -196,6 +223,15 @@ interface OpenToolCall {
   readonly subagent: SubagentOfItem | null;
 }
 
+interface OpenRequest {
+  readonly id: SessionItemId;
+  readonly permission: Permission;
+  readonly subagent: SubagentOfItem | null;
+}
+
+const presentOrNull = (text: string | undefined): string | null =>
+  text === undefined || text.trim().length === 0 ? null : text;
+
 /** Reads Claude Code's messages of one Turn, whose user message has the id `messageId`. */
 export class Translation {
   readonly #messageId: string;
@@ -209,6 +245,10 @@ export class Translation {
   readonly #toolCalls = new Map<string, OpenToolCall>();
   // The tool calls the Harness Adapter refused, by Claude Code's own id.
   readonly #refused = new Set<string>();
+  // The Harness Requests still open, by Claude Code's own id of their tool call.
+  readonly #requests = new Map<string, OpenRequest>();
+  // The tool calls whose request Claude Code gave up before the user answered, as on a stop.
+  readonly #withdrawn = new Set<string>();
   readonly #resumed: boolean;
   // The Models that answered in the main conversation.
   readonly #answeredBy = new Set<string>();
@@ -236,6 +276,73 @@ export class Translation {
   /** Notes that the Harness Adapter refused the tool call with Claude Code's id `toolUseId`. */
   refused(toolUseId: string): void {
     this.#refused.add(toolUseId);
+  }
+
+  /**
+   * Opens the Harness Request for what Claude Code asked about a tool: a permission, about
+   * the tool call Claude Code named, from the agent that made that call.
+   */
+  requestOpened(ask: ToolAsk): ItemReported {
+    const call = this.#toolCalls.get(ask.toolUseID);
+    const permission = new Permission({
+      tool: ask.tool,
+      asked: call?.call.asked ?? askedOf(ask.input),
+      toolCall: call?.id ?? toolItemId(this.#conversation, ask.toolUseID),
+      sentence: presentOrNull(ask.title),
+      reason: presentOrNull(ask.decisionReason),
+      blockedPath: presentOrNull(ask.blockedPath),
+      answer: null,
+    });
+    const request: OpenRequest = {
+      id: requestItemId(this.#conversation, ask.toolUseID),
+      permission,
+      subagent: call?.subagent ?? null,
+    };
+    this.#requests.set(ask.toolUseID, request);
+    return this.#requestItem(request, null);
+  }
+
+  /**
+   * Closes the Harness Request about the tool call `toolUseId`: completed with the user's
+   * answer, or interrupted when Claude Code no longer waited for one. A Deny refuses the call;
+   * a call whose request was given up did not finish.
+   */
+  requestClosed(toolUseId: string, answer: PermissionAnswer | null): ItemReported | undefined {
+    const request = this.#requests.get(toolUseId);
+    if (request === undefined) {
+      return undefined;
+    }
+    this.#requests.delete(toolUseId);
+    if (answer?._tag === "Deny") {
+      this.refused(toolUseId);
+    }
+    if (answer === null) {
+      this.#withdrawn.add(toolUseId);
+    }
+    const { asked, blockedPath, reason, sentence, tool, toolCall } = request.permission;
+    const permission = new Permission({
+      tool,
+      asked,
+      toolCall,
+      sentence,
+      reason,
+      blockedPath,
+      answer,
+    });
+    return this.#requestItem(
+      { ...request, permission },
+      answer === null ? "interrupted" : "completed",
+    );
+  }
+
+  #requestItem(request: OpenRequest, closing: ItemReported["closing"]): ItemReported {
+    return this.#item(
+      request.id,
+      null,
+      request.subagent,
+      new HarnessRequest({ request: request.permission }),
+      closing,
+    );
   }
 
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
@@ -303,15 +410,12 @@ export class Translation {
       refused,
     });
     this.#toolCalls.set(result.toolUseId, { ...open, call });
-    return [
-      this.#item(
-        open.id,
-        result.toolUseId,
-        open.subagent,
-        call,
-        result.failed ? "failed" : "completed",
-      ),
-    ];
+    const closing = this.#withdrawn.has(result.toolUseId)
+      ? "interrupted"
+      : result.failed
+        ? "failed"
+        : "completed";
+    return [this.#item(open.id, result.toolUseId, open.subagent, call, closing)];
   }
 
   #streamEvent(event: StreamEvent): ReadonlyArray<HarnessReport> {

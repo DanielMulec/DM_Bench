@@ -10,9 +10,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * Version 2 brought the Host's id and the date of each Session's newest change, version 3 the
  * Session Records: opening a Session and sending a message, version 4 a Turn's usage totals,
  * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut, version 5
- * thinking, tool calls and the subagent of a Session Item, version 6 stopping a running Turn.
+ * thinking, tool calls and the subagent of a Session Item, version 6 stopping a running Turn,
+ * version 7 the Harness Request and answering it.
  */
-export const connectionVersion = 6;
+export const connectionVersion = 7;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -105,10 +106,89 @@ export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: uni
     asked: Schema.String,
     /** The tool's result, or the reason it was refused, once there is one. */
     result: Schema.NullOr(Schema.String),
-    /** Whether DM Bench refused the call when the Harness asked whether it may run. */
+    /** Whether the call was refused when the Harness asked whether it may run. */
     refused: Schema.Boolean,
   },
 ) {}
+
+/** An answer to a permission: the Harness runs the tool call with the input it gave. */
+export class Allow extends Schema.TaggedClass<Allow, { readonly brand: unique symbol }>()(
+  "Allow",
+  {},
+) {}
+
+/**
+ * An answer to a permission: the Harness does not run the tool call and is told that the user
+ * denied it, with the user's words when there are any.
+ */
+export class Deny extends Schema.TaggedClass<Deny, { readonly brand: unique symbol }>()("Deny", {
+  words: Schema.NullOr(Schema.String),
+}) {}
+
+/** An answer to a plan approval: the Harness carries the plan out. */
+export class Approve extends Schema.TaggedClass<Approve, { readonly brand: unique symbol }>()(
+  "Approve",
+  {},
+) {}
+
+/**
+ * An answer to a plan approval: the Harness goes on planning, told the user's words when there
+ * are any.
+ */
+export class KeepPlanning extends Schema.TaggedClass<
+  KeepPlanning,
+  { readonly brand: unique symbol }
+>()("KeepPlanning", {
+  words: Schema.NullOr(Schema.String),
+}) {}
+
+/** The answers a permission offers. */
+export const PermissionAnswer = Schema.Union([Allow, Deny]);
+export type PermissionAnswer = typeof PermissionAnswer.Type;
+
+/**
+ * An answer a Client gives to a Harness Request. Each variant of a Harness Request offers some
+ * of them; the Host refuses one the request does not offer.
+ */
+export const RequestAnswer = Schema.Union([Allow, Deny, Approve, KeepPlanning]);
+export type RequestAnswer = typeof RequestAnswer.Type;
+
+/**
+ * A Harness Request's permission variant: the Harness asks whether a tool call may run. It
+ * offers Allow and Deny.
+ */
+export class Permission extends Schema.TaggedClass<Permission, { readonly brand: unique symbol }>()(
+  "Permission",
+  {
+    /** The tool's name, as the Harness names it. */
+    tool: Schema.String,
+    /** What the tool was asked, in a few words, as on its tool call. */
+    asked: Schema.String,
+    /** The Session Item of the tool call the request is about. */
+    toolCall: SessionItemId,
+    /** The Harness's own sentence for what it asks, when it gives one. */
+    sentence: Schema.NullOr(Schema.String),
+    /** The Harness's own reason for asking, when it gives one. */
+    reason: Schema.NullOr(Schema.String),
+    /** The path that made the Harness ask, when it names one. */
+    blockedPath: Schema.NullOr(Schema.String),
+    /** The user's answer, once given. */
+    answer: Schema.NullOr(PermissionAnswer),
+  },
+) {}
+
+/**
+ * Something the Harness waits on until the user answers it. It is open while the Harness
+ * waits, completed with the answer recorded in it, interrupted when its Turn ended first, and
+ * cancelled when DM Bench closed it at its next start.
+ */
+export class HarnessRequest extends Schema.TaggedClass<
+  HarnessRequest,
+  { readonly brand: unique symbol }
+>()("HarnessRequest", {
+  /** What the Harness asks, by variant. */
+  request: Schema.Union([Permission]),
+}) {}
 
 /**
  * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
@@ -122,7 +202,7 @@ export class OtherKind extends Schema.TaggedClass<OtherKind, { readonly brand: u
 ) {}
 
 // The kinds this DM Bench knows.
-const knownKinds = [UserMessage, AnswerText, Thinking, ToolCall] as const;
+const knownKinds = [UserMessage, AnswerText, Thinking, ToolCall, HarnessRequest] as const;
 
 // The tags the known kinds are saved and sent under, and the one a kind this DM Bench does
 // not know is held under.
@@ -309,13 +389,14 @@ export class SessionNotFound extends Schema.TaggedError<
 
 /**
  * Why a message was not taken: its id is no UUID, no Harness is there, there is no such
- * Session, a Turn is running in the Session, or the Session already holds a Session Item
- * with its id.
+ * Session, a Harness Request waits for its answer in the Session, a Turn is running in the
+ * Session, or the Session already holds a Session Item with its id.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
   "noHarness",
   "sessionNotFound",
+  "requestOpen",
   "turnRunning",
   "itemIdTaken",
 ]);
@@ -326,6 +407,28 @@ export class SendRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("SendRefused", {
   reason: SendRefusal,
+  message: Schema.String,
+}) {}
+
+/**
+ * Why an answer was not taken: there is no such Session, the Session Item named is no Harness
+ * Request of the Session, the request is no longer open, it does not offer that answer, or no
+ * Turn waits on it.
+ */
+export const AnswerRefusal = Schema.Literals([
+  "sessionNotFound",
+  "requestNotFound",
+  "requestNotOpen",
+  "answerNotOffered",
+  "noTurnWaiting",
+]);
+export type AnswerRefusal = typeof AnswerRefusal.Type;
+
+export class AnswerRefused extends Schema.TaggedError<
+  AnswerRefused,
+  { readonly brand: unique symbol }
+>()("AnswerRefused", {
+  reason: AnswerRefusal,
   message: Schema.String,
 }) {}
 
@@ -372,4 +475,9 @@ export const HostRpcs = RpcGroup.make(
   // Stops the Session's running Turn, which ends as interrupted; when no Turn runs, it does
   // nothing.
   Rpc.make("StopTurn", { payload: { sessionId: SessionId } }),
+  // Answers a Harness Request of the Session, which the Turn that waits on it takes.
+  Rpc.make("AnswerRequest", {
+    payload: { sessionId: SessionId, itemId: SessionItemId, answer: RequestAnswer },
+    error: AnswerRefused,
+  }),
 ).middleware(Access);

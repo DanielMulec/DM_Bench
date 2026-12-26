@@ -5,6 +5,7 @@
  * committed recording against it. `recordings/README.md` has the way.
  */
 import { homedir } from "node:os";
+import { dirname } from "node:path";
 
 import type { Entry } from "./recordings.ts";
 
@@ -70,9 +71,10 @@ const someonesHome = "/Users/someone";
 
 /**
  * The paths that tell about this Mac, and what a recording says in their place: the scratch
- * folder's, also as Claude Code names its folder of a project after it, a folder Claude Code
- * was told to keep its own files in, Claude Code's folder for temporary files, which holds
- * the account's number, and the home folder.
+ * folder's, also as Claude Code names its folder of a project after it, the folder that holds
+ * it, which Claude Code names when a tool reaches out of the scratch folder, a folder Claude
+ * Code was told to keep its own files in, Claude Code's folder for temporary files, which
+ * holds the account's number, and the home folder.
  */
 export const replacements = (
   workingFolder: ReadonlyArray<string>,
@@ -81,6 +83,7 @@ export const replacements = (
     [path, "/scratch/work"] as const,
     [path.replaceAll(/[^a-zA-Z0-9]/gu, "-"), "-scratch-work"] as const,
   ]),
+  ...workingFolder.map((path) => [dirname(path), "/scratch"] as const),
   ...(process.env["CLAUDE_CONFIG_DIR"] === undefined
     ? []
     : [[process.env["CLAUDE_CONFIG_DIR"], `${someonesHome}/.claude`] as const]),

@@ -35,6 +35,12 @@ const toolCalls = "tool-calls";
 const subagent = "subagent";
 // The recording of a Turn the user stopped while its answer streamed, and a message after it.
 const stoppedTurn = "stopped-turn";
+// The recordings of a permission Claude Code asked for: allowed, denied with words, and
+// stopped; and of two subagents whose permissions waited at once.
+const permissionAllowed = "permission-allowed";
+const permissionDenied = "permission-denied";
+const permissionStopped = "permission-stopped";
+const subagentRequests = "subagent-requests";
 
 // The stand-in for the Shell's channel.
 const shell: {
@@ -109,7 +115,7 @@ const openWindow = (address = "", height = 600) => {
     rows: () =>
       [
         ...(frame.contentDocument?.querySelectorAll<HTMLElement>(
-          "[data-kind=Thinking], [data-kind=ToolCall]",
+          "[data-kind=Thinking], [data-kind=ToolCall], [data-kind=HarnessRequest]",
         ) ?? []),
       ].map((element) => ({
         id: element.dataset["itemId"],
@@ -694,6 +700,20 @@ const allTurnsEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: un
 const toolCallIn = (items: ReadonlyArray<SessionItem>, tool: string) =>
   items.find((item) => item.content._tag === "ToolCall" && item.content.tool === tool);
 
+const requestCardIn = (window: FrameLocator) =>
+  window.getByRole("region", { name: text("session.request") });
+
+const buttonIn = (window: FrameLocator, name: Parameters<typeof text>[0]) =>
+  window.getByRole("button", { name: text(name), exact: true });
+
+/** Denies, in the page, the Harness Request the page shows, as the user does, when it shows one. */
+const denyingIn = (window: FrameLocator) => async () => {
+  const deny = buttonIn(window, "session.request.deny").query();
+  if (deny !== null && !deny.hasAttribute("disabled")) {
+    await buttonIn(window, "session.request.deny").click();
+  }
+};
+
 const turnIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.items") });
 
@@ -728,7 +748,10 @@ describe("the work of a Turn in the session view", () => {
       .toContain(text("session.thinking"));
     expect(turnEnded(thinking)).toBe(false);
 
-    const withCalls = await playUntil((saved) => toolCallIn(saved.items, "Bash") !== undefined);
+    const withCalls = await playUntil(
+      (saved) => toolCallIn(saved.items, "Bash") !== undefined,
+      denyingIn(window),
+    );
 
     expect(turnEnded(withCalls)).toBe(false);
     await expect
@@ -753,7 +776,7 @@ describe("the work of a Turn in the session view", () => {
     const { items, playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
     await sendIn(window, await commands.recordedMessage(toolCalls));
 
-    const finished = await playUntil(turnEnded);
+    const finished = await playUntil(turnEnded, denyingIn(window));
 
     const line = window.getByRole("button", { name: workedLineFor(finished) });
     await expect.element(line).toHaveAttribute("aria-expanded", "false");
@@ -779,17 +802,17 @@ describe("the work of a Turn in the session view", () => {
     await expect.poll(() => rows().filter((row) => row.visible)).toEqual([]);
   });
 
-  it("shows a tool's result, a refused tool call as refused with its reason, and a failed tool call as failed", async () => {
+  it("shows a tool's result, a tool call the user denied as refused with what the Harness was told, and a failed tool call as failed", async () => {
     const { playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
     await sendIn(window, await commands.recordedMessage(toolCalls));
-    const finished = await playUntil(turnEnded);
+    const finished = await playUntil(turnEnded, denyingIn(window));
     await window.getByRole("button", { name: workedLineFor(finished) }).click();
 
     const byId = (tool: string) =>
       rows().find((row) => row.id === toolCallIn(finished.items, tool)?.id);
     const refusal = toolCallIn(finished.items, "Write");
     const reason = refusal?.content._tag === "ToolCall" ? refusal.content.result : null;
-    expect(reason).toContain("DM Bench cannot ask the user yet");
+    expect(reason).toBe("The user denied this tool call.");
     await expect.poll(() => byId("Write")?.visible).toBe(true);
     expect(byId("Write")?.state).toBe("refused");
     expect(byId("Write")?.text).toContain(text("session.tool.refused"));
@@ -933,5 +956,157 @@ describe("the answer in the session view", () => {
     const saved = await savedSession(restarted, session);
     expect(saved?.items.map((item) => item.content._tag)).toContain("OtherKind");
     expect(again.window.getByRole("alert").query()).toBeNull();
+  });
+});
+
+const requestsIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  saved.items.filter((item) => item.content._tag === "HarnessRequest");
+
+const requestWaiting = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  requestsIn(saved).some((item) => item.closing === null);
+
+describe("a Harness Request in the session view", () => {
+  it("takes the place of the message box with the tool and what it was asked; Allow runs the tool, and what the user had typed is in the message box again", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: permissionAllowed });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await messageBoxIn(window).fill("The next thing to do");
+
+    await playUntil(requestWaiting);
+
+    const card = requestCardIn(window);
+    await expect.element(card).toBeVisible();
+    await expect
+      .element(
+        card.getByRole("heading", { name: text("session.request.permission", { tool: "Write" }) }),
+      )
+      .toBeVisible();
+    await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
+    expect(messageBoxIn(window).query()).toBeNull();
+    // Nothing goes on while the request waits.
+    const waiting = await playUntil(requestWaiting);
+    expect(turnEnded(waiting)).toBe(false);
+
+    await buttonIn(window, "session.request.allow").click();
+    const finished = await playUntil(turnEnded);
+
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).toHaveValue("The next thing to do");
+    const write = toolCallIn(finished.items, "Write");
+    expect(write?.closing).toBe("completed");
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+    await expect.poll(() => rows().find((row) => row.id === write?.id)?.state).toBe("completed");
+    // The answered permission is not drawn: its tool call shows what happened.
+    expect(rows().filter((row) => row.kind === "HarnessRequest")).toEqual([]);
+  });
+
+  it("Deny with words refuses the tool call, which shows what the Harness was told, and the Turn goes on", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: permissionDenied });
+    await sendIn(window, await commands.recordedMessage(permissionDenied));
+    await playUntil(requestWaiting);
+    const card = requestCardIn(window);
+    await expect
+      .element(
+        card.getByText(
+          text("session.request.blockedPath", { path: "/scratch/dm-bench-made-here" }),
+        ),
+      )
+      .toBeVisible();
+
+    await card
+      .getByRole("textbox", { name: text("session.request.words") })
+      .fill("Leave the folders as they are.");
+    await buttonIn(window, "session.request.deny").click();
+    const finished = await playUntil(turnEnded);
+
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+    const bash = toolCallIn(finished.items, "Bash");
+    await expect.poll(() => rows().find((row) => row.id === bash?.id)?.state).toBe("refused");
+    expect(rows().find((row) => row.id === bash?.id)?.text).toContain(
+      "The user denied this tool call and said: Leave the folders as they are.",
+    );
+  });
+
+  it("Stop on the request ends the Turn, which says the user stopped it, and the request shows as no longer answerable", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: permissionStopped });
+    await sendIn(window, await commands.recordedMessage(permissionStopped));
+    await playUntil(requestWaiting);
+
+    await requestCardIn(window)
+      .getByRole("button", { name: text("session.stop") })
+      .click();
+    const stopped = await playUntil(turnEnded);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await window.getByRole("button", { name: workedLineFor(stopped) }).click();
+    const request = requestsIn(stopped)[0];
+    await expect.poll(() => rows().find((row) => row.id === request?.id)?.visible).toBe(true);
+    expect(rows().find((row) => row.id === request?.id)?.text).toContain(
+      text("session.request.unanswerable"),
+    );
+  });
+
+  it("shows the request again after a reload, and the answer given after the reload reaches the waiting Turn", async () => {
+    const { playUntil, reload, window } = await sessionInWindow({ recording: permissionAllowed });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await playUntil(requestWaiting);
+    await expect.element(requestCardIn(window)).toBeVisible();
+
+    await reload();
+
+    await expect.element(requestCardIn(window)).toBeVisible();
+    await buttonIn(window, "session.request.allow").click();
+    const finished = await playUntil(turnEnded);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    expect(toolCallIn(finished.items, "Write")?.closing).toBe("completed");
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+  });
+
+  it("marks a subagent's request with the subagent, and of two that wait at once shows the older first and the other once it is answered", async () => {
+    const { playUntil, window } = await sessionInWindow({ recording: subagentRequests });
+    await sendIn(window, await commands.recordedMessage(subagentRequests));
+    const both = await playUntil(
+      (saved) => requestsIn(saved).filter((item) => item.closing === null).length === 2,
+    );
+    const [older, newer] = requestsIn(both);
+    const card = requestCardIn(window);
+
+    await expect.element(card).toHaveAttribute("data-request", older?.id ?? "");
+    await expect.element(card).toHaveAttribute("data-subagent", older?.subagent?.id ?? "");
+    await expect
+      .element(card.getByText(text("session.subagent", { task: "Write a.txt file" })))
+      .toBeVisible();
+    await expect.element(card.getByText("/scratch/work/a.txt", { exact: true })).toBeVisible();
+
+    await buttonIn(window, "session.request.allow").click();
+
+    await expect.element(requestCardIn(window)).toHaveAttribute("data-request", newer?.id ?? "");
+    await expect
+      .element(
+        requestCardIn(window).getByText(text("session.subagent", { task: "Write b.txt file" })),
+      )
+      .toBeVisible();
+    await buttonIn(window, "session.request.allow").click();
+    const finished = await playUntil(turnEnded);
+    expect(requestsIn(finished).map((item) => item.closing)).toEqual(["completed", "completed"]);
+  });
+
+  it("says why an answer was not given when the Host cannot be reached, and keeps the request", async () => {
+    const { host, playUntil, window } = await sessionInWindow({ recording: permissionAllowed });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await playUntil(requestWaiting);
+    await expect.element(requestCardIn(window)).toBeVisible();
+
+    await commands.stopHost(host.url);
+    await buttonIn(window, "session.request.allow").click();
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notAnswered.unreachable"));
+    await expect.element(requestCardIn(window)).toBeVisible();
+    await expect.element(buttonIn(window, "session.request.allow")).toBeEnabled();
   });
 });

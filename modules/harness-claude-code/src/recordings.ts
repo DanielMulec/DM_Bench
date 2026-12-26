@@ -7,10 +7,12 @@
  * A recording is a JSON Lines file in `recordings/`: `{"about": …}` first, then for each
  * query, one Turn, `{"query": …}` with the conversation it resumed, one `{"t": …, "in": …}`
  * for each message handed in, one `{"t": …, "out": …}` for each message delivered, one
- * `{"t": …, "ask": …, "answer": …}` for each time Claude Code asked whether a tool may run
- * and the Harness Adapter answered, and one `{"t": …, "call": …}` for each call the Harness
- * Adapter made to Claude Code while it ran, such as `"interrupt"`, `t` in milliseconds since
- * the query started. A recording of one query may leave out its `{"query": …}` line.
+ * `{"t": …, "ask": …, "answer": …}` for each time Claude Code asked whether a tool may run,
+ * with the Harness Adapter's answer, and `{"t": …, "answered": …}` where that answer was
+ * given, and one `{"t": …, "call": …}` for each call the Harness Adapter made to Claude Code
+ * while it ran, such as `"interrupt"`, `t` in milliseconds since the query started. An ask
+ * without its `answered` line was answered at once. A recording of one query may leave out
+ * its `{"query": …}` line.
  * `recordings/README.md` says how a recording is made.
  */
 import type {
@@ -52,9 +54,13 @@ const Line = Schema.Union([
       input: Schema.Record(Schema.String, Schema.Unknown),
       toolUseID: Schema.String,
       agentID: Schema.optional(Schema.String),
+      title: Schema.optional(Schema.String),
+      decisionReason: Schema.optional(Schema.String),
+      blockedPath: Schema.optional(Schema.String),
     }),
     answer: Schema.Unknown,
   }),
+  Schema.Struct({ t: Schema.Finite, answered: Schema.String }),
   Schema.Struct({ t: Schema.Finite, call: Call }),
 ]);
 type Line = typeof Line.Type;
@@ -74,26 +80,56 @@ const isAnswer = (value: unknown): value is PermissionResult | null =>
     "behavior" in value &&
     (value.behavior === "allow" || value.behavior === "deny"));
 
-/** What Claude Code asked when it asked whether a tool may run. */
+/**
+ * What Claude Code asked when it asked whether a tool may run, with what a request shows of
+ * it: Claude Code's own sentence, its reason and the path that made it ask, when it gave them.
+ */
 interface Ask {
   readonly tool: string;
   /** The input of the tool call, as Claude Code gives it. */
   readonly input: Parameters<CanUseTool>[1];
   readonly toolUseID: string;
   readonly agentID?: string;
+  readonly title?: string;
+  readonly decisionReason?: string;
+  readonly blockedPath?: string;
 }
 
 /**
  * One line of a recording: the start of a query, or, at its time, a message handed in, a
- * message delivered, what Claude Code asked about a tool with the answer it was given, or a
- * call the Harness Adapter made to Claude Code.
+ * message delivered, what Claude Code asked about a tool with the answer it was given, where
+ * that answer was given, by the id of the tool call, or a call the Harness Adapter made to
+ * Claude Code.
  */
 export type Entry =
   | { readonly query: QueryStart }
   | { readonly t: number; readonly in: SDKUserMessage }
   | { readonly t: number; readonly out: SDKMessage }
   | { readonly t: number; readonly ask: Ask; readonly answer: PermissionResult | null }
+  | { readonly t: number; readonly answered: string }
   | { readonly t: number; readonly call: Call };
+
+interface AskShown {
+  readonly agentID?: string | undefined;
+  readonly title?: string | undefined;
+  readonly decisionReason?: string | undefined;
+  readonly blockedPath?: string | undefined;
+}
+
+// What an ask shows beside its tool call, without the fields Claude Code did not give.
+const shownOf = ({ agentID, blockedPath, decisionReason, title }: AskShown) => ({
+  ...(agentID === undefined ? null : { agentID }),
+  ...(title === undefined ? null : { title }),
+  ...(decisionReason === undefined ? null : { decisionReason }),
+  ...(blockedPath === undefined ? null : { blockedPath }),
+});
+
+const askOf = (ask: Extract<Line, { readonly ask: unknown }>["ask"]): Ask => ({
+  tool: ask.tool,
+  input: ask.input,
+  toolUseID: ask.toolUseID,
+  ...shownOf(ask),
+});
 
 const entryOf = (line: Line): ReadonlyArray<Entry> => {
   if ("query" in line) {
@@ -102,6 +138,9 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
   if ("call" in line) {
     return [{ t: line.t, call: line.call }];
   }
+  if ("answered" in line) {
+    return [{ t: line.t, answered: line.answered }];
+  }
   if ("in" in line && isUserMessage(line.in)) {
     return [{ t: line.t, in: line.in }];
   }
@@ -109,10 +148,7 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
     return [{ t: line.t, out: line.out }];
   }
   if ("ask" in line && isAnswer(line.answer)) {
-    const { agentID, ...ask } = line.ask;
-    return [
-      { t: line.t, ask: agentID === undefined ? ask : { ...ask, agentID }, answer: line.answer },
-    ];
+    return [{ t: line.t, ask: askOf(line.ask), answer: line.answer }];
   }
   return [];
 };
@@ -179,10 +215,11 @@ const startOf = (options: {
  * that resumed the same conversation at the same place, and fails when the recording has no
  * such query. It reads each message handed in where the recording took one and fails when
  * that message is not the recorded one, asks the Harness Adapter about a tool where Claude
- * Code asked and fails when the answer is not the recorded one, waits for the Harness
- * Adapter's call where the recording holds one, and delivers the recorded messages at their
- * times. A call the recording does not hold changes
- * nothing in what it delivers.
+ * Code asked, waits for its answer where the recording took it and fails when the answer is
+ * not the recorded one, waits for the Harness Adapter's call where the recording holds one,
+ * and delivers the recorded messages at their times. As Claude Code does, an interrupt and
+ * the query's end give up every ask still waiting for its answer. A call the recording does
+ * not hold changes nothing in what it delivers.
  */
 export const replayRecording = (name: string): AgentSdk => {
   const queries = queriesOf(readRecording(name));
@@ -224,35 +261,74 @@ export const replayRecording = (name: string): AgentSdk => {
             return Effect.sync(() => replace(recorded.uuid, message?.uuid));
           },
         );
-      // Asks the Harness Adapter what Claude Code asked it where the recording did.
-      const ask = (recorded: { readonly ask: Ask; readonly answer: PermissionResult | null }) => {
-        const { canUseTool } = options;
-        if (canUseTool === undefined) {
-          return Effect.fail(
-            new AgentSdkFailed({
-              message: `The recording asked about ${recorded.ask.tool} and the Harness Adapter gave no way to answer.`,
-            }),
-          );
+      // The asks whose answer the recording took later, by the id of their tool call.
+      const answeredLater = new Set(
+        entries.flatMap((entry) => ("answered" in entry ? [entry.answered] : [])),
+      );
+      // The asks that wait for the Harness Adapter's answer, by the id of their tool call.
+      const asking = new Map<
+        string,
+        {
+          readonly recorded: { readonly ask: Ask; readonly answer: PermissionResult | null };
+          readonly answer: Promise<PermissionResult | null>;
+          readonly given: AbortController;
         }
-        return Effect.flatMap(
-          Effect.promise((signal) =>
-            canUseTool(recorded.ask.tool, recorded.ask.input, {
-              signal,
-              toolUseID: recorded.ask.toolUseID,
-              requestId: recorded.ask.toolUseID,
-              ...(recorded.ask.agentID === undefined ? null : { agentID: recorded.ask.agentID }),
-            }),
-          ),
-          (answer): Effect.Effect<void, AgentSdkFailed> =>
-            answer?.behavior === recorded.answer?.behavior
-              ? Effect.sync(() => replace(answerText(recorded.answer), answerText(answer)))
-              : Effect.fail(
-                  new AgentSdkFailed({
-                    message: `The recording was answered ${recorded.answer?.behavior ?? "nothing"} on ${recorded.ask.tool} and is answered ${answer?.behavior ?? "nothing"}.`,
-                  }),
-                ),
-        );
-      };
+      >();
+      // Claude Code gives up the asks that wait, as on an interrupt.
+      const giveUpAsks = Effect.sync(() => {
+        for (const waiting of asking.values()) {
+          waiting.given.abort();
+        }
+      });
+      yield* Effect.addFinalizer(() => giveUpAsks);
+      // Asks the Harness Adapter what Claude Code asked it where the recording did.
+      const ask = (recorded: { readonly ask: Ask; readonly answer: PermissionResult | null }) =>
+        Effect.suspend(() => {
+          const { canUseTool } = options;
+          if (canUseTool === undefined) {
+            return Effect.fail(
+              new AgentSdkFailed({
+                message: `The recording asked about ${recorded.ask.tool} and the Harness Adapter gave no way to answer.`,
+              }),
+            );
+          }
+          const { input, tool, toolUseID, ...shown } = recorded.ask;
+          const given = new AbortController();
+          const answer = canUseTool(tool, input, {
+            ...shown,
+            signal: given.signal,
+            toolUseID,
+            requestId: toolUseID,
+          });
+          asking.set(toolUseID, { recorded, answer, given });
+          return answeredLater.has(toolUseID) ? Effect.void : answered(toolUseID);
+        });
+      // Takes the Harness Adapter's answer to the ask about that tool call.
+      const answered = (toolUseId: string) =>
+        Effect.suspend(() => {
+          const waiting = asking.get(toolUseId);
+          if (waiting === undefined) {
+            return Effect.fail(
+              new AgentSdkFailed({
+                message: `The recording took an answer about ${toolUseId} before Claude Code asked.`,
+              }),
+            );
+          }
+          const { recorded } = waiting;
+          return Effect.flatMap(
+            Effect.promise(() => waiting.answer),
+            (answer): Effect.Effect<void, AgentSdkFailed> => {
+              asking.delete(toolUseId);
+              return answer?.behavior === recorded.answer?.behavior
+                ? Effect.sync(() => replace(answerText(recorded.answer), answerText(answer)))
+                : Effect.fail(
+                    new AgentSdkFailed({
+                      message: `The recording was answered ${recorded.answer?.behavior ?? "nothing"} on ${recorded.ask.tool} and is answered ${answer?.behavior ?? "nothing"}.`,
+                    }),
+                  );
+            },
+          );
+        });
       const play = (entry: Played): Stream.Stream<SDKMessage, AgentSdkFailed> => {
         if ("in" in entry) {
           return Stream.fromEffectDrain(take(entry.in));
@@ -263,6 +339,11 @@ export const replayRecording = (name: string): AgentSdk => {
           // The interrupt is the only call so far.
           return Stream.fromEffectDrain(Queue.take(calls));
         }
+        if ("answered" in entry) {
+          // The time until the answer is the caller's; what follows it is timed from it.
+          played = Math.max(played, entry.t);
+          return Stream.fromEffectDrain(answered(entry.answered));
+        }
         const wait = Duration.millis(Math.max(0, entry.t - played));
         played = Math.max(played, entry.t);
         if ("ask" in entry) {
@@ -272,7 +353,7 @@ export const replayRecording = (name: string): AgentSdk => {
       };
       return {
         messages: Stream.fromIterable(entries).pipe(Stream.flatMap(play)),
-        interrupt: Queue.offer(calls, "interrupt").pipe(Effect.asVoid),
+        interrupt: Effect.andThen(giveUpAsks, Queue.offer(calls, "interrupt")).pipe(Effect.asVoid),
       } satisfies AgentQuery;
     }),
   };
@@ -300,20 +381,16 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
         ? params.options
         : {
             ...params.options,
+            // The ask is written where Claude Code asked, its answer filled in once given,
+            // and where it was given follows as a line of its own.
             canUseTool: (async (tool, input, asked) => {
               const t = since();
+              const { toolUseID } = asked;
+              const ask: Ask = { tool, input, toolUseID, ...shownOf(asked) };
+              const place = entries.push({ t, ask, answer: null }) - 1;
               const answer = await canUseTool(tool, input, asked);
-              const { agentID, toolUseID } = asked;
-              entries.push({
-                t,
-                ask: {
-                  tool,
-                  input,
-                  toolUseID,
-                  ...(agentID === undefined ? null : { agentID }),
-                },
-                answer,
-              });
+              entries[place] = { t, ask, answer };
+              entries.push({ t: since(), answered: toolUseID });
               return answer;
             }) satisfies CanUseTool,
           };

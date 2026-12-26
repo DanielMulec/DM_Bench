@@ -255,8 +255,24 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.include(close.reason, "connection version 6 and the Client offered dm-bench.5");
+      assert.include(close.reason, "connection version 7 and the Client offered dm-bench.5");
     }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 6, which could not answer a Harness Request",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.6",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.include(close.reason, "connection version 7 and the Client offered dm-bench.6");
+      }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>

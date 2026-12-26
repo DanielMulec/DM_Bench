@@ -8,13 +8,17 @@ import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import type { RunningHost } from "@dm-bench/core/host";
 import {
+  Allow,
+  Approve,
+  Deny,
   ItemSubagent,
+  Permission,
   SessionItemId,
   ToolCall,
   TurnUsage,
   UserMessage,
 } from "@dm-bench/core/shapes";
-import type { SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
+import type { RequestAnswer, SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -143,9 +147,20 @@ interface Step {
   readonly changes: ReadonlyArray<SessionUpdate>;
 }
 
+/** The Session Items as the updates so far tell them, by id, in the order they were first told. */
+const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
+  new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item]));
+
+/** The Harness Requests that are open as the updates so far tell it, oldest first. */
+const openRequestsIn = (updates: ReadonlyArray<SessionUpdate>): ReadonlyArray<SessionItem> =>
+  [...itemsIn(updates).values()]
+    .filter((item) => item.content._tag === "HarnessRequest" && item.closing === null)
+    .toSorted((a, b) => a.position - b.position);
+
 /**
  * Moves the clock in steps of `step` until every Turn has ended, and after each step takes
- * what the follower received of the changes the Host saved in it.
+ * what the follower received of the changes the Host saved in it. With `answer`, it answers
+ * each Harness Request as soon as it is open.
  */
 const playToTheEnd = Effect.fnUntraced(function* (
   client: HostClient,
@@ -153,20 +168,40 @@ const playToTheEnd = Effect.fnUntraced(function* (
   follower: { readonly upTo: (number: number) => Effect.Effect<ReadonlyArray<SessionUpdate>> },
   options: {
     readonly step?: Duration.Input;
-    readonly until?: (steps: ReadonlyArray<Step>) => boolean;
+    readonly until?: (
+      steps: ReadonlyArray<Step>,
+      received: ReadonlyArray<SessionUpdate>,
+    ) => boolean;
+    readonly answer?: RequestAnswer;
   } = {},
 ) {
   const started = yield* Clock.currentTimeMillis;
   const steps: Array<Step> = [];
+  const answered = new Set<string>();
   let received = yield* follower.upTo(yield* newestNumber(client, sessionId));
-  while (!allEnded(received) && !(options.until?.(steps) ?? false)) {
+  const { answer } = options;
+  const answerOpen = Effect.fnUntraced(function* () {
+    for (const request of answer === undefined ? [] : openRequestsIn(received)) {
+      if (!answered.has(request.id) && answer !== undefined) {
+        answered.add(request.id);
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer });
+      }
+    }
+  });
+  yield* answerOpen();
+  while (!allEnded(received) && !(options.until?.(steps, received) ?? false)) {
     const seen = received.length;
     yield* TestClock.adjust(options.step ?? "100 millis");
     received = yield* follower.upTo(yield* newestNumber(client, sessionId));
     steps.push({ at: (yield* Clock.currentTimeMillis) - started, changes: received.slice(seen) });
+    yield* answerOpen();
   }
   return steps;
 });
+
+/** Whether a Harness Request is open as the updates so far tell it. */
+const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
+  openRequestsIn(received).length > 0;
 
 const startSession = (client: HostClient) =>
   Effect.gen(function* () {
@@ -188,11 +223,17 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
 const playedSession = Effect.fnUntraced(function* (
   client: HostClient,
   recording = plainTextAnswer,
+  answer?: RequestAnswer,
 ) {
   const sessionId = yield* startSession(client);
   const follower = yield* follow(client, sessionId);
   const itemId = yield* send(client, sessionId, recordedOf(recording).message);
-  const steps = yield* playToTheEnd(client, sessionId, follower);
+  const steps = yield* playToTheEnd(
+    client,
+    sessionId,
+    follower,
+    answer === undefined ? {} : { answer },
+  );
   const whole = yield* client.OpenSession({ sessionId }).pipe(Stream.runHead);
   return { sessionId, itemId, steps, whole: whole._tag === "Some" ? whole.value : undefined };
 });
@@ -754,6 +795,9 @@ const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): Agen
     ),
 });
 
+// The answer that denies a request, without words.
+const denied = new Deny({ words: null });
+
 const toolCallsIn = (items: ReadonlyArray<SessionItem>) =>
   items.flatMap((item) => (item.content._tag === "ToolCall" ? [{ item, call: item.content }] : []));
 
@@ -775,15 +819,19 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
           yield* hostOn(yield* throwawayDataFolder, { recording: toolCalls }),
         );
 
-        const { steps, whole } = yield* playedSession(client, toolCalls);
+        const { steps, whole } = yield* playedSession(client, toolCalls, denied);
 
         const whileRunning = steps
           .filter((step) => !ended(step.changes))
           .flatMap((step) => step.changes.flatMap((change) => change.items));
-        // Each tool call is saved before the Turn ends; these ran quicker than one step of
-        // the timer, so they were saved once, closed.
+        // Each tool call is saved before the Turn ends, the one that waited for the user's
+        // answer also while it was open.
         assert.deepStrictEqual(
-          toolCallsIn(whileRunning).map(({ call }) => call.tool),
+          [
+            ...new Map(
+              toolCallsIn(whileRunning).map(({ call, item }) => [item.id, call.tool]),
+            ).values(),
+          ],
           ["Write", "Read", "Bash"],
         );
         assert.isTrue(
@@ -819,7 +867,7 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
           yield* hostOn(yield* throwawayDataFolder, { recording: toolCalls }),
         );
 
-        const { whole } = yield* playedSession(client, toolCalls);
+        const { whole } = yield* playedSession(client, toolCalls, denied);
 
         const bash = toolCallOf(whole?.items, "Bash");
         assert.strictEqual(bash?.item.closing, "completed");
@@ -832,20 +880,19 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
   );
 
   it.effect(
-    "refuses a tool call Claude Code asks about, which closes as failed with the refusal as its result",
+    "a tool call Claude Code asks about and the user denies closes as refused, with what Claude Code was told as its result",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, { recording: toolCalls }),
         );
 
-        const { whole } = yield* playedSession(client, toolCalls);
+        const { whole } = yield* playedSession(client, toolCalls, denied);
 
         const write = toolCallOf(whole?.items, "Write");
         assert.strictEqual(write?.item.closing, "failed");
         assert.isTrue(write?.call.refused);
-        assert.strictEqual(write?.call.result, refusalIn(toolCalls));
-        assert.include(write?.call.result, "DM Bench cannot ask the user yet");
+        assert.strictEqual(write?.call.result, "The user denied this tool call.");
         assert.strictEqual(whole?.turns[0]?.end?.reason, "completed");
       }),
   );
@@ -867,6 +914,8 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
           assert.strictEqual(call?.call.result, refusalIn(questionAndPlan), tool);
         }
         assert.strictEqual(whole?.turns[0]?.end?.reason, "completed");
+        // Neither waited for the user: no Harness Request was opened.
+        assert.isFalse(whole?.items.some((item) => item.content._tag === "HarnessRequest"));
         assert.strictEqual(whole?.items.at(-1)?.content._tag, "AnswerText");
         // A tool that ran and answered with the tools it loaded shows them as its result.
         const search = toolCallOf(whole?.items, "ToolSearch");
@@ -1186,5 +1235,378 @@ describe("stopping a Turn in the Claude Code Harness Adapter", () => {
       assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
       assert.isFalse(watched.happened.includes("interrupt"));
     }),
+  );
+});
+
+const permissionAllowed = "permission-allowed";
+const permissionDenied = "permission-denied";
+const permissionStopped = "permission-stopped";
+const subagentRequests = "subagent-requests";
+
+const permissionOf = (item: SessionItem | undefined): Permission | undefined =>
+  item?.content._tag === "HarnessRequest" ? item.content.request : undefined;
+
+const requestsIn = (items: ReadonlyArray<SessionItem> | undefined) =>
+  (items ?? []).filter((item) => item.content._tag === "HarnessRequest");
+
+/**
+ * Sends the recording's message in a new Session and plays it until a Harness Request is
+ * open; the Session as saved then.
+ */
+const waitingSession = Effect.fnUntraced(function* (client: HostClient, recording: string) {
+  const sessionId = yield* startSession(client);
+  const follower = yield* follow(client, sessionId);
+  yield* send(client, sessionId, recordedOf(recording).message);
+  yield* playToTheEnd(client, sessionId, follower, { until: requestOpen });
+  const whole = yield* wholeOf(client, sessionId);
+  const request = requestsIn(whole.items).find((item) => item.closing === null);
+  assert.isDefined(request, "a Harness Request is open");
+  return { sessionId, follower, whole, request: request ?? whole.items[0]! };
+});
+
+const refusalOf = (
+  error:
+    | { readonly _tag: "AnswerRefused" | "SendRefused"; readonly reason: string }
+    | { readonly _tag: "AccessRefused" | "RpcClientError" },
+): string =>
+  error._tag === "AnswerRefused" || error._tag === "SendRefused" ? error.reason : error._tag;
+
+/**
+ * The Agent SDK of a recording whose Claude Code gives its own sentence and reason with each
+ * ask about a tool, as it does for some tools and some of the user's own rules.
+ */
+const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
+  query: (params) => {
+    const { canUseTool } = params.options;
+    return sdk.query(
+      canUseTool === undefined
+        ? params
+        : {
+            ...params,
+            options: {
+              ...params.options,
+              canUseTool: (tool, input, asked) =>
+                canUseTool(tool, input, {
+                  ...asked,
+                  title: "Claude wants to write notes.txt",
+                  decisionReason: "Writing a file needs your approval.",
+                }),
+            },
+          },
+    );
+  },
+});
+
+describe("Harness Requests in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "when Claude Code asks about a tool, the Turn waits with an open Harness Request: the tool, what it was asked, its tool call and the path that made it ask",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: permissionDenied }),
+        );
+        const { request, sessionId, whole } = yield* waitingSession(client, permissionDenied);
+
+        // However long the user takes, the Turn waits.
+        yield* TestClock.adjust("1 minute");
+        const later = yield* wholeOf(client, sessionId);
+
+        const call = toolCallOf(whole.items, "Bash");
+        assert.strictEqual(request.closing, null);
+        assert.strictEqual(request.turnId, whole.turns[0]?.id);
+        assert.strictEqual(request.subagent, null);
+        assert.deepStrictEqual(
+          permissionOf(request),
+          new Permission({
+            tool: "Bash",
+            asked: "mkdir ../dm-bench-made-here",
+            toolCall: call?.item.id ?? SessionItemId.make(""),
+            sentence: null,
+            reason: null,
+            blockedPath: "/scratch/dm-bench-made-here",
+            answer: null,
+          }),
+        );
+        assert.strictEqual(call?.item.closing, null);
+        assert.isNull(later.turns[0]?.end ?? null);
+        assert.strictEqual(later.items.find((item) => item.id === request.id)?.closing, null);
+      }),
+  );
+
+  it.effect("records Claude Code's own sentence and reason on the request when it gives them", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(
+        yield* hostOn(yield* throwawayDataFolder, {
+          sdk: askingWithWords(replayRecording(permissionAllowed)),
+        }),
+      );
+
+      const { request } = yield* waitingSession(client, permissionAllowed);
+
+      assert.strictEqual(permissionOf(request)?.sentence, "Claude wants to write notes.txt");
+      assert.strictEqual(permissionOf(request)?.reason, "Writing a file needs your approval.");
+      assert.strictEqual(permissionOf(request)?.blockedPath, null);
+    }),
+  );
+
+  it.effect("computes the same id for the request when the recording plays again", () =>
+    Effect.gen(function* () {
+      const first = yield* waitingSession(
+        yield* connect(yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed })),
+        permissionAllowed,
+      );
+      const again = yield* waitingSession(
+        yield* connect(yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed })),
+        permissionAllowed,
+      );
+
+      assert.strictEqual(again.request.id, first.request.id);
+      assert.strictEqual(
+        permissionOf(again.request)?.toolCall,
+        permissionOf(first.request)?.toolCall,
+      );
+      assert.notStrictEqual(first.request.id, permissionOf(first.request)?.toolCall);
+    }),
+  );
+
+  it.effect(
+    "Allow runs the tool: its result shows on the tool call, and the request closes as completed with the answer",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(client, permissionAllowed);
+
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const write = toolCallOf(whole.items, "Write");
+        assert.strictEqual(write?.item.closing, "completed");
+        assert.isFalse(write?.call.refused);
+        assert.include(write?.call.result, "File created successfully at: /scratch/work/notes.txt");
+        const closed = whole.items.find((item) => item.id === request.id);
+        assert.strictEqual(closed?.closing, "completed");
+        assert.deepStrictEqual(permissionOf(closed)?.answer, new Allow({}));
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(textOf(whole.items.at(-1)), "ok");
+      }),
+  );
+
+  it.effect(
+    "Deny closes the tool call as refused, Claude Code is told the user's words, and the Turn goes on",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: permissionDenied }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(client, permissionDenied);
+        const words = "Leave the folders as they are.";
+
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Deny({ words }) });
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const bash = toolCallOf(whole.items, "Bash");
+        assert.strictEqual(bash?.item.closing, "failed");
+        assert.isTrue(bash?.call.refused);
+        assert.strictEqual(bash?.call.result, `The user denied this tool call and said: ${words}`);
+        const closed = whole.items.find((item) => item.id === request.id);
+        assert.strictEqual(closed?.closing, "completed");
+        assert.deepStrictEqual(permissionOf(closed)?.answer, new Deny({ words }));
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "refuses, with the reason, an answer to a request that is not open, an answer it does not offer, and an answer to what is no request",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
+        );
+        const { follower, request, sessionId, whole } = yield* waitingSession(
+          client,
+          permissionAllowed,
+        );
+        const itemId = request.id;
+
+        const notOffered = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId, answer: new Approve({}) }),
+        );
+        const toolCall = toolCallOf(whole.items, "Write")?.item.id ?? itemId;
+        const noRequest = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId: toolCall, answer: new Allow({}) }),
+        );
+        yield* client.AnswerRequest({ sessionId, itemId, answer: new Allow({}) });
+        const twice = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId, answer: new Deny({ words: null }) }),
+        );
+        yield* playToTheEnd(client, sessionId, follower);
+        const afterTheEnd = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId, answer: new Allow({}) }),
+        );
+
+        assert.strictEqual(refusalOf(notOffered), "answerNotOffered");
+        assert.include(notOffered.message, "Approve");
+        assert.strictEqual(refusalOf(noRequest), "requestNotFound");
+        assert.strictEqual(refusalOf(twice), "requestNotOpen");
+        assert.strictEqual(refusalOf(afterTheEnd), "requestNotOpen");
+        assert.include(afterTheEnd.message, "no longer open");
+        // The refused answers changed nothing: the first answer stands.
+        const closed = (yield* wholeOf(client, sessionId)).items.find((item) => item.id === itemId);
+        assert.deepStrictEqual(permissionOf(closed)?.answer, new Allow({}));
+      }),
+  );
+
+  it.effect("refuses a message while a request is open in the Session, with the reason", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(
+        yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
+      );
+      const { sessionId } = yield* waitingSession(client, permissionAllowed);
+
+      const refused = yield* Effect.flip(send(client, sessionId, "Something else"));
+
+      assert.strictEqual(refusalOf(refused), "requestOpen");
+      assert.include(refused.message, "waits for its answer");
+    }),
+  );
+
+  it.effect(
+    "a Session opened while a request is open holds the open request, and the answer given there reaches the waiting Turn",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed });
+        const first = yield* connect(host);
+        const { request, sessionId } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            return yield* waitingSession(yield* connect(host), permissionAllowed);
+          }),
+        );
+
+        const other = yield* connect(host);
+        const opened = yield* wholeOf(other, sessionId);
+        yield* other.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
+        yield* playToTheEnd(other, sessionId, yield* follow(other, sessionId));
+        const whole = yield* wholeOf(first, sessionId);
+
+        assert.strictEqual(opened.items.find((item) => item.id === request.id)?.closing, null);
+        assert.strictEqual(
+          whole.items.find((item) => item.id === request.id)?.closing,
+          "completed",
+        );
+        assert.strictEqual(toolCallOf(whole.items, "Write")?.item.closing, "completed");
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "a stop while a request is open ends the Turn as interrupted; the request closes as interrupted without an answer, and Claude Code's process is ended",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(replayRecording(permissionStopped));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(client, permissionStopped);
+
+        yield* client.StopTurn({ sessionId });
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 second");
+        const whole = yield* wholeOf(client, sessionId);
+        const refused = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) }),
+        );
+
+        assert.strictEqual(whole.turns[0]?.end?.reason, "interrupted");
+        const closed = whole.items.find((item) => item.id === request.id);
+        assert.strictEqual(closed?.closing, "interrupted");
+        assert.isNull(permissionOf(closed)?.answer ?? null);
+        assert.strictEqual(toolCallOf(whole.items, "Write")?.item.closing, "interrupted");
+        assert.isTrue(whole.items.every((item) => item.closing !== null));
+        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+        assert.strictEqual(refusalOf(refused), "requestNotOpen");
+      }),
+  );
+
+  it.effect(
+    "after the Host was stopped while a request was open, the next start shows the request cancelled and the Turn cut",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { request, sessionId } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(
+              yield* hostOn(dataFolder, { recording: permissionAllowed }),
+            );
+            return yield* waitingSession(client, permissionAllowed);
+          }),
+        );
+
+        const client = yield* connect(yield* hostOn(dataFolder, { recording: permissionAllowed }));
+        const whole = yield* wholeOf(client, sessionId);
+        const refused = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) }),
+        );
+        const next = yield* Effect.exit(send(client, sessionId, "Hello"));
+
+        assert.strictEqual(
+          whole.items.find((item) => item.id === request.id)?.closing,
+          "cancelled",
+        );
+        assert.strictEqual(whole.turns[0]?.end?.reason, "hostStopped");
+        assert.strictEqual(refusalOf(refused), "requestNotOpen");
+        // The Session takes a message again, which the recording does not hold.
+        assert.isTrue(Exit.isSuccess(next));
+      }),
+  );
+
+  it.effect(
+    "requests of two subagents wait at once, each with its subagent, and each answer reaches its own",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: subagentRequests }),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, recordedOf(subagentRequests).message);
+        yield* playToTheEnd(client, sessionId, follower, {
+          until: (_steps, received) => openRequestsIn(received).length === 2,
+        });
+        const waiting = yield* wholeOf(client, sessionId);
+
+        const open = requestsIn(waiting.items);
+        const agents = toolCallsIn(waiting.items).filter(({ call }) => call.tool === "Agent");
+        assert.strictEqual(open.length, 2);
+        assert.deepStrictEqual(
+          open.map((item) => item.subagent),
+          agents.map(({ item }) => new ItemSubagent({ id: item.id, parent: null })),
+        );
+        assert.deepStrictEqual(
+          open.map((item) => permissionOf(item)?.asked),
+          ["/scratch/work/a.txt", "/scratch/work/b.txt"],
+        );
+        assert.isBelow(open[0]?.position ?? 0, open[1]?.position ?? 0);
+
+        yield* playToTheEnd(client, sessionId, follower, { answer: new Allow({}) });
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(
+          requestsIn(whole.items).map((item) => [item.closing, permissionOf(item)?.answer]),
+          [
+            ["completed", new Allow({})],
+            ["completed", new Allow({})],
+          ],
+        );
+        const writes = toolCallsIn(whole.items).filter(({ call }) => call.tool === "Write");
+        assert.deepStrictEqual(
+          writes.map(({ item }) => item.closing),
+          ["completed", "completed"],
+        );
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+      }),
   );
 });

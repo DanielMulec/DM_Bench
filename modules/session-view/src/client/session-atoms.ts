@@ -1,12 +1,13 @@
 /**
  * The open Session as the session view holds it: the Session Record as the Host saved it,
  * and the messages the user sent that the Host's copy has not yet replaced; and what the
- * user asks of it: sending a message and stopping the running Turn.
+ * user asks of it: sending a message, answering a Harness Request and stopping the running
+ * Turn.
  */
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SendRefusal } from "@dm-bench/core/shapes";
+import type { AnswerRefusal, RequestAnswer, SendRefusal } from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
 
@@ -23,6 +24,11 @@ export type ConnectionFailure =
 /** Why a message was not sent: the Host refused it for a reason of its own, or it did not reach the Host. */
 export type NotSent =
   | { readonly _tag: "Refused"; readonly reason: SendRefusal }
+  | ConnectionFailure;
+
+/** Why an answer was not given: the Host refused it for a reason of its own, or it did not reach the Host. */
+export type NotAnswered =
+  | { readonly _tag: "Refused"; readonly reason: AnswerRefusal }
   | ConnectionFailure;
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
@@ -56,6 +62,15 @@ const notSentOf = (
     | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
 ): NotSent =>
   failure._tag === "SendRefused"
+    ? { _tag: "Refused", reason: failure.reason }
+    : connectionFailureOf(failure);
+
+const notAnsweredOf = (
+  failure:
+    | { readonly _tag: "AnswerRefused"; readonly reason: AnswerRefusal }
+    | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+): NotAnswered =>
+  failure._tag === "AnswerRefused"
     ? { _tag: "Refused", reason: failure.reason }
     : connectionFailureOf(failure);
 
@@ -101,7 +116,19 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
-  return { record, pending, send, stop };
+  // Answers a Harness Request of the Session, named by its Session Item.
+  const answer = Atom.keepAlive(
+    runtime.fn(
+      (given: { readonly itemId: SessionItemId; readonly answer: RequestAnswer }) =>
+        Effect.flatMap(connection, ({ client }) =>
+          client
+            .AnswerRequest({ sessionId: ref.sessionId, ...given })
+            .pipe(Effect.mapError(notAnsweredOf)),
+        ),
+      { concurrent: true },
+    ),
+  );
+  return { record, pending, send, stop, answer };
 };
 
 export type SessionAtoms = ReturnType<typeof makeFor>;

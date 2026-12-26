@@ -1,8 +1,8 @@
 /**
  * Sending a message, directly: the Host saves the user's message as a Session Item under the
  * id its Client made, starts a Turn in the Project's folder and hands the message to the
- * Harness under that id. The Turn it started takes its inputs from here while it runs, such
- * as the user's stop.
+ * Harness under that id. The Turn it started takes its inputs from here while it runs: the
+ * user's answers to its Harness Requests and the user's stop.
  */
 import {
   Clock,
@@ -26,8 +26,16 @@ import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
-import { SendRefused, TurnId, UserMessage } from "./shapes.ts";
-import type { SendRefusal, SessionId, SessionItemId } from "./shapes.ts";
+import { AnswerRefused, Deny, KeepPlanning, SendRefused, TurnId, UserMessage } from "./shapes.ts";
+import type {
+  AnswerRefusal,
+  HarnessRequest,
+  RequestAnswer,
+  SendRefusal,
+  SessionId,
+  SessionItem,
+  SessionItemId,
+} from "./shapes.ts";
 import { runTurn } from "./turns.ts";
 
 // The Window's access is the only access until Pairing comes.
@@ -42,11 +50,82 @@ export interface Message {
   readonly text: string;
 }
 
+/** The user's answer to a Harness Request of a Session. */
+export interface Answer {
+  readonly sessionId: SessionId;
+  /** The Session Item of the request. */
+  readonly itemId: SessionItemId;
+  readonly answer: RequestAnswer;
+}
+
 /** How long the Host waits, when it stops, for its running Turns to stop their Harness. */
 const stopGrace = Duration.seconds(10);
 
 const refuse = (reason: SendRefusal, message: string) =>
   Effect.fail(new SendRefused({ reason, message }));
+
+const refuseAnswer = (reason: AnswerRefusal, message: string) =>
+  Effect.fail(new AnswerRefused({ reason, message }));
+
+/** Whether the request offers the answer: each variant of a Harness Request offers its own. */
+const offers = (request: HarnessRequest, answer: RequestAnswer): boolean => {
+  switch (request.request._tag) {
+    case "Permission":
+      return answer._tag === "Allow" || answer._tag === "Deny";
+  }
+};
+
+// Words that say nothing are no words.
+const said = (words: string | null): string | null =>
+  words === null || words.trim().length === 0 ? null : words;
+
+const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
+  switch (answer._tag) {
+    case "Deny":
+      return new Deny({ words: said(answer.words) });
+    case "KeepPlanning":
+      return new KeepPlanning({ words: said(answer.words) });
+    case "Allow":
+    case "Approve":
+      return answer;
+  }
+};
+
+/** The last Turn of a Session, as Sending holds it while it runs. */
+interface LastTurn {
+  readonly id: TurnId;
+  readonly fiber: Fiber.Fiber<void>;
+  readonly inputs: Queue.Queue<TurnInput>;
+  /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
+  readonly answered: Set<SessionItemId>;
+}
+
+// The Turn that waits on the Harness Request `item` for the answer: the Session's last Turn
+// `last`, unless the answer cannot be given.
+const waitingTurn = (
+  item: SessionItem | undefined,
+  last: LastTurn | undefined,
+  answer: RequestAnswer,
+): Effect.Effect<LastTurn, AnswerRefused> => {
+  if (item?.content._tag !== "HarnessRequest") {
+    return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
+  }
+  if (item.closing !== null || last?.answered.has(item.id) === true) {
+    return refuseAnswer(
+      "requestNotOpen",
+      "The Harness Request is no longer open, so it takes no answer.",
+    );
+  }
+  if (!offers(item.content, answer)) {
+    return refuseAnswer(
+      "answerNotOffered",
+      `The Harness Request does not offer the answer ${answer._tag}.`,
+    );
+  }
+  return last === undefined || last.id !== item.turnId
+    ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
+    : Effect.succeed(last);
+};
 
 const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
   conversation.conversationId === null
@@ -62,6 +141,8 @@ export class Sending extends Context.Service<
      * it does nothing.
      */
     readonly stop: (sessionId: SessionId) => Effect.Effect<void>;
+    /** Hands the user's answer to the Turn that waits on the Harness Request. */
+    readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
   }
 >()("dm-bench/core/Sending") {
   static readonly layer = Layer.effect(
@@ -85,12 +166,10 @@ export class Sending extends Context.Service<
       // a new Turn waits for, since a Turn's end is saved before its Harness Adapter has
       // stopped what it ran; and its inputs, where an input that arrives while the Turn
       // starts waits for it.
-      const lastTurns = new Map<
-        SessionId,
-        { readonly fiber: Fiber.Fiber<void>; readonly inputs: Queue.Queue<TurnInput> }
-      >();
+      const lastTurns = new Map<SessionId, LastTurn>();
       // One message at a time is checked and saved, so that two cannot start two Turns; a
-      // stop waits for a message before it, so that it reaches the Turn that message started.
+      // stop or an answer waits for a message before it, so that it reaches the Turn that
+      // message started.
       const taking = yield* Semaphore.make(1);
 
       // The Harness and the Session's folder, unless the message is refused.
@@ -107,6 +186,12 @@ export class Sending extends Context.Service<
         const found = yield* projects.session(message.sessionId);
         if (Option.isNone(found)) {
           return yield* refuse("sessionNotFound", "The Host has no such Session.");
+        }
+        if (yield* records.hasOpenRequest(message.sessionId)) {
+          return yield* refuse(
+            "requestOpen",
+            "A Harness Request waits for its answer in the Session; a message can be sent once it is answered.",
+          );
         }
         if (yield* records.hasOpenTurn(message.sessionId)) {
           return yield* refuse(
@@ -179,7 +264,7 @@ export class Sending extends Context.Service<
           running,
           before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
         );
-        lastTurns.set(sessionId, { fiber, inputs });
+        lastTurns.set(sessionId, { id: turn.id, fiber, inputs, answered: new Set() });
         fiber.addObserver(() => {
           if (lastTurns.get(sessionId)?.fiber === fiber) {
             lastTurns.delete(sessionId);
@@ -201,7 +286,27 @@ export class Sending extends Context.Service<
           }),
         );
 
-      return Sending.of({ send, stop });
+      const takeAnswer = Effect.fnUntraced(function* ({ answer, itemId, sessionId }: Answer) {
+        if (Option.isNone(yield* projects.session(sessionId))) {
+          return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
+        }
+        const found = yield* records.item(sessionId, itemId);
+        const turn = yield* waitingTurn(
+          Option.getOrUndefined(found),
+          lastTurns.get(sessionId),
+          answer,
+        );
+        turn.answered.add(itemId);
+        yield* Queue.offer(turn.inputs, {
+          _tag: "AnswerRequest",
+          request: itemId,
+          answer: tidiedAnswer(answer),
+        });
+      });
+
+      const answer = (given: Answer) => taking.withPermit(takeAnswer(given));
+
+      return Sending.of({ send, stop, answer });
     }),
   );
 }

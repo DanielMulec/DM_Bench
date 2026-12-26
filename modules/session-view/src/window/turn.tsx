@@ -1,11 +1,13 @@
 /**
  * A Turn in the session view, variant A of the prototype: while it runs, its thinking and
  * tool calls show as rows as they are saved; once it has ended, its work folds behind one
- * line that says how long it worked, with the answer below it.
+ * line that says how long it worked, with the answer below it. A Harness Request shows as a
+ * row only once it can no longer be answered; an answered permission's tool call shows what
+ * happened.
  */
 import { text } from "@dm-bench/core/texts";
 import type { TextKey } from "@dm-bench/core/texts";
-import type { SessionItem, ToolCall, TurnEndReason } from "@dm-bench/core/shapes";
+import type { HarnessRequest, SessionItem, ToolCall, TurnEndReason } from "@dm-bench/core/shapes";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import {
   Trace,
@@ -185,6 +187,36 @@ const SubagentRows = ({
   </section>
 );
 
+// A Harness Request whose Turn ended before the user answered it. An open one is drawn in
+// the place of the message box, and an answered one is not drawn.
+const RequestRow = ({
+  item,
+  request,
+}: {
+  readonly item: SessionItem;
+  readonly request: HarnessRequest;
+}) => {
+  if (item.closing !== "interrupted" && item.closing !== "cancelled") {
+    return null;
+  }
+  const { asked, tool } = request.request;
+  return (
+    <div {...itemData(item)} data-state={item.closing}>
+      <TraceLine status="error" className="gap-1.5">
+        <span className="font-medium text-foreground/80">{tool}</span>
+        <TraceTitle className="font-mono text-xs">{asked}</TraceTitle>
+        <TraceDescription>
+          {text(
+            item.closing === "cancelled"
+              ? "session.request.cancelled"
+              : "session.request.unanswerable",
+          )}
+        </TraceDescription>
+      </TraceLine>
+    </div>
+  );
+};
+
 const Row = ({ row }: { readonly row: WorkRow }) => {
   const { item } = row;
   switch (item.content._tag) {
@@ -194,6 +226,8 @@ const Row = ({ row }: { readonly row: WorkRow }) => {
       return <ToolCallRow item={item} call={item.content} subagent={row.subagent} />;
     case "AnswerText":
       return <AnswerTextItem item={item} />;
+    case "HarnessRequest":
+      return <RequestRow item={item} request={item.content} />;
     case "UserMessage":
     case "OtherKind":
       return null;
