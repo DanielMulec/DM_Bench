@@ -1,9 +1,11 @@
 /**
- * Makes a recording of the real Claude Code: `node scripts/record.ts <name>
- * [--stop-first-turn] [--lose-conversation] [--answer allow|deny|stop [--words <words>]
- * [--answer-after <seconds>]] <message>…`, run from this
+ * Makes a recording of the real Claude Code: `node scripts/record.ts <name> [--mode <mode>]
+ * [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer
+ * allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message>…`, run from this
  * package on a Mac where Claude Code is signed in. It runs the journey of the live check with
- * the messages, one Turn each in one Session, the first stopped by the user while its answer
+ * the messages, one Turn each in one Session set to the Permission Mode `--mode` names, with
+ * Plan on when `--plan` is given, and with each `--ask` rule in the scratch folder's own
+ * settings of Claude Code, the first stopped by the user while its answer
  * streams when `--stop-first-turn` is given, the Harness Conversation's own file moved away
  * before the second message when `--lose-conversation` is given, each Harness Request allowed, denied with the
  * words given or stopped as `--answer` says, each after it waited `--answer-after` seconds
@@ -19,7 +21,7 @@ import { join } from "node:path";
 import { argv } from "node:process";
 import { parseArgs } from "node:util";
 
-import { Allow, Deny } from "@dm-bench/core/shapes";
+import { Allow, Deny, PermissionMode } from "@dm-bench/core/shapes";
 
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
@@ -31,10 +33,10 @@ import type { RequestReply } from "./journey.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--stop-first-turn] [--lose-conversation] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message> [<message>…]";
 
-// The recording's name, which names its file, its messages, whether the first Turn is
-// stopped, whether the Harness Conversation's own file is moved away before the second
+// The recording's name, which names its file, its messages, the Session's Permission Mode and
+// Plan, the rules that ask, whether the first Turn is stopped, whether the Harness Conversation's own file is moved away before the second
 // message, and how each Harness Request is answered.
 const RecordArguments = Schema.Struct({
   name: Schema.String.check(
@@ -44,6 +46,9 @@ const RecordArguments = Schema.Struct({
     ),
   ),
   messages: Schema.NonEmptyArray(Schema.String),
+  permissionMode: Schema.optional(PermissionMode),
+  plan: Schema.Boolean,
+  askRules: Schema.Array(Schema.String),
   stopFirstTurn: Schema.Boolean,
   loseConversation: Schema.Boolean,
   answer: Schema.optional(Schema.Literals(["allow", "deny", "stop"])),
@@ -81,6 +86,9 @@ const readArguments = Effect.try(() =>
   parseArgs({
     args: argv.slice(2),
     options: {
+      mode: { type: "string" },
+      plan: { type: "boolean", default: false },
+      ask: { type: "string", multiple: true, default: [] },
       "stop-first-turn": { type: "boolean", default: false },
       "lose-conversation": { type: "boolean", default: false },
       answer: { type: "string" },
@@ -95,6 +103,9 @@ const readArguments = Effect.try(() =>
     Schema.decodeUnknownEffect(RecordArguments)({
       name: positionals[0],
       messages: positionals.slice(1),
+      permissionMode: values.mode,
+      plan: values.plan,
+      askRules: values.ask,
       stopFirstTurn: values["stop-first-turn"],
       loseConversation: values["lose-conversation"],
       answer: values.answer,
@@ -106,14 +117,27 @@ const readArguments = Effect.try(() =>
 );
 
 const program = Effect.gen(function* () {
-  const { answer, answerAfter, loseConversation, messages, name, stopFirstTurn, words } =
-    yield* readArguments;
+  const {
+    answer,
+    answerAfter,
+    askRules,
+    loseConversation,
+    messages,
+    name,
+    permissionMode,
+    plan,
+    stopFirstTurn,
+    words,
+  } = yield* readArguments;
   const reply = replyOf(answer, words);
   // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
   const result = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, entries), messages, {
+      ...(permissionMode === undefined ? null : { permissionMode }),
+      plan,
+      ...(askRules.length === 0 ? null : { askRules }),
       stopFirstTurn,
       loseConversation,
       ...(reply === undefined ? null : { reply }),
@@ -128,6 +152,9 @@ const program = Effect.gen(function* () {
   const about = {
     made: DateTime.formatIsoDate(yield* DateTime.now),
     messages,
+    ...(permissionMode === undefined ? null : { permissionMode }),
+    ...(plan ? { plan } : null),
+    ...(askRules.length === 0 ? null : { askRules }),
     ...(stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
     ...(loseConversation
       ? { lost: "the Harness Conversation's own file, before the second message" }

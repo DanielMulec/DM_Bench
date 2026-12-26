@@ -2,12 +2,18 @@
  * The open Session as the session view holds it: the Session Record as the Host saved it,
  * and the messages the user sent that the Host's copy has not yet replaced; and what the
  * user asks of it: sending a message, answering a Harness Request and stopping the running
- * Turn.
+ * Turn; and what the Session is set to, with changing it.
  */
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { AnswerRefusal, RequestAnswer, SendRefusal } from "@dm-bench/core/shapes";
+import type {
+  AnswerRefusal,
+  PermissionMode,
+  RequestAnswer,
+  SendRefusal,
+  SettingsRefusal,
+} from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
 
@@ -30,6 +36,17 @@ export type NotSent =
 export type NotAnswered =
   | { readonly _tag: "Refused"; readonly reason: AnswerRefusal }
   | ConnectionFailure;
+
+/** Why a change of what the Session is set to was not made: the Host refused it, or it did not reach the Host. */
+export type NotChanged =
+  | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
+  | ConnectionFailure;
+
+/** A change of what the Session is set to; what it does not name stays. */
+export interface SettingsChange {
+  readonly permissionMode?: PermissionMode;
+  readonly plan?: boolean;
+}
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
@@ -71,6 +88,15 @@ const notAnsweredOf = (
     | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
 ): NotAnswered =>
   failure._tag === "AnswerRefused"
+    ? { _tag: "Refused", reason: failure.reason }
+    : connectionFailureOf(failure);
+
+const notChangedOf = (
+  failure:
+    | { readonly _tag: "SettingsRefused"; readonly reason: SettingsRefusal }
+    | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+): NotChanged =>
+  failure._tag === "SettingsRefused"
     ? { _tag: "Refused", reason: failure.reason }
     : connectionFailureOf(failure);
 
@@ -128,7 +154,26 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  return { record, pending, send, stop, answer };
+  // What the Session is set to, with what the Harness Adapter declares, followed while the
+  // Session is shown.
+  const settings = runtime.atom(
+    Stream.unwrap(
+      Effect.map(connection, ({ client }) =>
+        client.OpenSessionSettings({ sessionId: ref.sessionId }),
+      ),
+    ),
+  );
+  // Changes what the Session is set to; the Session's settings show the change once it is saved.
+  const changeSettings = Atom.keepAlive(
+    runtime.fn((change: SettingsChange) =>
+      Effect.flatMap(connection, ({ client }) =>
+        client
+          .ChangeSessionSettings({ sessionId: ref.sessionId, ...change })
+          .pipe(Effect.mapError(notChangedOf)),
+      ),
+    ),
+  );
+  return { record, pending, send, stop, answer, settings, changeSettings };
 };
 
 export type SessionAtoms = ReturnType<typeof makeFor>;

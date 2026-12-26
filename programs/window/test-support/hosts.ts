@@ -11,6 +11,7 @@ import {
   plainTextAnswer,
   recordedMessage,
   recordedMessages,
+  recordedSettings,
   replayingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
@@ -149,6 +150,8 @@ export const hostCommands = {
     recordedMessage(recording ?? plainTextAnswer),
   recordedMessages: (_context: unknown, recording?: string) =>
     recordedMessages(recording ?? plainTextAnswer),
+  recordedSettings: (_context: unknown, recording?: string) =>
+    recordedSettings(recording ?? plainTextAnswer),
   saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
     saveItemOfUnknownKind(dataFolder, sessionId),
 };

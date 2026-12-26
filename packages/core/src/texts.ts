@@ -49,6 +49,19 @@ const english = {
   "session.turnRunning": "A Turn is running. You can send your message when it has ended.",
   "session.notStopped.unreachable":
     "Not stopped: DM Bench cannot reach its Host. Stop the Turn again when it is back.",
+  "session.permissionMode": "Permission Mode",
+  "session.permissionMode.askForApproval": "Ask for approval",
+  "session.permissionMode.acceptEdits": "Accept edits",
+  "session.permissionMode.approveForMe": "Approve for me",
+  "session.permissionMode.fullAccess": "Full access",
+  "session.plan": "Plan",
+  "session.settings.turnRunning":
+    "A Turn is running. The Permission Mode and Plan can be changed when it has ended.",
+  "session.settingsRefused.sessionNotFound": "Not changed: the Host no longer has this Session.",
+  "session.settingsRefused.turnRunning": "Not changed: a Turn is still running in this Session.",
+  "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that setting.",
+  "session.notChanged.unreachable":
+    "Not changed: DM Bench cannot reach its Host. Change it again when it is back.",
   "session.request": "Request",
   "session.request.permission": "Allow {tool}?",
   "session.request.reason": "Reason: {reason}",

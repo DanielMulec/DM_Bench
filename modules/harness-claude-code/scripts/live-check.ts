@@ -5,20 +5,27 @@
  * remembers the first, it stops the Host in the middle of a Turn and checks how the next
  * start closes it, it stops a Turn as the user does and checks that the Turn ended as
  * interrupted, that no Claude Code process is left and that the next message goes on in the
- * same conversation, and it asks for a tool call that Claude Code asks about, allows it as
- * the user does and checks that the file was written. After each run it checks that no
- * Claude Code process is left. The request needs a Claude Code whose own settings do not
- * already allow Write in a new folder. It is in no hook, not in `pnpm check` and not in CI:
+ * same conversation, and it asks for a tool call that Claude Code asks about under "Ask for
+ * approval", allows it as the user does and checks that the file was written. It asks for the
+ * same file under "Accept edits" and under Full access and checks that it was written without
+ * a request, under Full access with a rule of Claude Code's own that asks about Write and
+ * checks that the request is shown and waits for the user, and under Plan and checks that
+ * nothing was written into the Project. After each run it checks that no Claude Code process
+ * is left. The requests need a Claude Code whose own settings do not already allow Write in a
+ * new folder. Plan leaves a plan file in Claude Code's own folder of plans, which it names. It is in no hook, not in `pnpm check` and not in CI:
  * CI has no signed-in Claude Code, and a live run can fail for reasons outside the code.
  */
 import { NodeRuntime } from "@effect/platform-node";
 import { Allow } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
+import { readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 import { agentSdk } from "../src/host.ts";
 import { cheapestModel, heldOf, liveJourney } from "./journey.ts";
-import type { JourneyResult } from "./journey.ts";
+import type { JourneyOptions, JourneyResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
 
@@ -231,6 +238,94 @@ const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
+const requestsOf = (result: JourneyResult) =>
+  [...heldOf(result.updates).items.values()].filter(
+    (item) => item.content._tag === "HarnessRequest",
+  );
+
+const writesOf = (result: JourneyResult) =>
+  [...heldOf(result.updates).items.values()].flatMap((item) =>
+    item.content._tag === "ToolCall" && item.content.tool === "Write"
+      ? [{ item, call: item.content }]
+      : [],
+  );
+
+const completedTurn = (result: JourneyResult): Check => {
+  const turns = [...heldOf(result.updates).turns.values()];
+  return [
+    "the Turn ended as completed",
+    turns.length === 1 && turns.every((turn) => turn.end?.reason === "completed"),
+  ];
+};
+
+// Under "Accept edits" and under Full access, the Write runs without a request.
+const unaskedChecks = (result: JourneyResult): ReadonlyArray<Check> => [
+  ...streamChecks(result),
+  ["Claude Code asked nothing: no Harness Request was opened", requestsOf(result).length === 0],
+  [
+    "the Write tool call ran and closed as completed",
+    writesOf(result).length > 0 &&
+      writesOf(result).every(({ call, item }) => item.closing === "completed" && !call.refused),
+  ],
+  ["the file was written into the working folder", result.inWorkingFolder.includes("notes.txt")],
+  completedTurn(result),
+  ...processChecks(result),
+];
+
+// Under Full access, a rule of Claude Code's own that asks about Write still asks the user.
+const askedUnderFullAccessChecks = (result: JourneyResult): ReadonlyArray<Check> => [
+  ...streamChecks(result),
+  [
+    "Claude Code asked about the Write tool call, and the request was open until the user answered",
+    requestsOf(result).length === 1 &&
+      result.updates.some((update) =>
+        update.items.some(
+          (item) => item.content._tag === "HarnessRequest" && item.closing === null,
+        ),
+      ),
+  ],
+  [
+    "the request closed with the user's Allow, and nothing else answered it",
+    requestsOf(result).every(
+      (item) =>
+        item.closing === "completed" &&
+        item.content._tag === "HarnessRequest" &&
+        item.content.request.answer?._tag === "Allow",
+    ),
+  ],
+  ["the file was written into the working folder", result.inWorkingFolder.includes("notes.txt")],
+  completedTurn(result),
+  ...processChecks(result),
+];
+
+// Under Plan, Claude Code changes nothing in the Project.
+const planChecks = (result: JourneyResult): ReadonlyArray<Check> => [
+  ...streamChecks(result),
+  [
+    "nothing was written into the Project: it holds only Claude Code's settings it started with",
+    result.inWorkingFolder.every((entry) => entry === ".claude"),
+  ],
+  [
+    "no Write tool call went into the Project",
+    writesOf(result).every(
+      ({ call }) => !result.workingFolder.some((path) => call.asked.startsWith(path)),
+    ),
+  ],
+  completedTurn(result),
+  ...processChecks(result),
+];
+
+// Claude Code's own folder of plans.
+const plansFolder = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "plans");
+
+const plansNow = (): ReadonlySet<string> => {
+  try {
+    return new Set(readdirSync(plansFolder));
+  } catch {
+    return new Set();
+  }
+};
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -253,14 +348,42 @@ const program = Effect.gen(function* () {
     liveJourney(agentSdk, stoppedTask, { stopFirstTurn: true }),
   );
   const allowed = yield* Effect.scoped(
-    liveJourney(agentSdk, allowedWrite, { reply: new Allow({}) }),
+    liveJourney(agentSdk, allowedWrite, {
+      permissionMode: "askForApproval",
+      reply: new Allow({}),
+    }),
   );
+  const unasked = (options: JourneyOptions) =>
+    Effect.scoped(liveJourney(agentSdk, allowedWrite, options));
+  const acceptEdits = yield* unasked({ permissionMode: "acceptEdits" });
+  const fullAccess = yield* unasked({ permissionMode: "fullAccess" });
+  const askedUnderFullAccess = yield* unasked({
+    permissionMode: "fullAccess",
+    askRules: ["Write"],
+    reply: new Allow({}),
+  });
+  const plansBefore = plansNow();
+  const planned = yield* unasked({ permissionMode: "fullAccess", plan: true });
+  const plansLeft = [...plansNow()].filter((plan) => !plansBefore.has(plan));
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
     ...(yield* report("A Turn the user stopped:", stoppedTurnChecks(stoppedTurn))),
-    ...(yield* report("A tool call Claude Code asks about:", allowingChecks(allowed))),
+    ...(yield* report(
+      'A tool call Claude Code asks about under "Ask for approval":',
+      allowingChecks(allowed),
+    )),
+    ...(yield* report('The same tool call under "Accept edits":', unaskedChecks(acceptEdits))),
+    ...(yield* report("The same tool call under Full access:", unaskedChecks(fullAccess))),
+    ...(yield* report(
+      "Under Full access, with a rule of Claude Code's own that asks about Write:",
+      askedUnderFullAccessChecks(askedUnderFullAccess),
+    )),
+    ...(yield* report("The same tool call under Plan, on Full access:", planChecks(planned))),
   ];
+  for (const plan of plansLeft) {
+    yield* Console.log(`Plan mode left this plan file; remove it: ${join(plansFolder, plan)}`);
+  }
   for (const left of stoppedTurn.leftAfterTurnStop) {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);
   }
@@ -269,6 +392,10 @@ const program = Effect.gen(function* () {
     ...stopped.leftAfterStop,
     ...stoppedTurn.leftAfterStop,
     ...allowed.leftAfterStop,
+    ...acceptEdits.leftAfterStop,
+    ...fullAccess.leftAfterStop,
+    ...askedUnderFullAccess.leftAfterStop,
+    ...planned.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

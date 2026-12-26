@@ -22,10 +22,13 @@ import {
   accessHeader,
   accessProtocolPrefix,
   connectionVersion,
+  HarnessDeclarations,
   HostRpcs,
   OtherKind,
   SessionId,
   SessionItemId,
+  SessionSettings,
+  SettingsOfSession,
   versionProtocol,
 } from "./shapes.ts";
 
@@ -296,6 +299,25 @@ describe("the Host", () => {
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.7`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 8, which could not set what a Session is set to",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.8",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.8`,
         );
       }),
   );
@@ -634,6 +656,103 @@ describe("the Host", () => {
               content: new OtherKind({ kind: "Widget" }),
             },
           ],
+        );
+      }),
+  );
+});
+
+// What the Session is set to, as the first update of its own stream tells it.
+const settingsOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+describe("what a Session is set to", () => {
+  it.effect(
+    "a new Session is on Full access with Plan off, and with no Harness Adapter nothing is declared",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
+
+        const [, sessionId] = yield* projectAndTwoSessions(host);
+        const opened = yield* asClient(host, (client) =>
+          settingsOf(client, SessionId.make(sessionId ?? "")),
+        );
+
+        assert.deepStrictEqual(
+          opened,
+          new SettingsOfSession({
+            settings: new SessionSettings({ permissionMode: "fullAccess", plan: false }),
+            declared: new HarnessDeclarations({ permissionModes: [], plan: false }),
+          }),
+        );
+      }),
+  );
+
+  it.effect("refuses a value the Harness Adapter does not declare, with the reason", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
+      const [, id] = yield* projectAndTwoSessions(host);
+      const sessionId = SessionId.make(id ?? "");
+
+      const { mode, plan, after } = yield* asClient(host, (client) =>
+        Effect.gen(function* () {
+          const mode = yield* Effect.flip(
+            client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" }),
+          );
+          const plan = yield* Effect.flip(client.ChangeSessionSettings({ sessionId, plan: true }));
+          return { mode, plan, after: yield* settingsOf(client, sessionId) };
+        }),
+      );
+
+      assert.strictEqual(mode._tag === "SettingsRefused" ? mode.reason : mode._tag, "notDeclared");
+      assert.include(mode.message, "does not declare the Permission Mode askForApproval");
+      assert.strictEqual(plan._tag === "SettingsRefused" ? plan.reason : plan._tag, "notDeclared");
+      assert.include(plan.message, "does not declare Plan");
+      assert.deepStrictEqual(
+        after.settings,
+        new SessionSettings({ permissionMode: "fullAccess", plan: false }),
+      );
+    }),
+  );
+
+  it.effect("refuses the settings of a Session it does not have", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
+      const sessionId = SessionId.make("no-such-session");
+
+      const { changed, opened } = yield* asClient(host, (client) =>
+        Effect.all({
+          opened: Effect.flip(client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead)),
+          changed: Effect.flip(client.ChangeSessionSettings({ sessionId, plan: false })),
+        }),
+      );
+
+      assert.strictEqual(opened._tag, "SessionNotFound");
+      assert.strictEqual(
+        changed._tag === "SettingsRefused" ? changed.reason : changed._tag,
+        "sessionNotFound",
+      );
+    }),
+  );
+
+  it.effect(
+    "a Session saved before DM Bench kept Permission Modes is on Full access with Plan off",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [, older] = yield* Effect.scoped(
+          Effect.flatMap(
+            hostOn(dataFolder, { migrations: coreMigrations.slice(0, 6) }),
+            projectAndTwoSessions,
+          ),
+        );
+
+        const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
+          settingsOf(client, SessionId.make(older ?? "")),
+        );
+
+        assert.deepStrictEqual(
+          opened.settings,
+          new SessionSettings({ permissionMode: "fullAccess", plan: false }),
         );
       }),
   );

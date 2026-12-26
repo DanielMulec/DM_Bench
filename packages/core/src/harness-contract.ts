@@ -8,6 +8,7 @@ import type { Stream } from "effect";
 import type {
   ItemClosing,
   ItemContent,
+  PermissionMode,
   RequestAnswer,
   SessionItemId,
   StopReason,
@@ -34,6 +35,10 @@ export interface TurnStart {
   readonly message: { readonly id: SessionItemId; readonly text: string };
   /** The Harness Conversation to resume, or null to start a new one. */
   readonly resume: ResumedConversation | null;
+  /** The Session's Permission Mode, one the Harness Adapter declares. */
+  readonly permissionMode: PermissionMode;
+  /** Whether Plan is on in the Session; only when the Harness Adapter declares Plan. */
+  readonly plan: boolean;
 }
 
 /**
@@ -149,6 +154,10 @@ export interface HarnessAdapter {
    * the interface names when a Harness Conversation is gone.
    */
   readonly conversationRetentionSetting: string;
+  /** The Permission Modes the Harness has, in the order the interface offers them. */
+  readonly permissionModes: ReadonlyArray<PermissionMode>;
+  /** Whether the Harness has Plan, under which it plans first and changes nothing. */
+  readonly plan: boolean;
   /**
    * Starts a Turn and streams what the Harness reports until the Turn ends, taking the
    * Turn's `inputs` while it runs. A Harness Request is reported as an open Session Item, and

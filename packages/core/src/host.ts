@@ -21,6 +21,7 @@ import { Projects } from "./projects.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
 import { SessionRecords } from "./session-records.ts";
+import { Settings } from "./settings.ts";
 import {
   Access,
   AccessRefused,
@@ -193,6 +194,7 @@ export const startHost = Effect.fn("startHost")(function* (
       const identity = yield* HostIdentity;
       const records = yield* SessionRecords;
       const sending = yield* Sending;
+      const settings = yield* Settings;
       return HostRpcs.of({
         DescribeHost: () => identity.describe,
         ListProjects: () => projects.list,
@@ -202,6 +204,8 @@ export const startHost = Effect.fn("startHost")(function* (
         SendMessage: (message) => sending.send(message),
         StopTurn: ({ sessionId }) => sending.stop(sessionId),
         AnswerRequest: (answer) => sending.answer(answer),
+        OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
+        ChangeSessionSettings: (change) => sending.changeSettings(change),
       });
     }),
   );
@@ -213,6 +217,7 @@ export const startHost = Effect.fn("startHost")(function* (
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
       Layer.provide([Sending.layer, HostIdentity.layer]),
+      Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),
       Layer.provide([database, Layer.succeed(HarnessSlot)(harnessSlotOf(options.modules))]),

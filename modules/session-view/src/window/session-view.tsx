@@ -1,9 +1,9 @@
 /**
  * The session view, variant A of the prototype ("answer first"): one centred column, the
  * user's message as a bubble on the right, each Turn with its work and its answer as plain
- * text, and the message box at the bottom, whose place a Harness Request that waits for the
- * user's answer takes. The list follows its end while it grows, until the user scrolls up,
- * and again once the user is back at the end.
+ * text, and the message box at the bottom, with what the Session is set to, whose place a
+ * Harness Request that waits for the user's answer takes. The list follows its end while it
+ * grows, until the user scrolls up, and again once the user is back at the end.
  */
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { WindowClient } from "@dm-bench/core/client";
@@ -12,7 +12,12 @@ import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import { MessageScroller } from "@dm-bench/ui/message-scroller";
-import type { RequestAnswer, SessionItem, SessionItemId } from "@dm-bench/core/shapes";
+import type {
+  RequestAnswer,
+  SessionItem,
+  SessionItemId,
+  SettingsOfSession,
+} from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -25,8 +30,16 @@ import {
   turnRunning,
   waitingRequest,
 } from "../client.ts";
-import type { ConnectionFailure, NotAnswered, NotSent, ShownEntry } from "../client.ts";
+import type {
+  ConnectionFailure,
+  NotAnswered,
+  NotChanged,
+  NotSent,
+  SettingsChange,
+  ShownEntry,
+} from "../client.ts";
 import { RequestCard } from "./request-card.tsx";
+import { SettingsControls } from "./settings-controls.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
 
@@ -76,22 +89,31 @@ const Entry = ({
 type FailedRequest =
   | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
-  | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure };
+  | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure }
+  | { readonly _tag: "NotChanged"; readonly why: NotChanged };
 
 const unreachableTexts = {
   NotSent: "session.notSent.unreachable",
   NotAnswered: "session.notAnswered.unreachable",
   NotStopped: "session.notStopped.unreachable",
+  NotChanged: "session.notChanged.unreachable",
 } as const;
 
 // The Host's reason for a refusal, in DM Bench's words.
 const refusalText = (failed: FailedRequest): string | undefined => {
-  if (failed._tag === "NotSent" && failed.why._tag === "Refused") {
-    return text(`session.refused.${failed.why.reason}`);
+  if (failed.why._tag !== "Refused") {
+    return undefined;
   }
-  return failed._tag === "NotAnswered" && failed.why._tag === "Refused"
-    ? text(`session.answerRefused.${failed.why.reason}`)
-    : undefined;
+  switch (failed._tag) {
+    case "NotSent":
+      return text(`session.refused.${failed.why.reason}`);
+    case "NotAnswered":
+      return text(`session.answerRefused.${failed.why.reason}`);
+    case "NotChanged":
+      return text(`session.settingsRefused.${failed.why.reason}`);
+    case "NotStopped":
+      return undefined;
+  }
 };
 
 const failedRequestText = (failed: FailedRequest): string => {
@@ -114,21 +136,27 @@ const failureOf = <E,>(
     : { _tag: "NotReached", detail: String(exit.cause) };
 };
 
-// The message box, with Stop beside Send while a Turn runs.
+// The message box, with what the Session is set to below the text, and Stop beside Send
+// while a Turn runs.
 const MessageBox = ({
   draft,
   harness,
   onDraft,
   onKeyDown,
+  onSettings,
   onStop,
   running,
+  settings,
 }: {
   readonly draft: string;
   readonly harness: MainViewProps["harness"];
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  readonly onSettings: (change: SettingsChange) => void;
   readonly onStop: () => void;
   readonly running: boolean;
+  /** What the Session is set to, once the Host has told it. */
+  readonly settings: SettingsOfSession | undefined;
 }) => (
   <>
     {running ? (
@@ -136,7 +164,7 @@ const MessageBox = ({
         {text("session.turnRunning")}
       </p>
     ) : null}
-    <div className="flex items-end gap-2 rounded-xl border border-border p-2">
+    <div className="flex flex-col gap-2 rounded-xl border border-border p-2">
       <textarea
         aria-label={text("session.messageBox")}
         placeholder={
@@ -148,16 +176,27 @@ const MessageBox = ({
         value={draft}
         onChange={(event) => onDraft(event.target.value)}
         onKeyDown={onKeyDown}
-        className="min-h-10 flex-1 resize-none bg-transparent px-1 text-sm outline-none"
+        className="min-h-10 resize-none bg-transparent px-1 text-sm outline-none"
       />
-      {running ? (
-        <Button type="button" variant="outline" onClick={onStop}>
-          {text("session.stop")}
-        </Button>
-      ) : null}
-      <Button type="submit" disabled={running}>
-        {text("session.send")}
-      </Button>
+      <div className="flex items-center gap-2">
+        {settings === undefined ? null : (
+          <SettingsControls
+            shown={settings}
+            lockedBecause={running ? text("session.settings.turnRunning") : undefined}
+            onChange={onSettings}
+          />
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {running ? (
+            <Button type="button" variant="outline" onClick={onStop}>
+              {text("session.stop")}
+            </Button>
+          ) : null}
+          <Button type="submit" disabled={running}>
+            {text("session.send")}
+          </Button>
+        </div>
+      </div>
     </div>
   </>
 );
@@ -183,6 +222,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       startSession: () => newSession(),
       starting: AsyncResult.isWaiting(useAtomValue(startSession)),
     };
+    const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
+    const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
     const [draft, setDraft] = useState("");
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     // The request an answer or a stop is on its way for, until the Host has taken it.
@@ -212,6 +253,14 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       const stopped = await stopTurn();
       if (Exit.isFailure(stopped)) {
         setFailed({ _tag: "NotStopped", why: failureOf(stopped) });
+      }
+    };
+
+    const changeSettings = async (change: SettingsChange) => {
+      setFailed(undefined);
+      const changed = await setSettings(change);
+      if (Exit.isFailure(changed)) {
+        setFailed({ _tag: "NotChanged", why: failureOf(changed) });
       }
     };
 
@@ -291,6 +340,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               onKeyDown={onKeyDown}
               running={running}
               onStop={() => void stop()}
+              settings={settings}
+              onSettings={(change) => void changeSettings(change)}
             />
           )}
         </form>

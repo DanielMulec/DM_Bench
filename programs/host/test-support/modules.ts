@@ -5,7 +5,12 @@
  */
 import type { HostModule } from "@dm-bench/core/host";
 import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
-import { recordedMessages, replayRecording } from "@dm-bench/harness-claude-code/recordings";
+import {
+  recordedMessages,
+  recordedSettings as recordedSettingsOf,
+  replayRecording,
+} from "@dm-bench/harness-claude-code/recordings";
+import type { SessionSettings } from "@dm-bench/core/shapes";
 
 /** The Modules of a test Host whose Harness answers with the recording of that name. */
 export const replayingHostModules = (recording: string): ReadonlyArray<HostModule> => [
@@ -25,6 +30,14 @@ export const plainTextAnswer = "plain-text-answer";
 
 /** The messages the user sent in the recording, one per Turn, which a test sends to play it. */
 export { recordedMessages } from "@dm-bench/harness-claude-code/recordings";
+
+/** What a Session is set to for the recording to play: the mode it was made in. */
+export const recordedSettings = (
+  recording: string,
+): Pick<SessionSettings, "permissionMode" | "plan"> => {
+  const { permissionMode, plan } = recordedSettingsOf(recording);
+  return { permissionMode, plan };
+};
 
 /** The message the user sent in the recording's first Turn. */
 export const recordedMessage = (recording: string): string => recordedMessages(recording)[0] ?? "";

@@ -1,7 +1,8 @@
 /**
  * The journey of the Host's connection against the real Claude Code, for the live check and
  * for making a recording: a Host on a throwaway Data Folder with the Claude Code Harness
- * Adapter, a Project for an empty scratch folder, a Session and its messages, each sent once
+ * Adapter, a Project for an empty scratch folder, a Session set to the Permission Mode and
+ * Plan asked for, and its messages, each sent once
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
  * user while its answer streams if asked, the Harness Conversation's own file moved away
  * before the second Turn if asked, each Harness Request answered as told; then the
@@ -12,13 +13,20 @@ import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { Allow, Deny, SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
+import type {
+  Allow,
+  Deny,
+  PermissionMode,
+  SessionId,
+  SessionUpdate,
+  WholeSession,
+} from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Clock, Data, Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import type { PlatformError } from "effect";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -97,6 +105,15 @@ class NoConversationNamed extends Data.TaggedError("NoConversationNamed")<{
 export type RequestReply = Allow | Deny | "stop";
 
 export interface JourneyOptions {
+  /** The Permission Mode the Session is set to before its first message; its own when not named. */
+  readonly permissionMode?: PermissionMode;
+  /** Whether Plan is on in the Session; off when not named. */
+  readonly plan?: boolean;
+  /**
+   * Rules of Claude Code's own that ask about a tool, such as `Write`, written into the
+   * scratch folder's own settings of Claude Code, as a user's settings would hold them.
+   */
+  readonly askRules?: ReadonlyArray<string>;
   /** How each Harness Request is answered once it is open; none is answered when not named. */
   readonly reply?: RequestReply;
   /**
@@ -145,7 +162,10 @@ export interface JourneyResult {
   readonly afterRestart: WholeSession | undefined;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
-  /** What the scratch folder, empty at first, held after the Host stopped. */
+  /**
+   * What the scratch folder, empty at first but for Claude Code's settings that `askRules`
+   * wrote, held after the Host stopped.
+   */
   readonly inWorkingFolder: ReadonlyArray<string>;
 }
 
@@ -282,6 +302,13 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
   const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  if (options.askRules !== undefined) {
+    mkdirSync(join(workingFolder, ".claude"));
+    writeFileSync(
+      join(workingFolder, ".claude", "settings.local.json"),
+      JSON.stringify({ permissions: { ask: options.askRules } }),
+    );
+  }
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   // Claude Code keeps a conversation in a file named by its id, in a folder of its projects
   // named after the working folder's real path.
@@ -309,6 +336,13 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const client = yield* connectToHost({ url: host.url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
+      yield* client.ChangeSessionSettings({
+        sessionId: session.id,
+        ...(options.permissionMode === undefined
+          ? null
+          : { permissionMode: options.permissionMode }),
+        ...(options.plan === undefined ? null : { plan: options.plan }),
+      });
       return {
         sessionId: session.id,
         ...(yield* sendEach(client, session.id, messages, options, loseConversation)),

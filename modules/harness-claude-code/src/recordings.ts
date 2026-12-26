@@ -5,14 +5,14 @@
  * sign-in; the time between its lines passes on Effect's clock, so that a test moves it.
  *
  * A recording is a JSON Lines file in `recordings/`: `{"about": …}` first, then for each
- * query, one Turn, `{"query": …}` with the conversation it resumed, one `{"t": …, "in": …}`
- * for each message handed in, one `{"t": …, "out": …}` for each message delivered, one
+ * query, one Turn, `{"query": …}` with the conversation it resumed and the mode Claude Code
+ * was started in, one `{"t": …, "in": …}` for each message handed in, one `{"t": …, "out": …}`
+ * for each message delivered, one
  * `{"t": …, "ask": …, "answer": …}` for each time Claude Code asked whether a tool may run,
  * with the Harness Adapter's answer, and `{"t": …, "answered": …}` where that answer was
  * given, and one `{"t": …, "call": …}` for each call the Harness Adapter made to Claude Code
  * while it ran, such as `"interrupt"`, `t` in milliseconds since the query started. An ask
- * without its `answered` line was answered at once, or never when its answer is null. A
- * recording of one query may leave out its `{"query": …}` line.
+ * without its `answered` line was answered at once, or never when its answer is null.
  * `recordings/README.md` says how a recording is made.
  */
 import type {
@@ -25,16 +25,24 @@ import { Clock, Duration, Effect, Queue, Schema, Stream } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { SessionSettings } from "@dm-bench/core/shapes";
+
 import { AgentSdkFailed } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, QueryParams } from "./agent-sdk.ts";
+import { modeOptions, permissionModes } from "./modes.ts";
 
 /** The folder that holds the recordings. */
 export const recordingsFolder = join(import.meta.dirname, "../recordings");
 
-/** The conversation a query resumed, and where, as the Harness Adapter handed them in. */
+/**
+ * The conversation a query resumed, and where, and the mode Claude Code was started in, with
+ * whether bypassing its permissions was permitted, as the Harness Adapter handed them in.
+ */
 const QueryStart = Schema.Struct({
   resume: Schema.NullOr(Schema.String),
   resumeSessionAt: Schema.NullOr(Schema.String),
+  permissionMode: Schema.NullOr(Schema.String),
+  allowDangerouslySkipPermissions: Schema.Boolean,
 });
 type QueryStart = typeof QueryStart.Type;
 
@@ -187,15 +195,11 @@ interface RecordedQuery {
   readonly entries: ReadonlyArray<Played>;
 }
 
-const newConversation: QueryStart = { resume: null, resumeSessionAt: null };
-
 // The queries of a recording, each with the lines that follow its start.
 const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> =>
   entries.reduce<Array<{ start: QueryStart; entries: Array<Played> }>>((queries, entry) => {
     if ("query" in entry) {
       queries.push({ start: entry.query, entries: [] });
-    } else if (queries.length === 0) {
-      queries.push({ start: newConversation, entries: [entry] });
     } else {
       queries.at(-1)?.entries.push(entry);
     }
@@ -205,16 +209,45 @@ const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> 
 const startOf = (options: {
   readonly resume?: string | undefined;
   readonly resumeSessionAt?: string | undefined;
+  readonly permissionMode?: string | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
 }): QueryStart => ({
   resume: options.resume ?? null,
   resumeSessionAt: options.resumeSessionAt ?? null,
+  permissionMode: options.permissionMode ?? null,
+  allowDangerouslySkipPermissions: options.allowDangerouslySkipPermissions ?? false,
 });
 
 /**
+ * What a Session is set to for the recording's first query to play: the settings under which
+ * the Harness Adapter starts Claude Code in the mode the recording was made in. Under Plan,
+ * every Permission Mode but Full access starts Claude Code alike; the first of them is given.
+ */
+export const recordedSettings = (name: string): SessionSettings => {
+  const first = queriesOf(readRecording(name))[0]?.start;
+  const fits = (settings: SessionSettings) => {
+    const started = startOf(modeOptions(settings));
+    return (
+      started.permissionMode === first?.permissionMode &&
+      started.allowDangerouslySkipPermissions === first.allowDangerouslySkipPermissions
+    );
+  };
+  const found = [false, true]
+    .flatMap((plan) =>
+      permissionModes.map((permissionMode) => new SessionSettings({ permissionMode, plan })),
+    )
+    .find(fits);
+  if (found === undefined) {
+    throw new Error(`The recording ${name} was made in a mode DM Bench does not start.`);
+  }
+  return found;
+};
+
+/**
  * An Agent SDK that plays the recording with that name: a query plays the recorded query
- * that resumed the same conversation at the same place, and fails when the recording has no
- * such query. It reads each message handed in where the recording took one and fails when
- * that message is not the recorded one, asks the Harness Adapter about a tool where Claude
+ * that resumed the same conversation at the same place, with Claude Code started in the same
+ * mode, and fails when the recording has no such query. It reads each message handed in
+ * where the recording took one and fails when that message is not the recorded one, asks the Harness Adapter about a tool where Claude
  * Code asked, waits for its answer where the recording took it and fails when the answer is
  * not the recorded one, waits for the Harness Adapter's call where the recording holds one,
  * and delivers the recorded messages at their times. As Claude Code does, an interrupt and

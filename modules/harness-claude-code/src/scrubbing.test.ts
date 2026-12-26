@@ -9,7 +9,8 @@ import { join } from "node:path";
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import { readRecording, recordingsFolder } from "./recordings.ts";
+import { modeOptions } from "./modes.ts";
+import { readRecording, recordedSettings, recordingsFolder } from "./recordings.ts";
 import { leakedPaths, tidied } from "./scrubbing.ts";
 
 // The first line of a recording: the version of Claude Code it was made from, or how and why
@@ -47,6 +48,24 @@ describe("the committed recordings", () => {
       );
       const { about } = decodeAbout(first);
       assert.notStrictEqual(about.claudeCode === undefined, about.writtenByHand === undefined);
+    });
+
+    it(`${name} names, for each query, the mode Claude Code reports it started in`, () => {
+      let named: string | null | undefined;
+      const reported: Array<readonly [string | null | undefined, string]> = [];
+      for (const entry of readRecording(name)) {
+        if ("query" in entry) {
+          named = entry.query.permissionMode;
+        } else if ("out" in entry && entry.out.type === "system" && entry.out.subtype === "init") {
+          reported.push([named, entry.out.permissionMode]);
+        }
+      }
+      assert.isAbove(reported.length, 0);
+      for (const [query, init] of reported) {
+        assert.strictEqual(query, init);
+      }
+      // The settings a test gives its Session start Claude Code in that mode.
+      assert.strictEqual(modeOptions(recordedSettings(name)).permissionMode, reported[0]?.[0]);
     });
 
     it(`${name} names no path of the Mac it was made on`, () => {

@@ -1,8 +1,10 @@
 /**
  * Sending a message, directly: the Host saves the user's message as a Session Item under the
  * id its Client made, starts a Turn in the Project's folder and hands the message to the
- * Harness under that id. The Turn it started takes its inputs from here while it runs: the
- * user's answers to its Harness Requests and the user's stop.
+ * Harness under that id, with what the Session is set to. The Turn it started takes its inputs
+ * from here while it runs: the user's answers to its Harness Requests and the user's stop.
+ * What a Session is set to is changed here too, so that a change and a Turn's start never
+ * cross.
  */
 import {
   Clock,
@@ -27,22 +29,28 @@ import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
+import { Settings } from "./settings.ts";
 import {
   AnswerRefused,
   Deny,
   PermissionAnswer,
   SendRefused,
+  SessionSettings,
+  SettingsRefused,
   TurnId,
   UserMessage,
 } from "./shapes.ts";
 import type {
   AnswerRefusal,
+  HarnessDeclarations,
   HarnessRequest,
+  PermissionMode,
   RequestAnswer,
   SendRefusal,
   SessionId,
   SessionItem,
   SessionItemId,
+  SettingsRefusal,
 } from "./shapes.ts";
 import { runTurn } from "./turns.ts";
 
@@ -66,6 +74,13 @@ export interface Answer {
   readonly answer: RequestAnswer;
 }
 
+/** A change of what a Session is set to; what it does not name stays as it is. */
+export interface SettingsChange {
+  readonly sessionId: SessionId;
+  readonly permissionMode?: PermissionMode;
+  readonly plan?: boolean;
+}
+
 /** How long the Host waits, when it stops, for its running Turns to stop their Harness. */
 const stopGrace = Duration.seconds(10);
 
@@ -74,6 +89,9 @@ const refuse = (reason: SendRefusal, message: string) =>
 
 const refuseAnswer = (reason: AnswerRefusal, message: string) =>
   Effect.fail(new AnswerRefused({ reason, message }));
+
+const refuseSettings = (reason: SettingsRefusal, message: string) =>
+  Effect.fail(new SettingsRefused({ reason, message }));
 
 /** Whether the request offers the answer: each variant of a Harness Request offers its own. */
 const offers = (request: HarnessRequest, answer: RequestAnswer): boolean => {
@@ -127,6 +145,25 @@ const waitingTurn = (
     : Effect.succeed(last);
 };
 
+/**
+ * Why the change names a value the Harness Adapter does not declare, or undefined when it
+ * names none. Plan can always be off; it can be on only where the Harness Adapter declares it.
+ */
+const undeclaredIn = (
+  change: SettingsChange,
+  declared: HarnessDeclarations,
+): string | undefined => {
+  if (
+    change.permissionMode !== undefined &&
+    !declared.permissionModes.includes(change.permissionMode)
+  ) {
+    return `The Harness Adapter does not declare the Permission Mode ${change.permissionMode}.`;
+  }
+  return change.plan === true && !declared.plan
+    ? "The Harness Adapter does not declare Plan."
+    : undefined;
+};
+
 const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
   conversation.conversationId === null
     ? null
@@ -143,6 +180,11 @@ export class Sending extends Context.Service<
     readonly stop: (sessionId: SessionId) => Effect.Effect<void>;
     /** Hands the user's answer to the Turn that waits on the Harness Request. */
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
+    /**
+     * Changes what the Session is set to, from its next Turn on. It is refused while a Turn
+     * runs in the Session and for a value the Harness Adapter does not declare.
+     */
+    readonly changeSettings: (change: SettingsChange) => Effect.Effect<void, SettingsRefused>;
   }
 >()("dm-bench/core/Sending") {
   static readonly layer = Layer.effect(
@@ -151,6 +193,7 @@ export class Sending extends Context.Service<
       const slot = yield* HarnessSlot;
       const projects = yield* Projects;
       const records = yield* SessionRecords;
+      const settings = yield* Settings;
       // The running Turns, in a scope of their own. When the Host stops, each is told to stop
       // its Harness, and the Host waits for them a limited time only: the closing goes on by
       // itself while the Host ends.
@@ -202,8 +245,19 @@ export class Sending extends Context.Service<
         return { harness: slot.value, folder: found.value.folder };
       });
 
+      // What the Session is set to, read as its Turn starts; no change crosses it.
+      const settingsFor = (sessionId: SessionId) =>
+        Effect.flatMap(
+          settings.of(sessionId),
+          Option.match({
+            onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
+            onSome: Effect.succeed,
+          }),
+        );
+
       const take = Effect.fn("Sending.take")(function* (message: Message) {
         const { folder, harness } = yield* check(message);
+        const setTo = yield* settingsFor(message.sessionId);
         // The Session's Harness Conversation on this Harness is resumed; a Session without
         // one starts a new one.
         const conversation = Option.getOrElse(
@@ -254,6 +308,8 @@ export class Sending extends Context.Service<
             workingFolder: folder,
             message: { id: message.itemId, text: message.text },
             resume: resumeOf(conversation),
+            permissionMode: setTo.permissionMode,
+            plan: setTo.plan,
           },
           inputs: Stream.fromQueue(inputs),
           turn,
@@ -314,7 +370,33 @@ export class Sending extends Context.Service<
 
       const answer = (given: Answer) => taking.withPermit(takeAnswer(given));
 
-      return Sending.of({ send, stop, answer });
+      const takeSettings = Effect.fnUntraced(function* (change: SettingsChange) {
+        const current = yield* settings.of(change.sessionId);
+        if (Option.isNone(current)) {
+          return yield* refuseSettings("sessionNotFound", "The Host has no such Session.");
+        }
+        if (yield* records.hasOpenTurn(change.sessionId)) {
+          return yield* refuseSettings(
+            "turnRunning",
+            "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
+          );
+        }
+        const notDeclared = undeclaredIn(change, settings.declared);
+        if (notDeclared !== undefined) {
+          return yield* refuseSettings("notDeclared", notDeclared);
+        }
+        const changed = new SessionSettings({
+          permissionMode: change.permissionMode ?? current.value.permissionMode,
+          plan: change.plan ?? current.value.plan,
+        });
+        yield* settings.save(change.sessionId, changed);
+      });
+
+      // Under the same permit as a message, so that no Turn starts between the check and the
+      // save.
+      const changeSettings = (change: SettingsChange) => taking.withPermit(takeSettings(change));
+
+      return Sending.of({ send, stop, answer, changeSettings });
     }),
   );
 }

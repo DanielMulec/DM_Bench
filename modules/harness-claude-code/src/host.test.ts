@@ -12,11 +12,14 @@ import {
   Approve,
   ConversationGone,
   Deny,
+  HarnessDeclarations,
   HarnessMissing,
   ItemSubagent,
   NotSignedIn,
   Permission,
   SessionItemId,
+  SessionSettings,
+  SettingsOfSession,
   ToolCall,
   TurnUsage,
   UsageLimit,
@@ -54,7 +57,12 @@ import {
   stopLimit,
 } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
-import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
+import {
+  readRecording,
+  recordedMessages,
+  recordedSettings,
+  replayRecording,
+} from "./recordings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const plainTextAnswer = "plain-text-answer";
@@ -220,10 +228,18 @@ const playToTheEnd = Effect.fnUntraced(function* (
 const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   openRequestsIn(received).length > 0;
 
-const startSession = (client: HostClient) =>
+/**
+ * Starts a Session and sets it to what the recording needs to play: the mode Claude Code was
+ * started in when it was made. The recordings made before DM Bench had Permission Modes were
+ * all made under "Ask for approval".
+ */
+const startSession = (client: HostClient, recording: string = plainTextAnswer) =>
   Effect.gen(function* () {
     const project = yield* client.ProjectForFolder({ folder });
-    return (yield* client.StartSession({ projectId: project.id })).id;
+    const { id } = yield* client.StartSession({ projectId: project.id });
+    const { permissionMode, plan } = recordedSettings(recording);
+    yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
+    return id;
   });
 
 const send = (client: HostClient, sessionId: SessionId, text: string = recorded.message) =>
@@ -242,7 +258,7 @@ const playedSession = Effect.fnUntraced(function* (
   recording = plainTextAnswer,
   answer?: RequestAnswer,
 ) {
-  const sessionId = yield* startSession(client);
+  const sessionId = yield* startSession(client, recording);
   const follower = yield* follow(client, sessionId);
   const itemId = yield* send(client, sessionId, recordedOf(recording).message);
   const steps = yield* playToTheEnd(
@@ -802,7 +818,7 @@ describe("the Claude Code Harness Adapter", () => {
         const { sessionId, stopped } = yield* Effect.scoped(
           Effect.gen(function* () {
             const client = yield* connect(yield* hostOnUsageLimit);
-            const sessionId = yield* startSession(client);
+            const sessionId = yield* startSession(client, usageLimit);
             const follower = yield* follow(client, sessionId);
             yield* send(client, sessionId, message);
             yield* playToTheEnd(client, sessionId, follower);
@@ -838,7 +854,7 @@ describe("the Claude Code Harness Adapter", () => {
         const sessionId = yield* Effect.scoped(
           Effect.gen(function* () {
             const client = yield* connect(yield* hostOnGone);
-            const sessionId = yield* startSession(client);
+            const sessionId = yield* startSession(client, conversationGone);
             const follower = yield* follow(client, sessionId);
             yield* send(client, sessionId, first);
             yield* playToTheEnd(client, sessionId, follower);
@@ -1395,7 +1411,7 @@ const requestsIn = (items: ReadonlyArray<SessionItem> | undefined) =>
  * open; the Session as saved then.
  */
 const waitingSession = Effect.fnUntraced(function* (client: HostClient, recording: string) {
-  const sessionId = yield* startSession(client);
+  const sessionId = yield* startSession(client, recording);
   const follower = yield* follow(client, sessionId);
   yield* send(client, sessionId, recordedOf(recording).message);
   yield* playToTheEnd(client, sessionId, follower, { until: requestOpen });
@@ -1873,6 +1889,307 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
           ["completed", "completed"],
         );
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+      }),
+  );
+});
+
+const acceptEditsWrite = "accept-edits-write";
+const fullAccessWrite = "full-access-write";
+const fullAccessAsk = "full-access-ask";
+const planWrite = "plan-write";
+
+// What the Session is set to, as the first update of its own stream tells it.
+const settingsOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+/** The Agent SDK of a recording, which notes the mode each query starts Claude Code in. */
+const modeNoting = (sdk: AgentSdk) => {
+  const started: Array<{ readonly permissionMode: unknown; readonly bypass: unknown }> = [];
+  const noting: AgentSdk = {
+    query: (params) =>
+      Effect.andThen(
+        Effect.sync(() =>
+          started.push({
+            permissionMode: params.options.permissionMode,
+            bypass: params.options.allowDangerouslySkipPermissions,
+          }),
+        ),
+        sdk.query(params),
+      ),
+  };
+  return { sdk: noting, started };
+};
+
+// Every choice of a Session: each Permission Mode, with Plan off and on.
+const everyChoice = [false, true].flatMap((plan) =>
+  (["askForApproval", "acceptEdits", "approveForMe", "fullAccess"] as const).map(
+    (permissionMode) => ({ permissionMode, plan }),
+  ),
+);
+
+describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "declares the four Permission Modes and Plan; a new Session is on Full access with Plan off",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const project = yield* client.ProjectForFolder({ folder });
+        const session = yield* client.StartSession({ projectId: project.id });
+
+        const opened = yield* settingsOf(client, session.id);
+
+        assert.deepStrictEqual(
+          opened,
+          new SettingsOfSession({
+            settings: new SessionSettings({ permissionMode: "fullAccess", plan: false }),
+            declared: new HarnessDeclarations({
+              permissionModes: ["askForApproval", "acceptEdits", "approveForMe", "fullAccess"],
+              plan: true,
+            }),
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "saves a pick with its Session, for that Session only, and keeps it after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { other, picked } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder));
+            const project = yield* client.ProjectForFolder({ folder });
+            const picked = yield* client.StartSession({ projectId: project.id });
+            const other = yield* client.StartSession({ projectId: project.id });
+            yield* client.ChangeSessionSettings({
+              sessionId: picked.id,
+              permissionMode: "acceptEdits",
+            });
+            yield* client.ChangeSessionSettings({ sessionId: picked.id, plan: true });
+            return { picked: picked.id, other: other.id };
+          }),
+        );
+
+        const client = yield* connect(yield* hostOn(dataFolder));
+        const after = yield* settingsOf(client, picked);
+        const untouched = yield* settingsOf(client, other);
+
+        assert.deepStrictEqual(
+          after.settings,
+          new SessionSettings({ permissionMode: "acceptEdits", plan: true }),
+        );
+        assert.deepStrictEqual(
+          untouched.settings,
+          new SessionSettings({ permissionMode: "fullAccess", plan: false }),
+        );
+      }),
+  );
+
+  it.effect("tells a change to a Client that follows the Session's settings, as it happens", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+      const project = yield* client.ProjectForFolder({ folder });
+      const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+      const received = yield* Queue.unbounded<SettingsOfSession>();
+      yield* client.OpenSessionSettings({ sessionId }).pipe(
+        Stream.runForEach((update) => Queue.offer(received, update)),
+        Effect.forkScoped,
+      );
+      const first = yield* Queue.take(received);
+
+      yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+      const second = yield* Queue.take(received);
+      yield* client.ChangeSessionSettings({ sessionId, plan: true });
+      const third = yield* Queue.take(received);
+
+      assert.deepStrictEqual(
+        [first, second, third].map(({ settings }) => [settings.permissionMode, settings.plan]),
+        [
+          ["fullAccess", false],
+          ["askForApproval", false],
+          ["askForApproval", true],
+        ],
+      );
+      assert.deepStrictEqual(third.declared, first.declared);
+    }),
+  );
+
+  it.effect(
+    "refuses a change while a Turn runs in the Session, with the reason, and takes it once the Turn has ended",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+
+        const refusedMode = yield* Effect.flip(
+          client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" }),
+        );
+        const refusedPlan = yield* Effect.flip(
+          client.ChangeSessionSettings({ sessionId, plan: true }),
+        );
+        const during = yield* settingsOf(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        const takenAfter = yield* Effect.exit(
+          client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" }),
+        );
+
+        for (const refused of [refusedMode, refusedPlan]) {
+          assert.strictEqual(
+            refused._tag === "SettingsRefused" ? refused.reason : refused._tag,
+            "turnRunning",
+          );
+          assert.include(refused.message, "Turn is running");
+        }
+        assert.deepStrictEqual(
+          during.settings,
+          new SessionSettings({ permissionMode: "askForApproval", plan: false }),
+        );
+        assert.isTrue(Exit.isSuccess(takenAfter));
+        assert.strictEqual(
+          (yield* settingsOf(client, sessionId)).settings.permissionMode,
+          "fullAccess",
+        );
+      }),
+  );
+
+  it.effect(
+    "starts each Turn of Claude Code in the mode of the Session's pick, in its plan mode when Plan is on, and permits bypassing on Full access",
+    () =>
+      Effect.gen(function* () {
+        const noting = modeNoting(replayRecording(plainTextAnswer));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: noting.sdk }),
+        );
+        const project = yield* client.ProjectForFolder({ folder });
+
+        for (const choice of everyChoice) {
+          const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+          yield* client.ChangeSessionSettings({ sessionId, ...choice });
+          const follower = yield* follow(client, sessionId);
+          yield* send(client, sessionId);
+          yield* playToTheEnd(client, sessionId, follower);
+        }
+
+        assert.deepStrictEqual(noting.started, [
+          { permissionMode: "default", bypass: undefined },
+          { permissionMode: "acceptEdits", bypass: undefined },
+          { permissionMode: "auto", bypass: undefined },
+          { permissionMode: "bypassPermissions", bypass: true },
+          { permissionMode: "plan", bypass: undefined },
+          { permissionMode: "plan", bypass: undefined },
+          { permissionMode: "plan", bypass: undefined },
+          { permissionMode: "plan", bypass: true },
+        ]);
+      }),
+  );
+
+  it.effect("plays a recording only for the mode it was recorded in", () =>
+    Effect.gen(function* () {
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+      const project = yield* client.ProjectForFolder({ folder });
+      // The Session stays on Full access; the recording was made under "Ask for approval".
+      const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+      const follower = yield* follow(client, sessionId);
+      yield* send(client, sessionId);
+      yield* playToTheEnd(client, sessionId, follower);
+
+      const whole = yield* wholeOf(client, sessionId);
+      assert.strictEqual(whole.turns[0]?.end?.reason, "failed");
+      assert.include(whole.turns[0]?.end?.message ?? "", "has no query that resumes");
+      assert.include(whole.turns[0]?.end?.message ?? "", '"permissionMode":"bypassPermissions"');
+    }),
+  );
+
+  it.effect(
+    'under "Ask for approval" a file-writing tool call asks; under "Accept edits" and under Full access it runs without a request',
+    () =>
+      Effect.gen(function* () {
+        const asking = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(
+              yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
+            );
+            return (yield* waitingSession(client, permissionAllowed)).request;
+          }),
+        );
+        assert.strictEqual(permissionOf(asking)?.tool, "Write");
+
+        for (const recording of [acceptEditsWrite, fullAccessWrite]) {
+          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { recording }));
+          const { whole } = yield* playedSession(client, recording);
+
+          const write = toolCallOf(whole?.items, "Write");
+          assert.deepStrictEqual(requestsIn(whole?.items), [], recording);
+          assert.strictEqual(write?.call.asked, "/scratch/work/notes.txt", recording);
+          assert.strictEqual(write?.item.closing, "completed", recording);
+          assert.isFalse(write?.call.refused, recording);
+          assert.strictEqual(whole?.turns[0]?.end?.reason, "completed", recording);
+        }
+        assert.deepStrictEqual(recordedSettings(acceptEditsWrite).permissionMode, "acceptEdits");
+        assert.deepStrictEqual(recordedSettings(fullAccessWrite).permissionMode, "fullAccess");
+      }),
+  );
+
+  it.effect(
+    "shows a request Claude Code still sends under Full access, which waits for the user's answer",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: fullAccessAsk }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(client, fullAccessAsk);
+
+        // However long the user takes, the Turn waits; nothing answers the request for them.
+        yield* TestClock.adjust("1 minute");
+        const later = yield* wholeOf(client, sessionId);
+        assert.strictEqual(
+          (yield* settingsOf(client, sessionId)).settings.permissionMode,
+          "fullAccess",
+        );
+        assert.strictEqual(permissionOf(request)?.tool, "Write");
+        assert.strictEqual(later.items.find((item) => item.id === request.id)?.closing, null);
+        assert.isNull(later.turns[0]?.end ?? null);
+
+        yield* playToTheEnd(client, sessionId, follower, { answer: new Allow({}) });
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(
+          permissionOf(whole.items.find((item) => item.id === request.id))?.answer,
+          new Allow({}),
+        );
+        assert.strictEqual(toolCallOf(whole.items, "Write")?.item.closing, "completed");
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "with Plan on, Claude Code writes nothing into the Project, and the plan it presents is still answered no",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: planWrite }),
+        );
+
+        const { sessionId, whole } = yield* playedSession(client, planWrite);
+
+        const writes = toolCallsIn(whole?.items ?? []).filter(({ call }) => call.tool === "Write");
+        assert.isTrue(writes.length > 0);
+        assert.isTrue(writes.every(({ call }) => !call.asked.startsWith("/scratch/work")));
+        const plan = toolCallOf(whole?.items, "ExitPlanMode");
+        assert.isTrue(plan?.call.refused);
+        assert.strictEqual(
+          plan?.call.result,
+          "DM Bench cannot ask the user yet, so it answers no to this request.",
+        );
+        assert.deepStrictEqual(requestsIn(whole?.items), []);
+        assert.strictEqual(whole?.turns[0]?.end?.reason, "completed");
+        assert.deepStrictEqual(
+          (yield* settingsOf(client, sessionId)).settings,
+          new SessionSettings({ permissionMode: "fullAccess", plan: true }),
+        );
       }),
   );
 });

@@ -18,6 +18,7 @@ import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
 import type { AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
+import { modeOptions, permissionModes } from "./modes.ts";
 import { Translation } from "./translation.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
@@ -326,7 +327,7 @@ const claudeCodeTurn = (
         options: {
           cwd: start.workingFolder,
           ...resumeOptions(start),
-          permissionMode: "default",
+          ...modeOptions(start),
           canUseTool,
           includePartialMessages: true,
           // A subagent's text and thinking too, not only its tool calls.
@@ -373,6 +374,8 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
     installCommand,
     signInCommand,
     conversationRetentionSetting,
+    permissionModes,
+    plan: true,
     runTurn: runTurn(options.sdk ?? agentSdk),
   };
   return { id: "claude-code", harnessAdapter };

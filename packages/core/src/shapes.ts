@@ -13,9 +13,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * thinking, tool calls and the subagent of a Session Item, version 6 stopping a running Turn,
  * version 7 the Harness Request and answering it, version 8 what stopped a Turn and the
  * Harness's install command, sign-in command and setting for how long it keeps its
- * conversations.
+ * conversations, version 9 what a Session is set to: its Permission Mode and Plan, as a stream
+ * of its own, and changing it.
  */
-export const connectionVersion = 8;
+export const connectionVersion = 9;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -57,6 +58,53 @@ export class Session extends Schema.Class<Session, { readonly brand: unique symb
    * so that of two Sessions the one that changed later always has the later date.
    */
   changedAt: Schema.DateTimeUtcFromMillis,
+}) {}
+
+/**
+ * DM Bench's own Permission Modes: how much a Harness may do without asking the user. Each
+ * Harness Adapter turns them into its Harness's own modes; the interface names them in its
+ * own words.
+ */
+export const PermissionMode = Schema.Literals([
+  "askForApproval",
+  "acceptEdits",
+  "approveForMe",
+  "fullAccess",
+]);
+export type PermissionMode = typeof PermissionMode.Type;
+
+/** What a Session is set to: its Permission Mode and whether Plan is on. */
+export class SessionSettings extends Schema.Class<
+  SessionSettings,
+  { readonly brand: unique symbol }
+>("SessionSettings")({
+  permissionMode: PermissionMode,
+  /** Whether Plan is on: the Harness plans first and changes nothing. */
+  plan: Schema.Boolean,
+}) {}
+
+/**
+ * What the Harness Adapter declares that a Session can be set to: its Permission Modes, in
+ * its order, and whether it has Plan. With no Harness Adapter, nothing is declared.
+ */
+export class HarnessDeclarations extends Schema.Class<
+  HarnessDeclarations,
+  { readonly brand: unique symbol }
+>("HarnessDeclarations")({
+  permissionModes: Schema.Array(PermissionMode),
+  plan: Schema.Boolean,
+}) {}
+
+/**
+ * What a Client gets of what a Session is set to: the settings together with what the
+ * Harness Adapter declares, sent again whenever either changes.
+ */
+export class SettingsOfSession extends Schema.Class<
+  SettingsOfSession,
+  { readonly brand: unique symbol }
+>("SettingsOfSession")({
+  settings: SessionSettings,
+  declared: HarnessDeclarations,
 }) {}
 
 /** The id of a Session Item, unique within its Session. */
@@ -471,6 +519,21 @@ export class AnswerRefused extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+/**
+ * Why a change of what a Session is set to was not taken: there is no such Session, a Turn
+ * is running in it, or the Harness Adapter does not declare the value.
+ */
+export const SettingsRefusal = Schema.Literals(["sessionNotFound", "turnRunning", "notDeclared"]);
+export type SettingsRefusal = typeof SettingsRefusal.Type;
+
+export class SettingsRefused extends Schema.TaggedError<
+  SettingsRefused,
+  { readonly brand: unique symbol }
+>()("SettingsRefused", {
+  reason: SettingsRefusal,
+  message: Schema.String,
+}) {}
+
 export class ProjectNotFound extends Schema.TaggedError<
   ProjectNotFound,
   { readonly brand: unique symbol }
@@ -518,5 +581,22 @@ export const HostRpcs = RpcGroup.make(
   Rpc.make("AnswerRequest", {
     payload: { sessionId: SessionId, itemId: SessionItemId, answer: RequestAnswer },
     error: AnswerRefused,
+  }),
+  // What the Session is set to, with what the Harness Adapter declares, then again whenever
+  // either changes.
+  Rpc.make("OpenSessionSettings", {
+    payload: { sessionId: SessionId },
+    success: SettingsOfSession,
+    error: SessionNotFound,
+    stream: true,
+  }),
+  // Changes what the Session is set to, from its next Turn on; what is not named stays.
+  Rpc.make("ChangeSessionSettings", {
+    payload: {
+      sessionId: SessionId,
+      permissionMode: Schema.optionalKey(PermissionMode),
+      plan: Schema.optionalKey(Schema.Boolean),
+    },
+    error: SettingsRefused,
   }),
 ).middleware(Access);

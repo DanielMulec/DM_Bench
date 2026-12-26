@@ -8,7 +8,7 @@ import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { SessionId } from "@dm-bench/core/shapes";
-import type { SessionItem, Turn } from "@dm-bench/core/shapes";
+import type { PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -25,6 +25,9 @@ declare module "vite-plus/test/browser" {
     endHosts: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
     recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
+    recordedSettings: (
+      recording?: string,
+    ) => Promise<{ readonly permissionMode: PermissionMode; readonly plan: boolean }>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
   }
 }
@@ -366,6 +369,12 @@ describe("the Window", () => {
 const messageBoxIn = (window: FrameLocator) =>
   window.getByRole("textbox", { name: text("session.messageBox") });
 
+const permissionModeIn = (window: FrameLocator) =>
+  window.getByRole("combobox", { name: text("session.permissionMode") });
+
+const planSwitchIn = (window: FrameLocator) =>
+  window.getByRole("switch", { name: text("session.plan") });
+
 // The Markdown of an answer as a reader sees it once drawn, without signs, spaces and the
 // targets of links, and without HTML that the cleaner takes out with its content.
 const visibleText = (markdown: string) =>
@@ -396,7 +405,11 @@ const savedSession = async (host: RunningHost, sessionId: SessionId) => {
 const answerOf = (items: ReadonlyArray<SessionItem>) =>
   items.find((item) => item.content._tag === "AnswerText");
 
-/** A Window with a new Session open in the Project for `app`, on a Host of its own. */
+/**
+ * A Window with a new Session open in the Project for `app`, on a Host of its own. The Session
+ * is set to the mode the recording was made in, as another Client sets it, so that the
+ * recording plays.
+ */
 const sessionInWindow = async (options?: HostOptions, height?: number) => {
   const host = await startHost(options);
   const opened = openWindow("", height);
@@ -404,6 +417,14 @@ const sessionInWindow = async (options?: HostOptions, height?: number) => {
   await pickFolderIn(opened.window);
   await expect.element(messageBoxIn(opened.window)).toBeVisible();
   const sessionId = () => sessionIdIn(opened.address());
+  // With no Harness, or one that is missing, no recording plays.
+  if (options?.recording !== null && options?.harnessMissing !== true) {
+    const settings = await commands.recordedSettings(options?.recording);
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), ...settings }),
+    );
+    await expect.element(permissionModeIn(opened.window)).toHaveValue(settings.permissionMode);
+  }
   /** Moves the Host's clock in steps of 100 ms until `done` holds of the Session as saved. */
   const playUntil = async (
     done: (saved: NonNullable<Awaited<ReturnType<typeof savedSession>>>) => boolean,
@@ -1254,5 +1275,118 @@ describe("the notices of a Turn that a known reason stopped", () => {
     await expect.element(regionIn(reopened.window).getByText("ok", { exact: true })).toBeVisible();
     await expect.poll(() => noticesIn(reopened.all)).toEqual([notice, notice]);
     expect(reopened.items().map((item) => item.id)).toEqual(old.items.map((item) => item.id));
+  });
+});
+
+// The Permission Modes, as the picker offers them, and their names in the interface.
+const permissionModes = ["askForApproval", "acceptEdits", "approveForMe", "fullAccess"] as const;
+
+const settingsOfSession = async (host: RunningHost, sessionId: SessionId) => {
+  const head = await askHost(host, (client) =>
+    client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead),
+  );
+  return head._tag === "Some" ? head.value.settings : undefined;
+};
+
+describe("the Permission Mode and Plan in the message box", () => {
+  it("shows the picker with the four Permission Modes under their names and the Plan switch; a new Session is on Full access with Plan off", async () => {
+    await startHost();
+    const { all, window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+
+    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    await expect.element(planSwitchIn(window)).not.toBeChecked();
+    await expect.element(permissionModeIn(window)).toBeEnabled();
+    await expect.element(planSwitchIn(window)).toBeEnabled();
+    expect(all("option").map((option) => option.textContent)).toEqual(
+      permissionModes.map((mode) => text(`session.permissionMode.${mode}`)),
+    );
+  });
+
+  it("draws neither the picker nor the switch when the Host has no Harness, which declares nothing", async () => {
+    const { all, window } = await sessionInWindow({ recording: null });
+
+    // What the Session is set to has arrived, with nothing declared.
+    await expect.poll(() => all("[data-session-settings]").length).toBe(1);
+    expect(permissionModeIn(window).query()).toBeNull();
+    expect(planSwitchIn(window).query()).toBeNull();
+  });
+
+  it("saves a pick with its Session, for that Session only, and shows it after a reload and after the Host was stopped and started again", async () => {
+    const host = await startHost();
+    const { address, reload, window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    const picked = sessionIdIn(address());
+
+    await permissionModeIn(window).selectOptions(text("session.permissionMode.acceptEdits"));
+    await planSwitchIn(window).click();
+    await expect.element(planSwitchIn(window)).toBeChecked();
+    await expect.element(permissionModeIn(window)).toHaveValue("acceptEdits");
+    await reload();
+    await expect.element(permissionModeIn(window)).toHaveValue("acceptEdits");
+    await expect.element(planSwitchIn(window)).toBeChecked();
+
+    await window.getByRole("button", { name: text("frame.newSession") }).click();
+    await expect.poll(() => sessionIdIn(address())).not.toBe(picked);
+    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    await expect.element(planSwitchIn(window)).not.toBeChecked();
+
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder, port: host.port, access: host.access });
+    const again = openWindow(addressOf(await hostIdOf(host), picked));
+    await expect.element(permissionModeIn(again.window)).toHaveValue("acceptEdits");
+    await expect.element(planSwitchIn(again.window)).toBeChecked();
+  });
+
+  it("greys out the picker and the switch with the reason while a Turn runs, and the Host refuses a change with the reason", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    const reason = text("session.settings.turnRunning");
+
+    await expect.element(permissionModeIn(window)).toBeDisabled();
+    await expect.element(planSwitchIn(window)).toBeDisabled();
+    await expect.element(permissionModeIn(window)).toHaveAccessibleDescription(reason);
+    await expect.element(planSwitchIn(window)).toHaveAccessibleDescription(reason);
+    const refused = await askHost(host, (client) =>
+      Effect.flip(client.ChangeSessionSettings({ sessionId: sessionId(), plan: true })),
+    );
+    expect(refused._tag === "SettingsRefused" ? refused.reason : refused._tag).toBe("turnRunning");
+    expect(refused.message).toContain("Turn is running");
+
+    await playUntil(turnEnded);
+    await expect.element(permissionModeIn(window)).toBeEnabled();
+    await expect.element(planSwitchIn(window)).toBeEnabled();
+    await expect.element(planSwitchIn(window)).not.toHaveAttribute("aria-description");
+    expect((await settingsOfSession(host, sessionId()))?.plan).toBe(false);
+  });
+
+  it("shows a change of what the Session is set to without a reload, also one another Client made", async () => {
+    const { host, sessionId, window } = await sessionInWindow();
+
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({
+        sessionId: sessionId(),
+        permissionMode: "approveForMe",
+        plan: true,
+      }),
+    );
+
+    await expect.element(permissionModeIn(window)).toHaveValue("approveForMe");
+    await expect.element(planSwitchIn(window)).toBeChecked();
+  });
+
+  it("says why a pick was not saved when the Host cannot be reached, and keeps what the Session is set to", async () => {
+    const { host, window } = await sessionInWindow();
+
+    await commands.stopHost(host.url);
+    await planSwitchIn(window).click();
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notChanged.unreachable"));
+    await expect.element(planSwitchIn(window)).not.toBeChecked();
   });
 });

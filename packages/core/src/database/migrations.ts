@@ -131,4 +131,16 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN stop_reason TEXT`;
     }),
   },
+  {
+    id: 7,
+    name: "session-settings",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // What a Session is set to: its Permission Mode, by DM Bench's own name for it, and
+      // whether Plan is on (1) or off (0). A Session from before is on Full access with Plan
+      // off, as a new one starts.
+      yield* sql`ALTER TABLE sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'fullAccess'`;
+      yield* sql`ALTER TABLE sessions ADD COLUMN plan INTEGER NOT NULL DEFAULT 0`;
+    }),
+  },
 ];
