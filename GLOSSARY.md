@@ -90,6 +90,14 @@ _Avoid_: Command, operation, mutation
 What the **Host** keeps of a **Client Request** it has accepted or refused, so that the same Client Request arriving a second time is not carried out again.
 _Avoid_: Acknowledgement, command receipt
 
+**List of Changes**:
+What the **Host** keeps beside a **Session Record** for a while, so that it can tell a **Client** what changed in that **Session** since the Client last held it. It is no part of the Session Record.
+_Avoid_: Event log, journal, change log
+
+**Session Position**:
+The place in a **Session**'s **List of Changes** up to which a **Client** holds that Session. The **Host** hands it out, and the Client returns it to catch up. It names a change's number and the Host start that wrote the change: the one run of the Host program, from its start to its stop.
+_Avoid_: Cursor, sequence number, offset
+
 ### Driving a Harness
 
 **Harness Contract**:

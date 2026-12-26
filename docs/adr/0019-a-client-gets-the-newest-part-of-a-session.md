@@ -9,9 +9,7 @@ When a Client opens a Session, the Host sends the newest part of its Session Rec
 
 ## Consequences
 
-- Whatever the newest part cuts off, it carries every Harness Request that can still be answered, the state and start of the running Turn, and the messages waiting to be sent.
 - A Session Item too large for the part comes shortened, and a Client fetches its full content when it shows it.
-- The part can end inside a Turn, as in both apps.
-- A Client asks for an older page with a cursor the Host handed out and never builds one itself.
 - A fresh newest part replaces everything a Client held of that Session, the older pages it had loaded included.
-- A Client cannot work out a figure for a whole Session, such as its usage, from the Session Items it holds. This is our inference; neither app sends such a total.
+- A Client cannot work out a figure for a whole Session, such as its usage, from the Session Items it holds. This is our inference.
+- How an older page is asked for, and what always comes with the newest part, are points 2 and 3 of the resolution of [How a Client opens a long Session and catches up](https://github.com/DanielMulec/DM_Bench/issues/26).
