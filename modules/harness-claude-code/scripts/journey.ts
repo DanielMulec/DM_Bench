@@ -61,7 +61,7 @@ const described = (row: ProcessRow) => `${row.pid} ${row.command}`;
  * The `claude` processes that descend from this process, with every process they started,
  * as `ps` lists them.
  */
-export const claudeProcesses = (): ReadonlyArray<string> => {
+const claudeProcesses = (): ReadonlyArray<string> => {
   const rows = processes();
   const ours = withDescendants(rows, new Set([String(process.pid)]));
   const claude = ours.filter((row) => /(^|\/)claude(\s|$)/u.test(row.command));
@@ -69,7 +69,7 @@ export const claudeProcesses = (): ReadonlyArray<string> => {
 };
 
 /** Of the processes given as `claudeProcesses` described them, those that still run. */
-export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
+const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   const now = new Set(processes().map(described));
   return seen.filter((entry) => now.has(entry));
 };

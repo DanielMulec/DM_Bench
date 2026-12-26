@@ -43,7 +43,7 @@ export interface Message {
 }
 
 /** How long the Host waits, when it stops, for its running Turns to stop their Harness. */
-export const stopGrace = Duration.seconds(10);
+const stopGrace = Duration.seconds(10);
 
 const refuse = (reason: SendRefusal, message: string) =>
   Effect.fail(new SendRefused({ reason, message }));

@@ -1,0 +1,30 @@
+// knip finds the files, exports and dependencies that nothing uses. It reads the entry points
+// from each package's manifest and the toolchain's own configuration; what it cannot read is
+// named here, each with its reason.
+{
+  // Every package is used inside this workspace only, so an export of a listed entry point
+  // that no file imports is unused as well.
+  "includeEntryExports": true,
+  // An entry or an exception that knip no longer needs fails the check too.
+  "treatConfigHintsAsErrors": true,
+  "ignoreIssues": {
+    // pi calls the default export of each extension it loads.
+    ".pi/extensions/*/index.ts": ["exports"],
+  },
+  "workspaces": {
+    ".": {
+      "entry": [
+        // pi loads each of the agent harness's extensions by its index.ts.
+        ".pi/extensions/*/index.ts",
+        // The checks' tests load their fixtures by path, through NODE_OPTIONS.
+        "scripts/fixtures/*.mjs",
+      ],
+      "ignoreDependencies": [
+        // The name under which effect-tsgo reads its options in tsconfig.json, not a package.
+        "@effect/language-service",
+        // pi hands its own package to the extensions it loads; it is never installed here.
+        "@earendil-works/pi-coding-agent",
+      ],
+    },
+  },
+}

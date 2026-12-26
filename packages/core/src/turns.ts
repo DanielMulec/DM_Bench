@@ -11,7 +11,7 @@ import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.
 import type { SessionId, SessionItemId, TurnEndReason, TurnUsage } from "./shapes.ts";
 
 /** How often the text of a Turn's open Session Items is saved while it changes. */
-export const textSaveInterval = Duration.millis(400);
+const textSaveInterval = Duration.millis(400);
 
 export interface TurnToRun {
   readonly sessionId: SessionId;

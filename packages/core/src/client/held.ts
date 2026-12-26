@@ -36,12 +36,9 @@ export const nothingHeld: Held = { projects: new Map(), sessions: new Map() };
 
 const filedUnder = (hostId: HostId, id: string): string => `${hostId}/${id}`;
 
-export const projectKey = (ref: ProjectRef): string => filedUnder(ref.hostId, ref.projectId);
+const projectKey = (ref: ProjectRef): string => filedUnder(ref.hostId, ref.projectId);
 
 export const sessionKey = (ref: SessionRef): string => filedUnder(ref.hostId, ref.sessionId);
-
-export const sameSession = (a: SessionRef, b: SessionRef): boolean =>
-  sessionKey(a) === sessionKey(b);
 
 const withoutHost = <A extends { readonly ref: { readonly hostId: HostId } }>(
   entries: ReadonlyMap<string, A>,

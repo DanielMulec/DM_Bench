@@ -37,7 +37,7 @@ export interface ShownTurn {
 }
 
 /** A message of the user: saved, or still on its way under the id its Client made. */
-export interface ShownMessage {
+interface ShownMessage {
   readonly _tag: "Message";
   readonly id: SessionItemId;
   readonly text: string;

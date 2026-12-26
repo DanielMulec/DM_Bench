@@ -48,7 +48,7 @@ const running = new Map<string, Started>();
 const throwaway = new Set<string>();
 
 /** Starts a Host on a new throwaway Data Folder, or again on one this file made. */
-export const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
+const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
   if (options.dataFolder !== undefined && !throwaway.has(options.dataFolder)) {
     throw new Error(`${options.dataFolder} is no throwaway Data Folder of these tests.`);
   }
@@ -78,7 +78,7 @@ export const startHost = async (options: HostOptions = {}): Promise<RunningHost>
 };
 
 /** Moves a Host's clock on, running everything that was due by then. */
-export const advanceClock = async (url: string, millis: number): Promise<void> => {
+const advanceClock = async (url: string, millis: number): Promise<void> => {
   await running.get(url)?.runtime.runPromise(TestClock.adjust(millis));
 };
 
@@ -91,7 +91,7 @@ const stop = async ({ runtime, scope }: Started) => {
 };
 
 /** Tells a Host to stop and waits until it has stopped. */
-export const stopHost = async (url: string): Promise<void> => {
+const stopHost = async (url: string): Promise<void> => {
   const started = running.get(url);
   running.delete(url);
   if (started !== undefined) {
@@ -100,7 +100,7 @@ export const stopHost = async (url: string): Promise<void> => {
 };
 
 /** Stops every Host this file started and removes the Data Folders it made. */
-export const endHosts = async (): Promise<void> => {
+const endHosts = async (): Promise<void> => {
   const all = [...running.values()];
   running.clear();
   await Promise.all(all.map(stop));
@@ -112,7 +112,7 @@ export const endHosts = async (): Promise<void> => {
  * Saves a Session Item of a kind no DM Bench of this build knows into a Session, at its end,
  * as a newer DM Bench would save one, while no Host runs on that Data Folder.
  */
-export const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
+const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
   if (!throwaway.has(dataFolder)) {
     throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
   }

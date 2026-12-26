@@ -711,6 +711,19 @@ const repositoryForTests = () => {
   return repository;
 };
 
+// The check for unused code, as `pnpm check` runs it.
+const unusedCheck = (copy: string) => {
+  const run = spawnSync("pnpm", ["run", "check:unused"], { cwd: copy, encoding: "utf8" });
+  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
+const unusedFile = { "packages/core/src/unused.ts": "export const unused = 1;\n" };
+
+// The file as it is in the copy, with a line added at its end.
+const withLine = (copy: string, file: string, line: string) => ({
+  [file]: `${readFileSync(join(copy, file), "utf8")}${line}\n`,
+});
+
 describe("the pre-commit hook", { timeout: 120_000 }, () => {
   const repository = repositoryForTests();
 
@@ -746,6 +759,82 @@ describe("the pre-commit hook", { timeout: 120_000 }, () => {
     });
 
     expect(status, output).toBe(0);
+  });
+
+  it("lets through a file that nothing imports, which knip fails", () => {
+    const { output, status } = commit(repository.folder, unusedFile);
+
+    expect(status, output).toBe(0);
+    expect(unusedCheck(repository.folder).status).not.toBe(0);
+  });
+});
+
+describe("the check for unused code", { timeout: 120_000 }, () => {
+  // A copy with packages of its own: in a copy that links this working tree's packages, a
+  // package's name leads to this working tree's files.
+  const repository = repositoryForTests();
+
+  it("is part of pnpm check and not of the static checks the pre-commit hook runs", () => {
+    const manifest: unknown = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+
+    expect(manifest).toMatchObject({
+      scripts: {
+        "check:unused": "knip",
+        check: expect.stringContaining("pnpm run check:unused"),
+        "check:static": expect.not.stringMatching(/knip|check:unused/),
+      },
+    });
+  });
+
+  it("passes this working tree, with the entry points started by hand", () => {
+    const { output, status } = unusedCheck(repository.folder);
+
+    expect(output).not.toContain("live-check.ts");
+    expect(output).not.toContain("record.ts");
+    expect(status, output).toBe(0);
+  });
+
+  it("fails a file that nothing imports", () => {
+    plant(repository.folder, unusedFile);
+
+    const { output, status } = unusedCheck(repository.folder);
+
+    expect(output).toContain("Unused files");
+    expect(output).toContain("packages/core/src/unused.ts");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an export that nothing uses, inside a package and in its listed entry point", () => {
+    const inside = "packages/core/src/turns.ts";
+    const entryPoint = "packages/ui/src/class-names.ts";
+    plant(repository.folder, {
+      ...withLine(repository.folder, inside, "export const unusedInside = 1;"),
+      ...withLine(repository.folder, entryPoint, "export const unusedInEntryPoint = 1;"),
+    });
+
+    const { output, status } = unusedCheck(repository.folder);
+
+    expect(output).toContain("Unused exports");
+    expect(output).toMatch(new RegExp(`unusedInside\\s+${inside}`));
+    expect(output).toMatch(new RegExp(`unusedInEntryPoint\\s+${entryPoint}`));
+    expect(status).not.toBe(0);
+  });
+
+  it("fails a dependency that nothing uses", () => {
+    const manifestFile = "packages/ui/package.json";
+    const manifest = readFileSync(join(repository.folder, manifestFile), "utf8");
+    plant(repository.folder, {
+      [manifestFile]: manifest.replace(
+        '"dependencies": {',
+        '"dependencies": {\n    "zod": "4.6.7",',
+      ),
+    });
+
+    const { output, status } = unusedCheck(repository.folder);
+
+    expect(output).toContain("Unused dependencies");
+    expect(output).toMatch(new RegExp(`zod\\s+${manifestFile}`));
+    expect(status).not.toBe(0);
   });
 });
 

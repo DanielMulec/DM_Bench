@@ -38,7 +38,7 @@ export interface TurnStart {
  * The user stopped the Turn. The Harness ends it as interrupted and keeps in its Harness
  * Conversation that the user stopped it; what the Turn did so far stays.
  */
-export interface StopTurn {
+interface StopTurn {
   readonly _tag: "StopTurn";
 }
 
@@ -50,7 +50,7 @@ export interface StopTurn {
 export type TurnInput = StopTurn;
 
 /** The Harness named the Harness Conversation the Turn runs on. */
-export interface ConversationNamed {
+interface ConversationNamed {
   readonly _tag: "ConversationNamed";
   /** The Harness's own id of the conversation. */
   readonly conversationId: string;
@@ -60,13 +60,13 @@ export interface ConversationNamed {
  * The Harness Conversation moved on: a later Turn resumes it at this position. The position
  * is the Harness's own; no code outside its Harness Adapter reads it.
  */
-export interface ResumePositionMoved {
+interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";
   readonly position: string;
 }
 
 /** The Harness took the user's message, which it names by the raw id it gives. */
-export interface MessageTaken {
+interface MessageTaken {
   readonly _tag: "MessageTaken";
   readonly id: SessionItemId;
   readonly rawId: string | null;
@@ -102,7 +102,7 @@ export interface ItemReported {
  * The Harness ended the Turn. Only the end of the Harness's main agent ends it; a
  * subagent's end does not.
  */
-export interface TurnEnded {
+interface TurnEnded {
   readonly _tag: "TurnEnded";
   readonly reason: TurnEndReason;
   /** The Harness's own words on why, when it gave any. */

@@ -45,7 +45,7 @@ const itemData = (item: SessionItem) => ({
 });
 
 /** The text of an answer, or of the work between tool calls. */
-export const AnswerTextItem = ({ item }: { readonly item: SessionItem }) =>
+const AnswerTextItem = ({ item }: { readonly item: SessionItem }) =>
   item.content._tag === "AnswerText" ? (
     <Message {...itemData(item)} className={item.subagent === null ? "" : "text-muted-foreground"}>
       <MessageContent>

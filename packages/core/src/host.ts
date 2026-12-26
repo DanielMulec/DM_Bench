@@ -33,7 +33,6 @@ import {
   versionProtocol,
 } from "./shapes.ts";
 
-export type { Migration } from "./database/database.ts";
 export { coreMigrations } from "./database/migrations.ts";
 export type * from "./harness-contract.ts";
 

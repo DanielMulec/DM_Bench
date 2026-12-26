@@ -22,7 +22,7 @@ const interfacePath = "/index.html";
 export const interfaceUrl = `${interfaceScheme}://${interfaceHost}${interfacePath}`;
 
 /** Whether an address is the Window's interface, with any query or fragment. */
-export const isInterface = (address: string): boolean => {
+const isInterface = (address: string): boolean => {
   if (!URL.canParse(address)) {
     return false;
   }

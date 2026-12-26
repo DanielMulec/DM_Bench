@@ -28,7 +28,7 @@ const replacedById = <A extends { readonly id: string }>(
 };
 
 /** The record with a change applied, or nothing when the change is not the next one. */
-export const applyChange = (held: HeldRecord, change: SessionChange): HeldRecord | undefined =>
+const applyChange = (held: HeldRecord, change: SessionChange): HeldRecord | undefined =>
   change.number === held.newestChange + 1
     ? {
         newestChange: change.number,
@@ -42,7 +42,7 @@ type Step = { readonly _tag: "Held"; readonly held: HeldRecord } | { readonly _t
 const missed: Step = { _tag: "Missed" };
 
 /** How often a Client tries to open a Session again while its connection is lost. */
-export const reopenInterval = Duration.millis(250);
+const reopenInterval = Duration.millis(250);
 
 // The connection's own failure: the Host could not be reached, or the connection was lost.
 // A defect of the protocol, such as an answer that cannot be read, is no such failure.

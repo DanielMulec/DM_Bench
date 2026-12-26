@@ -34,11 +34,11 @@ const QueryStart = Schema.Struct({
   resume: Schema.NullOr(Schema.String),
   resumeSessionAt: Schema.NullOr(Schema.String),
 });
-export type QueryStart = typeof QueryStart.Type;
+type QueryStart = typeof QueryStart.Type;
 
 /** A call the Harness Adapter makes to Claude Code while a query runs. */
 const Call = Schema.Literals(["interrupt"]);
-export type Call = typeof Call.Type;
+type Call = typeof Call.Type;
 
 const Line = Schema.Union([
   Schema.Struct({ about: Schema.Unknown }),
@@ -75,7 +75,7 @@ const isAnswer = (value: unknown): value is PermissionResult | null =>
     (value.behavior === "allow" || value.behavior === "deny"));
 
 /** What Claude Code asked when it asked whether a tool may run. */
-export interface Ask {
+interface Ask {
   readonly tool: string;
   /** The input of the tool call, as Claude Code gives it. */
   readonly input: Parameters<CanUseTool>[1];

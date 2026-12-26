@@ -17,7 +17,7 @@ export interface Migration {
   readonly up: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>;
 }
 
-export class DatabaseRefused extends Schema.TaggedError<
+class DatabaseRefused extends Schema.TaggedError<
   DatabaseRefused,
   { readonly brand: unique symbol }
 >()("DatabaseRefused", {

@@ -11,7 +11,7 @@ const hostParameter = "host";
 const sessionParameter = "session";
 
 /** Reads the open Session from an address's query, such as `?host=…&session=…`. */
-export const sessionInAddress = (search: string): Option.Option<SessionRef> => {
+const sessionInAddress = (search: string): Option.Option<SessionRef> => {
   const query = new URLSearchParams(search);
   const hostId = query.get(hostParameter);
   const sessionId = query.get(sessionParameter);
@@ -21,7 +21,7 @@ export const sessionInAddress = (search: string): Option.Option<SessionRef> => {
 };
 
 /** The query of an address that names the open Session, keeping the query's other parts. */
-export const addressWithSession = (search: string, open: Option.Option<SessionRef>): string => {
+const addressWithSession = (search: string, open: Option.Option<SessionRef>): string => {
   const query = new URLSearchParams(search);
   query.delete(hostParameter);
   query.delete(sessionParameter);

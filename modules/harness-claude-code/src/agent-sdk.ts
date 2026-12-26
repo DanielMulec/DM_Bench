@@ -74,7 +74,7 @@ const installedClaude = Effect.suspend(() => {
  * How long Claude Code is given to end once its query is closed; the Agent SDK itself gives
  * it about two seconds before it signals the process.
  */
-export const processGrace = Duration.seconds(5);
+const processGrace = Duration.seconds(5);
 
 // How much of what Claude Code writes to its standard error is kept for a failure's words.
 const stderrKept = 4000;
