@@ -1,27 +1,31 @@
 /**
  * Makes a recording of the real Claude Code: `node scripts/record.ts <name> [--mode <mode>]
  * [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer
- * allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message>…`, run from this
- * package on a Mac where Claude Code is signed in. It runs the journey of the live check with
- * the messages, one Turn each in one Session set to the Permission Mode `--mode` names, with
- * Plan on when `--plan` is given, and with each `--ask` rule in the scratch folder's own
- * settings of Claude Code, the first stopped by the user while its answer
- * streams when `--stop-first-turn` is given, the Harness Conversation's own file moved away
- * before the second message when `--lose-conversation` is given, each Harness Request allowed, denied with the
- * words given or stopped as `--answer` says, each after it waited `--answer-after` seconds
- * when that is given, on the cheapest Model, and writes what the
- * Harness Adapter handed to the Agent SDK and what the Agent SDK delivered to
- * `recordings/<name>.jsonl`, without what tells about this Mac's installation or account.
- * `recordings/README.md` has the way.
+ * allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>]
+ * <message>…`, run from this package on a Mac where Claude Code is signed in. It runs the
+ * journey of the live check with the messages, one Turn each in one Session set to the
+ * Permission Mode `--mode` names, with Plan on when `--plan` is given, and with each `--ask`
+ * rule in the scratch folder's own settings of Claude Code, the first stopped by the user
+ * while its answer streams when `--stop-first-turn` is given, the Harness Conversation's own
+ * file moved away before the second message when `--lose-conversation` is given, the first
+ * Harness Request answered as the first `--answer` says, each later one as the next, and the
+ * rest as the last (a denial and keeping on planning with the words given, picking with the
+ * words as the own answer to the last question), each after it waited `--answer-after`
+ * seconds when that is given, on the cheapest Model, and writes what the Harness Adapter
+ * handed to the Agent SDK and what the Agent SDK delivered to `recordings/<name>.jsonl`,
+ * without what tells about this Mac's installation or account. It names the plan files Claude
+ * Code wrote into its own folder of plans meanwhile, to be removed. `recordings/README.md`
+ * has the way.
  */
 import { NodeRuntime } from "@effect/platform-node";
 import { Console, Data, DateTime, Duration, Effect, Schema } from "effect";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { argv } from "node:process";
 import { parseArgs } from "node:util";
 
-import { Allow, Deny, PermissionMode } from "@dm-bench/core/shapes";
+import { PermissionMode } from "@dm-bench/core/shapes";
 
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
@@ -33,11 +37,27 @@ import type { RequestReply } from "./journey.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|stop [--words <words>] [--answer-after <seconds>]] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] <message> [<message>…]";
+
+// The replies the recorder takes, by the name `--answer` gives them.
+const replies = {
+  allow: "allow",
+  deny: "deny",
+  approve: "approve",
+  "keep-planning": "keepPlanning",
+  pick: "pick",
+  stop: "stop",
+} as const satisfies Record<string, RequestReply>;
+
+const Reply = Schema.Literals(["allow", "deny", "approve", "keep-planning", "pick", "stop"]);
+
+// The replies that take words.
+const withWords: ReadonlySet<string> = new Set(["deny", "keep-planning", "pick"]);
 
 // The recording's name, which names its file, its messages, the Session's Permission Mode and
-// Plan, the rules that ask, whether the first Turn is stopped, whether the Harness Conversation's own file is moved away before the second
-// message, and how each Harness Request is answered.
+// Plan, the rules that ask, whether the first Turn is stopped, whether the Harness
+// Conversation's own file is moved away before the second message, and how the Harness
+// Requests are answered.
 const RecordArguments = Schema.Struct({
   name: Schema.String.check(
     Schema.makeFilter(
@@ -51,34 +71,29 @@ const RecordArguments = Schema.Struct({
   askRules: Schema.Array(Schema.String),
   stopFirstTurn: Schema.Boolean,
   loseConversation: Schema.Boolean,
-  answer: Schema.optional(Schema.Literals(["allow", "deny", "stop"])),
+  answers: Schema.Array(Reply),
   words: Schema.optional(Schema.String),
   answerAfter: Schema.optional(Schema.FiniteFromString.check(Schema.isGreaterThan(0))),
 }).check(
-  Schema.makeFilter(({ answer, answerAfter, loseConversation, messages, words }) => {
+  Schema.makeFilter(({ answerAfter, answers, loseConversation, messages, words }) => {
     if (loseConversation && messages.length < 2) {
       return "--lose-conversation needs a second message, which resumes the lost conversation";
     }
-    if (words !== undefined && answer !== "deny") {
-      return "--words goes with --answer deny";
+    if (words !== undefined && !answers.some((answer) => withWords.has(answer))) {
+      return "--words goes with --answer deny, keep-planning or pick";
     }
-    return answerAfter === undefined || answer !== undefined || "--answer-after goes with --answer";
+    return answerAfter === undefined || answers.length > 0 || "--answer-after goes with --answer";
   }),
 );
 
-const replyOf = (
-  answer: "allow" | "deny" | "stop" | undefined,
-  words: string | undefined,
-): RequestReply | undefined => {
-  switch (answer) {
-    case undefined:
-      return undefined;
-    case "allow":
-      return new Allow({});
-    case "deny":
-      return new Deny({ words: words ?? null });
-    case "stop":
-      return "stop";
+// Claude Code's own folder of plans, which plan mode writes into without asking.
+const plansFolder = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "plans");
+
+const plansNow = (): ReadonlySet<string> => {
+  try {
+    return new Set(readdirSync(plansFolder));
+  } catch {
+    return new Set();
   }
 };
 
@@ -91,7 +106,7 @@ const readArguments = Effect.try(() =>
       ask: { type: "string", multiple: true, default: [] },
       "stop-first-turn": { type: "boolean", default: false },
       "lose-conversation": { type: "boolean", default: false },
-      answer: { type: "string" },
+      answer: { type: "string", multiple: true, default: [] },
       words: { type: "string" },
       "answer-after": { type: "string" },
     },
@@ -108,7 +123,7 @@ const readArguments = Effect.try(() =>
       askRules: values.ask,
       stopFirstTurn: values["stop-first-turn"],
       loseConversation: values["lose-conversation"],
-      answer: values.answer,
+      answers: values.answer,
       words: values.words,
       answerAfter: values["answer-after"],
     }),
@@ -118,8 +133,8 @@ const readArguments = Effect.try(() =>
 
 const program = Effect.gen(function* () {
   const {
-    answer,
     answerAfter,
+    answers,
     askRules,
     loseConversation,
     messages,
@@ -129,10 +144,10 @@ const program = Effect.gen(function* () {
     stopFirstTurn,
     words,
   } = yield* readArguments;
-  const reply = replyOf(answer, words);
   // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
+  const plansBefore = plansNow();
   const result = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, entries), messages, {
       ...(permissionMode === undefined ? null : { permissionMode }),
@@ -140,10 +155,12 @@ const program = Effect.gen(function* () {
       ...(askRules.length === 0 ? null : { askRules }),
       stopFirstTurn,
       loseConversation,
-      ...(reply === undefined ? null : { reply }),
+      replies: answers.map((answer) => replies[answer]),
+      ...(words === undefined ? null : { words }),
       ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
     }),
   );
+  const plansLeft = [...plansNow()].filter((file) => !plansBefore.has(file));
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
       ? [entry.out]
@@ -159,9 +176,9 @@ const program = Effect.gen(function* () {
     ...(loseConversation
       ? { lost: "the Harness Conversation's own file, before the second message" }
       : null),
-    ...(answer === undefined
+    ...(answers.length === 0
       ? null
-      : { requests: answer, ...(words === undefined ? null : { words }) }),
+      : { requests: answers, ...(words === undefined ? null : { words }) }),
     model: init?.model ?? null,
     claudeCode: init?.claude_code_version ?? null,
   };
@@ -175,6 +192,9 @@ const program = Effect.gen(function* () {
   const file = join(recordingsFolder, `${name}.jsonl`);
   writeFileSync(file, `${lines.join("\n")}\n`);
   yield* Console.log(`Wrote ${lines.length} lines to ${file}.`);
+  for (const plan of plansLeft) {
+    yield* Console.log(`Plan mode left this plan file; remove it: ${join(plansFolder, plan)}`);
+  }
 });
 
 NodeRuntime.runMain(program);

@@ -328,7 +328,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             <RequestCard
               key={request.id}
               item={request}
-              permission={request.content.request}
+              request={request.content.request}
               subagentTask={request.subagent === null ? null : subagentTask(record, request)}
               busy={busyRequest === request.id}
               onAnswer={(given) => void answer(request, given)}

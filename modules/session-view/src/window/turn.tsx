@@ -1,15 +1,19 @@
 /**
  * A Turn in the session view, variant A of the prototype: while it runs, its thinking and
  * tool calls show as rows as they are saved; once it has ended, its work folds behind one
- * line that says how long it worked, with the answer below it. A Harness Request shows as a
- * row only once it can no longer be answered; an answered permission's tool call shows what
- * happened. A Turn that a known reason stopped ends with a notice that names the way out.
+ * line that says how long it worked, with the questions and plans the user answered and the
+ * answer below it. An open Harness Request is not drawn in the Turn, one that can no longer be
+ * answered shows as a row, and an answered permission's tool call shows what happened. A Turn
+ * that a known reason stopped ends with a notice that names the way out.
  */
 import { dateAndTime, text } from "@dm-bench/core/texts";
 import type { TextKey } from "@dm-bench/core/texts";
 import type {
   HarnessDescription,
   HarnessRequest,
+  PlanApproval,
+  Question,
+  QuestionAnswer,
   SessionItem,
   StopReason,
   ToolCall,
@@ -29,7 +33,7 @@ import {
   TraceTitle,
 } from "@dm-bench/ui/trace";
 
-import { turnEnded, workedFor } from "../client.ts";
+import { isDecision, turnEnded, workedFor } from "../client.ts";
 import type { ShownTurn, WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 
@@ -197,8 +201,33 @@ const SubagentRows = ({
   </section>
 );
 
+// What a Harness Request was about, in a few words: the tool and what it was asked, the
+// headers of its questions, or that it presented a plan.
+const RequestLine = ({ request }: { readonly request: HarnessRequest["request"] }) => {
+  switch (request._tag) {
+    case "Permission":
+      return (
+        <>
+          <span className="font-medium text-foreground/80">{request.tool}</span>
+          <TraceTitle className="font-mono text-xs">{request.asked}</TraceTitle>
+        </>
+      );
+    case "Question":
+      return (
+        <TraceTitle>
+          {text("session.request.questions", {
+            headers: request.questions.map((question) => question.header).join(", "),
+          })}
+        </TraceTitle>
+      );
+    case "PlanApproval":
+      return <TraceTitle>{text("session.request.plan")}</TraceTitle>;
+  }
+};
+
 // A Harness Request whose Turn ended before the user answered it. An open one is drawn in
-// the place of the message box, and an answered one is not drawn.
+// the place of the message box, an answered question or plan as the decision it was, and an
+// answered permission is not drawn.
 const RequestRow = ({
   item,
   request,
@@ -206,15 +235,16 @@ const RequestRow = ({
   readonly item: SessionItem;
   readonly request: HarnessRequest;
 }) => {
+  if (isDecision(item)) {
+    return <Decision item={item} />;
+  }
   if (item.closing !== "interrupted" && item.closing !== "cancelled") {
     return null;
   }
-  const { asked, tool } = request.request;
   return (
     <div {...itemData(item)} data-state={item.closing}>
       <TraceLine status="error" className="gap-1.5">
-        <span className="font-medium text-foreground/80">{tool}</span>
-        <TraceTitle className="font-mono text-xs">{asked}</TraceTitle>
+        <RequestLine request={request.request} />
         <TraceDescription>
           {text(
             item.closing === "cancelled"
@@ -224,6 +254,81 @@ const RequestRow = ({
         </TraceDescription>
       </TraceLine>
     </div>
+  );
+};
+
+// What the user answered to one question: the options picked, or the user's own words.
+const answerOf = (answer: QuestionAnswer): string =>
+  answer._tag === "OwnAnswer" ? answer.text : answer.labels.join(", ");
+
+// The questions the user answered, each with its header and the answer given.
+const AnsweredQuestions = ({ question }: { readonly question: Question }) => (
+  <dl className="flex flex-col gap-2 text-sm">
+    {question.questions.map((asked, index) => {
+      const given = question.answer?.answers[index];
+      return (
+        <div key={asked.text} className="flex flex-col gap-0.5">
+          <dt className="text-muted-foreground">
+            <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+              {asked.header}
+            </span>
+            {asked.text}
+          </dt>
+          <dd className="font-medium">{given === undefined ? null : answerOf(given)}</dd>
+        </div>
+      );
+    })}
+  </dl>
+);
+
+// What the user answered to a plan.
+const planAnswerText = (answer: PlanApproval["answer"]): string | null => {
+  switch (answer?._tag) {
+    case undefined:
+      return null;
+    case "Approve":
+      return text("session.request.approved");
+    case "KeepPlanning":
+      return answer.words === null
+        ? text("session.request.keptPlanning")
+        : text("session.request.keptPlanningWith", { words: answer.words });
+  }
+};
+
+/**
+ * A question or a plan the user answered, as it stays in the conversation: the questions with
+ * the answers given, or the plan drawn as Markdown with the answer given.
+ */
+const Decision = ({ item }: { readonly item: SessionItem }) => {
+  if (item.content._tag !== "HarnessRequest" || item.content.request._tag === "Permission") {
+    return null;
+  }
+  const { request } = item.content;
+  return (
+    <section
+      {...itemData(item)}
+      data-state={item.closing ?? "open"}
+      aria-label={
+        request._tag === "Question"
+          ? text("session.request.questions", {
+              headers: request.questions.map((question) => question.header).join(", "),
+            })
+          : text("session.request.plan")
+      }
+      className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2"
+    >
+      {request._tag === "Question" ? (
+        <AnsweredQuestions question={request} />
+      ) : (
+        <>
+          <p className="text-xs font-medium text-muted-foreground">
+            {text("session.request.plan")}
+          </p>
+          <AnswerText text={request.plan} arriving={false} />
+          <p className="text-sm font-medium">{planAnswerText(request.answer)}</p>
+        </>
+      )}
+    </section>
   );
 };
 
@@ -437,6 +542,9 @@ export const TurnView = ({
           </TraceCollapsibleContent>
         </TraceCollapsible>
       )}
+      {shown.decisions.map((item) => (
+        <Decision key={item.id} item={item} />
+      ))}
       {shown.answer.map((item) => (
         <AnswerTextItem key={item.id} item={item} />
       ))}

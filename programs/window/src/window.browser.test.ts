@@ -1150,6 +1150,231 @@ describe("a Harness Request in the session view", () => {
   });
 });
 
+// The recordings of a question with three questions under Full access, answered; of plans
+// approved under "Accept edits" and under Full access; of a plan sent back to keep planning,
+// and stopped when it came again.
+const questionAnswered = "question-answered";
+const planApprovedAcceptEdits = "plan-approved-accept-edits";
+const planApprovedFullAccess = "plan-approved-full-access";
+const planKeptPlanning = "plan-kept-planning";
+
+const optionIn = (window: FrameLocator, label: string, kind: "radio" | "checkbox") =>
+  requestCardIn(window).getByRole(kind, { name: label });
+
+const ownAnswerIn = (window: FrameLocator, question: string) =>
+  requestCardIn(window).getByRole("textbox", {
+    name: text("session.request.ownAnswer", { question }),
+  });
+
+const decisionIn = (window: FrameLocator, name: string) =>
+  regionIn(window).getByRole("region", { name });
+
+const openRequestIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  requestsIn(saved).find((item) => item.closing === null);
+
+describe("questions and plan approvals in the session view", () => {
+  it("shows every question on one card with header, options and descriptions; Send waits for an answer to each, and the question stays with its answers", async () => {
+    const { playUntil, window } = await sessionInWindow({ recording: questionAnswered });
+    await sendIn(window, await commands.recordedMessage(questionAnswered));
+    await messageBoxIn(window).fill("The next thing to do");
+
+    await playUntil(requestWaiting);
+
+    const card = requestCardIn(window);
+    await expect.element(card).toBeVisible();
+    expect(messageBoxIn(window).query()).toBeNull();
+    for (const header of ["Drink", "Snacks", "Cup"]) {
+      await expect.element(card.getByText(header, { exact: true })).toBeVisible();
+    }
+    await expect
+      .element(card.getByRole("group", { name: "Which drink would you like?", exact: false }))
+      .toBeVisible();
+    await expect.element(card.getByText("A slice of cake")).toBeVisible();
+    await expect.element(card.getByText(text("session.request.severalAllowed"))).toBeVisible();
+    // A question that allows one option offers it as one choice of a group, one that allows
+    // several as boxes to tick.
+    await expect.element(optionIn(window, "Tea", "radio")).toBeVisible();
+    await expect.element(optionIn(window, "Biscuits", "checkbox")).toBeVisible();
+    const send = buttonIn(window, "session.request.sendAnswers");
+    await expect.element(send).toBeDisabled();
+    // Nothing goes on while the request waits, also under Full access.
+    expect(turnEnded(await playUntil(requestWaiting))).toBe(false);
+
+    await optionIn(window, "Coffee", "radio").click();
+    await optionIn(window, "Tea", "radio").click();
+    await optionIn(window, "Biscuits", "checkbox").click();
+    await optionIn(window, "Fruit", "checkbox").click();
+    await optionIn(window, "Cake", "checkbox").click();
+    await optionIn(window, "Fruit", "checkbox").click();
+    await optionIn(window, "Mug", "radio").click();
+    await expect.element(send).toBeEnabled();
+    // An own answer takes the place of the option picked.
+    await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
+    await expect.element(optionIn(window, "Mug", "radio")).not.toBeChecked();
+    await ownAnswerIn(window, "Which drink would you like?").fill("   ");
+    await expect.element(send).toBeDisabled();
+    await optionIn(window, "Tea", "radio").click();
+    await expect.element(send).toBeEnabled();
+    await send.click();
+    const finished = await playUntil(turnEnded);
+
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).toHaveValue("The next thing to do");
+    await expect
+      .element(
+        regionIn(window).getByText(
+          "You'd like tea with biscuits and cake, served in a tall glass.",
+        ),
+      )
+      .toBeVisible();
+    // The question stays in the conversation with the answers given, outside the folded work.
+    const decision = decisionIn(
+      window,
+      text("session.request.questions", { headers: "Drink, Snacks, Cup" }),
+    );
+    await expect.element(decision).toBeVisible();
+    await expect
+      .element(
+        decision.getByText("Which snacks would you like? You can pick more than one.", {
+          exact: false,
+        }),
+      )
+      .toBeVisible();
+    for (const answer of ["Tea", "Biscuits, Cake", "A tall glass"]) {
+      await expect.element(decision.getByText(answer, { exact: true })).toBeVisible();
+    }
+  });
+
+  it("Stop on a question ends the Turn, which says the user stopped it, and the question shows as no longer answerable", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: questionAnswered });
+    await sendIn(window, await commands.recordedMessage(questionAnswered));
+    await playUntil(requestWaiting);
+
+    await requestCardIn(window)
+      .getByRole("button", { name: text("session.stop") })
+      .click();
+    const stopped = await playUntil(turnEnded);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await window.getByRole("button", { name: workedLineFor(stopped) }).click();
+    const request = requestsIn(stopped)[0];
+    await expect.poll(() => rows().find((row) => row.id === request?.id)?.visible).toBe(true);
+    expect(rows().find((row) => row.id === request?.id)?.text).toContain(
+      text("session.request.unanswerable"),
+    );
+  });
+
+  it("shows a question again after a reload, and the answers given after the reload reach the waiting Turn", async () => {
+    const { playUntil, reload, window } = await sessionInWindow({ recording: questionAnswered });
+    await sendIn(window, await commands.recordedMessage(questionAnswered));
+    await playUntil(requestWaiting);
+    await optionIn(window, "Coffee", "radio").click();
+
+    await reload();
+
+    await expect.element(requestCardIn(window)).toBeVisible();
+    await optionIn(window, "Tea", "radio").click();
+    await optionIn(window, "Biscuits", "checkbox").click();
+    await optionIn(window, "Cake", "checkbox").click();
+    await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
+    await buttonIn(window, "session.request.sendAnswers").click();
+    const finished = await playUntil(turnEnded);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+  });
+
+  it("shows a plan drawn as Markdown; Approve lets the Turn go on, the Plan switch turns off without a reload, and the plan stays with the answer", async () => {
+    const { playUntil, window } = await sessionInWindow({ recording: planApprovedAcceptEdits });
+    await expect.element(planSwitchIn(window)).toBeChecked();
+    await sendIn(window, await commands.recordedMessage(planApprovedAcceptEdits));
+
+    await playUntil(requestWaiting);
+
+    const card = requestCardIn(window);
+    await expect
+      .element(card.getByRole("heading", { name: text("session.request.approvePlan") }))
+      .toBeVisible();
+    // The plan's Markdown is drawn: its headings are headings, its code is code.
+    await expect.element(card.getByRole("heading", { name: "Steps" })).toBeVisible();
+    await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
+    expect(card.element().textContent).not.toContain("## Steps");
+
+    await buttonIn(window, "session.request.approve").click();
+
+    // The request closes and the message box comes back with Plan off, while the Turn goes on.
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    await expect.element(planSwitchIn(window)).not.toBeChecked();
+    const finished = await playUntil(turnEnded);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    expect(toolCallIn(finished.items, "Write")?.closing).toBe("completed");
+    const decision = decisionIn(window, text("session.request.plan"));
+    await expect.element(decision).toBeVisible();
+    await expect.element(decision.getByRole("heading", { name: "Steps" })).toBeVisible();
+    await expect.element(decision.getByText(text("session.request.approved"))).toBeVisible();
+    await expect.element(planSwitchIn(window)).not.toBeChecked();
+  });
+
+  it("Keep planning with words sends them back, and the plan comes again with Plan still on; Stop on the plan ends the Turn, and the plan sent back stays with the answer", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: planKeptPlanning });
+    await sendIn(window, await commands.recordedMessage(planKeptPlanning));
+    const first = openRequestIn(await playUntil(requestWaiting));
+    const words = "Call the file hello.txt instead.";
+
+    await requestCardIn(window)
+      .getByRole("textbox", { name: text("session.request.planWords") })
+      .fill(words);
+    await buttonIn(window, "session.request.keepPlanning").click();
+    const again = await playUntil((saved) => {
+      const open = openRequestIn(saved);
+      return open !== undefined && open.id !== first?.id;
+    });
+
+    const second = openRequestIn(again);
+    await expect.element(requestCardIn(window)).toHaveAttribute("data-request", second?.id ?? "");
+    await expect
+      .element(requestCardIn(window).getByText("/scratch/work/hello.txt", { exact: true }))
+      .toBeVisible();
+    await requestCardIn(window)
+      .getByRole("button", { name: text("session.stop") })
+      .click();
+    const stopped = await playUntil(turnEnded);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect.element(planSwitchIn(window)).toBeChecked();
+    const decision = decisionIn(window, text("session.request.plan"));
+    await expect
+      .element(decision.getByText(text("session.request.keptPlanningWith", { words })))
+      .toBeVisible();
+    await window.getByRole("button", { name: workedLineFor(stopped) }).click();
+    await expect
+      .poll(() => rows().find((row) => row.id === second?.id)?.text)
+      .toContain(text("session.request.unanswerable"));
+  });
+
+  it("shows a plan again after a reload under Full access, and Approve given after the reload reaches the waiting Turn", async () => {
+    const { playUntil, reload, window } = await sessionInWindow({
+      recording: planApprovedFullAccess,
+    });
+    await sendIn(window, await commands.recordedMessage(planApprovedFullAccess));
+    await playUntil(requestWaiting);
+    await expect.element(requestCardIn(window)).toBeVisible();
+    // Under Full access too, the plan waits for the user.
+    expect(turnEnded(await playUntil(requestWaiting))).toBe(false);
+
+    await reload();
+
+    await expect.element(requestCardIn(window)).toBeVisible();
+    await buttonIn(window, "session.request.approve").click();
+    const finished = await playUntil(turnEnded);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    await expect.element(planSwitchIn(window)).not.toBeChecked();
+  });
+});
+
 // The recordings of a usage limit, written by hand, and of a Harness Conversation that is
 // gone before the second message, with a further message after it.
 const usageLimit = "usage-limit";

@@ -5,19 +5,29 @@
  * Plan asked for, and its messages, each sent once
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
  * user while its answer streams if asked, the Harness Conversation's own file moved away
- * before the second Turn if asked, each Harness Request answered as told; then the
- * Host stops, or it is stopped while the last answer streams. It runs on real time and spends
- * the user's usage.
+ * before the second Turn if asked, each Harness Request answered as told, one reply after the
+ * other; then the Host stops, or it is stopped while the last answer streams. It runs on real
+ * time and spends the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
-import { SessionItemId } from "@dm-bench/core/shapes";
-import type {
+import {
   Allow,
+  Approve,
   Deny,
+  KeepPlanning,
+  OwnAnswer,
+  PickedOptions,
+  QuestionAnswers,
+  SessionItemId,
+} from "@dm-bench/core/shapes";
+import type {
+  HarnessRequest,
   PermissionMode,
+  RequestAnswer,
   SessionId,
+  SessionSettings,
   SessionUpdate,
   WholeSession,
 } from "@dm-bench/core/shapes";
@@ -101,8 +111,48 @@ class NoConversationNamed extends Data.TaggedError("NoConversationNamed")<{
   readonly workingFolder: string;
 }> {}
 
-/** How the journey answers each Harness Request: with an answer, or by stopping its Turn. */
-export type RequestReply = Allow | Deny | "stop";
+/**
+ * How the journey answers a Harness Request: a permission with an allow or a denial, a plan
+ * approval with an approval or by asking to keep planning, a question by picking for each
+ * question its first option, or its first two where it allows several, or any request by
+ * stopping its Turn.
+ */
+export type RequestReply = "allow" | "deny" | "approve" | "keepPlanning" | "pick" | "stop";
+
+/**
+ * The answer the reply gives to the request, with the words given for a denial or for keeping
+ * on planning; for picking, the words answer the last question in place of its options.
+ */
+const answerFor = (
+  reply: Exclude<RequestReply, "stop">,
+  request: HarnessRequest["request"],
+  words: string | null,
+): RequestAnswer => {
+  switch (reply) {
+    case "allow":
+      return new Allow({});
+    case "deny":
+      return new Deny({ words });
+    case "approve":
+      return new Approve({});
+    case "keepPlanning":
+      return new KeepPlanning({ words });
+    case "pick": {
+      const questions = request._tag === "Question" ? request.questions : [];
+      return new QuestionAnswers({
+        answers: questions.map((question, index) =>
+          words !== null && index === questions.length - 1
+            ? new OwnAnswer({ text: words })
+            : new PickedOptions({
+                labels: question.options
+                  .slice(0, question.multiSelect ? 2 : 1)
+                  .map((option) => option.label),
+              }),
+        ),
+      });
+    }
+  }
+};
 
 export interface JourneyOptions {
   /** The Permission Mode the Session is set to before its first message; its own when not named. */
@@ -114,8 +164,14 @@ export interface JourneyOptions {
    * scratch folder's own settings of Claude Code, as a user's settings would hold them.
    */
   readonly askRules?: ReadonlyArray<string>;
-  /** How each Harness Request is answered once it is open; none is answered when not named. */
-  readonly reply?: RequestReply;
+  /**
+   * How the Harness Requests are answered once they are open, the first with the first reply,
+   * each later one with the next, and the last reply for all the rest; none is answered when
+   * none is named.
+   */
+  readonly replies?: ReadonlyArray<RequestReply>;
+  /** The words a denial or keeping on planning gives, or the own answer of picking. */
+  readonly words?: string;
   /**
    * How long each Harness Request waits before it is answered, so that requests that come
    * close together wait at once; it is answered as soon as it is open when not named.
@@ -160,6 +216,8 @@ export interface JourneyResult {
   readonly leftAfterStop: ReadonlyArray<string>;
   /** With `stopHostDuringLastTurn`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
+  /** What the Session was set to once its last Turn had ended. */
+  readonly settingsAfter: SessionSettings;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
   /**
@@ -188,19 +246,25 @@ const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
   return stillRunning(seen);
 });
 
-/** Answers the Harness Request as told, at once or once it has waited `replyAfter`. */
+/** Answers the Harness Request with the reply, at once or once it has waited `replyAfter`. */
 const replyTo = (
   client: HostClient,
   sessionId: SessionId,
   itemId: SessionItemId,
-  { reply, replyAfter }: JourneyOptions,
+  request: HarnessRequest["request"],
+  reply: RequestReply | undefined,
+  { replyAfter, words }: JourneyOptions,
 ) => {
   const answer =
     reply === undefined
       ? Effect.void
       : reply === "stop"
         ? client.StopTurn({ sessionId })
-        : client.AnswerRequest({ sessionId, itemId, answer: reply });
+        : client.AnswerRequest({
+            sessionId,
+            itemId,
+            answer: answerFor(reply, request, words ?? null),
+          });
   return replyAfter === undefined
     ? answer
     : Effect.sleep(replyAfter).pipe(
@@ -235,6 +299,14 @@ const sendEach = Effect.fnUntraced(function* (
   let runningDuringTurn: ReadonlyArray<string> = [];
   let runningWhenStopped: ReadonlyArray<string> = [];
   let leftAfterTurnStop: ReadonlyArray<string> = [];
+  // The replies given so far, over every Turn.
+  let replied = 0;
+  const nextReply = () => {
+    const replies = options.replies ?? [];
+    const reply = replies[Math.min(replied, replies.length - 1)];
+    replied += 1;
+    return reply;
+  };
   for (const [index, text] of messages.entries()) {
     if (index === 1 && options.loseConversation === true) {
       const [first] = heldOf(updates).turns.values();
@@ -247,16 +319,18 @@ const sendEach = Effect.fnUntraced(function* (
     const stopTurn = index === 0 && options.stopFirstTurn === true;
     const stopHost = last && options.stopHostDuringLastTurn === true;
     let stopped = false;
-    const replied = new Set<SessionItemId>();
-    // Answers each Harness Request that is open, once, as told.
+    const answered = new Set<SessionItemId>();
+    // Answers each Harness Request that is open, once, with the next reply.
     const reply = Effect.fnUntraced(function* () {
-      const open = [...heldOf(updates).items.values()].filter(
-        (item) =>
-          item.content._tag === "HarnessRequest" && item.closing === null && !replied.has(item.id),
-      );
-      for (const request of open) {
-        replied.add(request.id);
-        yield* replyTo(client, sessionId, request.id, options);
+      for (const item of heldOf(updates).items.values()) {
+        if (
+          item.content._tag === "HarnessRequest" &&
+          item.closing === null &&
+          !answered.has(item.id)
+        ) {
+          answered.add(item.id);
+          yield* replyTo(client, sessionId, item.id, item.content.request, nextReply(), options);
+        }
       }
     });
     const answering = () => {
@@ -343,10 +417,11 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
           : { permissionMode: options.permissionMode }),
         ...(options.plan === undefined ? null : { plan: options.plan }),
       });
-      return {
-        sessionId: session.id,
-        ...(yield* sendEach(client, session.id, messages, options, loseConversation)),
-      };
+      const sent = yield* sendEach(client, session.id, messages, options, loseConversation);
+      const settingsAfter = yield* client
+        .OpenSessionSettings({ sessionId: session.id })
+        .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+      return { sessionId: session.id, ...sent, settingsAfter: settingsAfter.settings };
     }),
   );
   const leftAfterStop = [

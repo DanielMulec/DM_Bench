@@ -11,15 +11,21 @@ import type {
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import { HarnessMissing, PermissionAnswer } from "@dm-bench/core/shapes";
-import type { RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
+import {
+  HarnessMissing,
+  PermissionAnswer,
+  PlanAnswer,
+  QuestionAnswers,
+} from "@dm-bench/core/shapes";
+import type { QuestionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
 import { Deferred, Duration, Effect, Queue, Schema, Stream } from "effect";
 import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
-import type { AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
-import { modeOptions, permissionModes } from "./modes.ts";
+import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
+import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { Translation } from "./translation.ts";
+import type { AskedRequest } from "./translation.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
 export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
@@ -36,40 +42,50 @@ export const signInCommand = "claude auth login";
 /** Claude Code's setting for how many days it keeps its conversations; DM Bench never changes it. */
 export const conversationRetentionSetting = "cleanupPeriodDays";
 
-// The text with which a question to the user and a plan approval are answered no.
-const refusal = "DM Bench cannot ask the user yet, so it answers no to this request.";
-
-// Claude Code's tools for a question to the user and for presenting a plan for approval,
-// which DM Bench cannot ask the user yet.
-const answeredNo: ReadonlySet<string> = new Set(["AskUserQuestion", "ExitPlanMode"]);
-
 // What Claude Code is told when the user denies a tool call.
 const denial = (words: string | null): string =>
   words === null
     ? "The user denied this tool call."
     : `The user denied this tool call and said: ${words}`;
 
+// What Claude Code is told when the user asks it to keep planning instead of carrying out its
+// plan.
+const keepPlanning = (words: string | null): string =>
+  words === null
+    ? "The user wants you to keep planning and not carry out this plan yet."
+    : `The user wants you to keep planning and not carry out this plan yet, and said: ${words}`;
+
 // What Claude Code is answered on a request it no longer waits for.
 const withdrawn = "The request was withdrawn before the user answered.";
 
 /**
  * The Harness Requests of a Turn that wait for the user's answer, by the id of their Session
- * Item. A request whose wait Claude Code gave up takes no answer, and after the user's stop
- * or the Turn's end none does.
+ * Item, each with the answers it offers. A request whose wait Claude Code gave up takes no
+ * answer, and after the user's stop or the Turn's end none does.
  */
 class WaitingRequests {
-  readonly #waiting = new Map<SessionItemId, (answer: PermissionAnswer | null) => void>();
+  readonly #waiting = new Map<
+    SessionItemId,
+    {
+      readonly offers: (answer: RequestAnswer) => boolean;
+      readonly settle: (answer: RequestAnswer | null) => void;
+    }
+  >();
   readonly #ended = Promise.withResolvers<void>();
   #answerable = true;
   #over = false;
 
-  /** The user's answer, or null when Claude Code no longer waits for one. */
-  wait(id: SessionItemId, signal: AbortSignal): Promise<PermissionAnswer | null> {
-    const { promise, resolve } = Promise.withResolvers<PermissionAnswer | null>();
+  /** The user's answer, one the request offers, or null when Claude Code no longer waits for one. */
+  wait(
+    id: SessionItemId,
+    offers: (answer: RequestAnswer) => boolean,
+    signal: AbortSignal,
+  ): Promise<RequestAnswer | null> {
+    const { promise, resolve } = Promise.withResolvers<RequestAnswer | null>();
     // A second wait under the same id gives up the first.
-    this.#waiting.get(id)?.(null);
-    const settle = (answer: PermissionAnswer | null) => {
-      if (this.#waiting.get(id) === settle) {
+    this.#waiting.get(id)?.settle(null);
+    const settle = (answer: RequestAnswer | null) => {
+      if (this.#waiting.get(id)?.settle === settle) {
         this.#waiting.delete(id);
       }
       signal.removeEventListener("abort", onAbort);
@@ -81,7 +97,7 @@ class WaitingRequests {
       return promise;
     }
     signal.addEventListener("abort", onAbort, { once: true });
-    this.#waiting.set(id, settle);
+    this.#waiting.set(id, { offers, settle });
     return promise;
   }
 
@@ -107,10 +123,15 @@ class WaitingRequests {
     }
   }
 
-  /** Hands the user's answer to the request; an answer a permission does not offer is passed over. */
+  /** Whether the request waits and takes the answer, which it offers. */
+  takes(id: SessionItemId, answer: RequestAnswer): boolean {
+    return this.#answerable && this.#waiting.get(id)?.offers(answer) === true;
+  }
+
+  /** Hands the user's answer to the request; an answer it does not take is passed over. */
   answer(id: SessionItemId, answer: RequestAnswer): void {
-    if (this.#answerable && isPermissionAnswer(answer)) {
-      this.#waiting.get(id)?.(answer);
+    if (this.takes(id, answer)) {
+      this.#waiting.get(id)?.settle(answer);
     }
   }
 
@@ -124,19 +145,28 @@ class WaitingRequests {
     this.#over = true;
     this.#answerable = false;
     this.#ended.resolve();
-    for (const settle of this.#waiting.values()) {
+    for (const { settle } of this.#waiting.values()) {
       settle(null);
     }
   }
 }
 
-const isPermissionAnswer = Schema.is(PermissionAnswer);
+// The answers each variant of a Harness Request offers.
+const offersOf = (request: AskedRequest): ((answer: RequestAnswer) => boolean) => {
+  switch (request._tag) {
+    case "Permission":
+      return Schema.is(PermissionAnswer);
+    case "Question":
+      return Schema.is(QuestionAnswers);
+    case "PlanApproval":
+      return Schema.is(PlanAnswer);
+  }
+};
 
 // The one place that answers what Claude Code asks about: each ask about a tool is a Harness
 // Request that waits for the user's answer, reported as it opens and as it closes. It opens
 // once Claude Code's message with the tool call has been read, which tells the request's
-// Harness Conversation and subagent. A question to the user and a plan approval are answered
-// no, and their tool calls close as refused.
+// Harness Conversation and subagent.
 const answerRequests =
   (
     translation: Translation,
@@ -144,12 +174,8 @@ const answerRequests =
     report: (report: HarnessReport) => void,
   ): CanUseTool =>
   async (tool, input, { blockedPath, decisionReason, requestId, signal, title, toolUseID }) => {
-    if (answeredNo.has(tool)) {
-      translation.refused(toolUseID);
-      return { behavior: "deny", message: refusal };
-    }
     if (!(await waiting.until(translation.toolCallRead(toolUseID), signal))) {
-      return resultOf(null);
+      return withdrawnResult;
     }
     const opened = translation.requestOpened({
       tool,
@@ -160,22 +186,49 @@ const answerRequests =
       decisionReason,
       blockedPath,
     });
-    report(opened);
-    const answer = await waiting.wait(opened.id, signal);
+    report(opened.item);
+    const answer = await waiting.wait(opened.item.id, offersOf(opened.request), signal);
     const closed = translation.requestClosed(toolUseID, answer);
     if (closed !== undefined) {
       report(closed);
     }
-    return resultOf(answer);
+    return answer === null ? withdrawnResult : resultOf(opened.request, input, answer);
   };
 
-const resultOf = (answer: PermissionAnswer | null): PermissionResult => {
-  if (answer === null) {
-    return { behavior: "deny", message: withdrawn };
+const withdrawnResult: PermissionResult = { behavior: "deny", message: withdrawn };
+
+// One answer to a question as Claude Code takes it: the labels picked, or the user's text.
+const answerTextOf = (answer: QuestionAnswer): string =>
+  answer._tag === "OwnAnswer" ? answer.text : answer.labels.join(", ");
+
+// What Claude Code is answered on the user's answer. An Allow runs the tool with the input
+// Claude Code gave, and an approved plan too, once Claude Code was set to the Session's
+// Permission Mode; the answers to a question go back with the question's own input, under
+// the text of each question.
+const resultOf = (
+  request: AskedRequest,
+  input: Parameters<CanUseTool>[1],
+  answer: RequestAnswer,
+): PermissionResult => {
+  switch (answer._tag) {
+    case "Allow":
+    case "Approve":
+      return { behavior: "allow" };
+    case "Deny":
+      return { behavior: "deny", message: denial(answer.words) };
+    case "KeepPlanning":
+      return { behavior: "deny", message: keepPlanning(answer.words) };
+    case "QuestionAnswers": {
+      const questions = request._tag === "Question" ? request.questions : [];
+      const answers = Object.fromEntries(
+        questions.flatMap((question, index) => {
+          const given = answer.answers[index];
+          return given === undefined ? [] : [[question.text, answerTextOf(given)] as const];
+        }),
+      );
+      return { behavior: "allow", updatedInput: { ...input, answers } };
+    }
   }
-  return answer._tag === "Allow"
-    ? { behavior: "allow" }
-    : { behavior: "deny", message: denial(answer.words) };
 };
 
 const isUuid = (id: string): id is UUID =>
@@ -254,6 +307,7 @@ const runTurn =
           // The user's inputs, taken from the Turn's start on, also while Claude Code is
           // still starting: a stop, and the answers to the Turn's Harness Requests.
           const stop = yield* Deferred.make<void>();
+          const started = yield* Deferred.make<AgentQuery>();
           yield* inputs.pipe(
             Stream.runForEach((input) => {
               switch (input._tag) {
@@ -266,7 +320,12 @@ const runTurn =
                     Deferred.succeed(stop, undefined),
                   );
                 case "AnswerRequest":
-                  return Effect.sync(() => waiting.answer(input.request, input.answer));
+                  return Effect.andThen(
+                    input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)
+                      ? goOnInPermissionMode(started, start)
+                      : Effect.void,
+                    Effect.sync(() => waiting.answer(input.request, input.answer)),
+                  );
               }
             }),
             Effect.forkScoped,
@@ -288,6 +347,7 @@ const runTurn =
             canUseTool,
             requests: Stream.fromQueue(requests),
             stop,
+            started,
           });
           return Stream.merge(turn, deadline, { haltStrategy: "left" });
         }),
@@ -308,7 +368,28 @@ interface TurnControls {
   readonly requests: Stream.Stream<HarnessReport>;
   /** The user's stop. */
   readonly stop: Deferred.Deferred<void>;
+  /** Claude Code's query, once it has started. */
+  readonly started: Deferred.Deferred<AgentQuery>;
 }
+
+/**
+ * Sets Claude Code, before an approved plan is allowed, to the mode of the Session's
+ * Permission Mode, which it goes on in out of its plan mode. When Claude Code refuses, the
+ * plan is allowed all the same, and Claude Code goes on in its own mode.
+ */
+const goOnInPermissionMode = (
+  started: Deferred.Deferred<AgentQuery>,
+  start: TurnStart,
+): Effect.Effect<void> =>
+  Deferred.await(started).pipe(
+    Effect.flatMap((running) => running.setPermissionMode(claudeCodeMode(start.permissionMode))),
+    Effect.catch((error) =>
+      Effect.logWarning(
+        "Claude Code did not take the Permission Mode for the approved plan.",
+        error.message,
+      ),
+    ),
+  );
 
 // Claude Code's Turn: its messages, translated. A stop interrupts it, so that Claude Code
 // keeps in its conversation that the user stopped it, and the result that follows ends the
@@ -318,7 +399,7 @@ const claudeCodeTurn = (
   start: TurnStart,
   prompt: AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, requests, stop }: TurnControls,
+  { canUseTool, requests, started, stop }: TurnControls,
 ): Stream.Stream<HarnessReport> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -336,6 +417,7 @@ const claudeCodeTurn = (
           extraArgs: { "replay-user-messages": null },
         },
       });
+      yield* Deferred.succeed(started, running);
       yield* Deferred.await(stop).pipe(
         Effect.andThen(running.interrupt),
         Effect.catch((error) =>

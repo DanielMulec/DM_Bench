@@ -8,6 +8,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Options,
+  PermissionMode as ClaudeCodeMode,
   SDKMessage,
   SDKUserMessage,
   SpawnOptions,
@@ -45,6 +46,11 @@ export interface AgentQuery {
    * conversation that the user interrupted, and delivers a result.
    */
   readonly interrupt: Effect.Effect<void, AgentSdkFailed>;
+  /**
+   * Sets the mode Claude Code goes on in, as on an approved plan. Claude Code refuses a mode
+   * its process was not started with the option for, such as `bypassPermissions`.
+   */
+  readonly setPermissionMode: (mode: ClaudeCodeMode) => Effect.Effect<void, AgentSdkFailed>;
 }
 
 export interface AgentSdk {
@@ -191,6 +197,10 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
       interrupt: Effect.tryPromise({ try: () => running.interrupt(), catch: failed }).pipe(
         Effect.asVoid,
       ),
+      setPermissionMode: (mode: ClaudeCodeMode) =>
+        Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
+          Effect.asVoid,
+        ),
     };
   }),
 });

@@ -8,17 +8,24 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
 import {
   AnswerText,
+  AskedQuestion,
   ConversationGone,
   HarnessRequest,
   NotSignedIn,
   Permission,
+  PermissionAnswer,
+  PlanAnswer,
+  PlanApproval,
+  Question,
+  QuestionAnswers,
+  QuestionOption,
   SessionItemId,
   Thinking,
   ToolCall,
   TurnUsage,
   UsageLimit,
 } from "@dm-bench/core/shapes";
-import type { PermissionAnswer, StopReason } from "@dm-bench/core/shapes";
+import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 
@@ -69,6 +76,92 @@ export interface ToolAsk {
   /** The path that made Claude Code ask. */
   readonly blockedPath?: string | undefined;
 }
+
+// The input of Claude Code's tool for asking the user questions, as far as a request shows it.
+const decodeQuestions = Schema.decodeUnknownOption(
+  Schema.Struct({
+    questions: Schema.NonEmptyArray(
+      Schema.Struct({
+        question: Schema.String,
+        header: Schema.String,
+        options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
+        multiSelect: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  }),
+);
+
+// The input of Claude Code's tool for presenting a plan for approval: the plan in Markdown.
+const decodePlan = Schema.decodeUnknownOption(Schema.Struct({ plan: Schema.String }));
+
+/** What a Harness Request asks, by variant, before the user answered. */
+export type AskedRequest = Permission | Question | PlanApproval;
+
+/**
+ * The question or plan approval that Claude Code's ask about a tool is, when it is one: its
+ * tools for asking the user and for presenting a plan, with an input of the form they have.
+ * Every other ask, and one of those with an input of another form, is a permission.
+ */
+const userRequestOf = (ask: ToolAsk, toolCall: SessionItemId): Question | PlanApproval | null => {
+  switch (ask.tool) {
+    case "AskUserQuestion":
+      return Option.match(decodeQuestions(ask.input), {
+        onNone: () => null,
+        onSome: ({ questions }) =>
+          new Question({
+            questions: questions.map(
+              (asked) =>
+                new AskedQuestion({
+                  text: asked.question,
+                  header: asked.header,
+                  options: asked.options.map((option) => new QuestionOption(option)),
+                  multiSelect: asked.multiSelect ?? false,
+                }),
+            ),
+            toolCall,
+            answer: null,
+          }),
+      });
+    case "ExitPlanMode":
+      return Option.match(decodePlan(ask.input), {
+        onNone: () => null,
+        onSome: ({ plan }) => new PlanApproval({ plan, toolCall, answer: null }),
+      });
+    default:
+      return null;
+  }
+};
+
+// The request with the user's answer recorded in it, or with none when Claude Code no longer
+// waited for one; an answer the request does not offer is none.
+const answeredRequest = (request: AskedRequest, answer: RequestAnswer | null): AskedRequest => {
+  switch (request._tag) {
+    case "Permission": {
+      const { asked, blockedPath, reason, sentence, tool, toolCall } = request;
+      return new Permission({
+        tool,
+        asked,
+        toolCall,
+        sentence,
+        reason,
+        blockedPath,
+        answer: Schema.is(PermissionAnswer)(answer) ? answer : null,
+      });
+    }
+    case "Question":
+      return new Question({
+        questions: request.questions,
+        toolCall: request.toolCall,
+        answer: Schema.is(QuestionAnswers)(answer) ? answer : null,
+      });
+    case "PlanApproval":
+      return new PlanApproval({
+        plan: request.plan,
+        toolCall: request.toolCall,
+        answer: Schema.is(PlanAnswer)(answer) ? answer : null,
+      });
+  }
+};
 
 // The fields of a tool's input that say best what it was asked, in this order.
 const summaryFields = ["command", "file_path", "path", "pattern", "url", "query", "description"];
@@ -238,7 +331,7 @@ interface OpenToolCall {
 interface OpenRequest {
   readonly id: SessionItemId;
   readonly rawId: string | null;
-  readonly permission: Permission;
+  readonly request: AskedRequest;
   readonly subagent: SubagentOfItem | null;
 }
 
@@ -257,7 +350,7 @@ export class Translation {
   readonly #openBlocks = new Map<string, AnswerText | Thinking>();
   // Each tool call by Claude Code's own id, as reported last.
   readonly #toolCalls = new Map<string, OpenToolCall>();
-  // The tool calls the Harness Adapter refused, by Claude Code's own id.
+  // The tool calls the user refused, by Claude Code's own id.
   readonly #refused = new Set<string>();
   // The Harness Requests still open, by Claude Code's own id of their tool call.
   readonly #requests = new Map<string, OpenRequest>();
@@ -295,8 +388,8 @@ export class Translation {
     return this.#stopped;
   }
 
-  /** Notes that the Harness Adapter refused the tool call with Claude Code's id `toolUseId`. */
-  refused(toolUseId: string): void {
+  // Notes that the user refused the tool call with Claude Code's id `toolUseId`.
+  #refuse(toolUseId: string): void {
     this.#refused.add(toolUseId);
   }
 
@@ -317,70 +410,64 @@ export class Translation {
   }
 
   /**
-   * Opens the Harness Request for what Claude Code asked about a tool: a permission, about
-   * the tool call Claude Code named, from the agent that made that call. What it was asked
-   * is read from the ask itself, since an Allow runs the input of the ask.
+   * Opens the Harness Request for what Claude Code asked about a tool, from the agent that
+   * made the tool call it names: a question to the user, a plan approval, or a permission
+   * about that tool call. What it was asked is read from the ask itself, since an Allow runs
+   * the input of the ask.
    */
-  requestOpened(ask: ToolAsk): ItemReported {
+  requestOpened(ask: ToolAsk): { readonly item: ItemReported; readonly request: AskedRequest } {
     const call = this.#toolCalls.get(ask.toolUseID);
-    const permission = new Permission({
-      tool: ask.tool,
-      asked: askedOf(ask.input),
-      toolCall: call?.id ?? toolItemId(this.#conversation, ask.toolUseID),
-      sentence: presentOrNull(ask.title),
-      reason: presentOrNull(ask.decisionReason),
-      blockedPath: presentOrNull(ask.blockedPath),
-      answer: null,
-    });
-    const request: OpenRequest = {
+    const toolCall = call?.id ?? toolItemId(this.#conversation, ask.toolUseID);
+    const request =
+      userRequestOf(ask, toolCall) ??
+      new Permission({
+        tool: ask.tool,
+        asked: askedOf(ask.input),
+        toolCall,
+        sentence: presentOrNull(ask.title),
+        reason: presentOrNull(ask.decisionReason),
+        blockedPath: presentOrNull(ask.blockedPath),
+        answer: null,
+      });
+    const open: OpenRequest = {
       id: requestItemId(this.#conversation, ask.toolUseID),
       rawId: presentOrNull(ask.requestId),
-      permission,
+      request,
       subagent: call?.subagent ?? null,
     };
-    this.#requests.set(ask.toolUseID, request);
-    return this.#requestItem(request, null);
+    this.#requests.set(ask.toolUseID, open);
+    return { item: this.#requestItem(open, null), request };
   }
 
   /**
    * Closes the Harness Request about the tool call `toolUseId`: completed with the user's
-   * answer, or interrupted when Claude Code no longer waited for one. A Deny refuses the call;
-   * a call whose request was given up did not finish.
+   * answer, or interrupted when Claude Code no longer waited for one. A Deny and Keep planning
+   * refuse the call; a call whose request was given up did not finish.
    */
-  requestClosed(toolUseId: string, answer: PermissionAnswer | null): ItemReported | undefined {
-    const request = this.#requests.get(toolUseId);
-    if (request === undefined) {
+  requestClosed(toolUseId: string, answer: RequestAnswer | null): ItemReported | undefined {
+    const open = this.#requests.get(toolUseId);
+    if (open === undefined) {
       return undefined;
     }
     this.#requests.delete(toolUseId);
-    if (answer?._tag === "Deny") {
-      this.refused(toolUseId);
+    if (answer?._tag === "Deny" || answer?._tag === "KeepPlanning") {
+      this.#refuse(toolUseId);
     }
     if (answer === null) {
       this.#withdrawn.add(toolUseId);
     }
-    const { asked, blockedPath, reason, sentence, tool, toolCall } = request.permission;
-    const permission = new Permission({
-      tool,
-      asked,
-      toolCall,
-      sentence,
-      reason,
-      blockedPath,
-      answer,
-    });
     return this.#requestItem(
-      { ...request, permission },
+      { ...open, request: answeredRequest(open.request, answer) },
       answer === null ? "interrupted" : "completed",
     );
   }
 
-  #requestItem(request: OpenRequest, closing: ItemReported["closing"]): ItemReported {
+  #requestItem(open: OpenRequest, closing: ItemReported["closing"]): ItemReported {
     return this.#item(
-      request.id,
-      request.rawId,
-      request.subagent,
-      new HarnessRequest({ request: request.permission }),
+      open.id,
+      open.rawId,
+      open.subagent,
+      new HarnessRequest({ request: open.request }),
       closing,
     );
   }

@@ -10,6 +10,7 @@ export type {
   NotSent,
 } from "./client/session-atoms.ts";
 export {
+  isDecision,
   shownSession,
   subagentTask,
   turnEnded,

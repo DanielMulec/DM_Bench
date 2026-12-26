@@ -54,7 +54,8 @@ interface StopTurn {
 
 /**
  * The user answered a Harness Request of the Turn, which is open and offers that answer. The
- * Harness goes on as the answer says, and reports the request closed with the answer in it.
+ * Harness goes on as the answer says, an approved plan in the Turn's Permission Mode and out of
+ * its plan mode, and reports the request closed with the answer in it.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";

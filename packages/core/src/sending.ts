@@ -33,7 +33,9 @@ import { Settings } from "./settings.ts";
 import {
   AnswerRefused,
   Deny,
+  KeepPlanning,
   PermissionAnswer,
+  PlanAnswer,
   SendRefused,
   SessionSettings,
   SettingsRefused,
@@ -42,8 +44,10 @@ import {
 } from "./shapes.ts";
 import type {
   AnswerRefusal,
+  AskedQuestion,
   HarnessDeclarations,
   HarnessRequest,
+  QuestionAnswer,
   RequestAnswer,
   SendRefusal,
   SessionId,
@@ -89,19 +93,72 @@ const refuseAnswer = (reason: AnswerRefusal, message: string) =>
 const refuseSettings = (reason: SettingsRefusal, message: string) =>
   Effect.fail(new SettingsRefused({ reason, message }));
 
-/** Whether the request offers the answer: each variant of a Harness Request offers its own. */
-const offers = (request: HarnessRequest, answer: RequestAnswer): boolean => {
+const notTheAnswer = (answer: RequestAnswer) =>
+  `The Harness Request does not offer the answer ${answer._tag}.`;
+
+// Why the answer does not answer the question: one option, several only where the question
+// allows them, each one it offers, or the user's own text; undefined when it answers it.
+const notAnswering = (question: AskedQuestion, answer: QuestionAnswer): string | undefined => {
+  if (answer._tag === "OwnAnswer") {
+    return answer.text.trim().length === 0
+      ? `The own answer to "${question.header}" is empty.`
+      : undefined;
+  }
+  const offered = new Set(question.options.map((option) => option.label));
+  const picked = new Set(answer.labels);
+  if (picked.size === 0 || picked.size !== answer.labels.length) {
+    return `The answer to "${question.header}" picks no option, or one twice.`;
+  }
+  if (picked.size > 1 && !question.multiSelect) {
+    return `The question "${question.header}" takes one option only.`;
+  }
+  return answer.labels.every((label) => offered.has(label))
+    ? undefined
+    : `The answer to "${question.header}" picks an option the question does not offer.`;
+};
+
+/**
+ * Why the request does not offer the answer, or undefined when it does: each variant of a
+ * Harness Request offers its own, and a question offers only an answer to every question.
+ */
+const notOffered = (request: HarnessRequest, answer: RequestAnswer): string | undefined => {
   switch (request.request._tag) {
     case "Permission":
-      return Schema.is(PermissionAnswer)(answer);
+      return Schema.is(PermissionAnswer)(answer) ? undefined : notTheAnswer(answer);
+    case "PlanApproval":
+      return Schema.is(PlanAnswer)(answer) ? undefined : notTheAnswer(answer);
+    case "Question": {
+      if (answer._tag !== "QuestionAnswers") {
+        return notTheAnswer(answer);
+      }
+      const { questions } = request.request;
+      if (answer.answers.length !== questions.length) {
+        return `The Harness Request holds ${questions.length} questions and the answer answers ${answer.answers.length}.`;
+      }
+      return questions
+        .map((question, index) => {
+          const given = answer.answers[index];
+          return given === undefined ? undefined : notAnswering(question, given);
+        })
+        .find((reason) => reason !== undefined);
+    }
   }
 };
 
+const withoutEmptyWords = (words: string | null): string | null =>
+  words !== null && words.trim().length === 0 ? null : words;
+
 // Words that say nothing are no words.
-const tidiedAnswer = (answer: RequestAnswer): RequestAnswer =>
-  answer._tag === "Deny" && answer.words !== null && answer.words.trim().length === 0
-    ? new Deny({ words: null })
-    : answer;
+const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
+  switch (answer._tag) {
+    case "Deny":
+      return new Deny({ words: withoutEmptyWords(answer.words) });
+    case "KeepPlanning":
+      return new KeepPlanning({ words: withoutEmptyWords(answer.words) });
+    default:
+      return answer;
+  }
+};
 
 /** The last Turn of a Session, as Sending holds it while it runs. */
 interface LastTurn {
@@ -130,11 +187,9 @@ const waitingTurn = (
       "The Harness Request is no longer open, so it takes no answer.",
     );
   }
-  if (!offers(item.content, answer)) {
-    return refuseAnswer(
-      "answerNotOffered",
-      `The Harness Request does not offer the answer ${answer._tag}.`,
-    );
+  const notOfferedBecause = notOffered(item.content, answer);
+  if (notOfferedBecause !== undefined) {
+    return refuseAnswer("answerNotOffered", notOfferedBecause);
   }
   return last === undefined || last.id !== item.turnId || last.stopping
     ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
@@ -362,9 +417,21 @@ export class Sending extends Context.Service<
           request: itemId,
           answer: tidiedAnswer(answer),
         });
+        // An approved plan is carried out in the Session's Permission Mode: Plan is off from
+        // now on. A plan that arrived with Plan off leaves it off.
+        const setTo = yield* settings.of(sessionId);
+        if (answer._tag === "Approve" && Option.isSome(setTo) && setTo.value.plan) {
+          yield* settings.save(
+            sessionId,
+            new SessionSettings({ permissionMode: setTo.value.permissionMode, plan: false }),
+          );
+        }
       });
 
-      const answer = (given: Answer) => taking.withPermit(takeAnswer(given));
+      // An answer the Turn took also turns Plan off when it approves a plan, also when its
+      // Client goes away meanwhile.
+      const answer = (given: Answer) =>
+        taking.withPermit(Effect.uninterruptible(takeAnswer(given)));
 
       const takeSettings = Effect.fnUntraced(function* (change: ChangeOfSession) {
         const current = yield* settings.of(change.sessionId);

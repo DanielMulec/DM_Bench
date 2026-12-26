@@ -14,6 +14,10 @@ const claudeCodeModes = {
   fullAccess: "bypassPermissions",
 } as const satisfies Record<PermissionMode, ClaudeCodeMode>;
 
+/** Claude Code's own mode for one of DM Bench's Permission Modes. */
+export const claudeCodeMode = (permissionMode: PermissionMode): ClaudeCodeMode =>
+  claudeCodeModes[permissionMode];
+
 /** The Permission Modes the Claude Code Harness Adapter declares, in the order it offers them. */
 export const permissionModes: ReadonlyArray<PermissionMode> = [
   "askForApproval",
@@ -26,7 +30,8 @@ export const permissionModes: ReadonlyArray<PermissionMode> = [
  * The mode Claude Code starts the Turn in: its plan mode when Plan is on, else the Session's
  * Permission Mode. On Full access it is also started with the option that permits bypassing
  * its permissions, with Plan on as well, so that the Turn can go on under Full access once a
- * plan is approved. A request Claude Code still sends is asked like any other.
+ * plan is approved, when the Harness Adapter sets Claude Code to the Session's Permission Mode.
+ * A request Claude Code still sends is asked like any other.
  */
 export const modeOptions = (
   start: Pick<TurnStart, "permissionMode" | "plan">,
@@ -34,6 +39,6 @@ export const modeOptions = (
   readonly permissionMode: ClaudeCodeMode;
   readonly allowDangerouslySkipPermissions?: true;
 } => ({
-  permissionMode: start.plan ? "plan" : claudeCodeModes[start.permissionMode],
+  permissionMode: start.plan ? "plan" : claudeCodeMode(start.permissionMode),
   ...(start.permissionMode === "fullAccess" ? { allowDangerouslySkipPermissions: true } : null),
 });

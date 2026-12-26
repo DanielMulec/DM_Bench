@@ -11,12 +11,14 @@
  * `{"t": …, "ask": …, "answer": …}` for each time Claude Code asked whether a tool may run,
  * with the Harness Adapter's answer, and `{"t": …, "answered": …}` where that answer was
  * given, and one `{"t": …, "call": …}` for each call the Harness Adapter made to Claude Code
- * while it ran, such as `"interrupt"`, `t` in milliseconds since the query started. An ask
+ * while it ran, `"interrupt"` or `{"setPermissionMode": …}`, `t` in milliseconds since the
+ * query started. An ask
  * without its `answered` line was answered at once, or never when its answer is null.
  * `recordings/README.md` says how a recording is made.
  */
 import type {
   CanUseTool,
+  PermissionMode as ClaudeCodeMode,
   PermissionResult,
   SDKMessage,
   SDKUserMessage,
@@ -29,7 +31,7 @@ import { SessionSettings } from "@dm-bench/core/shapes";
 
 import { AgentSdkFailed } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, QueryParams } from "./agent-sdk.ts";
-import { modeOptions, permissionModes } from "./modes.ts";
+import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 
 /** The folder that holds the recordings. */
 export const recordingsFolder = join(import.meta.dirname, "../recordings");
@@ -46,8 +48,14 @@ const QueryStart = Schema.Struct({
 });
 type QueryStart = typeof QueryStart.Type;
 
-/** A call the Harness Adapter makes to Claude Code while a query runs. */
-const Call = Schema.Literals(["interrupt"]);
+/**
+ * A call the Harness Adapter makes to Claude Code while a query runs: the interrupt of the
+ * user's stop, or setting the mode Claude Code goes on in.
+ */
+const Call = Schema.Union([
+  Schema.Literal("interrupt"),
+  Schema.Struct({ setPermissionMode: Schema.String }),
+]);
 type Call = typeof Call.Type;
 
 const Line = Schema.Union([
@@ -188,6 +196,28 @@ const withReplaced = (message: SDKMessage, replaced: ReadonlyMap<string, string>
 const answerText = (answer: PermissionResult | null): string | undefined =>
   answer?.behavior === "deny" ? answer.message : undefined;
 
+// The answers to a question that an allow carries back to Claude Code, as JSON; null if none.
+const answersIn = (answer: PermissionResult | null): string =>
+  JSON.stringify((answer?.behavior === "allow" ? answer.updatedInput?.["answers"] : null) ?? null);
+
+// Why the Harness Adapter's answer is not the recorded one, or undefined when it is: the same
+// behaviour, and for a question the same answers, which Claude Code's later messages repeat.
+const unlikeRecorded = (
+  tool: string,
+  recorded: PermissionResult | null,
+  given: PermissionResult | null,
+): string | undefined => {
+  if (given?.behavior !== recorded?.behavior) {
+    return `The recording was answered ${recorded?.behavior ?? "nothing"} on ${tool} and is answered ${given?.behavior ?? "nothing"}.`;
+  }
+  const [then, now] = [answersIn(recorded), answersIn(given)];
+  return then === now
+    ? undefined
+    : `The recording was given the answers ${then} on ${tool} and is given ${now}.`;
+};
+
+const callText = (call: Call): string => JSON.stringify(call);
+
 type Played = Exclude<Entry, { readonly query: QueryStart }>;
 
 interface RecordedQuery {
@@ -227,16 +257,22 @@ const startOf = (options: {
 
 /**
  * What a Session is set to for the recording's first query to play: the settings under which
- * the Harness Adapter starts Claude Code in the mode the recording was made in. Under Plan,
- * every Permission Mode but Full access starts Claude Code alike; the first of them is given.
+ * the Harness Adapter starts Claude Code in the mode the recording was made in, and sets it to
+ * the mode the recording's first query was set to, as on an approved plan. Under Plan, every
+ * Permission Mode but Full access starts Claude Code alike; where no call tells them apart,
+ * the first of them is given.
  */
 export const recordedSettings = (name: string): SessionSettings => {
-  const first = queriesOf(readRecording(name))[0]?.start;
+  const [first] = queriesOf(readRecording(name));
+  const setTo = first?.entries.flatMap((entry) =>
+    "call" in entry && typeof entry.call === "object" ? [entry.call.setPermissionMode] : [],
+  )[0];
   const fits = (settings: SessionSettings) => {
     const started = startOf(modeOptions(settings));
     return (
-      started.permissionMode === first?.permissionMode &&
-      started.allowDangerouslySkipPermissions === first.allowDangerouslySkipPermissions
+      started.permissionMode === first?.start.permissionMode &&
+      started.allowDangerouslySkipPermissions === first.start.allowDangerouslySkipPermissions &&
+      (setTo === undefined || claudeCodeMode(settings.permissionMode) === setTo)
     );
   };
   const found = [false, true]
@@ -257,9 +293,11 @@ export const recordedSettings = (name: string): SessionSettings => {
  * where the recording took one and fails when that message is not the recorded one, asks the Harness Adapter about a tool where Claude
  * Code asked, waits for its answer where the recording took it and fails when the answer is
  * not the recorded one, waits for the Harness Adapter's call where the recording holds one,
- * and delivers the recorded messages at their times. As Claude Code does, an interrupt and
- * the query's end give up every ask still waiting for its answer; beside that, a call the
- * recording does not hold changes nothing in what it delivers.
+ * and delivers the recorded messages at their times. A recorded answer to a question is the
+ * same only with the same answers, and a recorded call only with the same call. As Claude Code
+ * does, an interrupt and the query's end give up every ask still waiting for its answer;
+ * beside that, a call the recording does not hold changes nothing in what it delivers, but
+ * fails the next call it holds.
  */
 export const replayRecording = (name: string): AgentSdk => {
   const queries = queriesOf(readRecording(name));
@@ -275,6 +313,14 @@ export const replayRecording = (name: string): AgentSdk => {
         });
       }
       const calls = yield* Queue.unbounded<Call>();
+      // The calls the Harness Adapter made, as it made them, and how many the recording took.
+      const made: Array<Call> = [];
+      let callsPlayed = 0;
+      const call = (madeNow: Call) =>
+        Effect.andThen(
+          Effect.sync(() => made.push(madeNow)),
+          Queue.offer(calls, madeNow),
+        ).pipe(Effect.asVoid);
       const handedIn = prompt[Symbol.asyncIterator]();
       const replaced = new Map<string, string>();
       const replace = (recorded: string | undefined, now: string | undefined) => {
@@ -362,16 +408,43 @@ export const replayRecording = (name: string): AgentSdk => {
             Effect.promise(() => waiting.answer),
             (answer): Effect.Effect<void, AgentSdkFailed> => {
               asking.delete(toolUseId);
-              return answer?.behavior === recorded.answer?.behavior
+              const unlike = unlikeRecorded(recorded.ask.tool, recorded.answer, answer);
+              return unlike === undefined
                 ? Effect.sync(() => replace(answerText(recorded.answer), answerText(answer)))
-                : Effect.fail(
-                    new AgentSdkFailed({
-                      message: `The recording was answered ${recorded.answer?.behavior ?? "nothing"} on ${recorded.ask.tool} and is answered ${answer?.behavior ?? "nothing"}.`,
-                    }),
-                  );
+                : Effect.fail(new AgentSdkFailed({ message: unlike }));
             },
           );
         });
+      // Takes the Harness Adapter's call where the recording took it, and fails when it is
+      // another call, or when the call sets the mode before an answer and an answer comes
+      // without it.
+      const takeCall = (recorded: Call, place: number) => {
+        const taken = Effect.flatMap(Queue.take(calls), (call) =>
+          callText(call) === callText(recorded)
+            ? Effect.void
+            : Effect.fail(
+                new AgentSdkFailed({
+                  message: `The recording took the call ${callText(recorded)} and was made ${callText(call)}.`,
+                }),
+              ),
+        );
+        const answeredWithout = Effect.promise(() =>
+          Promise.race([...asking.values()].map((waiting) => waiting.answer)),
+        ).pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              made.length > place
+                ? Effect.never
+                : Effect.fail(
+                    new AgentSdkFailed({
+                      message: `The recording took the call ${callText(recorded)} before the answer, and the answer came without it.`,
+                    }),
+                  ),
+            ),
+          ),
+        );
+        return recorded === "interrupt" ? taken : Effect.raceFirst(taken, answeredWithout);
+      };
       const play = (entry: Played): Stream.Stream<SDKMessage, AgentSdkFailed> => {
         if ("in" in entry) {
           return Stream.fromEffectDrain(take(entry.in));
@@ -379,8 +452,9 @@ export const replayRecording = (name: string): AgentSdk => {
         if ("call" in entry) {
           // The time until the call is the caller's; what follows it is timed from it.
           played = Math.max(played, entry.t);
-          // The interrupt is the only call so far.
-          return Stream.fromEffectDrain(Queue.take(calls));
+          const place = callsPlayed;
+          callsPlayed += 1;
+          return Stream.fromEffectDrain(takeCall(entry.call, place));
         }
         if ("answered" in entry) {
           // The time until the answer is the caller's; what follows it is timed from it.
@@ -396,7 +470,8 @@ export const replayRecording = (name: string): AgentSdk => {
       };
       return {
         messages: Stream.fromIterable(entries).pipe(Stream.flatMap(play)),
-        interrupt: Effect.andThen(giveUpAsks, Queue.offer(calls, "interrupt")).pipe(Effect.asVoid),
+        interrupt: Effect.andThen(giveUpAsks, call("interrupt")),
+        setPermissionMode: (mode: ClaudeCodeMode) => call({ setPermissionMode: mode }),
       } satisfies AgentQuery;
     }),
   };
@@ -452,6 +527,13 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
         }),
         running.interrupt,
       ),
+      setPermissionMode: (mode: ClaudeCodeMode) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            entries.push({ t: since(), call: { setPermissionMode: mode } });
+          }),
+          running.setPermissionMode(mode),
+        ),
     } satisfies AgentQuery;
   }),
 });

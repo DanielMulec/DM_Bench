@@ -24,8 +24,10 @@ export interface WorkRow {
 
 /**
  * A Turn as the session view shows it. While it runs, everything it did so far is its work,
- * in the order it happened. Once it has ended, the text at its end is its answer and the rest
- * is its work, which folds behind one line.
+ * in the order it happened. Once it has ended, the text at its end is its answer, the
+ * questions and plans the user answered are its decisions, and the rest is its work, which
+ * folds behind one line. The tool call with which the Harness asked a question or presented a
+ * plan is not shown: its request is.
  */
 export interface ShownTurn {
   readonly _tag: "Turn";
@@ -33,6 +35,8 @@ export interface ShownTurn {
   /** The Turn as saved; undefined until its first save has arrived. */
   readonly turn: Turn | undefined;
   readonly work: ReadonlyArray<WorkRow>;
+  /** The questions and plan approvals the user answered, once the Turn has ended. */
+  readonly decisions: ReadonlyArray<SessionItem>;
   readonly answer: ReadonlyArray<SessionItem>;
 }
 
@@ -95,14 +99,42 @@ const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem>
   return answer;
 };
 
+/** Whether the Session Item is a question or a plan approval the user answered. */
+export const isDecision = (item: SessionItem): boolean =>
+  item.content._tag === "HarnessRequest" &&
+  item.content.request._tag !== "Permission" &&
+  item.content.request.answer !== null;
+
+// The tool calls with which the Harness asked a question or presented a plan, which their
+// requests show in their place.
+const askingToolCalls = (items: ReadonlyArray<SessionItem>): ReadonlySet<string> =>
+  new Set(
+    items.flatMap((item) =>
+      item.content._tag === "HarnessRequest" && item.content.request._tag !== "Permission"
+        ? [item.content.request.toolCall]
+        : [],
+    ),
+  );
+
 const shownTurn = (
   id: TurnId,
   turn: Turn | undefined,
   items: ReadonlyArray<SessionItem>,
 ): ShownTurn => {
-  const answer = turn?.end === null || turn === undefined ? [] : answerOf(items);
-  const work = items.filter((item) => !answer.includes(item));
-  return { _tag: "Turn", id, turn, work: rowsOf(null, groupedBySubagent(work)), answer };
+  const ended = turn !== undefined && turn.end !== null;
+  const asking = askingToolCalls(items);
+  const shown = items.filter((item) => !asking.has(item.id));
+  const answer = ended ? answerOf(shown) : [];
+  const decisions = ended ? shown.filter(isDecision) : [];
+  const work = shown.filter((item) => !answer.includes(item) && !decisions.includes(item));
+  return {
+    _tag: "Turn",
+    id,
+    turn,
+    work: rowsOf(null, groupedBySubagent(work)),
+    decisions,
+    answer,
+  };
 };
 
 /**

@@ -14,9 +14,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * version 7 the Harness Request and answering it, version 8 what stopped a Turn and the
  * Harness's install command, sign-in command and setting for how long it keeps its
  * conversations, version 9 what a Session is set to: its Permission Mode and Plan, as a stream
- * of its own, and changing it.
+ * of its own, and changing it, version 10 the Harness Request's question and plan approval
+ * variants and their answers.
  */
-export const connectionVersion = 9;
+export const connectionVersion = 10;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -176,23 +177,69 @@ export class Deny extends Schema.TaggedClass<Deny, { readonly brand: unique symb
 }) {}
 
 /**
- * An answer to a plan approval: the Harness carries the plan out. No request offers it yet;
- * a permission refuses it.
+ * An answer to a plan approval: the Harness carries the plan out, in the Session's Permission
+ * Mode, and the Session's Plan is turned off.
  */
 export class Approve extends Schema.TaggedClass<Approve, { readonly brand: unique symbol }>()(
   "Approve",
   {},
 ) {}
 
+/**
+ * An answer to a plan approval: the Harness does not carry the plan out, stays in its plan
+ * mode and plans again, told the user's words when there are any.
+ */
+export class KeepPlanning extends Schema.TaggedClass<
+  KeepPlanning,
+  { readonly brand: unique symbol }
+>()("KeepPlanning", {
+  words: Schema.NullOr(Schema.String),
+}) {}
+
+/** The answer to one question: the labels of the options the user picked. */
+export class PickedOptions extends Schema.TaggedClass<
+  PickedOptions,
+  { readonly brand: unique symbol }
+>()("PickedOptions", {
+  labels: Schema.Array(Schema.String),
+}) {}
+
+/** The answer to one question: the user's own text, in place of an option. */
+export class OwnAnswer extends Schema.TaggedClass<OwnAnswer, { readonly brand: unique symbol }>()(
+  "OwnAnswer",
+  {
+    text: Schema.String,
+  },
+) {}
+
+/** The answer to one question of a question request. */
+export const QuestionAnswer = Schema.Union([PickedOptions, OwnAnswer]);
+export type QuestionAnswer = typeof QuestionAnswer.Type;
+
+/**
+ * An answer to a question request: one answer for every question it holds, in their order.
+ * The Harness goes on with the answers.
+ */
+export class QuestionAnswers extends Schema.TaggedClass<
+  QuestionAnswers,
+  { readonly brand: unique symbol }
+>()("QuestionAnswers", {
+  answers: Schema.Array(QuestionAnswer),
+}) {}
+
 /** The answers a permission offers. */
 export const PermissionAnswer = Schema.Union([Allow, Deny]);
 export type PermissionAnswer = typeof PermissionAnswer.Type;
+
+/** The answers a plan approval offers. */
+export const PlanAnswer = Schema.Union([Approve, KeepPlanning]);
+export type PlanAnswer = typeof PlanAnswer.Type;
 
 /**
  * An answer a Client gives to a Harness Request. Each variant of a Harness Request offers some
  * of them; the Host refuses one the request does not offer.
  */
-export const RequestAnswer = Schema.Union([Allow, Deny, Approve]);
+export const RequestAnswer = Schema.Union([Allow, Deny, Approve, KeepPlanning, QuestionAnswers]);
 export type RequestAnswer = typeof RequestAnswer.Type;
 
 /**
@@ -219,6 +266,59 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
   },
 ) {}
 
+/** One option of a question: what the user picks it by, and what it means. */
+export class QuestionOption extends Schema.Class<QuestionOption, { readonly brand: unique symbol }>(
+  "QuestionOption",
+)({
+  label: Schema.String,
+  description: Schema.String,
+}) {}
+
+/** One question of a question request, in the Harness's own words. */
+export class AskedQuestion extends Schema.Class<AskedQuestion, { readonly brand: unique symbol }>(
+  "AskedQuestion",
+)({
+  /** The question itself. */
+  text: Schema.String,
+  /** A short header for it. */
+  header: Schema.String,
+  options: Schema.Array(QuestionOption),
+  /** Whether several options may be picked. */
+  multiSelect: Schema.Boolean,
+}) {}
+
+/**
+ * A Harness Request's question variant: the Harness asks the user one or more questions. It
+ * offers one answer for every question: one option, several where the question allows them,
+ * or the user's own text.
+ */
+export class Question extends Schema.TaggedClass<Question, { readonly brand: unique symbol }>()(
+  "Question",
+  {
+    questions: Schema.Array(AskedQuestion),
+    /** The Session Item of the Harness's tool call that asks. */
+    toolCall: SessionItemId,
+    /** The user's answers, once given. */
+    answer: Schema.NullOr(QuestionAnswers),
+  },
+) {}
+
+/**
+ * A Harness Request's plan approval variant: the Harness presents a plan before it changes
+ * anything. It offers Approve and Keep planning.
+ */
+export class PlanApproval extends Schema.TaggedClass<
+  PlanApproval,
+  { readonly brand: unique symbol }
+>()("PlanApproval", {
+  /** The plan, in Markdown. */
+  plan: Schema.String,
+  /** The Session Item of the Harness's tool call that presents the plan. */
+  toolCall: SessionItemId,
+  /** The user's answer, once given. */
+  answer: Schema.NullOr(PlanAnswer),
+}) {}
+
 /**
  * Something the Harness waits on until the user answers it. It is open while the Harness
  * waits, completed with the answer recorded in it, interrupted when its Turn ended first, and
@@ -229,7 +329,7 @@ export class HarnessRequest extends Schema.TaggedClass<
   { readonly brand: unique symbol }
 >()("HarnessRequest", {
   /** What the Harness asks, by variant. */
-  request: Schema.Union([Permission]),
+  request: Schema.Union([Permission, Question, PlanApproval]),
 }) {}
 
 /**

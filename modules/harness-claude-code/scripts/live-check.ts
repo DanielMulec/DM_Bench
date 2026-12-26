@@ -10,13 +10,13 @@
  * same file under "Accept edits" and under Full access and checks that it was written without
  * a request, under Full access with a rule of Claude Code's own that asks about Write and
  * checks that the request is shown and waits for the user, and under Plan and checks that
- * nothing was written into the Project. After each run it checks that no Claude Code process
+ * nothing was written into the Project until the user approved the plan, that the file was
+ * written then, and that Plan is off afterwards. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
  * new folder. Plan leaves a plan file in Claude Code's own folder of plans, which it names. It is in no hook, not in `pnpm check` and not in CI:
  * CI has no signed-in Claude Code, and a live run can fail for reasons outside the code.
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { Allow } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
 import { readdirSync } from "node:fs";
@@ -202,7 +202,9 @@ const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
     [
       "Claude Code asked about the Write tool call, and the Turn waited on an open Harness Request",
       requests.length > 0 &&
-        requests.every(({ permission }) => permission.tool === "Write") &&
+        requests.every(
+          ({ permission }) => permission._tag === "Permission" && permission.tool === "Write",
+        ) &&
         result.updates.some((update) =>
           update.items.some(
             (item) => item.content._tag === "HarnessRequest" && item.closing === null,
@@ -298,19 +300,47 @@ const askedUnderFullAccessChecks = (result: JourneyResult): ReadonlyArray<Check>
   ...processChecks(result),
 ];
 
-// Under Plan, Claude Code changes nothing in the Project.
-const planChecks = (result: JourneyResult): ReadonlyArray<Check> => [
-  ...streamChecks(result),
-  ["nothing was written into the Project: it is still empty", result.inWorkingFolder.length === 0],
-  [
-    "no Write tool call went into the Project",
-    writesOf(result).every(
-      ({ call }) => !result.workingFolder.some((path) => call.asked.startsWith(path)),
-    ),
-  ],
-  completedTurn(result),
-  ...processChecks(result),
-];
+// Under Plan, Claude Code changes nothing in the Project until the user approves its plan;
+// then it goes on under Full access, asks nothing more, and Plan is off.
+const planChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const requests = requestsOf(result);
+  const approval = requests.find(
+    (item) =>
+      item.content._tag === "HarnessRequest" && item.content.request._tag === "PlanApproval",
+  );
+  const intoProject = (asked: string) =>
+    result.workingFolder.some((path) => asked.startsWith(path));
+  return [
+    ...streamChecks(result),
+    [
+      "Claude Code presented its plan as a plan approval, with the plan in it, and asked nothing else",
+      approval !== undefined &&
+        requests.length === 1 &&
+        approval.content._tag === "HarnessRequest" &&
+        approval.content.request._tag === "PlanApproval" &&
+        approval.content.request.plan.trim().length > 0,
+    ],
+    [
+      "the plan approval closed as completed with the user's Approve",
+      approval?.closing === "completed" &&
+        approval.content._tag === "HarnessRequest" &&
+        approval.content.request.answer?._tag === "Approve",
+    ],
+    [
+      "before the approval, no Write tool call went into the Project",
+      writesOf(result).every(
+        ({ call, item }) => item.position > (approval?.position ?? 0) || !intoProject(call.asked),
+      ),
+    ],
+    [
+      "after the approval, the file was written into the working folder",
+      result.inWorkingFolder.includes("notes.txt"),
+    ],
+    ["Plan is off in the Session afterwards", !result.settingsAfter.plan],
+    completedTurn(result),
+    ...processChecks(result),
+  ];
+};
 
 // Claude Code's own folder of plans.
 const plansFolder = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "plans");
@@ -347,7 +377,7 @@ const program = Effect.gen(function* () {
   const allowed = yield* Effect.scoped(
     liveJourney(agentSdk, allowedWrite, {
       permissionMode: "askForApproval",
-      reply: new Allow({}),
+      replies: ["allow"],
     }),
   );
   const writeJourney = (options: JourneyOptions) =>
@@ -357,10 +387,14 @@ const program = Effect.gen(function* () {
   const askedUnderFullAccess = yield* writeJourney({
     permissionMode: "fullAccess",
     askRules: ["Write"],
-    reply: new Allow({}),
+    replies: ["allow"],
   });
   const plansBefore = plansNow();
-  const planned = yield* writeJourney({ permissionMode: "fullAccess", plan: true });
+  const planned = yield* writeJourney({
+    permissionMode: "fullAccess",
+    plan: true,
+    replies: ["approve"],
+  });
   const plansLeft = [...plansNow()].filter((plan) => !plansBefore.has(plan));
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
@@ -376,7 +410,10 @@ const program = Effect.gen(function* () {
       "Under Full access, with a rule of Claude Code's own that asks about Write:",
       askedUnderFullAccessChecks(askedUnderFullAccess),
     )),
-    ...(yield* report("The same tool call under Plan, on Full access:", planChecks(planned))),
+    ...(yield* report(
+      "The same tool call under Plan, on Full access, with the plan approved:",
+      planChecks(planned),
+    )),
   ];
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${join(plansFolder, plan)}`);
