@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
+import { projectFolderName } from "../src/scrubbing.ts";
 import type { AgentSdk } from "../src/host.ts";
 
 /** The cheapest Model. */
@@ -79,7 +80,14 @@ const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   return seen.filter((entry) => now.has(entry));
 };
 
-/** The first Turn named no Harness Conversation, so there is no file of it to move away. */
+// Claude Code names a conversation by a UUID, which is also the name of its file.
+const isUuid = (id: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
+
+/**
+ * The first Turn named no Harness Conversation, or none by a UUID, so there is no file of it
+ * to move away.
+ */
 class NoConversationNamed extends Data.TaggedError("NoConversationNamed")<{
   /** The scratch folder the first Turn ran in. */
   readonly workingFolder: string;
@@ -280,11 +288,11 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
   const lostFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-lost-" });
   const loseConversation = (conversationId: string | null) =>
     Effect.gen(function* () {
-      if (conversationId === null) {
+      if (conversationId === null || !isUuid(conversationId)) {
         return yield* new NoConversationNamed({ workingFolder });
       }
       const claudeFolder = process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude");
-      const projectFolder = realpathSync(workingFolder).replaceAll(/[^a-zA-Z0-9]/gu, "-");
+      const projectFolder = projectFolderName(realpathSync(workingFolder));
       const file = join(claudeFolder, "projects", projectFolder, `${conversationId}.jsonl`);
       yield* fs.rename(file, join(lostFolder, `${conversationId}.jsonl`));
     });

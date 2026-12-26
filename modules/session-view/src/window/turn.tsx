@@ -286,21 +286,30 @@ const TurnEnd = ({
   </div>
 );
 
-/** What a notice says in DM Bench's words, and the command it shows, when it shows one. */
+/**
+ * What a notice says in DM Bench's words, the command it shows, when it shows one, and whether
+ * it offers a new Session.
+ */
 const noticeOf = (
   stop: StopReason,
   harness: HarnessDescription,
-): { readonly sentence: string; readonly command: string | null } => {
+): {
+  readonly sentence: string;
+  readonly command: string | null;
+  readonly offersNewSession: boolean;
+} => {
   switch (stop._tag) {
     case "HarnessMissing":
       return {
         sentence: text("session.notice.harnessMissing", { harness: harness.name }),
         command: harness.installCommand,
+        offersNewSession: false,
       };
     case "NotSignedIn":
       return {
         sentence: text("session.notice.notSignedIn", { harness: harness.name }),
         command: harness.signInCommand,
+        offersNewSession: false,
       };
     case "UsageLimit":
       return {
@@ -309,6 +318,7 @@ const noticeOf = (
           resetsAt: dateAndTime(stop.resetsAt),
         }),
         command: null,
+        offersNewSession: false,
       };
     case "ConversationGone":
       return {
@@ -317,6 +327,7 @@ const noticeOf = (
           setting: harness.conversationRetentionSetting,
         }),
         command: null,
+        offersNewSession: true,
       };
   }
 };
@@ -342,7 +353,7 @@ const Notice = ({
   readonly words: string | null;
   readonly actions: NoticeActions;
 }) => {
-  const { command, sentence } = noticeOf(stop, harness);
+  const { command, offersNewSession, sentence } = noticeOf(stop, harness);
   return (
     <div
       data-turn-end="failed"
@@ -356,7 +367,7 @@ const Notice = ({
         </CodeBlock>
       )}
       {words === null ? null : <p className="whitespace-pre-wrap text-foreground">{words}</p>}
-      {stop._tag === "ConversationGone" ? (
+      {offersNewSession ? (
         <Button
           type="button"
           className="self-start"

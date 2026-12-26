@@ -107,4 +107,38 @@ describe("the translation of Claude Code's messages", () => {
       null,
     ]);
   });
+
+  it("reads a failed sign-in only from the main agent's error message", () => {
+    const messages = queryOf("failing-turn", "first").flatMap(
+      (message): ReadonlyArray<SDKMessage> =>
+        message.type === "assistant"
+          ? [
+              { ...message, parent_tool_use_id: "a-subagent" },
+              { ...message, error: "server_error" as const },
+            ]
+          : [message],
+    );
+
+    const end = turnEnd(translated(messages, false));
+
+    assert.deepStrictEqual(end?._tag === "TurnEnded" ? [end.reason, end.stopReason] : undefined, [
+      "failed",
+      null,
+    ]);
+  });
+
+  it("keeps a usage limit that rejected the account through a later report of its limits, as a recording, which keeps only the rejection, plays it", () => {
+    const messages = queryOf("usage-limit", "first").flatMap((message): ReadonlyArray<SDKMessage> =>
+      message.type === "rate_limit_event"
+        ? [message, { ...message, rate_limit_info: { status: "allowed" as const } }]
+        : [message],
+    );
+
+    const end = turnEnd(translated(messages, false));
+
+    assert.deepStrictEqual(
+      end?._tag === "TurnEnded" ? end.stopReason?._tag : undefined,
+      "UsageLimit",
+    );
+  });
 });

@@ -50,7 +50,9 @@ const rejectedLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }
   return status === "rejected"
     ? [
         {
-          ...message,
+          type: message.type,
+          uuid: message.uuid,
+          session_id: message.session_id,
           rate_limit_info: {
             status,
             ...(resetsAt === undefined ? null : { resetsAt }),
@@ -91,6 +93,10 @@ export const tidied = (entry: Entry): ReadonlyArray<object> => {
 
 const someonesHome = "/Users/someone";
 
+/** The name of the folder in which Claude Code keeps the conversations of a working folder. */
+export const projectFolderName = (workingFolder: string): string =>
+  workingFolder.replaceAll(/[^a-zA-Z0-9]/gu, "-");
+
 /**
  * The paths that tell about this Mac, and what a recording says in their place: the scratch
  * folder's, also as Claude Code names its folder of a project after it, the folder that holds
@@ -103,7 +109,7 @@ export const replacements = (
 ): ReadonlyArray<readonly [string, string]> => [
   ...workingFolder.flatMap((path) => [
     [path, "/scratch/work"] as const,
-    [path.replaceAll(/[^a-zA-Z0-9]/gu, "-"), "-scratch-work"] as const,
+    [projectFolderName(path), "-scratch-work"] as const,
   ]),
   ...workingFolder.map((path) => [dirname(path), "/scratch"] as const),
   ...(process.env["CLAUDE_CONFIG_DIR"] === undefined

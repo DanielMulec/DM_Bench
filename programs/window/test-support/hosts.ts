@@ -31,11 +31,10 @@ export interface RunningHost {
 export interface HostOptions {
   /** The Data Folder of an earlier Host of these tests; a new one when not named. */
   readonly dataFolder?: string;
-  /**
-   * The recording the Harness plays, "missing" for a Harness that is not installed, or null
-   * for a Host without a Harness Adapter.
-   */
-  readonly recording?: string | "missing" | null;
+  /** The recording the Harness plays, or null for a Host without a Harness Adapter. */
+  readonly recording?: string | null;
+  /** Whether the Harness is not installed, in place of playing a recording. */
+  readonly harnessMissing?: boolean;
   /** The port, as an earlier Host had it, so that its Clients find this one; a free one when not named. */
   readonly port?: number;
   /** The Window's access, as an earlier Host had it; a new one when not named. */
@@ -74,10 +73,10 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
         port: options.port ?? 0,
         access: Redacted.make(access),
         modules:
-          recording === null
-            ? []
-            : recording === "missing"
-              ? missingHarnessModules()
+          options.harnessMissing === true
+            ? missingHarnessModules()
+            : recording === null
+              ? []
               : replayingHostModules(recording),
       }).pipe(Scope.provide(started.scope)),
     );

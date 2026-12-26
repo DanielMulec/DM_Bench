@@ -90,14 +90,17 @@ const limit = (
 
 describe("what the recorder keeps of the account's limits", () => {
   it("keeps a limit that rejects the account, with only the limit and when it resets", () => {
-    const rejected = limit({
-      status: "rejected",
-      resetsAt: 1_798_351_200,
-      rateLimitType: "five_hour",
-      utilization: 1,
-      overageStatus: "rejected",
-      isUsingOverage: false,
-    });
+    const rejected = {
+      ...limit({
+        status: "rejected",
+        resetsAt: 1_798_351_200,
+        rateLimitType: "five_hour",
+        utilization: 1,
+        overageStatus: "rejected",
+        isUsingOverage: false,
+      }),
+      credential_expires_at: "2027-01-25T00:00:00.000Z",
+    };
 
     assert.deepStrictEqual(tidied({ t: 5, out: rejected }), [
       {

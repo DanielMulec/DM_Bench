@@ -71,7 +71,7 @@ const english = {
   "session.turn.cut": "Cut off: DM Bench stopped while this Turn ran.",
   "session.turn.stopped": "Stopped: you stopped this Turn.",
   "session.notice.harnessMissing":
-    "{harness} is not installed on this computer, so the Turn could not start. Install it with this command in a terminal, then send your message again:",
+    "DM Bench cannot find {harness} on the Host machine, so the Turn could not start. Install it there with this command in a terminal, then send your message again:",
   "session.notice.notSignedIn":
     "{harness} is not signed in, so the Turn could not run. Sign in with this command in a terminal, then send your message again:",
   "session.notice.usageLimit":

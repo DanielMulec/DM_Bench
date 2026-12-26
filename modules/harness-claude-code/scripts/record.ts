@@ -50,7 +50,10 @@ const RecordArguments = Schema.Struct({
   words: Schema.optional(Schema.String),
   answerAfter: Schema.optional(Schema.FiniteFromString.check(Schema.isGreaterThan(0))),
 }).check(
-  Schema.makeFilter(({ answer, answerAfter, words }) => {
+  Schema.makeFilter(({ answer, answerAfter, loseConversation, messages, words }) => {
+    if (loseConversation && messages.length < 2) {
+      return "--lose-conversation needs a second message, which resumes the lost conversation";
+    }
     if (words !== undefined && answer !== "deny") {
       return "--words goes with --answer deny";
     }

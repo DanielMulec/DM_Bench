@@ -1148,7 +1148,7 @@ const noticesIn = (all: (selector: string) => ReadonlyArray<Element>) =>
 describe("the notices of a Turn that a known reason stopped", () => {
   it("says that the Harness is missing and shows the install command, with no words in the place of the Harness's", async () => {
     const { all, host, playUntil, sessionId, window } = await sessionInWindow({
-      recording: "missing",
+      harnessMissing: true,
     });
     const harness = await harnessOf(host);
     await sendIn(window, "Hello");
@@ -1172,7 +1172,7 @@ describe("the notices of a Turn that a known reason stopped", () => {
     const shown = noticesIn(all);
     const hostId = await hostIdOf(host);
     await commands.stopHost(host.url);
-    await startHost({ dataFolder: host.dataFolder, recording: "missing" });
+    await startHost({ dataFolder: host.dataFolder, harnessMissing: true });
     const again = openWindow(addressOf(hostId, sessionId()));
     await expect.poll(() => noticesIn(again.all)).toEqual(shown);
   });

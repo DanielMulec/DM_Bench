@@ -19,7 +19,7 @@ import {
   UsageLimit,
 } from "@dm-bench/core/shapes";
 import type { PermissionAnswer, StopReason } from "@dm-bench/core/shapes";
-import { DateTime } from "effect";
+import { DateTime, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 
 type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
@@ -27,6 +27,11 @@ type AssistantBlock = AssistantMessage["message"]["content"][number];
 type UserMessage = Extract<SDKMessage, { type: "user" }>;
 type StreamEvent = Extract<SDKMessage, { type: "stream_event" }>["event"];
 type RateLimitEvent = Extract<SDKMessage, { type: "rate_limit_event" }>;
+
+// A report of the account's limits that rejects the account, with when the limit resets.
+const decodeRejectedLimit = Schema.decodeUnknownOption(
+  Schema.Struct({ status: Schema.Literal("rejected"), resetsAt: Schema.Finite }),
+);
 
 /**
  * The id of a Session Item: computed from the Harness Conversation and what Claude Code names
@@ -265,11 +270,12 @@ export class Translation {
   readonly #answeredBy = new Set<string>();
   // The words of the last error message Claude Code made up, for a result that names none.
   #errorWords: string | null = null;
-  // Whether Claude Code made up an error message for a failed sign-in.
+  // Whether Claude Code made up an error message of the main agent for a failed sign-in.
   #signInFailed = false;
-  // When the usage limit that Claude Code last reported as rejecting the account resets, in
-  // milliseconds since 1970; null while no limit rejects it.
-  #limitResetsAt: number | null = null;
+  // When the usage limit that Claude Code last reported as rejecting the account in this Turn
+  // resets; null while it reported none. Only such a report is kept in a recording, so a later
+  // report of the account's limits does not undo it, live or played back.
+  #limitResetsAt: DateTime.Utc | null = null;
   // Whether the user stopped the Turn, whose result then ends it as interrupted.
   #stopped = false;
 
@@ -398,11 +404,14 @@ export class Translation {
     }
   }
 
-  // A usage limit that rejects the account, with when it resets; any other report of the
-  // account's limits ends the rejection.
+  // A usage limit that rejects the account, with when it resets, in seconds since 1970; a
+  // report without a time it can tell is passed over.
   #rateLimit(message: RateLimitEvent): ReadonlyArray<HarnessReport> {
-    const { resetsAt, status } = message.rate_limit_info;
-    this.#limitResetsAt = status === "rejected" && resetsAt !== undefined ? resetsAt * 1000 : null;
+    const info: unknown = message.rate_limit_info;
+    const rejected = Option.flatMap(decodeRejectedLimit(info), ({ resetsAt }) =>
+      DateTime.make(resetsAt * 1000),
+    );
+    this.#limitResetsAt = Option.getOrElse(rejected, () => this.#limitResetsAt);
     return [];
   }
 
@@ -504,7 +513,8 @@ export class Translation {
     // A message Claude Code makes up for an error, such as a missing sign-in, is no answer:
     // its words end the Turn, with the result.
     if (message.error !== undefined) {
-      this.#signInFailed ||= message.error === "authentication_failed";
+      this.#signInFailed ||=
+        message.parent_tool_use_id === null && message.error === "authentication_failed";
       const words = message.message.content.flatMap((block) =>
         block.type === "text" ? [block.text] : [],
       );
@@ -624,9 +634,7 @@ export class Translation {
     if (this.#signInFailed) {
       return new NotSignedIn({});
     }
-    return this.#limitResetsAt === null
-      ? null
-      : new UsageLimit({ resetsAt: DateTime.makeUnsafe(this.#limitResetsAt) });
+    return this.#limitResetsAt === null ? null : new UsageLimit({ resetsAt: this.#limitResetsAt });
   }
 
   #key(message: string, block: number): string {
