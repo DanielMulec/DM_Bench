@@ -11,9 +11,11 @@
     "build": "effect-tsgo vp build"
   },
   "dependencies": {
-    "@dm-bench/core": "workspace:*"
+    "@dm-bench/core": "workspace:*",
+    "@dm-bench/session-view": "workspace:*"
   },
   "devDependencies": {
+    "@dm-bench/host-program": "workspace:*",
     "effect": "4.2.0"
   }
 }

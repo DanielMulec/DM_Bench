@@ -1,12 +1,13 @@
 /**
  * The Host's own id, made once for its Data Folder, under which a Client files what it
- * holds of this Host.
+ * holds of this Host, and the Harness it drives.
  */
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import { Database } from "./database/database.ts";
-import { HostDescription, HostId } from "./shapes.ts";
+import { HarnessSlot } from "./harness-slot.ts";
+import { HarnessDescription, HostDescription, HostId } from "./shapes.ts";
 
 export class HostIdentity extends Context.Service<
   HostIdentity,
@@ -16,6 +17,11 @@ export class HostIdentity extends Context.Service<
     HostIdentity,
     Effect.gen(function* () {
       const sql = yield* Database;
+      const slot = yield* HarnessSlot;
+      const harness = Option.match(slot, {
+        onNone: () => null,
+        onSome: ({ adapter }) => new HarnessDescription({ name: adapter.name }),
+      });
       const hostRow = SqlSchema.findOne({
         Request: Schema.Void,
         Result: Schema.Struct({ id: HostId }),
@@ -23,7 +29,7 @@ export class HostIdentity extends Context.Service<
       });
       return HostIdentity.of({
         describe: hostRow().pipe(
-          Effect.map((row) => new HostDescription(row)),
+          Effect.map((row) => new HostDescription({ id: row.id, harness })),
           Effect.orDie,
         ),
       });

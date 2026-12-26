@@ -6,7 +6,7 @@
  */
 import { Context, Deferred, Effect, Layer, Option, Semaphore, SubscriptionRef } from "effect";
 
-import type { HostId, ProjectId, Session } from "../shapes.ts";
+import type { HarnessDescription, HostId, ProjectId, Session } from "../shapes.ts";
 import { connectToHost } from "./connection.ts";
 import type { HostClient } from "./connection.ts";
 import {
@@ -40,6 +40,8 @@ export type WindowState =
   | {
       readonly _tag: "Connected";
       readonly hostId: HostId;
+      /** The Harness that sending a message reaches, or null when the Host has none. */
+      readonly harness: HarnessDescription | null;
       readonly held: Held;
       readonly open: Option.Option<SessionRef>;
       /** Why the last thing the user asked for did not happen. */
@@ -89,7 +91,8 @@ const problemOf = (failure: Failure): Problem => {
   }
 };
 
-interface Connected {
+/** The connection to the Host, with the Host's id. */
+export interface Connected {
   readonly client: HostClient;
   readonly hostId: HostId;
 }
@@ -102,6 +105,8 @@ export class WindowClient extends Context.Service<
     readonly pickFolder: Effect.Effect<void>;
     /** Starts another Session in the open Session's Project and opens it. */
     readonly startSession: Effect.Effect<void>;
+    /** The connection to the Host, once it is made; a Module reaches the Host through it. */
+    readonly connection: Effect.Effect<Connected>;
   }
 >()("dm-bench/core/client/WindowClient") {
   static readonly layer = Layer.effect(WindowClient)(
@@ -115,7 +120,7 @@ export class WindowClient extends Context.Service<
 
       const connect = Effect.gen(function* () {
         const client = yield* connectToHost(yield* shell.hostAddress);
-        const { id: hostId } = yield* client.DescribeHost();
+        const { harness, id: hostId } = yield* client.DescribeHost();
         const holding = holdListing(nothingHeld, hostId, yield* client.ListProjects());
         const named = yield* address.read;
         const open = Option.filter(named, (ref) => Option.isSome(heldSession(holding, ref))).pipe(
@@ -124,6 +129,7 @@ export class WindowClient extends Context.Service<
         yield* SubscriptionRef.set(state, {
           _tag: "Connected",
           hostId,
+          harness,
           held: holding,
           open,
           refusal: Option.none(),
@@ -195,7 +201,7 @@ export class WindowClient extends Context.Service<
         }),
       );
 
-      return { state, pickFolder, startSession };
+      return { state, pickFolder, startSession, connection: Deferred.await(connection) };
     }),
   );
 }

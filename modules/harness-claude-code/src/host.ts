@@ -1,0 +1,89 @@
+/**
+ * The Host half of the Claude Code Harness Adapter: it drives the user's installed `claude`
+ * through the Agent SDK for TypeScript, on whatever it is signed in with, and never reads,
+ * stores or forwards a credential (ADR 0017).
+ */
+import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { HarnessAdapter, HarnessReport, HostModule, TurnStart } from "@dm-bench/core/host";
+import { Effect, Stream } from "effect";
+import type { UUID } from "node:crypto";
+
+import { agentSdk } from "./agent-sdk.ts";
+import type { AgentSdk } from "./agent-sdk.ts";
+import { Translation } from "./translation.ts";
+
+export type { AgentSdk } from "./agent-sdk.ts";
+export { agentSdk } from "./agent-sdk.ts";
+
+/** The name the interface shows for this Harness. */
+export const harnessName = "Claude Code";
+
+// The text with which every request of Claude Code is answered no.
+const refusal = "DM Bench cannot ask the user yet, so it answers no to this request.";
+
+// The one place that answers what Claude Code asks about, a question to the user and a plan
+// approval included: until DM Bench can ask the user, the answer is no.
+const refuseEverything: CanUseTool = async () => ({ behavior: "deny", message: refusal });
+
+const isUuid = (id: string): id is UUID =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
+
+// The prompt Claude Code reads: the one message, kept open until the Turn has ended. Claude
+// Code takes a message's id only in the form of a UUID, which is what a Client makes.
+const promptOf = (start: TurnStart) => {
+  const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+  const id = start.message.id;
+  const message: SDKUserMessage = {
+    type: "user",
+    message: { role: "user", content: start.message.text },
+    parent_tool_use_id: null,
+    ...(isUuid(id) ? { uuid: id } : null),
+  };
+  async function* prompt() {
+    yield message;
+    await ended;
+  }
+  return { prompt: prompt(), end };
+};
+
+const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
+  Stream.make({ _tag: "TurnEnded", reason: "failed", message });
+
+const runTurn =
+  (sdk: AgentSdk) =>
+  (start: TurnStart): Stream.Stream<HarnessReport> =>
+    Stream.suspend(() => {
+      const { end, prompt } = promptOf(start);
+      const translation = new Translation(start.message.id);
+      return sdk
+        .query({
+          prompt,
+          options: {
+            cwd: start.workingFolder,
+            permissionMode: "default",
+            canUseTool: refuseEverything,
+            includePartialMessages: true,
+            // Claude Code sends the user's message back under the id it was handed in under.
+            extraArgs: { "replay-user-messages": null },
+          },
+        })
+        .pipe(
+          Stream.flatMap((message) => Stream.fromIterable(translation.read(message))),
+          Stream.catch((error) => failedTurn(error.message)),
+          Stream.ensuring(Effect.sync(() => end())),
+        );
+    });
+
+export interface ClaudeCodeOptions {
+  /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
+  readonly sdk?: AgentSdk;
+}
+
+/** The Claude Code Harness Adapter, a Module that fills the Host's Slot for a Harness Adapter. */
+export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule => {
+  const harnessAdapter: HarnessAdapter = {
+    name: harnessName,
+    runTurn: runTurn(options.sdk ?? agentSdk),
+  };
+  return { id: "claude-code", harnessAdapter };
+};

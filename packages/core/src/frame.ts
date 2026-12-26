@@ -3,4 +3,4 @@
  * Slots a Module fills. Their texts come from `@dm-bench/core/texts`.
  */
 export { mountWindow } from "./frame/window.tsx";
-export type { MainViewProps, WindowModule } from "./frame/slots.ts";
+export type { MainViewProps, WindowModule, WindowServices } from "./frame/slots.ts";

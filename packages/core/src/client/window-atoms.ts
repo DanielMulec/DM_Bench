@@ -20,6 +20,8 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
   // runs to its end, also when the control it was asked from is gone.
   const runtime = Atom.keepAlive(Atom.runtime(layer));
   return {
+    /** The Window's runtime, on which a Module makes atoms of its own. */
+    runtime,
     state: Atom.keepAlive(
       runtime.atom(
         Stream.unwrap(Effect.map(WindowClient, (window) => SubscriptionRef.changes(window.state))),

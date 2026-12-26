@@ -1,24 +1,29 @@
 /**
  * The Window's journeys: the Window's page in real Chromium, connected to a real Host on a
- * throwaway Data Folder. The one stand-in is the Shell's channel, which names the Host
- * and answers the folder picker with the folders a test chose.
+ * throwaway Data Folder, whose Harness plays a recording of the real Harness on a clock the
+ * journey moves. The one stand-in is the Shell's channel, which names the Host and answers
+ * the folder picker with the folders a test chose.
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { Effect, Redacted } from "effect";
+import { SessionId } from "@dm-bench/core/shapes";
+import type { SessionItem } from "@dm-bench/core/shapes";
+import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { commands, page } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import type { FrameLocator } from "vite-plus/test/browser";
 
-import type { RunningHost } from "../test-support/hosts.ts";
+import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
-    startHost: (dataFolder?: string) => Promise<RunningHost>;
+    startHost: (options?: HostOptions) => Promise<RunningHost>;
+    advanceClock: (url: string, millis: number) => Promise<void>;
     stopHost: (url: string) => Promise<void>;
     endHosts: () => Promise<void>;
+    recordedMessage: (recording?: string) => Promise<string>;
   }
 }
 
@@ -46,8 +51,8 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   Reflect.set(child, shellChannelName, standIn);
 });
 
-const startHost = async (dataFolder?: string) => {
-  shell.host = await commands.startHost(dataFolder);
+const startHost = async (options?: HostOptions) => {
+  shell.host = await commands.startHost(options);
   return shell.host;
 };
 
@@ -72,6 +77,45 @@ const openWindow = (address = "") => {
     window,
     /** The query of the page's address. */
     address: () => frame.contentWindow?.location.search ?? "",
+    /** The Session Items the page shows, each with its id and on which side it stands. */
+    items: () =>
+      [...(frame.contentDocument?.querySelectorAll<HTMLElement>("[data-item-id]") ?? [])].map(
+        (element) => ({
+          id: element.dataset["itemId"],
+          side: element.dataset["align"],
+          text: element.textContent,
+        }),
+      ),
+    /** The elements of the page that a selector names. */
+    all: (selector: string) => [...(frame.contentDocument?.querySelectorAll(selector) ?? [])],
+    /** The text the page shows for the answer, as a reader sees it. */
+    shownAnswer: () => {
+      const answer = frame.contentDocument?.querySelector<HTMLElement>(
+        "[data-item-id]:not([data-align=end])",
+      );
+      return answer === null || answer === undefined ? null : answer.innerText;
+    },
+    /**
+     * Records the user's messages the page shows from now on, as the page changes: each time,
+     * the id and the state of every bubble.
+     */
+    watchBubbles: () => {
+      const seen: Array<ReadonlyArray<string>> = [];
+      const observer = new MutationObserver(() => {
+        const bubbles = [
+          ...(frame.contentDocument?.querySelectorAll<HTMLElement>("[data-align=end]") ?? []),
+        ].map((bubble) => `${bubble.dataset["state"]} ${bubble.dataset["itemId"]}`);
+        if (bubbles.join() !== (seen.at(-1) ?? []).join()) {
+          seen.push(bubbles);
+        }
+      });
+      observer.observe(frame.contentDocument?.body ?? document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+      return seen;
+    },
     /** Reloads the page and waits until the new page has loaded. */
     reload: () =>
       new Promise<void>((resolve) => {
@@ -131,7 +175,7 @@ describe("the Window", () => {
     expect(window.getByRole("button").all()).toHaveLength(1);
   });
 
-  it("makes the picked folder a Project and opens a new Session in it, with an empty main area", async () => {
+  it("makes the picked folder a Project and opens a new Session in it, with the session view in the main area", async () => {
     const host = await startHost();
     const { address, window } = openWindow();
 
@@ -139,9 +183,10 @@ describe("the Window", () => {
     await pickFolderIn(window);
 
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    await expect.element(messageBoxIn(window)).toBeVisible();
     await expect
-      .element(window.getByRole("main", { name: text("frame.mainArea") }))
-      .toBeEmptyDOMElement();
+      .element(window.getByRole("region", { name: text("session.items") }))
+      .toHaveTextContent("");
     const [project] = await sessionsOf(host);
     expect(project?.folder).toBe(app);
     expect(project?.sessions).toHaveLength(1);
@@ -252,7 +297,7 @@ describe("the Window", () => {
     expect(first.address()).toBe(latest);
 
     await commands.stopHost(host.url);
-    await startHost(host.dataFolder);
+    await startHost({ dataFolder: host.dataFolder });
     const again = openWindow();
 
     await expect.element(openProjectIn(again.window)).toHaveTextContent("app");
@@ -280,5 +325,206 @@ describe("the Window", () => {
     await expect
       .element(window.getByRole("status"))
       .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+  });
+});
+
+const messageBoxIn = (window: FrameLocator) =>
+  window.getByRole("textbox", { name: text("session.messageBox") });
+
+// The Markdown of an answer as a reader sees it once drawn, without signs, spaces and the
+// targets of links, and without HTML that the cleaner takes out with its content.
+const visibleText = (markdown: string) =>
+  markdown
+    .replaceAll(/<script[\s\S]*?<\/script>/gu, "")
+    .replaceAll(/<[^>]*>/gu, "")
+    .replaceAll(/\]\([^)]*\)?/gu, "")
+    .replaceAll(/[\s#*_|[\]`-]/gu, "");
+
+const shownText = (shown: string | null) => (shown === null ? null : visibleText(shown));
+
+const sendIn = async (window: FrameLocator, text: string) => {
+  await messageBoxIn(window).fill(text);
+  await userEvent.keyboard("{Enter}");
+};
+
+const sessionIdIn = (address: string) =>
+  SessionId.make(new URLSearchParams(address).get("session") ?? "");
+
+// The Session as the Host saved it.
+const savedSession = async (host: RunningHost, sessionId: SessionId) => {
+  const head = await askHost(host, (client) =>
+    client.OpenSession({ sessionId }).pipe(Stream.runHead),
+  );
+  return head._tag === "Some" && head.value._tag === "WholeSession" ? head.value : undefined;
+};
+
+const answerOf = (items: ReadonlyArray<SessionItem>) =>
+  items.find((item) => item.content._tag === "AnswerText");
+
+/** A Window with a new Session open in the Project for `app`, on a Host of its own. */
+const sessionInWindow = async (options?: HostOptions) => {
+  const host = await startHost(options);
+  const opened = openWindow();
+  shell.picks = [app];
+  await pickFolderIn(opened.window);
+  await expect.element(messageBoxIn(opened.window)).toBeVisible();
+  const sessionId = () => sessionIdIn(opened.address());
+  /** Moves the Host's clock in steps of 100 ms until `done` holds of the Session as saved. */
+  const playUntil = async (
+    done: (saved: NonNullable<Awaited<ReturnType<typeof savedSession>>>) => boolean,
+    onStep: (
+      saved: NonNullable<Awaited<ReturnType<typeof savedSession>>>,
+    ) => Promise<void> = async () => {},
+  ) => {
+    for (;;) {
+      const saved = await savedSession(host, sessionId());
+      if (saved !== undefined && done(saved)) {
+        return saved;
+      }
+      await commands.advanceClock(host.url, 100);
+      const after = await savedSession(host, sessionId());
+      if (after !== undefined) {
+        await onStep(after);
+      }
+    }
+  };
+  return { host, ...opened, sessionId, playUntil };
+};
+
+const turnEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
+  saved.turns.some((turn) => turn.end !== null);
+
+const answerArriving = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  answerOf(saved.items)?.closing === null;
+
+/** The answer as the page draws it. */
+const answerIn = (window: FrameLocator) =>
+  window
+    .getByRole("region", { name: text("session.items") })
+    .getByRole("heading", { name: "Teas" });
+
+describe("the session view", () => {
+  it("shows a sent message at once as a bubble on the right, and the Host's copy takes its place under the same id", async () => {
+    const { all, host, items, sessionId, watchBubbles, window } = await sessionInWindow();
+    const message = await commands.recordedMessage();
+    const bubbles = watchBubbles();
+
+    await sendIn(window, message);
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => bubbles.at(-1)?.[0]?.startsWith("saved ")).toBe(true);
+    const copy = (await savedSession(host, sessionId()))?.items.find(
+      (item) => item.content._tag === "UserMessage",
+    );
+    expect(copy?.content).toMatchObject({ text: message });
+    expect(bubbles).toEqual([[`sending ${copy?.id}`], [`saved ${copy?.id}`]]);
+    expect(items()).toEqual([{ id: copy?.id, side: "end", text: message }]);
+    const [row] = all("[data-align=end]");
+    const [bubble] = all("[data-align=end] [data-slot=message-content] > div");
+    const rowBox = row?.getBoundingClientRect();
+    const bubbleBox = bubble?.getBoundingClientRect();
+    expect(Math.abs((bubbleBox?.right ?? 0) - (rowBox?.right ?? 0))).toBeLessThan(1);
+    expect(bubbleBox?.width ?? 0).toBeLessThan((rowBox?.width ?? 0) * 0.9);
+  });
+
+  it("draws the answer's text while the recording plays, only as the Host saves it, in the steps of the timer", async () => {
+    const { items, playUntil, shownAnswer, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await expect.poll(() => items().length).toBe(1);
+
+    let savedText: string | undefined;
+    const shownSteps: Array<string | null> = [];
+    await playUntil(turnEnded, async (saved) => {
+      const answer = answerOf(saved.items);
+      const text = answer?.content._tag === "AnswerText" ? answer.content.text : undefined;
+      if (text === savedText) {
+        // Nothing was saved in this step, so the page shows what it showed.
+        expect(shownText(shownAnswer())).toBe(shownSteps.at(-1) ?? null);
+        return;
+      }
+      savedText = text;
+      const expected = text === undefined ? null : visibleText(text);
+      await expect.poll(() => shownText(shownAnswer())).toBe(expected);
+      shownSteps.push(expected);
+    });
+
+    expect(shownSteps.length).toBeGreaterThanOrEqual(3);
+    const region = window.getByRole("region", { name: text("session.items") });
+    await expect.element(answerIn(window)).toBeVisible();
+    expect(region.getByRole("listitem").all()).toHaveLength(4);
+    await expect.element(region.getByRole("table")).toBeVisible();
+    expect(region.getByRole("row").all()).toHaveLength(3);
+    await expect
+      .element(region.getByRole("link", { name: "Example Domain" }))
+      .toHaveAttribute("href", "https://example.com");
+    await expect.element(region.getByText("kept", { exact: true })).toBeVisible();
+  });
+
+  it("cleans HTML in an answer and inserts no raw HTML into the page", async () => {
+    const { all, playUntil, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+
+    await playUntil(turnEnded);
+
+    await expect.element(answerIn(window)).toBeVisible();
+    expect(all("b").map((element) => element.textContent)).toEqual(["kept"]);
+    expect(all("script").filter((element) => element.textContent?.includes("alert"))).toEqual([]);
+  });
+
+  it("shows the answer so far after a reload in the middle of it, then goes on, with no item twice and none missing", async () => {
+    const { items, playUntil, reload, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    const midway = await playUntil(answerArriving);
+
+    await reload();
+
+    await expect.element(answerIn(window)).toBeVisible();
+    const region = window.getByRole("region", { name: text("session.items") });
+    expect(region.getByRole("link", { name: "Example Domain" }).query()).toBeNull();
+    const finished = await playUntil(turnEnded);
+    await expect.element(region.getByRole("link", { name: "Example Domain" })).toBeVisible();
+    expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
+    expect(midway.items.map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
+  });
+
+  it("shows the message and the answer as they were after the Host was stopped and started again", async () => {
+    const { host, items, playUntil, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await playUntil(turnEnded);
+    await expect.element(answerIn(window)).toBeVisible();
+    const before = items();
+
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder });
+    const again = openWindow();
+
+    await expect.element(answerIn(again.window)).toBeVisible();
+    expect(again.items()).toEqual(before);
+  });
+
+  it("names the Harness in the message box as its Harness Adapter names it", async () => {
+    const { host, window } = await sessionInWindow();
+
+    const { harness } = await askHost(host, (client) => client.DescribeHost());
+
+    expect(harness?.name.length).toBeGreaterThan(0);
+    await expect
+      .element(messageBoxIn(window))
+      .toHaveAttribute(
+        "placeholder",
+        text("session.messageBox.placeholder", { harness: harness?.name ?? "" }),
+      );
+  });
+
+  it("returns a refused message to the message box with the reason when the Host has no Harness", async () => {
+    const { items, window } = await sessionInWindow({ recording: null });
+
+    await sendIn(window, "Hello");
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.noHarness"));
+    await expect.element(messageBoxIn(window)).toHaveValue("Hello");
+    expect(items()).toEqual([]);
   });
 });

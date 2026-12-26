@@ -17,6 +17,14 @@ const english = {
   "frame.newSession": "New Session",
   "frame.openProject": "Project",
   "frame.mainArea": "Session",
+  "session.items": "Conversation",
+  "session.messageBox": "Message",
+  "session.messageBox.placeholder": "Message {harness}",
+  "session.send": "Send",
+  "session.refused.itemIdInvalid": "Not sent: the message's id is not one a Client makes.",
+  "session.refused.noHarness": "Not sent: no Harness is there to take the message.",
+  "session.refused.sessionNotFound": "Not sent: the Host no longer has this Session.",
+  "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
 } as const;
 
 export type TextKey = keyof typeof english;
