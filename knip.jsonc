@@ -8,7 +8,8 @@
   // An entry or an exception that knip no longer needs fails the check too.
   "treatConfigHintsAsErrors": true,
   "ignoreIssues": {
-    // pi calls the default export of each extension it loads.
+    // pi calls the default export of each extension it loads. knip ignores an issue by file
+    // and kind only, so this covers every export of these files, which hold that one alone.
     ".pi/extensions/*/index.ts": ["exports"],
   },
   "workspaces": {
@@ -16,8 +17,6 @@
       "entry": [
         // pi loads each of the agent harness's extensions by its index.ts.
         ".pi/extensions/*/index.ts",
-        // The checks' tests load their fixtures by path, through NODE_OPTIONS.
-        "scripts/fixtures/*.mjs",
       ],
       "ignoreDependencies": [
         // The name under which effect-tsgo reads its options in tsconfig.json, not a package.

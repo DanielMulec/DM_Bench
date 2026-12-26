@@ -320,7 +320,7 @@ describe("the import check", { timeout: 60_000 }, () => {
     const copy = copyOfWorkingTree();
 
     const { output, status } = importCheck(copy, {
-      NODE_OPTIONS: `--import ${join(repo, "scripts/fixtures/hide-typescript.mjs")}`,
+      NODE_OPTIONS: `--import ${new URL("fixtures/hide-typescript.mjs", import.meta.url).href}`,
     });
 
     expect(output).toContain("compiler");
@@ -764,10 +764,36 @@ describe("the pre-commit hook", { timeout: 120_000 }, () => {
   it("lets through a file that nothing imports, which knip fails", () => {
     const { output, status } = commit(repository.folder, unusedFile);
 
+    const unused = unusedCheck(repository.folder);
+
     expect(status, output).toBe(0);
-    expect(unusedCheck(repository.folder).status).not.toBe(0);
+    expect(unused.output).toContain("packages/core/src/unused.ts");
+    expect(unused.status).not.toBe(0);
   });
 });
+
+// knip never reports an export whose comment carries one of these tags, whatever its
+// configuration says; an exception belongs in the configuration, with its reason. Git's
+// extended patterns have no word boundary on every platform, so the end is spelled out.
+const taggedExports = (folder: string) =>
+  spawnSync(
+    "git",
+    [
+      "grep",
+      "--untracked",
+      "--line-number",
+      "--extended-regexp",
+      "@(public|beta|alias)([^[:alnum:]_-]|$)",
+      "--",
+      "*.ts",
+      "*.tsx",
+      "*.js",
+      "*.mjs",
+      "*.cjs",
+      ":!scripts/checks.test.ts",
+    ],
+    { cwd: folder, encoding: "utf8" },
+  );
 
 describe("the check for unused code", { timeout: 120_000 }, () => {
   // A copy with packages of its own: in a copy that links this working tree's packages, a
@@ -784,6 +810,19 @@ describe("the check for unused code", { timeout: 120_000 }, () => {
         "check:static": expect.not.stringMatching(/knip|check:unused/),
       },
     });
+  });
+
+  it("finds no tag in this working tree that hides an export from knip, and finds a planted one", () => {
+    plant(repository.folder, {
+      "packages/core/src/tagged.ts": "/** @public */\nexport const tagged = 1;\n",
+    });
+
+    const inWorkingTree = taggedExports(repo);
+    const planted = taggedExports(repository.folder);
+
+    expect(inWorkingTree.stdout).toBe("");
+    expect(inWorkingTree.status, inWorkingTree.stderr).toBe(1);
+    expect(planted.stdout).toContain("packages/core/src/tagged.ts");
   });
 
   it("passes this working tree, with the entry points started by hand", () => {
