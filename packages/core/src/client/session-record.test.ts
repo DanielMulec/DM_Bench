@@ -29,6 +29,7 @@ const answer = (text: string) =>
     turnId: null,
     closing: null,
     position: 0,
+    subagent: null,
     content: new AnswerText({ text }),
   });
 const whole = (newestChange: number, text: string) =>

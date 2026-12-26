@@ -7,7 +7,13 @@ import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import type { RunningHost } from "@dm-bench/core/host";
-import { SessionItemId, TurnUsage, UserMessage } from "@dm-bench/core/shapes";
+import {
+  ItemSubagent,
+  SessionItemId,
+  ToolCall,
+  TurnUsage,
+  UserMessage,
+} from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
@@ -34,12 +40,15 @@ import type { AgentSdk } from "./host.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
-const recording = "plain-text-answer";
+const plainTextAnswer = "plain-text-answer";
+const toolCalls = "tool-calls";
+const subagent = "subagent";
+const questionAndPlan = "question-and-plan";
 const folder = "/Users/someone/code/app";
 
-// What the recording holds: the message handed in, and of what Claude Code delivered its
+// What a recording holds: the message handed in, and of what Claude Code delivered its
 // conversation, the answer's final text and Claude Code's own id of that text.
-const recorded = (() => {
+const recordedOf = (recording: string) => {
   const entries = readRecording(recording);
   const handedIn = entries.flatMap((entry) => ("in" in entry ? [entry.in.message.content] : []));
   const delivered = entries.flatMap((entry) => ("out" in entry ? [entry.out] : []));
@@ -60,7 +69,9 @@ const recorded = (() => {
     answer: answers[0]?.text,
     answerRawId: answers[0]?.rawId,
   };
-})();
+};
+
+const recorded = recordedOf(plainTextAnswer);
 
 const throwawayDataFolder = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -69,13 +80,22 @@ const throwawayDataFolder = Effect.gen(function* () {
 
 const hostOn = (
   dataFolder: string,
-  options: { readonly sdk?: AgentSdk; readonly port?: number } = {},
+  options: {
+    readonly sdk?: AgentSdk;
+    readonly port?: number;
+    /** The recording the Harness plays when no `sdk` is named. */
+    readonly recording?: string;
+  } = {},
 ) =>
   startHost({
     dataFolder,
     port: options.port ?? 0,
     access,
-    modules: [claudeCodeAdapter({ sdk: options.sdk ?? replayRecording(recording) })],
+    modules: [
+      claudeCodeAdapter({
+        sdk: options.sdk ?? replayRecording(options.recording ?? plainTextAnswer),
+      }),
+    ],
   });
 
 const connect = (host: RunningHost) => connectToHost({ url: host.url, access });
@@ -165,10 +185,13 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
   Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
 
 /** Plays the recording through a message in a new Session; the Session as saved at the end. */
-const playedSession = Effect.fnUntraced(function* (client: HostClient) {
+const playedSession = Effect.fnUntraced(function* (
+  client: HostClient,
+  recording = plainTextAnswer,
+) {
   const sessionId = yield* startSession(client);
   const follower = yield* follow(client, sessionId);
-  const itemId = yield* send(client, sessionId);
+  const itemId = yield* send(client, sessionId, recordedOf(recording).message);
   const steps = yield* playToTheEnd(client, sessionId, follower);
   const whole = yield* client.OpenSession({ sessionId }).pipe(Stream.runHead);
   return { sessionId, itemId, steps, whole: whole._tag === "Some" ? whole.value : undefined };
@@ -319,11 +342,11 @@ describe("the Claude Code Harness Adapter", () => {
           { harness: "claude-code", conversationId: recorded.conversation },
         );
         assert.strictEqual(turn?.end?.reason, "completed");
-        // What Claude Code reports that has no kind of Session Item, such as its thinking, is
-        // passed over.
+        // What Claude Code reports that has no kind of Session Item, such as its state and
+        // the tokens it thought, is passed over.
         assert.deepStrictEqual(
           first.whole?.items.map((item) => item.content._tag),
-          ["UserMessage", "AnswerText"],
+          ["UserMessage", "Thinking", "AnswerText"],
         );
       }),
   );
@@ -463,7 +486,7 @@ describe("the Claude Code Harness Adapter", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const watched = watchedSdk(replayRecording(recording));
+        const watched = watchedSdk(replayRecording(plainTextAnswer));
         const before = yield* Effect.scoped(
           Effect.gen(function* () {
             const client = yield* connect(yield* hostOn(dataFolder, { sdk: watched.sdk }));
@@ -508,7 +531,7 @@ describe("the Claude Code Harness Adapter", () => {
         const toldToStop = yield* Deferred.make<void>();
         const client = yield* connect(
           yield* hostOn(dataFolder, {
-            sdk: neverStopping(replayRecording(recording), toldToStop),
+            sdk: neverStopping(replayRecording(plainTextAnswer), toldToStop),
           }).pipe(Scope.provide(run)),
         );
         const sessionId = yield* startSession(client);
@@ -560,9 +583,14 @@ describe("the Claude Code Harness Adapter", () => {
         assert.deepStrictEqual(latest.items, whole.items);
         assert.deepStrictEqual(latest.turns, whole.turns);
         assert.strictEqual(new Set(latest.items.map((item) => item.id)).size, latest.items.length);
+        // The thinking had ended before the stop; the answer that was open is cancelled.
         assert.deepStrictEqual(
-          latest.items.map((item) => item.closing),
-          ["completed", "cancelled"],
+          latest.items.map((item) => [item.content._tag, item.closing]),
+          [
+            ["UserMessage", "completed"],
+            ["Thinking", "completed"],
+            ["AnswerText", "cancelled"],
+          ],
         );
       }),
   );
@@ -705,4 +733,225 @@ const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): Agen
     sdk
       .query(params)
       .pipe(Stream.ensuring(Effect.andThen(Deferred.succeed(toldToStop, undefined), Effect.never))),
+});
+
+const toolCallsIn = (items: ReadonlyArray<SessionItem>) =>
+  items.flatMap((item) => (item.content._tag === "ToolCall" ? [{ item, call: item.content }] : []));
+
+const toolCallOf = (items: ReadonlyArray<SessionItem> | undefined, tool: string) =>
+  toolCallsIn(items ?? []).find(({ call }) => call.tool === tool);
+
+// The text with which the Harness Adapter answers no, as Claude Code handed it back.
+const refusalIn = (recording: string) =>
+  readRecording(recording).flatMap((entry) =>
+    "ask" in entry && entry.answer?.behavior === "deny" ? [entry.answer.message] : [],
+  )[0];
+
+describe("thinking, tool calls and subagents in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "saves thinking and each tool call as Session Items while the Turn runs, a tool call with its tool's name and what it was asked",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: toolCalls }),
+        );
+
+        const { steps, whole } = yield* playedSession(client, toolCalls);
+
+        const whileRunning = steps
+          .filter((step) => !ended(step.changes))
+          .flatMap((step) => step.changes.flatMap((change) => change.items));
+        // Each tool call is saved before the Turn ends; these ran quicker than one step of
+        // the timer, so they were saved once, closed.
+        assert.deepStrictEqual(
+          toolCallsIn(whileRunning).map(({ call }) => call.tool),
+          ["Write", "Read", "Bash"],
+        );
+        assert.isTrue(
+          whileRunning.some((item) => item.content._tag === "Thinking" && item.closing === null),
+          "thinking is saved while it runs",
+        );
+        assert.isTrue(
+          whileRunning.some(
+            (item) => item.content._tag === "Thinking" && item.closing === "completed",
+          ),
+          "thinking is saved once more when it ends, before the Turn ends",
+        );
+        assert.deepStrictEqual(
+          toolCallsIn(whole?.items ?? []).map(({ call }) => [call.tool, call.asked]),
+          [
+            ["Write", "/scratch/work/notes.txt"],
+            ["Read", "/scratch/work/missing.txt"],
+            ["Bash", "ls -a"],
+          ],
+        );
+        const turn = whole?.turns[0];
+        assert.isTrue(
+          (whole?.items ?? []).every((item) => item.turnId === turn?.id && item.subagent === null),
+        );
+      }),
+  );
+
+  it.effect(
+    "runs a tool that needs no permission and saves its result, and closes a tool call that failed as failed",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: toolCalls }),
+        );
+
+        const { whole } = yield* playedSession(client, toolCalls);
+
+        const bash = toolCallOf(whole?.items, "Bash");
+        assert.strictEqual(bash?.item.closing, "completed");
+        assert.strictEqual(bash?.call.result, ".\n..");
+        const read = toolCallOf(whole?.items, "Read");
+        assert.strictEqual(read?.item.closing, "failed");
+        assert.isFalse(read?.call.refused);
+        assert.include(read?.call.result, "File does not exist.");
+      }),
+  );
+
+  it.effect(
+    "refuses a tool call Claude Code asks about, which closes as failed with the refusal as its result",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: toolCalls }),
+        );
+
+        const { whole } = yield* playedSession(client, toolCalls);
+
+        const write = toolCallOf(whole?.items, "Write");
+        assert.strictEqual(write?.item.closing, "failed");
+        assert.isTrue(write?.call.refused);
+        assert.strictEqual(write?.call.result, refusalIn(toolCalls));
+        assert.include(write?.call.result, "DM Bench cannot ask the user yet");
+        assert.strictEqual(whole?.turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "refuses a question to the user and a plan approval the same way, and the Turn goes on to its end",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: questionAndPlan }),
+        );
+
+        const { whole } = yield* playedSession(client, questionAndPlan);
+
+        for (const tool of ["AskUserQuestion", "ExitPlanMode"]) {
+          const call = toolCallOf(whole?.items, tool);
+          assert.strictEqual(call?.item.closing, "failed", tool);
+          assert.isTrue(call?.call.refused, tool);
+          assert.strictEqual(call?.call.result, refusalIn(questionAndPlan), tool);
+        }
+        assert.strictEqual(whole?.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(whole?.items.at(-1)?.content._tag, "AnswerText");
+        // A tool that ran and answered with the tools it loaded shows them as its result.
+        const search = toolCallOf(whole?.items, "ToolSearch");
+        assert.strictEqual(search?.item.closing, "completed");
+        assert.strictEqual(search?.call.result, "EnterPlanMode\nExitPlanMode");
+      }),
+  );
+
+  it.effect(
+    "records a subagent's items with their subagent and its parent, inside the Turn that started them, and the subagent's end does not end the Turn",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: subagent }),
+        );
+
+        const { steps, whole } = yield* playedSession(client, subagent);
+
+        const items = whole?.items ?? [];
+        const turn = whole?.turns[0];
+        const agent = toolCallOf(items, "Agent");
+        // The tool call that started the subagent is saved while it runs, with what the
+        // subagent was asked to do.
+        const running = steps.flatMap((step) =>
+          step.changes.flatMap((change) => change.items.filter((item) => item.closing === null)),
+        );
+        assert.deepStrictEqual(
+          toolCallOf(running, "Agent")?.call,
+          new ToolCall({
+            tool: "Agent",
+            asked: "Count ls -a entries",
+            result: null,
+            refused: false,
+          }),
+        );
+        const inside = items.filter((item) => item.subagent !== null);
+        assert.isDefined(agent);
+        assert.strictEqual(agent?.item.subagent, null);
+        assert.isAtLeast(inside.length, 1);
+        for (const item of inside) {
+          assert.deepStrictEqual(
+            item.subagent,
+            new ItemSubagent({ id: agent?.item.id ?? "", parent: null }),
+          );
+          assert.strictEqual(item.turnId, turn?.id);
+        }
+        assert.deepStrictEqual(
+          toolCallsIn(inside).map(({ call, item }) => [call.tool, call.asked, item.closing]),
+          [["Bash", "ls -a", "completed"]],
+        );
+        // The subagent's own text is in the record too, as the subagent's.
+        assert.isTrue(
+          inside.some((item) => item.content._tag === "AnswerText" && item.closing === "completed"),
+          "the subagent's text",
+        );
+        // The subagent ended when its report came back as the result of its tool call; the
+        // Turn went on, and the answer after it is in the same Turn.
+        const subagentEnded = steps.findIndex((step) =>
+          step.changes.some((change) =>
+            change.items.some((item) => item.id === agent?.item.id && item.closing === "completed"),
+          ),
+        );
+        assert.isAtLeast(subagentEnded, 0);
+        assert.isFalse(steps.slice(0, subagentEnded + 1).some((step) => ended(step.changes)));
+        const answer = items.at(-1);
+        assert.strictEqual(answer?.content._tag, "AnswerText");
+        assert.strictEqual(answer?.subagent, null);
+        assert.strictEqual(answer?.turnId, turn?.id);
+        assert.strictEqual(turn?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "computes the same ids for thinking and tool calls when the recording plays again, with Claude Code's own id of a tool call as its raw id",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* playedSession(
+          yield* connect(yield* hostOn(yield* throwawayDataFolder, { recording: subagent })),
+          subagent,
+        );
+        const again = yield* playedSession(
+          yield* connect(yield* hostOn(yield* throwawayDataFolder, { recording: subagent })),
+          subagent,
+        );
+
+        const worked = (played: typeof first) =>
+          (played.whole?.items ?? []).filter((item) => item.content._tag !== "UserMessage");
+        assert.deepStrictEqual(
+          worked(again).map((item) => [item.id, item.subagent?.id ?? null]),
+          worked(first).map((item) => [item.id, item.subagent?.id ?? null]),
+        );
+        const recordedToolIds = readRecording(subagent).flatMap((entry) =>
+          "out" in entry && entry.out.type === "assistant"
+            ? entry.out.message.content.flatMap((block) =>
+                block.type === "tool_use" ? [block.id] : [],
+              )
+            : [],
+        );
+        const calls = toolCallsIn(first.whole?.items ?? []);
+        assert.deepStrictEqual(
+          calls.map(({ item }) => item.rawId),
+          recordedToolIds,
+        );
+        assert.isTrue(calls.every(({ item }) => item.id !== item.rawId));
+      }),
+  );
 });

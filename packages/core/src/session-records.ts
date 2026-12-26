@@ -19,10 +19,12 @@ import {
 import { SqlSchema } from "effect/sql";
 
 import { Database } from "./database/database.ts";
+import type { SubagentOfItem } from "./harness-contract.ts";
 import { Projects } from "./projects.ts";
 import {
   ItemClosing,
   ItemContent,
+  ItemSubagent,
   SessionChange,
   SessionItem,
   SessionId,
@@ -44,6 +46,8 @@ export interface ItemWrite {
   readonly rawId: string | null;
   readonly turnId: TurnId | null;
   readonly closing: ItemClosing | null;
+  /** The subagent that made it, or null when the main agent or the user did. */
+  readonly subagent: SubagentOfItem | null;
   readonly content: ItemContent;
 }
 
@@ -90,6 +94,8 @@ const ItemRow = Schema.Struct({
   turn_id: Schema.NullOr(TurnId),
   closing: Schema.NullOr(ItemClosing),
   position: Schema.Int,
+  subagent_id: Schema.NullOr(SessionItemId),
+  subagent_parent_id: Schema.NullOr(SessionItemId),
   content: Schema.fromJsonString(ItemContent),
 });
 
@@ -119,6 +125,10 @@ const toItem = (row: typeof ItemRow.Type) =>
     turnId: row.turn_id,
     closing: row.closing,
     position: row.position,
+    subagent:
+      row.subagent_id === null
+        ? null
+        : new ItemSubagent({ id: row.subagent_id, parent: row.subagent_parent_id }),
     content: row.content,
   });
 
@@ -144,6 +154,10 @@ const toTurn = (row: typeof TurnRow.Type) =>
 
 const encodeContent = Schema.encodeSync(Schema.fromJsonString(ItemContent));
 const encodeUsage = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(TurnUsage)));
+
+// The kind of a Session Item, as it is saved: a kind this DM Bench does not know keeps its own.
+const kindOf = (content: ItemContent): string =>
+  content._tag === "OtherKind" ? content.kind : content._tag;
 
 interface Published {
   readonly sessionId: SessionId;
@@ -190,7 +204,8 @@ export class SessionRecords extends Context.Service<
         }),
         Result: ItemRow,
         execute: ({ ids, sessionId }) =>
-          sql`SELECT id, raw_id, turn_id, closing, position, content FROM session_items
+          sql`SELECT id, raw_id, turn_id, closing, position, subagent_id, subagent_parent_id,
+                content FROM session_items
               WHERE session_id = ${sessionId}
               ${ids === null ? sql`` : sql`AND id IN ${sql.in(ids)}`}
               ORDER BY position`,
@@ -223,10 +238,12 @@ export class SessionRecords extends Context.Service<
 
       const writeItem = (sessionId: SessionId, item: ItemWrite) =>
         sql`INSERT INTO session_items
-              (session_id, id, raw_id, kind, turn_id, closing, position, content)
-            VALUES (${sessionId}, ${item.id}, ${item.rawId}, ${item.content._tag}, ${item.turnId},
+              (session_id, id, raw_id, kind, turn_id, closing, position, subagent_id,
+                subagent_parent_id, content)
+            VALUES (${sessionId}, ${item.id}, ${item.rawId}, ${kindOf(item.content)}, ${item.turnId},
               ${item.closing},
               (SELECT COALESCE(MAX(position), -1) + 1 FROM session_items WHERE session_id = ${sessionId}),
+              ${item.subagent?.id ?? null}, ${item.subagent?.parent ?? null},
               ${encodeContent(item.content)})
             ON CONFLICT (session_id, id) DO UPDATE SET
               raw_id = excluded.raw_id, closing = excluded.closing, content = excluded.content`;

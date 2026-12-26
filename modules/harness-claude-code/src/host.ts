@@ -22,8 +22,14 @@ export const harnessName = "Claude Code";
 const refusal = "DM Bench cannot ask the user yet, so it answers no to this request.";
 
 // The one place that answers what Claude Code asks about, a question to the user and a plan
-// approval included: until DM Bench can ask the user, the answer is no.
-const refuseEverything: CanUseTool = async () => ({ behavior: "deny", message: refusal });
+// approval included: until DM Bench can ask the user, the answer is no, and the tool call
+// closes as refused.
+const answerRequests =
+  (translation: Translation): CanUseTool =>
+  async (_tool, _input, { toolUseID }) => {
+    translation.refused(toolUseID);
+    return { behavior: "deny", message: refusal };
+  };
 
 const isUuid = (id: string): id is UUID =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
@@ -72,8 +78,10 @@ const runTurn =
             cwd: start.workingFolder,
             ...resumeOptions(start),
             permissionMode: "default",
-            canUseTool: refuseEverything,
+            canUseTool: answerRequests(translation),
             includePartialMessages: true,
+            // A subagent's text and thinking too, not only its tool calls.
+            forwardSubagentText: true,
             // Claude Code sends the user's message back under the id it was handed in under.
             extraArgs: { "replay-user-messages": null },
           },

@@ -61,6 +61,15 @@ const tidied = (entry: Entry): ReadonlyArray<object> => {
   if (leftOut.has(kind) || leftOut.has(entry.out.type)) {
     return [];
   }
+  // The streamed pieces of a tool call's input: a path in them can be cut in two and so
+  // escape the replacement below. The whole input follows in the assistant message.
+  if (
+    entry.out.type === "stream_event" &&
+    entry.out.event.type === "content_block_delta" &&
+    entry.out.event.delta.type === "input_json_delta"
+  ) {
+    return [];
+  }
   if (kind === "system/init") {
     const kept = Object.entries(entry.out).filter(([key]) => keptOfInit.has(key));
     return [{ t: entry.t, out: Object.fromEntries(kept) }];
@@ -73,12 +82,19 @@ class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 const [name, ...messages] = argv.slice(2);
 
 // The paths that tell about this Mac, and what a recording says in their place: the scratch
-// folder's, a folder Claude Code was told to keep its own files in, and the home folder.
+// folder's, also as Claude Code names its folder of a project after it, a folder Claude Code
+// was told to keep its own files in, Claude Code's folder for temporary files, which holds
+// the account's number, and the home folder.
 const replacements = (workingFolder: ReadonlyArray<string>) => [
-  ...workingFolder.map((path) => [path, "/scratch/work"] as const),
+  ...workingFolder.flatMap((path) => [
+    [path, "/scratch/work"] as const,
+    [path.replaceAll(/[^a-zA-Z0-9]/gu, "-"), "-scratch-work"] as const,
+  ]),
   ...(process.env["CLAUDE_CONFIG_DIR"] === undefined
     ? []
     : [[process.env["CLAUDE_CONFIG_DIR"], "/Users/someone/.claude"] as const]),
+  [`/private/tmp/claude-${process.getuid?.() ?? ""}`, "/tmp/claude-someone"] as const,
+  [`/tmp/claude-${process.getuid?.() ?? ""}`, "/tmp/claude-someone"] as const,
   [homedir(), "/Users/someone"] as const,
 ];
 
@@ -103,6 +119,7 @@ const program = Effect.gen(function* () {
     model: init?.model ?? null,
     claudeCode: init?.claude_code_version ?? null,
   };
+
   const lines = [{ about }, ...entries.flatMap(tidied)].map((line) =>
     replacements(result.workingFolder).reduce(
       (text, [path, replacement]) => text.replaceAll(path, replacement),

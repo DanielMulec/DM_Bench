@@ -23,6 +23,11 @@ const draw = (text: string, arriving: boolean) => {
   return container;
 };
 
+// Draws the answer again in the same place, as more of its text has arrived.
+const redraw = (text: string, arriving: boolean) => {
+  root?.render(<AnswerText text={text} arriving={arriving} />);
+};
+
 describe("the answer's text", () => {
   it("draws headings, lists, tables and links, a link opening outside the Window", async () => {
     draw(
@@ -37,6 +42,17 @@ describe("the answer's text", () => {
     const link = page.getByRole("link", { name: "Example" });
     await expect.element(link).toHaveAttribute("href", "https://example.com");
     await expect.element(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("draws a link whose target is defined in another block of the answer", async () => {
+    draw(
+      "Read [the guide][guide] first.\n\nThen ask.\n\n[guide]: https://example.com/guide",
+      false,
+    );
+
+    await expect
+      .element(page.getByRole("link", { name: "the guide" }))
+      .toHaveAttribute("href", "https://example.com/guide");
   });
 
   it("draws Markdown that has only half arrived as if it were closed, while more is to come", async () => {
@@ -61,5 +77,35 @@ describe("the answer's text", () => {
     expect(drawn.querySelector("img")?.getAttribute("onerror")).toBeNull();
     expect(drawn.querySelector("a")?.getAttribute("href") ?? null).toBeNull();
     expect("leaked" in globalThis).toBe(false);
+  });
+
+  it("draws a finished block once: text that arrives after it changes nothing in it", async () => {
+    const code = "```ts\nconst cups = 2;\n```";
+    const drawn = draw(code, true);
+    await expect.element(page.getByText("const")).toBeVisible();
+    const block = drawn.querySelector("pre");
+    const changes: Array<MutationRecord> = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    if (block !== null) {
+      observer.observe(block, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+    }
+
+    redraw(`${code}\n\nTea is`, true);
+    await expect.element(page.getByText("Tea is")).toBeVisible();
+    redraw(`${code}\n\nTea is warm.\n\n- Sencha`, true);
+    await expect.element(page.getByText("Sencha")).toBeVisible();
+    redraw(`${code}\n\nTea is warm.\n\n- Sencha\n- Assam`, false);
+    await expect.element(page.getByText("Assam")).toBeVisible();
+
+    changes.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(drawn.querySelector("pre")).toBe(block);
+    expect(block?.textContent).toBe("const cups = 2;");
+    expect(changes).toEqual([]);
   });
 });

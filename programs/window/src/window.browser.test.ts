@@ -8,8 +8,8 @@ import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { SessionId } from "@dm-bench/core/shapes";
-import type { SessionItem } from "@dm-bench/core/shapes";
-import { Effect, Redacted, Stream } from "effect";
+import type { SessionItem, Turn } from "@dm-bench/core/shapes";
+import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import type { FrameLocator } from "vite-plus/test/browser";
@@ -25,8 +25,14 @@ declare module "vite-plus/test/browser" {
     endHosts: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
     recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
+    saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
   }
 }
+
+// The recordings with work in their Turn: tool calls that ran, failed and were refused, with
+// thinking; and a subagent, with code in its answer.
+const toolCalls = "tool-calls";
+const subagent = "subagent";
 
 // The stand-in for the Shell's channel.
 const shell: {
@@ -66,12 +72,12 @@ afterEach(async () => {
 });
 
 // Opens the Window's page in a frame of the test's page, at the address given.
-const openWindow = (address = "") => {
+const openWindow = (address = "", height = 600) => {
   const frame = document.createElement("iframe");
   frame.src = `${windowPagePath}${address}`;
   frame.dataset["testid"] = "window";
   frame.style.width = "100%";
-  frame.style.height = "600px";
+  frame.style.height = `${height}px`;
   document.body.replaceChildren(frame);
   const window = page.frameLocator(page.getByTestId("window"));
   return {
@@ -91,11 +97,31 @@ const openWindow = (address = "") => {
     all: (selector: string) => [...(frame.contentDocument?.querySelectorAll(selector) ?? [])],
     /** The text the page shows for the answer, as a reader sees it. */
     shownAnswer: () => {
-      const answer = frame.contentDocument?.querySelector<HTMLElement>(
-        "[data-item-id]:not([data-align=end])",
-      );
+      const answer = frame.contentDocument?.querySelector<HTMLElement>("[data-kind=AnswerText]");
       return answer === null || answer === undefined ? null : answer.innerText;
     },
+    /**
+     * The Session Items of a Turn's work the page draws: each with its id, its kind, its state,
+     * the subagent it is from, its text, and whether it can be seen.
+     */
+    rows: () =>
+      [
+        ...(frame.contentDocument?.querySelectorAll<HTMLElement>(
+          "[data-kind=Thinking], [data-kind=ToolCall]",
+        ) ?? []),
+      ].map((element) => ({
+        id: element.dataset["itemId"],
+        kind: element.dataset["kind"],
+        state: element.dataset["state"],
+        subagent: element.dataset["subagent"],
+        text: element.innerText,
+        visible: element.checkVisibility(),
+      })),
+    /** The list of the Session's items, which scrolls. */
+    list: () =>
+      frame.contentDocument?.querySelector<HTMLElement>(
+        `[aria-label="${text("session.items")}"]`,
+      ) ?? undefined,
     /**
      * Records the user's messages the page shows from now on, as the page changes: each time,
      * the id and the state of every bubble.
@@ -363,9 +389,9 @@ const answerOf = (items: ReadonlyArray<SessionItem>) =>
   items.find((item) => item.content._tag === "AnswerText");
 
 /** A Window with a new Session open in the Project for `app`, on a Host of its own. */
-const sessionInWindow = async (options?: HostOptions) => {
+const sessionInWindow = async (options?: HostOptions, height?: number) => {
   const host = await startHost(options);
-  const opened = openWindow();
+  const opened = openWindow("", height);
   shell.picks = [app];
   await pickFolderIn(opened.window);
   await expect.element(messageBoxIn(opened.window)).toBeVisible();
@@ -633,3 +659,247 @@ const userMessagesIn = (saved: { readonly items: ReadonlyArray<SessionItem> } | 
 
 const allTurnsEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
   saved.turns.length > 0 && saved.turns.every((turn) => turn.end !== null);
+const toolCallIn = (items: ReadonlyArray<SessionItem>, tool: string) =>
+  items.find((item) => item.content._tag === "ToolCall" && item.content.tool === tool);
+
+const turnIn = (window: FrameLocator) =>
+  window.getByRole("region", { name: text("session.items") });
+
+// The line of a Turn that has ended, as the page draws it for the Turn as saved.
+const workedLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }) => {
+  const turn = saved.turns[0];
+  const millis =
+    turn?.end === null || turn === undefined
+      ? 0
+      : DateTime.toEpochMillis(turn.end.at) - DateTime.toEpochMillis(turn.startedAt);
+  return text("session.workedFor", {
+    duration: text("duration.seconds", { seconds: String(Math.round(millis / 1000)) }),
+  });
+};
+
+describe("the work of a Turn in the session view", () => {
+  it("shows thinking and each tool call as rows while the Turn runs, a tool call with its tool's name and what it was asked", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
+    await sendIn(window, await commands.recordedMessage(toolCalls));
+    // The Turn shows that it runs before its Harness has reported anything.
+    await expect.element(turnIn(window).getByText(text("session.working"))).toBeVisible();
+
+    const thinking = await playUntil((saved) =>
+      saved.items.some((item) => item.content._tag === "Thinking" && item.closing === null),
+    );
+    await expect
+      .poll(() =>
+        rows()
+          .filter((row) => row.kind === "Thinking" && row.visible)
+          .map((row) => row.text),
+      )
+      .toContain(text("session.thinking"));
+    expect(turnEnded(thinking)).toBe(false);
+
+    const withCalls = await playUntil((saved) => toolCallIn(saved.items, "Bash") !== undefined);
+
+    expect(turnEnded(withCalls)).toBe(false);
+    await expect
+      .poll(() => rows().filter((row) => row.kind === "ToolCall" && row.visible).length)
+      .toBe(3);
+    const calls = rows().filter((row) => row.kind === "ToolCall");
+    expect(calls.map((row) => row.id)).toEqual(
+      ["Write", "Read", "Bash"].map((tool) => toolCallIn(withCalls.items, tool)?.id),
+    );
+    for (const [index, [tool, asked]] of [
+      ["Write", "/scratch/work/notes.txt"],
+      ["Read", "/scratch/work/missing.txt"],
+      ["Bash", "ls -a"],
+    ].entries()) {
+      expect(calls[index]?.text).toContain(tool);
+      expect(calls[index]?.text).toContain(asked);
+    }
+    await expect.element(turnIn(window).getByText(text("session.working"))).toBeVisible();
+  });
+
+  it("folds a finished Turn's work behind one line that says how long it worked, with the answer below it, and the line opens and closes", async () => {
+    const { items, playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
+    await sendIn(window, await commands.recordedMessage(toolCalls));
+
+    const finished = await playUntil(turnEnded);
+
+    const line = window.getByRole("button", { name: workedLineFor(finished) });
+    await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => rows().length).toBeGreaterThan(3);
+    expect(rows().filter((row) => row.visible)).toEqual([]);
+    const answer = finished.items.at(-1);
+    expect(answer?.content._tag).toBe("AnswerText");
+    const shown = items().at(-1);
+    expect(shown?.id).toBe(answer?.id);
+    await expect
+      .element(turnIn(window).getByText(/^Step 1 failed: the Write call was refused/u))
+      .toBeVisible();
+    expect(turnIn(window).getByText(text("session.working")).query()).toBeNull();
+
+    await line.click();
+
+    await expect.element(line).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => rows().every((row) => row.visible)).toBe(true);
+
+    await line.click();
+
+    await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => rows().filter((row) => row.visible)).toEqual([]);
+  });
+
+  it("shows a tool's result, a refused tool call as refused with its reason, and a failed tool call as failed", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
+    await sendIn(window, await commands.recordedMessage(toolCalls));
+    const finished = await playUntil(turnEnded);
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+
+    const byId = (tool: string) =>
+      rows().find((row) => row.id === toolCallIn(finished.items, tool)?.id);
+    const refusal = toolCallIn(finished.items, "Write");
+    const reason = refusal?.content._tag === "ToolCall" ? refusal.content.result : null;
+    expect(reason).toContain("DM Bench cannot ask the user yet");
+    await expect.poll(() => byId("Write")?.visible).toBe(true);
+    expect(byId("Write")?.state).toBe("refused");
+    expect(byId("Write")?.text).toContain(text("session.tool.refused"));
+    expect(byId("Write")?.text).toContain(reason ?? "-");
+    expect(byId("Read")?.state).toBe("failed");
+    expect(byId("Read")?.text).toContain(text("session.tool.failed"));
+    expect(byId("Bash")?.state).toBe("completed");
+    expect(byId("Bash")?.text).not.toContain(text("session.tool.failed"));
+
+    await window.getByRole("button", { name: /Bash\s*ls -a/u }).click();
+
+    await expect.poll(() => byId("Bash")?.text).toContain(".\n..");
+  });
+
+  it("shows a subagent's rows inside the Turn that started them, marked as the subagent's, while the Turn goes on", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({ recording: subagent });
+    await sendIn(window, await commands.recordedMessage(subagent));
+
+    const working = await playUntil((saved) =>
+      saved.items.some((item) => item.subagent !== null && item.content._tag === "ToolCall"),
+    );
+
+    expect(turnEnded(working)).toBe(false);
+    const agent = toolCallIn(working.items, "Agent");
+    const section = turnIn(window).getByRole("region", {
+      name: text("session.subagent", { task: "Count ls -a entries" }),
+    });
+    await expect.element(section).toBeVisible();
+    await expect.element(section).toMatchTextContent(/Bash\s*ls -a/u);
+    await expect
+      .poll(() =>
+        rows()
+          .filter((row) => row.subagent !== undefined)
+          .map((row) => row.subagent),
+      )
+      .toEqual([agent?.id]);
+    expect(rows().find((row) => row.id === agent?.id)?.subagent).toBeUndefined();
+
+    const finished = await playUntil(turnEnded);
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+
+    await expect.element(section).toBeVisible();
+    expect(
+      rows()
+        .filter((row) => row.subagent === agent?.id)
+        .map((row) => row.id),
+    ).toEqual(
+      finished.items
+        .filter((item) => item.subagent?.id === agent?.id && item.content._tag !== "AnswerText")
+        .map((item) => item.id),
+    );
+    // The subagent's own text is drawn inside its rows too.
+    await expect.element(section.getByText("2 entries.")).toBeVisible();
+  });
+});
+
+describe("the answer in the session view", () => {
+  it("colours code in an answer by its language", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: subagent });
+    await sendIn(window, await commands.recordedMessage(subagent));
+
+    await playUntil(turnEnded);
+
+    await expect.element(turnIn(window).getByText("const")).toBeVisible();
+    const [block] = all("[data-language=typescript]");
+    const tokens = [...(block?.querySelectorAll("span span") ?? [])];
+    const colourOf = (word: string) => {
+      const token = tokens.find((element) => element.textContent?.trim() === word);
+      return token === undefined ? undefined : getComputedStyle(token).color;
+    };
+    const plain = block === undefined ? undefined : getComputedStyle(block).color;
+    const colours = ["const", "entries", "2"].map(colourOf);
+    expect(colours.every((colour) => colour !== undefined && colour !== plain)).toBe(true);
+    expect(new Set(colours).size).toBe(3);
+  });
+
+  it("follows the end while text streams, stays in place once the user has scrolled up, and follows again at the end", async () => {
+    const { list, playUntil, window } = await sessionInWindow(undefined, 260);
+    await sendIn(window, await commands.recordedMessage());
+    const scrolls = () => {
+      const scroller = list();
+      return scroller === undefined ? false : scroller.scrollHeight > scroller.clientHeight;
+    };
+    const atEnd = () => {
+      const scroller = list();
+      return scroller === undefined
+        ? false
+        : scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 2;
+    };
+    const shownHeight = () => list()?.scrollHeight ?? 0;
+    const scrollTo = (top: number) => {
+      const scroller = list();
+      if (scroller !== undefined) {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll"));
+      }
+    };
+
+    // While text streams, after each saved step the list shows its end.
+    let followed = 0;
+    await playUntil(
+      (saved) => answerArriving(saved) && scrolls() && followed >= 2,
+      async () => {
+        await expect.poll(atEnd).toBe(true);
+        followed += scrolls() ? 1 : 0;
+      },
+    );
+
+    scrollTo(0);
+    const before = shownHeight();
+    await playUntil((saved) => shownHeight() > before || turnEnded(saved));
+
+    expect(shownHeight()).toBeGreaterThan(before);
+    expect(list()?.scrollTop).toBe(0);
+
+    scrollTo(shownHeight());
+    const again = shownHeight();
+    await playUntil((saved) => shownHeight() > again || turnEnded(saved));
+
+    // It grew after the user was back at the end, and the list moved to the new end.
+    expect(shownHeight()).toBeGreaterThan(again);
+    await expect.poll(atEnd).toBe(true);
+  });
+
+  it("leaves out a Session Item of a kind it does not know, without an error", async () => {
+    const { host, items, playUntil, sessionId, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    const finished = await playUntil(turnEnded);
+    await expect.element(answerIn(window)).toBeVisible();
+    const before = items();
+    const session = sessionId();
+
+    await commands.stopHost(host.url);
+    await commands.saveItemOfUnknownKind(host.dataFolder, session);
+    const restarted = await startHost({ dataFolder: host.dataFolder });
+    const again = openWindow();
+
+    await expect.element(answerIn(again.window)).toBeVisible();
+    expect(again.items()).toEqual(before);
+    expect(again.items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
+    const saved = await savedSession(restarted, session);
+    expect(saved?.items.map((item) => item.content._tag)).toContain("OtherKind");
+    expect(again.window.getByRole("alert").query()).toBeNull();
+  });
+});

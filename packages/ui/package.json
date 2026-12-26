@@ -6,7 +6,10 @@
   "exports": {
     "./button": "./src/button.tsx",
     "./class-names": "./src/class-names.ts",
-    "./message": "./src/message.tsx"
+    "./code-block": "./src/code-block.tsx",
+    "./message": "./src/message.tsx",
+    "./message-scroller": "./src/message-scroller.tsx",
+    "./trace": "./src/trace.tsx"
   },
   "dependencies": {
     "@base-ui/react": "1.10.0",

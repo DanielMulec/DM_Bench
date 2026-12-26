@@ -5,15 +5,11 @@
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SendRefusal, SessionItem, Turn } from "@dm-bench/core/shapes";
+import type { SendRefusal } from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
 
-/** A message the user sent, shown at once under the id the Client made for it. */
-export interface PendingMessage {
-  readonly id: SessionItemId;
-  readonly text: string;
-}
+import type { PendingMessage } from "./shown-session.ts";
 
 /**
  * Why a message was not sent: the Host refused it for a reason of its own or refused the
@@ -24,46 +20,9 @@ export type NotSent =
   | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
-/**
- * What the session view shows: the Host's Session Items, each Turn that did not complete
- * after its last Session Item, then the messages still on their way.
- */
-export type ShownItem =
-  | { readonly _tag: "Saved"; readonly item: SessionItem }
-  | { readonly _tag: "TurnEnd"; readonly turn: Turn }
-  | { readonly _tag: "Pending"; readonly message: PendingMessage };
-
-// The ends of a Turn the user has to be told about: it failed, or DM Bench's stop cut it.
-const noticedEndReasons = new Set(["failed", "hostStopped"]);
-
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
   return pending.filter((message) => !savedIds.has(message.id));
-};
-
-export const shownItems = (
-  record: HeldRecord | undefined,
-  pending: ReadonlyArray<PendingMessage>,
-): ReadonlyArray<ShownItem> => {
-  const saved = record?.items ?? [];
-  const lastOfTurn = new Map(saved.map((item) => [item.turnId, item.id]));
-  const turnsWithNotice = new Map(
-    (record?.turns ?? [])
-      .filter((turn) => turn.end !== null && noticedEndReasons.has(turn.end.reason))
-      .map((turn) => [turn.id, turn]),
-  );
-  return [
-    ...saved.flatMap((item): ReadonlyArray<ShownItem> => {
-      const turn = item.turnId === null ? undefined : turnsWithNotice.get(item.turnId);
-      return turn !== undefined && lastOfTurn.get(item.turnId) === item.id
-        ? [
-            { _tag: "Saved", item },
-            { _tag: "TurnEnd", turn },
-          ]
-        : [{ _tag: "Saved", item }];
-    }),
-    ...unsaved(record, pending).map((message): ShownItem => ({ _tag: "Pending", message })),
-  ];
 };
 
 /**

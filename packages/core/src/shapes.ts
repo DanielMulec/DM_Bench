@@ -2,16 +2,17 @@
  * The message shapes of the connection between a Client and the Host: declared once and
  * checked on both sides.
  */
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 
 /**
  * The version of the connection. A Client and a Host of different versions refuse each other.
  * Version 2 brought the Host's id and the date of each Session's newest change, version 3 the
  * Session Records: opening a Session and sending a message, version 4 a Turn's usage totals,
- * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut.
+ * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut, version 5
+ * thinking, tool calls and the subagent of a Session Item.
  */
-export const connectionVersion = 4;
+export const connectionVersion = 5;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -86,9 +87,80 @@ export class AnswerText extends Schema.TaggedClass<AnswerText, { readonly brand:
   },
 ) {}
 
+/** A Harness's thinking, as far as it has arrived; empty where the Harness shows none of it. */
+export class Thinking extends Schema.TaggedClass<Thinking, { readonly brand: unique symbol }>()(
+  "Thinking",
+  {
+    text: Schema.String,
+  },
+) {}
+
+/** A tool call of a Harness: the tool, what it was asked, and its result once it has one. */
+export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: unique symbol }>()(
+  "ToolCall",
+  {
+    /** The tool's name, as the Harness names it. */
+    tool: Schema.String,
+    /** What the tool was asked, in a few words, such as a command or a file's path. */
+    asked: Schema.String,
+    /** The tool's result, or the reason it was refused, once there is one. */
+    result: Schema.NullOr(Schema.String),
+    /** Whether DM Bench refused the call when the Harness asked whether it may run. */
+    refused: Schema.Boolean,
+  },
+) {}
+
+/**
+ * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
+ * kept by the tag of its kind. No view draws it.
+ */
+export class OtherKind extends Schema.TaggedClass<OtherKind, { readonly brand: unique symbol }>()(
+  "OtherKind",
+  {
+    kind: Schema.String,
+  },
+) {}
+
+// The kinds this DM Bench knows.
+const knownKinds = [UserMessage, AnswerText, Thinking, ToolCall] as const;
+
+// The tags the known kinds are saved and sent under, and the one a kind this DM Bench does
+// not know is held under.
+const knownTags: ReadonlySet<string> = new Set([
+  ...knownKinds.map((kind) => kind.identifier),
+  OtherKind.identifier,
+]);
+
+// A kind this DM Bench does not know, saved and sent under its own tag.
+const UnknownKind = Schema.Struct({
+  _tag: Schema.String.check(
+    Schema.makeFilter((tag: string) => !knownTags.has(tag) || `${tag} is a known kind`),
+  ),
+}).pipe(
+  Schema.decodeTo(
+    OtherKind,
+    SchemaTransformation.transform({
+      decode: ({ _tag }) => ({ _tag: "OtherKind" as const, kind: _tag }),
+      encode: ({ kind }) => ({ _tag: kind }),
+    }),
+  ),
+);
+
 /** The kinds of Session Item: one list in the Core (ADR 0010). */
-export const ItemContent = Schema.Union([UserMessage, AnswerText]);
+export const ItemContent = Schema.Union([...knownKinds, UnknownKind]);
 export type ItemContent = typeof ItemContent.Type;
+
+/**
+ * The subagent that made a Session Item, and that subagent's parent. A subagent is named by
+ * the id of the Session Item that started it, the tool call of its parent; the parent is the
+ * subagent that made that tool call, or null when the Harness's main agent did.
+ */
+export class ItemSubagent extends Schema.Class<ItemSubagent, { readonly brand: unique symbol }>(
+  "ItemSubagent",
+)({
+  id: SessionItemId,
+  parent: Schema.NullOr(SessionItemId),
+}) {}
 
 export class SessionItem extends Schema.Class<SessionItem, { readonly brand: unique symbol }>(
   "SessionItem",
@@ -101,6 +173,8 @@ export class SessionItem extends Schema.Class<SessionItem, { readonly brand: uni
   closing: Schema.NullOr(ItemClosing),
   /** Its place in the order of its Session's items. */
   position: Schema.Int,
+  /** The subagent that made it, or null when the Harness's main agent or the user did. */
+  subagent: Schema.NullOr(ItemSubagent),
   content: ItemContent,
 }) {}
 

@@ -1,25 +1,114 @@
 /**
  * The translation of what Claude Code delivers through the Agent SDK into the reports of the
- * Harness Contract, for one Turn. It passes over every message it has no kind of Session Item
+ * Harness Contract, for one Turn: the answer's text, thinking and tool calls, of the main
+ * agent and of its subagents. It passes over every message it has no kind of Session Item
  * for.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport } from "@dm-bench/core/host";
-import { AnswerText, SessionItemId, TurnUsage } from "@dm-bench/core/shapes";
+import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
+import { AnswerText, SessionItemId, Thinking, ToolCall, TurnUsage } from "@dm-bench/core/shapes";
 import { createHash } from "node:crypto";
 
+type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
+type AssistantBlock = AssistantMessage["message"]["content"][number];
+type UserMessage = Extract<SDKMessage, { type: "user" }>;
+type StreamEvent = Extract<SDKMessage, { type: "stream_event" }>["event"];
+
 /**
- * The id of the Session Item for a block of one of Claude Code's messages: computed from the
- * Harness Conversation, the message and the block's place in it, so that the same report
- * always lands on the same Session Item (ADR 0023).
+ * The id of a Session Item: computed from the Harness Conversation and what Claude Code names
+ * for it, so that the same report always lands on the same Session Item (ADR 0023).
  */
+const itemId = (...parts: ReadonlyArray<string>): SessionItemId =>
+  SessionItemId.make(createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 32));
+
+// A text or thinking block's Session Item: by the message and the block's place in it. The
+// first part is "text" for every block, as it was before thinking had Session Items, so that
+// the ids already saved stay the ones computed now (ADR 0023).
 const blockItemId = (conversation: string, message: string, block: number): SessionItemId =>
-  SessionItemId.make(
-    createHash("sha256")
-      .update(["text", conversation, message, String(block)].join("\u0000"))
-      .digest("hex")
-      .slice(0, 32),
-  );
+  itemId("text", conversation, message, String(block));
+
+// A tool call's Session Item: by the tool call's own id.
+const toolItemId = (conversation: string, toolUseId: string): SessionItemId =>
+  itemId("tool", conversation, toolUseId);
+
+// The fields of a tool's input that say best what it was asked, in this order.
+const summaryFields = ["command", "file_path", "path", "pattern", "url", "query", "description"];
+
+// The first text in a value, looking into its fields and entries in their order.
+const firstText = (value: unknown): string | undefined => {
+  if (typeof value === "string") {
+    return value;
+  }
+  const inner =
+    typeof value === "object" && value !== null
+      ? Array.isArray(value)
+        ? (value as ReadonlyArray<unknown>)
+        : Object.values(value)
+      : [];
+  for (const entry of inner) {
+    const found = firstText(entry);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+};
+
+/** What a tool was asked, in a few words: the field of its input that tells most. */
+const askedOf = (input: unknown): string => {
+  if (typeof input !== "object" || input === null) {
+    return "";
+  }
+  const fields = new Map<string, unknown>(Object.entries(input));
+  const summary = summaryFields
+    .map((name) => fields.get(name))
+    .find((value) => typeof value === "string");
+  return typeof summary === "string" ? summary : (firstText(input) ?? JSON.stringify(input));
+};
+
+// The text of one block of a tool's result: a text, or a tool that was loaded by its name.
+const blockText = (block: unknown): ReadonlyArray<string> => {
+  if (typeof block !== "object" || block === null) {
+    return [];
+  }
+  if ("text" in block && typeof block.text === "string") {
+    return [block.text];
+  }
+  return "tool_name" in block && typeof block.tool_name === "string" ? [block.tool_name] : [];
+};
+
+// The text of a tool's result, as Claude Code hands it back: a text or a list of blocks.
+const resultText = (content: unknown): string => {
+  if (typeof content === "string") {
+    return content;
+  }
+  return Array.isArray(content)
+    ? (content as ReadonlyArray<unknown>).flatMap(blockText).join("\n")
+    : "";
+};
+
+interface ToolResult {
+  readonly toolUseId: string;
+  readonly content: unknown;
+  readonly failed: boolean;
+}
+
+const toolResultsOf = (message: UserMessage): ReadonlyArray<ToolResult> => {
+  const { content } = message.message;
+  return typeof content === "string"
+    ? []
+    : content.flatMap((block) =>
+        block.type === "tool_result"
+          ? [
+              {
+                toolUseId: block.tool_use_id,
+                content: block.content,
+                failed: block.is_error === true,
+              },
+            ]
+          : [],
+      );
+};
 
 type ResultMessage = Extract<SDKMessage, { type: "result" }>;
 
@@ -101,6 +190,12 @@ const usageOf = (
   });
 };
 
+interface OpenToolCall {
+  readonly id: SessionItemId;
+  readonly call: ToolCall;
+  readonly subagent: SubagentOfItem | null;
+}
+
 /** Reads Claude Code's messages of one Turn, whose user message has the id `messageId`. */
 export class Translation {
   readonly #messageId: string;
@@ -108,9 +203,12 @@ export class Translation {
   #streamingMessage = "";
   // Claude Code delivers one complete message for each block, in the order of the blocks.
   readonly #blocksDelivered = new Map<string, number>();
-  // The text so far of each text block that is still streaming.
-  readonly #openTexts = new Map<string, string>();
-
+  // The content so far of each text or thinking block that is still streaming.
+  readonly #openBlocks = new Map<string, AnswerText | Thinking>();
+  // Each tool call by Claude Code's own id, as reported last.
+  readonly #toolCalls = new Map<string, OpenToolCall>();
+  // The tool calls the Harness Adapter refused, by Claude Code's own id.
+  readonly #refused = new Set<string>();
   readonly #resumed: boolean;
   // The Models that answered in the main conversation.
   readonly #answeredBy = new Set<string>();
@@ -123,6 +221,11 @@ export class Translation {
     this.#resumed = resumed;
   }
 
+  /** Notes that the Harness Adapter refused the tool call with Claude Code's id `toolUseId`. */
+  refused(toolUseId: string): void {
+    this.#refused.add(toolUseId);
+  }
+
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
     switch (message.type) {
       case "system":
@@ -132,9 +235,7 @@ export class Translation {
       case "stream_event":
         return message.parent_tool_use_id === null ? this.#streamEvent(message.event) : [];
       case "assistant":
-        return message.parent_tool_use_id === null
-          ? [...this.#position(message), ...this.#assistant(message)]
-          : [];
+        return [...this.#position(message), ...this.#assistant(message)];
       case "result":
         return [this.#result(message)];
       default:
@@ -166,28 +267,66 @@ export class Translation {
       : [];
   }
 
-  // Claude Code's copy of the user's message comes back under the id it was handed in under.
-  #user(message: Extract<SDKMessage, { type: "user" }>): ReadonlyArray<HarnessReport> {
-    return "isReplay" in message && message.isReplay && message.uuid === this.#messageId
-      ? [{ _tag: "MessageTaken", id: SessionItemId.make(this.#messageId), rawId: message.uuid }]
-      : [];
+  // Claude Code's copy of the user's message comes back under the id it was handed in under;
+  // a tool's result comes back as a user message too.
+  #user(message: UserMessage): ReadonlyArray<HarnessReport> {
+    if ("isReplay" in message && message.isReplay) {
+      return message.uuid === this.#messageId
+        ? [{ _tag: "MessageTaken", id: SessionItemId.make(this.#messageId), rawId: message.uuid }]
+        : [];
+    }
+    return toolResultsOf(message).flatMap((result) => this.#toolResult(result));
   }
 
-  #streamEvent(
-    event: Extract<SDKMessage, { type: "stream_event" }>["event"],
-  ): ReadonlyArray<HarnessReport> {
+  #toolResult(result: ToolResult): ReadonlyArray<HarnessReport> {
+    const open = this.#toolCalls.get(result.toolUseId);
+    if (open === undefined) {
+      return [];
+    }
+    const refused = this.#refused.has(result.toolUseId);
+    const call = new ToolCall({
+      tool: open.call.tool,
+      asked: open.call.asked,
+      result: resultText(result.content),
+      refused,
+    });
+    this.#toolCalls.set(result.toolUseId, { ...open, call });
+    return [
+      this.#item(
+        open.id,
+        result.toolUseId,
+        open.subagent,
+        call,
+        result.failed ? "failed" : "completed",
+      ),
+    ];
+  }
+
+  #streamEvent(event: StreamEvent): ReadonlyArray<HarnessReport> {
     switch (event.type) {
       case "message_start":
         this.#streamingMessage = event.message.id;
         return [];
-      case "content_block_start":
-        return event.content_block.type === "text"
-          ? this.#textChanged(event.index, event.content_block.text)
+      case "content_block_start": {
+        const block = event.content_block;
+        if (block.type === "text") {
+          return this.#blockChanged(event.index, new AnswerText({ text: block.text }));
+        }
+        return block.type === "thinking"
+          ? this.#blockChanged(event.index, new Thinking({ text: block.thinking }))
           : [];
+      }
       case "content_block_delta": {
-        const open = this.#openTexts.get(this.#key(this.#streamingMessage, event.index));
-        return event.delta.type === "text_delta" && open !== undefined
-          ? this.#textChanged(event.index, `${open}${event.delta.text}`)
+        const open = this.#openBlocks.get(this.#key(this.#streamingMessage, event.index));
+        const { delta } = event;
+        if (delta.type === "text_delta" && open?._tag === "AnswerText") {
+          return this.#blockChanged(
+            event.index,
+            new AnswerText({ text: `${open.text}${delta.text}` }),
+          );
+        }
+        return delta.type === "thinking_delta" && open?._tag === "Thinking"
+          ? this.#blockChanged(event.index, new Thinking({ text: `${open.text}${delta.thinking}` }))
           : [];
       }
       default:
@@ -195,15 +334,13 @@ export class Translation {
     }
   }
 
-  #textChanged(block: number, text: string): ReadonlyArray<HarnessReport> {
+  #blockChanged(block: number, content: AnswerText | Thinking): ReadonlyArray<HarnessReport> {
     const id = blockItemId(this.#conversation, this.#streamingMessage, block);
-    this.#openTexts.set(this.#key(this.#streamingMessage, block), text);
-    return [
-      { _tag: "ItemReported", id, rawId: null, content: new AnswerText({ text }), closing: null },
-    ];
+    this.#openBlocks.set(this.#key(this.#streamingMessage, block), content);
+    return [this.#item(id, null, null, content, null)];
   }
 
-  #assistant(message: Extract<SDKMessage, { type: "assistant" }>): ReadonlyArray<HarnessReport> {
+  #assistant(message: AssistantMessage): ReadonlyArray<HarnessReport> {
     // A message Claude Code makes up for an error, such as a missing sign-in, is no answer:
     // its words end the Turn, with the result.
     if (message.error !== undefined) {
@@ -213,25 +350,77 @@ export class Translation {
       this.#errorWords = words.length > 0 ? words.join("\n") : this.#errorWords;
       return [];
     }
-    this.#answeredBy.add(message.message.model);
+    if (message.parent_tool_use_id === null) {
+      this.#answeredBy.add(message.message.model);
+    }
     const messageId = message.message.id;
     const first = this.#blocksDelivered.get(messageId) ?? 0;
     this.#blocksDelivered.set(messageId, first + message.message.content.length);
-    return message.message.content.flatMap((block, offset): ReadonlyArray<HarnessReport> => {
-      if (block.type !== "text") {
-        return [];
+    const subagent = this.#subagentOf(message.parent_tool_use_id);
+    return message.message.content.flatMap((block, offset) =>
+      this.#block(message, first + offset, block, subagent),
+    );
+  }
+
+  #block(
+    message: AssistantMessage,
+    place: number,
+    block: AssistantBlock,
+    subagent: SubagentOfItem | null,
+  ): ReadonlyArray<HarnessReport> {
+    const messageId = message.message.id;
+    const id = blockItemId(this.#conversation, messageId, place);
+    switch (block.type) {
+      case "text":
+      case "thinking":
+      case "redacted_thinking": {
+        this.#openBlocks.delete(this.#key(messageId, place));
+        const content =
+          block.type === "text"
+            ? new AnswerText({ text: block.text })
+            : new Thinking({ text: block.type === "thinking" ? block.thinking : "" });
+        return [this.#item(id, message.uuid, subagent, content, "completed")];
       }
-      this.#openTexts.delete(this.#key(messageId, first + offset));
-      return [
-        {
-          _tag: "ItemReported",
-          id: blockItemId(this.#conversation, messageId, first + offset),
-          rawId: message.uuid,
-          content: new AnswerText({ text: block.text }),
-          closing: "completed",
-        },
-      ];
-    });
+      case "tool_use": {
+        const open: OpenToolCall = {
+          id: toolItemId(this.#conversation, block.id),
+          call: new ToolCall({
+            tool: block.name,
+            asked: askedOf(block.input),
+            result: null,
+            refused: false,
+          }),
+          subagent,
+        };
+        this.#toolCalls.set(block.id, open);
+        return [this.#item(open.id, block.id, subagent, open.call, null)];
+      }
+      default:
+        return [];
+    }
+  }
+
+  // The subagent a message comes from, by the tool call that started it; null for the main
+  // agent. Its parent is the subagent that made that tool call.
+  #subagentOf(toolUseId: string | null): SubagentOfItem | null {
+    if (toolUseId === null) {
+      return null;
+    }
+    const started = this.#toolCalls.get(toolUseId);
+    return {
+      id: started?.id ?? toolItemId(this.#conversation, toolUseId),
+      parent: started?.subagent?.id ?? null,
+    };
+  }
+
+  #item(
+    id: SessionItemId,
+    rawId: string | null,
+    subagent: SubagentOfItem | null,
+    content: ItemReported["content"],
+    closing: ItemReported["closing"],
+  ): ItemReported {
+    return { _tag: "ItemReported", id, rawId, subagent, content, closing };
   }
 
   #result(message: ResultMessage): HarnessReport {

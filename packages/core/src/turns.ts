@@ -114,6 +114,7 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
           rawId: report.rawId,
           turnId: turn.id,
           closing: report.closing,
+          subagent: report.subagent,
           content: report.content,
         };
         return report.closing === null ? change(item) : Effect.andThen(change(item), save);

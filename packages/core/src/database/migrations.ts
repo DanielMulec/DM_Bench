@@ -109,4 +109,16 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN usage TEXT`;
     }),
   },
+  {
+    id: 5,
+    name: "subagents-of-session-items",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The subagent that made a Session Item and that subagent's parent, as ids its Harness
+      // Adapter gave; both null for an item of the main agent or the user, and the parent
+      // null for a subagent the main agent started.
+      yield* sql`ALTER TABLE session_items ADD COLUMN subagent_id TEXT`;
+      yield* sql`ALTER TABLE session_items ADD COLUMN subagent_parent_id TEXT`;
+    }),
+  },
 ];

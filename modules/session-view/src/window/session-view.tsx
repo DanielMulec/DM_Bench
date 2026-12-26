@@ -1,22 +1,23 @@
 /**
  * The session view, variant A of the prototype ("answer first"): one centred column, the
- * user's message as a bubble on the right, the answer as plain text, and the message box at
- * the bottom.
+ * user's message as a bubble on the right, each Turn with its work and its answer as plain
+ * text, and the message box at the bottom. The list follows its end while it grows, until the
+ * user scrolls up, and again once the user is back at the end.
  */
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
-import type { Turn } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
 import { Message, MessageContent } from "@dm-bench/ui/message";
+import { MessageScroller } from "@dm-bench/ui/message-scroller";
 import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
 
-import { makeSessionAtoms, shownItems, turnRunning } from "../client.ts";
-import type { NotSent, ShownItem } from "../client.ts";
-import { AnswerText } from "./answer-text.tsx";
+import { makeSessionAtoms, shownSession, turnRunning } from "../client.ts";
+import type { NotSent, ShownEntry } from "../client.ts";
+import { TurnView } from "./turn.tsx";
 
 // The user's message, on the right. Until the Host's copy takes its place under the same
 // id, it is shown as sending.
@@ -29,7 +30,12 @@ const Bubble = ({
   readonly sending: boolean;
   readonly children: string;
 }) => (
-  <Message align="end" data-item-id={id} data-state={sending ? "sending" : "saved"}>
+  <Message
+    align="end"
+    data-item-id={id}
+    data-kind="UserMessage"
+    data-state={sending ? "sending" : "saved"}
+  >
     <MessageContent>
       <div className="max-w-[80%] self-end rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap group-data-[state=sending]/message:opacity-70">
         {children}
@@ -38,67 +44,14 @@ const Bubble = ({
   </Message>
 );
 
-// A Turn that did not complete: one that failed, with the Harness's own words, or one that
-// DM Bench's stop cut.
-const TurnEnd = ({ turn }: { readonly turn: Turn }) => {
-  const words = turn.end?.message ?? null;
-  return (
-    <div
-      data-turn-end={turn.end?.reason}
-      className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
-    >
-      {turn.end?.reason === "hostStopped" ? (
-        <p>{text("session.turn.cut")}</p>
-      ) : (
-        <>
-          <p>{text(words === null ? "session.turn.failedWithoutWords" : "session.turn.failed")}</p>
-          {words === null ? null : <p className="whitespace-pre-wrap text-foreground">{words}</p>}
-        </>
-      )}
-    </div>
+const Entry = ({ entry }: { readonly entry: ShownEntry }) =>
+  entry._tag === "Message" ? (
+    <Bubble id={entry.id} sending={entry.sending}>
+      {entry.text}
+    </Bubble>
+  ) : (
+    <TurnView shown={entry} />
   );
-};
-
-const Item = ({ shown }: { readonly shown: ShownItem }) => {
-  if (shown._tag === "Pending") {
-    return (
-      <Bubble id={shown.message.id} sending>
-        {shown.message.text}
-      </Bubble>
-    );
-  }
-  if (shown._tag === "TurnEnd") {
-    return <TurnEnd turn={shown.turn} />;
-  }
-  const { content, closing, id } = shown.item;
-  switch (content._tag) {
-    case "UserMessage":
-      return (
-        <Bubble id={id} sending={false}>
-          {content.text}
-        </Bubble>
-      );
-    case "AnswerText":
-      return (
-        <Message data-item-id={id}>
-          <MessageContent>
-            <AnswerText text={content.text} arriving={closing === null} />
-          </MessageContent>
-        </Message>
-      );
-  }
-};
-
-const keyOf = (shown: ShownItem): string => {
-  switch (shown._tag) {
-    case "Pending":
-      return shown.message.id;
-    case "Saved":
-      return shown.item.id;
-    case "TurnEnd":
-      return `turn-end-${shown.turn.id}`;
-  }
-};
 
 const notSentText = (notSent: NotSent): string => {
   switch (notSent._tag) {
@@ -155,13 +108,15 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     return (
       <div className="flex h-full flex-col">
-        <section aria-label={text("session.items")} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
-            {shownItems(record, pending).map((shown) => (
-              <Item key={keyOf(shown)} shown={shown} />
-            ))}
-          </div>
-        </section>
+        <MessageScroller
+          aria-label={text("session.items")}
+          className="flex-1"
+          contentClassName="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6"
+        >
+          {shownSession(record, pending).map((entry) => (
+            <Entry key={entry.id} entry={entry} />
+          ))}
+        </MessageScroller>
         <form
           className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-4"
           onSubmit={(event) => {

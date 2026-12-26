@@ -126,6 +126,7 @@ export class Sending extends Context.Service<
           rawId: null,
           turnId: turn.id,
           closing: "completed",
+          subagent: null,
           content: new UserMessage({ text: message.text, sentBy: windowAccess }),
         };
         yield* records

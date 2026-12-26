@@ -58,6 +58,16 @@ export interface MessageTaken {
 }
 
 /**
+ * The subagent that made a Session Item and that subagent's parent. A subagent is named by
+ * the id of the Session Item that started it, the tool call of its parent; the parent is the
+ * subagent that made that tool call, or null when the Harness's main agent did.
+ */
+export interface SubagentOfItem {
+  readonly id: SessionItemId;
+  readonly parent: SessionItemId | null;
+}
+
+/**
  * A Session Item as the Harness reports it now: opened, changed or closed. A later report
  * under the same id is the same Session Item (ADR 0023).
  */
@@ -66,12 +76,17 @@ export interface ItemReported {
   /** The id the Harness Adapter computed for it. */
   readonly id: SessionItemId;
   readonly rawId: string | null;
+  /** The subagent that made it, or null when the Harness's main agent did. */
+  readonly subagent: SubagentOfItem | null;
   readonly content: ItemContent;
   /** How it closed, or null while it is open. */
   readonly closing: ItemClosing | null;
 }
 
-/** The Harness ended the Turn. */
+/**
+ * The Harness ended the Turn. Only the end of the Harness's main agent ends it; a
+ * subagent's end does not.
+ */
 export interface TurnEnded {
   readonly _tag: "TurnEnded";
   readonly reason: TurnEndReason;

@@ -23,6 +23,7 @@ import {
   accessProtocolPrefix,
   connectionVersion,
   HostRpcs,
+  OtherKind,
   SessionId,
   SessionItemId,
   versionProtocol,
@@ -545,5 +546,40 @@ describe("the Host", () => {
 
       assert.deepStrictEqual(tablesIn(withAModule), tablesIn(withoutModules));
     }),
+  );
+
+  it.effect(
+    "passes on a Session Item of a kind it does not know, as a newer DM Bench saved it, without an error",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [, sessionId] = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), projectAndTwoSessions),
+        );
+        // A Session Item as a newer DM Bench saves a kind of its own.
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        db.prepare(
+          `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
+           VALUES (?, 'an-item-of-a-later-kind', NULL, 'Widget', NULL, 'completed', 0, ?)`,
+        ).run(sessionId ?? "", JSON.stringify({ _tag: "Widget", shape: "round" }));
+        db.close();
+
+        const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
+          client.OpenSession({ sessionId: SessionId.make(sessionId ?? "") }).pipe(Stream.runHead),
+        );
+
+        const whole = Option.getOrThrow(opened);
+        assert.deepStrictEqual(
+          whole._tag === "WholeSession"
+            ? whole.items.map((item) => ({ id: item.id, content: item.content }))
+            : [],
+          [
+            {
+              id: SessionItemId.make("an-item-of-a-later-kind"),
+              content: new OtherKind({ kind: "Widget" }),
+            },
+          ],
+        );
+      }),
   );
 });

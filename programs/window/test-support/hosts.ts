@@ -5,7 +5,7 @@
  * there. The browser tests start, move and stop them through Vitest's browser commands,
  * which run here, in Node.
  */
-import { startHost as startCoreHost } from "@dm-bench/core/host";
+import { databaseFileName, startHost as startCoreHost } from "@dm-bench/core/host";
 import {
   plainTextAnswer,
   recordedMessage,
@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 export interface RunningHost {
   readonly url: string;
@@ -107,6 +108,26 @@ export const endHosts = async (): Promise<void> => {
   throwaway.clear();
 };
 
+/**
+ * Saves a Session Item of a kind no DM Bench of this build knows into a Session, at its end,
+ * as a newer DM Bench would save one, while no Host runs on that Data Folder.
+ */
+export const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
+  if (!throwaway.has(dataFolder)) {
+    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
+  }
+  const db = new DatabaseSync(join(dataFolder, databaseFileName));
+  try {
+    db.prepare(
+      `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
+       VALUES (?, 'an-item-of-a-later-kind', NULL, 'Widget', NULL, 'completed',
+         (SELECT MAX(position) + 1 FROM session_items WHERE session_id = ?), ?)`,
+    ).run(sessionId, sessionId, JSON.stringify({ _tag: "Widget", shape: "round" }));
+  } finally {
+    db.close();
+  }
+};
+
 /** The browser commands of the Window's journeys. */
 export const hostCommands = {
   startHost: (_context: unknown, options?: HostOptions) => startHost(options),
@@ -117,4 +138,6 @@ export const hostCommands = {
     recordedMessage(recording ?? plainTextAnswer),
   recordedMessages: (_context: unknown, recording?: string) =>
     recordedMessages(recording ?? plainTextAnswer),
+  saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
+    saveItemOfUnknownKind(dataFolder, sessionId),
 };

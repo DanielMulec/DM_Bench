@@ -2,10 +2,12 @@
  * The live check: `pnpm --filter @dm-bench/harness-claude-code live-check`, run by hand on a
  * Mac where Claude Code is signed in. Through a real Host and on the cheapest Model, it sends
  * the real Claude Code two tiny messages in one Session and checks that the second Turn
- * remembers the first, and it stops the Host in the middle of a Turn and checks how the next
- * start closes it. After each run it checks that no Claude Code process is left. It is in no hook, not in
- * `pnpm check` and not in CI: CI has no signed-in Claude Code, and a live run can fail for
- * reasons outside the code.
+ * remembers the first, it stops the Host in the middle of a Turn and checks how the next
+ * start closes it, and it asks for a tool call that Claude Code asks about and checks that it
+ * was refused and nothing was written. After each run it checks that no Claude Code process
+ * is left. The refusal needs a Claude Code whose own settings do not already allow Write in a
+ * new folder. It is in no hook, not in `pnpm check` and not in CI: CI has no signed-in Claude
+ * Code, and a live run can fail for reasons outside the code.
  */
 import { NodeRuntime } from "@effect/platform-node";
 import type { SessionItem } from "@dm-bench/core/shapes";
@@ -28,6 +30,11 @@ const remembering = [
 // A task long enough that its answer still streams when the Host is stopped.
 const longTask = [
   "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
+];
+
+// A tool call that Claude Code asks about, which the Harness Adapter refuses.
+const refusedWrite = [
+  "Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok.",
 ];
 
 const numberOf = (update: JourneyResult["updates"][number]): number =>
@@ -123,6 +130,35 @@ const stoppingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
+const refusingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const { items, turns } = heldOf(result.updates);
+  const writes = [...items.values()].flatMap((item) =>
+    item.content._tag === "ToolCall" && item.content.tool === "Write"
+      ? [{ closing: item.closing, call: item.content }]
+      : [],
+  );
+  return [
+    ...streamChecks(result),
+    [
+      "the Write tool call Claude Code asked about was refused and closed as failed",
+      writes.length > 0 &&
+        writes.every(
+          ({ call, closing }) =>
+            closing === "failed" &&
+            call.refused &&
+            (call.result ?? "").includes("DM Bench cannot ask the user yet"),
+        ),
+    ],
+    ["nothing was written into the working folder", result.inWorkingFolder.length === 0],
+    [
+      "the Turn went on and ended as completed",
+      [...turns.values()].length === 1 &&
+        [...turns.values()].every((turn) => turn.end?.reason === "completed"),
+    ],
+    ...processChecks(result),
+  ];
+};
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -141,11 +177,17 @@ const program = Effect.gen(function* () {
   const stopped = yield* Effect.scoped(
     liveJourney(agentSdk, longTask, { stopDuringLastTurn: true }),
   );
+  const refused = yield* Effect.scoped(liveJourney(agentSdk, refusedWrite));
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
+    ...(yield* report("A tool call Claude Code asks about:", refusingChecks(refused))),
   ];
-  for (const left of [...twoTurns.leftAfterStop, ...stopped.leftAfterStop]) {
+  for (const left of [
+    ...twoTurns.leftAfterStop,
+    ...stopped.leftAfterStop,
+    ...refused.leftAfterStop,
+  ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }
   const failed = results.filter(([, passed]) => !passed).length;

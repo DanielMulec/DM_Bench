@@ -97,6 +97,8 @@ export interface JourneyResult {
   readonly afterRestart: WholeSession | undefined;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
+  /** What the scratch folder, empty at first, held after the Host stopped. */
+  readonly inWorkingFolder: ReadonlyArray<string>;
 }
 
 /** What the Session's stream has delivered so far, by id. */
@@ -202,5 +204,6 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
     leftAfterStop,
     afterRestart,
     workingFolder: [realpathSync(workingFolder), workingFolder],
+    inWorkingFolder: yield* fs.readDirectory(workingFolder),
   } satisfies JourneyResult;
 }, Effect.provide(NodeFileSystem.layer));
