@@ -141,4 +141,29 @@ describe("the translation of Claude Code's messages", () => {
       "UsageLimit",
     );
   });
+
+  it("takes a message handed in that gave no copy back once a result names it as consumed, as Claude Code does for a message of blank text", () => {
+    const all = delivered("message-at-finish");
+    const replays = all.flatMap((message) =>
+      message.type === "user" && "isReplay" in message && message.isReplay ? [message] : [],
+    );
+    const [first, handed] = replays;
+    const translation = new Translation(first?.uuid ?? "", false);
+    translation.handedIn(handed?.uuid ?? "");
+
+    const reports = all
+      .filter((message) => message !== handed)
+      .flatMap((message) => translation.read(message));
+
+    const taken = reports.flatMap((report, place) =>
+      report._tag === "MessageTaken" ? [[report.id, place] as const] : [],
+    );
+    const ends = reports.flatMap((report, place) => (report._tag === "TurnEnded" ? [place] : []));
+    assert.deepStrictEqual(
+      taken.map(([id]): string => id),
+      [first?.uuid ?? "", handed?.uuid ?? ""],
+    );
+    // Taken before the end of the work that took it.
+    assert.isBelow(taken[1]?.[1] ?? Infinity, ends[1] ?? -1);
+  });
 });

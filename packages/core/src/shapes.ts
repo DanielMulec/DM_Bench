@@ -18,7 +18,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * variants and their answers, version 11 the Harness Options: what the Harness Adapter
  * declares of them, the Session's picks, the Permission Modes the picks cannot run, and
  * picking, version 12 the Harness's Capabilities, a message sent into a running Turn, and the
- * refusal of a command of the Harness while a Turn runs.
+ * refusal of a Slash Command while a Turn runs.
  */
 export const connectionVersion = 12;
 
@@ -596,11 +596,11 @@ export const Capability = Schema.Literals(["messageWhileTurnRuns"]);
 export type Capability = typeof Capability.Type;
 
 /**
- * Whether a message starts with a command of the Harness: its first word is a `/` followed by
+ * Whether a message starts with a Slash Command: its first word is a `/` followed by
  * a name with no further slash, such as `/compact`, where a path such as `/Users/someone/file`
  * is an ordinary message. Such a message is not sent into a running Turn.
  */
-export const startsWithCommand = (message: string): boolean =>
+export const startsWithSlashCommand = (message: string): boolean =>
   /^\/[^\s/]+(?:\s|$)/u.test(message.trimStart());
 
 /**
@@ -666,7 +666,7 @@ export class SessionNotFound extends Schema.TaggedError<
  * Why a message was not taken: its id is no UUID, no Harness is there, there is no such
  * Session, a Harness Request waits for its answer in the Session, a Turn is running in the
  * Session and the Harness takes no message while one runs, a Turn is running and the message
- * starts with a command of the Harness, or the Session already holds a Session Item with its
+ * starts with a Slash Command, or the Session already holds a Session Item with its
  * id.
  */
 export const SendRefusal = Schema.Literals([
@@ -675,7 +675,7 @@ export const SendRefusal = Schema.Literals([
   "sessionNotFound",
   "requestOpen",
   "turnRunning",
-  "commandWhileTurnRuns",
+  "slashCommandWhileTurnRuns",
   "itemIdTaken",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;

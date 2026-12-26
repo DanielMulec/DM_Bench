@@ -1904,7 +1904,7 @@ describe("a message sent into a running Turn", () => {
     await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
   });
 
-  it("keeps a message that starts with a command of the Harness in the message box with a note while a Turn runs, and sends a path as an ordinary message", async () => {
+  it("keeps a message that starts with a Slash Command in the message box with a note while a Turn runs, and sends a path as an ordinary message", async () => {
     const { host, sessionId, window } = await sessionInWindow();
     await sendIn(window, await commands.recordedMessage());
     await expect.element(stopButtonIn(window)).toBeVisible();
@@ -1912,14 +1912,14 @@ describe("a message sent into a running Turn", () => {
     await sendIn(window, "/compact");
 
     await expect.element(messageBoxIn(window)).toHaveValue("/compact");
-    await expect.element(window.getByText(text("session.commandWhileTurnRuns"))).toBeVisible();
+    await expect.element(window.getByText(text("session.slashCommandWhileTurnRuns"))).toBeVisible();
     await expect.element(sendButtonIn(window)).toBeDisabled();
     expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
 
     await sendIn(window, "/Users/someone/file needs a look too");
 
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(window.getByText(text("session.commandWhileTurnRuns")).query()).toBeNull();
+    expect(window.getByText(text("session.slashCommandWhileTurnRuns")).query()).toBeNull();
     await expect
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(2);

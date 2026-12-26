@@ -9,26 +9,16 @@ import { Message, MessageContent } from "@dm-bench/ui/message";
 
 /**
  * How a message stands: on its way to the Host, saved, or saved and never taken by the
- * Harness, because its Turn ended first or DM Bench stopped before the Harness took it.
+ * Harness, because its Turn ended or was stopped first.
  */
-type BubbleState = "sending" | "saved" | "notTaken" | "cancelled";
+type BubbleState = "sending" | "saved" | "notTaken";
 
-/** How a saved message stands, by how its Session Item closed. */
-export const bubbleStateOf = (closing: ItemClosing | null): BubbleState => {
-  switch (closing) {
-    case "interrupted":
-      return "notTaken";
-    case "cancelled":
-      return "cancelled";
-    default:
-      return "saved";
-  }
-};
-
-const notTakenTexts = {
-  notTaken: "session.message.notTaken",
-  cancelled: "session.message.cancelled",
-} as const;
+/**
+ * How a saved message stands, by how its Session Item closed. One that DM Bench's stop cut
+ * says nothing of its own: its Turn says that it was cut.
+ */
+export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
+  closing === "interrupted" ? "notTaken" : "saved";
 
 export const Bubble = ({
   id,
@@ -44,8 +34,8 @@ export const Bubble = ({
       <div className="max-w-[80%] self-end rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap group-data-[state=sending]/message:opacity-70">
         {children}
       </div>
-      {state === "notTaken" || state === "cancelled" ? (
-        <p className="self-end text-xs text-muted-foreground">{text(notTakenTexts[state])}</p>
+      {state === "notTaken" ? (
+        <p className="self-end text-xs text-muted-foreground">{text("session.message.notTaken")}</p>
       ) : null}
     </MessageContent>
   </Message>

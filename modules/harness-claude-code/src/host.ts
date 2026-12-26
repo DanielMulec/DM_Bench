@@ -379,13 +379,12 @@ const runTurn =
           yield* inputs.pipe(
             Stream.runForEach((input) => {
               switch (input._tag) {
-                // Handed to Claude Code as it comes, which takes it at its next step; a Turn
-                // that is over hands nothing in.
+                // Handed to Claude Code as it comes, which takes it at its next step, or after
+                // its result when it had finished its work.
                 case "SendMessage":
                   return Effect.sync(() => {
-                    if (translation.handedIn(input.message)) {
-                      handIn(input.message);
-                    }
+                    translation.handedIn(input.message.id);
+                    handIn(input.message);
                   });
                 case "StopTurn":
                   return Effect.andThen(
@@ -530,10 +529,11 @@ const claudeCodeTurn = (
               )
             : failedTurn(error.message),
         ),
-        // Messages that end without a result that ends the Turn end it all the same: after a
-        // stop, as interrupted, and after a result held back for a message never taken, as
-        // that result says.
-        Stream.concat(Stream.suspend(() => Stream.fromIterable(translation.endLeft()))),
+        Stream.concat(
+          Stream.suspend(() =>
+            translation.isStopped ? Stream.make(interruptedTurn) : Stream.empty,
+          ),
+        ),
       );
     }),
   ).pipe(Stream.catch(notStarted));

@@ -16,7 +16,8 @@ import type {
 } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemIdTaken, ItemWrite, TurnWrite } from "./session-records.ts";
-import type { SessionId, SessionItemId, StopReason, TurnEndReason, TurnUsage } from "./shapes.ts";
+import { TurnUsage } from "./shapes.ts";
+import type { SessionId, SessionItemId, StopReason, TurnEndReason } from "./shapes.ts";
 
 /** How often the text of a Turn's open Session Items is saved while it changes. */
 const textSaveInterval = Duration.millis(400);
@@ -54,6 +55,32 @@ interface TurnEnding {
   readonly usage: TurnUsage | null;
 }
 
+/**
+ * The usage totals of a Turn over two ends the Harness reported, as when it took a message
+ * sent into the Turn after it had ended its work once: the figures of both, and the Models of
+ * either; unknown where either does not know.
+ */
+const combinedUsage = (before: TurnUsage | null, after: TurnUsage | null): TurnUsage | null =>
+  before === null || after === null
+    ? (after ?? before)
+    : new TurnUsage({
+        inputTokens: before.inputTokens + after.inputTokens,
+        outputTokens: before.outputTokens + after.outputTokens,
+        cacheReadTokens: before.cacheReadTokens + after.cacheReadTokens,
+        cacheWriteTokens: before.cacheWriteTokens + after.cacheWriteTokens,
+        models: [...new Set([...before.models, ...after.models])],
+        otherTokens:
+          before.otherTokens === null || after.otherTokens === null
+            ? null
+            : before.otherTokens + after.otherTokens,
+      });
+
+/**
+ * What saving a further message into a Turn came to: saved open in it, or nothing saved,
+ * because the Turn has ended or a Harness Request of it waits for its answer.
+ */
+export type MessageTaking = "saved" | "turnEnded" | "requestOpen";
+
 /** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
   /**
@@ -65,11 +92,12 @@ export interface StartedTurn {
   readonly run: Effect.Effect<void>;
   /**
    * Saves a further message of the user's open as a Session Item of the Turn, after what the
-   * Turn reported before it, unless the Turn has ended: then it saves nothing and gives false.
-   * A message that is saved closes with the Turn, as completed once the Harness took it and as
-   * interrupted when the Turn ended first.
+   * Turn reported before it, unless the Turn has ended or a Harness Request of it waits for
+   * its answer: then it saves nothing. A message that is saved holds the Turn's end up until
+   * the Harness took it, unless the Turn ends otherwise than completed; it closes as completed
+   * once the Harness took it, and as interrupted when the Turn ended first.
    */
-  readonly takeMessage: (message: ItemWrite) => Effect.Effect<boolean, ItemIdTaken>;
+  readonly saveMessage: (message: ItemWrite) => Effect.Effect<MessageTaking, ItemIdTaken>;
 }
 
 /** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
@@ -80,6 +108,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   let turn = run.turn;
   let conversation = run.conversation;
   let turnChanged = false;
+  // The end the Harness reported while a message sent into the Turn was still untaken, which
+  // the Harness takes next: its usage counts into the Turn's end.
+  let heldEnd: TurnEnding | null = null;
 
   const saving = yield* Semaphore.make(1);
   // Saves what changed since the last save, as one change of the Session, under the permit of
@@ -116,13 +147,30 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       turnChanged = true;
     });
 
-  // Ends the Turn: what is still open was cut short, and the end is saved with it. Under the
-  // permit of `saving`, so that no message is taken into the Turn as it ends.
-  const end = Effect.fnUntraced(function* (ending: TurnEnding) {
+  // Whether a message sent into the Turn is still untaken.
+  const messageUntaken = () =>
+    [...items.values()].some(
+      (item) => item.content._tag === "UserMessage" && item.closing === null,
+    );
+
+  // Ends the Turn at an end the Harness reported: what is still open was cut short, and the
+  // end is saved with it, with the usage of an end held up before. An end that completed the
+  // Harness's work while a message sent into the Turn is untaken is held up instead, as the
+  // Harness takes that message next, unless `mayHold` is false. Under the permit of `saving`,
+  // so that no message is saved into the Turn as it ends.
+  const end = Effect.fnUntraced(function* (reported: TurnEnding, mayHold = true) {
     const at = yield* Clock.currentTimeMillis;
     yield* saving.withPermit(
       Effect.suspend(() => {
         if (turn.end !== null) {
+          return Effect.void;
+        }
+        const ending = {
+          ...reported,
+          usage: combinedUsage(heldEnd?.usage ?? null, reported.usage),
+        };
+        if (mayHold && ending.reason === "completed" && messageUntaken()) {
+          heldEnd = ending;
           return Effect.void;
         }
         for (const item of items.values()) {
@@ -147,22 +195,31 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     );
   });
 
-  const takeMessage = (message: ItemWrite): Effect.Effect<boolean, ItemIdTaken> =>
+  const requestOpen = () =>
+    [...items.values()].some(
+      (item) => item.content._tag === "HarnessRequest" && item.closing === null,
+    );
+
+  const saveMessage = (message: ItemWrite): Effect.Effect<MessageTaking, ItemIdTaken> =>
     saving.withPermit(
       Effect.uninterruptible(
-        Effect.suspend(() =>
-          turn.end !== null
-            ? Effect.succeed(false)
-            : saveChanged.pipe(
-                Effect.andThen(records.save(run.sessionId, { newItems: [message] })),
-                Effect.andThen(
-                  Effect.sync(() => {
-                    items.set(message.id, message);
-                    return true;
-                  }),
-                ),
-              ),
-        ),
+        Effect.suspend(() => {
+          if (turn.end !== null) {
+            return Effect.succeed("turnEnded" as const);
+          }
+          if (requestOpen()) {
+            return Effect.succeed("requestOpen" as const);
+          }
+          return saveChanged.pipe(
+            Effect.andThen(records.save(run.sessionId, { newItems: [message] })),
+            Effect.andThen(
+              Effect.sync(() => {
+                items.set(message.id, message);
+                return "saved" as const;
+              }),
+            ),
+          );
+        }),
       ),
     );
 
@@ -206,8 +263,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
 
   const runIt = Effect.gen(function* () {
     const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
-      Stream.takeUntil((report) => report._tag === "TurnEnded"),
-      Stream.runForEach(take),
+      Stream.mapEffect(take),
+      Stream.takeUntil(() => turn.end !== null),
+      Stream.runDrain,
       Effect.raceFirst(Effect.forever(Effect.andThen(Effect.sleep(textSaveInterval), save))),
       Effect.onInterrupt(() => save),
       Effect.exit,
@@ -217,6 +275,11 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     }
     if (turn.end !== null) {
       return;
+    }
+    // The Harness stopped after an end that a message it never took held up: the Turn ends
+    // there, and the message closes as interrupted.
+    if (heldEnd !== null && Exit.isSuccess(reported)) {
+      return yield* end({ ...heldEnd, usage: null }, false);
     }
     // The Turn failed without the Harness's own words: the message of a Turn's end is only
     // ever the Harness's, and what went wrong is logged for whoever looks into it.
@@ -229,5 +292,5 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     yield* end({ reason: "failed", message: null, stopReason: null, usage: null });
   });
 
-  return { run: runIt, takeMessage } satisfies StartedTurn;
+  return { run: runIt, saveMessage } satisfies StartedTurn;
 });

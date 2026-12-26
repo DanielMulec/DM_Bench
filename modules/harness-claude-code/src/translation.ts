@@ -307,25 +307,6 @@ const modelsOf = (
       );
 };
 
-/**
- * The usage totals of a Turn over two results of Claude Code, as when a message handed in as
- * Claude Code finished ran after the first: the figures of both, and the Models of either.
- */
-const combinedUsage = (before: TurnUsage | null, after: TurnUsage): TurnUsage =>
-  before === null
-    ? after
-    : new TurnUsage({
-        inputTokens: before.inputTokens + after.inputTokens,
-        outputTokens: before.outputTokens + after.outputTokens,
-        cacheReadTokens: before.cacheReadTokens + after.cacheReadTokens,
-        cacheWriteTokens: before.cacheWriteTokens + after.cacheWriteTokens,
-        models: [...new Set([...before.models, ...after.models])],
-        otherTokens:
-          before.otherTokens === null || after.otherTokens === null
-            ? null
-            : before.otherTokens + after.otherTokens,
-      });
-
 const sumOf = (tokens: ModelTokens): number =>
   tokens.inputTokens +
   tokens.outputTokens +
@@ -374,8 +355,6 @@ interface OpenRequest {
   readonly subagent: SubagentOfItem | null;
 }
 
-type TurnEnded = Extract<HarnessReport, { readonly _tag: "TurnEnded" }>;
-
 // Claude Code's own words, or null when it gave none.
 const presentOrNull = (text: unknown): string | null =>
   typeof text === "string" && text.trim().length > 0 ? text : null;
@@ -413,15 +392,11 @@ export class Translation {
   // Whether the user stopped the Turn, whose result then ends it as interrupted.
   #stopped = false;
   // The user's messages handed in while the Turn runs that Claude Code has not taken yet, by
-  // their id, each with whether it holds the Turn's end up: a result does not end the Turn
-  // while such a one is left, since Claude Code goes on to take it.
-  readonly #untaken = new Map<string, boolean>();
-  // How many results Claude Code gave in this Turn, and the end the last one would have given
-  // while a message was left untaken; its usage counts into the Turn's.
+  // their id.
+  readonly #untaken = new Set<string>();
+  // How many results Claude Code gave in this Turn: it goes on after a result to take a
+  // message handed in that it had not taken.
   #results = 0;
-  #heldEnd: TurnEnded | null = null;
-  // Whether the Turn's end was reported.
-  #over = false;
 
   /** `resumed` tells whether the Turn resumed a Harness Conversation. */
   constructor(messageId: string, resumed: boolean) {
@@ -439,42 +414,9 @@ export class Translation {
     return this.#stopped;
   }
 
-  /**
-   * Notes the user's message handed in while the Turn runs, which then ends only once Claude
-   * Code took it, unless the user stopped it; false when the Turn is over or stopped, and
-   * takes it no more. A message of blank text Claude Code takes without giving it back, so it
-   * holds no end up.
-   */
-  handedIn(message: { readonly id: string; readonly text: string }): boolean {
-    if (this.#over || this.#stopped) {
-      return false;
-    }
-    this.#untaken.set(message.id, message.text.trim().length > 0);
-    return true;
-  }
-
-  /**
-   * The end of a Turn whose messages ended without a result that ended it: after the user's
-   * stop, as interrupted; after a result held back for a message Claude Code never took, as
-   * that result says; none otherwise.
-   */
-  endLeft(): ReadonlyArray<HarnessReport> {
-    if (this.#over) {
-      return [];
-    }
-    this.#over = true;
-    if (this.#stopped) {
-      return [
-        {
-          _tag: "TurnEnded",
-          reason: "interrupted",
-          message: null,
-          stopReason: null,
-          usage: this.#heldEnd?.usage ?? null,
-        },
-      ];
-    }
-    return this.#heldEnd === null ? [] : [this.#heldEnd];
+  /** Notes the user's message handed in while the Turn runs, under its id. */
+  handedIn(id: string): void {
+    this.#untaken.add(id);
   }
 
   // Notes that the user refused the tool call with Claude Code's id `toolUseId`.
@@ -572,7 +514,7 @@ export class Translation {
       case "assistant":
         return [...this.#position(message), ...this.#assistant(message)];
       case "result":
-        return this.#result(message);
+        return [...this.#takenBy(message), this.#result(message)];
       case "rate_limit_event":
         return this.#rateLimit(message);
       default:
@@ -780,27 +722,29 @@ export class Translation {
   }
 
   /**
-   * A result of Claude Code ends the Turn, unless a message handed in is still untaken and
-   * the user did not stop the Turn: Claude Code then goes on to take it, and a later result
-   * ends the Turn, with the usage of both. After the first result, Claude Code's figures per
-   * Model count from its start, so only those since the last result tell this result's own.
+   * The messages handed in that a result names as consumed and that gave no copy back, as
+   * Claude Code does for a message of blank text: Claude Code took them.
    */
-  #result(message: ResultMessage): ReadonlyArray<HarnessReport> {
-    const usage = combinedUsage(
-      this.#heldEnd?.usage ?? null,
-      usageOf(message, this.#resumed || this.#results > 0, this.#answeredBy),
+  #takenBy(message: ResultMessage): ReadonlyArray<HarnessReport> {
+    const consumed =
+      message.user_message_uuids ??
+      (message.user_message_uuid === undefined ? [] : [message.user_message_uuid]);
+    return consumed.flatMap((id) =>
+      this.#untaken.delete(id)
+        ? [{ _tag: "MessageTaken" as const, id: SessionItemId.make(id), rawId: id }]
+        : [],
     );
-    this.#results += 1;
-    const ending = this.#endOf(message, usage);
-    if (!this.#stopped && [...this.#untaken.values()].some(Boolean)) {
-      this.#heldEnd = ending;
-      return [];
-    }
-    this.#over = true;
-    return [ending];
   }
 
-  #endOf(message: ResultMessage, usage: TurnUsage): TurnEnded {
+  /**
+   * The end of Claude Code's work at a result, with the usage of that result alone: after the
+   * first result, Claude Code's figures per Model count from its start, so only those since
+   * the last result tell this result's own. Claude Code goes on after a result to take a
+   * message handed in that it had not taken, and gives another result.
+   */
+  #result(message: ResultMessage): HarnessReport {
+    const usage = usageOf(message, this.#resumed || this.#results > 0, this.#answeredBy);
+    this.#results += 1;
     // Claude Code reports a stopped Turn as an error during its work; the user stopped it.
     if (this.#stopped) {
       return { _tag: "TurnEnded", reason: "interrupted", message: null, stopReason: null, usage };

@@ -93,11 +93,10 @@ interface AnswerRequest {
 /**
  * The user sent a further message while the Turn runs, which DM Bench saved open as a Session
  * Item of the Turn under the id its Client made. The Harness Adapter hands it to the Harness
- * under that id, with no priority of its own, where a Harness that has the Capability takes it
- * into the running Turn; it reports the message taken once the Harness took it, and the Turn
- * does not end while a message it handed over is still untaken, unless the user stopped it.
- * DM Bench hands it over only where the Harness Adapter declares the Capability, and never a
- * second time.
+ * under that id, with no priority of its own, also when the Harness has just reported the end
+ * of its work, as the Harness takes it next; it reports the message taken once the Harness
+ * took it. DM Bench hands it over only where the Harness Adapter declares the Capability, and
+ * never a second time.
  */
 interface SendMessage {
   readonly _tag: "SendMessage";
@@ -164,8 +163,10 @@ export interface ItemReported {
 }
 
 /**
- * The Harness ended the Turn. Only the end of the Harness's main agent ends it; a
- * subagent's end does not.
+ * The Harness ended its work. Only the end of the Harness's main agent counts; a subagent's
+ * end does not. It ends the Turn, unless it completed the work while a message sent into the
+ * Turn is still untaken: the Harness then takes that message next and reports another end,
+ * whose usage counts from this one.
  */
 interface TurnEnded {
   readonly _tag: "TurnEnded";

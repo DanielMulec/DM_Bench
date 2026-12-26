@@ -3559,21 +3559,32 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         yield* client.StopTurn({ sessionId });
         yield* playToTheEnd(client, sessionId, follower);
         yield* TestClock.adjust("1 minute");
+        const stopped = yield* wholeOf(client, sessionId);
+        const happenedByThen = [...watched.happened];
+        // The next message resumes the conversation, and the recording takes only it: it
+        // fails when it is handed the message that was not taken.
+        yield* send(client, sessionId, recordedMessages(messageNotTaken)[2]);
+        yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(
-          whole.turns.map((turn) => turn.end?.reason),
+          stopped.turns.map((turn) => turn.end?.reason),
           ["interrupted"],
         );
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.end?.reason),
+          ["interrupted", "completed"],
+        );
+        assert.strictEqual(textOf(whole.items.at(-1)), "next");
         // Claude Code's first result after the stop ended it: the limit of the stop was not
         // needed.
-        assert.isBelow(endedAt(whole.turns[0]) - stoppedAt, 1000);
+        assert.isBelow(endedAt(stopped.turns[0]) - stoppedAt, 1000);
         const notTaken = whole.items.find((item) => item.id === secondId);
         assert.strictEqual(notTaken?.closing, "interrupted");
         assert.isNull(notTaken?.rawId);
         assert.strictEqual(notTaken?.turnId, whole.turns[0]?.id);
-        // Claude Code was ended after its first result, and no other query took the message.
-        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+        // Claude Code was ended after its first result.
+        assert.deepStrictEqual(happenedByThen, ["interrupt", "query ended"]);
       }),
   );
 
@@ -3622,7 +3633,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
   );
 
   it.effect(
-    "refuses a message that starts with a command of the Harness while a Turn runs, with the reason, and takes a path as an ordinary message",
+    "refuses a message that starts with a Slash Command while a Turn runs, with the reason, and takes a path as an ordinary message",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
@@ -3635,8 +3646,8 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
 
-        assert.strictEqual(refusalOf(refused), "commandWhileTurnRuns");
-        assert.include(refused.message, "command of the Harness");
+        assert.strictEqual(refusalOf(refused), "slashCommandWhileTurnRuns");
+        assert.include(refused.message, "Slash Command");
         assert.deepStrictEqual(
           userMessagesIn(whole.items).map(
             (item) => item.content._tag === "UserMessage" && item.content.text,
@@ -3648,10 +3659,15 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
           whole.turns[0]?.id,
         );
         assert.strictEqual(whole.turns.length, 1);
+        // The recording's Claude Code ends after its result without taking the message, which
+        // held the Turn's end up until then: the Turn ends as that result says, and the message
+        // closes as not taken.
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(whole.items.find((item) => item.id === path)?.closing, "interrupted");
       }),
   );
 
-  it.effect("a command of the Harness is sent as a message of its own when no Turn runs", () =>
+  it.effect("a Slash Command is sent as a message of its own when no Turn runs", () =>
     Effect.gen(function* () {
       const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
       const sessionId = yield* startSession(client);

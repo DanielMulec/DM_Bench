@@ -20,7 +20,7 @@ import type {
   SettingsChange,
   SettingsOfSession,
 } from "@dm-bench/core/shapes";
-import { startsWithCommand } from "@dm-bench/core/shapes";
+import { startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -111,7 +111,7 @@ const failureOf = <E,>(
 /**
  * Why the message in the message box is not sent now, or undefined when it is: while a Turn
  * runs, a Harness that takes no message while a Turn runs takes none, and one that does takes
- * no command of its own.
+ * no Slash Command.
  */
 const heldBecause = (
   draft: string,
@@ -124,7 +124,7 @@ const heldBecause = (
   if (harness?.capabilities.includes("messageWhileTurnRuns") !== true) {
     return text("session.turnRunning");
   }
-  return startsWithCommand(draft) ? text("session.commandWhileTurnRuns") : undefined;
+  return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
 };
 
 // The message box, with what the Session is set to below the text, and Stop beside Send
