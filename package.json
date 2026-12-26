@@ -5,8 +5,8 @@
   "scripts": {
     "check": "pnpm run check:static && pnpm run test",
     "check:static": "effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts",
-    "prepare": "vp config --no-agent",
-    "test": "vp test run"
+    "prepare": "effect-tsgo vp config --no-agent",
+    "test": "effect-tsgo vp test run && node --test .pi/extensions/*/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",

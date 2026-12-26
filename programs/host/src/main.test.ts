@@ -3,7 +3,6 @@ import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Data, Effect, FileSystem, Redacted } from "effect";
 import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,41 +16,44 @@ const throwawayHome = Effect.gen(function* () {
 
 class HostExited extends Data.TaggedError("HostExited")<{ readonly message: string }> {}
 
-// Starts the Host program as its own process and waits for the address it reports.
-const startProgram = (home: string) =>
-  Effect.acquireRelease(
-    Effect.callback<{ readonly child: ChildProcess; readonly url: string }, HostExited>(
-      (resume) => {
-        const child = spawn(process.execPath, [main, "--port", "0"], {
-          env: { HOME: home, PATH: process.env["PATH"] ?? "", DM_BENCH_HOST_ACCESS: access },
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        let output = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-          const url = /ws:\/\/\S+/u.exec(output)?.[0];
-          if (url !== undefined) {
-            resume(Effect.succeed({ child, url }));
-          }
-        });
-        child.stderr.on("data", (chunk: Buffer) => {
-          output += chunk.toString();
-        });
-        child.once("exit", (code) =>
-          resume(
-            Effect.fail(new HostExited({ message: `The Host exited with ${code}: ${output}` })),
-          ),
-        );
-      },
+// Starts the Host program as its own process, ended when the scope closes, and waits for
+// the address it reports.
+const startProgram = Effect.fnUntraced(function* (home: string) {
+  const child = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      spawn(process.execPath, [main, "--port", "0"], {
+        env: { HOME: home, PATH: process.env["PATH"] ?? "", DM_BENCH_HOST_ACCESS: access },
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
     ),
-    ({ child }) => Effect.sync(() => child.kill("SIGKILL")),
+    (child) => Effect.sync(() => child.kill("SIGKILL")),
   );
-
-const stopped = (child: ChildProcess) =>
-  Effect.callback<number | null>((resume) => {
-    child.once("exit", (code) => resume(Effect.succeed(code)));
-    child.kill("SIGTERM");
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", () => resolve(null));
   });
+  let output = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  const url = yield* Effect.callback<string, HostExited>((resume) => {
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      const found = /ws:\/\/\S+/u.exec(output)?.[0];
+      if (found !== undefined) {
+        resume(Effect.succeed(found));
+      }
+    });
+    void exited.then((code) =>
+      resume(Effect.fail(new HostExited({ message: `The Host exited with ${code}: ${output}` }))),
+    );
+  });
+  const stop = Effect.andThen(
+    Effect.sync(() => child.kill("SIGTERM")),
+    Effect.promise(() => exited),
+  );
+  return { url, stop };
+});
 
 describe("the Host program", () => {
   it.effect(
@@ -59,12 +61,12 @@ describe("the Host program", () => {
     () =>
       Effect.gen(function* () {
         const home = yield* throwawayHome;
-        const { child, url } = yield* startProgram(home);
+        const { stop, url } = yield* startProgram(home);
 
         // The Client stays connected while the Host is told to stop.
         const client = yield* connectToHost({ url, access: Redacted.make(access) });
         const listed = yield* client.ListProjects();
-        const exitCode = yield* stopped(child);
+        const exitCode = yield* stop;
 
         assert.deepStrictEqual(listed, []);
         assert.isTrue(url.startsWith("ws://127.0.0.1:"));

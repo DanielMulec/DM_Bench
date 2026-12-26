@@ -5,6 +5,7 @@
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql";
+import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { makeSqlClient } from "./sqlite.ts";
@@ -44,6 +45,23 @@ const openFile = (file: string) =>
     (db) => Effect.sync(() => db.close()),
   );
 
+const readOnly = (file: string) =>
+  Effect.try({
+    try: () => {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        return {
+          isNew: db.prepare("PRAGMA page_count").get()?.["page_count"] === 0,
+          recorded: readRecordedMigrations(db),
+        };
+      } finally {
+        db.close();
+      }
+    },
+    catch: (cause) =>
+      new DatabaseRefused({ message: `The database ${file} could not be read: ${String(cause)}` }),
+  });
+
 const readRecordedMigrations = (db: DatabaseSync): ReadonlyArray<RecordedMigration> => {
   const table = db
     .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?")
@@ -78,17 +96,23 @@ const checkKnown = (
       );
 };
 
-const configure = (db: DatabaseSync, isNew: boolean) =>
-  Effect.sync(() => {
-    if (isNew) {
-      // Has to be chosen before the first table exists.
-      db.exec("PRAGMA auto_vacuum = INCREMENTAL");
-    }
-    db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA synchronous = NORMAL");
-    db.exec("PRAGMA checkpoint_fullfsync = ON");
-    db.exec("PRAGMA foreign_keys = ON");
-    db.exec("PRAGMA busy_timeout = 5000");
+const configure = (file: string, db: DatabaseSync, isNew: boolean) =>
+  Effect.try({
+    try: () => {
+      if (isNew) {
+        // Has to be chosen before the first table exists.
+        db.exec("PRAGMA auto_vacuum = INCREMENTAL");
+      }
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = NORMAL");
+      db.exec("PRAGMA checkpoint_fullfsync = ON");
+      db.exec("PRAGMA foreign_keys = ON");
+      db.exec("PRAGMA busy_timeout = 5000");
+    },
+    catch: (cause) =>
+      new DatabaseRefused({
+        message: `The database ${file} could not be set up: ${String(cause)}`,
+      }),
   });
 
 const migrate = Effect.fnUntraced(function* (
@@ -120,26 +144,21 @@ const migrate = Effect.fnUntraced(function* (
 });
 
 export class Database extends Context.Service<Database, SqlClient.SqlClient>()(
-  "dm-bench/core/Database",
+  "dm-bench/core/database/Database",
 ) {
   /** Opens the database file, refusing a format this DM Bench does not know. */
   static readonly layer = (file: string, migrations: ReadonlyArray<Migration>) =>
     Layer.effect(
       Database,
       Effect.gen(function* () {
-        const db = yield* openFile(file);
-        const { isNew, recorded } = yield* Effect.try({
-          try: () => ({
-            isNew: db.prepare("PRAGMA page_count").get()?.["page_count"] === 0,
-            recorded: readRecordedMigrations(db),
-          }),
-          catch: (cause) =>
-            new DatabaseRefused({
-              message: `The database ${file} could not be read: ${String(cause)}`,
-            }),
-        });
+        // The format is read on a read-only connection first: a refused start writes
+        // nothing, not even the checkpoint that closing a writing connection can make.
+        const { isNew, recorded } = existsSync(file)
+          ? yield* readOnly(file)
+          : { isNew: true, recorded: [] };
         yield* checkKnown(file, recorded, migrations);
-        yield* configure(db, isNew);
+        const db = yield* openFile(file);
+        yield* configure(file, db, isNew);
         const sql = yield* makeSqlClient(db);
         yield* migrate(recorded, migrations).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),

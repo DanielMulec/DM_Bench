@@ -79,6 +79,8 @@ export class Access extends RpcMiddleware.Service<Access>()("dm-bench/core/Acces
 
 export const HostRpcs = RpcGroup.make(
   Rpc.make("ListProjects", { success: Schema.Array(ProjectWithSessions) }),
+  // The Project for a folder named by its absolute path on the Host machine, made if the
+  // folder is no Project yet. A relative path is refused.
   Rpc.make("ProjectForFolder", {
     payload: { folder: Schema.String },
     success: Project,

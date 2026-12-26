@@ -92,6 +92,26 @@ const twoModules = (copy: string) => {
   symlinkSync(join(copy, "modules/beta"), join(copy, "modules/alpha/node_modules/@dm-bench/beta"));
 };
 
+// A program package whose registering list can reach the Module alpha by its name.
+const programWithModules = (copy: string) => {
+  plant(copy, {
+    "programs/probe/package.json": JSON.stringify({
+      name: "@dm-bench/probe-program",
+      type: "module",
+      exports: { "./main": "./src/main.ts" },
+    }),
+    "programs/probe/src/modules.ts":
+      'import { alpha } from "@dm-bench/alpha/index";\nexport const modules = [alpha];\n',
+    "programs/probe/src/main.ts":
+      'import { modules } from "./modules.ts";\nexport const main = modules;\n',
+  });
+  mkdirSync(join(copy, "programs/probe/node_modules/@dm-bench"), { recursive: true });
+  symlinkSync(
+    join(copy, "modules/alpha"),
+    join(copy, "programs/probe/node_modules/@dm-bench/alpha"),
+  );
+};
+
 const importCheck = (copy: string, env: Record<string, string> = {}) => {
   const run = spawnSync(process.execPath, ["scripts/check-imports.ts"], {
     cwd: copy,
@@ -102,9 +122,10 @@ const importCheck = (copy: string, env: Record<string, string> = {}) => {
 };
 
 describe("the import check", { timeout: 60_000 }, () => {
-  it("passes this working tree as it is", () => {
+  it("passes this working tree, with two Modules that a program's registering list imports", () => {
     const copy = copyOfWorkingTree();
     twoModules(copy);
+    programWithModules(copy);
 
     const { output, status } = importCheck(copy);
 
@@ -126,7 +147,36 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(status).not.toBe(0);
   });
 
-  it("fails an import past a package's listed entry points, by name and by path", () => {
+  it("fails an import of a Module anywhere but a program's registering list", () => {
+    const copy = copyOfWorkingTree();
+    twoModules(copy);
+    programWithModules(copy);
+    plant(copy, {
+      "programs/probe/src/main.ts":
+        'import { alpha } from "@dm-bench/alpha/index";\nexport const main = alpha;\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("only-registering-lists-import-modules");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an import from a Module into a program package", () => {
+    const copy = copyOfWorkingTree();
+    twoModules(copy);
+    programWithModules(copy);
+    plant(copy, {
+      "modules/beta/src/index.ts": 'export { main } from "../../../programs/probe/src/main.ts";\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("modules-import-no-program");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an import past a package's listed entry points, by name, by path and from a script", () => {
     const byName = copyOfWorkingTree();
     plant(byName, {
       "programs/host/src/deep.ts": 'export { Projects } from "@dm-bench/core/src/projects.ts";\n',
@@ -137,13 +187,21 @@ describe("the import check", { timeout: 60_000 }, () => {
         'export { Projects } from "../../../packages/core/src/projects.ts";\n',
     });
 
+    const fromScripts = copyOfWorkingTree();
+    plant(fromScripts, {
+      "scripts/deep.ts": 'export { Projects } from "../packages/core/src/projects.ts";\n',
+    });
+
     const named = importCheck(byName);
     const pathed = importCheck(byPath);
+    const scripted = importCheck(fromScripts);
 
     expect(named.output).toContain("no-import-past-entry-points");
     expect(named.status).not.toBe(0);
     expect(pathed.output).toContain("no-import-past-entry-points");
     expect(pathed.status).not.toBe(0);
+    expect(scripted.output).toContain("no-import-past-entry-points");
+    expect(scripted.status).not.toBe(0);
   });
 
   it("fails an import cycle", () => {
@@ -195,20 +253,21 @@ const git = (copy: string, args: ReadonlyArray<string>) =>
   spawnSync("git", args, { cwd: copy, encoding: "utf8" });
 
 // A Git repository of this working tree with packages of its own, installed from the
-// local store, which also installs the hooks.
+// local store, which also installs the hooks; its first commit already runs them.
 const repositoryOfWorkingTree = (): string => {
   const copy = filesOfWorkingTree();
   git(copy, ["init", "--quiet", "--initial-branch=main"]);
   git(copy, ["config", "user.name", "Check"]);
   git(copy, ["config", "user.email", "check@example.invalid"]);
-  git(copy, ["add", "--all"]);
-  git(copy, ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--message", "start"]);
-  git(copy, ["tag", "start"]);
   const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
     cwd: copy,
     encoding: "utf8",
   });
   expect(installed.status, `${installed.stdout}${installed.stderr}`).toBe(0);
+  git(copy, ["add", "--all"]);
+  const started = git(copy, ["commit", "--quiet", "--message", "start"]);
+  expect(started.status, `${started.stdout}${started.stderr}`).toBe(0);
+  git(copy, ["tag", "start"]);
   return copy;
 };
 

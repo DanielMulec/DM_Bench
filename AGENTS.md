@@ -17,6 +17,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - **A new Git worktree:** run `pnpm install` in it before any work. It fetches the pinned Node and installs the Git hooks, and without it Git runs no hook there.
 - **Before reporting done:** run `pnpm check` and see it pass.
 - **Hooks:** every commit runs the pre-commit hook. When it fails, fix what it reports and commit again; never skip a hook (`--no-verify`, `VP_GIT_HOOKS=0`).
+- **Data Folders:** `~/.dmbench` is the Installed Copy's Data Folder, and the Host uses it when no folder is named. Start a Host only on a Data Folder of its own, such as a throwaway folder or the checkout's `.dmbench`; never start anything against the Installed Copy's data.
+- **Ending a process:** end only a process you started, by the id you kept when you started it; never end a process found by matching its name (`pkill`, `killall`, `pgrep … | xargs kill`).
 
 ## Subagents
 

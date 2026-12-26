@@ -1,2 +1,2 @@
-pnpm exec vp staged
+pnpm exec effect-tsgo vp staged
 pnpm run check:static

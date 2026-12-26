@@ -24,11 +24,18 @@ module.exports = {
       to: { path: "^(modules|programs)/" },
     },
     {
-      name: "only-programs-import-modules",
-      comment: "Only a program package, through its registering list, imports a Module.",
+      name: "only-registering-lists-import-modules",
+      comment: "A Module is imported only by the one list that registers the Modules of a program.",
       severity: "error",
-      from: { pathNot: "^(programs|modules)/" },
+      from: { pathNot: String.raw`^programs/[^/]+/src/modules\.ts$|^modules/` },
       to: { path: "^modules/" },
+    },
+    {
+      name: "modules-import-no-program",
+      comment: "A Module never imports a program package.",
+      severity: "error",
+      from: { path: "^modules/" },
+      to: { path: "^programs/" },
     },
     {
       name: "no-import-past-entry-points",
@@ -36,6 +43,13 @@ module.exports = {
       severity: "error",
       from: { path: "^((?:packages|modules|programs)/[^/]+)/" },
       to: { dependencyTypes: ["local"], pathNot: "^$1/" },
+    },
+    {
+      name: "no-import-past-entry-points",
+      comment: "A script reaches a package by its name too.",
+      severity: "error",
+      from: { path: "^scripts/" },
+      to: { dependencyTypes: ["local"], path: "^(packages|modules|programs)/" },
     },
     {
       name: "no-import-past-entry-points",

@@ -67,6 +67,9 @@ const loopback = "127.0.0.1";
 /** The name of the Core's one database file in the Data Folder. */
 export const databaseFileName = "dm-bench.sqlite";
 
+// The access travels in a WebSocket subprotocol, which allows these characters.
+const accessPattern = /^[\w-]+$/u;
+
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 // The Host keeps no credential in a usable form, only its digest.
@@ -131,9 +134,9 @@ const serveConnection = Effect.fnUntraced(function* (
     if (!accessFits(offeredAccess(protocols))) {
       return HttpServerResponse.text("The connection has no valid access.", { status: 401 });
     }
-    const version = protocols.find(isVersionProtocol) ?? "no version";
-    if (version !== versionProtocol(connectionVersion)) {
-      return yield* refuseVersion(request, version);
+    if (!protocols.includes(versionProtocol(connectionVersion))) {
+      const offered = protocols.filter(isVersionProtocol);
+      return yield* refuseVersion(request, offered.length > 0 ? offered.join(", ") : "no version");
     }
     return yield* httpEffect;
   }).pipe(
@@ -159,6 +162,11 @@ export const startHost = Effect.fn("startHost")(function* (
     ),
   );
 
+  if (!accessPattern.test(Redacted.value(options.access))) {
+    return yield* new HostStartRefused({
+      message: "The Window's access has to be base64url text: letters, digits, - and _.",
+    });
+  }
   const accessFits = makeAccessCheck(options.access);
   const database = Database.layer(
     join(options.dataFolder, databaseFileName),

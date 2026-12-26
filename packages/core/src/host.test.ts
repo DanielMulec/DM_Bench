@@ -5,7 +5,7 @@ import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { SqlClient } from "effect/sql";
-import { readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,14 @@ import { connectToHost } from "./client.ts";
 import type { HostClient } from "./client.ts";
 import { coreMigrations, databaseFileName, startHost } from "./host.ts";
 import type { HostOptions, RunningHost } from "./host.ts";
-import { Access, accessHeader, accessProtocolPrefix, HostRpcs } from "./shapes.ts";
+import {
+  Access,
+  accessHeader,
+  accessProtocolPrefix,
+  connectionVersion,
+  HostRpcs,
+  versionProtocol,
+} from "./shapes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -31,16 +38,20 @@ const hostOn = (dataFolder: string, options: Partial<HostOptions> = {}) =>
 const asClient = <A, E>(host: RunningHost, use: (client: HostClient) => Effect.Effect<A, E>) =>
   Effect.scoped(Effect.flatMap(connectToHost({ url: host.url, access }), use));
 
-// A Client that opens the connection with valid access and then sends its requests with
-// the access it is given.
-const clientSendingAccess = (host: RunningHost, requestAccess: string) =>
+// A Client that opens the connection with valid access, offering the given versions, and
+// then sends its requests with the access it is given.
+const clientSendingAccess = (
+  host: RunningHost,
+  requestAccess: string,
+  versions: ReadonlyArray<string> = [versionProtocol(connectionVersion)],
+) =>
   Effect.gen(function* () {
     const services = yield* Layer.build(
       Layer.mergeAll(
         RpcClient.layerProtocolSocket().pipe(
           Layer.provide(
             Socket.layerWebSocket(host.url, {
-              protocols: ["dm-bench.1", `${accessProtocolPrefix}${Redacted.value(access)}`],
+              protocols: [...versions, `${accessProtocolPrefix}${Redacted.value(access)}`],
             }),
           ),
           Layer.provide(Socket.layerWebSocketConstructorGlobal),
@@ -213,6 +224,34 @@ describe("the Host", () => {
     }),
   );
 
+  it.effect("accepts a Client that offers its own version among others", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder);
+
+      const listed = yield* Effect.scoped(
+        Effect.flatMap(
+          clientSendingAccess(host, Redacted.value(access), [
+            "dm-bench.999",
+            versionProtocol(connectionVersion),
+          ]),
+          (client) => client.ListProjects(),
+        ),
+      );
+
+      assert.deepStrictEqual(listed, []);
+    }),
+  );
+
+  it.effect("refuses to start with an access that a Client cannot send", () =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.flip(
+        Effect.scoped(hostOn(yield* throwawayDataFolder, { access: Redacted.make("has a space") })),
+      );
+
+      assert.strictEqual(refused._tag, "HostStartRefused");
+    }),
+  );
+
   it.effect("listens on the loopback address only", () =>
     Effect.gen(function* () {
       const host = yield* hostOn(yield* throwawayDataFolder);
@@ -257,6 +296,35 @@ describe("the Host", () => {
         [project],
       );
     }),
+  );
+
+  it.effect(
+    "refuses to start on a migration it does not know and changes nothing, also after a newer Host was cut off",
+    () =>
+      Effect.gen(function* () {
+        const running = yield* throwawayDataFolder;
+        const cutOff = yield* throwawayDataFolder;
+        const newer = yield* hostOn(running, { migrations: newerMigrations });
+        yield* asClient(newer, (client) =>
+          client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
+        );
+        // What a newer Host leaves behind when it is cut off: its file and its write-ahead log.
+        for (const file of [databaseFileName, `${databaseFileName}-wal`]) {
+          copyFileSync(join(running, file), join(cutOff, file));
+        }
+        const files = [databaseFileName, `${databaseFileName}-wal`].map((file) =>
+          join(cutOff, file),
+        );
+        const before = files.map((file) => readFileSync(file));
+
+        const refused = yield* Effect.flip(Effect.scoped(hostOn(cutOff)));
+
+        assert.strictEqual(refused._tag, "HostStartRefused");
+        assert.isTrue(files.every(existsSync));
+        assert.isTrue(
+          files.every((file, index) => readFileSync(file).equals(before[index] ?? Buffer.alloc(0))),
+        );
+      }),
   );
 
   it.effect("gives Projects and Sessions random ids", () =>

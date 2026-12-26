@@ -30,7 +30,7 @@ const readStart = Effect.try({
       strict: true,
     });
     const port = Number(values.port);
-    if (values.port === undefined || !Number.isInteger(port) || port < 0 || port > 65_535) {
+    if (values.port === undefined || !/^\d+$/u.test(values.port) || port > 65_535) {
       throw new Error("Name the port with --port, a whole number from 0 to 65535.");
     }
     const access = process.env[accessVariable];
