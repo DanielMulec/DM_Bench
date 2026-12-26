@@ -9,5 +9,5 @@ While a Harness streams text, the Host saves it in short steps, and each save is
 ## Consequences
 
 - More writes while an answer streams. How often text is saved is set in the spec.
-- A Client that catches up gets the whole Session Item as it is now. While live, the Host may send only the added piece to a Client it knows holds the text before it, as T3 Code does (`references/t3code/apps/server/src/orchestration-v2/ThreadStream.ts:314-321`, read, not run).
+- A Client that was away gets the whole Session Item as it is now. While live, the Host may send only the added piece to a Client it knows holds the text before it, as T3 Code does (`references/t3code/apps/server/src/orchestration-v2/ThreadStream.ts:314-321`, read, not run).
 - A long answer makes many changes, so a Client that was away during one more often gets a fresh newest part (ADR 0019). For T3 Code this is the scout's inference.

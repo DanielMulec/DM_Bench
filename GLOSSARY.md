@@ -95,7 +95,7 @@ What the **Host** keeps beside a **Session Record** for a while, so that it can 
 _Avoid_: Event log, journal, change log
 
 **Session Position**:
-The place in a **Session**'s **List of Changes** up to which a **Client** holds that Session. The **Host** hands it out, and the Client returns it to catch up. It names a change's number and the Host start that wrote the change: the one run of the Host program, from its start to its stop.
+The place in a **Session**'s **List of Changes** up to which a **Client** holds that Session. The **Host** hands it out, and the Client returns it to get what changed since. It names a change's number and the Host start that wrote the change: the one run of the Host program, from its start to its stop.
 _Avoid_: Cursor, sequence number, offset
 
 ### Driving a Harness
@@ -115,6 +115,10 @@ _Avoid_: Thread, harness session
 **Handoff**:
 The account of a **Session** so far that DM Bench writes from the **Session Record** and gives to a newly started **Harness Conversation**.
 _Avoid_: Summary, translation, transfer
+
+**Catch-Up**:
+Bringing a **Session Record** up to date from what its **Harness Conversation** holds.
+_Avoid_: Sync, reconcile, import
 
 **Turn**:
 One stretch of work by a **Harness**, from when it starts working until it stops. A Turn can start without a message from the user.

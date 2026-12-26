@@ -5,7 +5,7 @@ The Session Items are the record. Beside them the Host keeps, for each Session a
 ## Considered Options
 
 - **A log whose entries hold the changed content, numbered once for the whole database**, as T3 Code keeps it (`references/t3code/apps/server/src/persistence/Migrations/001_OrchestrationEvents.ts:9`, `:20`, read, not run): not taken. The number per Session was decided in [The split between host and remote](https://github.com/DanielMulec/DM_Bench/issues/7) (point 7), and with content in the entries a Session Item's text would be stored in the record and again in the List of Changes.
-- **No List of Changes, with a Client's catching up answered from the Session Items alone**: proposed in [Where the Host keeps its data](https://github.com/DanielMulec/DM_Bench/issues/20) and not decided there. It follows neither app, and the reviewer of that proposal named four cases it leaves open (`docs/research/whole-architecture-review.md` on the branch `research/whole-architecture-review`, the report on where the Host keeps its data, part 5).
+- **No List of Changes, with what a Client missed answered from the Session Items alone**: proposed in [Where the Host keeps its data](https://github.com/DanielMulec/DM_Bench/issues/20) and not decided there. It follows neither app, and the reviewer of that proposal named four cases it leaves open (`docs/research/whole-architecture-review.md` on the branch `research/whole-architecture-review`, the report on where the Host keeps its data, part 5).
 
 ## Consequences
 
