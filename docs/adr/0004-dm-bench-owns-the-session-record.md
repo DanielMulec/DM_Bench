@@ -14,4 +14,4 @@ DM Bench keeps its own Session Record on the Host: one line of the Session Items
 - When a Harness Conversation is gone, the Session stays readable. How it continues is ADR 0013.
 - DM Bench assumes it is the only writer of a Harness Conversation while its Session uses it, and does not check this itself.
 - Deleting a Session deletes the Session Record and leaves the Harness's files alone.
-- Usage is apart from this, which is why the opening sentence says "of what happened in that Session", as the glossary entry Session Record does; until 26 December 2026 it read "everything DM Bench shows of that Session". A Turn's token totals are saved on the Turn, as T3 Code saves them. The usage screens read each Harness's own history files on the Host, as T3 Code and Orca build theirs, and DM Bench keeps what it has read, as T3 Code does (points 1 and 2 of the resolution of [Which leave-room verdicts that follow neither app are kept](https://github.com/DanielMulec/DM_Bench/issues/33)).
+- Usage figures are not read from the Session Record alone: ADR 0026.
