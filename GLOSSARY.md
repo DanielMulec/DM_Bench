@@ -124,7 +124,7 @@ _Avoid_: Sync, reconcile, import
 One stretch of work by a **Harness**, from when it starts working until it stops. A Turn can start without a message from the user.
 
 **Session Item**:
-One thing shown in a **Session**, such as a message, a tool call or a file change.
+One thing that happened in a **Session** and is kept in its **Session Record**, such as a message, a tool call or a file change. It can stay in the record without being shown.
 _Avoid_: Event, row, entry
 
 **Harness Request**:
