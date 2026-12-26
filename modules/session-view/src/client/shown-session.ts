@@ -36,8 +36,15 @@ export interface ShownTurn {
   readonly turn: Turn | undefined;
   readonly work: ReadonlyArray<WorkRow>;
   /** The questions and plan approvals the user answered, once the Turn has ended. */
-  readonly decisions: ReadonlyArray<SessionItem>;
+  readonly decisions: ReadonlyArray<Decision>;
   readonly answer: ReadonlyArray<SessionItem>;
+}
+
+/** A question or a plan approval the user answered, with who asked it. */
+export interface Decision {
+  readonly item: SessionItem;
+  /** What the subagent that asked was asked to do, or null when the main agent asked. */
+  readonly subagentTask: string | null;
 }
 
 /** A message of the user: saved, or still on its way under the id its Client made. */
@@ -125,8 +132,9 @@ const shownTurn = (
   const asking = askingToolCalls(items);
   const shown = items.filter((item) => !asking.has(item.id));
   const answer = ended ? answerOf(shown) : [];
-  const decisions = ended ? shown.filter(isDecision) : [];
-  const work = shown.filter((item) => !answer.includes(item) && !decisions.includes(item));
+  const decided = ended ? shown.filter(isDecision) : [];
+  const work = shown.filter((item) => !answer.includes(item) && !decided.includes(item));
+  const decisions = decided.map((item) => ({ item, subagentTask: taskIn(items, item) }));
   return {
     _tag: "Turn",
     id,
@@ -146,11 +154,16 @@ export const waitingRequest = (record: HeldRecord | undefined): SessionItem | un
     (item) => item.content._tag === "HarnessRequest" && item.closing === null,
   );
 
-/** What the subagent that made a Session Item was asked to do, or null for the main agent. */
-export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null => {
-  const started = (record?.items ?? []).find((other) => other.id === item.subagent?.id);
+// What the subagent that made a Session Item was asked to do, as the items tell it, or null
+// for the main agent.
+const taskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): string | null => {
+  const started = items.find((other) => other.id === item.subagent?.id);
   return started?.content._tag === "ToolCall" ? started.content.asked : null;
 };
+
+/** What the subagent that made a Session Item was asked to do, or null for the main agent. */
+export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>
+  taskIn(record?.items ?? [], item);
 
 /** What the session view shows, in the order it happened, the messages on their way last. */
 export const shownSession = (

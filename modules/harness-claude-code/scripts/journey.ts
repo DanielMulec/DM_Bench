@@ -36,7 +36,7 @@ import { Clock, Data, Duration, Effect, FileSystem, Option, Queue, Redacted, Str
 import type { PlatformError } from "effect";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -46,6 +46,27 @@ import type { AgentSdk } from "../src/host.ts";
 
 /** The cheapest Model. */
 export const cheapestModel = "haiku";
+
+// Claude Code's own folder of plans, which its plan mode writes into without asking.
+const plansFolder = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "plans");
+
+const plansNow = (): ReadonlySet<string> => {
+  try {
+    return new Set(readdirSync(plansFolder));
+  } catch {
+    return new Set();
+  }
+};
+
+/**
+ * Notes the plan files in Claude Code's own folder of plans now; the paths of those that
+ * came after, which Claude Code's plan mode wrote meanwhile, once asked.
+ */
+export const watchPlans = (): (() => ReadonlyArray<string>) => {
+  const before = plansNow();
+  return () =>
+    [...plansNow()].flatMap((file) => (before.has(file) ? [] : [join(plansFolder, file)]));
+};
 
 interface ProcessRow {
   readonly pid: string;
@@ -225,6 +246,8 @@ export interface JourneyResult {
    * wrote, held after the Host stopped.
    */
   readonly inWorkingFolder: ReadonlyArray<string>;
+  /** What the scratch folder held as each reply was given, in the order of the replies. */
+  readonly inWorkingFolderAtReplies: ReadonlyArray<ReadonlyArray<string>>;
 }
 
 /** What the Session's stream has delivered so far, by id. */
@@ -288,6 +311,7 @@ const sendEach = Effect.fnUntraced(function* (
   loseConversation: (
     conversationId: string | null,
   ) => Effect.Effect<void, NoConversationNamed | PlatformError.PlatformError>,
+  inWorkingFolder: () => ReadonlyArray<string>,
 ) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -299,12 +323,14 @@ const sendEach = Effect.fnUntraced(function* (
   let runningDuringTurn: ReadonlyArray<string> = [];
   let runningWhenStopped: ReadonlyArray<string> = [];
   let leftAfterTurnStop: ReadonlyArray<string> = [];
-  // The replies given so far, over every Turn.
+  // The replies given so far, over every Turn, and what the scratch folder held at each.
   let replied = 0;
+  const inWorkingFolderAtReplies: Array<ReadonlyArray<string>> = [];
   const nextReply = () => {
     const replies = options.replies ?? [];
     const reply = replies[Math.min(replied, replies.length - 1)];
     replied += 1;
+    inWorkingFolderAtReplies.push(inWorkingFolder());
     return reply;
   };
   for (const [index, text] of messages.entries()) {
@@ -361,7 +387,14 @@ const sendEach = Effect.fnUntraced(function* (
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
     }
   }
-  return { updates, messageIds, runningDuringTurn, runningWhenStopped, leftAfterTurnStop };
+  return {
+    updates,
+    messageIds,
+    runningDuringTurn,
+    runningWhenStopped,
+    leftAfterTurnStop,
+    inWorkingFolderAtReplies,
+  };
 });
 
 /**
@@ -417,7 +450,9 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
           : { permissionMode: options.permissionMode }),
         ...(options.plan === undefined ? null : { plan: options.plan }),
       });
-      const sent = yield* sendEach(client, session.id, messages, options, loseConversation);
+      const sent = yield* sendEach(client, session.id, messages, options, loseConversation, () =>
+        readdirSync(workingFolder),
+      );
       const settingsAfter = yield* client
         .OpenSessionSettings({ sessionId: session.id })
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow));

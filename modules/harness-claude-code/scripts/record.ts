@@ -19,8 +19,7 @@
  */
 import { NodeRuntime } from "@effect/platform-node";
 import { Console, Data, DateTime, Duration, Effect, Schema } from "effect";
-import { readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { argv } from "node:process";
 import { parseArgs } from "node:util";
@@ -31,7 +30,7 @@ import { agentSdk } from "../src/host.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
-import { cheapestModel, liveJourney } from "./journey.ts";
+import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
 import type { RequestReply } from "./journey.ts";
 
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
@@ -86,17 +85,6 @@ const RecordArguments = Schema.Struct({
   }),
 );
 
-// Claude Code's own folder of plans, which plan mode writes into without asking.
-const plansFolder = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "plans");
-
-const plansNow = (): ReadonlySet<string> => {
-  try {
-    return new Set(readdirSync(plansFolder));
-  } catch {
-    return new Set();
-  }
-};
-
 const readArguments = Effect.try(() =>
   parseArgs({
     args: argv.slice(2),
@@ -147,7 +135,7 @@ const program = Effect.gen(function* () {
   // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
-  const plansBefore = plansNow();
+  const plansWritten = watchPlans();
   const result = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, entries), messages, {
       ...(permissionMode === undefined ? null : { permissionMode }),
@@ -160,7 +148,7 @@ const program = Effect.gen(function* () {
       ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
     }),
   );
-  const plansLeft = [...plansNow()].filter((file) => !plansBefore.has(file));
+  const plansLeft = plansWritten();
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
       ? [entry.out]
@@ -193,7 +181,7 @@ const program = Effect.gen(function* () {
   writeFileSync(file, `${lines.join("\n")}\n`);
   yield* Console.log(`Wrote ${lines.length} lines to ${file}.`);
   for (const plan of plansLeft) {
-    yield* Console.log(`Plan mode left this plan file; remove it: ${join(plansFolder, plan)}`);
+    yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
   }
 });
 

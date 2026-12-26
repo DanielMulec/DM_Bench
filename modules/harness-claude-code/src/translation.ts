@@ -77,16 +77,33 @@ export interface ToolAsk {
   readonly blockedPath?: string | undefined;
 }
 
-// The input of Claude Code's tool for asking the user questions, as far as a request shows it.
+// Whether no two of the texts are the same.
+const distinct = (texts: ReadonlyArray<string>): boolean => new Set(texts).size === texts.length;
+
+// The input of Claude Code's tool for asking the user questions, as far as a request shows it:
+// questions of their own texts, each with options of their own labels, since the answers go
+// back under each question's text and an answer names its options by their labels.
 const decodeQuestions = Schema.decodeUnknownOption(
   Schema.Struct({
     questions: Schema.NonEmptyArray(
       Schema.Struct({
         question: Schema.String,
         header: Schema.String,
-        options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
+        options: Schema.NonEmptyArray(
+          Schema.Struct({ label: Schema.String, description: Schema.String }),
+        ).check(
+          Schema.makeFilter(
+            (options) =>
+              distinct(options.map((option) => option.label)) || "two options share a label",
+          ),
+        ),
         multiSelect: Schema.optionalKey(Schema.Boolean),
       }),
+    ).check(
+      Schema.makeFilter(
+        (questions) =>
+          distinct(questions.map((asked) => asked.question)) || "two questions share a text",
+      ),
     ),
   }),
 );
@@ -99,8 +116,9 @@ export type AskedRequest = Permission | Question | PlanApproval;
 
 /**
  * The question or plan approval that Claude Code's ask about a tool is, when it is one: its
- * tools for asking the user and for presenting a plan, with an input of the form they have.
- * Every other ask, and one of those with an input of another form, is a permission.
+ * tool for presenting a plan, which shows no plan when its input holds none, and its tool for
+ * asking the user, with an input of the form it has. Every other ask, and a question that
+ * cannot be shown and answered, is a permission, which the user allows or denies.
  */
 const userRequestOf = (ask: ToolAsk, toolCall: SessionItemId): Question | PlanApproval | null => {
   switch (ask.tool) {
@@ -123,9 +141,10 @@ const userRequestOf = (ask: ToolAsk, toolCall: SessionItemId): Question | PlanAp
           }),
       });
     case "ExitPlanMode":
-      return Option.match(decodePlan(ask.input), {
-        onNone: () => null,
-        onSome: ({ plan }) => new PlanApproval({ plan, toolCall, answer: null }),
+      return new PlanApproval({
+        plan: Option.match(decodePlan(ask.input), { onNone: () => "", onSome: ({ plan }) => plan }),
+        toolCall,
+        answer: null,
       });
     default:
       return null;

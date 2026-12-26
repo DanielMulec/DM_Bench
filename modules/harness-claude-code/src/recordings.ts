@@ -18,7 +18,6 @@
  */
 import type {
   CanUseTool,
-  PermissionMode as ClaudeCodeMode,
   PermissionResult,
   SDKMessage,
   SDKUserMessage,
@@ -31,7 +30,8 @@ import { SessionSettings } from "@dm-bench/core/shapes";
 
 import { AgentSdkFailed } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, QueryParams } from "./agent-sdk.ts";
-import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
+import { claudeCodeMode, modeOptions, permissionModes, settableModes } from "./modes.ts";
+import type { SettableMode } from "./modes.ts";
 
 /** The folder that holds the recordings. */
 export const recordingsFolder = join(import.meta.dirname, "../recordings");
@@ -54,7 +54,7 @@ type QueryStart = typeof QueryStart.Type;
  */
 const Call = Schema.Union([
   Schema.Literal("interrupt"),
-  Schema.Struct({ setPermissionMode: Schema.String }),
+  Schema.Struct({ setPermissionMode: Schema.Literals(settableModes) }),
 ]);
 type Call = typeof Call.Type;
 
@@ -89,12 +89,27 @@ const isMessage = (value: unknown): value is SDKMessage =>
 const isUserMessage = (value: unknown): value is SDKUserMessage =>
   isMessage(value) && value.type === "user";
 
+const isAnswerTexts = Schema.is(Schema.Record(Schema.String, Schema.String));
+
+// The answers to a question that an allow carries back, which are texts under each question's
+// text, or none.
+const carriesAnswers = (value: object): boolean => {
+  const input = "updatedInput" in value ? value.updatedInput : undefined;
+  return (
+    typeof input !== "object" ||
+    input === null ||
+    !("answers" in input) ||
+    isAnswerTexts(input.answers)
+  );
+};
+
 // What the Harness Adapter answered: a permission result, or null for no answer.
 const isAnswer = (value: unknown): value is PermissionResult | null =>
   value === null ||
   (typeof value === "object" &&
     "behavior" in value &&
-    (value.behavior === "allow" || value.behavior === "deny"));
+    (value.behavior === "allow" || value.behavior === "deny") &&
+    carriesAnswers(value));
 
 /**
  * What Claude Code asked when it asked whether a tool may run, with what a request shows of
@@ -163,7 +178,12 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
   if ("out" in line && isMessage(line.out)) {
     return [{ t: line.t, out: line.out }];
   }
-  if ("ask" in line && isAnswer(line.answer)) {
+  if ("ask" in line) {
+    if (!isAnswer(line.answer)) {
+      throw new Error(
+        `A recording's ask holds no answer of the Harness Adapter's: ${JSON.stringify(line)}`,
+      );
+    }
     return [{ t: line.t, ask: askOf(line.ask), answer: line.answer }];
   }
   return [];
@@ -471,7 +491,7 @@ export const replayRecording = (name: string): AgentSdk => {
       return {
         messages: Stream.fromIterable(entries).pipe(Stream.flatMap(play)),
         interrupt: Effect.andThen(giveUpAsks, call("interrupt")),
-        setPermissionMode: (mode: ClaudeCodeMode) => call({ setPermissionMode: mode }),
+        setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
       } satisfies AgentQuery;
     }),
   };
@@ -527,7 +547,7 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
         }),
         running.interrupt,
       ),
-      setPermissionMode: (mode: ClaudeCodeMode) =>
+      setPermissionMode: (mode: SettableMode) =>
         Effect.andThen(
           Effect.sync(() => {
             entries.push({ t: since(), call: { setPermissionMode: mode } });

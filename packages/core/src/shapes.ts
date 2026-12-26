@@ -311,7 +311,7 @@ export class PlanApproval extends Schema.TaggedClass<
   PlanApproval,
   { readonly brand: unique symbol }
 >()("PlanApproval", {
-  /** The plan, in Markdown. */
+  /** The plan, in Markdown; empty when the Harness presented none. */
   plan: Schema.String,
   /** The Session Item of the Harness's tool call that presents the plan. */
   toolCall: SessionItemId,
@@ -331,6 +331,22 @@ export class HarnessRequest extends Schema.TaggedClass<
   /** What the Harness asks, by variant. */
   request: Schema.Union([Permission, Question, PlanApproval]),
 }) {}
+
+/**
+ * Whether the variant of a Harness Request takes an answer of that kind: a permission Allow
+ * and Deny, a question its answers, a plan approval Approve and Keep planning. Whether the
+ * answers fit a question's questions is checked beside it.
+ */
+export const takesKindOf = (request: HarnessRequest["request"], answer: RequestAnswer): boolean => {
+  switch (request._tag) {
+    case "Permission":
+      return Schema.is(PermissionAnswer)(answer);
+    case "Question":
+      return Schema.is(QuestionAnswers)(answer);
+    case "PlanApproval":
+      return Schema.is(PlanAnswer)(answer);
+  }
+};
 
 /**
  * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,

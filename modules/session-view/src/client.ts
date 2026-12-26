@@ -17,4 +17,4 @@ export {
   waitingRequest,
   workedFor,
 } from "./client/shown-session.ts";
-export type { ShownEntry, ShownTurn, WorkRow } from "./client/shown-session.ts";
+export type { Decision, ShownEntry, ShownTurn, WorkRow } from "./client/shown-session.ts";

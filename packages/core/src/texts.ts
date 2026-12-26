@@ -77,6 +77,7 @@ const english = {
   "session.request.sendAnswers": "Send answers",
   "session.request.plan": "Plan",
   "session.request.approvePlan": "Approve this plan?",
+  "session.request.noPlan": "The Harness presented no plan text.",
   "session.request.planWords": "What to change in the plan (optional)",
   "session.request.approve": "Approve",
   "session.request.keepPlanning": "Keep planning",

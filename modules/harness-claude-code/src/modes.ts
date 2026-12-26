@@ -6,16 +6,20 @@ import type { PermissionMode as ClaudeCodeMode } from "@anthropic-ai/claude-agen
 import type { TurnStart } from "@dm-bench/core/host";
 import type { PermissionMode } from "@dm-bench/core/shapes";
 
+/** The modes of Claude Code's that DM Bench's Permission Modes are, which it sets a Turn to. */
+export const settableModes = ["default", "acceptEdits", "auto", "bypassPermissions"] as const;
+export type SettableMode = (typeof settableModes)[number];
+
 // DM Bench's Permission Modes as Claude Code's own.
 const claudeCodeModes = {
   askForApproval: "default",
   acceptEdits: "acceptEdits",
   approveForMe: "auto",
   fullAccess: "bypassPermissions",
-} as const satisfies Record<PermissionMode, ClaudeCodeMode>;
+} as const satisfies Record<PermissionMode, SettableMode & ClaudeCodeMode>;
 
 /** Claude Code's own mode for one of DM Bench's Permission Modes. */
-export const claudeCodeMode = (permissionMode: PermissionMode): ClaudeCodeMode =>
+export const claudeCodeMode = (permissionMode: PermissionMode): SettableMode =>
   claudeCodeModes[permissionMode];
 
 /** The Permission Modes the Claude Code Harness Adapter declares, in the order it offers them. */

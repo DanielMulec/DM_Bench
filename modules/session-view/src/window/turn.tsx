@@ -34,7 +34,7 @@ import {
 } from "@dm-bench/ui/trace";
 
 import { isDecision, turnEnded, workedFor } from "../client.ts";
-import type { ShownTurn, WorkRow } from "../client.ts";
+import type { Decision, ShownTurn, WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 
 /** A span of time in whole seconds, minutes and hours, as the interface says it. */
@@ -236,7 +236,7 @@ const RequestRow = ({
   readonly request: HarnessRequest;
 }) => {
   if (isDecision(item)) {
-    return <Decision item={item} />;
+    return <DecisionView item={item} subagentTask={null} />;
   }
   if (item.closing !== "interrupted" && item.closing !== "cancelled") {
     return null;
@@ -297,9 +297,10 @@ const planAnswerText = (answer: PlanApproval["answer"]): string | null => {
 
 /**
  * A question or a plan the user answered, as it stays in the conversation: the questions with
- * the answers given, or the plan drawn as Markdown with the answer given.
+ * the answers given, or the plan drawn as Markdown with the answer given, marked with the
+ * subagent that asked where it stands apart from the subagent's rows.
  */
-const Decision = ({ item }: { readonly item: SessionItem }) => {
+const DecisionView = ({ item, subagentTask }: Decision) => {
   if (item.content._tag !== "HarnessRequest" || item.content.request._tag === "Permission") {
     return null;
   }
@@ -317,6 +318,11 @@ const Decision = ({ item }: { readonly item: SessionItem }) => {
       }
       className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2"
     >
+      {subagentTask === null ? null : (
+        <p className="text-xs font-medium text-muted-foreground">
+          {text("session.subagent", { task: subagentTask })}
+        </p>
+      )}
       {request._tag === "Question" ? (
         <AnsweredQuestions question={request} />
       ) : (
@@ -542,8 +548,8 @@ export const TurnView = ({
           </TraceCollapsibleContent>
         </TraceCollapsible>
       )}
-      {shown.decisions.map((item) => (
-        <Decision key={item.id} item={item} />
+      {shown.decisions.map((decision) => (
+        <DecisionView key={decision.item.id} {...decision} />
       ))}
       {shown.answer.map((item) => (
         <AnswerTextItem key={item.id} item={item} />

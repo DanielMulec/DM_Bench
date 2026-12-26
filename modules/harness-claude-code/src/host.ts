@@ -11,14 +11,9 @@ import type {
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import {
-  HarnessMissing,
-  PermissionAnswer,
-  PlanAnswer,
-  QuestionAnswers,
-} from "@dm-bench/core/shapes";
+import { HarnessMissing, takesKindOf } from "@dm-bench/core/shapes";
 import type { QuestionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
-import { Deferred, Duration, Effect, Queue, Schema, Stream } from "effect";
+import { Deferred, Duration, Effect, Option, Queue, Stream } from "effect";
 import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
@@ -151,18 +146,6 @@ class WaitingRequests {
   }
 }
 
-// The answers each variant of a Harness Request offers.
-const offersOf = (request: AskedRequest): ((answer: RequestAnswer) => boolean) => {
-  switch (request._tag) {
-    case "Permission":
-      return Schema.is(PermissionAnswer);
-    case "Question":
-      return Schema.is(QuestionAnswers);
-    case "PlanApproval":
-      return Schema.is(PlanAnswer);
-  }
-};
-
 // The one place that answers what Claude Code asks about: each ask about a tool is a Harness
 // Request that waits for the user's answer, reported as it opens and as it closes. It opens
 // once Claude Code's message with the tool call has been read, which tells the request's
@@ -187,7 +170,11 @@ const answerRequests =
       blockedPath,
     });
     report(opened.item);
-    const answer = await waiting.wait(opened.item.id, offersOf(opened.request), signal);
+    const answer = await waiting.wait(
+      opened.item.id,
+      (given) => takesKindOf(opened.request, given),
+      signal,
+    );
     const closed = translation.requestClosed(toolUseID, answer);
     if (closed !== undefined) {
       report(closed);
@@ -319,13 +306,17 @@ const runTurn =
                     }),
                     Deferred.succeed(stop, undefined),
                   );
-                case "AnswerRequest":
-                  return Effect.andThen(
-                    input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)
-                      ? goOnInPermissionMode(started, start)
-                      : Effect.void,
-                    Effect.sync(() => waiting.answer(input.request, input.answer)),
-                  );
+                case "AnswerRequest": {
+                  const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
+                  // An approval waits for Claude Code's mode change on its own, so that a
+                  // stop after it is taken at once.
+                  return input.answer._tag === "Approve" &&
+                    waiting.takes(input.request, input.answer)
+                    ? Effect.forkScoped(
+                        Effect.andThen(goOnInPermissionMode(started, start), answer),
+                      ).pipe(Effect.asVoid)
+                    : answer;
+                }
               }
             }),
             Effect.forkScoped,
@@ -373,9 +364,16 @@ interface TurnControls {
 }
 
 /**
+ * How long Claude Code is given to set the mode an approved plan goes on in; after it, the
+ * plan is allowed all the same.
+ */
+export const modeChangeLimit = Duration.seconds(5);
+
+/**
  * Sets Claude Code, before an approved plan is allowed, to the mode of the Session's
- * Permission Mode, which it goes on in out of its plan mode. When Claude Code refuses, the
- * plan is allowed all the same, and Claude Code goes on in its own mode.
+ * Permission Mode, which it goes on in out of its plan mode. When Claude Code refuses or does
+ * not answer within the limit, the plan is allowed all the same, and Claude Code goes on in
+ * the mode it leaves its plan mode for, which asks at least as much as the Session's.
  */
 const goOnInPermissionMode = (
   started: Deferred.Deferred<AgentQuery>,
@@ -383,6 +381,12 @@ const goOnInPermissionMode = (
 ): Effect.Effect<void> =>
   Deferred.await(started).pipe(
     Effect.flatMap((running) => running.setPermissionMode(claudeCodeMode(start.permissionMode))),
+    Effect.timeoutOption(modeChangeLimit),
+    Effect.flatMap((set) =>
+      Option.isSome(set)
+        ? Effect.void
+        : Effect.logWarning("Claude Code did not set the mode for the approved plan in time."),
+    ),
     Effect.catch((error) =>
       Effect.logWarning(
         "Claude Code did not take the Permission Mode for the approved plan.",

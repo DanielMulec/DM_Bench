@@ -51,7 +51,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import {
   agentSdk,
@@ -59,6 +59,7 @@ import {
   conversationRetentionSetting,
   harnessName,
   installCommand,
+  modeChangeLimit,
   signInCommand,
   stopLimit,
 } from "./host.ts";
@@ -2610,6 +2611,147 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
             recording,
           );
           assert.strictEqual(whole.turns[0]?.end?.reason, "completed", recording);
+        }
+      }),
+  );
+});
+
+/**
+ * The Agent SDK of a recording whose Claude Code takes the call that sets its mode but never
+ * answers it.
+ */
+const deafToModeChange = (sdk: AgentSdk): AgentSdk => ({
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => ({
+      ...running,
+      setPermissionMode: (mode) => Effect.andThen(running.setPermissionMode(mode), Effect.never),
+    })),
+});
+
+/** The Agent SDK of a recording whose Claude Code asks about `tool` with another input. */
+const askingWithInput = (
+  sdk: AgentSdk,
+  tool: string,
+  input: Parameters<CanUseTool>[1],
+): AgentSdk => ({
+  query: (params) => {
+    const { canUseTool } = params.options;
+    return sdk.query(
+      canUseTool === undefined
+        ? params
+        : {
+            ...params,
+            options: {
+              ...params.options,
+              canUseTool: (asked, recordedInput, options) =>
+                canUseTool(asked, asked === tool ? { ...input } : recordedInput, options),
+            },
+          },
+    );
+  },
+});
+
+describe("what Claude Code gives a question and a plan approval in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "a stop after an approval whose mode change Claude Code does not answer ends the Turn at once; the plan was not approved, and Plan stays on",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: deafToModeChange(replayRecording(planApprovedAcceptEdits)),
+          }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(
+          client,
+          planApprovedAcceptEdits,
+        );
+
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
+        const stoppedAt = yield* Clock.currentTimeMillis;
+        yield* client.StopTurn({ sessionId });
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(whole.turns[0]?.end?.reason, "interrupted");
+        assert.isBelow(endedAt(whole.turns[0]) - stoppedAt, Duration.toMillis(stopLimit));
+        assert.strictEqual(
+          whole.items.find((item) => item.id === request.id)?.closing,
+          "interrupted",
+        );
+        assert.isTrue((yield* settingsOf(client, sessionId)).settings.plan);
+      }),
+  );
+
+  it.effect(
+    "an approval whose mode change Claude Code does not answer is allowed once the limit has passed, and Plan is off",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: deafToModeChange(replayRecording(planApprovedAcceptEdits)),
+          }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(
+          client,
+          planApprovedAcceptEdits,
+        );
+        const answeredAt = yield* Clock.currentTimeMillis;
+
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const closed = whole.items.find((item) => item.id === request.id);
+        assert.strictEqual(closed?.closing, "completed");
+        assert.isAtLeast(endedAt(whole.turns[0]) - answeredAt, Duration.toMillis(modeChangeLimit));
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.isFalse((yield* settingsOf(client, sessionId)).settings.plan);
+      }),
+  );
+
+  it.effect(
+    "a plan Claude Code presents without its text is still a plan approval, which shows no plan",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: askingWithInput(replayRecording(planApproved), "ExitPlanMode", {}),
+          }),
+        );
+
+        const { request } = yield* waitingSession(client, planApproved);
+
+        const asked = requestOf(request);
+        assert.strictEqual(asked?._tag, "PlanApproval");
+        assert.strictEqual(asked?._tag === "PlanApproval" ? asked.plan : undefined, "");
+      }),
+  );
+
+  it.effect(
+    "questions that cannot be told apart by their text, or options by their label, are asked as a permission",
+    () =>
+      Effect.gen(function* () {
+        const option = { label: "Tea", description: "A cup of tea" };
+        const question = { question: "Which drink?", header: "Drink", multiSelect: false };
+        const inputs = [
+          {
+            questions: [
+              { ...question, options: [option, { label: "Coffee", description: "Coffee" }] },
+              { ...question, options: [option, { label: "Water", description: "Water" }] },
+            ],
+          },
+          { questions: [{ ...question, options: [option, option] }] },
+        ];
+        for (const input of inputs) {
+          const client = yield* connect(
+            yield* hostOn(yield* throwawayDataFolder, {
+              sdk: askingWithInput(replayRecording(questionAnswered), "AskUserQuestion", input),
+            }),
+          );
+
+          const { request } = yield* waitingSession(client, questionAnswered);
+
+          assert.strictEqual(permissionOf(request)?.tool, "AskUserQuestion");
         }
       }),
   );

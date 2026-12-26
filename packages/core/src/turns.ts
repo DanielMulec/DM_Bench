@@ -5,7 +5,13 @@
  */
 import { Cause, Clock, Duration, Effect, Exit, Semaphore, Stream } from "effect";
 
-import type { HarnessAdapter, HarnessReport, TurnInput, TurnStart } from "./harness-contract.ts";
+import type {
+  HarnessAdapter,
+  HarnessReport,
+  ItemReported,
+  TurnInput,
+  TurnStart,
+} from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
 import type { SessionId, SessionItemId, StopReason, TurnEndReason, TurnUsage } from "./shapes.ts";
@@ -23,7 +29,16 @@ export interface TurnToRun {
   readonly conversation: ConversationWrite;
   /** The user's message the Turn started with, as it was saved. */
   readonly message: ItemWrite;
+  /** What follows once the Harness reports a plan approval closed with the user's Approve. */
+  readonly planApproved: Effect.Effect<void>;
 }
+
+// Whether the report closes a plan approval with the user's Approve.
+const approvesPlan = (report: ItemReported): boolean =>
+  report.closing === "completed" &&
+  report.content._tag === "HarnessRequest" &&
+  report.content.request._tag === "PlanApproval" &&
+  report.content.request.answer?._tag === "Approve";
 
 interface TurnEnding {
   readonly reason: TurnEndReason;
@@ -121,9 +136,11 @@ export const runTurn = Effect.fnUntraced(function* (run: TurnToRun) {
           content: report.content,
         };
         // A Harness Request is saved at once, since the Turn waits on its answer.
-        return report.closing === null && report.content._tag !== "HarnessRequest"
-          ? change(item)
-          : Effect.andThen(change(item), save);
+        if (report.closing === null && report.content._tag !== "HarnessRequest") {
+          return change(item);
+        }
+        const saved = Effect.andThen(change(item), save);
+        return approvesPlan(report) ? Effect.andThen(saved, run.planApproved) : saved;
       }
       case "TurnEnded":
         return end(report);

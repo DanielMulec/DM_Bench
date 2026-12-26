@@ -3,7 +3,13 @@
  */
 import {
   AnswerText,
+  AskedQuestion,
+  HarnessRequest,
   ItemSubagent,
+  PickedOptions,
+  Question,
+  QuestionAnswers,
+  QuestionOption,
   SessionItem,
   SessionItemId,
   ToolCall,
@@ -90,5 +96,59 @@ describe("what the session view shows", () => {
         ? shownTurn.work.map((row) => [row.item.id, row.subagent.map((inner) => inner.item.id)])
         : [],
     ).toEqual([["the-agent", ["a-late-call"]]]);
+  });
+
+  it("shows a question the user answered in a Turn that ended apart from its work, marked with the subagent that asked, and not the tool call that asked", () => {
+    const ofAgent = new ItemSubagent({ id: SessionItemId.make("the-agent"), parent: null });
+    const asking = item(
+      "the-asking-call",
+      2,
+      new ToolCall({ tool: "AskUserQuestion", asked: "Which drink?", result: "", refused: false }),
+      ofAgent,
+    );
+    const question = item(
+      "the-question",
+      3,
+      new HarnessRequest({
+        request: new Question({
+          questions: [
+            new AskedQuestion({
+              text: "Which drink?",
+              header: "Drink",
+              options: [new QuestionOption({ label: "Tea", description: "A cup of tea" })],
+              multiSelect: false,
+            }),
+          ],
+          toolCall: asking.id,
+          answer: new QuestionAnswers({ answers: [new PickedOptions({ labels: ["Tea"] })] }),
+        }),
+      }),
+      ofAgent,
+    );
+    const ended = item("the-end", 4, new AnswerText({ text: "Tea it is." }));
+    const items = [message, agent, asking, question, ended];
+
+    const [, running] = shownSession({ newestChange: 5, items, turns: [turn(false)] }, []);
+    const [, finished] = shownSession({ newestChange: 5, items, turns: [turn(true)] }, []);
+
+    // While the Turn runs, the question stays with its subagent's rows.
+    expect(
+      running?._tag === "Turn"
+        ? running.work.map((row) => [row.item.id, row.subagent.map((inner) => inner.item.id)])
+        : [],
+    ).toEqual([
+      ["the-agent", ["the-question"]],
+      ["the-end", []],
+    ]);
+    expect(
+      finished?._tag === "Turn"
+        ? finished.decisions.map((decision) => [decision.item.id, decision.subagentTask])
+        : [],
+    ).toEqual([["the-question", "Look around"]]);
+    expect(
+      finished?._tag === "Turn"
+        ? finished.work.map((row) => [row.item.id, row.subagent.map((inner) => inner.item.id)])
+        : [],
+    ).toEqual([["the-agent", []]]);
   });
 });

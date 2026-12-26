@@ -19,12 +19,9 @@
 import { NodeRuntime } from "@effect/platform-node";
 import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
-import { readdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 import { agentSdk } from "../src/host.ts";
-import { cheapestModel, heldOf, liveJourney } from "./journey.ts";
+import { cheapestModel, heldOf, liveJourney, watchPlans } from "./journey.ts";
 import type { JourneyOptions, JourneyResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
@@ -195,7 +192,7 @@ const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
     (item) => item.content._tag === "ToolCall" && item.content.tool === "Write",
   );
   const requests = [...items.values()].flatMap((item) =>
-    item.content._tag === "HarnessRequest" ? [{ item, permission: item.content.request }] : [],
+    item.content._tag === "HarnessRequest" ? [{ item, request: item.content.request }] : [],
   );
   return [
     ...streamChecks(result),
@@ -203,7 +200,7 @@ const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
       "Claude Code asked about the Write tool call, and the Turn waited on an open Harness Request",
       requests.length > 0 &&
         requests.every(
-          ({ permission }) => permission._tag === "Permission" && permission.tool === "Write",
+          ({ request }) => request._tag === "Permission" && request.tool === "Write",
         ) &&
         result.updates.some((update) =>
           update.items.some(
@@ -214,10 +211,10 @@ const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
     [
       "the request names its tool call and closed as completed with the user's Allow",
       requests.every(
-        ({ item, permission }) =>
+        ({ item, request }) =>
           item.closing === "completed" &&
-          permission.answer?._tag === "Allow" &&
-          writes.some((write) => write.id === permission.toolCall),
+          request.answer?._tag === "Allow" &&
+          writes.some((write) => write.id === request.toolCall),
       ),
     ],
     [
@@ -327,7 +324,12 @@ const planChecks = (result: JourneyResult): ReadonlyArray<Check> => {
         approval.content.request.answer?._tag === "Approve",
     ],
     [
-      "before the approval, no Write tool call went into the Project",
+      "the Project was still empty when the user approved the plan",
+      result.inWorkingFolderAtReplies.length === 1 &&
+        result.inWorkingFolderAtReplies.every((held) => held.length === 0),
+    ],
+    [
+      "no Write tool call went into the Project before the plan approval opened",
       writesOf(result).every(
         ({ call, item }) => item.position > (approval?.position ?? 0) || !intoProject(call.asked),
       ),
@@ -340,17 +342,6 @@ const planChecks = (result: JourneyResult): ReadonlyArray<Check> => {
     completedTurn(result),
     ...processChecks(result),
   ];
-};
-
-// Claude Code's own folder of plans.
-const plansFolder = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "plans");
-
-const plansNow = (): ReadonlySet<string> => {
-  try {
-    return new Set(readdirSync(plansFolder));
-  } catch {
-    return new Set();
-  }
 };
 
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
@@ -389,13 +380,13 @@ const program = Effect.gen(function* () {
     askRules: ["Write"],
     replies: ["allow"],
   });
-  const plansBefore = plansNow();
+  const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
     plan: true,
     replies: ["approve"],
   });
-  const plansLeft = [...plansNow()].filter((plan) => !plansBefore.has(plan));
+  const plansLeft = plansWritten();
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
@@ -416,7 +407,7 @@ const program = Effect.gen(function* () {
     )),
   ];
   for (const plan of plansLeft) {
-    yield* Console.log(`Plan mode left this plan file; remove it: ${join(plansFolder, plan)}`);
+    yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
   }
   for (const left of stoppedTurn.leftAfterTurnStop) {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);

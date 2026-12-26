@@ -139,51 +139,51 @@ const PermissionCard = ({ request: permission, ...props }: CardProps<Permission>
 };
 
 /** What the user has given a question so far: the options picked, and own words. */
-interface Given {
+interface QuestionDraft {
   readonly picked: ReadonlyArray<string>;
   readonly own: string;
 }
 
-const nothingGiven: Given = { picked: [], own: "" };
+const emptyDraft: QuestionDraft = { picked: [], own: "" };
 
 // The answer to one question, once it has one: the user's own words when there are any, else
 // the options picked, in the order the question offers them.
-const answerOf = (question: AskedQuestion, given: Given): QuestionAnswer | undefined => {
-  if (given.own.trim().length > 0) {
-    return new OwnAnswer({ text: given.own });
+const answerOf = (question: AskedQuestion, draft: QuestionDraft): QuestionAnswer | undefined => {
+  if (draft.own.trim().length > 0) {
+    return new OwnAnswer({ text: draft.own });
   }
   const labels = question.options
     .map((option) => option.label)
-    .filter((label) => given.picked.includes(label));
+    .filter((label) => draft.picked.includes(label));
   return labels.length === 0 ? undefined : new PickedOptions({ labels });
 };
 
 // Picking an option: one only, unless the question allows several, where a second click takes
 // it back. Own words give way to it.
-const picking = (question: AskedQuestion, given: Given, label: string): Given => {
+const picking = (question: AskedQuestion, draft: QuestionDraft, label: string): QuestionDraft => {
   if (!question.multiSelect) {
     return { picked: [label], own: "" };
   }
   return {
-    picked: given.picked.includes(label)
-      ? given.picked.filter((picked) => picked !== label)
-      : [...given.picked, label],
+    picked: draft.picked.includes(label)
+      ? draft.picked.filter((picked) => picked !== label)
+      : [...draft.picked, label],
     own: "",
   };
 };
 
 /** One question: its header and text, its options with their descriptions, an own answer. */
 const QuestionFields = ({
-  given,
+  draft,
   group,
-  onGiven,
+  onDraft,
   question,
 }: {
   readonly question: AskedQuestion;
   /** The name of the question's options as one group, unique in the page. */
   readonly group: string;
-  readonly given: Given;
-  readonly onGiven: (given: Given) => void;
+  readonly draft: QuestionDraft;
+  readonly onDraft: (draft: QuestionDraft) => void;
 }) => (
   <fieldset className="flex flex-col gap-1.5">
     <legend className="mb-1 text-sm font-medium">
@@ -201,8 +201,8 @@ const QuestionFields = ({
           aria-labelledby={`${group}-${index}`}
           aria-describedby={`${group}-${index}-description`}
           className="mt-1"
-          checked={given.picked.includes(option.label) && given.own.trim().length === 0}
-          onChange={() => onGiven(picking(question, given, option.label))}
+          checked={draft.picked.includes(option.label) && draft.own.trim().length === 0}
+          onChange={() => onDraft(picking(question, draft, option.label))}
         />
         <span className="flex flex-col">
           <span id={`${group}-${index}`}>{option.label}</span>
@@ -215,8 +215,8 @@ const QuestionFields = ({
     <input
       aria-label={text("session.request.ownAnswer", { question: question.text })}
       placeholder={text("session.request.ownAnswerPlaceholder")}
-      value={given.own}
-      onChange={(event) => onGiven({ picked: [], own: event.target.value })}
+      value={draft.own}
+      onChange={(event) => onDraft({ picked: [], own: event.target.value })}
       className="rounded-md border border-border bg-transparent px-2 py-1 text-sm outline-none"
     />
   </fieldset>
@@ -227,21 +227,21 @@ const QuestionFields = ({
  * an answer.
  */
 const QuestionCard = ({ request: question, ...props }: CardProps<Question>) => {
-  const [given, setGiven] = useState<ReadonlyArray<Given>>(() =>
-    question.questions.map(() => nothingGiven),
+  const [drafts, setDrafts] = useState<ReadonlyArray<QuestionDraft>>(() =>
+    question.questions.map(() => emptyDraft),
   );
   const answers = question.questions.map((asked, index) =>
-    answerOf(asked, given[index] ?? nothingGiven),
+    answerOf(asked, drafts[index] ?? emptyDraft),
   );
-  const complete = answers.flatMap((answer) => (answer === undefined ? [] : [answer]));
+  const givenAnswers = answers.flatMap((answer) => (answer === undefined ? [] : [answer]));
   return (
     <Frame
       {...props}
       answers={
         <Button
           type="button"
-          disabled={props.busy || complete.length !== question.questions.length}
-          onClick={() => props.onAnswer(new QuestionAnswers({ answers: complete }))}
+          disabled={props.busy || givenAnswers.length !== question.questions.length}
+          onClick={() => props.onAnswer(new QuestionAnswers({ answers: givenAnswers }))}
         >
           {text("session.request.sendAnswers")}
         </Button>
@@ -253,9 +253,9 @@ const QuestionCard = ({ request: question, ...props }: CardProps<Question>) => {
           key={asked.text}
           question={asked}
           group={`${props.item.id}-${index}`}
-          given={given[index] ?? nothingGiven}
-          onGiven={(changed) =>
-            setGiven((all) => all.map((before, at) => (at === index ? changed : before)))
+          draft={drafts[index] ?? emptyDraft}
+          onDraft={(changed) =>
+            setDrafts((all) => all.map((before, at) => (at === index ? changed : before)))
           }
         />
       ))}
@@ -291,7 +291,11 @@ const PlanCard = ({ request: approval, ...props }: CardProps<PlanApproval>) => {
     >
       <h2 className="text-sm font-medium">{text("session.request.approvePlan")}</h2>
       <div className="max-h-96 overflow-auto rounded-md border border-border px-3 py-2">
-        <AnswerText text={approval.plan} arriving={false} />
+        {approval.plan.trim().length === 0 ? (
+          <p className="text-sm text-muted-foreground">{text("session.request.noPlan")}</p>
+        ) : (
+          <AnswerText text={approval.plan} arriving={false} />
+        )}
       </div>
       {wordsField(text("session.request.planWords"), words, setWords)}
     </Frame>

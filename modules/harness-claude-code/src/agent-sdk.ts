@@ -8,7 +8,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Options,
-  PermissionMode as ClaudeCodeMode,
   SDKMessage,
   SDKUserMessage,
   SpawnOptions,
@@ -19,6 +18,8 @@ import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
+
+import type { SettableMode } from "./modes.ts";
 
 /** The Agent SDK or Claude Code failed, in its own words. */
 export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
@@ -50,7 +51,7 @@ export interface AgentQuery {
    * Sets the mode Claude Code goes on in, as on an approved plan. Claude Code refuses a mode
    * its process was not started with the option for, such as `bypassPermissions`.
    */
-  readonly setPermissionMode: (mode: ClaudeCodeMode) => Effect.Effect<void, AgentSdkFailed>;
+  readonly setPermissionMode: (mode: SettableMode) => Effect.Effect<void, AgentSdkFailed>;
 }
 
 export interface AgentSdk {
@@ -197,7 +198,7 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
       interrupt: Effect.tryPromise({ try: () => running.interrupt(), catch: failed }).pipe(
         Effect.asVoid,
       ),
-      setPermissionMode: (mode: ClaudeCodeMode) =>
+      setPermissionMode: (mode: SettableMode) =>
         Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
           Effect.asVoid,
         ),

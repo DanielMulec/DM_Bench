@@ -17,7 +17,6 @@ import {
   Layer,
   Option,
   Queue,
-  Schema,
   Scope,
   Semaphore,
   Stream,
@@ -34,11 +33,10 @@ import {
   AnswerRefused,
   Deny,
   KeepPlanning,
-  PermissionAnswer,
-  PlanAnswer,
   SendRefused,
   SessionSettings,
   SettingsRefused,
+  takesKindOf,
   TurnId,
   UserMessage,
 } from "./shapes.ts";
@@ -121,28 +119,23 @@ const notAnswering = (question: AskedQuestion, answer: QuestionAnswer): string |
  * Why the request does not offer the answer, or undefined when it does: each variant of a
  * Harness Request offers its own, and a question offers only an answer to every question.
  */
-const notOffered = (request: HarnessRequest, answer: RequestAnswer): string | undefined => {
-  switch (request.request._tag) {
-    case "Permission":
-      return Schema.is(PermissionAnswer)(answer) ? undefined : notTheAnswer(answer);
-    case "PlanApproval":
-      return Schema.is(PlanAnswer)(answer) ? undefined : notTheAnswer(answer);
-    case "Question": {
-      if (answer._tag !== "QuestionAnswers") {
-        return notTheAnswer(answer);
-      }
-      const { questions } = request.request;
-      if (answer.answers.length !== questions.length) {
-        return `The Harness Request holds ${questions.length} questions and the answer answers ${answer.answers.length}.`;
-      }
-      return questions
-        .map((question, index) => {
-          const given = answer.answers[index];
-          return given === undefined ? undefined : notAnswering(question, given);
-        })
-        .find((reason) => reason !== undefined);
-    }
+const notOffered = ({ request }: HarnessRequest, answer: RequestAnswer): string | undefined => {
+  if (!takesKindOf(request, answer)) {
+    return notTheAnswer(answer);
   }
+  if (request._tag !== "Question" || answer._tag !== "QuestionAnswers") {
+    return undefined;
+  }
+  const { questions } = request;
+  if (answer.answers.length !== questions.length) {
+    return `The Harness Request holds ${questions.length} questions and the answer answers ${answer.answers.length}.`;
+  }
+  return questions
+    .map((question, index) => {
+      const given = answer.answers[index];
+      return given === undefined ? undefined : notAnswering(question, given);
+    })
+    .find((reason) => reason !== undefined);
 };
 
 const withoutEmptyWords = (words: string | null): string | null =>
@@ -352,6 +345,16 @@ export class Sending extends Context.Service<
         const sessionId = message.sessionId;
         const before = lastTurns.get(sessionId)?.fiber;
         const inputs = yield* Queue.unbounded<TurnInput>();
+        // An approved plan is carried out in the Session's Permission Mode: once the Harness
+        // reports a plan approved, Plan is off. A plan that arrived with Plan off leaves it off.
+        const planApproved = Effect.flatMap(settings.of(sessionId), (setTo) =>
+          Option.isSome(setTo) && setTo.value.plan
+            ? settings.save(
+                sessionId,
+                new SessionSettings({ permissionMode: setTo.value.permissionMode, plan: false }),
+              )
+            : Effect.void,
+        );
         const turnRun = runTurn({
           sessionId: message.sessionId,
           adapter: harness.adapter,
@@ -366,6 +369,7 @@ export class Sending extends Context.Service<
           turn,
           conversation,
           message: userMessage,
+          planApproved,
         }).pipe(Effect.provideService(SessionRecords, records));
         const fiber = yield* FiberSet.run(
           running,
@@ -417,21 +421,9 @@ export class Sending extends Context.Service<
           request: itemId,
           answer: tidiedAnswer(answer),
         });
-        // An approved plan is carried out in the Session's Permission Mode: Plan is off from
-        // now on. A plan that arrived with Plan off leaves it off.
-        const setTo = yield* settings.of(sessionId);
-        if (answer._tag === "Approve" && Option.isSome(setTo) && setTo.value.plan) {
-          yield* settings.save(
-            sessionId,
-            new SessionSettings({ permissionMode: setTo.value.permissionMode, plan: false }),
-          );
-        }
       });
 
-      // An answer the Turn took also turns Plan off when it approves a plan, also when its
-      // Client goes away meanwhile.
-      const answer = (given: Answer) =>
-        taking.withPermit(Effect.uninterruptible(takeAnswer(given)));
+      const answer = (given: Answer) => taking.withPermit(takeAnswer(given));
 
       const takeSettings = Effect.fnUntraced(function* (change: ChangeOfSession) {
         const current = yield* settings.of(change.sessionId);
