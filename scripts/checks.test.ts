@@ -237,6 +237,45 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(inCore.status).not.toBe(0);
   });
 
+  it("fails an import of React into the Core's connection and state code, also through another file", () => {
+    const direct = copyOfWorkingTree();
+    plant(direct, {
+      "packages/core/src/client/held.ts":
+        'import { useState } from "react";\nexport const held = useState;\n',
+    });
+    const throughAnother = copyOfWorkingTree();
+    plant(throughAnother, {
+      "packages/core/src/hooks.ts": 'export { useAtomValue } from "@effect/atom-react";\n',
+      "packages/core/src/client/window.ts": 'export { useAtomValue } from "../hooks.ts";\n',
+    });
+
+    const inDirect = importCheck(direct);
+    const inAnother = importCheck(throughAnother);
+
+    expect(inDirect.output).toContain("client-state-imports-no-react");
+    expect(inDirect.status).not.toBe(0);
+    expect(inAnother.output).toContain("client-state-imports-no-react");
+    expect(inAnother.status).not.toBe(0);
+  });
+
+  it("fails an import of React into a Module's state half, also through the Core's frame", () => {
+    const copy = copyOfWorkingTree();
+    twoModules(copy);
+    symlinkSync(
+      join(repo, "packages/core"),
+      join(copy, "modules/alpha/node_modules/@dm-bench/core"),
+    );
+    plant(copy, {
+      "modules/alpha/src/client/state.ts": 'export { mountWindow } from "@dm-bench/core/frame";\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("client-state-imports-no-react");
+    expect(output).toContain("modules/alpha/src/client/state.ts");
+    expect(status).not.toBe(0);
+  });
+
   it("fails when dependency-cruiser's compiler is missing", () => {
     const copy = copyOfWorkingTree();
 
@@ -246,6 +285,43 @@ describe("the import check", { timeout: 60_000 }, () => {
 
     expect(output).toContain("compiler");
     expect(status).not.toBe(0);
+  });
+});
+
+const lint = (copy: string) => {
+  const run = spawnSync(join(repo, "node_modules/.bin/effect-tsgo"), ["vp", "lint"], {
+    cwd: copy,
+    encoding: "utf8",
+  });
+  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
+describe("the lint", { timeout: 60_000 }, () => {
+  it("fails a component that holds a text of its own, as a child or as an attribute", () => {
+    const asChild = copyOfWorkingTree();
+    plant(asChild, {
+      "packages/core/src/frame/own-text.tsx":
+        'export const OwnText = () => <p className="text-sm">Pick a folder</p>;\n',
+    });
+    const asAttribute = copyOfWorkingTree();
+    plant(asAttribute, {
+      "packages/core/src/frame/own-text.tsx":
+        'export const OwnText = () => <main aria-label="Session" className="flex-1" />;\n',
+    });
+
+    const child = lint(asChild);
+    const attribute = lint(asAttribute);
+
+    expect(child.output).toContain("jsx-no-literals");
+    expect(child.status).not.toBe(0);
+    expect(attribute.output).toContain("no-own-text-attribute");
+    expect(attribute.status).not.toBe(0);
+  });
+
+  it("passes this working tree", () => {
+    const { output, status } = lint(copyOfWorkingTree());
+
+    expect(status, output).toBe(0);
   });
 });
 

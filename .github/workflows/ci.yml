@@ -17,7 +17,10 @@ jobs:
       - uses: actions/checkout@v7
       # Reads the pnpm version from packageManager in package.json.
       - uses: pnpm/action-setup@v6
+      # The install also fetches the headless Chromium of the Window's journeys (the
+      # prepare script); this adds the system libraries it needs on the runner.
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Scripts run on the pinned Node
         run: test "$(pnpm exec node --version)" = "v24.24.0"
       - run: pnpm check

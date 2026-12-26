@@ -6,6 +6,14 @@
 
 const electron = String.raw`^electron$|(^|/)node_modules/electron/`;
 
+// React and every package that binds to it, such as react-dom, @effect/atom-react and
+// @base-ui/react, by a package name that holds the word.
+const react = String.raw`(^|/)node_modules/[^/@]*react[^/]*/|(^|/)node_modules/@[^/]+/[^/]*react[^/]*/`;
+
+// The Client's connection and state code: the Core's Client half and a Module's state half,
+// each a `client.ts` with the `client/` folder beside it.
+const clientState = String.raw`^(packages/core|modules/[^/]+)/src/client(\.ts$|/)`;
+
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -69,6 +77,14 @@ module.exports = {
       severity: "error",
       from: {},
       to: { circular: true },
+    },
+    {
+      name: "client-state-imports-no-react",
+      comment:
+        "The Client's connection and state code holds no React, also through another file, so that the Phone App reuses it (ADRs 0009 and 0012).",
+      severity: "error",
+      from: { path: clientState },
+      to: { path: react, reachable: true },
     },
     {
       name: "no-electron-in-host",

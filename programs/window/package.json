@@ -1,0 +1,21 @@
+{
+  "name": "@dm-bench/window-program",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./main": "./src/main.tsx"
+  },
+  "scripts": {
+    "build": "effect-tsgo vp build"
+  },
+  "dependencies": {
+    "@dm-bench/core": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "effect": "4.2.0"
+  }
+}

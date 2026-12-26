@@ -6,13 +6,20 @@
   "exports": {
     "./shapes": "./src/shapes.ts",
     "./host": "./src/host.ts",
-    "./client": "./src/client.ts"
+    "./client": "./src/client.ts",
+    "./frame": "./src/frame.ts"
   },
   "dependencies": {
+    "@dm-bench/ui": "workspace:*",
+    "@effect/atom-react": "4.2.0",
     "@effect/platform-node": "4.2.0",
-    "effect": "4.2.0"
+    "effect": "4.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@effect/vitest": "4.2.0"
+    "@effect/vitest": "4.2.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
   }
 }

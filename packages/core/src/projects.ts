@@ -1,7 +1,7 @@
 /**
  * The Projects and their Sessions, as the Core keeps them in its database.
  */
-import { Context, Effect, Layer, Schema } from "effect";
+import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
@@ -9,6 +9,8 @@ import { isAbsolute, resolve } from "node:path";
 import { Database } from "./database/database.ts";
 import {
   FolderRefused,
+  HostDescription,
+  HostId,
   Project,
   ProjectId,
   ProjectNotFound,
@@ -22,14 +24,24 @@ const SessionRow = Schema.Struct({
   id: SessionId,
   project_id: ProjectId,
   newest_change: Schema.Int,
+  changed_at: Schema.Int,
 });
+const HostRow = Schema.Struct({ id: HostId });
 
 const toSession = (row: typeof SessionRow.Type) =>
-  new Session({ id: row.id, projectId: row.project_id, newestChange: row.newest_change });
+  new Session({
+    id: row.id,
+    projectId: row.project_id,
+    newestChange: row.newest_change,
+    changedAt: DateTime.makeUnsafe(row.changed_at),
+  });
+
+const sessionColumns = "id, project_id, newest_change, changed_at";
 
 export class Projects extends Context.Service<
   Projects,
   {
+    readonly describeHost: Effect.Effect<HostDescription>;
     readonly list: Effect.Effect<ReadonlyArray<ProjectWithSessions>>;
     readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
     readonly startSession: (projectId: ProjectId) => Effect.Effect<Session, ProjectNotFound>;
@@ -40,6 +52,11 @@ export class Projects extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* Database;
 
+      const hostRow = SqlSchema.findOne({
+        Request: Schema.Void,
+        Result: HostRow,
+        execute: () => sql`SELECT id FROM host`,
+      });
       const allProjects = SqlSchema.findAll({
         Request: Schema.Void,
         Result: ProjectRow,
@@ -48,7 +65,7 @@ export class Projects extends Context.Service<
       const allSessions = SqlSchema.findAll({
         Request: Schema.Void,
         Result: SessionRow,
-        execute: () => sql`SELECT id, project_id, newest_change FROM sessions ORDER BY rowid`,
+        execute: () => sql`SELECT ${sql.literal(sessionColumns)} FROM sessions ORDER BY rowid`,
       });
       const projectByFolder = SqlSchema.findOne({
         Request: Schema.String,
@@ -63,8 +80,13 @@ export class Projects extends Context.Service<
       const sessionById = SqlSchema.findOne({
         Request: SessionId,
         Result: SessionRow,
-        execute: (id) => sql`SELECT id, project_id, newest_change FROM sessions WHERE id = ${id}`,
+        execute: (id) => sql`SELECT ${sql.literal(sessionColumns)} FROM sessions WHERE id = ${id}`,
       });
+
+      const describeHost = hostRow().pipe(
+        Effect.map((row) => new HostDescription(row)),
+        Effect.orDie,
+      );
 
       const list = Effect.gen(function* () {
         const projects = yield* allProjects();
@@ -108,13 +130,22 @@ export class Projects extends Context.Service<
           return yield* new ProjectNotFound({ projectId });
         }
         const id = SessionId.make(randomUUID());
-        return yield* Effect.andThen(
-          sql`INSERT INTO sessions (id, project_id) VALUES (${id}, ${projectId})`,
-          sessionById(id),
-        ).pipe(Effect.map(toSession), Effect.orDie);
+        const now = yield* Clock.currentTimeMillis;
+        // A new Session's date is the Host's clock, or one millisecond after the latest date
+        // when that is not earlier, so that the dates keep rising.
+        return yield* sql
+          .withTransaction(
+            Effect.andThen(
+              sql`INSERT INTO sessions (id, project_id, changed_at)
+                  VALUES (${id}, ${projectId},
+                    MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1))`,
+              sessionById(id),
+            ),
+          )
+          .pipe(Effect.map(toSession), Effect.orDie);
       });
 
-      return Projects.of({ list, forFolder, startSession });
+      return Projects.of({ describeHost, list, forFolder, startSession });
     }),
   );
 }

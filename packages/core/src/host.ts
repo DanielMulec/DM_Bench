@@ -176,6 +176,7 @@ export const startHost = Effect.fn("startHost")(function* (
     Effect.gen(function* () {
       const projects = yield* Projects;
       return HostRpcs.of({
+        DescribeHost: () => projects.describeHost,
         ListProjects: () => projects.list,
         ProjectForFolder: ({ folder }) => projects.forFolder(folder),
         StartSession: ({ projectId }) => projects.startSession(projectId),

@@ -4,6 +4,7 @@
  */
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
+import { randomUUID } from "node:crypto";
 
 import type { Migration } from "./database.ts";
 
@@ -27,6 +28,22 @@ export const coreMigrations: ReadonlyArray<Migration> = [
         ) STRICT
       `;
       yield* sql`CREATE INDEX sessions_by_project ON sessions (project_id)`;
+    }),
+  },
+  {
+    id: 2,
+    name: "host-id-and-session-dates",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The Host's own id, made once, under which a Client files what it holds of this Host.
+      yield* sql`
+        CREATE TABLE host (
+          id TEXT PRIMARY KEY
+        ) STRICT
+      `;
+      yield* sql`INSERT INTO host (id) VALUES (${randomUUID()})`;
+      // When a Session last changed, in milliseconds since 1970.
+      yield* sql`ALTER TABLE sessions ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0`;
     }),
   },
 ];

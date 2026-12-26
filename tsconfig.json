@@ -7,6 +7,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "types": ["node"],
+    "jsx": "react-jsx",
     "skipLibCheck": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -18,5 +19,13 @@
     "isolatedModules": true,
     "plugins": [{ "name": "@effect/language-service", "diagnostics": false }]
   },
-  "include": ["packages/*/src", "modules/*/src", "programs/*/src", "scripts", "vite.config.ts"]
+  "include": [
+    "packages/*/src",
+    "modules/*/src",
+    "programs/*/src",
+    "programs/*/test-support",
+    "programs/*/vite.config.ts",
+    "scripts",
+    "vite.config.ts"
+  ]
 }

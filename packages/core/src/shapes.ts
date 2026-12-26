@@ -23,6 +23,10 @@ export const accessHeader = "dm-bench-access";
 /** The close code with which the Host refuses a Client of another version. */
 export const versionMismatchCloseCode = 4001;
 
+/** The Host's own id, made once for its Data Folder. */
+export const HostId = Schema.String.pipe(Schema.brand("HostId"));
+export type HostId = typeof HostId.Type;
+
 export const ProjectId = Schema.String.pipe(Schema.brand("ProjectId"));
 export type ProjectId = typeof ProjectId.Type;
 
@@ -39,6 +43,18 @@ export class Session extends Schema.Class<Session, { readonly brand: unique symb
   projectId: ProjectId,
   /** The number of the Session's newest saved change, 0 while it has none. */
   newestChange: Schema.Int,
+  /**
+   * When the Session last changed, by the Host's clock. The Host keeps these dates rising,
+   * so that of two Sessions the one that changed later always has the later date.
+   */
+  changedAt: Schema.DateTimeUtcFromMillis,
+}) {}
+
+export class HostDescription extends Schema.Class<
+  HostDescription,
+  { readonly brand: unique symbol }
+>("HostDescription")({
+  id: HostId,
 }) {}
 
 export class ProjectWithSessions extends Schema.Class<
@@ -78,6 +94,7 @@ export class Access extends RpcMiddleware.Service<Access>()("dm-bench/core/Acces
 }) {}
 
 export const HostRpcs = RpcGroup.make(
+  Rpc.make("DescribeHost", { success: HostDescription }),
   Rpc.make("ListProjects", { success: Schema.Array(ProjectWithSessions) }),
   // The Project for a folder named by its absolute path on the Host machine, made if the
   // folder is no Project yet. A relative path is refused.

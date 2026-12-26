@@ -1,6 +1,7 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, FileSystem, Layer, Redacted } from "effect";
+import { DateTime, Effect, Exit, FileSystem, Layer, Redacted } from "effect";
+import { TestClock } from "effect/testing";
 import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -11,8 +12,8 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { connectToHost } from "./client.ts";
-import type { HostClient } from "./client.ts";
+import { connectToHost } from "./client/connection.ts";
+import type { HostClient } from "./client/connection.ts";
 import { coreMigrations, databaseFileName, startHost } from "./host.ts";
 import type { HostOptions, RunningHost } from "./host.ts";
 import {
@@ -337,6 +338,71 @@ describe("the Host", () => {
         assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
       }
     }),
+  );
+
+  it.effect(
+    "tells a Client its id: the same after a restart on its Data Folder, another on another Data Folder",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+
+        const first = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), (host) =>
+            asClient(host, (client) => client.DescribeHost()),
+          ),
+        );
+        const restarted = yield* asClient(yield* hostOn(dataFolder), (client) =>
+          client.DescribeHost(),
+        );
+        const other = yield* asClient(yield* hostOn(yield* throwawayDataFolder), (client) =>
+          client.DescribeHost(),
+        );
+
+        assert.match(
+          first.id,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+        );
+        assert.strictEqual(restarted.id, first.id);
+        assert.notStrictEqual(other.id, first.id);
+      }),
+  );
+
+  it.effect(
+    "dates a new Session by its Host's clock and keeps the dates rising, also within one millisecond",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const { project, sameInstant } = yield* asClient(host, (client) =>
+          Effect.gen(function* () {
+            const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+            const sameInstant = [
+              yield* client.StartSession({ projectId: project.id }),
+              yield* client.StartSession({ projectId: project.id }),
+              yield* client.StartSession({ projectId: project.id }),
+            ];
+            return { project, sameInstant };
+          }),
+        );
+        // No Client is connected while the clock moves on, so that no connection times out.
+        yield* TestClock.adjust("1 hour");
+        const { later, listed } = yield* asClient(host, (client) =>
+          Effect.gen(function* () {
+            const later = yield* client.StartSession({ projectId: project.id });
+            return { later, listed: yield* client.ListProjects() };
+          }),
+        );
+        const started = [...sameInstant, later].map((session) => session.changedAt);
+
+        assert.deepStrictEqual(
+          started.map((date) => DateTime.toEpochMillis(date)),
+          [0, 1, 2, 3_600_000],
+        );
+        assert.deepStrictEqual(
+          listed.flatMap((entry) => entry.sessions.map((session) => session.changedAt)),
+          started,
+        );
+      }),
   );
 
   it.effect("keeps no table of a Module in its database", () =>

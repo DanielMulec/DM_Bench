@@ -11,6 +11,7 @@ node_modules/
 dist/
 .vite-temp/
 .vitest-cache/
+.vitest/
 
 # A Development Copy's Data Folder, inside its checkout
 /.dmbench/

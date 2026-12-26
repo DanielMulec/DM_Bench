@@ -2,6 +2,11 @@ import cloudflare from "@cloudflare/oxlint-config/vite-plus";
 import { strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
 import type { OxlintConfig } from "vite-plus/lint";
+import { playwright } from "vite-plus/test/browser-playwright";
+
+import { windowPlugins } from "./programs/window/vite.config.ts";
+import { hostCommands } from "./programs/window/test-support/hosts.ts";
+import { windowPageForJourneys } from "./programs/window/test-support/page.ts";
 
 type Rules = NonNullable<OxlintConfig["rules"]>;
 
@@ -42,7 +47,7 @@ export default defineConfig({
     env: cloudflare.env,
     // .pi holds the agent harness's own extensions, which are not DM Bench's code.
     ignorePatterns: [...cloudflare.ignorePatterns, ".pi/**"],
-    jsPlugins: ["oxlint-plugin-complexity"],
+    jsPlugins: ["oxlint-plugin-complexity", "./packages/lint-rules/src/plugin.ts"],
     options: {
       reportUnusedDisableDirectives: "error",
     },
@@ -55,6 +60,9 @@ export default defineConfig({
       "eslint/no-new-func": "error",
       "eslint/no-script-url": "error",
       "unicorn/require-post-message-target-origin": "error",
+      // No component holds a text of its own: every text comes from the one function.
+      "react/jsx-no-literals": ["error", { noStrings: true, ignoreProps: true }],
+      "dm-bench/no-own-text-attribute": "error",
       // Cognitive complexity from the plugin, whose own cyclomatic count is set out of reach:
       // it counts every `case`. Cyclomatic complexity from oxlint's rule, where the
       // "modified" variant counts a whole `switch` once.
@@ -75,13 +83,16 @@ export default defineConfig({
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },
       {
-        // Effect marks its RPC, socket, HTTP, SQL, file system and Node runtime modules
-        // unstable. The connection (ADR 0008), the database part (ADR 0029) and the Host
-        // program use them by decision, in these files only; any other file that wants them
-        // is added here on purpose.
+        // Effect marks its RPC, socket, HTTP, SQL, file system, Node runtime and atom modules
+        // unstable, and @effect/atom-react with them. The connection (ADR 0008), the database
+        // part (ADR 0029), the Host program, the Client's atoms and the frame that binds them
+        // to React (ADR 0012) use them by decision, in these files only; any other file that
+        // wants them is added here on purpose.
         files: [
           "packages/core/src/shapes.ts",
-          "packages/core/src/client.ts",
+          "packages/core/src/client/connection.ts",
+          "packages/core/src/client/window-atoms.ts",
+          "packages/core/src/frame/window.tsx",
           "packages/core/src/host.ts",
           "packages/core/src/projects.ts",
           "packages/core/src/database/*.ts",
@@ -92,6 +103,55 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node",
+          include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
+          exclude: ["**/node_modules/**", "**/*.browser.test.ts"],
+        },
+      },
+      {
+        // The Window's journeys: its page in real Chromium, against real Hosts.
+        plugins: [...windowPlugins(), windowPageForJourneys()],
+        // Every package the page loads is bundled before the first test, so that no
+        // bundling found halfway reloads the page under a test.
+        // The page's packages are named as the Window's program package reaches them.
+        root: "programs/window",
+        optimizeDeps: {
+          include: [
+            "react",
+            "react/jsx-runtime",
+            "react/jsx-dev-runtime",
+            "react/compiler-runtime",
+            "effect",
+            "effect/http",
+            "effect/reactivity",
+            "effect/rpc",
+            "effect/socket",
+            ...[
+              "react-dom/client",
+              "@effect/atom-react",
+              "@dm-bench/ui > @base-ui/react/button",
+              "@dm-bench/ui > class-variance-authority",
+              "@dm-bench/ui > clsx",
+              "@dm-bench/ui > tailwind-merge",
+            ].map((dependency) => `@dm-bench/core > ${dependency}`),
+          ],
+        },
+        test: {
+          name: "browser",
+          include: ["src/**/*.browser.test.ts"],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright(),
+            instances: [{ browser: "chromium" }],
+            commands: hostCommands,
+          },
+        },
+      },
+    ],
   },
 });
