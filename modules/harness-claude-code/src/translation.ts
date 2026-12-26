@@ -228,6 +228,11 @@ export class Translation {
     this.#stopped = true;
   }
 
+  /** Whether the user stopped the Turn. */
+  get isStopped(): boolean {
+    return this.#stopped;
+  }
+
   /** Notes that the Harness Adapter refused the tool call with Claude Code's id `toolUseId`. */
   refused(toolUseId: string): void {
     this.#refused.add(toolUseId);
@@ -291,8 +296,6 @@ export class Translation {
       return [];
     }
     const refused = this.#refused.has(result.toolUseId);
-    // A tool call the user's stop cut short comes back as failed.
-    const closing = result.failed ? (this.#stopped ? "interrupted" : "failed") : "completed";
     const call = new ToolCall({
       tool: open.call.tool,
       asked: open.call.asked,
@@ -300,7 +303,15 @@ export class Translation {
       refused,
     });
     this.#toolCalls.set(result.toolUseId, { ...open, call });
-    return [this.#item(open.id, result.toolUseId, open.subagent, call, closing)];
+    return [
+      this.#item(
+        open.id,
+        result.toolUseId,
+        open.subagent,
+        call,
+        result.failed ? "failed" : "completed",
+      ),
+    ];
   }
 
   #streamEvent(event: StreamEvent): ReadonlyArray<HarnessReport> {

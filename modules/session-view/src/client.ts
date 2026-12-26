@@ -3,7 +3,7 @@
  * with no React, so that another interface uses it as it is.
  */
 export { makeSessionAtoms, turnRunning } from "./client/session-atoms.ts";
-export type { NotSent, NotTaken, SessionAtoms } from "./client/session-atoms.ts";
+export type { ConnectionFailure, NotSent, SessionAtoms } from "./client/session-atoms.ts";
 export { shownSession, turnEnded, workedFor } from "./client/shown-session.ts";
 export type {
   PendingMessage,

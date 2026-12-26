@@ -976,8 +976,8 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
 });
 
 /**
- * The Agent SDK of a recording whose Claude Code takes an interrupt and then delivers
- * nothing more and never ends by itself, as a Claude Code that hangs.
+ * The Agent SDK of a recording whose Claude Code, once interrupted, delivers nothing more,
+ * never answers the interrupt and never ends by itself, as a Claude Code that hangs.
  */
 const deafToStop = (sdk: AgentSdk): AgentSdk => ({
   query: (params) =>
@@ -989,10 +989,13 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
           Stream.interruptWhen(Deferred.await(interrupted)),
           Stream.concat(Stream.never),
         ),
-        interrupt: Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
+        interrupt: Effect.andThen(Deferred.succeed(interrupted, undefined), Effect.never),
       };
     }),
 });
+
+/** An Agent SDK whose Claude Code never gets started, as one that hangs at its start. */
+const neverStarting: AgentSdk = { query: () => Effect.never };
 
 const stoppedTurn = "stopped-turn";
 const [stoppedTask = "", afterTheStop = ""] = recordedMessages(stoppedTurn);
@@ -1133,6 +1136,31 @@ describe("stopping a Turn in the Claude Code Harness Adapter", () => {
           ],
         );
         assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+      }),
+  );
+
+  it.effect(
+    "a stop ends the Turn as interrupted within the limit also while Claude Code is still starting",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: neverStarting }),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, stoppedTask);
+
+        yield* client.StopTurn({ sessionId });
+        yield* TestClock.adjust(Duration.subtract(stopLimit, Duration.millis(1)));
+        const beforeTheLimit = yield* wholeOf(client, sessionId);
+        yield* TestClock.adjust("1 millis");
+        yield* playToTheEnd(client, sessionId, follower);
+        const atTheLimit = yield* wholeOf(client, sessionId);
+
+        assert.isNull(beforeTheLimit.turns[0]?.end ?? null);
+        assert.strictEqual(atTheLimit.turns[0]?.end?.reason, "interrupted");
+        // The next message starts a Turn of its own.
+        assert.isTrue(Exit.isSuccess(yield* Effect.exit(send(client, sessionId, stoppedTask))));
       }),
   );
 

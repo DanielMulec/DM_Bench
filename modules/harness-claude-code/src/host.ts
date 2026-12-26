@@ -11,7 +11,7 @@ import type {
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import { Duration, Effect, Stream } from "effect";
+import { Deferred, Duration, Effect, Stream } from "effect";
 import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
@@ -90,61 +90,86 @@ const runTurn =
     Stream.suspend(() => {
       const { end, prompt } = promptOf(start);
       const translation = new Translation(start.message.id, start.resume !== null);
-      let stopped = false;
       return Stream.unwrap(
         Effect.gen(function* () {
-          const running = yield* sdk.query({
-            prompt,
-            options: {
-              cwd: start.workingFolder,
-              ...resumeOptions(start),
-              permissionMode: "default",
-              canUseTool: answerRequests(translation),
-              includePartialMessages: true,
-              // A subagent's text and thinking too, not only its tool calls.
-              forwardSubagentText: true,
-              // Claude Code sends the user's message back under the id it was handed in under.
-              extraArgs: { "replay-user-messages": null },
-            },
-          });
-          // The user's stop, the only input so far: Claude Code is interrupted, so that it
-          // keeps in its conversation that the user stopped it, and the result that follows
-          // ends the Turn as interrupted. When none has come within the limit, the Turn ends
-          // as interrupted all the same.
-          const stopping = inputs.pipe(
+          // The user's stop, the only input so far, taken from the Turn's start on, also
+          // while Claude Code is still starting.
+          const stop = yield* Deferred.make<void>();
+          yield* inputs.pipe(
             Stream.take(1),
-            Stream.mapEffect(() =>
-              Effect.gen(function* () {
-                stopped = true;
-                translation.stopped();
-                yield* Effect.forkChild(
-                  running.interrupt.pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning("Claude Code could not be interrupted.", error.message),
-                    ),
-                  ),
-                );
-                yield* Effect.sleep(stopLimit);
-                return interruptedTurn;
-              }),
+            Stream.runForEach(() =>
+              Effect.andThen(
+                Effect.sync(() => translation.stopped()),
+                Deferred.succeed(stop, undefined),
+              ),
+            ),
+            Effect.forkScoped,
+          );
+          // When Claude Code has not ended the Turn within the limit of the stop, the Turn
+          // ends as interrupted all the same.
+          const deadline = Stream.fromEffect(
+            Deferred.await(stop).pipe(
+              Effect.andThen(Effect.sleep(stopLimit)),
+              Effect.as(interruptedTurn),
             ),
           );
-          // After a stop, Claude Code's messages that end without a result, or fail, end the
-          // Turn as interrupted too.
-          const reported = running.messages.pipe(
-            Stream.flatMap((message) => Stream.fromIterable(translation.read(message))),
-            Stream.catch((error) => (stopped ? Stream.empty : failedTurn(error.message))),
-            Stream.concat(
-              Stream.suspend(() => (stopped ? Stream.make(interruptedTurn) : Stream.empty)),
-            ),
-          );
-          return Stream.merge(reported, stopping, { haltStrategy: "left" });
+          return Stream.merge(claudeCodeTurn(sdk, start, prompt, translation, stop), deadline, {
+            haltStrategy: "left",
+          });
         }),
-      ).pipe(
-        Stream.catch((error) => failedTurn(error.message)),
-        Stream.ensuring(Effect.sync(() => end())),
-      );
+      ).pipe(Stream.ensuring(Effect.sync(() => end())));
     });
+
+// Claude Code's Turn: its messages, translated. A stop interrupts it, so that Claude Code
+// keeps in its conversation that the user stopped it, and the result that follows ends the
+// Turn as interrupted; so do messages that end without a result after a stop.
+const claudeCodeTurn = (
+  sdk: AgentSdk,
+  start: TurnStart,
+  prompt: AsyncIterable<SDKUserMessage>,
+  translation: Translation,
+  stop: Deferred.Deferred<void>,
+): Stream.Stream<HarnessReport> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const running = yield* sdk.query({
+        prompt,
+        options: {
+          cwd: start.workingFolder,
+          ...resumeOptions(start),
+          permissionMode: "default",
+          canUseTool: answerRequests(translation),
+          includePartialMessages: true,
+          // A subagent's text and thinking too, not only its tool calls.
+          forwardSubagentText: true,
+          // Claude Code sends the user's message back under the id it was handed in under.
+          extraArgs: { "replay-user-messages": null },
+        },
+      });
+      yield* Deferred.await(stop).pipe(
+        Effect.andThen(running.interrupt),
+        Effect.catch((error) =>
+          Effect.logWarning("Claude Code could not be interrupted.", error.message),
+        ),
+        Effect.forkScoped,
+      );
+      return running.messages.pipe(
+        Stream.flatMap((message) => Stream.fromIterable(translation.read(message))),
+        Stream.catch((error) =>
+          translation.isStopped
+            ? Stream.fromEffectDrain(
+                Effect.logWarning("Claude Code failed after the user stopped it.", error.message),
+              )
+            : failedTurn(error.message),
+        ),
+        Stream.concat(
+          Stream.suspend(() =>
+            translation.isStopped ? Stream.make(interruptedTurn) : Stream.empty,
+          ),
+        ),
+      );
+    }),
+  ).pipe(Stream.catch((error) => failedTurn(error.message)));
 
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */

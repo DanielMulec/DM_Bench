@@ -179,9 +179,9 @@ const startOf = (options: {
  * that resumed the same conversation at the same place, and fails when the recording has no
  * such query. It reads each message handed in where the recording took one and fails when
  * that message is not the recorded one, asks the Harness Adapter about a tool where Claude
- * Code asked and fails when the answer is not the recorded one, waits for each call the
- * Harness Adapter made where the recording holds it and fails when the call is another, and
- * delivers the recorded messages at their times. A call the recording does not hold changes
+ * Code asked and fails when the answer is not the recorded one, waits for the Harness
+ * Adapter's call where the recording holds one, and delivers the recorded messages at their
+ * times. A call the recording does not hold changes
  * nothing in what it delivers.
  */
 export const replayRecording = (name: string): AgentSdk => {
@@ -253,17 +253,6 @@ export const replayRecording = (name: string): AgentSdk => {
                 ),
         );
       };
-      // Waits for the Harness Adapter's next call where the recording holds one.
-      const called = (recorded: Call) =>
-        Effect.flatMap(Queue.take(calls), (call): Effect.Effect<void, AgentSdkFailed> =>
-          call === recorded
-            ? Effect.void
-            : Effect.fail(
-                new AgentSdkFailed({
-                  message: `The recording was called ${recorded} and is called ${call}.`,
-                }),
-              ),
-        );
       const play = (entry: Played): Stream.Stream<SDKMessage, AgentSdkFailed> => {
         if ("in" in entry) {
           return Stream.fromEffectDrain(take(entry.in));
@@ -271,7 +260,8 @@ export const replayRecording = (name: string): AgentSdk => {
         if ("call" in entry) {
           // The time until the call is the caller's; what follows it is timed from it.
           played = Math.max(played, entry.t);
-          return Stream.fromEffectDrain(called(entry.call));
+          // The interrupt is the only call so far.
+          return Stream.fromEffectDrain(Queue.take(calls));
         }
         const wait = Duration.millis(Math.max(0, entry.t - played));
         played = Math.max(played, entry.t);

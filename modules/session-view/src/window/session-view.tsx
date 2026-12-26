@@ -16,7 +16,7 @@ import { useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { makeSessionAtoms, shownSession, turnRunning } from "../client.ts";
-import type { NotSent, NotTaken, ShownEntry } from "../client.ts";
+import type { ConnectionFailure, NotSent, ShownEntry } from "../client.ts";
 import { TurnView } from "./turn.tsx";
 
 // The user's message, on the right. Until the Host's copy takes its place under the same
@@ -53,13 +53,13 @@ const Entry = ({ entry }: { readonly entry: ShownEntry }) =>
     <TurnView shown={entry} />
   );
 
-/** What the user asked that the Host did not take, and why. */
-type NotDone =
+/** A Client Request of the message box that was not carried out, and why. */
+type FailedRequest =
   | { readonly _tag: "NotSent"; readonly why: NotSent }
-  | { readonly _tag: "NotStopped"; readonly why: NotTaken };
+  | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure };
 
-const notDoneText = (notDone: NotDone): string => {
-  const { why } = notDone;
+const failedRequestText = (failed: FailedRequest): string => {
+  const { why } = failed;
   switch (why._tag) {
     case "Refused":
       return text(`session.refused.${why.reason}`);
@@ -67,7 +67,7 @@ const notDoneText = (notDone: NotDone): string => {
       return text("problem.hostRefused", { detail: why.detail });
     case "NotReached":
       return text(
-        notDone._tag === "NotSent"
+        failed._tag === "NotSent"
           ? "session.notSent.unreachable"
           : "session.notStopped.unreachable",
       );
@@ -95,7 +95,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const send = useAtomSet(atoms.send, { mode: "promiseExit" });
     const stopTurn = useAtomSet(atoms.stop, { mode: "promiseExit" });
     const [draft, setDraft] = useState("");
-    const [notDone, setNotDone] = useState<NotDone | undefined>(undefined);
+    const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const running = turnRunning(record, pending);
 
     const submit = async () => {
@@ -105,21 +105,21 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         return;
       }
       setDraft("");
-      setNotDone(undefined);
+      setFailed(undefined);
       const sent = await send(message);
       if (Exit.isFailure(sent)) {
         // A message that was not sent returns to the message box, with the reason, unless
         // the user has begun another one there.
         setDraft((current) => (current === "" ? message : current));
-        setNotDone({ _tag: "NotSent", why: failureOf(sent) });
+        setFailed({ _tag: "NotSent", why: failureOf(sent) });
       }
     };
 
     const stop = async () => {
-      setNotDone(undefined);
+      setFailed(undefined);
       const stopped = await stopTurn();
       if (Exit.isFailure(stopped)) {
-        setNotDone({ _tag: "NotStopped", why: failureOf(stopped) });
+        setFailed({ _tag: "NotStopped", why: failureOf(stopped) });
       }
     };
 
@@ -148,9 +148,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             void submit();
           }}
         >
-          {notDone === undefined ? null : (
+          {failed === undefined ? null : (
             <p role="alert" className="text-sm text-destructive">
-              {notDoneText(notDone)}
+              {failedRequestText(failed)}
             </p>
           )}
           {running ? (

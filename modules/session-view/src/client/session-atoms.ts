@@ -13,15 +13,17 @@ import { Atom } from "effect/reactivity";
 import type { PendingMessage } from "./shown-session.ts";
 
 /**
- * Why the Host did not take what the user asked: it refused the access, or it could not be
- * reached; in the words they were reported in.
+ * Why a Client Request did not reach the Host: the Host refused the access, or it could not
+ * be reached; in the words they were reported in.
  */
-export type NotTaken =
+export type ConnectionFailure =
   | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
-/** Why a message was not sent: the Host refused it for a reason of its own, or did not take it. */
-export type NotSent = { readonly _tag: "Refused"; readonly reason: SendRefusal } | NotTaken;
+/** Why a message was not sent: the Host refused it for a reason of its own, or it did not reach the Host. */
+export type NotSent =
+  | { readonly _tag: "Refused"; readonly reason: SendRefusal }
+  | ConnectionFailure;
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
@@ -40,10 +42,10 @@ export const turnRunning = (
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
-const notTakenOf = (failure: {
+const connectionFailureOf = (failure: {
   readonly _tag: "AccessRefused" | "RpcClientError";
   readonly message: string;
-}): NotTaken =>
+}): ConnectionFailure =>
   failure._tag === "AccessRefused"
     ? { _tag: "AccessRefused", detail: failure.message }
     : { _tag: "NotReached", detail: failure.message };
@@ -55,7 +57,7 @@ const notSentOf = (
 ): NotSent =>
   failure._tag === "SendRefused"
     ? { _tag: "Refused", reason: failure.reason }
-    : notTakenOf(failure);
+    : connectionFailureOf(failure);
 
 const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   // Followed while the Session is shown.
@@ -95,7 +97,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   const stop = Atom.keepAlive(
     runtime.fn(() =>
       Effect.flatMap(connection, ({ client }) =>
-        client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(notTakenOf)),
+        client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(connectionFailureOf)),
       ),
     ),
   );

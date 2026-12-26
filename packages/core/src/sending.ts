@@ -81,12 +81,14 @@ export class Sending extends Context.Service<
           Effect.asVoid,
         ),
       );
-      // The last Turn of each Session, which a new Turn waits for: a Turn's end is saved
-      // before its Harness Adapter has stopped what it ran.
-      const lastTurns = new Map<SessionId, Fiber.Fiber<void>>();
-      // The inputs of each Session's running Turn, from the moment its message is saved, so
-      // that an input that arrives while the Turn starts waits for it.
-      const turnInputs = new Map<SessionId, Queue.Queue<TurnInput>>();
+      // The last Turn of each Session, from the moment its message is saved: its fiber, which
+      // a new Turn waits for, since a Turn's end is saved before its Harness Adapter has
+      // stopped what it ran; and its inputs, where an input that arrives while the Turn
+      // starts waits for it.
+      const lastTurns = new Map<
+        SessionId,
+        { readonly fiber: Fiber.Fiber<void>; readonly inputs: Queue.Queue<TurnInput> }
+      >();
       // One message at a time is checked and saved, so that two cannot start two Turns; a
       // stop waits for a message before it, so that it reaches the Turn that message started.
       const taking = yield* Semaphore.make(1);
@@ -158,7 +160,7 @@ export class Sending extends Context.Service<
             ),
           );
         const sessionId = message.sessionId;
-        const before = lastTurns.get(sessionId);
+        const before = lastTurns.get(sessionId)?.fiber;
         const inputs = yield* Queue.unbounded<TurnInput>();
         const turnRun = runTurn({
           sessionId: message.sessionId,
@@ -177,14 +179,10 @@ export class Sending extends Context.Service<
           running,
           before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
         );
-        lastTurns.set(sessionId, fiber);
-        turnInputs.set(sessionId, inputs);
+        lastTurns.set(sessionId, { fiber, inputs });
         fiber.addObserver(() => {
-          if (lastTurns.get(sessionId) === fiber) {
+          if (lastTurns.get(sessionId)?.fiber === fiber) {
             lastTurns.delete(sessionId);
-          }
-          if (turnInputs.get(sessionId) === inputs) {
-            turnInputs.delete(sessionId);
           }
         });
       });
@@ -196,10 +194,10 @@ export class Sending extends Context.Service<
       const stop = (sessionId: SessionId) =>
         taking.withPermit(
           Effect.suspend(() => {
-            const inputs = turnInputs.get(sessionId);
-            return inputs === undefined
+            const last = lastTurns.get(sessionId);
+            return last === undefined
               ? Effect.void
-              : Queue.offer(inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
+              : Queue.offer(last.inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
           }),
         );
 
