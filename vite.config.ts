@@ -67,6 +67,8 @@ export default defineConfig({
       "dm-bench/no-own-text-attribute": "error",
       // No code outside a Harness Adapter's package names a Harness (ADRs 0003 and 0010).
       "dm-bench/no-harness-name": "error",
+      // Every comment that switches off a rule says why.
+      "dm-bench/require-suppression-reason": "error",
       // Cognitive complexity from the plugin, whose own cyclomatic count is set out of reach:
       // it counts every `case`. Cyclomatic complexity from oxlint's rule, where the
       // "modified" variant counts a whole `switch` once.
@@ -96,6 +98,11 @@ export default defineConfig({
       {
         files: ["**/*.test.ts", "**/*.test.tsx"],
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
+      },
+      {
+        // No test waits on real time, as a trial: in the test files and their support files.
+        files: ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"],
+        rules: { "dm-bench/no-real-time-wait-in-tests": "error" },
       },
       {
         // Effect marks its RPC, socket, HTTP, SQL, file system, Node runtime and atom modules
