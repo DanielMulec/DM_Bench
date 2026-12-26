@@ -299,16 +299,26 @@ const askOptions = (sdk: AgentSdk): Effect.Effect<OptionsAnswer | null> =>
     ),
   );
 
-// The Turn's own start-up answer, which replaces what the Host kept; a Turn whose Claude Code
-// gives none, as one that does not start, leaves it as it is.
-const turnStartUp = (running: AgentQuery): Stream.Stream<HarnessReport> =>
-  Stream.fromEffect(running.startUpAnswer).pipe(
-    Stream.map((answer): HarnessReport => ({
-      _tag: "OptionsAnswered",
-      answer: optionsAnswerOf(answer),
-    })),
-    Stream.catch(() => Stream.empty),
-  );
+// The Turn's own start-up answer, which replaces what the Host kept, reported once, before the
+// reports of the first message Claude Code delivers after it, and so before the Turn's end. A
+// Turn whose Claude Code gives none, as one that does not start, leaves the kept one as it is.
+const withStartUp = (running: AgentQuery) => {
+  let told = false;
+  return (reports: ReadonlyArray<HarnessReport>): Stream.Stream<HarnessReport> =>
+    Stream.unwrap(
+      Effect.map(running.startUpAnswer, (answer) => {
+        if (told || Option.isNone(answer)) {
+          return Stream.fromIterable(reports);
+        }
+        told = true;
+        const answered: HarnessReport = {
+          _tag: "OptionsAnswered",
+          answer: optionsAnswerOf(answer.value),
+        };
+        return Stream.fromIterable([answered, ...reports]);
+      }),
+    );
+};
 
 const interruptedTurn: HarnessReport = {
   _tag: "TurnEnded",
@@ -476,10 +486,10 @@ const claudeCodeTurn = (
         ),
         Effect.forkScoped,
       );
+      const startedUp = withStartUp(running);
       return running.messages.pipe(
-        Stream.flatMap((message) => Stream.fromIterable(translation.read(message))),
+        Stream.flatMap((message) => startedUp(translation.read(message))),
         Stream.merge(requests, { haltStrategy: "left" }),
-        Stream.merge(turnStartUp(running), { haltStrategy: "left" }),
         Stream.catch((error) =>
           translation.isStopped
             ? Stream.fromEffectDrain(

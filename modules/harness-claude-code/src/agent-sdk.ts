@@ -66,8 +66,11 @@ const decodeStartUp = (answer: unknown) =>
 
 /** A query of Claude Code that runs: what it delivers, and the calls it takes meanwhile. */
 export interface AgentQuery {
-  /** Claude Code's start-up answer, which it gives as it starts, before any message. */
-  readonly startUpAnswer: Effect.Effect<StartUpAnswer, AgentSdkFailed>;
+  /**
+   * Claude Code's start-up answer once it has given it, which it does as it starts, before
+   * its first message; none before, and none when it gave none that is read.
+   */
+  readonly startUpAnswer: Effect.Effect<Option.Option<StartUpAnswer>>;
   /** The messages Claude Code delivers, in their order. */
   readonly messages: Stream.Stream<SDKMessage, AgentSdkFailed>;
   /**
@@ -189,7 +192,8 @@ const claudeProcess = () => {
 };
 
 // Starts the user's installed Claude Code on a query, tracked from its start, so that closing
-// the scope ends it within a limited time, also while it starts.
+// the scope ends it within a limited time, also while it starts; with the query, the wait for
+// its start-up answer.
 const startQuery = (searchPath: () => string | undefined) =>
   Effect.fnUntraced(function* (params: QueryParams) {
     const executable = yield* installedClaude(searchPath);
@@ -224,11 +228,17 @@ const startQuery = (searchPath: () => string | undefined) =>
         ? error
         : new AgentSdkFailed({ message: `${error.message}\n${stderr}` });
     };
-    return {
-      startUpAnswer: Effect.tryPromise({
-        try: () => running.initializationResult(),
-        catch: withStderr,
-      }).pipe(Effect.flatMap(decodeStartUp)),
+    // The start-up answer is taken as the Agent SDK resolves it, before it delivers the
+    // message that follows it; one that does not fit is not read.
+    let startedUp = Option.none<StartUpAnswer>();
+    running.initializationResult().then(
+      (answer) => {
+        startedUp = Schema.decodeOption(StartUpAnswer)(answer);
+      },
+      () => {},
+    );
+    const agentQuery: AgentQuery = {
+      startUpAnswer: Effect.sync(() => startedUp),
       messages: Stream.fromAsyncIterable(running, withStderr),
       interrupt: Effect.tryPromise({ try: () => running.interrupt(), catch: failed }).pipe(
         Effect.asVoid,
@@ -237,7 +247,14 @@ const startQuery = (searchPath: () => string | undefined) =>
         Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
           Effect.asVoid,
         ),
-    } satisfies AgentQuery;
+    };
+    return {
+      agentQuery,
+      awaitStartUp: Effect.tryPromise({
+        try: () => running.initializationResult(),
+        catch: withStderr,
+      }).pipe(Effect.flatMap(decodeStartUp)),
+    };
   });
 
 // A prompt that hands Claude Code no message and stays open until the scope closes.
@@ -259,11 +276,11 @@ const silentPrompt = Effect.gen(function* () {
 export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => {
   const start = startQuery(searchPath);
   return {
-    query: start,
+    query: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery),
     startUp: Effect.scoped(
       Effect.gen(function* () {
-        const running = yield* start({ prompt: yield* silentPrompt, options: {} });
-        return yield* running.startUpAnswer;
+        const { awaitStartUp } = yield* start({ prompt: yield* silentPrompt, options: {} });
+        return yield* awaitStartUp;
       }),
     ),
   };

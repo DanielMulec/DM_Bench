@@ -365,10 +365,12 @@ const pickChecks = (result: JourneyResult): ReadonlyArray<Check> => {
     ...streamChecks(result),
     [
       "Claude Code declared the picked Model and thinking level",
-      result.declaredAtStart?.declared.options.some(
-        ({ id, values }) =>
-          id === modelOption && values.some((value) => value.id === cheapestModel),
-      ) === true,
+      Object.entries(picks).every(
+        ([option, picked]) =>
+          result.declaredAtStart?.declared.options.some(
+            ({ id, values }) => id === option && values.some((value) => value.id === picked),
+          ) === true,
+      ),
     ],
     completedTurn(result),
     [

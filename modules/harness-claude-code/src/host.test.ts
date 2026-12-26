@@ -3251,6 +3251,72 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
       }),
   );
 
+  it.effect("a Turn's own start-up answer replaces a kept one that offered other Models", () =>
+    Effect.gen(function* () {
+      // Asked without a message, Claude Code was signed in; at the Turn, it is not.
+      const sdk: AgentSdk = {
+        startUp: replayRecording(pickedModel).startUp,
+        query: replayRecording(notSignedIn).query,
+      };
+      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
+      const sessionId = yield* startSession(client, notSignedIn);
+      const settings = yield* followSettings(client, sessionId);
+      const kept = yield* settings.until(declaresOptions);
+
+      const follower = yield* follow(client, sessionId);
+      yield* send(client, sessionId, recordedOf(notSignedIn).message);
+      yield* playToTheEnd(client, sessionId, follower);
+      const replaced = yield* settings.until(
+        (told) => valuesOf(told, modelOption)?.length !== valuesOf(kept, modelOption)?.length,
+      );
+
+      assert.deepStrictEqual(
+        valuesOf(kept, modelOption),
+        offeredModels(pickedModel).map(({ value }) => value),
+      );
+      assert.deepStrictEqual(
+        valuesOf(replaced, modelOption),
+        offeredModels(notSignedIn).map(({ value }) => value),
+      );
+    }),
+  );
+
+  it.effect(
+    "a picked Model no longer offered goes back to Default and keeps a thinking level Default has, which can still be changed",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { recording: pickedModel }));
+            const sessionId = yield* newSession(client);
+            yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+            yield* client.ChangeSessionSettings({
+              sessionId,
+              picks: { [modelOption]: "claude-opus-4-8", [thinkingLevelOption]: "low" },
+            });
+            return sessionId;
+          }),
+        );
+
+        // Not signed in, Claude Code no longer offers the Model picked.
+        const client = yield* connect(yield* hostOn(dataFolder, { recording: notSignedIn }));
+        const fallen = yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+        const changed = yield* Effect.exit(
+          client.ChangeSessionSettings({ sessionId, picks: { [thinkingLevelOption]: "high" } }),
+        );
+        const after = yield* settingsOf(client, sessionId);
+
+        assert.deepStrictEqual(fallen.settings.picks, { [thinkingLevelOption]: "low" });
+        assert.deepStrictEqual(
+          valuesOf(fallen, thinkingLevelOption),
+          modelOf(notSignedIn, "default")?.supportedEffortLevels,
+        );
+        assert.isTrue(Exit.isSuccess(changed));
+        assert.deepStrictEqual(after.settings.picks, { [thinkingLevelOption]: "high" });
+      }),
+  );
+
   it.effect(
     "with Claude Code missing, declares no Harness Option, the Session's settings open, and a sent message ends its Turn as before",
     () =>

@@ -24,7 +24,7 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Clock, Deferred, Duration, Effect, Queue, Schema, Stream } from "effect";
+import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -259,32 +259,35 @@ interface RecordedQuery {
   readonly entries: ReadonlyArray<Played>;
 }
 
-// The queries of a recording, each with the lines that follow its start. A line before the
-// first start belongs to no query, and the recording is refused whole; only the start-up
-// answer Claude Code gave without a message comes before it.
-const queriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedQuery> =>
-  entries.reduce<Array<{ start: QueryStart; entries: Array<Played> }>>((queries, entry) => {
+interface Recorded {
+  /** The start-up answer Claude Code gave without a message, if the recording holds one. */
+  readonly asked: StartUpEntry | undefined;
+  readonly queries: ReadonlyArray<RecordedQuery>;
+}
+
+// The start-up answer Claude Code gave without a message, which comes first if the recording
+// holds one, and the queries of a recording, each with the lines that follow its start. Any
+// other line before the first start belongs to no query, and the recording is refused whole.
+const recordedOf = (entries: ReadonlyArray<Entry>): Recorded => {
+  const [first, ...rest] = entries;
+  const asked = first !== undefined && "startUp" in first ? first : undefined;
+  const queries = (asked === undefined ? entries : rest).reduce<
+    Array<{ start: QueryStart; entries: Array<Played> }>
+  >((found, entry) => {
     if ("query" in entry) {
-      queries.push({ start: entry.query, entries: [] });
-      return queries;
+      found.push({ start: entry.query, entries: [] });
+      return found;
     }
-    const last = queries.at(-1);
-    if (last === undefined && "startUp" in entry) {
-      return queries;
-    }
+    const last = found.at(-1);
     if (last === undefined) {
       throw new Error(
         `A recording's line comes before its first query line: ${JSON.stringify(entry)}`,
       );
     }
     last.entries.push(entry);
-    return queries;
+    return found;
   }, []);
-
-// The start-up answer Claude Code gave without a message, which comes before the first query.
-const askedStartUp = (entries: ReadonlyArray<Entry>): StartUpEntry | undefined => {
-  const first = entries.find((entry) => "query" in entry || "startUp" in entry);
-  return first !== undefined && "startUp" in first ? first : undefined;
+  return { asked, queries };
 };
 
 const startOf = (options: {
@@ -311,7 +314,7 @@ const startOf = (options: {
  * access starts Claude Code alike; where no call tells them apart, the first of them is given.
  */
 export const recordedSettings = (name: string): SessionSettings => {
-  const [first] = queriesOf(readRecording(name));
+  const [first] = recordedOf(readRecording(name)).queries;
   const setTo = first?.entries.flatMap((entry) =>
     "call" in entry && typeof entry.call === "object" ? [entry.call.setPermissionMode] : [],
   )[0];
@@ -352,9 +355,7 @@ export const recordedSettings = (name: string): SessionSettings => {
  * at its time, and fails when it holds none.
  */
 export const replayRecording = (name: string): AgentSdk => {
-  const recording = readRecording(name);
-  const queries = queriesOf(recording);
-  const asked = askedStartUp(recording);
+  const { asked, queries } = recordedOf(readRecording(name));
   return {
     startUp:
       asked === undefined
@@ -381,7 +382,7 @@ export const replayRecording = (name: string): AgentSdk => {
           Effect.sync(() => made.push(madeNow)),
           Queue.offer(calls, madeNow),
         ).pipe(Effect.asVoid);
-      const startedUp = yield* Deferred.make<StartUpAnswer>();
+      let startedUp = Option.none<StartUpAnswer>();
       const handedIn = prompt[Symbol.asyncIterator]();
       const replaced = new Map<string, string>();
       const replace = (recorded: string | undefined, now: string | undefined) => {
@@ -526,7 +527,12 @@ export const replayRecording = (name: string): AgentSdk => {
         played = Math.max(played, entry.t);
         if ("startUp" in entry) {
           return Stream.fromEffectDrain(
-            Effect.andThen(Effect.sleep(wait), Deferred.succeed(startedUp, entry.startUp)),
+            Effect.andThen(
+              Effect.sleep(wait),
+              Effect.sync(() => {
+                startedUp = Option.some(entry.startUp);
+              }),
+            ),
           );
         }
         if ("ask" in entry) {
@@ -535,7 +541,7 @@ export const replayRecording = (name: string): AgentSdk => {
         return Stream.fromEffect(Effect.as(Effect.sleep(wait), withReplaced(entry.out, replaced)));
       };
       return {
-        startUpAnswer: Deferred.await(startedUp),
+        startUpAnswer: Effect.sync(() => startedUp),
         messages: Stream.fromIterable(entries).pipe(Stream.flatMap(play)),
         interrupt: Effect.andThen(giveUpAsks, call("interrupt")),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
@@ -561,6 +567,7 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
     const started = clock.currentTimeMillisUnsafe();
     const since = () => clock.currentTimeMillisUnsafe() - started;
     entries.push({ query: startOf(params.options) });
+    let startUpWritten = false;
     async function* prompt() {
       for await (const message of params.prompt) {
         entries.push({ t: since(), in: message });
@@ -588,9 +595,13 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           };
     const running = yield* sdk.query({ ...params, prompt: prompt(), options });
     return {
+      // Written where the Harness Adapter first finds it, before the message that follows it.
       startUpAnswer: Effect.tap(running.startUpAnswer, (answer) =>
         Effect.sync(() => {
-          entries.push({ t: since(), startUp: answer });
+          if (Option.isSome(answer) && !startUpWritten) {
+            startUpWritten = true;
+            entries.push({ t: since(), startUp: answer.value });
+          }
         }),
       ),
       messages: running.messages.pipe(

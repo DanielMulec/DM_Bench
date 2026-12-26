@@ -29,8 +29,10 @@ const optionName = (option: HarnessOption): string => {
   }
 };
 
-// The value of the choice list's Default, which no value of the Harness has.
-const onDefault = "";
+// The choice list names a value of the Harness by its place, so that no id of the Harness's,
+// not even an empty one, can stand for Default, which has a name of its own.
+const onDefault = "default";
+const placeOf = (index: number) => `value-${index}`;
 
 const selectClass = "rounded-md border border-border bg-background px-2 py-1 disabled:opacity-50";
 
@@ -49,17 +51,20 @@ const OptionPicker = ({
     aria-label={optionName(option)}
     aria-description={lockedBecause}
     title={lockedBecause}
-    value={picked ?? onDefault}
+    value={
+      picked === undefined ? onDefault : placeOf(option.values.findIndex(({ id }) => id === picked))
+    }
     disabled={lockedBecause !== undefined}
     onChange={(event) => {
-      const value = option.values.find(({ id }) => id === event.target.value)?.id ?? null;
+      const value =
+        option.values.find((_, index) => placeOf(index) === event.target.value)?.id ?? null;
       onChange({ picks: { [option.id]: value } });
     }}
     className={selectClass}
   >
     <option value={onDefault}>{text("session.option.default")}</option>
-    {option.values.map((value) => (
-      <option key={value.id} value={value.id}>
+    {option.values.map((value, index) => (
+      <option key={placeOf(index)} value={placeOf(index)}>
         {value.name}
       </option>
     ))}

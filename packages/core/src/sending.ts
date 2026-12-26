@@ -29,6 +29,7 @@ import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
 import { Settings } from "./settings.ts";
+import type { Declarations } from "./settings.ts";
 import {
   AnswerRefused,
   Deny,
@@ -234,6 +235,32 @@ const picksWith = (picks: OptionPicks, change: SettingsChange["picks"]): OptionP
   return applied;
 };
 
+/**
+ * What the Session is set to with the change: as the change's values are checked, and as it
+ * is saved. A change of the picks starts from the picks as the Client is shown them, each
+ * that is no longer declared on Default, and puts each pick it leaves undeclared back on
+ * Default, as a thinking level the picked Model lacks. Any other change leaves the picks as
+ * saved, also one the Harness does not offer at the moment.
+ */
+const withChange = (
+  current: SessionSettings,
+  change: ChangeOfSession,
+  now: Declarations,
+): { readonly changed: SessionSettings; readonly saved: SessionSettings } => {
+  const changed = new SessionSettings({
+    permissionMode: change.permissionMode ?? current.permissionMode,
+    plan: change.plan ?? current.plan,
+    picks:
+      change.picks === undefined
+        ? current.picks
+        : picksWith(now.settle(current).settings.picks, change.picks),
+  });
+  return {
+    changed,
+    saved: change.picks === undefined ? changed : now.settle(changed).settings,
+  };
+};
+
 const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
   conversation.conversationId === null
     ? null
@@ -322,7 +349,8 @@ export class Sending extends Context.Service<
           settings.of(sessionId),
           Option.match({
             onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
-            onSome: (saved) => Effect.map(settings.settle(saved), (settled) => settled.settings),
+            onSome: (saved) =>
+              Effect.map(settings.declarations, (now) => now.settle(saved).settings),
           }),
         );
 
@@ -469,22 +497,14 @@ export class Sending extends Context.Service<
             "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
           );
         }
-        const changed = new SessionSettings({
-          permissionMode: change.permissionMode ?? current.value.permissionMode,
-          plan: change.plan ?? current.value.plan,
-          picks: picksWith(current.value.picks, change.picks),
-        });
-        const notDeclared = undeclaredIn(change, yield* settings.declaredFor(changed.picks));
+        // One look at what is declared, for the check and the save alike.
+        const now = yield* settings.declarations;
+        const { changed, saved } = withChange(current.value, change, now);
+        const notDeclared = undeclaredIn(change, now.declaredFor(changed.picks));
         if (notDeclared !== undefined) {
           return yield* refuseSettings("notDeclared", notDeclared);
         }
-        // A change of the picks puts each pick it leaves undeclared back on Default, as a
-        // thinking level the picked Model lacks; other picks are saved as they are, also one
-        // the Harness does not offer at the moment.
-        yield* settings.save(
-          change.sessionId,
-          change.picks === undefined ? changed : (yield* settings.settle(changed)).settings,
-        );
+        yield* settings.save(change.sessionId, saved);
       });
 
       // Under the same permit as a message, so that no Turn starts between the check and the

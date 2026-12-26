@@ -74,21 +74,60 @@ const settledPicks = (
   }
 };
 
+/**
+ * What is declared with the answer of the Harness kept at one moment, for any picks; with no
+ * answer kept, no Harness Option is declared.
+ */
+export interface Declarations {
+  /** What the Harness Adapter declares for these picks as they are. */
+  readonly declaredFor: (picks: OptionPicks) => HarnessDeclarations;
+  /**
+   * The settings with each pick that is no longer declared back on Default, with what is
+   * declared for them. With no answer of the Harness kept, the picks stay as saved.
+   */
+  readonly settle: (settings: SessionSettings) => SettingsOfSession;
+}
+
+// What the Harness Adapter declares of itself, its Permission Modes and Plan, with what the
+// answer kept declares.
+const declarationsOf = (
+  fixed: Pick<HarnessDeclarations, "permissionModes" | "plan">,
+  kept: Option.Option<OptionsAnswer>,
+): Declarations => {
+  if (Option.isNone(kept)) {
+    const declared = new HarnessDeclarations(fixed);
+    return {
+      declaredFor: () => declared,
+      settle: (settings) => new SettingsOfSession({ settings, declared }),
+    };
+  }
+  const answer = kept.value;
+  return {
+    declaredFor: (picks) => new HarnessDeclarations({ ...fixed, ...answer.declare(picks) }),
+    settle: (settings) => {
+      const { declared, picks } = settledPicks(settings.picks, answer);
+      return new SettingsOfSession({
+        settings: new SessionSettings({
+          permissionMode: settings.permissionMode,
+          plan: settings.plan,
+          picks,
+        }),
+        declared: new HarnessDeclarations({ ...fixed, ...declared }),
+      });
+    },
+  };
+};
+
 export class Settings extends Context.Service<
   Settings,
   {
     /** What the Session is set to, as saved, if there is such a Session. */
     readonly of: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionSettings>>;
     /**
-     * What the Harness Adapter declares for these picks as they are. With no answer of the
-     * Harness kept, it declares no Harness Option.
+     * What is declared with the answer of the Harness kept now; a check and a save that use
+     * one of these agree on what was declared.
      */
-    readonly declaredFor: (picks: OptionPicks) => Effect.Effect<HarnessDeclarations>;
-    /**
-     * The settings with each pick that is no longer declared back on Default, with what is
-     * declared for them. With no answer of the Harness kept, the picks stay as saved.
-     */
-    readonly settle: (settings: SessionSettings) => Effect.Effect<SettingsOfSession>;
+    readonly declarations: Effect.Effect<Declarations>;
     /** Saves what the Session is set to and tells the Clients after the save. */
     readonly save: (sessionId: SessionId, settings: SessionSettings) => Effect.Effect<void>;
     /**
@@ -160,30 +199,7 @@ export class Settings extends Context.Service<
           );
         }).pipe(Effect.orDie);
 
-      const declaredFor = (picks: OptionPicks) =>
-        Effect.map(
-          Ref.get(kept),
-          Option.match({
-            onNone: () => new HarnessDeclarations(fixed),
-            onSome: (answer) => new HarnessDeclarations({ ...fixed, ...answer.declare(picks) }),
-          }),
-        );
-
-      const settle = (settings: SessionSettings) =>
-        Effect.map(Ref.get(kept), (answer) => {
-          if (Option.isNone(answer)) {
-            return new SettingsOfSession({ settings, declared: new HarnessDeclarations(fixed) });
-          }
-          const { declared, picks } = settledPicks(settings.picks, answer.value);
-          return new SettingsOfSession({
-            settings: new SessionSettings({
-              permissionMode: settings.permissionMode,
-              plan: settings.plan,
-              picks,
-            }),
-            declared: new HarnessDeclarations({ ...fixed, ...declared }),
-          });
-        });
+      const declarations = Effect.map(Ref.get(kept), (answer) => declarationsOf(fixed, answer));
 
       // The picks are replaced whole, under the Harness Adapter whose options they are.
       const writePicks = (sessionId: SessionId, picks: OptionPicks) =>
@@ -222,18 +238,26 @@ export class Settings extends Context.Service<
             ),
         );
 
-      // An answer the Harness gave replaces the one kept, unless it came from the asking and
-      // a Turn's answer, which is newer, came first.
-      const keep = (answer: OptionsAnswer, replacing: boolean) =>
+      // An answer the Harness gave replaces the one kept, and every Client is told, also when
+      // the keeper is interrupted once it has the permit.
+      const keep = (answer: OptionsAnswer, over: (kept: Option.Option<OptionsAnswer>) => boolean) =>
         saving.withPermit(
-          Effect.gen(function* () {
-            if (!replacing && Option.isSome(yield* Ref.get(kept))) {
-              return;
-            }
-            yield* Ref.set(kept, Option.some(answer));
-            yield* PubSub.publish(published, { _tag: "Answered" });
-          }),
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (!over(yield* Ref.get(kept))) {
+                return;
+              }
+              yield* Ref.set(kept, Option.some(answer));
+              yield* PubSub.publish(published, { _tag: "Answered" });
+            }),
+          ),
         );
+
+      // The asking's answer is kept only when no Turn's answer, which is newer, came first.
+      const keepAsked = (answer: OptionsAnswer) => keep(answer, Option.isNone);
+
+      // A Turn's answer replaces whatever is kept.
+      const answered = (answer: OptionsAnswer) => keep(answer, () => true);
 
       // Asks the Harness once in the Host's run, without waiting for its answer.
       const askOnce = Effect.suspend(() => {
@@ -244,7 +268,7 @@ export class Settings extends Context.Service<
         return FiberSet.run(
           asking,
           Effect.flatMap(slot.value.adapter.askOptions, (answer) =>
-            answer === null ? Effect.void : keep(answer, false),
+            answer === null ? Effect.void : keepAsked(answer),
           ),
         ).pipe(Effect.asVoid);
       });
@@ -271,13 +295,15 @@ export class Settings extends Context.Service<
                 },
               ),
             );
-            return Stream.concat(Stream.succeed(first.value), later).pipe(Stream.mapEffect(settle));
+            return Stream.concat(Stream.succeed(first.value), later).pipe(
+              Stream.mapEffect((settings) =>
+                Effect.map(declarations, (now) => now.settle(settings)),
+              ),
+            );
           }),
         );
 
-      const answered = (answer: OptionsAnswer) => keep(answer, true);
-
-      return Settings.of({ of, declaredFor, settle, save, open, answered });
+      return Settings.of({ of, declarations, save, open, answered });
     }),
   );
 }

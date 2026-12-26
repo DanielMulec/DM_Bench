@@ -36,18 +36,17 @@ const thinkingLevelsOf = (model: Model | undefined): ReadonlyArray<EffortLevel> 
 /**
  * What Claude Code's start-up answer declares for a Session's picks: the Models in Claude
  * Code's order under its names, and the thinking levels of the Model picked, or of Claude
- * Code's own when none is picked; a Model without thinking levels has no thinking level
- * option. "Approve for me" is not run by a Model that does not report that it can run auto
- * mode.
+ * Code's own when none is picked or the one picked is no longer offered, which is Default; a
+ * Model without thinking levels has no thinking level option. "Approve for me" is not run by a
+ * Model that does not report that it can run auto mode.
  */
 export const optionsAnswerOf = (answer: StartUpAnswer): OptionsAnswer => {
   const models = answer.models.filter(({ value }) => value !== defaultModel);
+  const onDefault = answer.models.find(({ value }) => value === defaultModel);
   return {
     declare: (picks: OptionPicks): DeclaredOptions => {
       const picked = picks[modelOption];
-      const model = answer.models.find(({ value }) =>
-        picked === undefined ? value === defaultModel : value === picked && value !== defaultModel,
-      );
+      const model = models.find(({ value }) => value === picked) ?? onDefault;
       const levels = thinkingLevelsOf(model);
       return {
         options: [

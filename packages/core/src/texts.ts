@@ -64,7 +64,7 @@ const english = {
     "A Turn is running. The Model, the thinking level, the Permission Mode and Plan can be changed when it has ended.",
   "session.settingsRefused.sessionNotFound": "Not changed: the Host no longer has this Session.",
   "session.settingsRefused.turnRunning": "Not changed: a Turn is still running in this Session.",
-  "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that setting.",
+  "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that choice.",
   "session.notChanged.unreachable":
     "Not changed: DM Bench cannot reach its Host. Change it again when it is back.",
   "session.request": "Request",

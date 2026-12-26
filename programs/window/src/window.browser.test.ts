@@ -1667,6 +1667,15 @@ const declaredNames = (
   option: "model" | "thinkingLevel",
 ) => told.declared.options.find(({ id }) => id === option)?.values.map(({ name }) => name) ?? [];
 
+// The name the Host declares for a value of a Harness Option.
+const nameOf = (
+  told: Awaited<ReturnType<typeof settingsTold>>,
+  option: "model" | "thinkingLevel",
+  value: string,
+) =>
+  told.declared.options.find(({ id }) => id === option)?.values.find(({ id }) => id === value)
+    ?.name ?? "";
+
 describe("the Model and the thinking level in the message box", () => {
   it("draws no picker until the Harness has said what it has, then one for the Model and one for the thinking level, each with Default first and then what the Harness declares, in its order and under its names", async () => {
     const host = await startHost({ recording: pickedModel });
@@ -1680,9 +1689,9 @@ describe("the Model and the thinking level in the message box", () => {
 
     const told = await untilDeclared(host, sessionIdIn(address()));
 
-    await expect.element(modelIn(window)).toHaveValue("");
-    await expect.element(thinkingLevelIn(window)).toHaveValue("");
     const onDefault = text("session.option.default");
+    await expect.element(modelIn(window)).toHaveDisplayValue(onDefault);
+    await expect.element(thinkingLevelIn(window)).toHaveDisplayValue(onDefault);
     expect(offeredIn(all, text("session.model"))).toEqual([
       onDefault,
       ...declaredNames(told, "model"),
@@ -1706,21 +1715,22 @@ describe("the Model and the thinking level in the message box", () => {
     const sessionId = sessionIdIn(address());
     const told = await untilDeclared(host, sessionId);
     const levels = told.declared.options.find(({ id }) => id === "thinkingLevel")?.values ?? [];
-    const highest = levels.at(-1)?.id ?? "";
+    const highest = levels.at(-1)?.name ?? "";
     // The recording's Model has no thinking levels and does not report that it can run
     // "Approve for me".
     const { picks } = await commands.recordedSettings(pickedModel);
     const withoutLevels = picks["model"] ?? "";
+    const withoutLevelsName = nameOf(told, "model", withoutLevels);
     const approveForMe = window.getByRole("option", {
       name: text("session.permissionMode.approveForMe"),
     });
 
     await thinkingLevelIn(window).selectOptions(highest);
-    await expect.element(thinkingLevelIn(window)).toHaveValue(highest);
+    await expect.element(thinkingLevelIn(window)).toHaveDisplayValue(highest);
     await expect.element(approveForMe).toBeEnabled();
-    await modelIn(window).selectOptions(withoutLevels);
+    await modelIn(window).selectOptions(withoutLevelsName);
 
-    await expect.element(modelIn(window)).toHaveValue(withoutLevels);
+    await expect.element(modelIn(window)).toHaveDisplayValue(withoutLevelsName);
     await expect.poll(() => thinkingLevelIn(window).query()).toBeNull();
     await expect.element(approveForMe).toBeDisabled();
     await expect
@@ -1729,7 +1739,9 @@ describe("the Model and the thinking level in the message box", () => {
     expect((await settingsOfSession(host, sessionId))?.picks).toEqual({ model: withoutLevels });
 
     await modelIn(window).selectOptions(text("session.option.default"));
-    await expect.element(thinkingLevelIn(window)).toHaveValue("");
+    await expect
+      .element(thinkingLevelIn(window))
+      .toHaveDisplayValue(text("session.option.default"));
     await expect.element(approveForMe).toBeEnabled();
     expect(offeredIn(all, text("session.thinkingLevel"))).toHaveLength(levels.length + 1);
     expect((await settingsOfSession(host, sessionId))?.picks).toEqual({});
@@ -1743,12 +1755,14 @@ describe("the Model and the thinking level in the message box", () => {
     await expect.element(permissionModeIn(window)).toBeVisible();
     const sessionId = sessionIdIn(address());
     const told = await untilDeclared(host, sessionId);
-    const picked = told.declared.options.find(({ id }) => id === "model")?.values.at(-1)?.id ?? "";
+    const picked = told.declared.options.find(({ id }) => id === "model")?.values.at(-1);
+    const pickedName = picked?.name ?? "";
 
-    await modelIn(window).selectOptions(picked);
-    await expect.element(modelIn(window)).toHaveValue(picked);
+    await modelIn(window).selectOptions(pickedName);
+    await expect.element(modelIn(window)).toHaveDisplayValue(pickedName);
+    expect((await settingsOfSession(host, sessionId))?.picks).toEqual({ model: picked?.id });
     await reload();
-    await expect.element(modelIn(window)).toHaveValue(picked);
+    await expect.element(modelIn(window)).toHaveDisplayValue(pickedName);
 
     await commands.stopHost(host.url);
     const again = await startHost({
@@ -1759,15 +1773,18 @@ describe("the Model and the thinking level in the message box", () => {
     });
     const reopened = openWindow(addressOf(await hostIdOf(again), sessionId));
     await untilDeclared(again, sessionId);
-    await expect.element(modelIn(reopened.window)).toHaveValue(picked);
+    await expect.element(modelIn(reopened.window)).toHaveDisplayValue(pickedName);
   });
 
   it("greys out the pickers with the reason while a Turn runs, and the Turn runs on the picked Model", async () => {
-    const { playUntil, window } = await sessionInWindow({
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: pickedModel,
     });
     const { picks } = await commands.recordedSettings(pickedModel);
-    await expect.element(modelIn(window)).toHaveValue(picks["model"] ?? "");
+    const told = await settingsTold(host, sessionId());
+    await expect
+      .element(modelIn(window))
+      .toHaveDisplayValue(nameOf(told, "model", picks["model"] ?? ""));
     await sendIn(window, await commands.recordedMessage(pickedModel));
     const reason = text("session.settings.turnRunning");
 
