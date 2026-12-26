@@ -50,6 +50,8 @@ export interface ToolAsk {
   /** The input of the tool call, as Claude Code gives it. */
   readonly input: unknown;
   readonly toolUseID: string;
+  /** Claude Code's own id of the ask. */
+  readonly requestId?: string | undefined;
   /** Claude Code's own sentence for what it asks. */
   readonly title?: string | undefined;
   /** Claude Code's own reason for asking. */
@@ -225,12 +227,14 @@ interface OpenToolCall {
 
 interface OpenRequest {
   readonly id: SessionItemId;
+  readonly rawId: string | null;
   readonly permission: Permission;
   readonly subagent: SubagentOfItem | null;
 }
 
-const presentOrNull = (text: string | undefined): string | null =>
-  text === undefined || text.trim().length === 0 ? null : text;
+// Claude Code's own words, or null when it gave none.
+const presentOrNull = (text: unknown): string | null =>
+  typeof text === "string" && text.trim().length > 0 ? text : null;
 
 /** Reads Claude Code's messages of one Turn, whose user message has the id `messageId`. */
 export class Translation {
@@ -247,6 +251,8 @@ export class Translation {
   readonly #refused = new Set<string>();
   // The Harness Requests still open, by Claude Code's own id of their tool call.
   readonly #requests = new Map<string, OpenRequest>();
+  // Who waits for a tool call to be read, by Claude Code's own id of the tool call.
+  readonly #toolCallReaders = new Map<string, Array<() => void>>();
   // The tool calls whose request Claude Code gave up before the user answered, as on a stop.
   readonly #withdrawn = new Set<string>();
   readonly #resumed: boolean;
@@ -279,14 +285,31 @@ export class Translation {
   }
 
   /**
+   * Settles once Claude Code's message with the tool call `toolUseId` has been read: Claude
+   * Code may ask about a tool call before its message is read.
+   */
+  toolCallRead(toolUseId: string): Promise<void> {
+    if (this.#toolCalls.has(toolUseId)) {
+      return Promise.resolve();
+    }
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#toolCallReaders.set(toolUseId, [
+      ...(this.#toolCallReaders.get(toolUseId) ?? []),
+      resolve,
+    ]);
+    return promise;
+  }
+
+  /**
    * Opens the Harness Request for what Claude Code asked about a tool: a permission, about
-   * the tool call Claude Code named, from the agent that made that call.
+   * the tool call Claude Code named, from the agent that made that call. What it was asked
+   * is read from the ask itself, since an Allow runs the input of the ask.
    */
   requestOpened(ask: ToolAsk): ItemReported {
     const call = this.#toolCalls.get(ask.toolUseID);
     const permission = new Permission({
       tool: ask.tool,
-      asked: call?.call.asked ?? askedOf(ask.input),
+      asked: askedOf(ask.input),
       toolCall: call?.id ?? toolItemId(this.#conversation, ask.toolUseID),
       sentence: presentOrNull(ask.title),
       reason: presentOrNull(ask.decisionReason),
@@ -295,6 +318,7 @@ export class Translation {
     });
     const request: OpenRequest = {
       id: requestItemId(this.#conversation, ask.toolUseID),
+      rawId: presentOrNull(ask.requestId),
       permission,
       subagent: call?.subagent ?? null,
     };
@@ -338,7 +362,7 @@ export class Translation {
   #requestItem(request: OpenRequest, closing: ItemReported["closing"]): ItemReported {
     return this.#item(
       request.id,
-      null,
+      request.rawId,
       request.subagent,
       new HarnessRequest({ request: request.permission }),
       closing,
@@ -511,6 +535,10 @@ export class Translation {
           subagent,
         };
         this.#toolCalls.set(block.id, open);
+        for (const read of this.#toolCallReaders.get(block.id) ?? []) {
+          read();
+        }
+        this.#toolCallReaders.delete(block.id);
         return [this.#item(open.id, block.id, subagent, open.call, null)];
       }
       default:

@@ -15,6 +15,7 @@ import {
   Layer,
   Option,
   Queue,
+  Schema,
   Scope,
   Semaphore,
   Stream,
@@ -26,7 +27,14 @@ import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
-import { AnswerRefused, Deny, KeepPlanning, SendRefused, TurnId, UserMessage } from "./shapes.ts";
+import {
+  AnswerRefused,
+  Deny,
+  PermissionAnswer,
+  SendRefused,
+  TurnId,
+  UserMessage,
+} from "./shapes.ts";
 import type {
   AnswerRefusal,
   HarnessRequest,
@@ -71,25 +79,15 @@ const refuseAnswer = (reason: AnswerRefusal, message: string) =>
 const offers = (request: HarnessRequest, answer: RequestAnswer): boolean => {
   switch (request.request._tag) {
     case "Permission":
-      return answer._tag === "Allow" || answer._tag === "Deny";
+      return Schema.is(PermissionAnswer)(answer);
   }
 };
 
 // Words that say nothing are no words.
-const said = (words: string | null): string | null =>
-  words === null || words.trim().length === 0 ? null : words;
-
-const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
-  switch (answer._tag) {
-    case "Deny":
-      return new Deny({ words: said(answer.words) });
-    case "KeepPlanning":
-      return new KeepPlanning({ words: said(answer.words) });
-    case "Allow":
-    case "Approve":
-      return answer;
-  }
-};
+const tidiedAnswer = (answer: RequestAnswer): RequestAnswer =>
+  answer._tag === "Deny" && answer.words !== null && answer.words.trim().length === 0
+    ? new Deny({ words: null })
+    : answer;
 
 /** The last Turn of a Session, as Sending holds it while it runs. */
 interface LastTurn {
@@ -98,6 +96,8 @@ interface LastTurn {
   readonly inputs: Queue.Queue<TurnInput>;
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
+  /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
+  stopping: boolean;
 }
 
 // The Turn that waits on the Harness Request `item` for the answer: the Session's last Turn
@@ -122,7 +122,7 @@ const waitingTurn = (
       `The Harness Request does not offer the answer ${answer._tag}.`,
     );
   }
-  return last === undefined || last.id !== item.turnId
+  return last === undefined || last.id !== item.turnId || last.stopping
     ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
     : Effect.succeed(last);
 };
@@ -264,7 +264,13 @@ export class Sending extends Context.Service<
           running,
           before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
         );
-        lastTurns.set(sessionId, { id: turn.id, fiber, inputs, answered: new Set() });
+        lastTurns.set(sessionId, {
+          id: turn.id,
+          fiber,
+          inputs,
+          answered: new Set(),
+          stopping: false,
+        });
         fiber.addObserver(() => {
           if (lastTurns.get(sessionId)?.fiber === fiber) {
             lastTurns.delete(sessionId);
@@ -280,9 +286,11 @@ export class Sending extends Context.Service<
         taking.withPermit(
           Effect.suspend(() => {
             const last = lastTurns.get(sessionId);
-            return last === undefined
-              ? Effect.void
-              : Queue.offer(last.inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
+            if (last === undefined) {
+              return Effect.void;
+            }
+            last.stopping = true;
+            return Queue.offer(last.inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
           }),
         );
 

@@ -11,7 +11,7 @@ import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import { MessageScroller } from "@dm-bench/ui/message-scroller";
-import type { RequestAnswer, SessionItem } from "@dm-bench/core/shapes";
+import type { RequestAnswer, SessionItem, SessionItemId } from "@dm-bench/core/shapes";
 import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -166,7 +166,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [draft, setDraft] = useState("");
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     // The request an answer or a stop is on its way for, until the Host has taken it.
-    const [busyWith, setBusyWith] = useState<string | undefined>(undefined);
+    const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
     const request = waitingRequest(record);
 
@@ -198,12 +198,12 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     // The card stays until the Host's record closes the request; meanwhile it takes nothing
     // more, unless what it sent failed.
     const busyFor = async (item: SessionItem, work: () => Promise<FailedRequest | undefined>) => {
-      setBusyWith(item.id);
+      setBusyRequest(item.id);
       setFailed(undefined);
       const failure = await work();
       if (failure !== undefined) {
         setFailed(failure);
-        setBusyWith(undefined);
+        setBusyRequest(undefined);
       }
     };
 
@@ -259,7 +259,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               item={request}
               permission={request.content.request}
               subagentTask={request.subagent === null ? null : subagentTask(record, request)}
-              busy={busyWith === request.id}
+              busy={busyRequest === request.id}
               onAnswer={(given) => void answer(request, given)}
               onStop={() => void stopFrom(request)}
             />

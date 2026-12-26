@@ -230,7 +230,8 @@ const sendEach = Effect.fnUntraced(function* (
           yield* client.StopTurn({ sessionId });
         }
       }
-    }).pipe(Effect.timeout("3 minutes"));
+      // A reply that still waits ends with its Turn, so that it reaches no later one.
+    }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
     if (stopTurn) {
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
     }

@@ -53,7 +53,8 @@ const english = {
   "session.request.allow": "Allow",
   "session.request.deny": "Deny",
   "session.request.words": "Words for the denial (optional)",
-  "session.request.unanswerable": "No longer answerable: the Turn ended before you answered.",
+  "session.request.unanswerable":
+    "No longer answerable: the Harness no longer waits for an answer.",
   "session.request.cancelled": "No longer answerable: DM Bench stopped before you answered.",
   "session.answerRefused.sessionNotFound": "Not answered: the Host no longer has this Session.",
   "session.answerRefused.requestNotFound": "Not answered: the Session holds no such request.",

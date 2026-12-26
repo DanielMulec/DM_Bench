@@ -11,8 +11,9 @@ import type {
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import type { PermissionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
-import { Deferred, Duration, Effect, Queue, Stream } from "effect";
+import { PermissionAnswer } from "@dm-bench/core/shapes";
+import type { RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
+import { Deferred, Duration, Effect, Queue, Schema, Stream } from "effect";
 import type { UUID } from "node:crypto";
 
 import { agentSdk } from "./agent-sdk.ts";
@@ -43,21 +44,29 @@ const withdrawn = "The request was withdrawn before the user answered.";
 
 /**
  * The Harness Requests of a Turn that wait for the user's answer, by the id of their Session
- * Item. A request whose wait Claude Code gave up, or whose Turn ended, takes no answer.
+ * Item. A request whose wait Claude Code gave up takes no answer, and after the user's stop
+ * or the Turn's end none does.
  */
 class WaitingRequests {
   readonly #waiting = new Map<SessionItemId, (answer: PermissionAnswer | null) => void>();
+  readonly #ended = Promise.withResolvers<void>();
+  #answerable = true;
+  #over = false;
 
   /** The user's answer, or null when Claude Code no longer waits for one. */
   wait(id: SessionItemId, signal: AbortSignal): Promise<PermissionAnswer | null> {
     const { promise, resolve } = Promise.withResolvers<PermissionAnswer | null>();
+    // A second wait under the same id gives up the first.
+    this.#waiting.get(id)?.(null);
     const settle = (answer: PermissionAnswer | null) => {
-      this.#waiting.delete(id);
+      if (this.#waiting.get(id) === settle) {
+        this.#waiting.delete(id);
+      }
       signal.removeEventListener("abort", onAbort);
       resolve(answer);
     };
     const onAbort = () => settle(null);
-    if (signal.aborted) {
+    if (signal.aborted || this.#over) {
       settle(null);
       return promise;
     }
@@ -66,39 +75,77 @@ class WaitingRequests {
     return promise;
   }
 
+  /**
+   * Whether `ready` came before Claude Code gave up its ask and before the Turn ended; true
+   * or false, it waits no longer than either.
+   */
+  async until(ready: Promise<void>, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted || this.#over) {
+      return false;
+    }
+    const { promise: aborted, resolve: abort } = Promise.withResolvers<boolean>();
+    const onAbort = () => abort(false);
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await Promise.race([
+        ready.then(() => !signal.aborted && !this.#over),
+        aborted,
+        this.#ended.promise.then(() => false),
+      ]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
   /** Hands the user's answer to the request; an answer a permission does not offer is passed over. */
   answer(id: SessionItemId, answer: RequestAnswer): void {
-    if (answer._tag === "Allow" || answer._tag === "Deny") {
+    if (this.#answerable && isPermissionAnswer(answer)) {
       this.#waiting.get(id)?.(answer);
     }
   }
 
+  /** Takes no answer from now on, as when the user stopped the Turn. */
+  stopAnswering(): void {
+    this.#answerable = false;
+  }
+
   /** Ends every wait, as the Turn ends. */
   abandonAll(): void {
+    this.#over = true;
+    this.#answerable = false;
+    this.#ended.resolve();
     for (const settle of this.#waiting.values()) {
       settle(null);
     }
   }
 }
 
+const isPermissionAnswer = Schema.is(PermissionAnswer);
+
 // The one place that answers what Claude Code asks about: each ask about a tool is a Harness
-// Request that waits for the user's answer, reported as it opens and as it closes. A question
-// to the user and a plan approval are answered no, and their tool calls close as refused.
+// Request that waits for the user's answer, reported as it opens and as it closes. It opens
+// once Claude Code's message with the tool call has been read, which tells the request's
+// Harness Conversation and subagent. A question to the user and a plan approval are answered
+// no, and their tool calls close as refused.
 const answerRequests =
   (
     translation: Translation,
     waiting: WaitingRequests,
     report: (report: HarnessReport) => void,
   ): CanUseTool =>
-  async (tool, input, { blockedPath, decisionReason, signal, title, toolUseID }) => {
+  async (tool, input, { blockedPath, decisionReason, requestId, signal, title, toolUseID }) => {
     if (answeredNo.has(tool)) {
       translation.refused(toolUseID);
       return { behavior: "deny", message: refusal };
+    }
+    if (!(await waiting.until(translation.toolCallRead(toolUseID), signal))) {
+      return resultOf(null);
     }
     const opened = translation.requestOpened({
       tool,
       input,
       toolUseID,
+      requestId,
       title,
       decisionReason,
       blockedPath,
@@ -185,7 +232,10 @@ const runTurn =
               switch (input._tag) {
                 case "StopTurn":
                   return Effect.andThen(
-                    Effect.sync(() => translation.stopped()),
+                    Effect.sync(() => {
+                      translation.stopped();
+                      waiting.stopAnswering();
+                    }),
                     Deferred.succeed(stop, undefined),
                   );
                 case "AnswerRequest":

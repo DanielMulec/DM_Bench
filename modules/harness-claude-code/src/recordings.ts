@@ -11,8 +11,8 @@
  * with the Harness Adapter's answer, and `{"t": …, "answered": …}` where that answer was
  * given, and one `{"t": …, "call": …}` for each call the Harness Adapter made to Claude Code
  * while it ran, such as `"interrupt"`, `t` in milliseconds since the query started. An ask
- * without its `answered` line was answered at once. A recording of one query may leave out
- * its `{"query": …}` line.
+ * without its `answered` line was answered at once, or never when its answer is null. A
+ * recording of one query may leave out its `{"query": …}` line.
  * `recordings/README.md` says how a recording is made.
  */
 import type {
@@ -218,8 +218,8 @@ const startOf = (options: {
  * Code asked, waits for its answer where the recording took it and fails when the answer is
  * not the recorded one, waits for the Harness Adapter's call where the recording holds one,
  * and delivers the recorded messages at their times. As Claude Code does, an interrupt and
- * the query's end give up every ask still waiting for its answer. A call the recording does
- * not hold changes nothing in what it delivers.
+ * the query's end give up every ask still waiting for its answer; beside that, a call the
+ * recording does not hold changes nothing in what it delivers.
  */
 export const replayRecording = (name: string): AgentSdk => {
   const queries = queriesOf(readRecording(name));
@@ -271,13 +271,13 @@ export const replayRecording = (name: string): AgentSdk => {
         {
           readonly recorded: { readonly ask: Ask; readonly answer: PermissionResult | null };
           readonly answer: Promise<PermissionResult | null>;
-          readonly given: AbortController;
+          readonly abort: AbortController;
         }
       >();
       // Claude Code gives up the asks that wait, as on an interrupt.
       const giveUpAsks = Effect.sync(() => {
         for (const waiting of asking.values()) {
-          waiting.given.abort();
+          waiting.abort.abort();
         }
       });
       yield* Effect.addFinalizer(() => giveUpAsks);
@@ -293,15 +293,18 @@ export const replayRecording = (name: string): AgentSdk => {
             );
           }
           const { input, tool, toolUseID, ...shown } = recorded.ask;
-          const given = new AbortController();
+          const abort = new AbortController();
           const answer = canUseTool(tool, input, {
             ...shown,
-            signal: given.signal,
+            signal: abort.signal,
             toolUseID,
             requestId: toolUseID,
           });
-          asking.set(toolUseID, { recorded, answer, given });
-          return answeredLater.has(toolUseID) ? Effect.void : answered(toolUseID);
+          asking.set(toolUseID, { recorded, answer, abort });
+          // An ask recorded without an answer was never answered before the query ended.
+          return answeredLater.has(toolUseID) || recorded.answer === null
+            ? Effect.void
+            : answered(toolUseID);
         });
       // Takes the Harness Adapter's answer to the ask about that tool call.
       const answered = (toolUseId: string) =>

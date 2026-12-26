@@ -125,22 +125,14 @@ export class Deny extends Schema.TaggedClass<Deny, { readonly brand: unique symb
   words: Schema.NullOr(Schema.String),
 }) {}
 
-/** An answer to a plan approval: the Harness carries the plan out. */
+/**
+ * An answer to a plan approval: the Harness carries the plan out. No request offers it yet;
+ * a permission refuses it.
+ */
 export class Approve extends Schema.TaggedClass<Approve, { readonly brand: unique symbol }>()(
   "Approve",
   {},
 ) {}
-
-/**
- * An answer to a plan approval: the Harness goes on planning, told the user's words when there
- * are any.
- */
-export class KeepPlanning extends Schema.TaggedClass<
-  KeepPlanning,
-  { readonly brand: unique symbol }
->()("KeepPlanning", {
-  words: Schema.NullOr(Schema.String),
-}) {}
 
 /** The answers a permission offers. */
 export const PermissionAnswer = Schema.Union([Allow, Deny]);
@@ -150,7 +142,7 @@ export type PermissionAnswer = typeof PermissionAnswer.Type;
  * An answer a Client gives to a Harness Request. Each variant of a Harness Request offers some
  * of them; the Host refuses one the request does not offer.
  */
-export const RequestAnswer = Schema.Union([Allow, Deny, Approve, KeepPlanning]);
+export const RequestAnswer = Schema.Union([Allow, Deny, Approve]);
 export type RequestAnswer = typeof RequestAnswer.Type;
 
 /**

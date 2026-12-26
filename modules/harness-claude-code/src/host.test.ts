@@ -38,6 +38,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { agentSdk, claudeCodeAdapter, harnessName, stopLimit } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
@@ -1297,6 +1298,65 @@ const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
   },
 });
 
+// Claude Code's ids of the tool calls in a message.
+const toolUsesIn = (message: SDKMessage): ReadonlyArray<string> =>
+  message.type === "assistant"
+    ? message.message.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
+    : [];
+
+/**
+ * The Agent SDK of a recording whose Claude Code asks about a tool call just before its
+ * message with that tool call is read, as when an ask overtakes the messages.
+ */
+const askingAhead = (recording: string): AgentSdk => {
+  const asks = new Map(
+    readRecording(recording).flatMap((entry) =>
+      "ask" in entry ? [[entry.ask.toolUseID, entry.ask] as const] : [],
+    ),
+  );
+  const sdk = replayRecording(recording);
+  return {
+    query: (params) =>
+      Effect.gen(function* () {
+        const { canUseTool } = params.options;
+        if (canUseTool === undefined) {
+          return yield* sdk.query(params);
+        }
+        const early = new Map<string, ReturnType<typeof canUseTool>>();
+        // Given up as the query ends.
+        const signal = yield* Effect.abortSignal;
+        const running = yield* sdk.query({
+          ...params,
+          options: {
+            ...params.options,
+            // The recording's own ask takes the answer of the ask made ahead of it.
+            canUseTool: (tool, input, options) =>
+              early.get(options.toolUseID) ?? canUseTool(tool, input, options),
+          },
+        });
+        const askAhead = (message: SDKMessage) =>
+          Effect.sync(() => {
+            for (const id of toolUsesIn(message)) {
+              const ask = asks.get(id);
+              if (ask !== undefined && !early.has(id)) {
+                const { input, tool, toolUseID, ...shown } = ask;
+                early.set(
+                  id,
+                  canUseTool(tool, input, {
+                    ...shown,
+                    signal,
+                    toolUseID,
+                    requestId: toolUseID,
+                  }),
+                );
+              }
+            }
+          });
+        return { ...running, messages: running.messages.pipe(Stream.tap(askAhead)) };
+      }),
+  };
+};
+
 describe("Harness Requests in the Claude Code Harness Adapter", () => {
   it.effect(
     "when Claude Code asks about a tool, the Turn waits with an open Harness Request: the tool, what it was asked, its tool call and the path that made it ask",
@@ -1457,6 +1517,72 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         // The refused answers changed nothing: the first answer stands.
         const closed = (yield* wholeOf(client, sessionId)).items.find((item) => item.id === itemId);
         assert.deepStrictEqual(permissionOf(closed)?.answer, new Allow({}));
+      }),
+  );
+
+  it.effect(
+    "a request Claude Code asks before its tool call was read still names its tool call and its subagent",
+    () =>
+      Effect.gen(function* () {
+        const ahead = yield* playedSession(
+          yield* connect(
+            yield* hostOn(yield* throwawayDataFolder, { sdk: askingAhead(subagentRequests) }),
+          ),
+          subagentRequests,
+          new Allow({}),
+        );
+        const inOrder = yield* playedSession(
+          yield* connect(
+            yield* hostOn(yield* throwawayDataFolder, { recording: subagentRequests }),
+          ),
+          subagentRequests,
+          new Allow({}),
+        );
+
+        const requests = requestsIn(ahead.whole?.items);
+        assert.strictEqual(requests.length, 2);
+        assert.isTrue(requests.every((item) => item.subagent !== null));
+        assert.deepStrictEqual(
+          requests.map((item) => [item.id, item.subagent?.id, permissionOf(item)?.toolCall]),
+          requestsIn(inOrder.whole?.items).map((item) => [
+            item.id,
+            item.subagent?.id,
+            permissionOf(item)?.toolCall,
+          ]),
+        );
+        assert.strictEqual(ahead.whole?.turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "refuses, with the reason, an answer that arrives after the user stopped the Turn",
+    () =>
+      Effect.gen(function* () {
+        // Claude Code is slow to give the request up, so that it is still open when the
+        // answer arrives.
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: deafToStop(replayRecording(permissionAllowed)),
+          }),
+        );
+        const { follower, request, sessionId } = yield* waitingSession(client, permissionAllowed);
+
+        yield* client.StopTurn({ sessionId });
+        const stillOpen = yield* wholeOf(client, sessionId);
+        const refused = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) }),
+        );
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(stillOpen.items.find((item) => item.id === request.id)?.closing, null);
+        assert.strictEqual(refusalOf(refused), "noTurnWaiting");
+        assert.strictEqual(whole.turns[0]?.end?.reason, "interrupted");
+        assert.notStrictEqual(toolCallOf(whole.items, "Write")?.item.closing, "completed");
+        assert.strictEqual(
+          whole.items.find((item) => item.id === request.id)?.closing,
+          "interrupted",
+        );
       }),
   );
 

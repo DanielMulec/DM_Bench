@@ -46,7 +46,14 @@ const RecordArguments = Schema.Struct({
   answer: Schema.optional(Schema.Literals(["allow", "deny", "stop"])),
   words: Schema.optional(Schema.String),
   answerAfter: Schema.optional(Schema.FiniteFromString.check(Schema.isGreaterThan(0))),
-});
+}).check(
+  Schema.makeFilter(({ answer, answerAfter, words }) => {
+    if (words !== undefined && answer !== "deny") {
+      return "--words goes with --answer deny";
+    }
+    return answerAfter === undefined || answer !== undefined || "--answer-after goes with --answer";
+  }),
+);
 
 const replyOf = (
   answer: "allow" | "deny" | "stop" | undefined,
