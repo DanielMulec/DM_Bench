@@ -1,15 +1,17 @@
 /**
  * The journey of the Host's connection against the real Claude Code, for the live check and
  * for making a recording: a Host on a throwaway Data Folder with the Claude Code Harness
- * Adapter, a Project for an empty scratch folder, a Session and one message, followed until
- * the Turn ends; then the Host stops. It runs on real time and spends the user's usage.
+ * Adapter, a Project for an empty scratch folder, a Session and its messages, each sent once
+ * the Turn before has ended and followed until its Turn ends; then the Host stops, or it is
+ * stopped while the last answer streams. It runs on real time and spends the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
+import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionUpdate } from "@dm-bench/core/shapes";
+import type { SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, Fiber, FileSystem, Redacted, Stream } from "effect";
+import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -71,68 +73,134 @@ export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string>
   return seen.filter((entry) => now.has(entry));
 };
 
+export interface JourneyOptions {
+  /**
+   * Stops the Host once the answer to the last message streams, and then starts a Host again
+   * on the same Data Folder to read the Session as it holds it.
+   */
+  readonly stopDuringLastTurn?: boolean;
+}
+
 export interface JourneyResult {
-  /** Every update the Session's stream delivered, the whole Session first. */
+  /** Every update the Session's stream delivered while the Host ran, the whole Session first. */
   readonly updates: ReadonlyArray<SessionUpdate>;
-  /** The id under which the message was sent. */
-  readonly messageId: SessionItemId;
-  /** The `claude` processes seen while the answer streamed. */
+  /** The ids under which the messages were sent, in their order. */
+  readonly messageIds: ReadonlyArray<SessionItemId>;
+  /** The `claude` processes seen while the answer to the last message streamed. */
   readonly runningDuringTurn: ReadonlyArray<string>;
   /**
    * The processes left after the Host stopped: those seen while the answer streamed that
    * still run, wherever they now hang, and any `claude` process still below this one.
    */
   readonly leftAfterStop: ReadonlyArray<string>;
+  /** With `stopDuringLastTurn`, the Session as the Host started again holds it. */
+  readonly afterRestart: WholeSession | undefined;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
 }
 
-const turnEnded = (update: SessionUpdate): boolean =>
-  update.turns.some((turn) => turn.end !== null);
+/** What the Session's stream has delivered so far, by id. */
+const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
+  items: new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item])),
+  turns: new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn])),
+});
 
-export const liveJourney = Effect.fn("liveJourney")(function* (sdk: AgentSdk, text: string) {
+/**
+ * Sends each message in the Session once the Turn before has ended, and follows the Session
+ * until the last Turn ended, or with `stopDuringLastTurn` until its answer streams.
+ */
+const sendEach = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  messages: ReadonlyArray<string>,
+  options: JourneyOptions,
+) {
+  const received = yield* Queue.unbounded<SessionUpdate>();
+  yield* client.OpenSession({ sessionId }).pipe(
+    Stream.runForEach((update) => Queue.offer(received, update)),
+    Effect.forkScoped,
+  );
+  const updates: Array<SessionUpdate> = [];
+  const messageIds: Array<SessionItemId> = [];
+  let runningDuringTurn: ReadonlyArray<string> = [];
+  for (const [index, text] of messages.entries()) {
+    const messageId = SessionItemId.make(randomUUID());
+    messageIds.push(messageId);
+    yield* client.SendMessage({ sessionId, itemId: messageId, text });
+    const last = index === messages.length - 1;
+    const answering = () => {
+      const { items } = heldOf(updates);
+      const turnId = items.get(messageId)?.turnId;
+      return [...items.values()].some(
+        (item) => item.turnId === turnId && item.content._tag === "AnswerText",
+      );
+    };
+    const ended = () =>
+      [...heldOf(updates).turns.values()].filter((turn) => turn.end !== null).length > index;
+    yield* Effect.gen(function* () {
+      while (!ended() && !(last && options.stopDuringLastTurn === true && answering())) {
+        updates.push(yield* Queue.take(received));
+        if (last && answering() && runningDuringTurn.length === 0) {
+          runningDuringTurn = claudeProcesses();
+        }
+      }
+    }).pipe(Effect.timeout("3 minutes"));
+  }
+  return { updates, messageIds, runningDuringTurn };
+});
+
+/**
+ * Runs the journey against the Harness behind `sdk`: a Host on a throwaway Data Folder, a
+ * Project for an empty scratch folder, a Session and the messages, one Turn each.
+ */
+export const liveJourney = Effect.fn("liveJourney")(function* (
+  sdk: AgentSdk,
+  messages: ReadonlyArray<string>,
+  options: JourneyOptions = {},
+) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
   const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
   const access = Redacted.make(randomBytes(24).toString("base64url"));
-  const messageId = SessionItemId.make(randomUUID());
-  let runningDuringTurn: ReadonlyArray<string> = [];
+  const hostOn = startHost({
+    dataFolder,
+    port: 0,
+    access,
+    modules: [claudeCodeAdapter({ sdk })],
+  });
 
-  const updates = yield* Effect.scoped(
+  const { sessionId, ...sent } = yield* Effect.scoped(
     Effect.gen(function* () {
-      const host = yield* startHost({
-        dataFolder,
-        port: 0,
-        access,
-        modules: [claudeCodeAdapter({ sdk })],
-      });
+      const host = yield* hostOn;
       const client = yield* connectToHost({ url: host.url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
-      const following = yield* client.OpenSession({ sessionId: session.id }).pipe(
-        Stream.tap((update) =>
-          Effect.sync(() => {
-            const answering = update.items.some((item) => item.content._tag === "AnswerText");
-            if (answering && runningDuringTurn.length === 0) {
-              runningDuringTurn = claudeProcesses();
-            }
-          }),
-        ),
-        Stream.takeUntil(turnEnded),
-        Stream.runCollect,
-        Effect.timeout("3 minutes"),
-        Effect.forkScoped,
-      );
-      yield* client.SendMessage({ sessionId: session.id, itemId: messageId, text });
-      return yield* Fiber.join(following);
+      return {
+        sessionId: session.id,
+        ...(yield* sendEach(client, session.id, messages, options)),
+      };
     }),
   );
-  const paths = [realpathSync(workingFolder), workingFolder];
+  const leftAfterStop = [
+    ...new Set([...stillRunning(sent.runningDuringTurn), ...claudeProcesses()]),
+  ];
+  const afterRestart =
+    options.stopDuringLastTurn === true
+      ? yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn;
+            const client = yield* connectToHost({ url: host.url, access });
+            const head = yield* client.OpenSession({ sessionId }).pipe(Stream.runHead);
+            return Option.isSome(head) && head.value._tag === "WholeSession"
+              ? head.value
+              : undefined;
+          }),
+        )
+      : undefined;
   return {
-    updates,
-    messageId,
-    runningDuringTurn,
-    leftAfterStop: [...new Set([...stillRunning(runningDuringTurn), ...claudeProcesses()])],
-    workingFolder: paths,
+    ...sent,
+    leftAfterStop,
+    afterRestart,
+    workingFolder: [realpathSync(workingFolder), workingFolder],
   } satisfies JourneyResult;
 }, Effect.provide(NodeFileSystem.layer));

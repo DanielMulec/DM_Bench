@@ -47,7 +47,17 @@ const promptOf = (start: TurnStart) => {
 };
 
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
-  Stream.make({ _tag: "TurnEnded", reason: "failed", message });
+  Stream.make({ _tag: "TurnEnded", reason: "failed", message, usage: null });
+
+// A Turn on a Harness Conversation that Claude Code already has resumes it where DM Bench saw
+// it last, so that what came after, such as a cut answer, is left behind.
+const resumeOptions = (start: TurnStart) =>
+  start.resume === null
+    ? null
+    : {
+        resume: start.resume.conversationId,
+        ...(start.resume.resumeAt === null ? null : { resumeSessionAt: start.resume.resumeAt }),
+      };
 
 const runTurn =
   (sdk: AgentSdk) =>
@@ -60,6 +70,7 @@ const runTurn =
           prompt,
           options: {
             cwd: start.workingFolder,
+            ...resumeOptions(start),
             permissionMode: "default",
             canUseTool: refuseEverything,
             includePartialMessages: true,

@@ -9,6 +9,7 @@ import { startHost as startCoreHost } from "@dm-bench/core/host";
 import {
   plainTextAnswer,
   recordedMessage,
+  recordedMessages,
   replayingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
@@ -22,6 +23,7 @@ export interface RunningHost {
   readonly url: string;
   readonly access: string;
   readonly dataFolder: string;
+  readonly port: number;
 }
 
 export interface HostOptions {
@@ -29,6 +31,10 @@ export interface HostOptions {
   readonly dataFolder?: string;
   /** The recording the Harness plays, or null for a Host without a Harness Adapter. */
   readonly recording?: string | null;
+  /** The port, as an earlier Host had it, so that its Clients find this one; a free one when not named. */
+  readonly port?: number;
+  /** The Window's access, as an earlier Host had it; a new one when not named. */
+  readonly access?: string;
 }
 
 interface Started {
@@ -47,7 +53,7 @@ export const startHost = async (options: HostOptions = {}): Promise<RunningHost>
   }
   const dataFolder = options.dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
   throwaway.add(dataFolder);
-  const access = randomBytes(24).toString("base64url");
+  const access = options.access ?? randomBytes(24).toString("base64url");
   const recording = options.recording === undefined ? plainTextAnswer : options.recording;
   const started: Started = {
     runtime: ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" })),
@@ -57,13 +63,13 @@ export const startHost = async (options: HostOptions = {}): Promise<RunningHost>
     const host = await started.runtime.runPromise(
       startCoreHost({
         dataFolder,
-        port: 0,
+        port: options.port ?? 0,
         access: Redacted.make(access),
         modules: recording === null ? [] : replayingHostModules(recording),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);
-    return { url: host.url, access, dataFolder };
+    return { url: host.url, access, dataFolder, port: host.port };
   } catch (error) {
     await stop(started);
     throw error;
@@ -109,4 +115,6 @@ export const hostCommands = {
   endHosts: () => endHosts(),
   recordedMessage: (_context: unknown, recording?: string) =>
     recordedMessage(recording ?? plainTextAnswer),
+  recordedMessages: (_context: unknown, recording?: string) =>
+    recordedMessages(recording ?? plainTextAnswer),
 };

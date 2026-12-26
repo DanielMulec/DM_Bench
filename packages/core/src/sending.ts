@@ -3,15 +3,26 @@
  * id its Client made, starts a Turn in the Project's folder and hands the message to the
  * Harness under that id.
  */
-import { Clock, Context, Effect, FiberSet, Layer, Option } from "effect";
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  FiberSet,
+  Layer,
+  Option,
+  Semaphore,
+} from "effect";
 import { randomUUID } from "node:crypto";
 
+import type { ResumedConversation } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
-import type { ItemWrite } from "./session-records.ts";
+import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records.ts";
 import { SendRefused, TurnId, UserMessage } from "./shapes.ts";
-import type { SessionId, SessionItemId } from "./shapes.ts";
+import type { SendRefusal, SessionId, SessionItemId } from "./shapes.ts";
 import { runTurn } from "./turns.ts";
 
 // The Window's access is the only access until Pairing comes.
@@ -26,6 +37,17 @@ export interface Message {
   readonly text: string;
 }
 
+/** How long the Host waits, when it stops, for its running Turns to stop their Harness. */
+export const stopGrace = Duration.seconds(10);
+
+const refuse = (reason: SendRefusal, message: string) =>
+  Effect.fail(new SendRefused({ reason, message }));
+
+const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
+  conversation.conversationId === null
+    ? null
+    : { conversationId: conversation.conversationId, resumeAt: conversation.resumeAt };
+
 export class Sending extends Context.Service<
   Sending,
   { readonly send: (message: Message) => Effect.Effect<void, SendRefused> }
@@ -36,35 +58,61 @@ export class Sending extends Context.Service<
       const slot = yield* HarnessSlot;
       const projects = yield* Projects;
       const records = yield* SessionRecords;
-      // The running Turns, which end with the Host.
-      const running = yield* FiberSet.make();
+      // The running Turns. When the Host stops, each is told to stop its Harness, and the
+      // Host waits a limited time for them.
+      const running = yield* FiberSet.make<void>();
+      yield* Effect.addFinalizer(() =>
+        FiberSet.clear(running).pipe(Effect.timeoutOption(stopGrace), Effect.asVoid),
+      );
+      // The last Turn of each Session, which a new Turn waits for: a Turn's end is saved
+      // before its Harness Adapter has stopped what it ran.
+      const lastTurns = new Map<SessionId, Fiber.Fiber<void>>();
+      // One message at a time is checked and saved, so that two cannot start two Turns.
+      const taking = yield* Semaphore.make(1);
 
-      const send = Effect.fn("Sending.send")(function* (message: Message) {
+      // The Harness and the Session's folder, unless the message is refused.
+      const check = Effect.fnUntraced(function* (message: Message) {
         if (!clientMadeId.test(message.itemId)) {
-          return yield* new SendRefused({
-            reason: "itemIdInvalid",
-            message: "A message's id is a UUID its Client made.",
-          });
+          return yield* refuse("itemIdInvalid", "A message's id is a UUID its Client made.");
         }
         if (Option.isNone(slot)) {
-          return yield* new SendRefused({
-            reason: "noHarness",
-            message: "No Harness Adapter is registered, so no Harness can take a message.",
-          });
+          return yield* refuse(
+            "noHarness",
+            "No Harness Adapter is registered, so no Harness can take a message.",
+          );
         }
         const found = yield* projects.session(message.sessionId);
         if (Option.isNone(found)) {
-          return yield* new SendRefused({
-            reason: "sessionNotFound",
-            message: "The Host has no such Session.",
-          });
+          return yield* refuse("sessionNotFound", "The Host has no such Session.");
         }
-        const conversation = { id: randomUUID(), harness: slot.value.id, conversationId: null };
-        const turn = {
+        if (yield* records.hasOpenTurn(message.sessionId)) {
+          return yield* refuse(
+            "turnRunning",
+            "A Turn is running in the Session; a message can be sent when it has ended.",
+          );
+        }
+        return { harness: slot.value, folder: found.value.folder };
+      });
+
+      const take = Effect.fn("Sending.take")(function* (message: Message) {
+        const { folder, harness } = yield* check(message);
+        // The Session's Harness Conversation on this Harness is resumed; a Session without
+        // one starts a new one.
+        const conversation = Option.getOrElse(
+          yield* records.conversationOf(message.sessionId, harness.id),
+          (): ConversationWrite => ({
+            id: randomUUID(),
+            harness: harness.id,
+            conversationId: null,
+            resumeAt: null,
+          }),
+        );
+        const turn: TurnWrite = {
           id: TurnId.make(randomUUID()),
           conversation: conversation.id,
           startedAt: yield* Clock.currentTimeMillis,
           end: null,
+          usage: null,
         };
         const userMessage: ItemWrite = {
           id: message.itemId,
@@ -80,29 +128,36 @@ export class Sending extends Context.Service<
             newItems: [userMessage],
           })
           .pipe(
-            Effect.mapError(
-              (taken) =>
-                new SendRefused({
-                  reason: "itemIdTaken",
-                  message: `The Session already holds a Session Item with the id ${taken.id}.`,
-                }),
+            Effect.catchTag("ItemIdTaken", (taken) =>
+              refuse(
+                "itemIdTaken",
+                `The Session already holds a Session Item with the id ${taken.id}.`,
+              ),
             ),
           );
-        yield* FiberSet.run(
-          running,
-          runTurn({
-            sessionId: message.sessionId,
-            adapter: slot.value.adapter,
-            start: {
-              workingFolder: found.value.folder,
-              message: { id: message.itemId, text: message.text },
-            },
-            turn,
-            conversation,
-            message: userMessage,
-          }).pipe(Effect.provideService(SessionRecords, records)),
+        const before = lastTurns.get(message.sessionId);
+        const turnRun = runTurn({
+          sessionId: message.sessionId,
+          adapter: harness.adapter,
+          start: {
+            workingFolder: folder,
+            message: { id: message.itemId, text: message.text },
+            resume: resumeOf(conversation),
+          },
+          turn,
+          conversation,
+          message: userMessage,
+        }).pipe(Effect.provideService(SessionRecords, records));
+        lastTurns.set(
+          message.sessionId,
+          yield* FiberSet.run(
+            running,
+            before === undefined ? turnRun : Effect.andThen(Fiber.await(before), turnRun),
+          ),
         );
       });
+
+      const send = (message: Message) => taking.withPermit(take(message));
 
       return Sending.of({ send });
     }),

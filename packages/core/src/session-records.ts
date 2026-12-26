@@ -25,6 +25,7 @@ import {
   ItemContent,
   SessionChange,
   SessionItem,
+  SessionId,
   SessionItemId,
   SessionNotFound,
   Turn,
@@ -32,9 +33,10 @@ import {
   TurnEnd,
   TurnEndReason,
   TurnId,
+  TurnUsage,
   WholeSession,
 } from "./shapes.ts";
-import type { SessionId, SessionUpdate } from "./shapes.ts";
+import type { SessionUpdate } from "./shapes.ts";
 
 /** A Session Item as it is to be saved; its place in the order is given at its first save. */
 export interface ItemWrite {
@@ -56,6 +58,7 @@ export interface TurnWrite {
     readonly reason: TurnEndReason;
     readonly message: string | null;
   } | null;
+  readonly usage: TurnUsage | null;
 }
 
 /** A Harness Conversation of a Session, by DM Bench's own id for it. */
@@ -64,6 +67,8 @@ export interface ConversationWrite {
   readonly harness: string;
   /** The Harness's own id of the conversation, once the Harness has named it. */
   readonly conversationId: string | null;
+  /** The position to resume it at, as the Harness last reported it. */
+  readonly resumeAt: string | null;
 }
 
 /** What one save changes. `newItems` must not be in the Session yet. */
@@ -94,8 +99,17 @@ const TurnRow = Schema.Struct({
   ended_at: Schema.NullOr(Schema.Int),
   end_reason: Schema.NullOr(TurnEndReason),
   end_message: Schema.NullOr(Schema.String),
+  usage: Schema.NullOr(Schema.fromJsonString(TurnUsage)),
+  conversation: Schema.String,
   harness: Schema.String,
   conversation_id: Schema.NullOr(Schema.String),
+});
+
+const ConversationRow = Schema.Struct({
+  id: Schema.String,
+  harness: Schema.String,
+  conversation_id: Schema.NullOr(Schema.String),
+  resume_at: Schema.NullOr(Schema.String),
 });
 
 const toItem = (row: typeof ItemRow.Type) =>
@@ -112,6 +126,7 @@ const toTurn = (row: typeof TurnRow.Type) =>
   new Turn({
     id: row.id,
     conversation: new TurnConversation({
+      id: row.conversation,
       harness: row.harness,
       conversationId: row.conversation_id,
     }),
@@ -124,9 +139,11 @@ const toTurn = (row: typeof TurnRow.Type) =>
             reason: row.end_reason,
             message: row.end_message,
           }),
+    usage: row.usage,
   });
 
 const encodeContent = Schema.encodeSync(Schema.fromJsonString(ItemContent));
+const encodeUsage = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(TurnUsage)));
 
 interface Published {
   readonly sessionId: SessionId;
@@ -143,6 +160,18 @@ export class SessionRecords extends Context.Service<
     ) => Effect.Effect<SessionChange, ItemIdTaken>;
     /** The whole Session as saved, then every later saved change in order. */
     readonly open: (sessionId: SessionId) => Stream.Stream<SessionUpdate, SessionNotFound>;
+    /** The Session's newest Harness Conversation on that Harness, if it has one. */
+    readonly conversationOf: (
+      sessionId: SessionId,
+      harness: string,
+    ) => Effect.Effect<Option.Option<ConversationWrite>>;
+    /** Whether a Turn of the Session has not ended. */
+    readonly hasOpenTurn: (sessionId: SessionId) => Effect.Effect<boolean>;
+    /**
+     * Closes what a run of the Host left open, as one change of each Session it touches: each
+     * open Session Item as cancelled, each open Turn as ended because DM Bench stopped.
+     */
+    readonly closeLeftOpen: Effect.Effect<void>;
   }
 >()("dm-bench/core/SessionRecords") {
   static readonly layer = Layer.effect(
@@ -173,8 +202,8 @@ export class SessionRecords extends Context.Service<
         }),
         Result: TurnRow,
         execute: ({ ids, sessionId }) =>
-          sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message,
-                c.harness, c.conversation_id
+          sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message, t.usage,
+                c.id AS conversation, c.harness, c.conversation_id
               FROM turns t JOIN harness_conversations c ON c.id = t.harness_conversation_id
               WHERE t.session_id = ${sessionId}
               ${ids === null ? sql`` : sql`AND t.id IN ${sql.in(ids)}`}
@@ -204,17 +233,52 @@ export class SessionRecords extends Context.Service<
 
       const writeTurn = (sessionId: SessionId, turn: TurnWrite) =>
         sql`INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at,
-              end_reason, end_message)
+              end_reason, end_message, usage)
             VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
-              ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null})
+              ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
+              ${encodeUsage(turn.usage)})
             ON CONFLICT (id) DO UPDATE SET ended_at = excluded.ended_at,
-              end_reason = excluded.end_reason, end_message = excluded.end_message`;
+              end_reason = excluded.end_reason, end_message = excluded.end_message,
+              usage = excluded.usage`;
 
       const writeConversation = (sessionId: SessionId, conversation: ConversationWrite) =>
-        sql`INSERT INTO harness_conversations (id, session_id, harness, conversation_id)
+        sql`INSERT INTO harness_conversations (id, session_id, harness, conversation_id, resume_at)
             VALUES (${conversation.id}, ${sessionId}, ${conversation.harness},
-              ${conversation.conversationId})
-            ON CONFLICT (id) DO UPDATE SET conversation_id = excluded.conversation_id`;
+              ${conversation.conversationId}, ${conversation.resumeAt})
+            ON CONFLICT (id) DO UPDATE SET conversation_id = excluded.conversation_id,
+              resume_at = excluded.resume_at`;
+
+      const newestConversation = SqlSchema.findOneOption({
+        Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
+        Result: ConversationRow,
+        execute: ({ harness, sessionId }) =>
+          sql`SELECT id, harness, conversation_id, resume_at FROM harness_conversations
+              WHERE session_id = ${sessionId} AND harness = ${harness}
+              ORDER BY rowid DESC LIMIT 1`,
+      });
+
+      const conversationOf = (sessionId: SessionId, harness: string) =>
+        newestConversation({ sessionId, harness }).pipe(
+          Effect.map(
+            Option.map((row): ConversationWrite => ({
+              id: row.id,
+              harness: row.harness,
+              conversationId: row.conversation_id,
+              resumeAt: row.resume_at,
+            })),
+          ),
+          Effect.orDie,
+        );
+
+      const openTurn = SqlSchema.findOneOption({
+        Request: Schema.String,
+        Result: Schema.Struct({ id: Schema.String }),
+        execute: (sessionId) =>
+          sql`SELECT id FROM turns WHERE session_id = ${sessionId} AND end_reason IS NULL LIMIT 1`,
+      });
+
+      const hasOpenTurn = (sessionId: SessionId) =>
+        openTurn(sessionId).pipe(Effect.map(Option.isSome), Effect.orDie);
 
       const refuseTaken = Effect.fnUntraced(function* (
         sessionId: SessionId,
@@ -312,7 +376,61 @@ export class SessionRecords extends Context.Service<
           }),
         );
 
-      return SessionRecords.of({ save, open });
+      const sessionsLeftOpen = SqlSchema.findAll({
+        Request: Schema.Void,
+        Result: Schema.Struct({ session_id: Schema.String }),
+        execute: () =>
+          sql`SELECT session_id FROM turns WHERE end_reason IS NULL
+              UNION SELECT session_id FROM session_items WHERE closing IS NULL`,
+      });
+
+      // One change of the Session: its open Session Items cancelled, its open Turns ended.
+      const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
+        const now = yield* Clock.currentTimeMillis;
+        const items = yield* sql<{ readonly id: string }>`
+          UPDATE session_items SET closing = 'cancelled'
+          WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
+        const turns = yield* sql<{ readonly id: string }>`
+          UPDATE turns SET ended_at = ${now}, end_reason = 'hostStopped', end_message = NULL
+          WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id`;
+        return new SessionChange({
+          number: yield* nextNumber(sessionId),
+          items: yield* savedItems(
+            sessionId,
+            items.map((item) => item.id),
+          ),
+          turns: yield* savedTurns(
+            sessionId,
+            turns.map((turn) => turn.id),
+          ),
+        });
+      });
+
+      // A database of a format from before the Session Records holds nothing to close.
+      const recordsKept = SqlSchema.findAll({
+        Request: Schema.Void,
+        Result: Schema.Struct({ name: Schema.String }),
+        execute: () =>
+          sql`SELECT name FROM sqlite_schema
+              WHERE type = 'table' AND name IN ('turns', 'session_items')`,
+      });
+
+      const closeLeftOpen = Effect.gen(function* () {
+        if ((yield* recordsKept()).length < 2) {
+          return;
+        }
+        for (const { session_id } of yield* sessionsLeftOpen()) {
+          const sessionId = SessionId.make(session_id);
+          yield* saving.withPermit(
+            sql.withTransaction(closeSession(sessionId)).pipe(
+              Effect.tap((change) => PubSub.publish(published, { sessionId, change })),
+              Effect.uninterruptible,
+            ),
+          );
+        }
+      }).pipe(Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die));
+
+      return SessionRecords.of({ save, open, conversationOf, hasOpenTurn, closeLeftOpen });
     }),
   );
 }

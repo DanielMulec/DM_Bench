@@ -218,6 +218,12 @@ export const startHost = Effect.fn("startHost")(function* (
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 
+  // What the last run left open is closed before a Client can connect. A cut Turn is not
+  // continued, and nothing is read back from the Harness's own files.
+  yield* Effect.flatMap(SessionRecords, (records) => records.closeLeftOpen).pipe(
+    Effect.provideContext(services),
+  );
+
   const { connectionApp } = yield* serveConnection(accessFits).pipe(
     Effect.provideContext(services),
   );

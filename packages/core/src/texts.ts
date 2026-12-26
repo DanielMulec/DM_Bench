@@ -24,7 +24,14 @@ const english = {
   "session.refused.itemIdInvalid": "Not sent: the message's id is not one a Client makes.",
   "session.refused.noHarness": "Not sent: no Harness is there to take the message.",
   "session.refused.sessionNotFound": "Not sent: the Host no longer has this Session.",
+  "session.refused.turnRunning": "Not sent: a Turn is still running in this Session.",
   "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
+  "session.notSent.unreachable":
+    "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
+  "session.turnRunning": "A Turn is running. You can send your message when it has ended.",
+  "session.turn.failed": "The Turn failed.",
+  "session.turn.failedWithoutWords": "The Turn failed, and the Harness gave no reason.",
+  "session.turn.cut": "Cut off: DM Bench stopped while this Turn ran.",
 } as const;
 
 export type TextKey = keyof typeof english;

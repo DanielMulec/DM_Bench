@@ -24,6 +24,7 @@ declare module "vite-plus/test/browser" {
     stopHost: (url: string) => Promise<void>;
     endHosts: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
+    recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
   }
 }
 
@@ -527,4 +528,104 @@ describe("the session view", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("Hello");
     expect(items()).toEqual([]);
   });
+
+  it("does not send while a Turn runs and says so, and sends again once it has ended, on the Harness Conversation of the first Turn", async () => {
+    const { host, items, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "second-turn",
+    });
+    const [first = "", second = ""] = await commands.recordedMessages("second-turn");
+    await sendIn(window, first);
+    await expect.element(window.getByText(text("session.turnRunning"))).toBeVisible();
+
+    await sendIn(window, second);
+
+    await expect.element(messageBoxIn(window)).toHaveValue(second);
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
+    await playUntil(allTurnsEnded);
+    await expect.poll(() => window.getByText(text("session.turnRunning")).query()).toBeNull();
+    await messageBoxIn(window).click();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+    // Claude Code remembered the code word of the first message.
+    await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
+    expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
+  });
+
+  it("shows the Harness's own words when a Turn fails, and the message box sends again", async () => {
+    const { items, playUntil, window } = await sessionInWindow({ recording: "failing-turn" });
+    const message = await commands.recordedMessage("failing-turn");
+    await sendIn(window, message);
+
+    await playUntil(turnEnded);
+
+    await expect.element(regionIn(window).getByText(text("session.turn.failed"))).toBeVisible();
+    await expect
+      .element(regionIn(window).getByText("Not logged in · Please run /login", { exact: true }))
+      .toBeVisible();
+    await sendIn(window, message);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(2);
+  });
+
+  it("marks a Turn as cut after DM Bench stopped in the middle of it, with the answer so far", async () => {
+    const { host, playUntil, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await playUntil(answerArriving);
+
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder });
+    const again = openWindow();
+
+    await expect.element(regionIn(again.window).getByText(text("session.turn.cut"))).toBeVisible();
+    await expect.element(answerIn(again.window)).toBeVisible();
+    await expect.element(sendButtonIn(again.window)).toBeEnabled();
+    expect(again.window.getByText(text("session.turnRunning")).query()).toBeNull();
+  });
+
+  it("keeps a message sent while the Host cannot be reached in the message box, with a note that it was not sent", async () => {
+    const { host, items, window } = await sessionInWindow();
+
+    await commands.stopHost(host.url);
+    await sendIn(window, "Hello");
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notSent.unreachable"));
+    await expect.element(messageBoxIn(window)).toHaveValue("Hello");
+    expect(items()).toEqual([]);
+  });
+
+  it("shows the Session as the Host holds it once the lost connection is back, with no item twice and none missing", async () => {
+    const { host, items, playUntil, sessionId, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await playUntil(answerArriving);
+
+    await commands.stopHost(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+
+    await expect
+      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
+      .toBeVisible();
+    const saved = await savedSession(back, sessionId());
+    expect(items().map((item) => item.id)).toEqual(saved?.items.map((item) => item.id));
+    expect(new Set(items().map((item) => item.id)).size).toBe(items().length);
+  });
 });
+
+const regionIn = (window: FrameLocator) =>
+  window.getByRole("region", { name: text("session.items") });
+
+const sendButtonIn = (window: FrameLocator) =>
+  window.getByRole("button", { name: text("session.send") });
+
+const userMessagesIn = (saved: { readonly items: ReadonlyArray<SessionItem> } | undefined) =>
+  (saved?.items ?? []).filter((item) => item.content._tag === "UserMessage");
+
+const allTurnsEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
+  saved.turns.length > 0 && saved.turns.every((turn) => turn.end !== null);

@@ -14,10 +14,17 @@ export const replayingHostModules = (recording: string): ReadonlyArray<HostModul
 /** The recording of a plain text answer in Markdown. */
 export const plainTextAnswer = "plain-text-answer";
 
-/** The message the user sent in the recording, which a test sends to play it. */
-export const recordedMessage = (recording: string): string => {
-  const content = readRecording(recording).flatMap((entry) =>
-    "in" in entry ? [entry.in.message.content] : [],
-  )[0];
-  return typeof content === "string" ? content : "";
-};
+/** The recording of two Turns in one Session, the second remembering the first. */
+export const secondTurn = "second-turn";
+
+/** The recording of a Turn that fails because the Harness is not signed in. */
+export const failingTurn = "failing-turn";
+
+/** The messages the user sent in the recording, one per Turn, which a test sends to play it. */
+export const recordedMessages = (recording: string): ReadonlyArray<string> =>
+  readRecording(recording).flatMap((entry) =>
+    "in" in entry && typeof entry.in.message.content === "string" ? [entry.in.message.content] : [],
+  );
+
+/** The message the user sent in the recording's first Turn. */
+export const recordedMessage = (recording: string): string => recordedMessages(recording)[0] ?? "";

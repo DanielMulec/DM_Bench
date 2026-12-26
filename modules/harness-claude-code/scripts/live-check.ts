@@ -1,13 +1,15 @@
 /**
  * The live check: `pnpm --filter @dm-bench/harness-claude-code live-check`, run by hand on a
- * Mac where Claude Code is signed in. It sends a tiny task to the real Claude Code on the
- * cheapest Model through a real Host, checks what the Session Record holds afterwards, and
- * checks that no Claude Code process is left after the Host stopped. It is in no hook, not in
+ * Mac where Claude Code is signed in. Through a real Host and on the cheapest Model, it sends
+ * the real Claude Code two tiny messages in one Session and checks that the second Turn
+ * remembers the first, and it stops the Host in the middle of a Turn and checks how the next
+ * start closes it. After each run it checks that no Claude Code process is left. It is in no hook, not in
  * `pnpm check` and not in CI: CI has no signed-in Claude Code, and a live run can fail for
  * reasons outside the code.
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { Console, Data, Effect } from "effect";
+import type { SessionItem } from "@dm-bench/core/shapes";
+import { Console, Data, DateTime, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
 import { cheapestModel, liveJourney } from "./journey.ts";
@@ -15,48 +17,129 @@ import type { JourneyResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
 
+type Check = readonly [string, boolean];
+
+// The code word the first Turn asks Claude Code to remember and the second asks back.
+const codeWord = "teapot";
+const remembering = [
+  `Remember the code word ${codeWord}. Reply with the single word ok.`,
+  "What was the code word I asked you to remember? Reply with that word only.",
+];
+// A task long enough that its answer still streams when the Host is stopped.
+const longTask = [
+  "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
+];
+
 const numberOf = (update: JourneyResult["updates"][number]): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-const checks = (result: JourneyResult): ReadonlyArray<readonly [string, boolean]> => {
-  const last = result.updates.at(-1);
-  const first = result.updates[0];
-  const items = new Map(
+const textOf = (item: SessionItem | undefined): string =>
+  item?.content._tag === "AnswerText" ? item.content.text : "";
+
+// The Session as the stream delivered it, by id.
+const heldOf = (result: JourneyResult) => ({
+  items: new Map(
     result.updates.flatMap((update) => update.items).map((item) => [item.id, item] as const),
-  );
-  const turn = last?.turns.find((entry) => entry.end !== null);
-  const message = items.get(result.messageId);
-  const answers = [...items.values()].filter((item) => item.content._tag === "AnswerText");
+  ),
+  turns: new Map(
+    result.updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn] as const),
+  ),
+});
+
+const streamChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   const numbers = result.updates.map(numberOf);
   return [
-    ["the stream starts with the whole Session", first?._tag === "WholeSession"],
+    ["the stream starts with the whole Session", result.updates[0]?._tag === "WholeSession"],
     [
       "each saved change is numbered one more than the one before",
       numbers.every((number, index) => index === 0 || number === (numbers[index - 1] ?? 0) + 1),
     ],
-    [
-      "Claude Code took the message under the id its Client made",
-      message?.rawId === result.messageId,
-    ],
-    [
-      "the answer's text closed as completed",
-      answers.length > 0 &&
-        answers.every(
-          (item) =>
-            item.closing === "completed" &&
-            item.content._tag === "AnswerText" &&
-            item.content.text.trim().length > 0,
-        ),
-    ],
-    ["the Turn ended as completed", turn?.end?.reason === "completed"],
-    [
-      "the Turn records its Harness Conversation",
-      typeof turn?.conversation.conversationId === "string",
-    ],
-    ["a Claude Code process ran while the answer streamed", result.runningDuringTurn.length > 0],
-    ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
   ];
 };
+
+const processChecks = (result: JourneyResult): ReadonlyArray<Check> => [
+  ["a Claude Code process ran while the answer streamed", result.runningDuringTurn.length > 0],
+  ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
+];
+
+const rememberingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const { items, turns } = heldOf(result);
+  const ordered = [...turns.values()];
+  const answersOf = (turnId: string | undefined) =>
+    [...items.values()].filter(
+      (item) => item.turnId === turnId && item.content._tag === "AnswerText",
+    );
+  const [first, second] = ordered;
+  const secondAnswer = answersOf(second?.id).map(textOf).join("\n");
+  return [
+    ...streamChecks(result),
+    [
+      "Claude Code took each message under the id its Client made",
+      result.messageIds.every((id) => items.get(id)?.rawId === id),
+    ],
+    [
+      "each answer's text closed as completed",
+      ordered.every((turn) => {
+        const answers = answersOf(turn.id);
+        return (
+          answers.length > 0 &&
+          answers.every((item) => item.closing === "completed" && textOf(item).trim().length > 0)
+        );
+      }),
+    ],
+    [
+      "both Turns ended as completed",
+      ordered.length === 2 && ordered.every((turn) => turn.end?.reason === "completed"),
+    ],
+    [
+      "the second Turn ran on the Harness Conversation of the first",
+      first !== undefined &&
+        second !== undefined &&
+        typeof first.conversation.conversationId === "string" &&
+        first.conversation.id === second.conversation.id &&
+        first.conversation.conversationId === second.conversation.conversationId,
+    ],
+    [
+      `Claude Code remembered the first message: the second answer names ${codeWord}`,
+      secondAnswer.toLowerCase().includes(codeWord),
+    ],
+    [
+      "each Turn records its start, its end and the usage totals Claude Code reported",
+      ordered.every(
+        (turn) =>
+          turn.end !== null &&
+          DateTime.toEpochMillis(turn.end.at) >= DateTime.toEpochMillis(turn.startedAt) &&
+          turn.usage !== null &&
+          turn.usage.outputTokens > 0 &&
+          turn.usage.models.length > 0,
+      ),
+    ],
+    ...processChecks(result),
+  ];
+};
+
+const stoppingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const restarted = result.afterRestart;
+  const turn = restarted?.turns[0];
+  const answers = (restarted?.items ?? []).filter((item) => item.content._tag === "AnswerText");
+  return [
+    ...streamChecks(result),
+    ...processChecks(result),
+    ["the Turn is ended as cut by DM Bench stopping", turn?.end?.reason === "hostStopped"],
+    [
+      "the answer that was open is closed as cancelled",
+      answers.length > 0 && answers.every((item) => item.closing === "cancelled"),
+    ],
+  ];
+};
+
+const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
+  yield* Console.log(title);
+  for (const [check, passed] of results) {
+    yield* Console.log(`${passed ? "pass" : "FAIL"}  ${check}`);
+  }
+  return results;
+});
 
 const program = Effect.gen(function* () {
   // Claude Code's own setting for the Model, so that the check runs on the cheapest one.
@@ -64,13 +147,16 @@ const program = Effect.gen(function* () {
   yield* Console.log(
     `Live check against the real Claude Code on ${process.env["ANTHROPIC_MODEL"]}…`,
   );
-  const result = yield* Effect.scoped(liveJourney(agentSdk, "Reply with the single word ok."));
-  const results = checks(result);
-  for (const [check, passed] of results) {
-    yield* Console.log(`${passed ? "pass" : "FAIL"}  ${check}`);
-  }
-  if (result.leftAfterStop.length > 0) {
-    yield* Console.log(`Left after the Host stopped:\n${result.leftAfterStop.join("\n")}`);
+  const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
+  const stopped = yield* Effect.scoped(
+    liveJourney(agentSdk, longTask, { stopDuringLastTurn: true }),
+  );
+  const results = [
+    ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
+    ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
+  ];
+  for (const left of [...twoTurns.leftAfterStop, ...stopped.leftAfterStop]) {
+    yield* Console.log(`Left after the Host stopped: ${left}`);
   }
   const failed = results.filter(([, passed]) => !passed).length;
   if (failed > 0) {

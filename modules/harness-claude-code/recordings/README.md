@@ -5,28 +5,40 @@ The tests of the Claude Code Harness Adapter, and the Window's journeys through 
 | Recording                 | What Claude Code was asked                                                                                     | Covers                                                                                                          |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `plain-text-answer.jsonl` | an answer in Markdown with a heading, a bold phrase, a list, a table, a link and a line of HTML, with no tools | streamed text, Claude Code's copy of the user's message, thinking it passes over, a Turn that ends as completed |
+| `second-turn.jsonl`       | to remember a code word, and in a second message, what the code word was                                       | a second Turn that resumes the Harness Conversation of the first where it ended, and remembers it; usage totals |
+| `failing-turn.jsonl`      | to reply with one word, with Claude Code not signed in                                                         | a Turn that fails in Claude Code's own words, with the error message Claude Code makes up                       |
 
 ## The form of a recording
 
 One JSON object per line:
 
-- `{"about": …}` first: the day it was made, the message, the Model and the version of Claude Code.
-- `{"t": …, "in": …}` for each message the Harness Adapter handed to the Agent SDK.
-- `{"t": …, "out": …}` for each message the Agent SDK delivered, as it delivered it.
+- `{"about": …}` first: the day it was made, the messages, the Model and the version of Claude Code.
+- For each query, which is one Turn:
+  - `{"query": …}`: the Harness Conversation the Harness Adapter resumed (`resume`) and where (`resumeSessionAt`), both null for a new one. A recording of one query on a new Harness Conversation may leave this line out.
+  - `{"t": …, "in": …}` for each message the Harness Adapter handed to the Agent SDK.
+  - `{"t": …, "out": …}` for each message the Agent SDK delivered, as it delivered it.
 
-`t` is the time in milliseconds since the query started. On playback, a recording takes each message handed in where it took one, fails when its text is not the recorded text, and puts that message's id in place of the recorded id, so that Claude Code's copy of the message lands on the Session Item the test sent. A test therefore sends the recorded message.
+`t` is the time in milliseconds since the query started. On playback, a query plays the recorded query that resumed the same Harness Conversation at the same place, and fails when the recording has none, so a test shows that a second Turn resumed the first. A recording takes each message handed in where it took one, fails when its text is not the recorded text, and puts that message's id in place of the recorded id, so that Claude Code's copy of the message lands on the Session Item the test sent. A test therefore sends the recorded messages, in their order.
 
 ## Making a recording
 
 On a Mac where `claude` is on the `PATH` and signed in, from `modules/harness-claude-code`:
 
 ```sh
-pnpm run record <name> "<message>"
+pnpm run record <name> "<message>" ["<message>"…]
 ```
 
-It runs the journey of the live check (`scripts/journey.ts`): a Host on a throwaway Data Folder with the real Harness Adapter, a Project for an empty throwaway folder, a Session and the message, on the cheapest Model (`haiku`, unless `ANTHROPIC_MODEL` names another). The recorder sits between the Harness Adapter and the Agent SDK, so the options are the Harness Adapter's own, and it writes `recordings/<name>.jsonl`. A run spends a little of the subscription's usage.
+It runs the journey of the live check (`scripts/journey.ts`): a Host on a throwaway Data Folder with the real Harness Adapter, a Project for an empty throwaway folder, a Session and the messages, each sent once the Turn before has ended, on the cheapest Model (`haiku`, unless `ANTHROPIC_MODEL` names another). The recorder sits between the Harness Adapter and the Agent SDK, so the options are the Harness Adapter's own, and it writes `recordings/<name>.jsonl`. A run spends a little of the subscription's usage.
 
-What the recorder leaves out, because it tells about this Mac's installation or account and not about the scratch folder: the account's usage and limits (`rate_limit_event`), the hooks that ran and the list of commands (`system/hook_*`, `system/commands_changed`), and of Claude Code's first message (`system/init`) everything but the conversation's id, the folder, the Model, the permission mode, the version and the kind of sign-in. The scratch folder's path becomes `/scratch/work` and the home folder `/Users/someone`.
+What the recorder leaves out, because it tells about this Mac's installation or account and not about the scratch folder: the account's usage and limits (`rate_limit_event`), the hooks that ran and the list of commands (`system/hook_*`, `system/commands_changed`), when the sign-in expires (`credential_expires_at`), and of Claude Code's first message (`system/init`) everything but the conversation's id, the folder, the Model, the permission mode, the version and the kind of sign-in. The scratch folder's path becomes `/scratch/work`, a folder named in `CLAUDE_CONFIG_DIR` becomes `/Users/someone/.claude`, and the home folder `/Users/someone`. `plain-text-answer.jsonl` was made before the recorder left out `credential_expires_at`, and still holds it in its result.
+
+`failing-turn.jsonl` was made with Claude Code told to keep its own files in a new, empty folder, where it has no sign-in; this touches neither the sign-in of the Mac nor Claude Code's own files:
+
+```sh
+CLAUDE_CONFIG_DIR="$(cd "$(mktemp -d)" && pwd -P)" pnpm run record failing-turn "Reply with the single word ok."
+```
+
+Remove that folder afterwards.
 
 After making a recording:
 
@@ -34,4 +46,4 @@ After making a recording:
 2. Run `pnpm check`. A test that reads the recording may need the new text, the new times or the new ids.
 3. Add it to the table above.
 
-When Claude Code changes the form of its messages, make the recordings again, and run the live check (`pnpm run live-check`, always on `haiku`) to find what the recordings do not show.
+When Claude Code changes the form of its messages, make the recordings again, and run the live check (`pnpm run live-check`, always on `haiku`) to find what the recordings do not show. The live check sends two messages in one Session and checks that Claude Code remembers the first, and stops the Host while an answer streams and checks how the next start closes the Turn; after each run it checks that no Claude Code process is left.

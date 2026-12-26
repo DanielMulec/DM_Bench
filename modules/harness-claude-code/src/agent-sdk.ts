@@ -5,8 +5,15 @@
  * does with the real Claude Code.
  */
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Data, Effect, Stream } from "effect";
+import type {
+  Options,
+  SDKMessage,
+  SDKUserMessage,
+  SpawnOptions,
+} from "@anthropic-ai/claude-agent-sdk";
+import { Data, Duration, Effect, Option, Stream } from "effect";
+import { spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 
@@ -18,7 +25,7 @@ export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
 export interface QueryParams {
   readonly prompt: AsyncIterable<SDKUserMessage>;
   /** The options of the query; which Claude Code runs is the Agent SDK's to find. */
-  readonly options: Omit<Options, "pathToClaudeCodeExecutable">;
+  readonly options: Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
 }
 
 export interface AgentSdk {
@@ -50,25 +57,109 @@ const installedClaude = Effect.suspend(() => {
     : Effect.succeed(found);
 });
 
+/**
+ * How long Claude Code is given to end once its query is closed; the Agent SDK itself gives
+ * it about two seconds before it signals the process.
+ */
+export const processGrace = Duration.seconds(5);
+
+// How much of what Claude Code writes to its standard error is kept for a failure's words.
+const stderrKept = 4000;
+
+const running = (started: ChildProcessWithoutNullStreams) =>
+  started.exitCode === null && started.signalCode === null;
+
+/**
+ * Claude Code's process, started by the Harness Adapter itself so that it knows when the
+ * process has ended. It runs in a process group of its own, so that what it started ends
+ * with it when it has to be killed.
+ */
+const claudeProcess = () => {
+  let child: ChildProcessWithoutNullStreams | undefined;
+  let stderr = "";
+  const start = (options: SpawnOptions) => {
+    const started = spawn(options.command, options.args, {
+      cwd: options.cwd,
+      env: options.env,
+      signal: options.signal,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: true,
+    });
+    started.stderr.on("data", (chunk: Buffer) => {
+      stderr = `${stderr}${chunk.toString()}`.slice(-stderrKept);
+    });
+    // The abort of the forwarded signal ends the process; the error it raises says no more.
+    started.on("error", () => {});
+    child = started;
+    return started;
+  };
+  const ended = Effect.callback<void>((resume) => {
+    const started = child;
+    if (started === undefined || !running(started)) {
+      resume(Effect.void);
+      return;
+    }
+    const onExit = () => resume(Effect.void);
+    started.once("exit", onExit);
+    return Effect.sync(() => started.off("exit", onExit));
+  });
+  const killGroup = Effect.sync(() => {
+    const pid = child?.pid;
+    if (pid !== undefined && child !== undefined && running(child)) {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }
+  });
+  // Waits a limited time for the process to end, and kills it with what it started then.
+  const awaitEnd = Effect.flatMap(Effect.timeoutOption(ended, processGrace), (done) =>
+    Option.isSome(done)
+      ? Effect.void
+      : Effect.andThen(killGroup, Effect.timeoutOption(ended, Duration.seconds(1))),
+  ).pipe(Effect.asVoid);
+  return { start, awaitEnd, stderr: () => stderr.trim() };
+};
+
 /** The real Agent SDK, on the user's installed Claude Code. */
 export const agentSdk: AgentSdk = {
   query: (params) =>
     Stream.unwrap(
-      Effect.map(
-        Effect.acquireRelease(
-          Effect.flatMap(installedClaude, (executable) =>
-            Effect.try({
-              try: () =>
-                query({
-                  prompt: params.prompt,
-                  options: { ...params.options, pathToClaudeCodeExecutable: executable },
-                }),
-              catch: failed,
-            }),
-          ),
-          (running) => Effect.sync(() => running.close()),
-        ),
-        (running) => Stream.fromAsyncIterable(running, failed),
-      ),
+      Effect.gen(function* () {
+        const executable = yield* installedClaude;
+        const claude = claudeProcess();
+        const running = yield* Effect.acquireRelease(
+          Effect.try({
+            try: () =>
+              query({
+                prompt: params.prompt,
+                options: {
+                  ...params.options,
+                  pathToClaudeCodeExecutable: executable,
+                  spawnClaudeCodeProcess: claude.start,
+                },
+              }),
+            catch: failed,
+          }),
+          // Closing the query ends Claude Code's input, and the Agent SDK signals the process
+          // after a short grace; the Harness Adapter waits until the process has ended.
+          (running) =>
+            Effect.andThen(
+              Effect.sync(() => running.close()),
+              claude.awaitEnd,
+            ),
+        );
+        // A failure is told in the Agent SDK's words, with what Claude Code wrote to its
+        // standard error, which the Agent SDK does not see when the Adapter starts Claude Code.
+        const withStderr = (cause: unknown) => {
+          const error = failed(cause);
+          const stderr = claude.stderr();
+          return stderr.length === 0
+            ? error
+            : new AgentSdkFailed({ message: `${error.message}\n${stderr}` });
+        };
+        return Stream.fromAsyncIterable(running, withStderr);
+      }),
     ),
 };

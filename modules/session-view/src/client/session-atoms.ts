@@ -5,7 +5,7 @@
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SendRefusal, SessionItem } from "@dm-bench/core/shapes";
+import type { SendRefusal, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
 import { Atom } from "effect/reactivity";
 
@@ -24,24 +24,57 @@ export type NotSent =
   | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
-/** What the session view shows: the Host's Session Items, then the messages still on their way. */
+/**
+ * What the session view shows: the Host's Session Items, each Turn that did not complete
+ * after its last Session Item, then the messages still on their way.
+ */
 export type ShownItem =
   | { readonly _tag: "Saved"; readonly item: SessionItem }
+  | { readonly _tag: "TurnEnd"; readonly turn: Turn }
   | { readonly _tag: "Pending"; readonly message: PendingMessage };
+
+// The ends of a Turn the user has to be told about: it failed, or DM Bench's stop cut it.
+const toldEnds = new Set(["failed", "hostStopped"]);
+
+const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
+  const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
+  return pending.filter((message) => !savedIds.has(message.id));
+};
 
 export const shownItems = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
 ): ReadonlyArray<ShownItem> => {
   const saved = record?.items ?? [];
-  const savedIds = new Set<string>(saved.map((item) => item.id));
+  const lastOfTurn = new Map(saved.map((item) => [item.turnId, item.id]));
+  const told = new Map(
+    (record?.turns ?? [])
+      .filter((turn) => turn.end !== null && toldEnds.has(turn.end.reason))
+      .map((turn) => [turn.id, turn]),
+  );
   return [
-    ...saved.map((item): ShownItem => ({ _tag: "Saved", item })),
-    ...pending.flatMap((message): ReadonlyArray<ShownItem> =>
-      savedIds.has(message.id) ? [] : [{ _tag: "Pending", message }],
-    ),
+    ...saved.flatMap((item): ReadonlyArray<ShownItem> => {
+      const turn = item.turnId === null ? undefined : told.get(item.turnId);
+      return turn !== undefined && lastOfTurn.get(item.turnId) === item.id
+        ? [
+            { _tag: "Saved", item },
+            { _tag: "TurnEnd", turn },
+          ]
+        : [{ _tag: "Saved", item }];
+    }),
+    ...unsaved(record, pending).map((message): ShownItem => ({ _tag: "Pending", message })),
   ];
 };
+
+/**
+ * Whether a Turn runs in the Session as the session view holds it, or a sent message is still
+ * on its way to start one: then the message box does not send.
+ */
+export const turnRunning = (
+  record: HeldRecord | undefined,
+  pending: ReadonlyArray<PendingMessage>,
+): boolean =>
+  unsaved(record, pending).length > 0 || (record?.turns ?? []).some((turn) => turn.end === null);
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 

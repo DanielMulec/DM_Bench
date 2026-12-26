@@ -5,6 +5,7 @@
  */
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
+import type { Turn } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
 import { Message, MessageContent } from "@dm-bench/ui/message";
@@ -13,7 +14,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
 
-import { makeSessionAtoms, shownItems } from "../client.ts";
+import { makeSessionAtoms, shownItems, turnRunning } from "../client.ts";
 import type { NotSent, ShownItem } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 
@@ -37,6 +38,27 @@ const Bubble = ({
   </Message>
 );
 
+// A Turn that did not complete: one that failed, with the Harness's own words, or one that
+// DM Bench's stop cut.
+const TurnEnd = ({ turn }: { readonly turn: Turn }) => {
+  const words = turn.end?.message ?? null;
+  return (
+    <div
+      data-turn-end={turn.end?.reason}
+      className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
+    >
+      {turn.end?.reason === "hostStopped" ? (
+        <p>{text("session.turn.cut")}</p>
+      ) : (
+        <>
+          <p>{text(words === null ? "session.turn.failedWithoutWords" : "session.turn.failed")}</p>
+          {words === null ? null : <p className="whitespace-pre-wrap text-foreground">{words}</p>}
+        </>
+      )}
+    </div>
+  );
+};
+
 const Item = ({ shown }: { readonly shown: ShownItem }) => {
   if (shown._tag === "Pending") {
     return (
@@ -44,6 +66,9 @@ const Item = ({ shown }: { readonly shown: ShownItem }) => {
         {shown.message.text}
       </Bubble>
     );
+  }
+  if (shown._tag === "TurnEnd") {
+    return <TurnEnd turn={shown.turn} />;
   }
   const { content, closing, id } = shown.item;
   switch (content._tag) {
@@ -64,6 +89,17 @@ const Item = ({ shown }: { readonly shown: ShownItem }) => {
   }
 };
 
+const keyOf = (shown: ShownItem): string => {
+  switch (shown._tag) {
+    case "Pending":
+      return shown.message.id;
+    case "Saved":
+      return shown.item.id;
+    case "TurnEnd":
+      return `turn-end-${shown.turn.id}`;
+  }
+};
+
 const notSentText = (notSent: NotSent): string => {
   switch (notSent._tag) {
     case "Refused":
@@ -71,7 +107,7 @@ const notSentText = (notSent: NotSent): string => {
     case "AccessRefused":
       return text("problem.hostRefused", { detail: notSent.detail });
     case "NotReached":
-      return text("problem.hostUnreachable", { detail: notSent.detail });
+      return text("session.notSent.unreachable");
   }
 };
 
@@ -86,10 +122,12 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const send = useAtomSet(atoms.send, { mode: "promiseExit" });
     const [draft, setDraft] = useState("");
     const [notSent, setNotSent] = useState<NotSent | undefined>(undefined);
+    const running = turnRunning(record, pending);
 
     const submit = async () => {
       const message = draft;
-      if (message.trim().length === 0) {
+      // While a Turn runs, the message stays in the message box until the Turn has ended.
+      if (message.trim().length === 0 || running) {
         return;
       }
       setDraft("");
@@ -120,10 +158,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         <section aria-label={text("session.items")} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
             {shownItems(record, pending).map((shown) => (
-              <Item
-                key={shown._tag === "Pending" ? shown.message.id : shown.item.id}
-                shown={shown}
-              />
+              <Item key={keyOf(shown)} shown={shown} />
             ))}
           </div>
         </section>
@@ -139,6 +174,11 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               {notSentText(notSent)}
             </p>
           )}
+          {running ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {text("session.turnRunning")}
+            </p>
+          ) : null}
           <div className="flex items-end gap-2 rounded-xl border border-border p-2">
             <textarea
               aria-label={text("session.messageBox")}
@@ -153,7 +193,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               onKeyDown={onKeyDown}
               className="min-h-10 flex-1 resize-none bg-transparent px-1 text-sm outline-none"
             />
-            <Button type="submit">{text("session.send")}</Button>
+            <Button type="submit" disabled={running}>
+              {text("session.send")}
+            </Button>
           </div>
         </form>
       </div>

@@ -1,9 +1,10 @@
 /**
  * A Session Record as a Client holds it: the whole Session as the Host sent it, with every
  * later saved change applied in the order of its number. A change whose number is not the
- * next one means something was missed, and the Session is opened afresh.
+ * next one means something was missed, and the Session is opened afresh; so it is when the
+ * connection to the Host was lost, once the connection is back.
  */
-import { Stream } from "effect";
+import { Duration, Schedule, Stream } from "effect";
 
 import type { SessionChange, SessionItem, SessionUpdate, Turn } from "../shapes.ts";
 
@@ -40,11 +41,29 @@ type Step = { readonly _tag: "Held"; readonly held: HeldRecord } | { readonly _t
 
 const missed: Step = { _tag: "Missed" };
 
+/** How often a Client tries to open a Session again while its connection is lost. */
+export const reopenInterval = Duration.millis(250);
+
+// The connection's own failure: the Host could not be reached, or the connection was lost.
+const isConnectionLost = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && "_tag" in error && error._tag === "RpcClientError";
+
 /**
  * Follows a Session through `open`, which opens it on the Host: the record after the whole
- * Session and after each change. When a change is missed, the Session is opened afresh.
+ * Session and after each change. When a change is missed, the Session is opened afresh, and
+ * so it is after the connection was lost, as soon as it is back; meanwhile the record stays
+ * as it was.
  */
 export const followSession = <E, R>(
+  open: Stream.Stream<SessionUpdate, E, R>,
+): Stream.Stream<HeldRecord, E, R> =>
+  appliedInOrder(open).pipe(
+    Stream.retry(
+      Schedule.spaced(reopenInterval).pipe(Schedule.while(({ input }) => isConnectionLost(input))),
+    ),
+  );
+
+const appliedInOrder = <E, R>(
   open: Stream.Stream<SessionUpdate, E, R>,
 ): Stream.Stream<HeldRecord, E, R> =>
   open.pipe(
@@ -66,6 +85,6 @@ export const followSession = <E, R>(
     ),
     Stream.takeUntil((step) => step._tag === "Missed"),
     Stream.flatMap((step) =>
-      step._tag === "Held" ? Stream.succeed(step.held) : Stream.suspend(() => followSession(open)),
+      step._tag === "Held" ? Stream.succeed(step.held) : Stream.suspend(() => appliedInOrder(open)),
     ),
   );

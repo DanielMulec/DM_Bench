@@ -5,14 +5,33 @@
  */
 import type { Stream } from "effect";
 
-import type { ItemClosing, ItemContent, SessionItemId, TurnEndReason } from "./shapes.ts";
+import type {
+  ItemClosing,
+  ItemContent,
+  SessionItemId,
+  TurnEndReason,
+  TurnUsage,
+} from "./shapes.ts";
 
-/** What a Turn starts with: a message, handed to the Harness in a Working Folder. */
+/** A Harness Conversation that a Turn resumes, as the Harness named it. */
+export interface ResumedConversation {
+  /** The Harness's own id of the conversation. */
+  readonly conversationId: string;
+  /** The position to resume at, as the Harness last reported it, or null for its end. */
+  readonly resumeAt: string | null;
+}
+
+/**
+ * What a Turn starts with: a message, handed to the Harness in a Working Folder, on a new
+ * Harness Conversation or on one it resumes.
+ */
 export interface TurnStart {
   /** The folder the Harness works in. */
   readonly workingFolder: string;
   /** The user's message, under the id of the Session Item its Client made. */
   readonly message: { readonly id: SessionItemId; readonly text: string };
+  /** The Harness Conversation to resume, or null to start a new one. */
+  readonly resume: ResumedConversation | null;
 }
 
 /** The Harness named the Harness Conversation the Turn runs on. */
@@ -20,6 +39,15 @@ export interface ConversationNamed {
   readonly _tag: "ConversationNamed";
   /** The Harness's own id of the conversation. */
   readonly conversationId: string;
+}
+
+/**
+ * The Harness Conversation moved on: a later Turn resumes it at this position. The position
+ * is the Harness's own; no code outside its Harness Adapter reads it.
+ */
+export interface ResumePositionMoved {
+  readonly _tag: "ResumePositionMoved";
+  readonly position: string;
 }
 
 /** The Harness took the user's message, which it names by the raw id it gives. */
@@ -49,17 +77,25 @@ export interface TurnEnded {
   readonly reason: TurnEndReason;
   /** The Harness's own words on why, when it gave any. */
   readonly message: string | null;
+  /** The usage totals the Harness reported for the Turn, when it reported any. */
+  readonly usage: TurnUsage | null;
 }
 
 /** What a Harness reports while a Turn runs. */
-export type HarnessReport = ConversationNamed | MessageTaken | ItemReported | TurnEnded;
+export type HarnessReport =
+  | ConversationNamed
+  | ResumePositionMoved
+  | MessageTaken
+  | ItemReported
+  | TurnEnded;
 
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
   /**
    * Starts a Turn and streams what the Harness reports until the Turn ends. Ending the
-   * stream early stops everything the Harness Adapter runs for the Turn.
+   * stream, early or after the Turn ended, stops everything the Harness Adapter runs for the
+   * Turn and waits a limited time for the Harness's processes to end.
    */
   readonly runTurn: (start: TurnStart) => Stream.Stream<HarnessReport>;
 }

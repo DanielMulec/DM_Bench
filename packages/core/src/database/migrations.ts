@@ -96,4 +96,15 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  {
+    id: 4,
+    name: "resume-positions-and-turn-usage",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The position a Harness Conversation is resumed at, in the Harness's own words.
+      yield* sql`ALTER TABLE harness_conversations ADD COLUMN resume_at TEXT`;
+      // The usage totals the Harness reported for a Turn, as JSON; null when it reported none.
+      yield* sql`ALTER TABLE turns ADD COLUMN usage TEXT`;
+    }),
+  },
 ];

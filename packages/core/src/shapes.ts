@@ -8,9 +8,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 /**
  * The version of the connection. A Client and a Host of different versions refuse each other.
  * Version 2 brought the Host's id and the date of each Session's newest change, version 3 the
- * Session Records: opening a Session and sending a message.
+ * Session Records: opening a Session and sending a message, version 4 a Turn's usage totals,
+ * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut.
  */
-export const connectionVersion = 3;
+export const connectionVersion = 4;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -103,8 +104,11 @@ export class SessionItem extends Schema.Class<SessionItem, { readonly brand: uni
   content: ItemContent,
 }) {}
 
-/** Why a Turn ended. */
-export const TurnEndReason = Schema.Literals(["completed", "failed", "interrupted"]);
+/**
+ * Why a Turn ended: the Harness completed it, it failed, it was interrupted, or DM Bench
+ * stopped while it ran and ended it at its next start.
+ */
+export const TurnEndReason = Schema.Literals(["completed", "failed", "interrupted", "hostStopped"]);
 export type TurnEndReason = typeof TurnEndReason.Type;
 
 export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symbol }>("TurnEnd")({
@@ -119,10 +123,30 @@ export class TurnConversation extends Schema.Class<
   TurnConversation,
   { readonly brand: unique symbol }
 >("TurnConversation")({
+  /** DM Bench's own id of the Harness Conversation, the same for every Turn that ran on it. */
+  id: Schema.String,
   /** The Harness Adapter's id. */
   harness: Schema.String,
   /** The Harness's own id of the conversation, once the Harness has named it. */
   conversationId: Schema.NullOr(Schema.String),
+}) {}
+
+/**
+ * The usage totals a Harness reported for a Turn (ADR 0026): the main agent's tokens, the
+ * names of the Models that worked, and one figure for all other work, such as subagents.
+ */
+export class TurnUsage extends Schema.Class<TurnUsage, { readonly brand: unique symbol }>(
+  "TurnUsage",
+)({
+  inputTokens: Schema.Int,
+  outputTokens: Schema.Int,
+  /** Input tokens read from the Model's cache. */
+  cacheReadTokens: Schema.Int,
+  /** Input tokens written to the Model's cache. */
+  cacheWriteTokens: Schema.Int,
+  models: Schema.Array(Schema.String),
+  /** The tokens of all work beside the main agent's. */
+  otherTokens: Schema.Int,
 }) {}
 
 export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>("Turn")({
@@ -131,6 +155,8 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
   startedAt: Schema.DateTimeUtcFromMillis,
   /** How the Turn ended, or null while it runs. */
   end: Schema.NullOr(TurnEnd),
+  /** The usage totals the Harness reported, or null when it reported none. */
+  usage: Schema.NullOr(TurnUsage),
 }) {}
 
 /** The whole of a Session as saved, with the number of its newest change in `session`. */
@@ -209,12 +235,14 @@ export class SessionNotFound extends Schema.TaggedError<
 
 /**
  * Why a message was not taken: its id is no UUID, no Harness is there, there is no such
- * Session, or the Session already holds a Session Item with its id.
+ * Session, a Turn is running in the Session, or the Session already holds a Session Item
+ * with its id.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
   "noHarness",
   "sessionNotFound",
+  "turnRunning",
   "itemIdTaken",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
