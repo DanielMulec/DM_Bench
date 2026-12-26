@@ -10,6 +10,14 @@ A goal you hand to a subagent stays yours until its result is delivered and chec
 
 Every subagent runs in the background, so Daniel and you can keep talking while it works. Launch without `async: false`, also when a skill does the launching. Background describes the run, which leaves the conversation free. An app a subagent operates, such as T3 Code, Orca or a harness's own window, may sit in front on the screen when macOS requires that. Keep each babysit check to one short call and return to him: a timer or the completion notice wakes you for the next one.
 
+### No waiting in the foreground
+
+A command that waits blocks the conversation until it returns, and Daniel can only abort it. So the session he talks to never runs one. Daniel set this rule on 26 December 2026, after a `herdr agent prompt --wait` to another agent's pane, under a 600-second limit, locked the conversation.
+
+- **Never in the foreground**: `herdr agent prompt --wait`, `herdr agent wait`, `herdr pane wait-output`, a `sleep` of more than a few seconds, a loop that polls, and any other call whose length depends on another agent, an app or the network. A long time limit on the call does not make it acceptable: the limit is how long Daniel is locked out.
+- **Talking to an agent in another Herdr pane**: send with `herdr agent prompt <pane> "<text>"` and no `--wait`, tell Daniel it is sent, and end the turn or go on with other work. Read the reply with one short `herdr agent read <pane> --source recent`, when Daniel's next message arrives or when a one-off timer wakes you: `subagent_schedule({ op: "create", name: "read reply", script: "return 'read the reply in pane <pane>'", at: "+2m", sessionOnly: true })`.
+- **A long command of your own** (a build, a test suite, a large search) goes to a background subagent, as above.
+
 ## Permissions
 
 Subagents run with every permission and never wait on Daniel. Three settings on his Mac give that, and none is in this repo:
