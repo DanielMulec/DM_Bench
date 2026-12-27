@@ -62,7 +62,16 @@ const QueryStart = Schema.Struct({
 type QueryStart = typeof QueryStart.Type;
 
 /** A name the Harness Adapter wrote into a conversation: Claude Code's id of it, and the name. */
-const Named = Schema.Struct({ conversation: Schema.String, name: Schema.String });
+const Named = Schema.Struct({
+  conversation: Schema.String.check(
+    Schema.makeFilter(
+      (id: string) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id) ||
+        "Claude Code names a conversation by a UUID",
+    ),
+  ),
+  name: Schema.String,
+});
 type Named = typeof Named.Type;
 
 /**
@@ -325,6 +334,7 @@ interface Recorded {
 const isTitleEntry = (entry: Entry): entry is TitleEntry =>
   "titleCall" in entry || "titleOut" in entry;
 
+// Whether the line stands beside the queries, so that no query plays it.
 const isAside = (entry: Entry): entry is Aside => isTitleEntry(entry) || "named" in entry;
 
 // The title calls of a recording, each with the messages delivered to it, which follow its
@@ -519,9 +529,10 @@ export const recordedSettings = (name: string): SessionSettings => {
  * Claude Code that gives no title.
  * It notes, in `names`, the title a query that starts a new conversation gives it, which a
  * query that resumes one does not take, as Claude Code keeps the resumed one's own; and each
- * name written into a conversation of a query played so far, under the folder that query ran
- * in. Writing one into any other fails in Claude Code's words, as for a conversation it does
- * not keep. A test reads the names from here and never from Claude Code's files.
+ * name written into a conversation the recording holds, in a folder a query of this playback
+ * ran it in, or in any folder when none did, as after a restart. Writing one into any other
+ * fails in Claude Code's words, as for a conversation it does not keep. A test reads the names
+ * from here and never from Claude Code's files.
  */
 export const replayRecording = (name: string): Playback => {
   const { asked, queries, titleCalls } = recordedOf(readRecording(name));
@@ -530,12 +541,15 @@ export const replayRecording = (name: string): Playback => {
   const names: Array<NameNoted> = [];
   // Those who wait for a number of names, each told once the names reach it.
   const waiting = new Set<() => void>();
+  // Notes a name and wakes those who wait, each of whom goes on once enough names are noted.
   const note = (noted: NameNoted) => {
     names.push(noted);
     for (const wake of waiting) {
       wake();
     }
   };
+  // The names once at least `count` are noted: at once when they are, else at the note that
+  // makes them so. A wait that is interrupted is no longer woken.
   const namesUpTo = (count: number) =>
     Effect.callback<ReadonlyArray<NameNoted>>((resume) => {
       const wake = () => {
@@ -548,14 +562,19 @@ export const replayRecording = (name: string): Playback => {
       wake();
       return Effect.sync(() => waiting.delete(wake));
     });
-  // The conversations of the queries played so far, each with the folder it ran in.
-  const conversations = new Map<string, string | undefined>();
+  // The conversations the recording holds, and for each the folders the queries played so far
+  // ran it in. Claude Code keeps a conversation in the folder of its project, also once the
+  // Host that started it has stopped: one that no query of this playback ran, as after a
+  // restart, takes a name in any folder.
+  const held = new Set(queries.flatMap(({ entries }) => conversationOf(entries) ?? []));
+  const foldersRun = new Map<string, Set<string | undefined>>();
   return {
     names,
     namesUpTo,
     renameSession: ({ dir, sessionId, title }) =>
       Effect.suspend(() => {
-        if (!conversations.has(sessionId) || conversations.get(sessionId) !== dir) {
+        const folders = foldersRun.get(sessionId);
+        if (!held.has(sessionId) || (folders !== undefined && !folders.has(dir))) {
           return Effect.fail(
             new AgentSdkFailed({
               message: `Session ${sessionId} not found in project directory for ${dir}`,
@@ -591,7 +610,7 @@ export const replayRecording = (name: string): Playback => {
       }
       const conversation = conversationOf(entries);
       if (conversation !== null) {
-        conversations.set(conversation, options.cwd);
+        foldersRun.set(conversation, (foldersRun.get(conversation) ?? new Set()).add(options.cwd));
       }
       if (options.resume === undefined && options.title !== undefined) {
         note({ conversation, name: options.title, how: "startedWith" });
@@ -778,12 +797,12 @@ export const replayRecording = (name: string): Playback => {
  * a recording, each at its time on Effect's clock.
  */
 export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk => ({
+  // Written once the name was written, so that a write that failed is not taken for one.
   renameSession: (params) =>
-    Effect.andThen(
+    Effect.tap(sdk.renameSession(params), () =>
       Effect.sync(() => {
         entries.push({ named: { conversation: params.sessionId, name: params.title } });
       }),
-      sdk.renameSession(params),
     ),
   queryOnce: Effect.fnUntraced(function* (params: OnceParams) {
     const clock = yield* Clock.Clock;

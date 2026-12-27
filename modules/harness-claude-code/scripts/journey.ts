@@ -189,7 +189,7 @@ const answerFor = (
 export interface BetweenTurns {
   readonly client: HostClient;
   readonly sessionId: SessionId;
-  /** The Harness's own id of the first Turn's Harness Conversation, once it named one. */
+  /** The Harness's own id of the first Turn's Harness Conversation, once it reported one. */
   readonly conversationId: string | null;
   /** The scratch folder, the Project's folder. */
   readonly workingFolder: string;

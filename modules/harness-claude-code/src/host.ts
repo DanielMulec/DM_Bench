@@ -366,7 +366,7 @@ const interruptedTurn: HarnessReport = {
 // A Turn on a Harness Conversation that Claude Code already has resumes it where DM Bench saw
 // it last, so that what came after, such as a cut answer, is left behind. A Turn that starts
 // one gives it the Session's title, so that Claude Code makes no title of its own.
-const resumeOptions = (start: TurnStart) =>
+const conversationOptions = (start: TurnStart) =>
   start.resume === null
     ? start.title === null
       ? null
@@ -513,7 +513,7 @@ const claudeCodeTurn = (
         prompt,
         options: {
           cwd: start.workingFolder,
-          ...resumeOptions(start),
+          ...conversationOptions(start),
           ...modeOptions(start),
           ...pickedOptions(start.picks),
           canUseTool,

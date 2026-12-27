@@ -5342,23 +5342,36 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
 });
 
 /**
- * An Agent SDK whose Claude Code processes of a Turn end only once `gate` opens, so that a
- * test sees what happens after the Turn's end and before its Harness Adapter has stopped what
- * it ran.
+ * An Agent SDK whose Claude Code process of a query ends only once that query's gate opens:
+ * the first query's is the first gate, the next query's the next, and a query without one
+ * ends at once. A test so sees what happens after a Turn's end and before its Harness Adapter
+ * has stopped what it ran.
  */
-const endingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
-  startUp: sdk.startUp,
-  queryOnce: sdk.queryOnce,
-  renameSession: sdk.renameSession,
-  query: (params) =>
-    Effect.tap(sdk.query(params), () => Effect.addFinalizer(() => Deferred.await(gate))),
-});
+const endingWhenTold = (
+  sdk: AgentSdk,
+  ...gates: ReadonlyArray<Deferred.Deferred<void> | null>
+): AgentSdk => {
+  let started = 0;
+  return {
+    startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
+    renameSession: sdk.renameSession,
+    query: (params) =>
+      Effect.suspend(() => {
+        const gate = gates[started] ?? null;
+        started += 1;
+        return Effect.tap(sdk.query(params), () =>
+          gate === null ? Effect.void : Effect.addFinalizer(() => Deferred.await(gate)),
+        );
+      }),
+  };
+};
 
 /**
  * An Agent SDK whose first `failing` name writes fail in Claude Code's words, as for a
- * conversation it does not keep, and whose later ones pass on; it counts every write tried.
- * With `silent`, the failing ones give no answer instead: each is counted as ended once it is
- * given up, and `started` completes when the first begins.
+ * conversation it does not keep, and whose later ones pass on; it counts every write tried,
+ * and `started` completes when the first begins. With `silent`, the failing ones give no
+ * answer instead, and each is counted once it is given up.
  */
 const failingNames = (
   sdk: AgentSdk,
@@ -5542,6 +5555,46 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
+    "a message sent after a Turn's end and before its Harness Adapter has stopped what it ran starts a Turn that runs first: the new title is written only once that Turn has ended and its Harness Adapter has stopped",
+    () =>
+      Effect.gen(function* () {
+        const firstEnds = yield* Deferred.make<void>();
+        const secondEnds = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: endingWhenTold(playback, firstEnds, secondEnds),
+          }),
+        );
+        const { follower, sessionId } = yield* firstOfTwoTurns(client);
+        const { conversation } = recordedOf(secondTurn);
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        yield* send(client, sessionId, secondOfTwo);
+        yield* Deferred.succeed(firstEnds, undefined);
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 second");
+        const atTheSecondEnd = [...playback.names];
+        yield* Deferred.succeed(secondEnds, undefined);
+        const named = yield* playback.namesUpTo(2);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(atTheSecondEnd, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(named, [
+          startedWith(conversation, cutShort(firstOfTwo)),
+          written(conversation, ourName),
+        ]);
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => [turn.end?.reason, turn.conversation.conversationId]),
+          [
+            ["completed", conversation],
+            ["completed", conversation],
+          ],
+        );
+      }),
+  );
+
+  it.effect(
     "a name that equals the one last written is not written again, also after the Host was stopped and started again",
     () =>
       Effect.gen(function* () {
@@ -5560,7 +5613,8 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
           }),
         );
         const after = replayRecording(secondTurn);
-        const client = yield* connect(yield* hostOn(dataFolder, { sdk: after }));
+        const counted = failingNames(after, 0);
+        const client = yield* connect(yield* hostOn(dataFolder, { sdk: counted.sdk }));
         const follower = yield* follow(client, sessionId);
 
         yield* client.RenameSession({ sessionId, title: ourName });
@@ -5581,6 +5635,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
           ["completed", "completed", "failed"],
         );
         assert.deepStrictEqual(after.names, []);
+        assert.deepStrictEqual(counted.writes, { tried: 0, givenUp: 0 });
       }),
   );
 
@@ -5588,8 +5643,10 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
     "a write that fails leaves the Session's title as it is and is tried again when the Session's next Turn has ended",
     () =>
       Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const secondEnds = yield* Deferred.make<void>();
         const playback = replayRecording(secondTurn);
-        const failing = failingNames(playback, 1);
+        const failing = failingNames(endingWhenTold(playback, null, secondEnds), 1, { started });
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, { sdk: failing.sdk }),
         );
@@ -5597,14 +5654,20 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: ourName });
-        yield* send(client, sessionId, secondOfTwo);
-        const beforeTheNextTurn = { ...failing.writes };
+        yield* Deferred.await(started);
         const titleThen = yield* listedTitle(client, sessionId);
+        yield* send(client, sessionId, secondOfTwo);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+        const whileRunning = { ...failing.writes };
         yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 second");
+        const atTheEnd = { ...failing.writes };
+        yield* Deferred.succeed(secondEnds, undefined);
         const named = yield* playback.namesUpTo(2);
 
         assert.strictEqual(titleThen, ourName);
-        assert.deepStrictEqual(beforeTheNextTurn, { tried: 1, givenUp: 0 });
+        assert.deepStrictEqual(whileRunning, { tried: 1, givenUp: 0 });
+        assert.deepStrictEqual(atTheEnd, { tried: 1, givenUp: 0 });
         assert.deepStrictEqual(failing.writes, { tried: 2, givenUp: 0 });
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
@@ -5620,8 +5683,12 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
+        const secondEnds = yield* Deferred.make<void>();
         const playback = replayRecording(secondTurn);
-        const silent = failingNames(playback, 1, { silent: true, started });
+        const silent = failingNames(endingWhenTold(playback, null, secondEnds), 1, {
+          silent: true,
+          started,
+        });
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, { sdk: silent.sdk }),
         );
@@ -5639,12 +5706,16 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* TestClock.adjust(1);
         const atTheLimit = { ...silent.writes };
         yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 second");
+        const atTheEnd = { ...silent.writes };
+        yield* Deferred.succeed(secondEnds, undefined);
         const named = yield* playback.namesUpTo(2);
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(justBefore, { tried: 1, givenUp: 0 });
         assert.strictEqual(answeredBefore, 1);
         assert.deepStrictEqual(atTheLimit, { tried: 1, givenUp: 1 });
+        assert.deepStrictEqual(atTheEnd, { tried: 1, givenUp: 1 });
         assert.deepStrictEqual(silent.writes, { tried: 2, givenUp: 1 });
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
@@ -5660,7 +5731,10 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(plainTextAnswer);
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: playback }));
+        const counted = failingNames(playback, 0);
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: counted.sdk }),
+        );
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
 
@@ -5668,6 +5742,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* send(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower);
 
+        assert.deepStrictEqual(counted.writes, { tried: 0, givenUp: 0 });
         assert.deepStrictEqual(playback.names, [startedWith(recorded.conversation, ourName)]);
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
       }),
@@ -5678,17 +5753,25 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(secondTurn);
+        const counted = failingNames(
+          answeringTitles(playback, () => "A title Claude Code made"),
+          0,
+        );
         const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, { sdk: playback, withoutNaming: true }),
+          yield* hostOn(yield* throwawayDataFolder, { sdk: counted.sdk, withoutNaming: true }),
         );
         const { follower, sessionId } = yield* firstOfTwoTurns(client);
         const { conversation } = recordedOf(secondTurn);
+        yield* TestClock.adjust("1 minute");
+        const made = yield* listedTitle(client, sessionId);
 
         yield* client.RenameSession({ sessionId, title: ourName });
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
 
+        assert.strictEqual(made, "A title Claude Code made");
+        assert.deepStrictEqual(counted.writes, { tried: 0, givenUp: 0 });
         assert.deepStrictEqual(playback.names, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
         assert.deepStrictEqual(

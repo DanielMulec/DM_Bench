@@ -360,8 +360,10 @@ export class Sending extends Context.Service<
       const lastTurns = new Map<SessionId, LastTurn>();
       // The name writes on their way, by Session, from the moment they start: the Session's
       // next Turn waits for its write, so that no Harness process has the conversation open
-      // while it is named.
+      // while it is named. A write is queued until it begins, when it reads the title it
+      // writes, the newest; while one is queued, a further title change queues no other.
       const namings = new Map<SessionId, Fiber.Fiber<void>>();
+      const queuedNamings = new Set<SessionId>();
       // One message at a time is checked and saved, so that two cannot start two Turns; a
       // stop or an answer waits for a message before it, so that it reaches the Turn that
       // message started. Whether a Turn runs in a Session, before a name write, is read under
@@ -369,26 +371,47 @@ export class Sending extends Context.Service<
       const taking = yield* Semaphore.make(1);
 
       // Starts writing the Session's title into its newest Harness Conversation, unless a Turn
-      // runs in the Session, whose end does it, or the Harness Adapter cannot name one; after
-      // the write on its way, if there is one. Under the permit of `taking`.
+      // runs in the Session, whose end does it, the Harness Adapter cannot name one, or a write
+      // is queued already; after the write on its way, if there is one. Under the permit of
+      // `taking`.
       const nameWhenQuiet = (sessionId: SessionId) =>
         Effect.suspend(() => {
           const nameConversation = Option.getOrUndefined(slot)?.adapter.nameConversation;
-          if (Option.isNone(slot) || nameConversation === undefined || lastTurns.has(sessionId)) {
+          if (
+            Option.isNone(slot) ||
+            nameConversation === undefined ||
+            lastTurns.has(sessionId) ||
+            queuedNamings.has(sessionId)
+          ) {
             return Effect.void;
           }
           const before = namings.get(sessionId);
-          const write = writeName({
-            nameConversation,
-            projects,
-            records,
-            harness: slot.value.id,
-            sessionId,
-          });
-          return FiberSet.run(
-            running,
-            before === undefined ? write : Effect.andThen(Fiber.await(before), write),
+          queuedNamings.add(sessionId);
+          // As the write begins, whether no Turn runs is read again under the permit: a Turn
+          // that started meanwhile writes the title once it has ended.
+          const begin = taking.withPermit(
+            Effect.sync(() => {
+              queuedNamings.delete(sessionId);
+              return !lastTurns.has(sessionId);
+            }),
+          );
+          const write = Effect.andThen(
+            before === undefined ? Effect.void : Fiber.await(before),
+            begin,
           ).pipe(
+            Effect.flatMap((quiet) =>
+              quiet
+                ? writeName({
+                    nameConversation,
+                    projects,
+                    records,
+                    harness: slot.value.id,
+                    sessionId,
+                  })
+                : Effect.void,
+            ),
+          );
+          return FiberSet.run(running, write).pipe(
             Effect.tap((fiber) =>
               Effect.sync(() => {
                 namings.set(sessionId, fiber);

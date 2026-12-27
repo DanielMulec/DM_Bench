@@ -27,11 +27,13 @@ export interface NameWrite {
 
 /**
  * Writes the Session's title into its newest Harness Conversation on the Harness, when the
- * Harness has named that conversation and the title differs from the name last written into
- * it, and keeps the name once it is written. A Session without a title, or without such a
- * conversation, has nothing to name. A write that fails, or gives no answer within its limit,
- * goes to the log, and the name last written stays as it was; the Session's title is not
- * touched.
+ * Harness has reported its id of that conversation and the title differs from the name last
+ * written into it, and keeps the name once it is written. A Session without a title, or
+ * without such a conversation, has nothing to name. A write that fails, or gives no answer
+ * within its limit, goes to the log, and the name last written stays as it was; the Session's
+ * title is not touched. Giving a write up ends the wait for it, and what the Harness Adapter
+ * does that it cannot call back, such as a file write already handed to the system, may still
+ * finish later.
  */
 export const writeName = Effect.fnUntraced(function* (write: NameWrite) {
   const found = yield* write.projects.session(write.sessionId);

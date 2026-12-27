@@ -87,7 +87,7 @@ export interface ConversationWrite {
 export interface ConversationName {
   /** DM Bench's own id of the conversation. */
   readonly id: string;
-  /** The Harness's own id of the conversation, once the Harness has named it. */
+  /** The Harness's own id of the conversation, once the Harness has reported it. */
   readonly conversationId: string | null;
   /** The name last written into it, or it was started with; null while there is none. */
   readonly nameWritten: string | null;
@@ -135,6 +135,7 @@ const ConversationRow = Schema.Struct({
   harness: Schema.String,
   conversation_id: Schema.NullOr(Schema.String),
   resume_at: Schema.NullOr(Schema.String),
+  name_written: Schema.NullOr(Schema.String),
 });
 
 const toItem = (row: typeof ItemRow.Type) =>
@@ -380,7 +381,8 @@ export class SessionRecords extends Context.Service<
         Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
         Result: ConversationRow,
         execute: ({ harness, sessionId }) =>
-          sql`SELECT id, harness, conversation_id, resume_at FROM harness_conversations
+          sql`SELECT id, harness, conversation_id, resume_at, name_written
+              FROM harness_conversations
               WHERE session_id = ${sessionId} AND harness = ${harness}
               ORDER BY rowid DESC LIMIT 1`,
       });
@@ -398,21 +400,8 @@ export class SessionRecords extends Context.Service<
           Effect.orDie,
         );
 
-      const newestName = SqlSchema.findOneOption({
-        Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
-        Result: Schema.Struct({
-          id: Schema.String,
-          conversation_id: Schema.NullOr(Schema.String),
-          name_written: Schema.NullOr(Schema.String),
-        }),
-        execute: ({ harness, sessionId }) =>
-          sql`SELECT id, conversation_id, name_written FROM harness_conversations
-              WHERE session_id = ${sessionId} AND harness = ${harness}
-              ORDER BY rowid DESC LIMIT 1`,
-      });
-
       const conversationNameOf = (sessionId: SessionId, harness: string) =>
-        newestName({ sessionId, harness }).pipe(
+        newestConversation({ sessionId, harness }).pipe(
           Effect.map(
             Option.map((row): ConversationName => ({
               id: row.id,

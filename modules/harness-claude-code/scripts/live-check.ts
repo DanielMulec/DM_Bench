@@ -37,7 +37,7 @@ import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Clock, Console, Data, DateTime, Effect } from "effect";
+import { Console, Data, DateTime, Effect } from "effect";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -562,21 +562,21 @@ const listedName = (conversationId: string, folder: string) =>
     Effect.map((listed) => listed.find((info) => info.sessionId === conversationId)?.summary),
   );
 
-// Waits until Claude Code lists the conversation under the name, or half a minute is up; the
-// name it lists then.
-const awaitListed = Effect.fnUntraced(function* (
-  conversationId: string,
-  folder: string,
-  name: string | undefined,
-) {
-  const until = (yield* Clock.currentTimeMillis) + 30_000;
-  let listed = yield* listedName(conversationId, folder);
-  while (listed !== name && (yield* Clock.currentTimeMillis) < until) {
-    yield* Effect.sleep("500 millis");
+// Waits until Claude Code lists the conversation under the name, or half a minute is up, also
+// while a look at the list gives no answer; the name it listed last.
+const awaitListed = (conversationId: string, folder: string, name: string | undefined) => {
+  let listed: string | undefined;
+  return Effect.gen(function* () {
     listed = yield* listedName(conversationId, folder);
-  }
-  return listed;
-});
+    while (listed !== name) {
+      yield* Effect.sleep("500 millis");
+      listed = yield* listedName(conversationId, folder);
+    }
+  }).pipe(
+    Effect.timeoutOption("30 seconds"),
+    Effect.map(() => listed),
+  );
+};
 
 /**
  * What Claude Code listed the first Turn's conversation under, between the Session's first
