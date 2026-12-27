@@ -180,7 +180,10 @@ export class Translation {
    * message it takes under the id it was handed in under (#38), and names one that gives no
    * copy back, as one of blank text, as consumed in its result (#35). A message it makes up for
    * an error, such as a missing sign-in, is no answer: its words end the Turn. It can give more
-   * than one result in a Turn, as `message-at-finish.jsonl` shows.
+   * than one result in a Turn, as `message-at-finish.jsonl` shows. A result it gives for a
+   * background task's notice is no result of the user's Turn: a process that resumes the
+   * conversation closes the tasks of the process before and gives such a result before it takes
+   * the user's message (`background-command-cut.jsonl`).
    */
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
     switch (message.type) {
@@ -197,6 +200,9 @@ export class Translation {
         this.#position.seen(message);
         return this.#assistant(message);
       case "result":
+        if (message.origin?.kind === "task-notification") {
+          return [];
+        }
         return [
           ...this.#takenWithoutCopy(message),
           ...this.#position.settled(message.subtype === "success" && !message.is_error),

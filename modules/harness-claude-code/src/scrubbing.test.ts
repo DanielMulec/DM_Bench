@@ -36,6 +36,7 @@ const lookedAtKinds = new Set([
   "result/error_during_execution",
   "result/success",
   "stream_event",
+  "system/background_tasks_changed",
   "system/init",
   "system/session_title_changed",
   "system/status",

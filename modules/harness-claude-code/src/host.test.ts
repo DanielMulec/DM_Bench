@@ -1297,6 +1297,48 @@ const stoppedSession = Effect.fnUntraced(function* (client: HostClient) {
 const endedAt = (turn: { readonly end: { readonly at: DateTime.Utc } | null } | undefined) =>
   turn?.end === null || turn === undefined ? -1 : DateTime.toEpochMillis(turn.end.at);
 
+const backgroundCommandCut = "background-command-cut";
+const [startsTheCommand = "", afterTheCut = ""] = recordedMessages(backgroundCommandCut);
+
+describe("a background command that Claude Code's process ended with it, in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "the Turn after the Turn that started it ends with its answer, past the result Claude Code gives for the cut command before it takes the message",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: backgroundCommandCut }),
+        );
+        const sessionId = yield* startSession(client, backgroundCommandCut);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, startsTheCommand);
+        yield* playToTheEnd(client, sessionId, follower);
+
+        const itemId = yield* send(client, sessionId, afterTheCut);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        const [started, next] = whole.turns;
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.end?.reason),
+          ["completed", "completed"],
+        );
+        assert.deepStrictEqual(next?.conversation, started?.conversation);
+        const ofNext = whole.items.filter((item) => item.turnId === next?.id);
+        assert.deepStrictEqual(
+          ofNext.map((item) => [item.content._tag, item.closing]),
+          [
+            ["UserMessage", "completed"],
+            ["Thinking", "completed"],
+            ["AnswerText", "completed"],
+          ],
+        );
+        assert.strictEqual(ofNext[0]?.id, itemId);
+        assert.strictEqual(textOf(ofNext.at(-1)), "next");
+        assert.isAbove(next?.usage?.outputTokens ?? 0, 0);
+      }),
+  );
+});
+
 describe("stopping a Turn in the Claude Code Harness Adapter", () => {
   it.effect(
     "a stop interrupts Claude Code; the Turn ends as interrupted with its answer so far, what was open closes as interrupted, and Claude Code's process is ended",
