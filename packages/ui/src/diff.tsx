@@ -145,15 +145,11 @@ const HunkLines = memo(function HunkLines({
 });
 
 /**
- * The changes to one file, as Variant A draws them: each line with its number, a sign in the
- * colour of an added or a removed line, and a tint of that colour behind it, its code coloured
- * by the file's language; a mark between two runs of lines, and after the last when lines were
- * left off. The words of its button come from whoever draws it, since this library holds no
- * text.
- *
- * The lines of a change to the file at `path`. `lines` limits how many show until the button
- * that `showAll` names, given the count of all lines, opens the rest, and `showLess` closes
- * them again; `cut` marks lines left off after the last run.
+ * The lines of a change to the file at `path`, as Variant A draws them, the code coloured by
+ * the file's language. `lines` limits how many show, when that leaves more than four off,
+ * until the button that `showAll` names, given the count of all lines, opens the rest, and
+ * `showLess` closes them again; `cut` marks lines left off after the last run. The words come
+ * from whoever draws it, since this library holds no text.
  */
 export const Diff = memo(function Diff({
   hunks,
