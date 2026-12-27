@@ -18,6 +18,10 @@ export const toolItemId = (conversation: string, toolUseId: string): SessionItem
 export const requestItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("request", conversation, toolUseId);
 
+/** A Background Task's Session Item: by Claude Code's own id of the task. */
+export const taskItemId = (conversation: string, taskId: string): SessionItemId =>
+  itemId("task", conversation, taskId);
+
 export const itemReported = (
   id: SessionItemId,
   rawId: string | null,

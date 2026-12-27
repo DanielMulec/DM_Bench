@@ -93,6 +93,7 @@ const draw = (
         work: work.map((item) => ({ item, subagent: [], permission: null })),
         kept: [],
         answer,
+        openedBy: null,
       }}
       harness={described}
       actions={{ startSession: () => {}, starting: false }}

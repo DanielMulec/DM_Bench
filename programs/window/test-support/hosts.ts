@@ -159,6 +159,37 @@ const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
 };
 
 /**
+ * Closes every Background Task of a Session as `closing`, with that line of the Harness's at its
+ * end, and with `forgetOpeners` has every Turn the Harness started name no task, as a Harness
+ * that does not say what reported back, while no Host runs on that Data Folder: for a shot of
+ * each such state.
+ */
+const settleBackgroundTasks = (
+  dataFolder: string,
+  sessionId: string,
+  closing: "failed" | "interrupted",
+  endLine: string,
+  forgetOpeners: boolean,
+): void => {
+  refuseOtherFolder(dataFolder);
+  const db = new DatabaseSync(join(dataFolder, databaseFileName));
+  try {
+    db.prepare(
+      `UPDATE session_items SET closing = ?, content = json_set(content, '$.endLine', ?)
+       WHERE session_id = ? AND kind = 'BackgroundTask'`,
+    ).run(closing, endLine, sessionId);
+    if (forgetOpeners) {
+      db.prepare(
+        `UPDATE turns SET harness_started = json_object('task', NULL)
+         WHERE session_id = ? AND harness_started IS NOT NULL`,
+      ).run(sessionId);
+    }
+  } finally {
+    db.close();
+  }
+};
+
+/**
  * Copies a Data Folder of these tests, while no Host runs on it, into a new throwaway one
  * whose Host has another id: the one named, or a new one. A Host started on the copy holds
  * the same Projects and Sessions under that id. Answers the copy's folder and its Host's id.
@@ -199,6 +230,14 @@ export const hostCommands = {
     recordedSettings(recording ?? plainTextAnswer),
   saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
     saveItemOfUnknownKind(dataFolder, sessionId),
+  settleBackgroundTasks: (
+    _context: unknown,
+    dataFolder: string,
+    sessionId: string,
+    closing: "failed" | "interrupted",
+    endLine: string,
+    forgetOpeners: boolean,
+  ) => settleBackgroundTasks(dataFolder, sessionId, closing, endLine, forgetOpeners),
   copyDataFolder: (_context: unknown, dataFolder: string, hostId?: string) =>
     copyDataFolder(dataFolder, hostId),
 };

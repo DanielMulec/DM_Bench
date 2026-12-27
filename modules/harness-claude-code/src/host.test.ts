@@ -3655,14 +3655,19 @@ const resultUsagesOf = (recording: string) =>
   );
 
 describe("a message sent into a running Turn in the Claude Code Harness Adapter", () => {
-  it.effect("declares that Claude Code takes a message while a Turn runs", () =>
-    Effect.gen(function* () {
-      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+  it.effect(
+    "declares that Claude Code takes a message while a Turn runs, and runs Background Tasks",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
 
-      const described = yield* client.DescribeHost();
+        const described = yield* client.DescribeHost();
 
-      assert.deepStrictEqual(described.harness?.capabilities, ["messageWhileTurnRuns"]);
-    }),
+        assert.deepStrictEqual(described.harness?.capabilities, [
+          "messageWhileTurnRuns",
+          "backgroundTasks",
+        ]);
+      }),
   );
 
   it.effect(

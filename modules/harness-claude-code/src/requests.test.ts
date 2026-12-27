@@ -5,6 +5,7 @@
  * is read here at a moment the test chooses.
  */
 import type { HarnessReport } from "@dm-bench/core/host";
+import { Allow, SessionItemId } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 
 import { answerRequests, WaitingRequests } from "./requests.ts";
@@ -59,5 +60,27 @@ describe("an ask that is given up as its Harness Request would open", () => {
 
     assert.deepStrictEqual(answer, withdrawn);
     assert.deepStrictEqual(reports, []);
+  });
+});
+
+describe("the answers a stream's Harness Requests take", () => {
+  it("are taken again once a next Turn starts after the user's stop, and never after the stream's end", async () => {
+    const waiting = new WaitingRequests();
+    const abort = new AbortController();
+    const id = SessionItemId.make("a-request");
+    const answered = waiting.wait(id, () => true, abort.signal);
+
+    waiting.stopAnswering();
+    const afterTheStop = waiting.takes(id, new Allow({}));
+    waiting.answerAgain();
+    const inTheNextTurn = waiting.takes(id, new Allow({}));
+    waiting.answer(id, new Allow({}));
+
+    assert.isFalse(afterTheStop);
+    assert.isTrue(inTheNextTurn);
+    assert.deepStrictEqual(await answered, new Allow({}));
+    waiting.abandonAll();
+    waiting.answerAgain();
+    assert.isFalse(waiting.takes(id, new Allow({})));
   });
 });

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { TurnId } from "./ids.ts";
+import { SessionItemId, TurnId } from "./ids.ts";
 import { TurnChanges, TurnSnapshots } from "./snapshots.ts";
 
 /**
@@ -83,6 +83,16 @@ export class TurnUsage extends Schema.Class<TurnUsage, { readonly brand: unique 
   otherTokens: Schema.NullOr(Schema.Int),
 }) {}
 
+/**
+ * A Turn the Harness started by itself, with no message of the user's: with the Background
+ * Task whose end or notice opened it, or null when the Harness did not tell which.
+ */
+export class HarnessStarted extends Schema.Class<HarnessStarted, { readonly brand: unique symbol }>(
+  "HarnessStarted",
+)({
+  task: Schema.NullOr(SessionItemId),
+}) {}
+
 export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>("Turn")({
   id: TurnId,
   conversation: TurnConversation,
@@ -95,4 +105,8 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
   snapshots: Schema.NullOr(TurnSnapshots).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
   /** The list of the Turn's changes, once both its Snapshots are there; null without it. */
   changes: Schema.NullOr(TurnChanges).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
+  /** How the Harness started the Turn by itself; null for a Turn a message of the user's started. */
+  harnessStarted: Schema.NullOr(HarnessStarted).pipe(
+    Schema.withConstructorDefault(Effect.succeed(null)),
+  ),
 }) {}

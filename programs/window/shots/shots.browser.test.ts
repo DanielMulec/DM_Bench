@@ -35,6 +35,13 @@ declare module "vite-plus/test/browser" {
       folder: string,
       refs: ReadonlyArray<readonly [string, string]>,
     ) => Promise<void>;
+    settleBackgroundTasks: (
+      dataFolder: string,
+      sessionId: string,
+      closing: "failed" | "interrupted",
+      endLine: string,
+      forgetOpeners: boolean,
+    ) => Promise<void>;
   }
 }
 
@@ -777,5 +784,83 @@ describe("the Window's states, in Light and Dark", () => {
     showLess.element().scrollIntoView({ block: "end" });
     await userEvent.unhover(panel);
     await shoot(opened, "39-changes-panel-long-part-whole");
+  });
+
+  it("a command in the background: running under its folded Turn, ended there, and the Turn the Harness started", async () => {
+    const recording = "background-command-finished";
+    const { host, id, opened } = await oneSession(recording, "Wait on a sleep in the background");
+    const [first = "", second = ""] = await commands.recordedMessages(recording);
+    const taskRow = opened.window.getByRole("button", { name: /^Run sleep 8 in background/u });
+    await sendTo(host, id, first);
+    await playUntil(host, id, turnEnded);
+    await sendTo(host, id, second);
+    await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await expect.element(opened.window.getByText("meanwhile", { exact: true })).toBeVisible();
+    await expect.element(taskRow).toBeVisible();
+    await shoot(opened, "40-background-command-running");
+    await playUntil(host, id, (saved) => saved.turns.length === 3 && turnEnded(saved));
+    await expect
+      .element(opened.window.getByText(/^A background command finished\. Worked for/u))
+      .toBeVisible();
+    await shoot(opened, "41-background-command-reported-back");
+    await taskRow.click();
+    await expect.element(opened.window.getByText(/completed \(exit code 0\)$/u)).toBeVisible();
+    await userEvent.unhover(taskRow);
+    await shoot(opened, "42-background-command-ended-open");
+  });
+
+  it("a command in the background cut off by a restart of the Host", async () => {
+    const recording = "background-command-finished";
+    const { host, id } = await oneSession(recording, "Wait on a sleep in the background");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, turnEnded);
+    await commands.stopHost(host.url);
+    const again = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    const opened = openWindow(await addressOf(again, id));
+    await expect.element(opened.window.getByText(text("session.task.cutOff"))).toBeVisible();
+    await shoot(opened, "43-background-command-cut-off");
+  });
+
+  it("a command in the background that failed, one that was stopped, and a Turn the Harness went on with by itself", async () => {
+    const recording = "background-command-finished";
+    const { host, id } = await oneSession(recording, "Wait on a sleep in the background");
+    const [first = "", second = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await playUntil(host, id, turnEnded);
+    await sendTo(host, id, second);
+    await playUntil(host, id, (saved) => saved.turns.length === 3 && turnEnded(saved));
+    const restartedAs = async (closing: "failed" | "interrupted", endLine: string) => {
+      await commands.stopHost(shell.host?.url ?? host.url);
+      await commands.settleBackgroundTasks(
+        host.dataFolder,
+        id,
+        closing,
+        endLine,
+        closing === "interrupted",
+      );
+      const again = await startHost({
+        dataFolder: host.dataFolder,
+        port: host.port,
+        access: host.access,
+      });
+      return openWindow(await addressOf(again, id));
+    };
+    const failed = await restartedAs(
+      "failed",
+      'Background command "Run sleep 8 in background" failed with exit code 1',
+    );
+    await expect.element(failed.window.getByText(text("session.task.failed"))).toBeVisible();
+    await shoot(failed, "44-background-command-failed");
+    const stopped = await restartedAs(
+      "interrupted",
+      'Background command "Run sleep 8 in background" was stopped',
+    );
+    await expect.element(stopped.window.getByText(text("session.task.stopped"))).toBeVisible();
+    await expect.element(stopped.window.getByText(/went on by itself\. Worked for/u)).toBeVisible();
+    await shoot(stopped, "45-background-command-stopped-harness-went-on");
   });
 });

@@ -283,7 +283,27 @@ export const sendEach = Effect.fnUntraced(function* (
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
     }
   }
+  let leftAfterBackground: ReadonlyArray<string> = [];
+  if (options.awaitBackground === true) {
+    const quiet = () => {
+      const { items, turns } = heldOf(updates);
+      return (
+        [...turns.values()].some((turn) => turn.harnessStarted !== null && turn.end !== null) &&
+        [...turns.values()].every((turn) => turn.end !== null) &&
+        [...items.values()].every(
+          (item) => item.content._tag !== "BackgroundTask" || item.closing !== null,
+        )
+      );
+    };
+    yield* Effect.gen(function* () {
+      while (!quiet()) {
+        updates.push(yield* Queue.take(received));
+      }
+    }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
+    leftAfterBackground = yield* awaitGone(claudeProcesses());
+  }
   return {
+    leftAfterBackground,
     updates,
     messageIds,
     sentIntoId,

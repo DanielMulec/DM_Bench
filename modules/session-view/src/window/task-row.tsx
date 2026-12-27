@@ -1,0 +1,103 @@
+import { text } from "@dm-bench/core/texts";
+import type { BackgroundTask, BackgroundTaskKind, SessionItem } from "@dm-bench/core/shapes";
+import { SquareTerminalIcon } from "@dm-bench/ui/icons";
+import { Spinner } from "@dm-bench/ui/spinner";
+import {
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+} from "@dm-bench/ui/trace";
+
+import { duration } from "./duration.ts";
+import { itemData } from "./item-data.ts";
+
+const kindTexts = {
+  command: "session.task.command",
+} as const satisfies Record<BackgroundTaskKind, string>;
+
+const KindIcon = ({ kind }: { readonly kind: BackgroundTaskKind }) => {
+  switch (kind) {
+    case "command":
+      return <SquareTerminalIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+  }
+};
+
+const StateMark = ({ closing }: { readonly closing: SessionItem["closing"] }) => {
+  switch (closing) {
+    case null:
+      return (
+        <>
+          <Spinner className="size-3" />
+          <span className="sr-only">{text("session.task.running")}</span>
+        </>
+      );
+    case "completed":
+      return null;
+    case "failed":
+      return <span className="shrink-0 text-xs text-removed">{text("session.task.failed")}</span>;
+    case "interrupted":
+      return (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {text("session.task.stopped")}
+        </span>
+      );
+    case "cancelled":
+      return (
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {text("session.task.cutOff")}
+        </span>
+      );
+  }
+};
+
+const secondLine = (item: SessionItem, task: BackgroundTask): string => {
+  const kind = text(kindTexts[task.kind]);
+  if (item.closing === null) {
+    return task.activity === null
+      ? kind
+      : text("session.task.doing", { kind, activity: task.activity });
+  }
+  return task.ranForMillis === null
+    ? kind
+    : text("session.task.ranFor", { kind, duration: duration(task.ranForMillis) });
+};
+
+const Output = ({ children }: { readonly children: string }) => (
+  <pre className="max-h-64 overflow-auto rounded-md bg-foreground/[0.04] px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+    {children}
+  </pre>
+);
+
+/**
+ * A Background Task's row, in the place of the tool call that started it, as Variant A draws a
+ * subagent's card: its kind's icon, its title, what kind of work it is and what it does now or,
+ * once it ended, how long it ran, and how it stands. Opened, it shows what it was asked and the Harness's line at its end.
+ */
+export const TaskRow = ({
+  item,
+  task,
+}: {
+  readonly item: SessionItem;
+  readonly task: BackgroundTask;
+}) => (
+  <TraceCollapsible
+    {...itemData(item)}
+    data-state={item.closing ?? "running"}
+    className="my-1.5 overflow-hidden rounded-xl border"
+  >
+    <TraceCollapsibleTrigger className="flex min-h-12 w-full max-w-none gap-3 rounded-none px-3.5 py-2 text-foreground hover:bg-muted/40 hover:text-foreground">
+      <KindIcon kind={task.kind} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm">{task.title}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {secondLine(item, task)}
+        </span>
+      </span>
+      <StateMark closing={item.closing} />
+    </TraceCollapsibleTrigger>
+    <TraceCollapsibleContent className="m-0 gap-3 border-t border-l-0 px-3.5 py-3">
+      <Output>{task.asked}</Output>
+      {task.endLine === null ? null : <Output>{task.endLine}</Output>}
+    </TraceCollapsibleContent>
+  </TraceCollapsible>
+);

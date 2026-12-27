@@ -49,11 +49,17 @@ export interface ShownTurn {
    * not end the answer.
    */
   readonly answer: ReadonlyArray<SessionItem>;
+  /**
+   * For a Turn the Harness started by itself, the Background Task that opened it, wherever its
+   * Turn is, or null when the Turn names none or the Client does not hold it.
+   */
+  readonly openedBy: SessionItem | null;
 }
 
 /**
  * A Session Item of a Turn that stays in sight when its work folds: a message the user sent
- * into the Turn, or a question or a plan approval the user answered, with who asked it.
+ * into the Turn, a question or a plan approval the user answered, with who asked it, or a
+ * Background Task the Turn started, running or ended.
  */
 export interface KeptItem {
   readonly item: SessionItem;
@@ -108,6 +114,9 @@ const groupedBySubagent = (work: ReadonlyArray<SessionItem>) => {
 const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem> => {
   const answer: Array<SessionItem> = [];
   for (const item of items.toReversed()) {
+    if (isTask(item)) {
+      continue;
+    }
     if (item.subagent === null && item.content._tag !== "AnswerText") {
       break;
     }
@@ -146,22 +155,47 @@ const permissionsOf = (items: ReadonlyArray<SessionItem>): ReadonlyMap<string, S
   );
 };
 
+const isTask = (item: SessionItem): boolean => item.content._tag === "BackgroundTask";
+
+const withTasksInThePlaceOfTheirToolCalls = (
+  items: ReadonlyArray<SessionItem>,
+): ReadonlyArray<SessionItem> => {
+  const ids = new Set<string>(items.map((item) => item.id));
+  const byCall = new Map(
+    items.flatMap((item) =>
+      item.content._tag === "BackgroundTask" &&
+      item.content.toolCall !== null &&
+      ids.has(item.content.toolCall)
+        ? [[item.content.toolCall, item] as const]
+        : [],
+    ),
+  );
+  const placed = new Set<SessionItem>(byCall.values());
+  return items.flatMap((item) => (placed.has(item) ? [] : [byCall.get(item.id) ?? item]));
+};
+
 const shownTurn = (
   id: TurnId,
   turn: Turn | undefined,
   items: ReadonlyArray<SessionItem>,
+  all: ReadonlyArray<SessionItem>,
 ): ShownTurn => {
   const ended = turn !== undefined && turn.end !== null;
   const asking = askingToolCalls(items);
   const permissions = permissionsOf(items);
   const onTheirCalls = new Set<SessionItem>(permissions.values());
-  const shown = items.filter((item) => !asking.has(item.id) && !onTheirCalls.has(item));
+  const shown = withTasksInThePlaceOfTheirToolCalls(
+    items.filter((item) => !asking.has(item.id) && !onTheirCalls.has(item)),
+  );
   const answer = ended ? answerOf(shown) : [];
   const stays = ended
-    ? shown.filter((item) => item.content._tag === "UserMessage" || isDecision(item))
+    ? shown.filter(
+        (item) => item.content._tag === "UserMessage" || isDecision(item) || isTask(item),
+      )
     : [];
   const work = shown.filter((item) => !answer.includes(item) && !stays.includes(item));
   const kept = stays.map((item) => ({ item, subagentTask: subagentTaskIn(items, item) }));
+  const opener = turn?.harnessStarted?.task ?? null;
   return {
     _tag: "Turn",
     id,
@@ -169,6 +203,7 @@ const shownTurn = (
     work: workRowsOf(null, groupedBySubagent(work), permissions),
     kept,
     answer,
+    openedBy: opener === null ? null : (all.find((item) => item.id === opener) ?? null),
   };
 };
 
@@ -190,11 +225,28 @@ const subagentTaskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): s
 export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>
   subagentTaskIn(record?.items ?? [], item);
 
+type InOrder = ShownMessage | { readonly _tag: "Turn"; readonly id: TurnId };
+
+const withItemlessTurnsAfterTheTurnBefore = (
+  entries: Array<InOrder>,
+  turns: ReadonlyArray<Turn>,
+): Array<InOrder> => {
+  for (const [place, turn] of turns.entries()) {
+    if (!entries.some((entry) => entry._tag === "Turn" && entry.id === turn.id)) {
+      const before = turns[place - 1]?.id;
+      const at = entries.findIndex((entry) => entry._tag === "Turn" && entry.id === before);
+      entries.splice(at + 1, 0, { _tag: "Turn", id: turn.id });
+    }
+  }
+  return entries;
+};
+
 /**
  * What the session view shows of a Session, in the order it happened, the messages still on
  * their way last: the user's messages, and each Turn with its work and its answer, a message
- * sent into a running Turn among its work, where it was sent. A Session Item of a kind this
- * Client does not know is left out.
+ * sent into a running Turn among its work, where it was sent, and a Turn the Harness started
+ * by itself after the Turn before it. A Session Item of a kind this Client does not know is
+ * left out.
  */
 export const shownSession = (
   record: HeldRecord | undefined,
@@ -202,9 +254,7 @@ export const shownSession = (
 ): ReadonlyArray<ShownEntry> => {
   const saved = (record?.items ?? []).filter(isKnown);
   const turns = new Map((record?.turns ?? []).map((turn) => [turn.id, turn]));
-  const messagesAndTurnsInOrder: Array<
-    ShownMessage | { readonly _tag: "Turn"; readonly id: TurnId }
-  > = [];
+  const messagesAndTurnsInOrder: Array<InOrder> = [];
   const turnItems = new Map<TurnId, Array<SessionItem>>();
   const startTurn = (id: TurnId) => {
     if (!turnItems.has(id)) {
@@ -214,7 +264,9 @@ export const shownSession = (
   };
   for (const item of saved) {
     const sentInto =
-      item.content._tag === "UserMessage" && item.turnId !== null && turnItems.has(item.turnId);
+      item.content._tag === "UserMessage" &&
+      item.turnId !== null &&
+      (turnItems.has(item.turnId) || (turns.get(item.turnId)?.harnessStarted ?? null) !== null);
     if (item.content._tag === "UserMessage" && !sentInto) {
       messagesAndTurnsInOrder.push({
         _tag: "Message",
@@ -232,10 +284,11 @@ export const shownSession = (
     }
   }
   const savedIds = new Set<string>(saved.map((item) => item.id));
+  const inOrder = withItemlessTurnsAfterTheTurnBefore(messagesAndTurnsInOrder, record?.turns ?? []);
   return [
-    ...messagesAndTurnsInOrder.map((entry) =>
+    ...inOrder.map((entry) =>
       entry._tag === "Turn"
-        ? shownTurn(entry.id, turns.get(entry.id), turnItems.get(entry.id) ?? [])
+        ? shownTurn(entry.id, turns.get(entry.id), turnItems.get(entry.id) ?? [], saved)
         : entry,
     ),
     ...pending.flatMap((message): ReadonlyArray<ShownEntry> =>

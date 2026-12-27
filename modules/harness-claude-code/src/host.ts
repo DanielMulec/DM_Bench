@@ -25,7 +25,7 @@ import { optionsAnswerOf } from "./options.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
 import { Translation } from "./translation.ts";
-import { claudeCodeTurn, interruptedTurn } from "./turn-query.ts";
+import { claudeCodeTurn } from "./turn-query.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
 export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
@@ -78,6 +78,10 @@ const askOptions = (sdk: AgentSdk): Effect.Effect<OptionsAnswer | null> =>
     ),
   );
 
+// After the last Background Task ended, the stream waits this long for the Turn Claude Code
+// starts by itself for the task's notice, before it ends Claude Code's process (#63).
+const noticeTurnWithin = Duration.seconds(10);
+
 const runTurn =
   (sdk: AgentSdk) =>
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
@@ -87,8 +91,27 @@ const runTurn =
       const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
-          const stop = yield* Deferred.make<void>();
+          const scope = yield* Effect.scope;
+          const stops = yield* Queue.unbounded<void>();
           const started = yield* Deferred.make<AgentQuery>();
+          const beside = yield* Queue.unbounded<HarnessReport>();
+          const report = (reports: ReadonlyArray<HarnessReport>) => {
+            Queue.offerAllUnsafe(beside, reports);
+          };
+          const after = (limit: Duration.Duration, reports: () => ReadonlyArray<HarnessReport>) =>
+            Effect.sleep(limit).pipe(
+              Effect.andThen(Effect.sync(() => report(reports()))),
+              Effect.forkIn(scope),
+              Effect.asVoid,
+            );
+          const stopTurn = Effect.suspend(() => {
+            const stopped = translation.stopped();
+            waiting.stopAnswering();
+            return Effect.andThen(
+              Queue.offer(stops, undefined),
+              stopped === null ? Effect.void : after(stopLimit, () => translation.givenUp(stopped)),
+            );
+          });
           yield* inputs.pipe(
             Stream.runForEach((input) => {
               switch (input._tag) {
@@ -98,13 +121,7 @@ const runTurn =
                     handIn(input.message);
                   });
                 case "StopTurn":
-                  return Effect.andThen(
-                    Effect.sync(() => {
-                      translation.stopped();
-                      waiting.stopAnswering();
-                    }),
-                    Deferred.succeed(stop, undefined),
-                  );
+                  return stopTurn;
                 case "AnswerRequest": {
                   const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
                   if (
@@ -120,28 +137,24 @@ const runTurn =
                   return answer;
                 }
                 case "StartTurn":
-                  return Effect.void;
+                  return Effect.sync(() => {
+                    report(translation.turnHandedIn(input.message.id));
+                    waiting.answerAgain();
+                    handIn(input.message);
+                  });
               }
             }),
             Effect.forkScoped,
           );
-          const requestReports = yield* Queue.unbounded<HarnessReport>();
-          const canUseTool = answerRequests(translation, waiting, (report) => {
-            Queue.offerUnsafe(requestReports, report);
-          });
-          const interruptedAtStopLimit = Stream.fromEffect(
-            Deferred.await(stop).pipe(
-              Effect.andThen(Effect.sleep(stopLimit)),
-              Effect.as(interruptedTurn),
-            ),
-          );
-          const turn = claudeCodeTurn(sdk, start, read, translation, {
+          const canUseTool = answerRequests(translation, waiting, (opened) => report([opened]));
+          return claudeCodeTurn(sdk, start, read, translation, {
             canUseTool,
-            requests: Stream.fromQueue(requestReports),
-            stop,
+            beside: Stream.fromQueue(beside),
+            stops,
             started,
+            timeWait: (wait) => after(noticeTurnWithin, () => translation.waitOver(wait)),
+            harnessTurnBegan: () => waiting.answerAgain(),
           });
-          return Stream.merge(turn, interruptedAtStopLimit, { haltStrategy: "left" });
         }),
       ).pipe(
         Stream.ensuring(
@@ -283,7 +296,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
   const harnessAdapter: HarnessAdapter = {
     name: harnessName,
     // Claude Code takes a message handed in while it works at its next step, into its turn (#48).
-    capabilities: ["messageWhileTurnRuns"],
+    capabilities: ["messageWhileTurnRuns", "backgroundTasks"],
     installCommand,
     signInCommand,
     conversationRetentionSetting,

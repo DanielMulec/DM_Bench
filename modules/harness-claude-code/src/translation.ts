@@ -1,29 +1,16 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
-import {
-  ConversationGone,
-  HarnessRequest,
-  NotSignedIn,
-  Permission,
-  SessionItemId,
-  UsageLimit,
-} from "@dm-bench/core/shapes";
+import type { HarnessReport, ItemReported } from "@dm-bench/core/host";
+import { ConversationGone, NotSignedIn, SessionItemId, UsageLimit } from "@dm-bench/core/shapes";
 import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 
-import { fileChangeOf } from "./file-change.ts";
-import { permissionDetailOf } from "./permission-detail.ts";
 import { ResumePosition } from "./resume-position.ts";
-import {
-  answeredRequest,
-  askedOf,
-  presentOrNull,
-  userRequestOf,
-} from "./translation/asked-requests.ts";
 import type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
 import { AssistantBlocks } from "./translation/assistant-blocks.ts";
 import type { AssistantMessage } from "./translation/assistant-blocks.ts";
-import { itemReported, requestItemId, toolItemId } from "./translation/items.ts";
+import { BackgroundTasks, isTaskMessage } from "./translation/background-tasks.ts";
+import { itemReported } from "./translation/items.ts";
+import { OpenRequests } from "./translation/open-requests.ts";
 import { ToolCalls } from "./translation/tool-calls.ts";
 import { resultText, toolResultsOf } from "./translation/tool-results.ts";
 import type { ToolResult, UserMessage } from "./translation/tool-results.ts";
@@ -42,25 +29,28 @@ const decodeTaskNotice = Schema.decodeUnknownOption(
   Schema.Struct({ origin: Schema.Struct({ kind: Schema.Literal("task-notification") }) }),
 );
 
-interface OpenRequest {
-  readonly id: SessionItemId;
-  readonly rawId: string | null;
-  readonly request: AskedRequest;
-  readonly subagent: SubagentOfItem | null;
-}
+/** The kind of Turn that runs on the stream: one the user started, or one Claude Code did. */
+type RunningTurn = "user" | "harness";
+
+const opensATurn = (message: SDKMessage): boolean =>
+  (message.type === "system" && message.subtype === "init") ||
+  ((message.type === "assistant" || message.type === "stream_event") &&
+    message.parent_tool_use_id === null);
 
 /**
- * Reads Claude Code's messages of one Turn, whose user message has the id `messageId`, into the
- * reports of the Harness Contract. It passes over every message it has no kind of Session Item
- * for.
+ * Reads Claude Code's messages along one stream into the reports of the Harness Contract: of the
+ * Turn that opened it, whose user message has the id `messageId`, of each Turn started on it
+ * after, and of the Turns Claude Code starts by itself while none runs. It passes over every
+ * message it has no kind of Session Item for.
  */
 export class Translation {
   readonly #messageId: string;
   readonly #toolCalls = new ToolCalls();
   readonly #blocks = new AssistantBlocks(this.#toolCalls);
-  readonly #refusedToolCalls = new Set<string>();
-  readonly #openRequestsByToolUse = new Map<string, OpenRequest>();
-  readonly #toolCallsWithGivenUpRequest = new Set<string>();
+  readonly #tasks = new BackgroundTasks(this.#toolCalls);
+  #turn: RunningTurn | null = "user";
+  #turnsBegun = 1;
+  readonly #requests = new OpenRequests(this.#toolCalls);
   #resumed: boolean;
   readonly #answeredBy = new Set<string>();
   #madeUpErrorWords: string | null = null;
@@ -86,9 +76,81 @@ export class Translation {
     this.#resumed = false;
   }
 
-  /** Notes that the user stopped the Turn: the result that follows ends it as interrupted. */
-  stopped(): void {
+  /**
+   * Notes that the user stopped the Turn: the result that follows ends it as interrupted. The
+   * number of the Turn stopped, or null when none runs.
+   */
+  stopped(): number | null {
     this.#stopped = true;
+    return this.#turn === null ? null : this.#turnsBegun;
+  }
+
+  /**
+   * The reports once Claude Code's query has ended: the stream is no longer held, and a Turn the
+   * user stopped that has not ended ends as interrupted.
+   */
+  queryEnded(): ReadonlyArray<HarnessReport> {
+    return [
+      ...this.#tasks.release(),
+      ...(this.#stopped && this.#turn !== null ? this.givenUp(this.#turnsBegun) : []),
+    ];
+  }
+
+  /**
+   * Ends the Turn numbered `turn` as interrupted, unless that Turn has ended, as when Claude
+   * Code gave no result in time after the user's stop; the stream stays held for the tasks that
+   * still run.
+   */
+  givenUp(turn: number): ReadonlyArray<HarnessReport> {
+    if (this.#turn === null || this.#turnsBegun !== turn) {
+      return [];
+    }
+    this.#turnOver();
+    return [
+      { _tag: "TurnEnded", reason: "interrupted", message: null, stopReason: null, usage: null },
+    ];
+  }
+
+  /**
+   * Notes the message of a next Turn, handed in while no Turn ran, under its id: the Turn is
+   * the user's, and the wait for a Turn of Claude Code's own is over.
+   */
+  turnHandedIn(id: string): ReadonlyArray<HarnessReport> {
+    const held = this.#beginTurn("user");
+    this.#untakenMessages.add(id);
+    return held;
+  }
+
+  /** The wait for the Turn a task's notice opens that began since this was asked last, if one did. */
+  takeWaitBegun(): number | null {
+    return this.#tasks.takeWaitBegun();
+  }
+
+  /** Ends the wait numbered `wait` for the Turn a task's notice opens, once its time is up. */
+  waitOver(wait: number): ReadonlyArray<HarnessReport> {
+    return this.#tasks.waitOver(wait);
+  }
+
+  #turnOver(): void {
+    this.#turn = null;
+    this.#untakenMessages.clear();
+  }
+
+  #beginTurn(turn: RunningTurn): ReadonlyArray<HarnessReport> {
+    this.#untakenMessages.clear();
+    this.#turn = turn;
+    this.#turnsBegun += 1;
+    this.#stopped = false;
+    this.#answeredBy.clear();
+    this.#madeUpErrorWords = null;
+    this.#signInFailed = false;
+    this.#rejectedLimitResetsAt = null;
+    return this.#tasks.turnBegan();
+  }
+
+  #harnessTurnBegan(): ReadonlyArray<HarnessReport> {
+    const task = this.#tasks.opener();
+    return [{ _tag: "TurnStarted", task }, ...this.#beginTurn("harness")];
   }
 
   /** Whether the user stopped the Turn. */
@@ -99,10 +161,6 @@ export class Translation {
   /** Notes the user's message handed in while the Turn runs, under its id. */
   handedIn(id: string): void {
     this.#untakenMessages.add(id);
-  }
-
-  #refuse(toolUseId: string): void {
-    this.#refusedToolCalls.add(toolUseId);
   }
 
   /**
@@ -120,30 +178,7 @@ export class Translation {
    * the input of the ask.
    */
   requestOpened(ask: ToolAsk): { readonly item: ItemReported; readonly request: AskedRequest } {
-    const call = this.#toolCalls.get(ask.toolUseID);
-    const toolCall = call?.id ?? toolItemId(this.#conversation, ask.toolUseID);
-    const asked = askedOf(ask.input);
-    const request =
-      userRequestOf(ask, toolCall) ??
-      new Permission({
-        tool: ask.tool,
-        asked,
-        detail: permissionDetailOf(ask.tool, ask.input),
-        change: fileChangeOf(ask.tool, ask.input),
-        toolCall,
-        sentence: presentOrNull(ask.title),
-        reason: presentOrNull(ask.decisionReason),
-        blockedPath: presentOrNull(ask.blockedPath),
-        answer: null,
-      });
-    const open: OpenRequest = {
-      id: requestItemId(this.#conversation, ask.toolUseID),
-      rawId: presentOrNull(ask.requestId),
-      request,
-      subagent: call?.subagent ?? null,
-    };
-    this.#openRequestsByToolUse.set(ask.toolUseID, open);
-    return { item: this.#requestItem(open, null), request };
+    return this.#requests.opened(ask, this.#conversation);
   }
 
   /**
@@ -152,31 +187,7 @@ export class Translation {
    * refuse the call; a call whose request was given up did not finish.
    */
   requestClosed(toolUseId: string, answer: RequestAnswer | null): ItemReported | undefined {
-    const open = this.#openRequestsByToolUse.get(toolUseId);
-    if (open === undefined) {
-      return undefined;
-    }
-    this.#openRequestsByToolUse.delete(toolUseId);
-    if (answer?._tag === "Deny" || answer?._tag === "KeepPlanning") {
-      this.#refuse(toolUseId);
-    }
-    if (answer === null) {
-      this.#toolCallsWithGivenUpRequest.add(toolUseId);
-    }
-    return this.#requestItem(
-      { ...open, request: answeredRequest(open.request, answer) },
-      answer === null ? "interrupted" : "completed",
-    );
-  }
-
-  #requestItem(open: OpenRequest, closing: ItemReported["closing"]): ItemReported {
-    return itemReported(
-      open.id,
-      open.rawId,
-      open.subagent,
-      new HarnessRequest({ request: open.request }),
-      closing,
-    );
+    return this.#requests.closed(toolUseId, answer);
   }
 
   /**
@@ -187,9 +198,20 @@ export class Translation {
    * than one result in a Turn, as `message-at-finish.jsonl` shows. A result it gives for a
    * background task's notice is no result of the user's Turn: a process that resumes the
    * conversation closes the tasks of the process before and gives such a result before it takes
-   * the user's message (`background-command-cut.jsonl`).
+   * the user's message (`background-command-cut.jsonl`). With the query open after a result,
+   * Claude Code starts a turn by itself when a task ends, with an `init` of its own, and ends it
+   * with such a result (`background-command-finished.jsonl`): while no Turn runs, that `init`, or
+   * the main agent's first output, begins a Turn Claude Code started, which such a result ends.
    */
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
+    const opened = this.#turn === null && opensATurn(message) ? this.#harnessTurnBegan() : [];
+    return [...opened, ...this.#reportsOf(message)];
+  }
+
+  #reportsOf(message: SDKMessage): ReadonlyArray<HarnessReport> {
+    if (isTaskMessage(message)) {
+      return this.#tasks.read(message, this.#conversation);
+    }
     switch (message.type) {
       case "system":
         return this.#system(message);
@@ -204,13 +226,16 @@ export class Translation {
         this.#position.seen(message);
         return this.#assistant(message);
       case "result":
-        if (Option.isSome(decodeTaskNotice(message))) {
+        if (
+          this.#turn === null ||
+          (this.#turn === "user" && Option.isSome(decodeTaskNotice(message)))
+        ) {
           return [];
         }
         return [
           ...this.#takenWithoutCopy(message),
           ...this.#position.settled(message.subtype === "success" && !message.is_error),
-          this.#result(message),
+          this.#ended(this.#result(message)),
         ];
       case "rate_limit_event":
         return this.#rateLimit(message);
@@ -249,14 +274,14 @@ export class Translation {
   #toolResult(result: ToolResult): ReadonlyArray<HarnessReport> {
     const reported = this.#toolCalls.applyResult(result.toolUseId, {
       result: resultText(result.content),
-      refused: this.#refusedToolCalls.has(result.toolUseId),
+      refused: this.#requests.refused(result.toolUseId),
     });
     if (reported === undefined) {
       return [];
     }
     const cutShortByStop = result.failed && this.#stopped;
     const closing =
-      this.#toolCallsWithGivenUpRequest.has(result.toolUseId) || cutShortByStop
+      this.#requests.givenUp(result.toolUseId) || cutShortByStop
         ? "interrupted"
         : result.failed
           ? "failed"
@@ -295,7 +320,14 @@ export class Translation {
     );
   }
 
-  #result(message: ResultMessage): HarnessReport {
+  #ended(ending: Extract<HarnessReport, { readonly _tag: "TurnEnded" }>): HarnessReport {
+    if (ending.reason !== "completed" || this.#untakenMessages.size === 0) {
+      this.#turnOver();
+    }
+    return ending;
+  }
+
+  #result(message: ResultMessage): Extract<HarnessReport, { readonly _tag: "TurnEnded" }> {
     const usage = usageOf(message, this.#resumed || this.#resultsGiven > 0, this.#answeredBy);
     this.#resultsGiven += 1;
     if (this.#stopped) {

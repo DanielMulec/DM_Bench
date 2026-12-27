@@ -4,6 +4,8 @@
 import {
   AnswerText,
   AskedQuestion,
+  BackgroundTask,
+  HarnessStarted,
   HarnessRequest,
   ItemSubagent,
   Permission,
@@ -92,6 +94,26 @@ const permission = (id: string, position: number, toolCall: string) =>
         blockedPath: null,
         answer: null,
       }),
+    }),
+  });
+
+// A command in the background that the tool call `the-bash` started.
+const startedTask = (closing: SessionItem["closing"]) =>
+  new SessionItem({
+    id: SessionItemId.make("the-task"),
+    rawId: "a-task",
+    turnId,
+    closing,
+    position: 2,
+    subagent: null,
+    content: new BackgroundTask({
+      kind: "command",
+      title: "Sleep a while",
+      asked: "sleep 8",
+      toolCall: SessionItemId.make("the-bash"),
+      activity: null,
+      endLine: null,
+      ranForMillis: null,
     }),
   });
 
@@ -238,5 +260,100 @@ describe("what the session view shows", () => {
       "the-permission",
       "another-permission",
     ]);
+  });
+
+  it("draws a Background Task in the place of the tool call that started it, and keeps it in sight once its Turn ended, running and ended", () => {
+    const bash = item(
+      "the-bash",
+      1,
+      new ToolCall({ tool: "Bash", asked: "sleep 8", result: "started", refused: false }),
+    );
+    const ended = (closing: SessionItem["closing"]) => {
+      const [, shown] = shownSession(
+        {
+          newestChange: 4,
+          items: [
+            message,
+            bash,
+            startedTask(closing),
+            item("the-answer", 3, new AnswerText({ text: "Done." })),
+          ],
+          turns: [turn(true)],
+        },
+        [],
+      );
+      return shown?._tag === "Turn"
+        ? {
+            work: shown.work.map((row) => row.item.id),
+            kept: shown.kept.map((kept) => kept.item.id),
+            answer: shown.answer.map((entry) => entry.id),
+          }
+        : undefined;
+    };
+
+    expect(ended(null)).toEqual({ work: [], kept: ["the-task"], answer: ["the-answer"] });
+    expect(ended("completed")).toEqual({ work: [], kept: ["the-task"], answer: ["the-answer"] });
+  });
+
+  it("shows a Turn the Harness started by itself after the Turn before it before it holds an item, with the Background Task that opened it", () => {
+    const task = new SessionItem({
+      id: SessionItemId.make("the-task"),
+      rawId: "a-task",
+      turnId,
+      closing: "completed",
+      position: 1,
+      subagent: null,
+      content: new BackgroundTask({
+        kind: "command",
+        title: "Sleep a while",
+        asked: "sleep 8",
+        toolCall: null,
+        activity: null,
+        endLine: "It ended.",
+        ranForMillis: null,
+      }),
+    });
+    const later = new Turn({
+      id: TurnId.make("a-later-turn"),
+      conversation: turn(false).conversation,
+      startedAt: DateTime.makeUnsafe(10_000),
+      end: null,
+      usage: null,
+      harnessStarted: new HarnessStarted({ task: task.id }),
+    });
+
+    const shown = shownSession(
+      { newestChange: 3, items: [message, task], turns: [turn(true), later] },
+      [],
+    );
+
+    expect(shown.map((entry) => [entry._tag, entry.id])).toEqual([
+      ["Message", "the-message"],
+      ["Turn", turnId],
+      ["Turn", "a-later-turn"],
+    ]);
+    expect(shown[2]?._tag === "Turn" ? shown[2].openedBy?.id : undefined).toBe("the-task");
+
+    const sentInto = new SessionItem({
+      id: SessionItemId.make("sent-into-it"),
+      rawId: null,
+      turnId: later.id,
+      closing: null,
+      position: 2,
+      subagent: null,
+      content: new UserMessage({ text: "And then?", sentBy: "window" }),
+    });
+    const withMessage = shownSession(
+      { newestChange: 4, items: [message, task, sentInto], turns: [turn(true), later] },
+      [],
+    );
+    expect(withMessage.map((entry) => [entry._tag, entry.id])).toEqual([
+      ["Message", "the-message"],
+      ["Turn", turnId],
+      ["Turn", "a-later-turn"],
+    ]);
+    expect(
+      withMessage[2]?._tag === "Turn" ? withMessage[2].work.map((row) => row.item.id) : [],
+    ).toEqual(["sent-into-it"]);
   });
 });

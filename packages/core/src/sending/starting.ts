@@ -10,12 +10,12 @@ import type {
 import { SessionRecords } from "../session-records.ts";
 import { Snapshots } from "../snapshots.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records/changes.ts";
-import { SessionSettings, TurnId, UserMessage } from "../shapes.ts";
+import { HarnessStarted, SessionSettings, TurnId, UserMessage } from "../shapes.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
 import { startTurn } from "../turns.ts";
 import { nameWhenQuiet, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
-import type { OpenStream, StreamState } from "./open-streams.ts";
+import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
 import { refuseTaken } from "./refusals.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -80,22 +80,76 @@ const conversationFor = Effect.fnUntraced(function* (
   }));
 });
 
+const recordTurn = (
+  state: SendingState,
+  sessionId: SessionId,
+  folder: string,
+  turn: TurnWrite,
+  conversation: ConversationWrite,
+  message: ItemWrite | null,
+) =>
+  Effect.map(
+    startTurn({
+      sessionId,
+      workingFolder: folder,
+      optionsAnswered: state.settings.answered,
+      turn,
+      conversation,
+      message,
+      planApproved: planOffOnceApproved(state, sessionId),
+    }).pipe(
+      Effect.provideService(SessionRecords, state.records),
+      Effect.provideService(Snapshots, state.snapshots),
+    ),
+    (started): StreamTurn => ({
+      started,
+      answered: new Set<SessionItemId>(),
+      stopping: false,
+      untakenStart: message?.id ?? null,
+      overtook: false,
+    }),
+  );
+
+const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
+  state: SendingState,
+  stream: StreamState,
+  sessionId: SessionId,
+  folder: string,
+  task: SessionItemId | null,
+) {
+  if (state.hostStops || Option.isNone(yield* sessionHere(state, sessionId))) {
+    return undefined;
+  }
+  const conversation = stream.turn.started.conversation();
+  const turn: TurnWrite = {
+    id: TurnId.make(randomUUID()),
+    conversation: conversation.id,
+    startedAt: yield* Clock.currentTimeMillis,
+    end: null,
+    usage: null,
+    snapshots: null,
+    changes: null,
+    harnessStarted: new HarnessStarted({ task }),
+  };
+  yield* state.records.save(sessionId, { turns: [turn] }).pipe(Effect.orDie);
+  return yield* recordTurn(state, sessionId, folder, turn, conversation, null);
+});
+
 const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   state: SendingState,
   stream: StreamState,
-  { harness, message }: TurnToStart,
+  { folder, harness, message }: TurnToStart,
   start: TurnStart,
 ) {
   const { namings, running, streams, taking } = state;
   const { sessionId } = message;
   const waitsFor = streams.get(sessionId)?.fiber ?? namings.get(sessionId);
-  const run = runStream(
-    stream,
-    harness.adapter,
-    start,
-    (step) => taking.withPermit(step),
-    (capture) => FiberSet.run(running, capture),
-  );
+  const run = runStream(stream, harness.adapter, start, {
+    whileTaking: (step) => taking.withPermit(step),
+    beside: (capture) => FiberSet.run(running, capture),
+    harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
+    hostStops: () => state.hostStops,
+  });
   const nameAfterStream = taking.withPermit(
     Effect.suspend(() => {
       if (streams.get(sessionId) !== stream) {
@@ -129,7 +183,8 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
  * Saves the user's message as the first Session Item of a new Turn and starts the Turn: on the
  * Session's open stream, where that stream takes it, and else on a stream of its own, opened on
  * the Session's newest Harness Conversation, or a new one, once the stream before it has ended.
- * A held stream that does not take the Turn, as one opened with other picks, is ended. The
+ * A held stream that does not take the Turn, as one opened with other picks while no Background
+ * Task of it is open (`takesNextTurn`), is ended. The
  * message that gives the Session its first title also starts the one title call that replaces
  * it, beside the Turn. Run under the permit of `taking`.
  */
@@ -142,7 +197,11 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const { sessionId } = message;
   const open = state.streams.get(sessionId);
   const onOpen =
-    open !== undefined && !state.hostStops && takesNextTurn(open, setTo.picks) ? open : undefined;
+    open !== undefined &&
+    !state.hostStops &&
+    takesNextTurn(open, setTo, harness.adapter.capabilities.includes("backgroundTasks"))
+      ? open
+      : undefined;
   const conversation = yield* conversationFor(state, toStart, onOpen);
   const turn: TurnWrite = {
     id: TurnId.make(randomUUID()),
@@ -152,6 +211,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     usage: null,
     snapshots: null,
     changes: null,
+    harnessStarted: null,
   };
   const userMessage: ItemWrite = {
     id: message.itemId,
@@ -168,19 +228,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     onNone: () => null,
     onSome: (found) => found.title,
   });
-  const started = yield* startTurn({
-    sessionId,
-    workingFolder: folder,
-    optionsAnswered: state.settings.answered,
-    turn,
-    conversation,
-    message: userMessage,
-    planApproved: planOffOnceApproved(state, sessionId),
-  }).pipe(
-    Effect.provideService(SessionRecords, records),
-    Effect.provideService(Snapshots, state.snapshots),
-  );
-  const streamTurn = { started, answered: new Set<SessionItemId>(), stopping: false };
+  const streamTurn = yield* recordTurn(state, sessionId, folder, turn, conversation, userMessage);
   const next = {
     message: { id: message.itemId, text: message.text },
     title,
@@ -197,10 +245,11 @@ export const startTurnFor = Effect.fnUntraced(function* (
     }
     const stream: StreamState = {
       inputs: yield* Queue.unbounded<StreamInput>(),
-      picks: setTo.picks,
+      setTo,
       turn: streamTurn,
       held: false,
       phase: "open",
+      tasks: new Map(),
       endNow: yield* Deferred.make<void>(),
     };
     yield* openStreamAfterTheOneBefore(state, stream, toStart, {

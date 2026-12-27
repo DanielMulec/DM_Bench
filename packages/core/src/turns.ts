@@ -35,8 +35,8 @@ export interface TurnToRecord {
   readonly optionsAnswered: (answer: OptionsAnswer) => Effect.Effect<void>;
   readonly turn: TurnWrite;
   readonly conversation: ConversationWrite;
-  /** The user's message the Turn started with, as it was saved. */
-  readonly message: ItemWrite;
+  /** The user's message the Turn started with, as it was saved; null for a Turn the Harness started. */
+  readonly message: ItemWrite | null;
   /** What follows once the Harness reports a plan approval closed with the user's Approve. */
   readonly planApproved: Effect.Effect<void>;
 }
@@ -83,7 +83,9 @@ export interface StartedTurn {
    * closes, and a Harness Request also when it opens, since the Turn waits on its answer. A
    * resume position in a conversation other than the one the Turn resumed starts a new Harness
    * Conversation of the Session, which the Turn runs on from then on, so that the Turns before
-   * keep theirs. The Turn's end is saved as soon as the Harness reports it.
+   * keep theirs. The Turn's end is saved as soon as the Harness reports it, and closes every
+   * Session Item of it still open as interrupted, apart from a Background Task, which stays
+   * open and is still taken after the end.
    *
    * An end that completed the Harness's work while a message sent into the Turn is untaken is
    * held up, as the Harness takes that message next; the end after it counts the usage of both:
@@ -130,6 +132,11 @@ export interface StartedTurn {
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
   /**
+   * Closes the Turn's Background Tasks that are still open as cancelled, and saves them, as when
+   * the stream they ran on has ended. A Turn's end leaves them open.
+   */
+  readonly closeTasks: Effect.Effect<void>;
+  /**
    * Captures the Turn's first Snapshot, or why it has none, to be saved with the Turn's next
    * save. It runs before the Turn's message is handed to the Harness.
    */
@@ -143,6 +150,8 @@ export interface StartedTurn {
   readonly captureAfter: Effect.Effect<void>;
 }
 
+const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
+
 const secondIsWorthTrying = (before: SnapshotOutcome | undefined): before is SnapshotOutcome =>
   before !== undefined && (before._tag === "SnapshotTaken" || before.reason === "failed");
 
@@ -150,7 +159,9 @@ const secondIsWorthTrying = (before: SnapshotOutcome | undefined): before is Sna
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const records = yield* SessionRecords;
   const snapshots = yield* Snapshots;
-  const items = new Map<SessionItemId, ItemWrite>([[run.message.id, run.message]]);
+  const items = new Map<SessionItemId, ItemWrite>(
+    run.message === null ? [] : [[run.message.id, run.message]],
+  );
   const changedItems = new Set<SessionItemId>();
   let turn = run.turn;
   let conversation = run.conversation;
@@ -202,7 +213,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const closeTurn = (ending: TurnEnding, at: number) => {
     for (const item of items.values()) {
-      if (item.closing === null) {
+      if (item.closing === null && !isTask(item)) {
         items.set(item.id, { ...item, closing: "interrupted" });
         changedItems.add(item.id);
       }
@@ -367,6 +378,18 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     }),
   );
 
+  const closeTasks = saving.withPermit(
+    Effect.suspend(() => {
+      for (const item of items.values()) {
+        if (item.closing === null && isTask(item)) {
+          items.set(item.id, { ...item, closing: "cancelled" });
+          changedItems.add(item.id);
+        }
+      }
+      return saveChanged;
+    }),
+  );
+
   const stopForHost = (handTheStop: Effect.Effect<void>) =>
     saving.withPermit(
       Effect.suspend(() => {
@@ -388,6 +411,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     afterTheHarness,
     saveMessage,
     stopForHost,
+    closeTasks,
     captureBefore,
     captureAfter,
   } satisfies StartedTurn;

@@ -1,7 +1,13 @@
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from "effect";
 
-import type { HarnessAdapter, HarnessReport, StreamInput, TurnStart } from "../harness-contract.ts";
-import type { OptionPicks, SessionId, SessionItemId } from "../shapes.ts";
+import type {
+  HarnessAdapter,
+  HarnessReport,
+  ItemReported,
+  StreamInput,
+  TurnStart,
+} from "../harness-contract.ts";
+import type { OptionPicks, SessionId, SessionItemId, SessionSettings } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
 
 /**
@@ -20,12 +26,23 @@ export const turnsStopWithin = Duration.seconds(6);
 const textSaveInterval = Duration.millis(400);
 
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
-interface StreamTurn {
+export interface StreamTurn {
   readonly started: StartedTurn;
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
   stopping: boolean;
+  /**
+   * The user's message the Turn started with, until the Harness reports it taken; null for a
+   * Turn the Harness started, and once it is taken.
+   */
+  untakenStart: SessionItemId | null;
+  /**
+   * Whether a Turn the Harness started by itself was passed over while this Turn's message was
+   * untaken, as when the Harness had begun it as the message was handed over: the next end the
+   * Harness reports before it takes the message is that Turn's, and is passed over.
+   */
+  overtook: boolean;
 }
 
 /**
@@ -41,13 +58,18 @@ type StreamPhase = "open" | "ending" | "ended";
  */
 export interface StreamState {
   readonly inputs: Queue.Queue<StreamInput>;
-  /** The picks of the Harness Options it was opened with, which every Turn on it runs with. */
-  readonly picks: OptionPicks;
+  /**
+   * What the Session was set to as the stream opened: the picks of the Harness Options, which
+   * every Turn on it runs with, and the Permission Mode and Plan.
+   */
+  readonly setTo: SessionSettings;
   /** The Turn that runs on it, or ran on it last. */
   turn: StreamTurn;
   /** Whether the Harness Adapter holds it open after a Turn's end. */
   held: boolean;
   phase: StreamPhase;
+  /** Its open Background Tasks, each with the Turn that started it, which holds it. */
+  readonly tasks: Map<SessionItemId, StartedTurn>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
 }
@@ -65,17 +87,77 @@ const isOver = (stream: StreamState): boolean =>
   stream.turn.started.cutByHost() ||
   (!turnRuns(stream) && (!stream.held || stream.phase !== "open"));
 
+const passedOver = (report: HarnessReport) =>
+  Effect.logWarning(
+    "The Harness Adapter reported what no Turn of its stream takes; the report was passed over.",
+    report._tag,
+  );
+
 const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
 
+const openedAsTheSessionIsSetNow = (
+  stream: StreamState,
+  now: SessionSettings,
+  withTasks: boolean,
+) =>
+  samePicks(stream.setTo.picks, now.picks) &&
+  (!withTasks ||
+    (stream.setTo.permissionMode === now.permissionMode && stream.setTo.plan === now.plan));
+
 /**
- * Whether the stream takes the next Turn of its Session, with these picks: it is open and held,
- * no Turn runs on it, and it was opened with the same picks. Read under the permit of `taking`.
+ * Whether the stream takes the next Turn of its Session, set to `now`: it is open and held, no
+ * Turn runs on it, and a Background Task of it is open, whose process the Turn then runs on as it
+ * was started, or it was opened with the same picks and, where the Harness Adapter declares the
+ * Capability for background tasks, with the same Permission Mode and Plan, as such a Harness
+ * runs a next Turn on a held stream as it was started. Read under the permit of `taking`.
  */
-export const takesNextTurn = (stream: StreamState, picks: OptionPicks): boolean =>
-  stream.phase === "open" && stream.held && !turnRuns(stream) && samePicks(stream.picks, picks);
+export const takesNextTurn = (
+  stream: StreamState,
+  now: SessionSettings,
+  withTasks: boolean,
+): boolean =>
+  stream.phase === "open" &&
+  stream.held &&
+  !turnRuns(stream) &&
+  (stream.tasks.size > 0 || openedAsTheSessionIsSetNow(stream, now, withTasks));
+
+/**
+ * Whether a change of what the Session is set to ends its held stream at once: the Harness
+ * Adapter declares the Capability for background tasks, no Turn runs on the stream and no
+ * Background Task of it is open, as while the Harness Adapter waits after the last one ended,
+ * and the Session is no longer set as the stream was opened, as `takesNextTurn` compares it.
+ * Read under the permit of `taking`.
+ */
+export const endsWithTheChange = (
+  stream: StreamState,
+  now: SessionSettings,
+  withTasks: boolean,
+): boolean =>
+  withTasks &&
+  stream.phase === "open" &&
+  stream.held &&
+  !turnRuns(stream) &&
+  stream.tasks.size === 0 &&
+  !openedAsTheSessionIsSetNow(stream, now, withTasks);
+
+/** What runs a stream is handed by Sending. */
+export interface StreamRun {
+  /** Runs a step under the permit of `taking`. */
+  readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
+  /** Runs a capture beside the stream, in the scope of what Sending runs. */
+  readonly beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
+  /**
+   * Saves a Turn the Harness started by itself, opened by the Background Task named or by none,
+   * on the stream's Harness Conversation, and answers it, unless the Session is being deleted or
+   * the Host stops. Run under the permit of `taking`.
+   */
+  readonly harnessStarted: (task: SessionItemId | null) => Effect.Effect<StreamTurn | undefined>;
+  /** Whether the Host stops. */
+  readonly hostStops: () => boolean;
+}
 
 /**
  * Runs the stream: what the Harness Adapter reports is saved into the Turn that runs on it, and
@@ -88,20 +170,29 @@ export const takesNextTurn = (stream: StreamState, picks: OptionPicks): boolean 
  * Turn on it has not ended, as when the Harness Adapter ended the stream before, or after it
  * was handed the next Turn, the Turn ends as `StartedTurn.afterTheHarness` says.
  *
+ * With the Capability for background tasks, a Background Task is saved into the Turn that holds
+ * it, whenever it is reported, and a Turn the Harness started by itself while the stream is open
+ * and no Turn runs becomes the stream's Turn. Once the stream has ended, its Background Tasks
+ * still open close as cancelled, unless the Host stops, whose next start closes them. A Turn
+ * the Harness started by itself while a Turn DM Bench handed it was starting is passed over,
+ * and so is its end, until the Harness took that Turn's message.
+ *
  * Each Turn's first Snapshot is captured before its message reaches the Harness: the first
- * Turn's before the stream opens, a next Turn's before its start is handed over, and after the
- * second Snapshot of the Turn before it. A Turn's second Snapshot is captured once its end is
- * saved: `beside` the stream while the stream goes on, and in the run once the stream has
- * ended, which ends only once every Turn's second Snapshot is done.
+ * Turn's before the stream opens, a next Turn's before its start is handed over, a Turn the
+ * Harness started as it is reported, each after the second Snapshot of the Turn before it. A
+ * Turn's second Snapshot is captured `beside` the stream once its end is saved, or in the run
+ * when the stream ended before the Turn's end; the run ends only once every Turn's second
+ * Snapshot is done.
  */
 export const runStream = (
   stream: StreamState,
   adapter: HarnessAdapter,
   start: TurnStart,
-  whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>,
-  beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>,
+  run: StreamRun,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
+    const { beside, whileTaking } = run;
+    const withTasks = adapter.capabilities.includes("backgroundTasks");
     const afters: Array<Fiber.Fiber<void>> = [];
     const afterTheLast = Effect.suspend(() => {
       const last = afters.at(-1);
@@ -120,30 +211,94 @@ export const runStream = (
           : Effect.succeed(input),
       ),
     );
-    const afterIfItEnded = (ran: boolean) =>
+    const afterIfItEnded = (turn: StartedTurn) =>
       Effect.suspend(() =>
-        ran && !turnRuns(stream) && !isOver(stream)
-          ? Effect.flatMap(beside(stream.turn.started.captureAfter), (fiber) =>
+        turn.ended() && !turn.cutByHost()
+          ? Effect.flatMap(beside(turn.captureAfter), (fiber) =>
               Effect.sync(() => {
                 afters.push(fiber);
               }),
             )
           : Effect.void,
       );
-    const take = (report: HarnessReport): Effect.Effect<void> => {
-      if (report._tag === "StreamHeld") {
-        return whileTaking(
-          Effect.sync(() => {
-            stream.held = report.held;
+    const takeHarnessTurn = (task: SessionItemId | null) =>
+      Effect.flatMap(
+        whileTaking(
+          Effect.suspend(() => {
+            if (turnRuns(stream) && stream.turn.untakenStart !== null) {
+              stream.turn.overtook = true;
+            }
+            return stream.phase !== "open" || turnRuns(stream)
+              ? Effect.succeed(false)
+              : Effect.map(run.harnessStarted(task), (turn) => {
+                  if (turn !== undefined) {
+                    stream.turn = turn;
+                  }
+                  return turn !== undefined;
+                });
           }),
-        );
+        ),
+        (started) =>
+          started
+            ? Effect.andThen(
+                afterTheLast,
+                Effect.suspend(() => stream.turn.started.captureBefore),
+              )
+            : Effect.logInfo("The Turn the Harness started by itself was passed over."),
+      );
+    const takeTask = (report: ItemReported) =>
+      Effect.flatMap(
+        whileTaking(
+          Effect.sync(() => {
+            const holder =
+              stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
+            if (holder !== undefined && report.closing === null) {
+              stream.tasks.set(report.id, holder);
+            } else {
+              stream.tasks.delete(report.id);
+            }
+            return holder;
+          }),
+        ),
+        (holder) =>
+          holder === undefined
+            ? passedOver(report)
+            : Effect.andThen(holder.take(report), holder.save),
+      );
+    const takeOfTurn = (report: HarnessReport): Effect.Effect<void> => {
+      const { turn } = stream;
+      if (!turnRuns(stream) || report._tag === "StreamHeld" || report._tag === "TurnStarted") {
+        return passedOver(report);
       }
-      return turnRuns(stream)
-        ? Effect.andThen(stream.turn.started.take(report), afterIfItEnded(true))
-        : Effect.logWarning(
-            "The Harness Adapter reported while no Turn ran on its stream; the report was passed over.",
-            report._tag,
+      if (report._tag === "MessageTaken" && report.id === turn.untakenStart) {
+        turn.untakenStart = null;
+        turn.overtook = false;
+      }
+      if (report._tag === "TurnEnded" && turn.overtook) {
+        turn.overtook = false;
+        return passedOver(report);
+      }
+      return Effect.andThen(turn.started.take(report), afterIfItEnded(turn.started));
+    };
+    const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
+      withTasks ? step : passedOver(report);
+    const take = (report: HarnessReport): Effect.Effect<void> => {
+      switch (report._tag) {
+        case "StreamHeld":
+          return whileTaking(
+            Effect.sync(() => {
+              stream.held = report.held;
+            }),
           );
+        case "TurnStarted":
+          return ofTasks(report, takeHarnessTurn(report.task));
+        case "ItemReported":
+          return report.content._tag === "BackgroundTask"
+            ? ofTasks(report, takeTask(report))
+            : takeOfTurn(report);
+        default:
+          return takeOfTurn(report);
+      }
     };
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
     yield* stream.turn.started.captureBefore;
@@ -170,6 +325,14 @@ export const runStream = (
     }
     yield* last.captureAfter;
     yield* Fiber.awaitAll(afters);
+    const holders = yield* whileTaking(
+      Effect.sync(() => {
+        const open = new Set(stream.tasks.values());
+        stream.tasks.clear();
+        return run.hostStops() ? [] : [...open];
+      }),
+    );
+    yield* Effect.forEach(holders, (holder) => holder.closeTasks, { discard: true });
   });
 
 /**

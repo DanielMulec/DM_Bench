@@ -1,0 +1,456 @@
+/**
+ * Background Tasks behind the Host's connection: a real Host on a throwaway Data Folder, asked as
+ * a Client asks, with a stand-in Harness Adapter that starts a command in the background, holds
+ * its stream while the command runs, and starts a Turn by itself when the test ends the command.
+ * The Claude Code Harness Adapter's own tests play the same with a recording of the real Claude
+ * Code; this stand-in covers what that recording holds no lines for.
+ */
+import { NodeFileSystem } from "@effect/platform-node";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { connectToHost } from "./client/connection.ts";
+import type { HostClient } from "./client/connection.ts";
+import { coreMigrations } from "./database/migrations.ts";
+import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
+import { databaseFileName, startHost } from "./host.ts";
+import type { RunningHost } from "./host.ts";
+import { AnswerText, BackgroundTask, SessionId, SessionItemId } from "./shapes.ts";
+import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
+
+const access = Redacted.make("the-windows-access-for-this-test");
+const folder = "/Users/someone/code/app";
+
+// The message on which the stand-in starts a command in the background.
+const startsACommand = "Start a command in the background.";
+// The message of a next Turn that the stand-in takes only after a Turn of its own, which it had
+// begun as the message was handed over.
+const overtaken = "Take this after your own Turn.";
+
+const completed: HarnessReport = {
+  _tag: "TurnEnded",
+  reason: "completed",
+  message: null,
+  stopReason: null,
+  usage: null,
+};
+
+const answer = (text: string): HarnessReport => ({
+  _tag: "ItemReported",
+  id: SessionItemId.make(randomUUID()),
+  rawId: null,
+  subagent: null,
+  content: new AnswerText({ text }),
+  closing: "completed",
+});
+
+const command = (endLine: string | null) =>
+  new BackgroundTask({
+    kind: "command",
+    title: "Sleep a while",
+    asked: "sleep 30",
+    toolCall: null,
+    activity: null,
+    endLine,
+    ranForMillis: endLine === null ? null : 30_000,
+  });
+
+const taskReported = (id: SessionItemId, closing: "completed" | null): HarnessReport => ({
+  _tag: "ItemReported",
+  id,
+  rawId: "the-task",
+  subagent: null,
+  content: command(closing === null ? null : "The command finished."),
+  closing,
+});
+
+const taken = (message: TurnStart["message"]): HarnessReport => ({
+  _tag: "MessageTaken",
+  id: message.id,
+  rawId: null,
+});
+
+/** What the test has the stand-in's command do: end, or end the stream with the command running. */
+type Control = "commandEnds" | "streamEnds";
+
+interface Step {
+  readonly reports: ReadonlyArray<HarnessReport>;
+  readonly ends: boolean;
+}
+
+const answered = (message: TurnStart["message"]): Step => ({
+  reports: [taken(message), answer(message.text), completed],
+  ends: false,
+});
+
+/**
+ * A Harness Adapter that, on `startsACommand`, reports a command in the background and holds its
+ * stream; it answers every other message with its own words. When the test ends the command, it
+ * closes the task and starts a Turn by itself, which runs until it is stopped or a message sent
+ * into it is answered; after that Turn it no longer holds the stream. It notes the inputs.
+ */
+const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<Capability>) {
+  const noted: Array<string> = [];
+  const control = yield* Queue.unbounded<Control>();
+  let task = SessionItemId.make(randomUUID());
+  const opening = (message: TurnStart["message"]): Step =>
+    message.text === startsACommand
+      ? {
+          reports: [
+            taken(message),
+            taskReported(task, null),
+            { _tag: "StreamHeld", held: true },
+            completed,
+          ],
+          ends: false,
+        }
+      : answered(message);
+  const onInput = (input: StreamInput): Step => {
+    noted.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
+    switch (input._tag) {
+      case "StartTurn":
+        return input.message.text === overtaken
+          ? {
+              reports: [
+                { _tag: "TurnStarted", task: null },
+                answer("A Turn of the stand-in's own."),
+                completed,
+                taken(input.message),
+                answer(input.message.text),
+                completed,
+              ],
+              ends: false,
+            }
+          : opening(input.message);
+      case "SendMessage":
+        return {
+          reports: [
+            taken(input.message),
+            answer(input.message.text),
+            completed,
+            { _tag: "StreamHeld", held: false },
+          ],
+          ends: false,
+        };
+      case "StopTurn":
+        return {
+          reports: [
+            { ...completed, reason: "interrupted" },
+            { _tag: "StreamHeld", held: false },
+          ],
+          ends: false,
+        };
+      case "AnswerRequest":
+        return { reports: [], ends: false };
+    }
+  };
+  const onControl = (happened: Control): Step =>
+    happened === "streamEnds"
+      ? { reports: [], ends: true }
+      : {
+          reports: [
+            taskReported(task, "completed"),
+            { _tag: "TurnStarted", task },
+            answer("The command finished."),
+          ],
+          ends: false,
+        };
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+    Stream.suspend(() => {
+      task = SessionItemId.make(randomUUID());
+      return Stream.make(opening(start.message)).pipe(
+        Stream.concat(
+          inputs.pipe(
+            Stream.map(onInput),
+            Stream.merge(Stream.fromQueue(control).pipe(Stream.map(onControl))),
+          ),
+        ),
+        Stream.takeUntil((step) => step.ends),
+        Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+        Stream.ensuring(Effect.sync(() => noted.push("ended"))),
+      );
+    });
+  return {
+    noted,
+    control,
+    task: () => task,
+    module: {
+      id: "tasking",
+      harnessAdapter: {
+        name: "A Harness that runs commands in the background",
+        capabilities,
+        installCommand: "install it",
+        signInCommand: "sign it in",
+        conversationRetentionSetting: "keepFor",
+        permissionModes: ["fullAccess"] as const,
+        plan: false,
+        askOptions: Effect.succeed(null),
+        runTurn,
+      },
+    },
+  };
+});
+
+const withTasks: ReadonlyArray<Capability> = ["messageWhileTurnRuns", "backgroundTasks"];
+
+const throwawayFolder = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-background-tasks-test-" });
+}).pipe(Effect.provide(NodeFileSystem.layer));
+
+const hostWith = (harness: Effect.Success<ReturnType<typeof taskingHarness>>) =>
+  Effect.flatMap(throwawayFolder, (dataFolder) =>
+    startHost({ dataFolder, port: 0, access, modules: [harness.module] }),
+  );
+
+const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
+
+const wholeOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSession({ sessionId }).pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
+  );
+
+const rowOf = (client: HostClient, sessionId: SessionId) =>
+  Effect.map(client.OpenList().pipe(Stream.runHead), (head): SessionRow | undefined =>
+    Option.isSome(head) && head.value._tag === "WholeList"
+      ? head.value.projects.flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
+      : undefined,
+  );
+
+/** Asks the Host for the Session until `done` holds for it. */
+const until = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  done: (whole: WholeSession) => boolean,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole = yield* wholeOf(client, sessionId);
+    if (done(whole)) {
+      return whole;
+    }
+  }
+  return assert.fail("The Session did not come to the state awaited.");
+});
+
+const ended = (turns: number) => (whole: WholeSession) =>
+  whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null);
+
+const newSession = Effect.fnUntraced(function* (client: HostClient) {
+  const project = yield* client.ProjectForFolder({ folder });
+  const { id } = yield* client.StartSession({ projectId: project.id });
+  return id;
+});
+
+const send = (client: HostClient, sessionId: SessionId, text: string) =>
+  Effect.gen(function* () {
+    const itemId = SessionItemId.make(randomUUID());
+    yield* client.SendMessage({ sessionId, itemId, text });
+    return itemId;
+  });
+
+const taskOf = (whole: WholeSession) =>
+  whole.items.find((item) => item.content._tag === "BackgroundTask");
+
+describe("Background Tasks behind the Host's connection", () => {
+  it.effect(
+    "a Turn the Harness started by itself is saved without a user message, naming the task that opened it, and can be stopped",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+        yield* Queue.offer(harness.control, "commandEnds");
+        const running = yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+        const rowWhileItRuns = yield* rowOf(client, sessionId);
+
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* until(client, sessionId, ended(2));
+
+        const [first, second] = whole.turns;
+        assert.deepStrictEqual(second?.harnessStarted?.task, harness.task());
+        assert.isNull(running.turns[1]?.end ?? null);
+        assert.strictEqual(rowWhileItRuns?.state, "working");
+        assert.strictEqual(second?.end?.reason, "interrupted");
+        assert.deepStrictEqual(second?.conversation, first?.conversation);
+        assert.deepStrictEqual(
+          whole.items.map((item) => [
+            item.turnId === second?.id ? "second" : "first",
+            item.content._tag,
+            item.closing,
+          ]),
+          [
+            ["first", "UserMessage", "completed"],
+            ["first", "BackgroundTask", "completed"],
+            ["second", "AnswerText", "completed"],
+          ],
+        );
+        assert.include(harness.noted, "StopTurn");
+      }),
+  );
+
+  it.effect("a Turn the Harness started by itself takes a message sent into it", () =>
+    Effect.gen(function* () {
+      const harness = yield* taskingHarness(withTasks);
+      const client = yield* connect(yield* hostWith(harness));
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, startsACommand);
+      yield* until(client, sessionId, ended(1));
+      yield* Queue.offer(harness.control, "commandEnds");
+      yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+
+      const itemId = yield* send(client, sessionId, "And one more thing.");
+      const whole = yield* until(client, sessionId, ended(2));
+
+      const second = whole.turns[1];
+      assert.strictEqual(second?.end?.reason, "completed");
+      const sentInto = whole.items.find((item) => item.id === itemId);
+      assert.strictEqual(sentInto?.turnId, second?.id);
+      assert.strictEqual(sentInto?.closing, "completed");
+      assert.include(harness.noted, "SendMessage");
+    }),
+  );
+
+  it.effect(
+    "a Slash Command sent while only a Background Task runs is sent, as the start of the next Turn",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+
+        yield* send(client, sessionId, "/compact keep it short");
+        const whole = yield* until(client, sessionId, ended(2));
+
+        assert.include(harness.noted, "StartTurn /compact keep it short");
+        assert.isNull(taskOf(whole)?.closing);
+        assert.strictEqual((yield* rowOf(client, sessionId))?.state, "working");
+      }),
+  );
+
+  it.effect(
+    "a Turn the Harness started as a next Turn's message was handed to it is passed over, with its end, and the next Turn ends once, with what both answered",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+
+        const itemId = yield* send(client, sessionId, overtaken);
+        const whole = yield* until(client, sessionId, ended(2));
+
+        const next = whole.turns[1];
+        assert.isNull(next?.harnessStarted ?? null);
+        assert.strictEqual(next?.end?.reason, "completed");
+        assert.deepStrictEqual(
+          whole.items
+            .filter((item) => item.turnId === next?.id)
+            .map((item) =>
+              item.content._tag === "AnswerText" ? item.content.text : item.content._tag,
+            ),
+          ["UserMessage", "A Turn of the stand-in's own.", overtaken],
+        );
+        assert.strictEqual(whole.items.find((item) => item.id === itemId)?.rawId, null);
+      }),
+  );
+
+  it.effect(
+    "the stream's end closes its Background Tasks still open as cancelled, and the row no longer says working",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+
+        yield* Queue.offer(harness.control, "streamEnds");
+        const whole = yield* until(client, sessionId, (held) => taskOf(held)?.closing !== null);
+
+        assert.strictEqual(taskOf(whole)?.closing, "cancelled");
+        assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
+      }),
+  );
+
+  it.effect(
+    "a Harness Adapter without the Capability for background tasks has its Background Tasks and the Turns it starts by itself passed over, as in spec 3",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(["messageWhileTurnRuns"]);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+        const rowAfterTheTurn = yield* rowOf(client, sessionId);
+
+        yield* Queue.offer(harness.control, "commandEnds");
+        yield* client.DescribeHost();
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(rowAfterTheTurn?.state, "idle");
+        assert.isUndefined(taskOf(whole));
+        assert.strictEqual(whole.turns.length, 1);
+        assert.deepStrictEqual(
+          whole.items.map((item) => item.content._tag),
+          ["UserMessage"],
+        );
+      }),
+  );
+
+  it.effect(
+    "a Data Folder saved before Turns the Harness started opens, with no Turn of them",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayFolder;
+        // The DM Bench of the Snapshots knew the first fifteen migrations.
+        const project = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(
+              yield* startHost({
+                dataFolder,
+                port: 0,
+                access,
+                modules: [],
+                migrations: coreMigrations.slice(0, 15),
+              }),
+            );
+            return yield* client.ProjectForFolder({ folder });
+          }),
+        );
+        const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, ?, 1)").run(
+          sessionId,
+          project.id,
+        );
+        db.prepare(
+          `INSERT INTO harness_conversations (id, session_id, harness, conversation_id)
+         VALUES ('a-conversation', ?, 'tasking', NULL)`,
+        ).run(sessionId);
+        db.prepare(
+          `INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at, end_reason)
+         VALUES ('a-turn', ?, 'a-conversation', 1000, 2000, 'completed')`,
+        ).run(sessionId);
+        db.close();
+
+        const client = yield* connect(
+          yield* startHost({ dataFolder, port: 0, access, modules: [] }),
+        );
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.isNull(whole.turns[0]?.harnessStarted ?? null);
+      }),
+  );
+});

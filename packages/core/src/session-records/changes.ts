@@ -2,6 +2,7 @@ import { Data } from "effect";
 
 import type { SubagentOfItem } from "../harness-contract.ts";
 import type {
+  HarnessStarted,
   ItemClosing,
   ItemContent,
   SessionItemId,
@@ -41,6 +42,8 @@ export interface TurnWrite {
   readonly snapshots: TurnSnapshots | null;
   /** The list of its changes, null until both its Snapshots are there. */
   readonly changes: TurnChanges | null;
+  /** How the Harness started it by itself; null for a Turn a message of the user's started. */
+  readonly harnessStarted: HarnessStarted | null;
 }
 
 /** A Harness Conversation of a Session, by DM Bench's own id for it. */

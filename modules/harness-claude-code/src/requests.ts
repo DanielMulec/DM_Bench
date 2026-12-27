@@ -18,9 +18,9 @@ const keepPlanningMessage = (words: string | null): string =>
 const withdrawnMessage = "The request was withdrawn before the user answered.";
 
 /**
- * The Harness Requests of a Turn that wait for the user's answer, by the id of their Session
- * Item. A request whose wait Claude Code gave up takes no answer, and after the user's stop or
- * the Turn's end none does.
+ * The Harness Requests of a stream that wait for the user's answer, by the id of their Session
+ * Item. A request whose wait Claude Code gave up takes no answer, after the user's stop none
+ * does until a next Turn starts, and after the stream's end none does.
  */
 export class WaitingRequests {
   readonly #waiting = new Map<
@@ -100,6 +100,11 @@ export class WaitingRequests {
   /** Takes no answer from now on, as when the user stopped the Turn. */
   stopAnswering(): void {
     this.#answerable = false;
+  }
+
+  /** Takes answers again, as a next Turn starts on the stream, unless the stream has ended. */
+  answerAgain(): void {
+    this.#answerable = !this.#over;
   }
 
   /** Ends every wait, as the Turn ends. */

@@ -2,6 +2,7 @@ import { DateTime, Option, Schema } from "effect";
 
 import type { Database } from "../database/database.ts";
 import {
+  BackgroundTask,
   HarnessRequest,
   ProjectId,
   RowTurnEnd,
@@ -28,8 +29,8 @@ export const RowInDatabase = Schema.Struct({
   project_id: ProjectId,
   title: Schema.NullOr(Schema.String),
   last_activity: Schema.Int,
-  /** 1 while a Turn of the Session has not ended, else 0. */
-  turn_running: Schema.Int,
+  /** 1 while a Turn of the Session has not ended or a Background Task of it is open, else 0. */
+  working: Schema.Int,
   open_request: Schema.NullOr(SessionItemId),
   /** The Session's newest Turn that ended, when and why it ended; all null while none has. */
   turn_ended_id: Schema.NullOr(TurnId),
@@ -53,11 +54,7 @@ export const toRow = (record: RowInDatabase) =>
     projectId: record.project_id,
     title: record.title,
     state:
-      record.open_request !== null
-        ? "waitingForUser"
-        : record.turn_running === 1
-          ? "working"
-          : "idle",
+      record.open_request !== null ? "waitingForUser" : record.working === 1 ? "working" : "idle",
     openRequest: record.open_request,
     lastActivity: DateTime.makeUnsafe(record.last_activity),
     turnEnd:
@@ -77,7 +74,7 @@ const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): bo
   Option.isSome(before) &&
   before.value.title === after.title &&
   before.value.last_activity === after.last_activity &&
-  before.value.turn_running === after.turn_running &&
+  before.value.working === after.working &&
   before.value.open_request === after.open_request &&
   before.value.turn_ended_id === after.turn_ended_id &&
   before.value.turn_ended_at === after.turn_ended_at &&
@@ -107,8 +104,9 @@ export const rowSource = `(SELECT s.*, s.rowid AS session_order,
 
 export const rowColumns = `sessions.id, sessions.project_id, sessions.title, sessions.last_activity,
   sessions.last_seen,
-  EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id AND t.end_reason IS NULL)
-    AS turn_running,
+  (EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id AND t.end_reason IS NULL)
+    OR EXISTS (SELECT 1 FROM session_items i WHERE i.session_id = sessions.id
+      AND i.kind = '${BackgroundTask.identifier}' AND i.closing IS NULL)) AS working,
   (SELECT i.id FROM session_items i WHERE i.session_id = sessions.id
     AND i.kind = '${HarnessRequest.identifier}' AND i.closing IS NULL
     ORDER BY i.position LIMIT 1) AS open_request,

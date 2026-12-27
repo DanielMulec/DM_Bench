@@ -60,6 +60,12 @@ export interface JourneyOptions {
   readonly cutLastTurn?: "stopHost" | "delete";
   /** Waits for the title Claude Code makes for the first message before the Host stops. */
   readonly awaitTitle?: boolean;
+  /**
+   * After the last message's Turn, waits until no Background Task is open and no Turn runs,
+   * once a Turn Claude Code started by itself has ended, and then for Claude Code's processes
+   * to end on their own, before the Host stops.
+   */
+  readonly awaitBackground?: boolean;
 }
 
 export interface JourneyResult {
@@ -81,6 +87,11 @@ export interface JourneyResult {
   readonly leftAfterTurnStop: ReadonlyArray<string>;
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
+  /**
+   * With `awaitBackground`, the `claude` processes still running a while after the background
+   * work and the Turns it started had ended, before the Host stopped.
+   */
+  readonly leftAfterBackground: ReadonlyArray<string>;
   /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
   /** What the Session was set to once its last Turn had ended; none once it was deleted. */

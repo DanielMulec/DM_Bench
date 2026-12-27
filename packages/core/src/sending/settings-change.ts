@@ -3,6 +3,7 @@ import { Effect, Option } from "effect";
 import type { Declarations } from "../settings.ts";
 import { SessionSettings } from "../shapes.ts";
 import type { HarnessDeclarations, OptionPicks, SessionId, SettingsChange } from "../shapes.ts";
+import { endStream, endsWithTheChange } from "./open-streams.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
@@ -105,8 +106,20 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
     return yield* refuseSettings("notDeclared", notDeclared);
   }
   yield* state.settings.save(change.sessionId, saved);
+  const held = state.streams.get(change.sessionId);
+  const withTasks = Option.exists(state.slot, ({ adapter }) =>
+    adapter.capabilities.includes("backgroundTasks"),
+  );
+  if (held !== undefined && endsWithTheChange(held, now.settle(saved).settings, withTasks)) {
+    yield* endStream(held);
+  }
 });
 
-/** Checks the change and saves it. */
+/**
+ * Checks the change and saves it, uninterruptibly once it is checked. A change that leaves the
+ * Session set otherwise than its held stream was opened, while the stream waits after its
+ * Background Tasks ended (`endsWithTheChange`), ends that stream at once, so that the next Turn
+ * starts the Harness anew as the Session is set.
+ */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
-  state.taking.withPermit(checkAndSave(state, change));
+  state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change)));

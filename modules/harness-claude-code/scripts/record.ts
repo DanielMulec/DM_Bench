@@ -19,7 +19,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -56,6 +56,7 @@ const RecordArguments = Schema.Struct({
   when: Schema.optional(Schema.Literals(["tool", "answer"])),
   thenStop: Schema.Boolean,
   awaitTitle: Schema.Boolean,
+  awaitBackground: Schema.Boolean,
 }).check(
   Schema.makeFilter(
     ({ sendWhileRunning, thenStop, when }) =>
@@ -92,6 +93,7 @@ const readArguments = Effect.try(() =>
       when: { type: "string" },
       "then-stop": { type: "boolean", default: false },
       "await-title": { type: "boolean", default: false },
+      "await-background": { type: "boolean", default: false },
     },
     allowPositionals: true,
     strict: true,
@@ -115,6 +117,7 @@ const readArguments = Effect.try(() =>
       when: values.when,
       thenStop: values["then-stop"],
       awaitTitle: values["await-title"],
+      awaitBackground: values["await-background"],
     }),
   ),
   Effect.mapError(() => new Usage({ message: usage })),
@@ -145,6 +148,7 @@ const aboutTheRun = (run: {
   readonly loseConversation: boolean;
   readonly sentInto: JourneyOptions["sendWhileRunning"];
   readonly titleCame: boolean;
+  readonly awaitBackground: boolean;
 }) => ({
   ...(run.stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
   ...(run.loseConversation
@@ -152,6 +156,9 @@ const aboutTheRun = (run: {
     : null),
   ...aboutSentInto(run.sentInto),
   ...(run.titleCame ? { title: "the Host kept until Claude Code made the title" } : null),
+  ...(run.awaitBackground
+    ? { background: "the Host kept until the background work and the Turns it started ended" }
+    : null),
 });
 
 const program = Effect.gen(function* () {
@@ -159,6 +166,7 @@ const program = Effect.gen(function* () {
     answerAfter,
     answers,
     askRules,
+    awaitBackground,
     awaitTitle,
     loseConversation,
     messages,
@@ -191,6 +199,7 @@ const program = Effect.gen(function* () {
       ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
       sendWhileRunning: sentInto,
       awaitTitle,
+      awaitBackground,
     }),
   );
   const plansLeft = plansWritten();
@@ -207,7 +216,7 @@ const program = Effect.gen(function* () {
     ...(plan ? { plan } : null),
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
-    ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, titleCame }),
+    ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, titleCame, awaitBackground }),
     ...(answers.length === 0
       ? null
       : { requests: answers, ...(words === undefined ? null : { words }) }),

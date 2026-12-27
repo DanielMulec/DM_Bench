@@ -248,6 +248,58 @@ const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
   };
 };
 
+const tags = (reports: ReadonlyArray<HarnessReport>) => reports.map((report) => report._tag);
+
+describe("the Turns along a held stream in the translation of Claude Code's messages", () => {
+  const recorded = delivered("background-command-finished");
+  const firstResult = recorded.findIndex((message) => message.type === "result");
+  const secondInit = recorded.findIndex(
+    (message, index) =>
+      index > firstResult && message.type === "system" && message.subtype === "init",
+  );
+  const taskEnd = recorded.findIndex(
+    (message) => message.type === "system" && message.subtype === "task_updated",
+  );
+
+  it("starts a Turn of Claude Code's own after the end of a stopped Turn whose message sent into it Claude Code never took", () => {
+    const translation = new Translation("a-message", false);
+    const read = (messages: ReadonlyArray<SDKMessage>) =>
+      messages.flatMap((message) => translation.read(message));
+    read(recorded.slice(0, firstResult));
+    translation.handedIn("never-taken");
+    translation.stopped();
+    const stoppedEnd = read([recorded[firstResult]!]);
+    const [, secondMessage = ""] = readRecording("background-command-finished").flatMap((entry) =>
+      "in" in entry ? [entry.in.uuid ?? ""] : [],
+    );
+    translation.turnHandedIn(secondMessage);
+    const next = read(recorded.slice(secondInit, taskEnd));
+    const own = read(recorded.slice(taskEnd));
+
+    assert.strictEqual(
+      turnEnd(stoppedEnd)?._tag === "TurnEnded" && turnEnd(stoppedEnd)?.reason,
+      "interrupted",
+    );
+    assert.include(tags(next), "TurnEnded");
+    assert.include(tags(own), "TurnStarted");
+    assert.include(tags(own), "TurnEnded");
+  });
+
+  it("names no opener for a Turn of Claude Code's own when no task ended since the Turn before began", () => {
+    const translation = new Translation("a-message", false);
+    const read = (messages: ReadonlyArray<SDKMessage>) =>
+      messages.flatMap((message) => translation.read(message));
+    read(recorded.slice(0, taskEnd));
+    const own = read(recorded.slice(taskEnd));
+    const later = read(recorded.slice(secondInit, secondInit + 1));
+
+    const started = own.find((report) => report._tag === "TurnStarted");
+    assert.isNotNull(started?._tag === "TurnStarted" ? started.task : null);
+    const startedLater = later.find((report) => report._tag === "TurnStarted");
+    assert.isNull(startedLater?._tag === "TurnStarted" ? startedLater.task : undefined);
+  });
+});
+
 describe("the detail of a permission Claude Code asks for", () => {
   it("holds a file write's change to the file, also once the user answered, and no detail", () => {
     const { answered, opened } = permissionAsked({

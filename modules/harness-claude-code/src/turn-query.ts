@@ -1,7 +1,7 @@
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, TurnStart } from "@dm-bench/core/host";
 import { HarnessMissing } from "@dm-bench/core/shapes";
-import { Deferred, Effect, Option, Stream } from "effect";
+import { Deferred, Effect, Option, Queue, Stream } from "effect";
 
 import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
 import { modeOptions } from "./modes.ts";
@@ -43,15 +43,6 @@ const withStartUpAnswerOnce = (running: AgentQuery) => {
     );
 };
 
-/** The end of a Turn the user stopped, when Claude Code gives no result after the stop. */
-export const interruptedTurn: HarnessReport = {
-  _tag: "TurnEnded",
-  reason: "interrupted",
-  message: null,
-  stopReason: null,
-  usage: null,
-};
-
 const conversationOptions = (start: TurnStart) =>
   start.resume === null
     ? start.title === null
@@ -62,16 +53,23 @@ const conversationOptions = (start: TurnStart) =>
         ...(start.resume.resumeAt === null ? null : { resumeSessionAt: start.resume.resumeAt }),
       };
 
-/** What a Turn of Claude Code is run with beside its start. */
+/** What a stream of Claude Code's is run with beside its start. */
 export interface TurnControls {
   /** Answers Claude Code's asks about a tool. */
   readonly canUseTool: CanUseTool;
-  /** The reports of the Turn's Harness Requests, as they open and close. */
-  readonly requests: Stream.Stream<HarnessReport>;
-  /** The user's stop. */
-  readonly stop: Deferred.Deferred<void>;
+  /**
+   * The reports beside Claude Code's messages: of the Harness Requests as they open and close,
+   * and of what the Harness Adapter's own limits end.
+   */
+  readonly beside: Stream.Stream<HarnessReport>;
+  /** The user's stops, each of the Turn that runs as it is taken. */
+  readonly stops: Queue.Dequeue<void>;
   /** Claude Code's query, once it has started its session. */
   readonly started: Deferred.Deferred<AgentQuery>;
+  /** Times the wait numbered `wait` for the Turn a task's notice opens, as it begins. */
+  readonly timeWait: (wait: number) => Effect.Effect<void>;
+  /** What follows when Claude Code starts a Turn by itself. */
+  readonly harnessTurnBegan: () => void;
 }
 
 const claudeCodeQuery = (
@@ -79,7 +77,7 @@ const claudeCodeQuery = (
   start: TurnStart,
   read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, started, stop }: TurnControls,
+  { canUseTool, harnessTurnBegan, started, stops, timeWait }: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
   onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> =>
@@ -104,11 +102,14 @@ const claudeCodeQuery = (
           extraArgs: { "replay-user-messages": null, "thinking-display": "summarized" },
         },
       });
-      yield* Deferred.await(stop).pipe(
-        Effect.andThen(running.interrupt),
+      const interrupt = running.interrupt.pipe(
         Effect.catch((error) =>
           Effect.logWarning("Claude Code could not be interrupted.", error.message),
         ),
+      );
+      yield* Queue.take(stops).pipe(
+        Effect.andThen(Effect.forkScoped(interrupt)),
+        Effect.forever,
         Effect.forkScoped,
       );
       const startedUp = withStartUpAnswerOnce(running);
@@ -131,7 +132,17 @@ const claudeCodeQuery = (
             ? Deferred.succeed(started, running)
             : Effect.void,
         ),
-        Stream.flatMap((message) => startedUp(translation.read(message))),
+        Stream.flatMap((message) => {
+          const read = translation.read(message);
+          if (read.some((report) => report._tag === "TurnStarted")) {
+            harnessTurnBegan();
+          }
+          const reports = startedUp(read);
+          const wait = translation.takeWaitBegun();
+          return wait === null
+            ? reports
+            : Stream.concat(Stream.fromEffectDrain(timeWait(wait)), reports);
+        }),
         Stream.catch((error) =>
           translation.isStopped
             ? Stream.fromEffectDrain(
@@ -144,13 +155,14 @@ const claudeCodeQuery = (
   ).pipe(Stream.catch(notStarted));
 
 /**
- * Claude Code's Turn as the Agent SDK runs it: the messages it delivers translated into the
- * reports of the Harness Contract, with the reports of its Harness Requests beside them. A Turn
- * resumes its Harness Conversation where DM Bench saw it last, and one that starts a
- * conversation gives it the Session's title. When Claude Code refuses to resume at that place,
- * the Turn goes on in a new conversation. After a stop, the Turn ends as interrupted. Claude
- * Code's start-up answer of the Turn is reported once, before the reports of the first message
- * after it.
+ * Claude Code's stream as the Agent SDK runs it: the messages it delivers translated into the
+ * reports of the Harness Contract, with the reports beside them. Its first Turn resumes its
+ * Harness Conversation where DM Bench saw it last, and one that starts a conversation gives it
+ * the Session's title. When Claude Code refuses to resume at that place, the Turn goes on in a
+ * new conversation. Each stop interrupts the Turn that runs, without waiting for the interrupt
+ * before. Once the query has ended, the stream is no longer held, and a Turn the user stopped
+ * ends as interrupted. Claude Code's start-up answer is reported once, before the
+ * reports of the first message after it.
  */
 export const claudeCodeTurn = (
   sdk: AgentSdk,
@@ -177,9 +189,7 @@ export const claudeCodeTurn = (
     Stream.concat(
       Stream.suspend(() => (refused && !translation.isStopped ? afresh : Stream.empty)),
     ),
-    Stream.merge(controls.requests, { haltStrategy: "left" }),
-    Stream.concat(
-      Stream.suspend(() => (translation.isStopped ? Stream.make(interruptedTurn) : Stream.empty)),
-    ),
+    Stream.merge(controls.beside, { haltStrategy: "left" }),
+    Stream.concat(Stream.suspend(() => Stream.fromIterable(translation.queryEnded()))),
   );
 };

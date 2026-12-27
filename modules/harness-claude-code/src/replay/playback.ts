@@ -77,15 +77,38 @@ export interface Playback extends AgentSdk {
   readonly names: ReadonlyArray<NameNoted>;
   /** The names noted, once at least `count` of them are. */
   readonly namesUpTo: (count: number) => Effect.Effect<ReadonlyArray<NameNoted>>;
+  /** How many queries the Harness Adapter started, and how many of them it ended. */
+  readonly queries: () => { readonly started: number; readonly ended: number };
+}
+
+/** How a test plays a recording otherwise than as it was made. */
+export interface PlaybackOptions {
+  /**
+   * The lines each query plays, from the lines the recording holds for it, by the query's place
+   * in the recording; as recorded when not named.
+   */
+  readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
+  /**
+   * Whether a query whose lines are played goes on until the Harness Adapter ends it, as Claude
+   * Code's process waits for its next message, where it was ended as the recording ended it
+   * when not named; a message it is handed then fails it.
+   */
+  readonly waitsAtItsEnd?: boolean;
 }
 
 /**
  * An Agent SDK that plays the recording with that name, as "The form of a recording" in
- * `recordings/README.md` says. A test reads the names the Harness Adapter gave Claude Code's
- * conversations from here, never from Claude Code's files.
+ * `recordings/README.md` says, or as `playback` changes it. A test reads the names the Harness Adapter gave Claude Code's conversations from
+ * here, never from Claude Code's files.
  */
-export const replayRecording = (name: string): Playback => {
-  const { asked, queries, titleCalls } = recordedOf(readRecording(name));
+export const replayRecording = (name: string, playback: PlaybackOptions = {}): Playback => {
+  const recorded = recordedOf(readRecording(name));
+  const { asked, titleCalls } = recorded;
+  const queries = recorded.queries.map((query, place) => ({
+    start: query.start,
+    entries: playback.edit?.(query.entries, place) ?? query.entries,
+  }));
+  const counted = { started: 0, ended: 0 };
   const titleCallsMadeByAsked = new Map<string, number>();
   const names: Array<NameNoted> = [];
   const waitingForNames = new Set<() => void>();
@@ -114,6 +137,7 @@ export const replayRecording = (name: string): Playback => {
   return {
     names,
     namesUpTo,
+    queries: () => ({ ...counted }),
     renameSession: ({ dir, sessionId, title }) =>
       Effect.suspend(() => {
         const folders = foldersRunIn.get(sessionId);
@@ -151,6 +175,12 @@ export const replayRecording = (name: string): Playback => {
           message: `The recording ${name} has no query that resumes ${JSON.stringify(start)}.`,
         });
       }
+      counted.started += 1;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          counted.ended += 1;
+        }),
+      );
       const conversation = conversationOf(entries);
       if (conversation !== null) {
         foldersRunIn.set(
@@ -319,6 +349,19 @@ export const replayRecording = (name: string): Playback => {
           Effect.as(Effect.sleep(wait), withReplaced(entry.out, nowByRecorded)),
         );
       };
+      const untilTheEnd = Stream.fromEffectDrain(
+        Effect.flatMap(
+          Effect.promise(() => handedIn.next()),
+          (next): Effect.Effect<void, AgentSdkFailed> =>
+            next.done === true
+              ? Effect.void
+              : Effect.fail(
+                  new AgentSdkFailed({
+                    message: `The recording ${name} had played its query and was handed ${JSON.stringify(next.value.message.content)}.`,
+                  }),
+                ),
+        ),
+      );
       return {
         startUpAnswer: Effect.sync(() => startedUp),
         messages: Stream.fromIterable([...entries.entries()]).pipe(
@@ -326,6 +369,7 @@ export const replayRecording = (name: string): Playback => {
             playingAt = place;
             return play(entry);
           }),
+          Stream.concat(playback.waitsAtItsEnd === true ? untilTheEnd : Stream.empty),
           Stream.interruptWhen(Deferred.await(stoppedWithoutInterruptAhead)),
         ),
         interrupt: Effect.andThen(

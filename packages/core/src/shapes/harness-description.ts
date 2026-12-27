@@ -3,9 +3,9 @@ import { HostId } from "./ids.ts";
 
 /**
  * Something a Harness can do, as its Harness Adapter declares it: take a message while a Turn
- * runs, into that Turn.
+ * runs, into that Turn; and run Background Tasks, which go on after the Turn that started them.
  */
-export const Capability = Schema.Literals(["messageWhileTurnRuns"]);
+export const Capability = Schema.Literals(["messageWhileTurnRuns", "backgroundTasks"]);
 export type Capability = typeof Capability.Type;
 
 /**

@@ -973,17 +973,18 @@ const workingLineIn = (window: FrameLocator) =>
     ),
   );
 
-// The line of a Turn that has ended, as the page draws it for the Turn as saved.
-const workedLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }) => {
-  const turn = saved.turns[0];
+// How long a Turn that has ended worked, as the page says it.
+const workedDurationOf = (turn: Turn | undefined) => {
   const millis =
     turn?.end === null || turn === undefined
       ? 0
       : DateTime.toEpochMillis(turn.end.at) - DateTime.toEpochMillis(turn.startedAt);
-  return text("session.workedFor", {
-    duration: text("duration.seconds", { seconds: String(Math.round(millis / 1000)) }),
-  });
+  return text("duration.seconds", { seconds: String(Math.round(millis / 1000)) });
 };
+
+// The line of a Turn that has ended, as the page draws it for the Turn as saved.
+const workedLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }) =>
+  text("session.workedFor", { duration: workedDurationOf(saved.turns[0]) });
 
 describe("the work of a Turn in the session view", () => {
   it("shows thinking and each tool call as rows while the Turn runs, a tool call with its tool's name and what it was asked", async () => {
@@ -4168,5 +4169,147 @@ describe("the fault boundaries", () => {
       .click();
 
     await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
+  });
+});
+
+// The recording of a command in the background that outlives its Turn: a message answered while
+// it runs, its end, and the Turn the Harness then starts by itself.
+const backgroundCommand = "background-command-finished";
+
+/** The Background Tasks the page draws, each with its state, its text and whether it is seen. */
+const taskRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
+  all("[data-kind=BackgroundTask]").map((element) => ({
+    state: element.getAttribute("data-state"),
+    spinning: element.querySelector("[data-slot=spinner]") !== null,
+    text: element.textContent,
+    visible: element.checkVisibility(),
+  }));
+
+const backgroundTaskIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  saved.items.find((item) => item.content._tag === "BackgroundTask");
+
+// The line a Turn the Harness started folds behind, for the Turn at that place.
+const reportedBackLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }, place: number) =>
+  text("session.reportedBack.command", { duration: workedDurationOf(saved.turns[place]) });
+
+describe("a command in the background", () => {
+  it("keeps its row in sight under its folded Turn with a spinner, in the place of its tool call, and shows its end there when the command ends", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: backgroundCommand });
+    const [first = "", second = ""] = await commands.recordedMessages(backgroundCommand);
+    await sendIn(window, first);
+
+    const afterTheTurn = await playUntil(turnEnded);
+
+    // The Turn's only work is the command, which stays in sight below the Turn's line.
+    await expect
+      .element(turnIn(window).getByText(workedLineFor(afterTheTurn), { exact: true }))
+      .toBeVisible();
+    await expect
+      .poll(() => taskRowsIn(all))
+      .toEqual([
+        {
+          state: "running",
+          spinning: true,
+          text: `Run sleep 8 in background${text("session.task.command")}${text("session.task.running")}`,
+          visible: true,
+        },
+      ]);
+    expect(all("[data-kind=ToolCall]")).toHaveLength(0);
+
+    await sendIn(window, second);
+    await playUntil(
+      (saved) =>
+        saved.turns.length === 3 &&
+        allTurnsEnded(saved) &&
+        backgroundTaskIn(saved) !== undefined &&
+        backgroundTaskIn(saved)?.closing !== null,
+    );
+
+    await expect
+      .poll(() => taskRowsIn(all))
+      .toEqual([
+        {
+          state: "completed",
+          spinning: false,
+          text: `Run sleep 8 in background${text("session.task.ranFor", {
+            kind: text("session.task.command"),
+            duration: text("duration.seconds", { seconds: "8" }),
+          })}`,
+          visible: true,
+        },
+      ]);
+    await window.getByRole("button", { name: /^Run sleep 8 in background/u }).click();
+    await expect
+      .element(
+        window.getByText('Background command "Run sleep 8 in background" completed (exit code 0)'),
+      )
+      .toBeVisible();
+    expect(all("[data-kind=BackgroundTask] pre").map((shown) => shown.textContent)).toEqual([
+      "sleep 8",
+      'Background command "Run sleep 8 in background" completed (exit code 0)',
+    ]);
+  });
+
+  it("sends a message while only the command runs, and it is answered", async () => {
+    const { playUntil, window } = await sessionInWindow({ recording: backgroundCommand });
+    const [first = "", second = ""] = await commands.recordedMessages(backgroundCommand);
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+    await expect.poll(() => stopButtonIn(window).query()).toBeNull();
+    await expect.element(sendButtonIn(window)).toBeVisible();
+
+    await sendIn(window, second);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    await expect.element(regionIn(window).getByText(second)).toBeVisible();
+    await expect.element(regionIn(window).getByText("meanwhile", { exact: true })).toBeVisible();
+  });
+
+  it("folds the Turn the Harness starts when the command ends behind a line that says a background command finished, with no message of the user's before it", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: backgroundCommand });
+    const [first = "", second = ""] = await commands.recordedMessages(backgroundCommand);
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+    await sendIn(window, second);
+
+    const finished = await playUntil((saved) => saved.turns.length === 3 && allTurnsEnded(saved));
+
+    // The recording's Turn holds no work beside its answer, so the line opens nothing.
+    await expect
+      .element(turnIn(window).getByText(reportedBackLineFor(finished, 2), { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(regionIn(window).getByText(/^The background `?sleep 8`? finished/u))
+      .toBeVisible();
+    await expect.poll(() => all("[data-align=end]").length).toBe(2);
+    expect(all("[data-turn]").at(-1)?.previousElementSibling?.getAttribute("data-turn")).not.toBe(
+      null,
+    );
+  });
+
+  it("reads cut off after a restart of the Host that ended it", async () => {
+    const { all, host, playUntil, window } = await sessionInWindow({
+      recording: backgroundCommand,
+    });
+    await sendIn(window, (await commands.recordedMessages(backgroundCommand))[0] ?? "");
+    const afterTheTurn = await playUntil(turnEnded);
+    await expect.poll(() => taskRowsIn(all).map((row) => row.state)).toEqual(["running"]);
+
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder, port: host.port, access: host.access });
+    const again = openWindow();
+    await expect
+      .element(again.window.getByText(workedLineFor(afterTheTurn), { exact: true }))
+      .toBeVisible();
+
+    await expect
+      .poll(() => taskRowsIn(again.all).map((row) => [row.state, row.text, row.visible]))
+      .toEqual([
+        [
+          "cancelled",
+          `Run sleep 8 in background${text("session.task.command")}${text("session.task.cutOff")}`,
+          true,
+        ],
+      ]);
   });
 });

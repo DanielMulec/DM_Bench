@@ -215,13 +215,26 @@ interface OptionsAnswered {
 
 /**
  * Whether the Harness Adapter holds the stream open after the end of the Turn on it, so that
- * the stream can carry a further Turn. A stream is not held until its Harness Adapter says so;
+ * the stream can carry a further Turn, as while a Background Task runs. A stream is not held until its Harness Adapter says so;
  * DM Bench ends a stream that is not held once no Turn runs on it. A Harness Adapter that says
  * it no longer holds the stream still carries the next Turn DM Bench handed it before.
  */
 interface StreamHeld {
   readonly _tag: "StreamHeld";
   readonly held: boolean;
+}
+
+/**
+ * The Harness started a Turn by itself, with no message of the user's, while no Turn runs on
+ * the stream, as when a Background Task's end or notice set it to work: with that Background
+ * Task, by the id of its Session Item, or null when the Harness did not tell which. What the
+ * Harness reports after it belongs to that Turn, which ends as any Turn does. DM Bench takes it
+ * only from a Harness Adapter that declares the Capability for background tasks, while the
+ * stream is open and no Turn runs on it; else it passes it over.
+ */
+interface TurnStarted {
+  readonly _tag: "TurnStarted";
+  readonly task: SessionItemId | null;
 }
 
 /** What a Harness reports of a Turn that runs on the stream. */
@@ -232,8 +245,15 @@ export type TurnReport =
   | ItemReported
   | TurnEnded;
 
-/** What a Harness reports along the stream a Turn's start opens. */
-export type HarnessReport = TurnReport | StreamHeld;
+/**
+ * What a Harness reports along the stream a Turn's start opens. A Background Task is reported
+ * as a Session Item of the Turn that runs as it is first reported, only by a Harness Adapter
+ * that declares the Capability for background tasks, and only while it is open or as it closes;
+ * a later report of it belongs to that Turn, also after the Turn's end and while no Turn runs.
+ * A Turn's end leaves its open Background Tasks open; the stream's end closes them as
+ * cancelled, apart from the Host's stop, which leaves them to the Host's next start.
+ */
+export type HarnessReport = TurnReport | StreamHeld | TurnStarted;
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
@@ -277,7 +297,9 @@ export interface HarnessAdapter {
   readonly name: string;
   /**
    * What the Harness can do. With `messageWhileTurnRuns`, the Host hands a message sent while
-   * a Turn runs to that Turn; without it, the Host refuses such a message.
+   * a Turn runs to that Turn; without it, the Host refuses such a message. With
+   * `backgroundTasks`, the Host takes the Background Tasks and the Turns the Harness starts by
+   * itself; without it, it passes them over.
    */
   readonly capabilities: ReadonlyArray<Capability>;
   /** The command that installs the Harness, which the interface shows when it is missing. */

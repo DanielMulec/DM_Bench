@@ -49,6 +49,34 @@ export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: uni
   },
 ) {}
 
+/** What kind of work a Background Task is: a command, in this DM Bench. */
+export const BackgroundTaskKind = Schema.Literals(["command"]);
+export type BackgroundTaskKind = typeof BackgroundTaskKind.Type;
+
+/**
+ * Work a Harness started that goes on beside the Turn that started it and can go on after it.
+ * It is open while it runs; it belongs to the Turn that started it and stays open after that
+ * Turn's end.
+ */
+export class BackgroundTask extends Schema.TaggedClass<
+  BackgroundTask,
+  { readonly brand: unique symbol }
+>()("BackgroundTask", {
+  kind: BackgroundTaskKind,
+  /** Its title, in the Harness's words. */
+  title: Schema.String,
+  /** What it was asked, cut short, such as a command. */
+  asked: Schema.String,
+  /** The Session Item of the tool call that started it, or null when the Harness named none. */
+  toolCall: Schema.NullOr(SessionItemId),
+  /** What it is doing now, in the Harness's words, or null where the Harness does not say. */
+  activity: Schema.NullOr(Schema.String),
+  /** The Harness's own line about it at its end, or null until it gives one. */
+  endLine: Schema.NullOr(Schema.String),
+  /** How long it ran, in milliseconds, as the Harness says at its end; null until then. */
+  ranForMillis: Schema.NullOr(Schema.Finite),
+}) {}
+
 /**
  * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
  * kept by the tag of its kind. No view draws it.
@@ -60,7 +88,14 @@ export class OtherKind extends Schema.TaggedClass<OtherKind, { readonly brand: u
   },
 ) {}
 
-const knownKinds = [UserMessage, AnswerText, Thinking, ToolCall, HarnessRequest] as const;
+const knownKinds = [
+  UserMessage,
+  AnswerText,
+  Thinking,
+  ToolCall,
+  HarnessRequest,
+  BackgroundTask,
+] as const;
 
 const knownTags: ReadonlySet<string> = new Set([
   ...knownKinds.map((kind) => kind.identifier),

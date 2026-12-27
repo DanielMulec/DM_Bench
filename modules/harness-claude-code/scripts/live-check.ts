@@ -12,6 +12,7 @@ import { cutChecks, liveCutJourney } from "./cut-journey.ts";
 import type { CutJourneyOptions } from "./cut-journey.ts";
 import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
 import type { JourneyOptions } from "./journey-types.ts";
+import { backgroundChecks, backgroundCommand } from "./live-checks/background.ts";
 import { processChecks } from "./live-checks/check.ts";
 import type { Check } from "./live-checks/check.ts";
 import {
@@ -111,6 +112,12 @@ const program = Effect.gen(function* () {
       sendWhileRunning: { text: intoRunningTurn.further, when: "toolRuns" },
     }),
   );
+  const background = yield* Effect.scoped(
+    liveJourney(agentSdk, backgroundCommand, {
+      permissionMode: "fullAccess",
+      awaitBackground: true,
+    }),
+  );
   const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
   const deleted = yield* Effect.scoped(liveJourney(agentSdk, longTask, { cutLastTurn: "delete" }));
   const cutTurns = yield* Effect.forEach(cuts, (cut) =>
@@ -155,6 +162,10 @@ const program = Effect.gen(function* () {
     ...(yield* report("A Turn on a picked Model and thinking level:", pickChecks(picked))),
     ...(yield* report("A message sent into a running Turn:", sentIntoChecks(sentInto))),
     ...(yield* report(
+      "A command in the background that outlives its Turn, and the Turn its end starts:",
+      backgroundChecks(background),
+    )),
+    ...(yield* report(
       "Turns in two Sessions of one Project at once:",
       sessionsAtOnceChecks(atOnce),
     )),
@@ -197,6 +208,8 @@ const program = Effect.gen(function* () {
     ...planned.leftAfterStop,
     ...picked.leftAfterStop,
     ...sentInto.leftAfterStop,
+    ...background.leftAfterBackground,
+    ...background.leftAfterStop,
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,
     ...deleted.leftAfterStop,

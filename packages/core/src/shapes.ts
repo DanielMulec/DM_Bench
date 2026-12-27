@@ -49,6 +49,8 @@ export {
   AnswerText,
   Thinking,
   ToolCall,
+  BackgroundTaskKind,
+  BackgroundTask,
   OtherKind,
   ItemContent,
   ItemSubagent,
@@ -131,6 +133,7 @@ export {
   TurnEnd,
   TurnConversation,
   TurnUsage,
+  HarnessStarted,
   Turn,
 } from "./shapes/turns.ts";
 
@@ -158,9 +161,10 @@ export {
  * ends with "not found", version 19 the detail of a permission: what the tool call will do in
  * full, version 20 the change a permission's tool call will make to a file, line by line,
  * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes, version 22
- * the lines of a Turn's changes.
+ * the lines of a Turn's changes, version 23 the Background Task, the Capability for it, and a
+ * Turn the Harness started by itself with the Background Task that opened it.
  */
-export const connectionVersion = 22;
+export const connectionVersion = 23;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

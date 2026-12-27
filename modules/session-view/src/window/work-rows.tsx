@@ -31,6 +31,7 @@ import { AnswerText } from "./answer-text.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { DecisionView } from "./decision.tsx";
 import { itemData } from "./item-data.ts";
+import { TaskRow } from "./task-row.tsx";
 
 /** The text of an answer, or of the work between steps, a subagent's muted. */
 export const AnswerTextItem = ({
@@ -330,6 +331,8 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
       return <RequestRow item={item} request={item.content} />;
     case "UserMessage":
       return <SentInto item={item} caption={sentInto} />;
+    case "BackgroundTask":
+      return <TaskRow item={item} task={item.content} />;
     case "OtherKind":
       return null;
   }

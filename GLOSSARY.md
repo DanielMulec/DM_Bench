@@ -135,6 +135,10 @@ _Avoid_: Checkpoint
 One thing that happened in a **Session** and is kept in its **Session Record**, such as a message, a tool call or a file change. It can stay in the record without being shown.
 _Avoid_: Event, row, entry
 
+**Background Task**:
+Work a **Harness** started that goes on beside the **Turn** that started it and can go on after it, such as a command, a subagent, a workflow run or a watch. It is a **Session Item** of the Turn that started it.
+_Avoid_: Background job, async task, background process
+
 **Harness Request**:
 A **Session Item** that a **Harness** waits on until it is answered: a permission, a question or a plan approval.
 _Avoid_: Prompt, approval

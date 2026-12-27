@@ -263,4 +263,16 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN changes TEXT`;
     }),
   },
+  /**
+   * `harness_started`: for a Turn the Harness started by itself, the Background Task that
+   * opened it, as JSON; null for a Turn a message of the user's started.
+   */
+  {
+    id: 16,
+    name: "turns-the-harness-started",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`ALTER TABLE turns ADD COLUMN harness_started TEXT`;
+    }),
+  },
 ];

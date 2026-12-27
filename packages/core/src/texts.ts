@@ -188,6 +188,16 @@ const english = {
   "fault.goesOn": "The rest of DM Bench keeps working, and a running Turn goes on.",
   "fault.retry": "Retry",
   "fault.close": "Close",
+  "session.task.command": "Background command",
+  "session.task.doing": "{kind}: {activity}",
+  "session.task.ranFor": "{kind} in {duration}",
+  "session.task.running": "Running",
+  "session.task.failed": "failed",
+  "session.task.stopped": "stopped",
+  "session.task.cutOff": "cut off",
+  "session.reportedBack.command": "A background command finished. Worked for {duration}",
+  "session.wentOnByItself": "{harness} went on by itself. Worked for {duration}",
+  "session.wentOnByItselfUnnamed": "The Harness went on by itself. Worked for {duration}",
 } as const;
 
 export type TextKey = keyof typeof english;

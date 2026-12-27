@@ -8,12 +8,14 @@ import {
 import { DateTime } from "effect";
 import { useEffect, useState } from "react";
 
-import { turnEnded, workedFor } from "../client.ts";
+import { turnEnded } from "../client.ts";
 import type { KeptItem, PanelOpening, ShownTurn } from "../client.ts";
 import { DecisionView } from "./decision.tsx";
 import { ChangesCard } from "./changes-card.tsx";
 import { duration } from "./duration.ts";
+import { TaskRow } from "./task-row.tsx";
 import { EndOfTurn } from "./turn-end.tsx";
+import { turnSummary } from "./turn-summary.ts";
 import type { NoticeActions } from "./turn-end.tsx";
 import { AnswerTextItem, SentInto, WorkRows } from "./work-rows.tsx";
 
@@ -44,12 +46,22 @@ const WorkingLine = ({ startedAt }: { readonly startedAt: DateTime.Utc | undefin
   );
 };
 
-const KeptInSight = ({ kept, sentInto }: { readonly kept: KeptItem; readonly sentInto: string }) =>
-  kept.item.content._tag === "UserMessage" ? (
-    <SentInto item={kept.item} caption={sentInto} />
-  ) : (
-    <DecisionView {...kept} />
-  );
+const KeptInSight = ({
+  kept,
+  sentInto,
+}: {
+  readonly kept: KeptItem;
+  readonly sentInto: string;
+}) => {
+  switch (kept.item.content._tag) {
+    case "UserMessage":
+      return <SentInto item={kept.item} caption={sentInto} />;
+    case "BackgroundTask":
+      return <TaskRow item={kept.item} task={kept.item.content} />;
+    default:
+      return <DecisionView {...kept} />;
+  }
+};
 
 export const TurnView = ({
   shown,
@@ -76,14 +88,20 @@ export const TurnView = ({
     );
   }
   const { changes, end, id } = shown.turn;
+  const summary = turnSummary(shown, harness);
   return (
     <div data-turn={shown.id} data-state="ended" className="flex flex-col pt-1">
-      {shown.work.length === 0 ? null : (
+      {shown.work.length === 0 ? (
+        shown.turn.harnessStarted === null &&
+        !shown.kept.some(({ item }) => item.content._tag === "BackgroundTask") ? null : (
+          <p className="flex min-h-9 items-center text-sm text-muted-foreground">{summary}</p>
+        )
+      ) : (
         <TraceCollapsible>
           <TraceCollapsibleTrigger className="group/worked min-h-9 w-full gap-1.5 rounded-none text-sm aria-expanded:mb-2 aria-expanded:border-b">
-            {text("session.workedFor", { duration: duration(workedFor(shown.turn)) })}
+            {summary}
           </TraceCollapsibleTrigger>
-          <TraceCollapsibleContent keepMounted className="mt-0 ml-0 border-l-0 pl-0">
+          <TraceCollapsibleContent keepMounted className="mt-0 ml-0 border-l-0 pr-0 pl-0">
             <WorkRows rows={shown.work} sentInto={sentInto} />
           </TraceCollapsibleContent>
         </TraceCollapsible>
