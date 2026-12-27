@@ -26,9 +26,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * telling the Host that a Session was seen, version 17 DM Bench's own settings, with whether
  * notifications are on, as a subscription of their own, and changing one, version 18
  * deleting a Session, a Session gone from the list, and a Session's own subscription that
- * ends with "not found".
+ * ends with "not found", version 19 the detail of a permission: what the tool call will do in
+ * full.
  */
-export const connectionVersion = 18;
+export const connectionVersion = 19;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -315,6 +316,15 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
     tool: Schema.String,
     /** What the tool was asked, in a few words, as on its tool call. */
     asked: Schema.String,
+    /**
+     * What the tool call will do in full, as the Harness gave it, such as the content a file
+     * write puts in the file; null when there is nothing more to show than `asked`. A
+     * permission saved before it existed has none.
+     */
+    detail: Schema.NullOr(Schema.String).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(null)),
+      Schema.withConstructorDefault(Effect.succeed(null)),
+    ),
     /** The Session Item of the tool call the request is about. */
     toolCall: SessionItemId,
     /** The Harness's own sentence for what it asks, when it gives one. */

@@ -4,10 +4,13 @@
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
+import { Allow } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 
+import { detailLimit } from "./permission-detail.ts";
 import { readRecording } from "./recordings.ts";
 import { Translation } from "./translation.ts";
+import type { ToolAsk } from "./translation.ts";
 
 const delivered = (name: string): ReadonlyArray<SDKMessage> =>
   readRecording(name).flatMap((entry) => ("out" in entry ? [entry.out] : []));
@@ -165,5 +168,93 @@ describe("the translation of Claude Code's messages", () => {
     );
     // Taken before the end of the work that took it.
     assert.isBelow(taken[1]?.[1] ?? Infinity, ends[1] ?? -1);
+  });
+});
+
+// The permission Claude Code's ask opens, and the same once the user allowed it.
+const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
+  const translation = new Translation("a-message", false);
+  const { request } = translation.requestOpened({ ...ask, toolUseID: "a-tool-call" });
+  const closed = translation.requestClosed("a-tool-call", new Allow({}));
+  const answered = closed?.content._tag === "HarnessRequest" ? closed.content.request : undefined;
+  return {
+    opened: request._tag === "Permission" ? request : undefined,
+    answered: answered?._tag === "Permission" ? answered : undefined,
+  };
+};
+
+describe("the detail of a permission Claude Code asks for", () => {
+  it("holds the content a file write puts in the file, also once the user answered", () => {
+    const content = "first line\nsecond line\n";
+
+    const { answered, opened } = permissionAsked({
+      tool: "Write",
+      input: { file_path: "/scratch/work/notes.txt", content },
+    });
+
+    assert.strictEqual(opened?.asked, "/scratch/work/notes.txt");
+    assert.strictEqual(opened?.detail, content);
+    assert.strictEqual(answered?.detail, content);
+    assert.deepStrictEqual(answered?.answer, new Allow({}));
+  });
+
+  it("holds an edit's change: the old text's lines after a minus, then the new text's after a plus", () => {
+    const { opened } = permissionAsked({
+      tool: "Edit",
+      input: {
+        file_path: "/scratch/work/notes.txt",
+        old_string: "one\ntwo",
+        new_string: "one\n2\nthree",
+      },
+    });
+
+    assert.strictEqual(opened?.detail, "- one\n- two\n+ one\n+ 2\n+ three");
+  });
+
+  it("holds a notebook edit's new cell source, and nothing for a cell deleted", () => {
+    const edited = permissionAsked({
+      tool: "NotebookEdit",
+      input: { notebook_path: "/scratch/work/a.ipynb", new_source: "print(1)" },
+    });
+    const deleted = permissionAsked({
+      tool: "NotebookEdit",
+      input: { notebook_path: "/scratch/work/a.ipynb", new_source: "", edit_mode: "delete" },
+    });
+
+    assert.strictEqual(edited.opened?.detail, "print(1)");
+    assert.isNull(deleted.opened?.detail);
+  });
+
+  it("holds nothing for a command that what it was asked already holds whole", () => {
+    const command = "git status && git diff --stat";
+
+    const { opened } = permissionAsked({
+      tool: "Bash",
+      input: { command, description: "Show the changes" },
+    });
+
+    assert.strictEqual(opened?.asked, command);
+    assert.isNull(opened?.detail);
+  });
+
+  it("holds nothing for a tool it shows nothing more of, and for an input of another shape", () => {
+    const unknown = permissionAsked({ tool: "WebFetch", input: { url: "https://example.com" } });
+    const misshapen = permissionAsked({ tool: "Write", input: { file_path: "/a", content: 1 } });
+
+    assert.isNull(unknown.opened?.detail);
+    assert.isNull(misshapen.opened?.detail);
+  });
+
+  it("cuts a huge detail at its limit with a mark, never inside a character of two code units", () => {
+    // An emoji takes two code units; one would straddle the cut.
+    const content = `${"a".repeat(detailLimit - 3)}${"😀".repeat(5000)}`;
+
+    const { opened } = permissionAsked({ tool: "Write", input: { file_path: "/a", content } });
+
+    const detail = opened?.detail ?? "";
+    assert.isAtMost(detail.length, detailLimit);
+    assert.isTrue(detail.endsWith("a\n…"));
+    assert.isTrue(content.startsWith(detail.slice(0, -2)));
+    assert.isTrue(detail.isWellFormed());
   });
 });

@@ -30,6 +30,7 @@ import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 
+import { permissionDetailOf } from "./permission-detail.ts";
 import { ResumePosition } from "./resume-position.ts";
 
 type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
@@ -159,10 +160,11 @@ const userRequestOf = (ask: ToolAsk, toolCall: SessionItemId): Question | PlanAp
 const answeredRequest = (request: AskedRequest, answer: RequestAnswer | null): AskedRequest => {
   switch (request._tag) {
     case "Permission": {
-      const { asked, blockedPath, reason, sentence, tool, toolCall } = request;
+      const { asked, blockedPath, detail, reason, sentence, tool, toolCall } = request;
       return new Permission({
         tool,
         asked,
+        detail,
         toolCall,
         sentence,
         reason,
@@ -453,11 +455,13 @@ export class Translation {
   requestOpened(ask: ToolAsk): { readonly item: ItemReported; readonly request: AskedRequest } {
     const call = this.#toolCalls.get(ask.toolUseID);
     const toolCall = call?.id ?? toolItemId(this.#conversation, ask.toolUseID);
+    const asked = askedOf(ask.input);
     const request =
       userRequestOf(ask, toolCall) ??
       new Permission({
         tool: ask.tool,
-        asked: askedOf(ask.input),
+        asked,
+        detail: permissionDetailOf(ask.tool, ask.input, asked),
         toolCall,
         sentence: presentOrNull(ask.title),
         reason: presentOrNull(ask.decisionReason),

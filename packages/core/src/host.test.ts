@@ -32,14 +32,17 @@ import { coreMigrations, databaseFileName, startHost } from "./host.ts";
 import type { HostOptions, RunningHost } from "./host.ts";
 import {
   Access,
+  Allow,
   BenchSettings,
   accessHeader,
   accessProtocolPrefix,
   connectionVersion,
   HarnessDeclarations,
+  HarnessRequest,
   HostId,
   HostRpcs,
   OtherKind,
+  Permission,
   ProjectAdded,
   ProjectWithSessions,
   SessionId,
@@ -498,10 +501,27 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.strictEqual(connectionVersion, 18);
       assert.include(
         close.reason,
         `connection version ${connectionVersion} and the Client offered dm-bench.17`,
+      );
+    }),
+  );
+
+  it.effect("refuses a Client of connection version 18, which knew no detail of a permission", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder);
+
+      const close = yield* closeOfBareSocket(host.url, [
+        "dm-bench.18",
+        `${accessProtocolPrefix}${Redacted.value(access)}`,
+      ]);
+
+      assert.strictEqual(close.code, 4001);
+      assert.strictEqual(connectionVersion, 19);
+      assert.include(
+        close.reason,
+        `connection version ${connectionVersion} and the Client offered dm-bench.18`,
       );
     }),
   );
@@ -847,6 +867,58 @@ describe("the Host", () => {
           ],
         );
       }),
+  );
+
+  it.effect("opens a permission saved before a permission had a detail, with none", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const [, sessionId] = yield* Effect.scoped(
+        Effect.flatMap(hostOn(dataFolder), projectAndTwoSessions),
+      );
+      // A permission as DM Bench saved it at connection version 18.
+      const saved = {
+        _tag: "HarnessRequest",
+        request: {
+          _tag: "Permission",
+          tool: "Write",
+          asked: "/scratch/work/notes.txt",
+          toolCall: "the-write",
+          sentence: null,
+          reason: null,
+          blockedPath: null,
+          answer: { _tag: "Allow" },
+        },
+      };
+      const db = new DatabaseSync(join(dataFolder, databaseFileName));
+      db.prepare(
+        `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
+         VALUES (?, 'a-permission', NULL, 'HarnessRequest', NULL, 'completed', 0, ?)`,
+      ).run(sessionId ?? "", JSON.stringify(saved));
+      db.close();
+
+      const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
+        client.OpenSession({ sessionId: SessionId.make(sessionId ?? "") }).pipe(Stream.runHead),
+      );
+
+      const whole = Option.getOrThrow(opened);
+      assert.deepStrictEqual(
+        whole._tag === "WholeSession" ? whole.items.map((item) => item.content) : [],
+        [
+          new HarnessRequest({
+            request: new Permission({
+              tool: "Write",
+              asked: "/scratch/work/notes.txt",
+              detail: null,
+              toolCall: SessionItemId.make("the-write"),
+              sentence: null,
+              reason: null,
+              blockedPath: null,
+              answer: new Allow({}),
+            }),
+          }),
+        ],
+      );
+    }),
   );
 });
 
