@@ -236,6 +236,51 @@ const claudeProcess = () => {
   return { start, awaitEnd, stderr: () => stderr.trim() };
 };
 
+// The code of the warning the Agent SDK gives as a query starts with `canUseTool` under
+// `bypassPermissions`: that Claude Code will not ask through `canUseTool`.
+const canUseToolShadowed = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
+
+// The function a warning's stack trace starts above, as `process.emitWarning` takes it.
+type WarningCtor = NonNullable<NodeJS.EmitWarningOptions["ctor"]>;
+
+/**
+ * Runs `start` without the Agent SDK's warning that `canUseTool` is shadowed, which it gives
+ * synchronously as a query starts; every other warning goes out. The warning is wrong for DM
+ * Bench: under `bypassPermissions` Claude Code still asks through `canUseTool` for its own ask
+ * rules and for AskUserQuestion (the recordings `full-access-ask.jsonl` and
+ * `question-answered.jsonl`), so `canUseTool` stays.
+ */
+const withoutShadowedWarning = <A>(start: () => A): A => {
+  // oxlint-disable-next-line typescript/unbound-method -- kept only to be put back as it was
+  const emitWarning = process.emitWarning;
+  const passOn = emitWarning.bind(process);
+  // Each form `process.emitWarning` takes, passed on as it came; the code is in the options
+  // or the third argument.
+  process.emitWarning = (
+    warning: string | Error,
+    typeOrOptions?: string | WarningCtor | NodeJS.EmitWarningOptions,
+    codeOrCtor?: string | WarningCtor,
+    ctor?: WarningCtor,
+  ): void => {
+    if (typeof typeOrOptions === "object") {
+      if (typeOrOptions.code !== canUseToolShadowed) {
+        passOn(warning, typeOrOptions);
+      }
+    } else if (typeof typeOrOptions === "function") {
+      passOn(warning, typeOrOptions);
+    } else if (typeof codeOrCtor === "function") {
+      passOn(warning, typeOrOptions, codeOrCtor);
+    } else if (codeOrCtor !== canUseToolShadowed) {
+      passOn(warning, typeOrOptions, codeOrCtor, ctor);
+    }
+  };
+  try {
+    return start();
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+};
+
 // Starts the user's installed Claude Code on a query, tracked from its start, so that closing
 // the scope ends it within a limited time, also while it starts; with the query, the wait for
 // its start-up answer.
@@ -246,14 +291,16 @@ const startQuery = (searchPath: () => string | undefined) =>
     const running = yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
-          query({
-            prompt: params.prompt,
-            options: {
-              ...params.options,
-              pathToClaudeCodeExecutable: executable,
-              spawnClaudeCodeProcess: claude.start,
-            },
-          }),
+          withoutShadowedWarning(() =>
+            query({
+              prompt: params.prompt,
+              options: {
+                ...params.options,
+                pathToClaudeCodeExecutable: executable,
+                spawnClaudeCodeProcess: claude.start,
+              },
+            }),
+          ),
         catch: failed,
       }),
       // Closing the query ends Claude Code's input, and the Agent SDK signals the process
