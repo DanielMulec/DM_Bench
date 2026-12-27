@@ -4,15 +4,15 @@
  */
 export { connectToHost } from "./client/connection.ts";
 export type { HostClient } from "./client/connection.ts";
-export { listedProjects, sessionKey } from "./client/held.ts";
+export { folderNameOf, listedProjects, sessionKey } from "./client/held.ts";
 export type { HeldSession, ListedProject, SessionRef } from "./client/held.ts";
 export { markOf } from "./client/marks.ts";
 export type { Mark } from "./client/marks.ts";
 export { addressOf } from "./client/page-address.ts";
 export { followSession } from "./client/session-record.ts";
 export type { HeldRecord } from "./client/session-record.ts";
-export { shellChannelName } from "./client/shell.ts";
-export type { ShellChannel } from "./client/shell.ts";
+export { isShownNotification, shellChannelName } from "./client/shell.ts";
+export type { ShellChannel, ShownNotification } from "./client/shell.ts";
 export { connecting, openSession, seenSession, WindowClient } from "./client/window.ts";
 export type { OpenSession, Problem, WindowState } from "./client/window.ts";
 export { makeWindowAtoms, windowInPage } from "./client/window-atoms.ts";

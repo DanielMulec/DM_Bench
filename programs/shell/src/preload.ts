@@ -1,7 +1,7 @@
 /**
  * The preload of the Window's page. It offers the page the Shell's channel and nothing
- * else: the Host's address with the Window's access, the system's folder picker, and whether
- * the Window is visible and in front.
+ * else: the Host's address with the Window's access, the system's folder picker, whether
+ * the Window is visible and in front, and system notifications with the clicks on them.
  *
  * It runs sandboxed, so it is bundled into one script before the Shell starts; the Core's
  * channel is named here by type only, so that nothing of it is bundled.
@@ -27,6 +27,14 @@ ipcRenderer.on(channelMessages.windowInFront, (_event: IpcRendererEvent, told: u
   }
 });
 
+// Who follows the clicks on notifications. A click that no one follows is gone.
+const clickFollowers = new Set<(tag: unknown) => void>();
+ipcRenderer.on(channelMessages.notificationClicked, (_event: IpcRendererEvent, tag: unknown) => {
+  for (const follower of clickFollowers) {
+    follower(tag);
+  }
+});
+
 const channel: ShellChannel = {
   hostAddress: () => ipcRenderer.invoke(channelMessages.hostAddress),
   pickFolder: () => ipcRenderer.invoke(channelMessages.pickFolder),
@@ -37,6 +45,14 @@ const channel: ShellChannel = {
     }
     return () => {
       followers.delete(listener);
+    };
+  },
+  showNotification: (notification) =>
+    ipcRenderer.invoke(channelMessages.showNotification, notification),
+  followNotificationClicks: (listener) => {
+    clickFollowers.add(listener);
+    return () => {
+      clickFollowers.delete(listener);
     };
   },
 };

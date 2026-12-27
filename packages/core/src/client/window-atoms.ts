@@ -7,12 +7,17 @@ import { Atom } from "effect/reactivity";
 
 import type { ProjectId } from "../shapes.ts";
 import type { SessionRef } from "./held.ts";
+import { Notifier } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
 import { connecting, WindowClient } from "./window.ts";
 
-/** The Window in a browser page, with the channel the Shell offers on that page. */
+/**
+ * The Window in a browser page, with the channel the Shell offers on that page, which also
+ * shows its notifications.
+ */
 export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
+  Layer.provide(Notifier.ofShell),
   Layer.provide([Shell.ofPage, PageAddress.browser]),
 );
 

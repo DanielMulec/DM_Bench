@@ -7,7 +7,8 @@
  * given, and a debugging port opens on a free port, written to the file `debugging-port`
  * inside the Data Folder. Quitting stops the Host and waits for it to end; on macOS closing
  * the Window quits neither, and a click on the Dock icon brings the Window back. The Shell
- * tells the page whether the Window is visible and in front, and every change of that.
+ * tells the page whether the Window is visible and in front, and every change of that, and
+ * shows the system notifications the page asks for.
  */
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from "electron";
 import type { OpenDialogOptions } from "electron";
@@ -20,6 +21,7 @@ import { channelMessages } from "./channel-names.ts";
 import { startHostProcess } from "./host-process.ts";
 import type { HostProcess } from "./host-process.ts";
 import { serveInterface } from "./interface.ts";
+import { showNotifications } from "./notifications.ts";
 import {
   assertFromInterface,
   contentSecurityPolicy,
@@ -151,6 +153,7 @@ const startShell = async () => {
       : await dialog.showOpenDialog(options);
     return picked.canceled ? null : (picked.filePaths[0] ?? null);
   });
+  showNotifications({ window, visible, report });
 
   // Whether the Window is visible and in front: a hidden Window, as on macOS after it was
   // closed or in a hidden Development Copy, is not, and neither is one behind another app.

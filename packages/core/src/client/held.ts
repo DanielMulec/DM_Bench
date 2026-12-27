@@ -72,6 +72,10 @@ const withoutHost = <A extends { readonly ref: { readonly hostId: HostId } }>(
   hostId: HostId,
 ): Array<[string, A]> => [...entries].filter(([, entry]) => entry.ref.hostId !== hostId);
 
+/** A Project's name: its folder's name. */
+export const folderNameOf = (project: HeldProject): string =>
+  project.folder.split("/").findLast((part) => part !== "") ?? project.folder;
+
 /** A Project as a Host reported it, filed under that Host. */
 export const heldProjectOf = (
   hostId: HostId,

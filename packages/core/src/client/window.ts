@@ -2,9 +2,11 @@
  * The Window's state and what the frame of the interface does with it: connecting to the
  * Host the Shell names, following its list of Projects and Sessions, opening the Session the
  * page's address names or the one with the newest activity, opening another Session, picking
- * a folder, starting a new Session and renaming one; and following whether the Window is
- * visible and in front, and telling the Host that the open Session was seen while it is.
- * Effect code, with no React, so that another interface can use it as it is.
+ * a folder, starting a new Session and renaming one; following whether the Window is
+ * visible and in front, and telling the Host that the open Session was seen while it is;
+ * and asking for a system notification for what the list reports while the Window is not in
+ * front, and opening the Session of a notification the user clicked. Effect code, with no
+ * React, so that another interface can use it as it is.
  */
 import {
   Context,
@@ -13,6 +15,7 @@ import {
   Effect,
   Layer,
   Option,
+  Queue,
   Semaphore,
   Stream,
   SubscriptionRef,
@@ -42,8 +45,10 @@ import {
   sessionKey,
 } from "./held.ts";
 import type { Held, HeldProject, HeldSession, SessionRef } from "./held.ts";
+import { Notifier, notificationsFor, sessionTagged } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
+import type { ShownNotification } from "./shell.ts";
 
 /**
  * Why the Window cannot reach its Host, or why what the user asked for did not happen. The
@@ -182,6 +187,7 @@ export class WindowClient extends Context.Service<
   static readonly layer = Layer.effect(WindowClient)(
     Effect.gen(function* () {
       const shell = yield* Shell;
+      const notifier = yield* Notifier;
       const address = yield* PageAddress;
       const state = yield* SubscriptionRef.make(connecting);
       const connection = yield* Deferred.make<Connected>();
@@ -191,9 +197,26 @@ export class WindowClient extends Context.Service<
       // about the last one answered.
       const renamesInTurn = yield* Semaphore.make(1);
 
+      // A Window whose Shell cannot tell whether it is in front is taken as not in front.
+      const inFront = yield* SubscriptionRef.make(false);
+      yield* shell.windowInFront.pipe(
+        Stream.runForEach((told) => SubscriptionRef.set(inFront, told)),
+        Effect.catch(() => SubscriptionRef.set(inFront, false)),
+        Effect.forkScoped,
+      );
+
+      // The notifications asked for, shown one at a time in the order asked, so that a slow
+      // Shell never holds up the list; of those that wait, the newest are kept.
+      const notifications = yield* Queue.sliding<ShownNotification>(16);
+      yield* Stream.fromQueue(notifications).pipe(
+        Stream.runForEach(notifier.show),
+        Effect.forkScoped,
+      );
+
       // Each update of the list is applied to what is held. The first one connects the
       // Window and opens the Session the address names, if the list holds it, or else the one
-      // with the newest activity.
+      // with the newest activity. A later one asks for the notifications it is worth while the
+      // Window is not in front.
       const told = (
         connected: Connected,
         harness: HarnessDescription | null,
@@ -202,12 +225,17 @@ export class WindowClient extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const { hostId } = connected;
-          const first = yield* SubscriptionRef.modify(
+          const [first, worth] = yield* SubscriptionRef.modify(
             state,
-            (current): readonly [Option.Option<Option.Option<SessionRef>>, WindowState] => {
+            (
+              current,
+            ): readonly [
+              readonly [Option.Option<Option.Option<SessionRef>>, ReadonlyArray<ShownNotification>],
+              WindowState,
+            ] => {
               if (current._tag === "Connected") {
                 return [
-                  Option.none(),
+                  [Option.none(), notificationsFor(current.held, hostId, update)],
                   { ...current, held: heldWith(current.held, hostId, update) },
                 ];
               }
@@ -220,7 +248,7 @@ export class WindowClient extends Context.Service<
                 ),
               );
               return [
-                Option.some(open),
+                [Option.some(open), []],
                 { _tag: "Connected", hostId, harness, held, open, refusal: Option.none() },
               ];
             },
@@ -228,6 +256,9 @@ export class WindowClient extends Context.Service<
           if (Option.isSome(first)) {
             yield* address.show(first.value);
             yield* Deferred.succeed(connection, connected);
+          }
+          if (worth.length > 0 && !(yield* SubscriptionRef.get(inFront))) {
+            yield* Queue.offerAll(notifications, worth);
           }
         });
 
@@ -246,14 +277,6 @@ export class WindowClient extends Context.Service<
         ),
       );
       yield* Effect.forkScoped(connect);
-
-      // A Window whose Shell cannot tell whether it is in front is taken as not in front.
-      const inFront = yield* SubscriptionRef.make(false);
-      yield* shell.windowInFront.pipe(
-        Stream.runForEach((told) => SubscriptionRef.set(inFront, told)),
-        Effect.catch(() => SubscriptionRef.set(inFront, false)),
-        Effect.forkScoped,
-      );
 
       // The Host is told that the open Session was seen while the Window is visible and in
       // front: when it is opened there, when the Window comes to the front with it open, and
@@ -352,6 +375,20 @@ export class WindowClient extends Context.Service<
             );
           }).pipe(Effect.catch(refused)),
         );
+
+      // A click on a notification opens the Session its tag stands for, in its turn among
+      // what the user asked for; the Shell has brought the Window to the front already. A tag
+      // of a Session the list no longer holds opens nothing.
+      const clicked = (tag: string) =>
+        Effect.flatMap(SubscriptionRef.get(state), (current) =>
+          current._tag === "Connected"
+            ? Option.match(sessionTagged(current.held, tag), {
+                onNone: () => Effect.void,
+                onSome: (ref) => oneAtATime.withPermit(show(ref)),
+              })
+            : Effect.void,
+        );
+      yield* notifier.clicks.pipe(Stream.runForEach(clicked), Effect.forkScoped);
 
       return {
         state,

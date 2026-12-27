@@ -15,6 +15,7 @@ import { createRoot } from "react-dom/client";
 import {
   addressOf,
   connecting,
+  folderNameOf,
   listedProjects,
   makeWindowAtoms,
   markOf,
@@ -43,9 +44,6 @@ interface FrameProps {
   /** What fills the Slot for the view in the main area, if a Module fills it. */
   readonly MainView: ComponentType<MainViewProps> | undefined;
 }
-
-const folderName = (folder: string): string =>
-  folder.split("/").findLast((part) => part !== "") ?? folder;
 
 // The interface's words for each reason the Host refuses a rename.
 const renameRefusalTexts = {
@@ -322,7 +320,7 @@ const Sidebar = ({
       <PickFolder atoms={atoms} variant="outline" busy={starting} />
       <ul className="flex flex-col gap-4">
         {projects.map(({ project, sessions }) => {
-          const name = folderName(project.folder);
+          const name = folderNameOf(project);
           const newSession = text("frame.newSessionIn", { project: name });
           return (
             <li key={project.ref.projectId} data-project={project.ref.projectId}>
@@ -382,7 +380,7 @@ const SessionFrame = ({
         title={open.project.folder}
         className="shrink-0 truncate text-xs text-muted-foreground"
       >
-        {folderName(open.project.folder)}
+        {folderNameOf(open.project)}
       </h2>
     </header>
     <main aria-label={text("frame.mainArea")} className="min-h-0 flex-1 overflow-auto">

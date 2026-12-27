@@ -2,8 +2,8 @@
  * The Window's journeys: the Window's page in real Chromium, connected to a real Host on a
  * throwaway Data Folder, whose Harness plays a recording of the real Harness on a clock the
  * journey moves. The one stand-in is the Shell's channel, which names the Host, answers
- * the folder picker with the folders a test chose, and tells whether the Window is in front,
- * as the test says.
+ * the folder picker with the folders a test chose, tells whether the Window is in front, as
+ * the test says, notes each system notification the page asks for and clicks one.
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
@@ -48,6 +48,13 @@ const permissionDenied = "permission-denied";
 const permissionStopped = "permission-stopped";
 const subagentRequests = "subagent-requests";
 
+/** A system notification as the page asked the Shell's channel for it. */
+interface AskedNotification {
+  readonly title: string;
+  readonly body: string;
+  readonly tag: string;
+}
+
 // The stand-in for the Shell's channel. The Window is in front unless a test says otherwise.
 const shell: {
   host: RunningHost | undefined;
@@ -56,13 +63,36 @@ const shell: {
   inFront: boolean;
   /** The page's listeners to whether the Window is in front. */
   following: Set<(inFront: unknown) => void>;
-} = { host: undefined, picks: [], pickerBreaks: false, inFront: true, following: new Set() };
+  /** Each system notification the page asked for, in the order asked. */
+  notifications: Array<AskedNotification>;
+  /** The page's listeners to clicks on a notification. */
+  clicking: Set<(tag: unknown) => void>;
+} = {
+  host: undefined,
+  picks: [],
+  pickerBreaks: false,
+  inFront: true,
+  following: new Set(),
+  notifications: [],
+  clicking: new Set(),
+};
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
 const setInFront = (inFront: boolean) => {
   shell.inFront = inFront;
   for (const listener of shell.following) {
     listener(inFront);
+  }
+};
+
+/**
+ * Clicks a notification the page asked for, as the Shell hands the click on: it brings the
+ * Window to the front first, then tells the page the notification's tag.
+ */
+const clickNotification = (notification: AskedNotification) => {
+  setInFront(true);
+  for (const listener of shell.clicking) {
+    listener(notification.tag);
   }
 };
 
@@ -86,10 +116,20 @@ const standIn: ShellChannel = {
       shell.following.delete(listener);
     };
   },
+  showNotification: async (notification) => {
+    shell.notifications.push(notification);
+  },
+  followNotificationClicks: (listener) => {
+    shell.clicking.add(listener);
+    return () => {
+      shell.clicking.delete(listener);
+    };
+  },
 };
 // A page that is loaded follows anew; the listeners of the page before it are gone with it.
 Reflect.set(globalThis, installShellName, (child: Window) => {
   shell.following.clear();
+  shell.clicking.clear();
   Reflect.set(child, shellChannelName, standIn);
 });
 
@@ -105,6 +145,8 @@ afterEach(async () => {
   shell.pickerBreaks = false;
   shell.inFront = true;
   shell.following.clear();
+  shell.notifications = [];
+  shell.clicking.clear();
   await commands.endHosts();
 });
 
@@ -2736,5 +2778,211 @@ describe("the marks finished and unread and failed", () => {
     });
     await playUntilIn(host, () => inSite)(allTurnsEnded);
     await expect.element(markOfProject(window, "site", "frame.mark.failed")).toBeVisible();
+  });
+});
+
+// The notifications the page asked for, without their tags, which only the page reads.
+const notificationsAsked = () => shell.notifications.map(({ body, title }) => ({ title, body }));
+
+// The notification asked for a Turn of the Session that ended, or a Harness Request of it
+// that opened: the Session's title as the Host holds it, and the Project's folder's name.
+const notificationOf = async (
+  host: RunningHost,
+  sessionId: SessionId,
+  what: "notification.finished" | "notification.failed" | "notification.waitingForUser",
+  project: string,
+) => ({ title: await titleAtHost(host, sessionId), body: text(what, { project }) });
+
+/**
+ * Starts a Session in the Project for the folder as another Client does, sends it the
+ * recording's message and plays its Turn until `until` holds, by default to its end: a Turn
+ * the Window sees while no Session of it is open, and whose notification comes after every
+ * one asked for before.
+ */
+const turnElsewhere = async (
+  host: RunningHost,
+  folder: string,
+  until: (saved: SavedSession) => boolean = turnEnded,
+) => {
+  const [started] = await startSessions(host, [folder]);
+  if (started === undefined) {
+    throw new Error("The Host started no Session.");
+  }
+  const settings = await commands.recordedSettings();
+  await askHost(host, (client) =>
+    client.ChangeSessionSettings({ sessionId: started.id, ...settings }),
+  );
+  const message = await commands.recordedMessage();
+  await askHost(host, (client) =>
+    client.SendMessage({
+      sessionId: started.id,
+      itemId: SessionItemId.make(crypto.randomUUID()),
+      text: message,
+    }),
+  );
+  await playUntilIn(host, () => started.id)(until);
+  return started.id;
+};
+
+describe("system notifications", () => {
+  it("asks the Shell's channel for one notification when a Turn of a Session that is not open completes while the Window is not in front: the Session's title, and that it finished in the Project's folder; a click on it opens that Session", async () => {
+    const { address, host, inSite, window } = await twoSessionsInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await switchTo(window, "app");
+    setInFront(false);
+
+    await playUntilIn(host, () => inSite)(turnEnded);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(host, inSite, "notification.finished", "site")]);
+    const [asked] = shell.notifications;
+    if (asked === undefined) {
+      throw new Error("The page asked for no notification.");
+    }
+    clickNotification(asked);
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    expect(sessionIdIn(address())).toBe(inSite);
+    expect(shell.notifications).toHaveLength(1);
+  });
+
+  it("asks for one that says the Turn failed when the open Session's Turn fails while the Window is not in front", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "failing-turn",
+    });
+    await sendIn(window, await commands.recordedMessage("failing-turn"));
+    setInFront(false);
+
+    const failed = await playUntil(turnEnded);
+
+    expect(failed.turns[0]?.end?.reason).toBe("failed");
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(host, sessionId(), "notification.failed", "app")]);
+  });
+
+  it("asks for one for each Harness Request that becomes the oldest open one, saying that the Session waits for the user's answer, and never twice for the same request", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: subagentRequests,
+    });
+    setInFront(false);
+    await sendIn(window, await commands.recordedMessage(subagentRequests));
+    await playUntil(
+      (saved) => requestsIn(saved).filter((item) => item.closing === null).length === 2,
+    );
+    const waiting = await notificationOf(host, sessionId(), "notification.waitingForUser", "app");
+    await expect.poll(notificationsAsked).toEqual([waiting]);
+
+    // The row changes while the same request is the oldest one open.
+    await renamedByHost(host, all, sessionId(), "Two files");
+    await buttonIn(window, "session.request.allow").click();
+    await expect.poll(notificationsAsked).toEqual([waiting, { ...waiting, title: "Two files" }]);
+    await buttonIn(window, "session.request.allow").click();
+    await playUntil(turnEnded);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([
+        waiting,
+        { ...waiting, title: "Two files" },
+        await notificationOf(host, sessionId(), "notification.finished", "app"),
+      ]);
+  });
+
+  it("asks for one while no Session is open, and a click on it opens that Session", async () => {
+    const host = await startHost();
+    await askHost(host, (client) => client.ProjectForFolder({ folder: app }));
+    const { address, window } = openWindow();
+    await expect.element(window.getByText(text("frame.noSessionOpen"))).toBeVisible();
+    setInFront(false);
+
+    const ended = await turnElsewhere(host, app);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(host, ended, "notification.finished", "app")]);
+    const [asked] = shell.notifications;
+    if (asked === undefined) {
+      throw new Error("The page asked for no notification.");
+    }
+    clickNotification(asked);
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    expect(sessionIdIn(address())).toBe(ended);
+  });
+
+  it("asks for nothing while the Window is visible and in front, whichever Session it shows", async () => {
+    const { all, host, inApp, inSite, window } = await twoSessionsInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    await sendIn(window, message);
+
+    await playUntilIn(host, () => inSite)(turnEnded);
+    await playUntilIn(host, () => inApp)(turnEnded);
+    await expect.poll(() => marksOf(all)).toEqual({ [inSite]: shownMark("finishedUnread") });
+    setInFront(false);
+    const ended = await turnElsewhere(host, site);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(host, ended, "notification.finished", "site")]);
+  });
+
+  it("asks for nothing for a Turn the user stopped", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: stoppedTurn,
+    });
+    const [task = "", next = ""] = await commands.recordedMessages(stoppedTurn);
+    setInFront(false);
+    await sendIn(window, task);
+    await playUntil(answerArriving);
+
+    await stopButtonIn(window).click();
+    const stopped = await playUntil(turnEnded);
+    await sendIn(window, next);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(host, sessionId(), "notification.finished", "app")]);
+  });
+
+  it("asks for nothing for a list that arrives whole: at connect, and after a lost connection for a Turn DM Bench's stop cut and one that ended meanwhile", async () => {
+    const host = await startHost();
+    const endedBefore = await turnElsewhere(host, app);
+    setInFront(false);
+    const { all, window } = openWindow();
+    await expect.element(rowOfProject(window, "app")).toBeVisible();
+    const cut = await turnElsewhere(host, site, answerArriving);
+
+    await commands.stopHost(host.url);
+    // Meanwhile, on a port the Window does not know, another Client sees a Turn to its end.
+    const meanwhile = await commands.startHost({ dataFolder: host.dataFolder, clockAt: 60_000 });
+    const endedMeanwhile = await turnElsewhere(meanwhile, app);
+    await commands.stopHost(meanwhile.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      clockAt: 120_000,
+    });
+    await expect
+      .poll(() => sidebarOf(all).flatMap((project) => project.sessions), { timeout: 10_000 })
+      .toContain(endedMeanwhile);
+    const ended = await turnElsewhere(back, site);
+
+    expect((await savedSession(back, cut))?.turns[0]?.end?.reason).toBe("hostStopped");
+    await expect
+      .poll(() => marksOf(all))
+      .toEqual({
+        [endedBefore]: shownMark("finishedUnread"),
+        [cut]: shownMark("failed"),
+        [endedMeanwhile]: shownMark("finishedUnread"),
+        [ended]: shownMark("finishedUnread"),
+      });
+    expect(notificationsAsked()).toEqual([
+      await notificationOf(back, ended, "notification.finished", "site"),
+    ]);
   });
 });

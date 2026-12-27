@@ -1,8 +1,9 @@
 /**
  * The channel between the Window and the Shell. It carries only what exists on the Host
- * machine alone: the Host's address with the Window's access, the folder picker, and whether
- * the Window is visible and in front (ADR 0005). Nothing about a Project, a Session or a
- * Harness goes through it.
+ * machine alone: the Host's address with the Window's access, the folder picker, whether the
+ * Window is visible and in front, and system notifications with the clicks on them (ADR
+ * 0005). Nothing about a Project, a Session or a Harness goes through it: a notification is a
+ * text the Client made and a tag it hands back, and the Shell acts on neither.
  */
 import { Cause, Context, Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
 
@@ -20,7 +21,27 @@ export interface ShellChannel {
    * at every change. It gives back what stops following.
    */
   readonly followWindowInFront: (listener: (inFront: unknown) => void) => () => void;
+  /** Shows a system notification, with the tag that a click on it hands back. */
+  readonly showNotification: (notification: ShownNotification) => Promise<void>;
+  /**
+   * Follows the clicks on the system notifications the page asked for: the listener is told
+   * each clicked notification's tag, once the Shell has shown the Window and brought it to
+   * the front. It gives back what stops following.
+   */
+  readonly followNotificationClicks: (listener: (tag: unknown) => void) => () => void;
 }
+
+/** A system notification as the Client asks the Shell for it. */
+export const ShownNotification = Schema.Struct({
+  title: Schema.String,
+  body: Schema.String,
+  /** What a click on the notification hands back to the Client. */
+  tag: Schema.String,
+});
+export type ShownNotification = typeof ShownNotification.Type;
+
+/** Whether a told value is a system notification as the Client asks for one. */
+export const isShownNotification = Schema.is(ShownNotification);
 
 /** The name under which the Shell offers its channel on the page's global object. */
 export const shellChannelName = "dmBenchShell";
@@ -43,6 +64,7 @@ export class NoShellChannel extends Schema.TaggedError<
 const OfferedAddress = Schema.Struct({ url: Schema.String, access: Schema.String });
 const PickedFolder = Schema.NullOr(Schema.String);
 const isInFront = Schema.is(Schema.Boolean);
+const isTag = Schema.is(Schema.String);
 
 const ask = <S extends Schema.Top, A>(schema: S, call: () => Promise<A>) =>
   Effect.tryPromise({
@@ -67,6 +89,14 @@ export class Shell extends Context.Service<
      * that is no such answer ends it.
      */
     readonly windowInFront: Stream.Stream<boolean, ShellFailed | NoShellChannel>;
+    readonly showNotification: (
+      notification: ShownNotification,
+    ) => Effect.Effect<void, ShellFailed | NoShellChannel>;
+    /**
+     * The tag of each notification the user clicked, once the Window is in front. A told
+     * value that is no tag ends it.
+     */
+    readonly notificationClicks: Stream.Stream<string, ShellFailed | NoShellChannel>;
   }
 >()("dm-bench/core/client/Shell") {
   static readonly layer = (channel: ShellChannel) => Layer.succeed(Shell)(overChannel(channel));
@@ -78,20 +108,20 @@ export class Shell extends Context.Service<
   });
 }
 
-const overChannel = (channel: ShellChannel): Shell["Service"] => ({
-  hostAddress: ask(OfferedAddress, () => channel.hostAddress()).pipe(
-    Effect.map(({ access, url }) => ({ url, access: Redacted.make(access) })),
-  ),
-  pickFolder: ask(PickedFolder, () => channel.pickFolder()).pipe(Effect.map(Option.fromNullishOr)),
-  // Each told value is checked as it arrives, and one that is no such answer ends the stream
-  // there; of checked values that wait, the newest are kept.
-  windowInFront: Stream.callback<boolean, ShellFailed>(
+// What the Shell tells without being asked, through a channel's follow: each told value is
+// checked as it arrives, and one that is not what `is` takes ends the stream there; of
+// checked values that wait, the newest are kept.
+const followed = <A>(
+  follow: (listener: (told: unknown) => void) => () => void,
+  is: (told: unknown) => told is A,
+) =>
+  Stream.callback<A, ShellFailed>(
     (queue) =>
       Effect.acquireRelease(
         Effect.try({
           try: () =>
-            channel.followWindowInFront((told) => {
-              if (isInFront(told)) {
+            follow((told) => {
+              if (is(told)) {
                 Queue.offerUnsafe(queue, told);
               } else {
                 Queue.failCauseUnsafe(
@@ -105,7 +135,17 @@ const overChannel = (channel: ShellChannel): Shell["Service"] => ({
         (stop) => Effect.sync(stop),
       ),
     { bufferSize: 16, strategy: "sliding" },
+  );
+
+const overChannel = (channel: ShellChannel): Shell["Service"] => ({
+  hostAddress: ask(OfferedAddress, () => channel.hostAddress()).pipe(
+    Effect.map(({ access, url }) => ({ url, access: Redacted.make(access) })),
   ),
+  pickFolder: ask(PickedFolder, () => channel.pickFolder()).pipe(Effect.map(Option.fromNullishOr)),
+  windowInFront: followed((listener) => channel.followWindowInFront(listener), isInFront),
+  showNotification: (notification) =>
+    ask(Schema.Void, () => channel.showNotification(notification)),
+  notificationClicks: followed((listener) => channel.followNotificationClicks(listener), isTag),
 });
 
 const isShellChannel = (value: unknown): value is ShellChannel =>
@@ -116,10 +156,16 @@ const isShellChannel = (value: unknown): value is ShellChannel =>
   "pickFolder" in value &&
   typeof value.pickFolder === "function" &&
   "followWindowInFront" in value &&
-  typeof value.followWindowInFront === "function";
+  typeof value.followWindowInFront === "function" &&
+  "showNotification" in value &&
+  typeof value.showNotification === "function" &&
+  "followNotificationClicks" in value &&
+  typeof value.followNotificationClicks === "function";
 
 const withoutChannel: Shell["Service"] = {
   hostAddress: Effect.fail(new NoShellChannel()),
   pickFolder: Effect.fail(new NoShellChannel()),
   windowInFront: Stream.fail(new NoShellChannel()),
+  showNotification: () => Effect.fail(new NoShellChannel()),
+  notificationClicks: Stream.fail(new NoShellChannel()),
 };
