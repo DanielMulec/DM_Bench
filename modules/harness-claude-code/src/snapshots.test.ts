@@ -20,7 +20,7 @@ import {
 import type { SessionUpdate, TurnChangeLines, Turn } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Deferred, Effect, Exit, FileSystem, Option, Queue, Redacted, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -771,6 +771,36 @@ describe("the lines of a Turn's changes", () => {
       }),
   );
 
+  it.effect(
+    "a file whose text is not UTF-8 says its lines were not read, and a character beyond 16 bits counts as one",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+
+        const { client, sessionId, turn } = yield* turnIn(folder, () => {
+          writeFileSync(join(folder, "latin.txt"), Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+          // 600 lines of 160 emoji and an end of line: 96,600 characters, 192,600 UTF-16 units.
+          writeFileSync(
+            join(folder, "emoji.txt"),
+            numbered(600, () => "😀".repeat(160)),
+          );
+        });
+        const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+        assert.deepStrictEqual(
+          answer.files.map((file) => [
+            file.path,
+            file.held,
+            file.hunks.flatMap((hunk) => hunk.lines).length,
+          ]),
+          [
+            ["emoji.txt", "whole", 600],
+            ["latin.txt", "unread", 0],
+          ],
+        );
+      }),
+  );
+
   it.effect("a stop of the Host while a file's lines are read ends the `git` that reads them", () =>
     Effect.gen(function* () {
       const folder = yield* repository(committed);
@@ -799,13 +829,18 @@ describe("the lines of a Turn's changes", () => {
         () =>
           Effect.scoped(
             Effect.gen(function* () {
-              const client = yield* connect(
-                yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
+              // The Host stops while its Client still waits for the answer.
+              const hostScope = yield* Scope.make();
+              const host = yield* hostOn(dataFolder, replayRecording(plainTextAnswer)).pipe(
+                Scope.provide(hostScope),
               );
+              const client = yield* connect(host);
               yield* client
                 .ChangesOfTurn({ sessionId, turnId: turn!.id })
                 .pipe(Effect.ignore, Effect.forkScoped);
-              return Number((yield* Effect.promise(() => readFile(told, "utf8"))).trim());
+              const pid = Number((yield* Effect.promise(() => readFile(told, "utf8"))).trim());
+              yield* Scope.close(hostScope, Exit.void);
+              return pid;
             }),
           ),
         (searchPath) =>

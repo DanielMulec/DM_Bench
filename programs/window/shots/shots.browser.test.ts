@@ -733,4 +733,23 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(panel);
     await shoot(opened, "35-changes-panel-left-out");
   });
+  it("the diff panel when the Host cannot be reached, and a file whose lines were not read", async () => {
+    const { host, opened } = await turnChanging(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" }, latin1: ["notes-latin1.txt"] },
+      "A Host that went away",
+    );
+    await opened.window.getByRole("button", { name: /^notes-latin1\.txt/u }).click();
+    const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
+    await expect.element(panel.getByText(text("session.changes.unread"))).toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "36-changes-panel-unread");
+    await panel.getByRole("button", { name: text("session.changes.close") }).click();
+    await expect.poll(() => panel.query()).toBeNull();
+    await commands.stopHost(host.url);
+    await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
+    await expect.element(panel.getByText(text("session.changes.unreachable"))).toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "37-changes-unreachable");
+  });
 });

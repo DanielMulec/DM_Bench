@@ -1,4 +1,4 @@
-import { Component, Fragment } from "react";
+import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 
 import { Button } from "./button.tsx";
@@ -46,8 +46,6 @@ interface ErrorBoundaryProps extends FaultWords {
 
 interface Caught {
   readonly fault: unknown;
-  /** How many times the user asked to draw the surface again, which draws it anew. */
-  readonly tries: number;
 }
 
 const SoftMessage = ({
@@ -93,9 +91,9 @@ const SoftMessage = ({
  * rest of the interface keeps working.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, Caught> {
-  override state: Caught = { fault: undefined, tries: 0 };
+  override state: Caught = { fault: undefined };
 
-  static getDerivedStateFromError(fault: unknown): Partial<Caught> {
+  static getDerivedStateFromError(fault: unknown): Caught {
     return { fault: fault ?? new Error("A surface threw nothing.") };
   }
 
@@ -110,15 +108,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, Caught> {
         <SoftMessage
           {...words}
           className={className}
-          onRetry={() => this.setState((caught) => ({ fault: undefined, tries: caught.tries + 1 }))}
+          onRetry={() => this.setState({ fault: undefined })}
         />
       );
     }
     return (
-      <Fragment key={this.state.tries}>
+      <>
         <ThrowsWhenListed surface={surface} />
         {children}
-      </Fragment>
+      </>
     );
   }
 }

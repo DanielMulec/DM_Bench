@@ -3987,10 +3987,8 @@ describe("the diff panel", () => {
     await expect.poll(() => panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
     await expect.poll(() => panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
     // The panel's head stands level with the Session's.
-    const [sessionHead] = all("header");
-    const panelHead = all("aside h2")[0]?.parentElement;
-    expect(edges(panelHead)).toEqual(edges(sessionHead));
-    expect(edges(sessionHead)).toEqual([0, 48]);
+    await expect.poll(() => edges(all("aside h2")[0]?.parentElement)).toEqual([0, 48]);
+    expect(edges(all("header")[0])).toEqual([0, 48]);
 
     await panelIn(window)
       .getByRole("button", { name: text("session.changes.close") })
@@ -4072,7 +4070,7 @@ describe("the diff panel", () => {
   });
 
   it("stays as it is while a Turn runs in the Session", async () => {
-    const { all, host, window } = await turnChangingFiles(
+    const { all, playUntil, window } = await turnChangingFiles(
       { "a.txt": "a\n" },
       { write: { "a.txt": "a\nb\n", "b.txt": "b\n" } },
     );
@@ -4083,10 +4081,15 @@ describe("the diff panel", () => {
       .getByRole("button", { name: /^a\.txt/u })
       .click();
     await expect.poll(() => panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
+    await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
 
     await sendIn(window, await commands.recordedMessage());
     await expect.poll(() => all("[data-state=running]").length).toBe(1);
-    await commands.advanceClock(host.url, 100);
+    expect(panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
+    await playUntil(
+      (saved) => saved.turns.length === 2 && saved.turns.every((ended) => ended.end !== null),
+    );
+    await expect.poll(() => all("[data-turn][data-state=ended]").length).toBe(2);
 
     expect(panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
     expect(panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
@@ -4108,7 +4111,7 @@ describe("the fault boundaries", () => {
     await window.getByRole("button", { name: text("fault.retry") }).click();
 
     await expect.element(sidebarIn(window)).toBeVisible();
-    expect(all("[data-session]")).toHaveLength(1);
+    await expect.poll(() => all("[data-session]").length).toBe(1);
   });
 
   it("a child that throws in the main area shows the soft message with Retry there, while the sidebar still lists and opens Sessions; Retry draws it again", async () => {
@@ -4122,7 +4125,7 @@ describe("the fault boundaries", () => {
     await expect.poll(() => all("[data-session]").length).toBe(2);
     await rowOfProject(window, "site").click();
     await expect.poll(() => sessionIdIn(address())).toBe(second?.id);
-    expect(rowIn(all, second?.id ?? "")?.open).toBe(true);
+    await expect.poll(() => rowIn(all, second?.id ?? "")?.open).toBe(true);
 
     shell.throwing.splice(0);
     await window.getByRole("button", { name: text("fault.retry") }).click();

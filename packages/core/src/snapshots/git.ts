@@ -61,7 +61,7 @@ export interface GitRun {
 }
 
 /** What a run printed, and whether that is all of it or it was ended once it printed enough. */
-interface Printed {
+export interface Printed {
   readonly out: Buffer;
   readonly whole: boolean;
 }
@@ -167,8 +167,4 @@ export const gitReadingAtMost = (
   folder: string,
   args: ReadonlyArray<string>,
   bytes: number,
-): Effect.Effect<{ readonly printed: string; readonly whole: boolean }, GitFailed> =>
-  Effect.map(runGit(folder, args, {}, bytes), ({ out, whole }) => ({
-    printed: out.toString("utf8"),
-    whole,
-  }));
+): Effect.Effect<Printed, GitFailed> => runGit(folder, args, {}, bytes);

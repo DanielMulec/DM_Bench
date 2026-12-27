@@ -36,6 +36,8 @@ export interface FileChanges {
   readonly write?: Readonly<Record<string, string>>;
   /** Files written with bytes that make Git take them as binary. */
   readonly binary?: ReadonlyArray<string>;
+  /** Text files written in Latin-1, which is not UTF-8. */
+  readonly latin1?: ReadonlyArray<string>;
   readonly remove?: ReadonlyArray<string>;
 }
 
@@ -57,6 +59,7 @@ const apply = (folder: string, changes: FileChanges) => {
   const paths = [
     ...Object.keys(changes.write ?? {}),
     ...(changes.binary ?? []),
+    ...(changes.latin1 ?? []),
     ...(changes.remove ?? []),
   ];
   for (const path of paths) {
@@ -69,6 +72,10 @@ const apply = (folder: string, changes: FileChanges) => {
   for (const path of changes.binary ?? []) {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
     writeFileSync(join(folder, path), Uint8Array.from([0, 1, 2, 0, 255, 254, 0, 9]));
+  }
+  for (const path of changes.latin1 ?? []) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
   }
   for (const path of changes.remove ?? []) {
     rmSync(join(folder, path));
@@ -119,7 +126,10 @@ const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string
     .split("\n")
     .filter((line) => line.length > 0)
     .map((line): readonly [string, string] => {
-      const [ref = "", commit = ""] = line.split(" ");
+      const [ref, commit, ...rest] = line.split(" ");
+      if (ref === undefined || commit === undefined || rest.length > 0) {
+        throw new Error(`Git listed a ref as ${line}.`);
+      }
       return [ref, commit];
     });
   for (const [ref] of refs) {
@@ -128,18 +138,22 @@ const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string
   return refs;
 };
 
-/** Points each ref at its commit again, as `removeSnapshots` gave them back. */
+const snapshotRef = /^refs\/dm-bench\/snapshots\/[\w-]+\/[\w-]+\/(?:before|after)$/u;
+const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+/** Points each ref at its commit again, as `removeSnapshots` gave them back, in one step. */
 const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, string]>) => {
   refuseOtherFolder(folder);
-  const wrong = refs.find(
-    ([ref, commit]) => !ref.startsWith("refs/dm-bench/") || !/^[0-9a-f]{40,64}$/u.test(commit),
-  );
+  const wrong = refs.find(([ref, commit]) => !snapshotRef.test(ref) || !commitId.test(commit));
   if (wrong !== undefined) {
-    throw new Error(`${wrong.join(" ")} is no ref of DM Bench's with its commit.`);
+    throw new Error(`${wrong.join(" ")} is no ref of a Snapshot with its commit.`);
   }
-  for (const [ref, commit] of refs) {
-    gitIn(folder, "update-ref", ref, commit);
-  }
+  execFileSync("git", ["update-ref", "--stdin"], {
+    cwd: folder,
+    env: gitEnvironment,
+    input: `start\n${refs.map(([ref, commit]) => `create ${ref} ${commit}\n`).join("")}commit\n`,
+    timeout: 30_000,
+  });
 };
 
 /** Removes every repository this file made. */

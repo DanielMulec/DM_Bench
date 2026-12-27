@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { ChangedLine, ChangeHunk, FileLines, TurnChangeLines } from "../shapes.ts";
 import type { ChangedFile, SnapshotTaken } from "../shapes.ts";
 import { gitReadingAtMost } from "./git.ts";
+import type { Printed } from "./git.ts";
 
 // The limits of spec 4 (#63): 2,000 lines or 100,000 characters a file, 5 MB an answer.
 const linesPerFile = 2000;
@@ -13,6 +14,9 @@ const bytesOfTheAnswerBesideItsFiles = 64;
 // so this much of a patch holds every line one file's limits keep, with the heads around them.
 const bytesOfPatchRead = 4 * charactersPerFile + linesPerFile * 64 + 64 * 1024;
 const filesAtOnce = 4;
+
+const binaryFiles = /^Binary files .* differ$/u;
+const noEndOfLine = String.raw`\ No newline at end of file`;
 
 const hunkHead = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u;
 
@@ -39,7 +43,7 @@ interface RunBeingRead {
 
 type PatchRead =
   | { readonly held: "whole" | "cut"; readonly runs: ReadonlyArray<RunBeingRead> }
-  | { readonly held: "unread" };
+  | { readonly held: "binary" | "unread" };
 
 interface Reading {
   readonly runs: Array<RunBeingRead>;
@@ -48,7 +52,7 @@ interface Reading {
   characters: number;
 }
 
-type Step = "next" | "cut" | "unread";
+type Step = "next" | "cut" | "binary" | "unread";
 
 const runOf = (head: RegExpExecArray): RunBeingRead => ({
   oldStart: Number(head[1]),
@@ -60,8 +64,16 @@ const runOf = (head: RegExpExecArray): RunBeingRead => ({
 
 const isComplete = (run: RunBeingRead) => run.oldLeft === 0 && run.newLeft === 0;
 
-const passesTheFileLimits = (reading: Reading, text: string) =>
-  reading.lines + 1 > linesPerFile || reading.characters + text.length + 1 > charactersPerFile;
+const charactersIn = (text: string) => {
+  let count = 0;
+  for (const _ of text) {
+    count += 1;
+  }
+  return count;
+};
+
+const exceedsTheFileLimits = (reading: Reading, characters: number) =>
+  reading.lines + 1 > linesPerFile || reading.characters + characters > charactersPerFile;
 
 const takeLine = (
   reading: Reading,
@@ -69,11 +81,12 @@ const takeLine = (
   sign: ChangedLine["sign"],
   text: string,
 ): Step => {
-  if (passesTheFileLimits(reading, text)) {
+  const characters = charactersIn(text) + 1;
+  if (exceedsTheFileLimits(reading, characters)) {
     return "cut";
   }
   reading.lines += 1;
-  reading.characters += text.length + 1;
+  reading.characters += characters;
   run.lines.push(new ChangedLine({ sign, text }));
   run.oldLeft -= sign === "+" ? 0 : 1;
   run.newLeft -= sign === "-" ? 0 : 1;
@@ -85,6 +98,9 @@ const takeLine = (
 const readLine = (reading: Reading, line: string): Step => {
   const run = reading.current;
   if (run === undefined || isComplete(run)) {
+    if (binaryFiles.test(line)) {
+      return "binary";
+    }
     const head = hunkHead.exec(line);
     reading.current = head === null ? undefined : runOf(head);
     if (reading.current !== undefined) {
@@ -94,7 +110,7 @@ const readLine = (reading: Reading, line: string): Step => {
   }
   const sign = signOf(line);
   if (sign === undefined) {
-    return line.startsWith("\\") ? "next" : "unread";
+    return line === noEndOfLine ? "next" : "unread";
   }
   return takeLine(reading, run, sign, line.slice(1));
 };
@@ -117,8 +133,11 @@ const readPatch = (patch: string, whole: boolean): PatchRead => {
   const reading: Reading = { runs: [], current: undefined, lines: 0, characters: 0 };
   for (const line of printed) {
     const step = readLine(reading, line);
+    if (step === "cut") {
+      return cutOf(reading);
+    }
     if (step !== "next") {
-      return step === "cut" ? cutOf(reading) : { held: "unread" };
+      return { held: step };
     }
   }
   if (!whole) {
@@ -129,7 +148,18 @@ const readPatch = (patch: string, whole: boolean): PatchRead => {
     : { held: "unread" };
 };
 
-const isBinaryPatch = (patch: string) => /^Binary files .* differ$/mu.test(patch);
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
+// A patch read in part ends at its last whole line; a text DM Bench cannot decode as UTF-8
+// (https://encoding.spec.whatwg.org/#utf-8-decoder) is not read.
+const patchText = ({ out, whole }: Printed): string | undefined => {
+  const end = whole ? out.length : out.lastIndexOf(0x0a) + 1;
+  try {
+    return strictUtf8.decode(out.subarray(0, end));
+  } catch {
+    return undefined;
+  }
+};
 
 // A blank line kept as it was prints as a space, not as nothing
 // (https://git-scm.com/docs/git-config#Documentation/git-config.txt-diffsuppressBlankEmpty).
@@ -156,20 +186,30 @@ const onlyTheFile = (path: string) => [`:(top,literal)${path}`, `:(top,literal,e
 const withoutLines = (path: string, held: "binary" | "leftOut" | "unread") =>
   new FileLines({ path, hunks: [], held });
 
+const notRead = (held: "binary" | "unread", file: ChangedFile, patch: object) =>
+  held === "binary"
+    ? Effect.succeed(withoutLines(file.path, "binary"))
+    : Effect.as(
+        Effect.logWarning("Git printed a patch DM Bench cannot read.", patch),
+        withoutLines(file.path, "unread"),
+      );
+
 const linesOfFile = (folder: string, between: ReadonlyArray<string>, file: ChangedFile) =>
   Effect.gen(function* () {
     if (file.lines === null) {
       return withoutLines(file.path, "binary");
     }
     const args = [...patchOptions, ...between, "--", ...onlyTheFile(file.path)];
-    const { printed, whole } = yield* gitReadingAtMost(folder, args, bytesOfPatchRead);
-    if (isBinaryPatch(printed)) {
-      return withoutLines(file.path, "binary");
+    const printed = yield* gitReadingAtMost(folder, args, bytesOfPatchRead);
+    const text = patchText(printed);
+    const read: PatchRead =
+      text === undefined ? { held: "unread" } : readPatch(text, printed.whole);
+    const counted = file.lines.added + file.lines.removed;
+    if (!("runs" in read)) {
+      return yield* notRead(read.held, file, { args, text });
     }
-    const read = readPatch(printed, whole);
-    if (read.held === "unread") {
-      yield* Effect.logWarning("Git printed a patch DM Bench cannot read.", { args, printed });
-      return withoutLines(file.path, "unread");
+    if (counted > 0 && read.runs.length === 0) {
+      return yield* notRead("unread", file, { args, text });
     }
     const hunks = read.runs.map(
       ({ lines, newStart, oldStart }) => new ChangeHunk({ oldStart, newStart, lines }),
