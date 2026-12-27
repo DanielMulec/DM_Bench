@@ -1,13 +1,13 @@
+import type { ComponentProps } from "react";
+
+import { cn } from "./class-names.ts";
+
 /**
  * shadcn/ui's Sidebar parts, as variant A of the session view's prototype draws its sidebar:
  * a head with the name and an action, groups under a label with an icon, rows of one line
  * with a mark at their end that never moves their text, and an action on a row that shows on
  * hover, on focus and while its menu is open, in place of the mark.
  */
-import type { ComponentProps } from "react";
-
-import { cn } from "./class-names.ts";
-
 export const Sidebar = ({ className, ...props }: ComponentProps<"nav">) => (
   <nav
     data-slot="sidebar"
