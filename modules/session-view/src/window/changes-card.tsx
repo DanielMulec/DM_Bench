@@ -19,6 +19,17 @@ const markOf = (file: ChangedFile): string | null => {
   }
 };
 
+/** A file's path with its folder dimmed. */
+export const FileName = ({ path }: { readonly path: string }) => {
+  const { folder, name } = pathParts(path);
+  return (
+    <span className="min-w-0 truncate">
+      <span className="text-muted-foreground">{folder}</span>
+      {name}
+    </span>
+  );
+};
+
 /** What a file's counts show: its lines added and removed, or that it is binary. */
 export const FileCounts = ({ file }: { readonly file: ChangedFile }) =>
   file.lines === null ? (
@@ -30,7 +41,6 @@ export const FileCounts = ({ file }: { readonly file: ChangedFile }) =>
   );
 
 const FileRow = ({ file, onOpen }: { readonly file: ChangedFile; readonly onOpen: () => void }) => {
-  const { folder, name } = pathParts(file.path);
   const mark = markOf(file);
   return (
     <li>
@@ -39,10 +49,7 @@ const FileRow = ({ file, onOpen }: { readonly file: ChangedFile; readonly onOpen
         onClick={onOpen}
         className="flex min-h-9 w-full items-center gap-2 px-3.5 text-left text-[13px] hover:bg-muted/50 max-md:min-h-11"
       >
-        <span className="min-w-0 truncate">
-          <span className="text-muted-foreground">{folder}</span>
-          {name}
-        </span>
+        <FileName path={file.path} />
         {mark === null ? null : (
           <span className="shrink-0 text-xs text-muted-foreground">{mark}</span>
         )}

@@ -74,12 +74,7 @@ export class TurnChanges extends Schema.Class<TurnChanges, { readonly brand: uni
   removed: Schema.Int,
 }) {}
 
-/**
- * How much of a file's lines an answer holds: all of them; the first of them, as the Host cut
- * the file at its limit; none, as they did not fit the answer; or none, as the file is binary.
- */
-export const FileLinesHeld = Schema.Literals(["whole", "cut", "leftOut", "binary"]);
-export type FileLinesHeld = typeof FileLinesHeld.Type;
+const FileLinesHeld = Schema.Literals(["whole", "cut", "leftOut", "binary", "unread"]);
 
 /** The lines of one file a Turn changed, as runs of lines with their line numbers. */
 export class FileLines extends Schema.Class<FileLines, { readonly brand: unique symbol }>(
@@ -87,6 +82,12 @@ export class FileLines extends Schema.Class<FileLines, { readonly brand: unique 
 )({
   path: Schema.String,
   hunks: Schema.Array(ChangeHunk),
+  /**
+   * How much of the file's lines the answer holds: all of them; the first of them, as the
+   * Host cut the file at its limit; none, as they did not fit the answer; none, as the file is
+   * binary; or none, as Git did not give them in a form the Host could read, which the log
+   * tells.
+   */
   held: FileLinesHeld,
 }) {}
 

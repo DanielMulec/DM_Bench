@@ -24,7 +24,16 @@ import { Deferred, Effect, FileSystem, Option, Queue, Redacted, Stream } from "e
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -710,9 +719,10 @@ describe("the lines of a Turn's changes", () => {
 
       const { client, sessionId, turn } = yield* turnIn(folder, () => {
         for (const file of files) {
+          // A backslash and a quote take two bytes each in the answer's encoding, é two in UTF-8.
           writeFileSync(
             join(folder, file),
-            numbered(1900, (at) => `${file} ${at} `.padEnd(50, "x")),
+            numbered(1900, (at) => `${file} ${at} `.padEnd(50, String.raw`\"é`)),
           );
         }
       });
@@ -726,7 +736,86 @@ describe("the lines of a Turn's changes", () => {
       for (const file of answer.files.slice(firstLeftOut)) {
         assert.deepStrictEqual(file.hunks, []);
       }
-      assert.isAtMost(JSON.stringify(answer).length, 5 * 1024 * 1024);
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(answer)), 5 * 1024 * 1024);
+    }),
+  );
+
+  it.effect(
+    "a file a folder of the same name took the place of shows its own lines only, and a blank line kept as it was keeps the line numbers after it, whatever the repository's settings",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository({
+          ...committed,
+          foo: "a file\n",
+          "blank.txt": "one\n\nthree\nfour\n",
+        });
+        gitIn(folder, "config", "diff.suppressBlankEmpty", "true");
+
+        const { client, sessionId, turn } = yield* turnIn(folder, () => {
+          rmSync(join(folder, "foo"));
+          mkdirSync(join(folder, "foo"));
+          writeFileSync(join(folder, "foo", "bar.txt"), "in the folder\n");
+          writeFileSync(join(folder, "blank.txt"), "one\n\nthree\n4\n");
+        });
+        const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+        assert.deepStrictEqual(linesIn(answer), [
+          {
+            path: "blank.txt",
+            held: "whole",
+            hunks: [[1, 1, [" one", " ", " three", "-four", "+4"]]],
+          },
+          { path: "foo", held: "whole", hunks: [[1, 0, ["-a file"]]] },
+          { path: "foo/bar.txt", held: "whole", hunks: [[0, 1, ["+in the folder"]]] },
+        ]);
+      }),
+  );
+
+  it.effect("a stop of the Host while a file's lines are read ends the `git` that reads them", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+      const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
+      const { sessionId, turn } = yield* Effect.scoped(
+        turnIn(folder, () => writeFileSync(join(folder, "n.txt"), "new\n"), { dataFolder }),
+      );
+      // A `git` that hands every run to the real one, but holds a patch's read open and
+      // tells its process id through a named pipe, which the test reads without a clock.
+      const wrapper = yield* throwawayFolder("dm-bench-snapshot-holding-git-");
+      const told = join(wrapper, "told");
+      execFileSync("mkfifo", [told]);
+      const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+      writeFileSync(
+        join(wrapper, "git"),
+        `#!/bin/sh\ncase " $* " in *" -p "*) echo $$ > "${told}"; exec sleep 600;; esac\nexec "${realGit}" "$@"\n`,
+      );
+      chmodSync(join(wrapper, "git"), 0o755);
+
+      const held = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const searchPath = process.env["PATH"];
+          process.env["PATH"] = `${wrapper}:${searchPath ?? ""}`;
+          return searchPath;
+        }),
+        () =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const client = yield* connect(
+                yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
+              );
+              yield* client
+                .ChangesOfTurn({ sessionId, turnId: turn!.id })
+                .pipe(Effect.ignore, Effect.forkScoped);
+              return Number((yield* Effect.promise(() => readFile(told, "utf8"))).trim());
+            }),
+          ),
+        (searchPath) =>
+          Effect.sync(() => {
+            process.env["PATH"] = searchPath;
+          }),
+      );
+
+      assert.isAbove(held, 0);
+      assert.throws(() => process.kill(held, 0), /ESRCH/u);
     }),
   );
 

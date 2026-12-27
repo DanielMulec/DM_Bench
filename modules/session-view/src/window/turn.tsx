@@ -1,5 +1,5 @@
 import { text } from "@dm-bench/core/texts";
-import type { HarnessDescription, TurnId } from "@dm-bench/core/shapes";
+import type { HarnessDescription } from "@dm-bench/core/shapes";
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -9,7 +9,7 @@ import { DateTime } from "effect";
 import { useEffect, useState } from "react";
 
 import { turnEnded, workedFor } from "../client.ts";
-import type { KeptItem, ShownTurn } from "../client.ts";
+import type { KeptItem, PanelOpening, ShownTurn } from "../client.ts";
 import { DecisionView } from "./decision.tsx";
 import { ChangesCard } from "./changes-card.tsx";
 import { duration } from "./duration.ts";
@@ -61,8 +61,7 @@ export const TurnView = ({
   /** The Harness that sending a message reaches, whose words a notice needs; null when none is. */
   readonly harness: HarnessDescription | null;
   readonly actions: NoticeActions;
-  /** Opens the diff panel at a Turn, with that file first, or null for every file. */
-  readonly onShowChanges: (turnId: TurnId, file: string | null) => void;
+  readonly onShowChanges: (at: PanelOpening) => void;
 }) => {
   const sentInto =
     harness === null
@@ -97,7 +96,7 @@ export const TurnView = ({
       ))}
       {end === null ? null : <EndOfTurn end={end} harness={harness} actions={actions} />}
       {changes === null || changes.files.length === 0 ? null : (
-        <ChangesCard changes={changes} onOpen={(file) => onShowChanges(id, file)} />
+        <ChangesCard changes={changes} onOpen={(file) => onShowChanges({ turnId: id, file })} />
       )}
     </div>
   );

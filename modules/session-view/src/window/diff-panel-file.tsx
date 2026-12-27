@@ -5,8 +5,7 @@ import { ChevronRightIcon } from "@dm-bench/ui/icons";
 import { cn } from "@dm-bench/ui/class-names";
 import { useState } from "react";
 
-import { FileCounts } from "./changes-card.tsx";
-import { pathParts } from "./file-path.ts";
+import { FileCounts, FileName } from "./changes-card.tsx";
 
 const linesShownFolded = 90;
 
@@ -26,6 +25,8 @@ const FileBody = ({
       return <Note>{text("session.changes.binaryFile")}</Note>;
     case "leftOut":
       return <Note>{text("session.changes.leftOut")}</Note>;
+    case "unread":
+      return <Note>{text("session.changes.unread")}</Note>;
     case "whole":
     case "cut":
       return (
@@ -60,7 +61,6 @@ export const DiffPanelFile = ({
   readonly openAtFirst: boolean;
 }) => {
   const [open, setOpen] = useState(openAtFirst);
-  const { folder, name } = pathParts(file.path);
   return (
     <section aria-label={file.path} data-file={file.path} className="border-b">
       <button
@@ -76,10 +76,7 @@ export const DiffPanelFile = ({
             open && "rotate-90",
           )}
         />
-        <span className="min-w-0 truncate">
-          <span className="text-muted-foreground">{folder}</span>
-          {name}
-        </span>
+        <FileName path={file.path} />
         <FileCounts file={file} />
       </button>
       {open ? <FileBody lines={lines} path={file.path} /> : null}

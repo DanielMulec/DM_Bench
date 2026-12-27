@@ -37,13 +37,18 @@ export type NotChanged =
   | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
   | ConnectionFailure;
 
-/**
- * Where the diff panel stands: the Turn whose changes it shows, and the file it opened first,
- * or null when it opened at every file.
- */
-export interface PanelAt {
+/** Where the diff panel is opened: at a Turn, with that file first, or null for every file. */
+export interface PanelOpening {
   readonly turnId: TurnId;
   readonly file: string | null;
+}
+
+/**
+ * Where the diff panel stands: where it was opened last, and how many times it was opened, so
+ * that each opening draws its parts anew.
+ */
+export interface PanelAt extends PanelOpening {
+  readonly openings: number;
 }
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {

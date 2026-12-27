@@ -117,7 +117,6 @@ export {
   LinesChanged,
   ChangedFile,
   TurnChanges,
-  FileLinesHeld,
   FileLines,
   TurnChangeLines,
   ChangesUnavailable,

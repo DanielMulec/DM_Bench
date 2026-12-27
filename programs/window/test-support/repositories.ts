@@ -131,10 +131,13 @@ const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string
 /** Points each ref at its commit again, as `removeSnapshots` gave them back. */
 const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, string]>) => {
   refuseOtherFolder(folder);
+  const wrong = refs.find(
+    ([ref, commit]) => !ref.startsWith("refs/dm-bench/") || !/^[0-9a-f]{40,64}$/u.test(commit),
+  );
+  if (wrong !== undefined) {
+    throw new Error(`${wrong.join(" ")} is no ref of DM Bench's with its commit.`);
+  }
   for (const [ref, commit] of refs) {
-    if (!ref.startsWith("refs/dm-bench/")) {
-      throw new Error(`${ref} is no ref of DM Bench's.`);
-    }
     gitIn(folder, "update-ref", ref, commit);
   }
 };

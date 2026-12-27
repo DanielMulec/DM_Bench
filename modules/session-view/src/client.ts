@@ -6,6 +6,8 @@ export type {
   NotChanged,
   NotSent,
   PanelAt,
+  PanelOpening,
+  SessionAtoms,
 } from "./client/session-atoms.ts";
 export {
   isDecision,

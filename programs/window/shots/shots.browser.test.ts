@@ -632,10 +632,12 @@ describe("the Window's states, in Light and Dark", () => {
         },
       },
     );
-    await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
+    await opened.window
+      .getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u })
+      .click();
     const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
     await expect
-      .element(panel.getByRole("button", { name: /^scripts\/README\.md/u }))
+      .element(panel.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
       .toBeVisible();
     await userEvent.unhover(panel);
     await shoot(opened, "28-changes-panel");
@@ -697,5 +699,38 @@ describe("the Window's states, in Light and Dark", () => {
     await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
     await expect.element(opened.window.getByText(text("fault.diffPanel"))).toBeVisible();
     await shoot(opened, "33-fault-diff-panel");
+  });
+  it("the soft message of a fault in the main area", async () => {
+    shell.throwing = ["mainArea"];
+    const host = await startHost({ recording: "plain-text-answer" });
+    const id = await startSession(host, app, "plain-text-answer");
+    await rename(host, id, "A Session whose view is broken");
+    const opened = openWindow(await addressOf(host, id));
+    await expect.element(opened.window.getByText(text("fault.mainArea"))).toBeVisible();
+    await shoot(opened, "34-fault-main-area");
+  });
+
+  it("the diff panel at a file whose lines did not fit the answer", async () => {
+    const files = Array.from(
+      { length: 40 },
+      (_, at) => `data/part-${String(at).padStart(2, "0")}.txt`,
+    );
+    const { opened } = await turnChanging(
+      { "a.txt": "a\n" },
+      {
+        write: Object.fromEntries(
+          files.map((file) => [file, `${lines(1900, `${file} row`.padEnd(60, "x"))}\n`]),
+        ),
+      },
+      "Forty large files",
+    );
+    await opened.window
+      .getByRole("button", { name: text("session.changes.showMore", { count: "36" }) })
+      .click();
+    await opened.window.getByRole("button", { name: /^data\/part-39\.txt/u }).click();
+    const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
+    await expect.element(panel.getByText(text("session.changes.leftOut"))).toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "35-changes-panel-left-out");
   });
 });

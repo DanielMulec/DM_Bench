@@ -60,17 +60,19 @@ export interface GitRun {
   readonly input?: string;
 }
 
-/**
- * Runs `git` in the folder with the arguments and answers what it printed. It is ended, with
- * every process it started, after a minute, when it prints more than 64 MB, or when the caller
- * is interrupted, and the run ends only once it has.
- */
-export const git = (
+/** What a run printed, and whether that is all of it or it was ended once it printed enough. */
+interface Printed {
+  readonly out: Buffer;
+  readonly whole: boolean;
+}
+
+const runGit = (
   folder: string,
   args: ReadonlyArray<string>,
-  run: GitRun = {},
-): Effect.Effect<string, GitFailed> =>
-  Effect.callback<string, GitFailed>((resume) => {
+  run: GitRun,
+  enough: number,
+): Effect.Effect<Printed, GitFailed> =>
+  Effect.callback<Printed, GitFailed>((resume) => {
     const child = spawn("git", ["-C", folder, ...settings, ...args], {
       env: environment(run.index),
       detached: true,
@@ -80,6 +82,7 @@ export const git = (
     const err: Array<Buffer> = [];
     let printed = 0;
     let ended = false;
+    let printedEnough = false;
     const endAll = () => {
       if (!ended && child.pid !== undefined) {
         ended = true;
@@ -97,7 +100,10 @@ export const git = (
     child.stdout.on("data", (chunk: Buffer) => {
       printed += chunk.length;
       out.push(chunk);
-      if (printed > outputLimit) {
+      if (printed >= enough && !ended) {
+        printedEnough = true;
+        endAll();
+      } else if (printed > outputLimit) {
         endAll();
       }
     });
@@ -105,7 +111,7 @@ export const git = (
     child.stdin.on("error", () => {});
     child.stdin.end(run.input ?? "");
     let answered = false;
-    const answer = (effect: Effect.Effect<string, GitFailed>) => {
+    const answer = (effect: Effect.Effect<Printed, GitFailed>) => {
       if (!answered) {
         answered = true;
         resume(effect);
@@ -119,9 +125,13 @@ export const git = (
       answer(failed(error.code === "ENOENT", null));
     });
     child.once("close", (code) => {
+      if (printedEnough) {
+        answer(Effect.succeed({ out: Buffer.concat(out).subarray(0, enough), whole: false }));
+        return;
+      }
       answer(
         code === 0 && !ended
-          ? Effect.succeed(Buffer.concat(out).toString("utf8"))
+          ? Effect.succeed({ out: Buffer.concat(out), whole: true })
           : failed(false, ended ? null : code),
       );
     });
@@ -136,3 +146,29 @@ export const git = (
         Effect.fail(new GitFailed({ args, missing: false, code: null, stderr: "Ran a minute." })),
     }),
   );
+
+/**
+ * Runs `git` in the folder with the arguments and answers what it printed. It is ended, with
+ * every process it started, after a minute, when it prints more than 64 MB, or when the caller
+ * is interrupted, and the run ends only once it has.
+ */
+export const git = (
+  folder: string,
+  args: ReadonlyArray<string>,
+  options: GitRun = {},
+): Effect.Effect<string, GitFailed> =>
+  Effect.map(runGit(folder, args, options, Infinity), ({ out }) => out.toString("utf8"));
+
+/**
+ * Runs `git` as `git` does, and reads no more than the first `bytes` of what it prints: once
+ * it printed them, it is ended, and the answer says that it was cut.
+ */
+export const gitReadingAtMost = (
+  folder: string,
+  args: ReadonlyArray<string>,
+  bytes: number,
+): Effect.Effect<{ readonly printed: string; readonly whole: boolean }, GitFailed> =>
+  Effect.map(runGit(folder, args, {}, bytes), ({ out, whole }) => ({
+    printed: out.toString("utf8"),
+    whole,
+  }));

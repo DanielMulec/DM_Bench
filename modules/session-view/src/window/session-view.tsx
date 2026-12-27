@@ -10,7 +10,6 @@ import type {
   SessionItem,
   SessionItemId,
   SettingsChange,
-  TurnId,
 } from "@dm-bench/core/shapes";
 import { startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
@@ -25,7 +24,14 @@ import {
   turnRunning,
   waitingRequests,
 } from "../client.ts";
-import type { ConnectionFailure, NotAnswered, NotChanged, NotSent, ShownEntry } from "../client.ts";
+import type {
+  ConnectionFailure,
+  NotAnswered,
+  NotChanged,
+  NotSent,
+  PanelOpening,
+  ShownEntry,
+} from "../client.ts";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
@@ -42,7 +48,7 @@ const Entry = ({
   readonly entry: ShownEntry;
   readonly harness: MainViewProps["harness"];
   readonly actions: NoticeActions;
-  readonly onShowChanges: (turnId: TurnId, file: string | null) => void;
+  readonly onShowChanges: (at: PanelOpening) => void;
 }) =>
   entry._tag === "Message" ? (
     <Bubble id={entry.id} state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}>
@@ -256,7 +262,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               entry={entry}
               harness={harness}
               actions={actions}
-              onShowChanges={(turnId, file) => setPanelAt({ turnId, file })}
+              onShowChanges={(at) =>
+                setPanelAt((was) => ({ ...at, openings: (was?.openings ?? 0) + 1 }))
+              }
             />
           ))}
         </MessageScroller>

@@ -3972,6 +3972,7 @@ describe("the diff panel", () => {
       { "src/app.ts": "one\ntwo\nthree\n", "old.txt": "gone\n" },
       { write: { "src/app.ts": "one\n2\nthree\n", "new.md": "# New\n" }, remove: ["old.txt"] },
     );
+    await expect.element(changesCardIn(window, "3 files changed")).toBeVisible();
     const before = items();
 
     await window.getByRole("button", { name: text("session.changes.show") }).click();
@@ -3983,8 +3984,8 @@ describe("the diff panel", () => {
     await expect
       .poll(() => panelLinesOf(all, "src/app.ts"))
       .toEqual(["1 one", "2−two", "2+2", "3 three"]);
-    expect(panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
-    expect(panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
+    await expect.poll(() => panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
+    await expect.poll(() => panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
     // The panel's head stands level with the Session's.
     const [sessionHead] = all("header");
     const panelHead = all("aside h2")[0]?.parentElement;
@@ -3996,7 +3997,7 @@ describe("the diff panel", () => {
       .click();
 
     await expect.poll(() => panelIn(window).query()).toBeNull();
-    expect(items()).toEqual(before);
+    await expect.poll(items).toEqual(before);
     await expect.element(answerIn(window)).toBeVisible();
   });
 
@@ -4017,8 +4018,8 @@ describe("the diff panel", () => {
     await panelIn(window)
       .getByRole("button", { name: text("session.diff.showAll", { lines: "120" }) })
       .click();
-    await expect.poll(() => panelLinesOf(all, "long.txt").length).toBe(120);
-    expect(panelLinesOf(all, "long.txt").at(-1)).toBe("120+line 120");
+    await expect.poll(() => panelLinesOf(all, "long.txt").at(-1)).toBe("120+line 120");
+    expect(panelLinesOf(all, "long.txt")).toHaveLength(120);
 
     await panelIn(window)
       .getByRole("button", { name: /^long\.txt/u })
@@ -4030,8 +4031,16 @@ describe("the diff panel", () => {
     await expect
       .poll(() => panelPartsOf(all))
       .toEqual(["long.txt false", "a.txt true", "z.txt false"]);
+    await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
     expect(panelLinesOf(all, "long.txt")).toEqual([]);
-    expect(panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
+
+    // Opened again from the same file, the panel draws its parts anew.
+    await changesCardIn(window, "3 files changed")
+      .getByRole("button", { name: /^long\.txt/u })
+      .click();
+    await expect
+      .poll(() => panelPartsOf(all))
+      .toEqual(["long.txt true", "a.txt false", "z.txt false"]);
   });
 
   it("says so in place for a binary file and a file the Host cut, and in the panel's place when the changes are no longer available, and Try again asks the Host again", async () => {

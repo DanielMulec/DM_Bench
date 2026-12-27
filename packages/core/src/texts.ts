@@ -178,6 +178,7 @@ const english = {
   "session.changes.binaryFile": "A binary file: there are no lines to show.",
   "session.changes.cutFile": "The Host cut this file's lines at its limit.",
   "session.changes.leftOut": "This file's lines did not fit the answer.",
+  "session.changes.unread": "The Host could not read this file's lines.",
   "session.changes.unavailable": "These changes are no longer available.",
   "session.changes.unreachable": "The changes could not be read: DM Bench cannot reach its Host.",
   "session.changes.tryAgain": "Try again",

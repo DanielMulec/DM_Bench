@@ -1,29 +1,39 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { text } from "@dm-bench/core/texts";
-import type { FileLines, TurnChangeLines, TurnChanges } from "@dm-bench/core/shapes";
+import type { FileLines, TurnChanges } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
 import { XIcon } from "@dm-bench/ui/icons";
 import { AsyncResult } from "effect/reactivity";
 import type { Atom } from "effect/reactivity";
 
-import type { PanelAt } from "../client.ts";
+import type { PanelAt, SessionAtoms } from "../client.ts";
 import { DiffPanelFile } from "./diff-panel-file.tsx";
 
-/** The Host's answer for a Turn's lines, as the session view asks for it. */
-export type ChangeLinesAtom = Atom.Atom<
-  AsyncResult.AsyncResult<TurnChangeLines, { readonly _tag: string }>
->;
+export type ChangeLinesAtom = ReturnType<SessionAtoms["changeLines"]>;
 
-const notReadText = (result: AsyncResult.Failure<unknown, { readonly _tag: string }>) => {
-  const failure = result.cause.reasons.find((reason) => reason._tag === "Fail");
-  const tag = failure?._tag === "Fail" ? failure.error._tag : undefined;
-  return tag === "ChangesUnavailable" || tag === "SessionNotFound"
-    ? text("session.changes.unavailable")
-    : text("session.changes.unreachable");
+type NotRead =
+  ChangeLinesAtom extends Atom.Atom<AsyncResult.AsyncResult<unknown, infer E>> ? E : never;
+
+const notReadText = (why: NotRead | undefined): string => {
+  switch (why?._tag) {
+    case "ChangesUnavailable":
+    case "SessionNotFound":
+      return text("session.changes.unavailable");
+    case "AccessRefused":
+      return text("problem.hostRefused", { detail: why.message });
+    case "RpcClientError":
+    case undefined:
+      return text("session.changes.unreachable");
+  }
 };
 
-const InPanelsPlace = ({
+const failureOf = (result: AsyncResult.Failure<unknown, NotRead>): NotRead | undefined => {
+  const failure = result.cause.reasons.find((reason) => reason._tag === "Fail");
+  return failure?._tag === "Fail" ? failure.error : undefined;
+};
+
+const PanelStatus = ({
   children,
   onRetry,
 }: {
@@ -60,15 +70,15 @@ const PanelBody = ({
   const result = useAtomValue(lines);
   const retry = useAtomRefresh(lines);
   if (result.waiting || AsyncResult.isInitial(result)) {
-    return <InPanelsPlace>{text("session.changes.loading")}</InPanelsPlace>;
+    return <PanelStatus>{text("session.changes.loading")}</PanelStatus>;
   }
   if (AsyncResult.isFailure(result)) {
-    return <InPanelsPlace onRetry={retry}>{notReadText(result)}</InPanelsPlace>;
+    return <PanelStatus onRetry={retry}>{notReadText(failureOf(result))}</PanelStatus>;
   }
   const byPath = new Map<string, FileLines>(result.value.files.map((file) => [file.path, file]));
   return (
     <div
-      key={`${at.turnId} ${at.file ?? ""}`}
+      key={at.openings}
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]"
     >
       {filesInOrder(changes, at.file).map((file) => (
