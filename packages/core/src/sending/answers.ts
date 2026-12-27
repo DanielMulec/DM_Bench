@@ -12,7 +12,7 @@ import type {
   SessionItemId,
 } from "../shapes.ts";
 import { refuseAnswer } from "./refusals.ts";
-import type { LastTurn } from "./running-turns.ts";
+import type { StreamToOpen } from "./open-streams.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -79,15 +79,15 @@ const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
   }
 };
 
-const waitingTurn = (
+const waitingStream = (
   item: SessionItem | undefined,
-  last: LastTurn | undefined,
+  stream: StreamToOpen | undefined,
   answer: RequestAnswer,
-): Effect.Effect<LastTurn, AnswerRefused> => {
+): Effect.Effect<StreamToOpen, AnswerRefused> => {
   if (item?.content._tag !== "HarnessRequest") {
     return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
   }
-  if (item.closing !== null || last?.answered.has(item.id) === true) {
+  if (item.closing !== null || stream?.turn.answered.has(item.id) === true) {
     return refuseAnswer(
       "requestNotOpen",
       "The Harness Request is no longer open, so it takes no answer.",
@@ -97,9 +97,9 @@ const waitingTurn = (
   if (notOfferedBecause !== undefined) {
     return refuseAnswer("answerNotOffered", notOfferedBecause);
   }
-  return last === undefined || last.id !== item.turnId || last.stopping
+  return stream === undefined || stream.turn.started.id !== item.turnId || stream.turn.stopping
     ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
-    : Effect.succeed(last);
+    : Effect.succeed(stream);
 };
 
 const handAnswer = Effect.fnUntraced(function* (
@@ -110,13 +110,13 @@ const handAnswer = Effect.fnUntraced(function* (
     return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
   }
   const found = yield* state.records.item(sessionId, itemId);
-  const turn = yield* waitingTurn(
+  const stream = yield* waitingStream(
     Option.getOrUndefined(found),
-    state.lastTurns.get(sessionId),
+    state.streams.get(sessionId),
     answer,
   );
-  turn.answered.add(itemId);
-  yield* Queue.offer(turn.inputs, {
+  stream.turn.answered.add(itemId);
+  yield* Queue.offer(stream.inputs, {
     _tag: "AnswerRequest",
     request: itemId,
     answer: tidiedAnswer(answer),
@@ -124,8 +124,8 @@ const handAnswer = Effect.fnUntraced(function* (
 });
 
 /**
- * Hands the answer to the Turn that waits on the Harness Request, with words that say nothing
- * taken as no words.
+ * Hands the answer to the stream whose Turn waits on the Harness Request, with words that say
+ * nothing taken as no words.
  */
 export const takeAnswer = (state: SendingState, given: Answer) =>
   state.taking.withPermit(handAnswer(state, given));

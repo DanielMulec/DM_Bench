@@ -4,23 +4,23 @@ import { writeName } from "../conversation-names.ts";
 import type { HarnessAdapter } from "../harness-contract.ts";
 import type { SessionId } from "../shapes.ts";
 import { madeTitle } from "../titles.ts";
-import { keepWhileRunning } from "./running-turns.ts";
+import { keepWhileRunning } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
 
 /**
  * Writes the Session's title into its newest Harness Conversation once the write on its way has
- * ended, unless the Harness Adapter cannot name one, a Turn runs in the Session, whose end does
- * it, or the Session is being deleted. While a write is queued, a further title change queues
+ * ended, unless the Harness Adapter cannot name one, the Session has an open stream, whose end
+ * does it, or the Session is being deleted. While a write is queued, a further title change queues
  * none: the write takes the newest title. Run under the permit of `taking`.
  */
 export const nameWhenQuiet = (state: SendingState, sessionId: SessionId) =>
   Effect.suspend(() => {
-    const { deletions, lastTurns, namings, projects, queuedNamings, records, slot } = state;
+    const { deletions, namings, projects, queuedNamings, records, slot, streams } = state;
     const nameConversation = Option.getOrUndefined(slot)?.adapter.nameConversation;
     if (
       Option.isNone(slot) ||
       nameConversation === undefined ||
-      lastTurns.has(sessionId) ||
+      streams.has(sessionId) ||
       queuedNamings.has(sessionId) ||
       deletions.has(sessionId)
     ) {
@@ -31,7 +31,7 @@ export const nameWhenQuiet = (state: SendingState, sessionId: SessionId) =>
     const stillQuietAsItBegins = state.taking.withPermit(
       Effect.sync(() => {
         queuedNamings.delete(sessionId);
-        return !lastTurns.has(sessionId) && !deletions.has(sessionId);
+        return !streams.has(sessionId) && !deletions.has(sessionId);
       }),
     );
     const write = Effect.andThen(

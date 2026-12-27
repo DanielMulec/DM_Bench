@@ -1,24 +1,24 @@
 import { Effect, Fiber, FiberSet, Option } from "effect";
 
 import type { SessionId } from "../shapes.ts";
-import { keepWhileRunning, stopGrace, stopOnce } from "./running-turns.ts";
-import type { LastTurn } from "./running-turns.ts";
+import { endStream, keepWhileRunning, stopGrace, stopOnce } from "./open-streams.ts";
+import type { OpenStream } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
 
 /** What a delete waits for, of what the Session runs as it begins. */
 interface RunningForSession {
-  /** Its last Turn, which ends once its Harness Adapter has stopped what it ran. */
-  readonly turn: LastTurn | undefined;
+  /** Its open stream, which ends once its Harness Adapter has stopped what it ran. */
+  readonly stream: OpenStream | undefined;
   /** Its title call on its way, which the delete ends. */
   readonly titleCall: Fiber.Fiber<void> | undefined;
   /** Its name write on its way, which is bounded by its own limit. */
   readonly naming: Fiber.Fiber<void> | undefined;
 }
 
-const endRunning = ({ naming, titleCall, turn }: RunningForSession): Effect.Effect<void> =>
+const endRunning = ({ naming, stream, titleCall }: RunningForSession): Effect.Effect<void> =>
   Effect.all(
     [
-      ...(turn === undefined ? [] : [Fiber.await(turn.fiber)]),
+      ...(stream === undefined ? [] : [Fiber.await(stream.fiber)]),
       ...(titleCall === undefined ? [] : [Fiber.interrupt(titleCall)]),
       ...(naming === undefined ? [] : [Fiber.await(naming)]),
     ],
@@ -53,14 +53,15 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
         if (Option.isNone(yield* state.projects.session(sessionId))) {
           return Option.none<Fiber.Fiber<void>>();
         }
-        const turn = state.lastTurns.get(sessionId);
-        if (turn !== undefined) {
-          yield* stopOnce(turn);
+        const stream = state.streams.get(sessionId);
+        if (stream !== undefined) {
+          yield* stopOnce(stream);
+          yield* endStream(stream);
         }
         const removal = yield* FiberSet.run(
           state.running,
           removeOnceStopped(state, sessionId, {
-            turn,
+            stream,
             titleCall: state.titleCalls.get(sessionId),
             naming: state.namings.get(sessionId),
           }),

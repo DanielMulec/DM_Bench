@@ -11,8 +11,8 @@ import type {
   HostModule,
   OptionsAnswer,
   TitleAsked,
+  StreamInput,
   TitleNotMade,
-  TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
 import { Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
@@ -80,7 +80,7 @@ const askOptions = (sdk: AgentSdk): Effect.Effect<OptionsAnswer | null> =>
 
 const runTurn =
   (sdk: AgentSdk) =>
-  (start: TurnStart, inputs: Stream.Stream<TurnInput>): Stream.Stream<HarnessReport> =>
+  (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
       const { end, handIn, read } = promptOf(start.message);
       const translation = new Translation(start.message.id, start.resume !== null);
@@ -119,6 +119,8 @@ const runTurn =
                   }
                   return answer;
                 }
+                case "StartTurn":
+                  return Effect.void;
               }
             }),
             Effect.forkScoped,

@@ -77,18 +77,19 @@ export interface OptionsAnswer {
 }
 
 /**
- * The user stopped the Turn, or the Host's stop stops it. The Harness ends it as interrupted
- * and keeps in its Harness Conversation that its work was stopped; what the Turn did so far
- * stays.
+ * The user stopped the Turn that runs on the stream, or the Host's stop stops it. The Harness
+ * ends it as interrupted and keeps in its Harness Conversation that its work was stopped; what
+ * the Turn did so far stays.
  */
 interface StopTurn {
   readonly _tag: "StopTurn";
 }
 
 /**
- * The user answered a Harness Request of the Turn, which is open and offers that answer. The
- * Harness goes on as the answer says, an approved plan in the Turn's Permission Mode and out of
- * its plan mode, and reports the request closed with the answer in it.
+ * The user answered a Harness Request of the Turn that runs on the stream, which is open and
+ * offers that answer. The Harness goes on as the answer says, an approved plan in the Turn's
+ * Permission Mode and out of its plan mode, and reports the request closed with the answer in
+ * it.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";
@@ -111,11 +112,27 @@ interface SendMessage {
 }
 
 /**
- * What a running Turn takes from DM Bench while it runs, in the order DM Bench hands it
- * over. A running Turn takes three inputs: a further message, the answer to a Harness
- * Request, and a stop.
+ * The user sent a message while no Turn runs on the stream, which the Harness Adapter holds
+ * open after the end of the Turn before (`StreamHeld`); DM Bench saved it as the message of
+ * the next Turn, under the id its Client made. The Harness starts that Turn on the stream, in
+ * the same Harness Conversation and with the same picks of the Harness Options as the Turn
+ * that opened the stream, and with the Session's title, Permission Mode and Plan as they are
+ * now; it reports the message taken once it took it, and the Turn's end as for any Turn.
  */
-export type TurnInput = SendMessage | StopTurn | AnswerRequest;
+interface StartTurn {
+  readonly _tag: "StartTurn";
+  readonly message: { readonly id: SessionItemId; readonly text: string };
+  readonly title: string | null;
+  readonly permissionMode: PermissionMode;
+  readonly plan: boolean;
+}
+
+/**
+ * What the stream a Turn's start opens takes from DM Bench, in the order DM Bench hands it
+ * over. A Turn that runs on it takes three inputs: a further message, the answer to a Harness
+ * Request, and a stop. While no Turn runs on it, it takes the start of the next Turn.
+ */
+export type StreamInput = SendMessage | StopTurn | AnswerRequest | StartTurn;
 
 /**
  * The Harness Conversation the Turn runs on moved on: a later Turn resumes it at this
@@ -200,13 +217,27 @@ interface OptionsAnswered {
   readonly answer: OptionsAnswer;
 }
 
-/** What a Harness reports while a Turn runs. */
-export type HarnessReport =
+/**
+ * Whether the Harness Adapter holds the stream open after the end of the Turn on it, so that
+ * the stream can carry a further Turn. A stream is not held until its Harness Adapter says so;
+ * DM Bench ends a stream that is not held once no Turn runs on it. A Harness Adapter that says
+ * it no longer holds the stream still carries the next Turn DM Bench handed it before.
+ */
+interface StreamHeld {
+  readonly _tag: "StreamHeld";
+  readonly held: boolean;
+}
+
+/** What a Harness reports of a Turn that runs on the stream. */
+export type TurnReport =
   | OptionsAnswered
   | ResumePositionMoved
   | MessageTaken
   | ItemReported
   | TurnEnded;
+
+/** What a Harness reports along the stream a Turn's start opens. */
+export type HarnessReport = TurnReport | StreamHeld;
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
@@ -274,16 +305,19 @@ export interface HarnessAdapter {
    */
   readonly askOptions: Effect.Effect<OptionsAnswer | null>;
   /**
-   * Starts a Turn and streams what the Harness reports until the Turn ends, taking the
-   * Turn's `inputs` while it runs. A Harness Request is reported as an open Session Item, and
-   * the Turn waits on it until its answer arrives among the inputs. Ending the stream, early or after the Turn ended, stops
-   * everything the Harness Adapter runs for the Turn and waits a limited time for the
-   * Harness's processes to end. A stop ends the Turn as interrupted within a limited time,
-   * also when it arrives before the Harness has started.
+   * Starts a Turn and opens the stream of what the Harness reports, taking the `inputs` of the
+   * Turn that runs on it. The stream may go on after the Turn's end, while the Harness Adapter
+   * holds it open, and carry a further Turn, which a message sent meanwhile starts; DM Bench
+   * ends it once no Turn runs on it and it is not held. A Harness Request is reported as an
+   * open Session Item, and its Turn waits on it until its answer arrives among the inputs.
+   * Ending the stream, early or after a Turn ended, stops everything the Harness Adapter runs
+   * for it and waits a limited time for the Harness's processes to end. A stop ends the Turn
+   * that runs as interrupted within a limited time, also when it arrives before the Harness
+   * has started.
    */
   readonly runTurn: (
     start: TurnStart,
-    inputs: Stream.Stream<TurnInput>,
+    inputs: Stream.Stream<StreamInput>,
   ) => Stream.Stream<HarnessReport>;
   /**
    * Makes a title for a Session's first message, as the Harness's answer to the instruction;
@@ -297,7 +331,7 @@ export interface HarnessAdapter {
   readonly makeTitle?: (asked: TitleAsked) => Effect.Effect<string, TitleNotMade>;
   /**
    * Writes a name into an existing Harness Conversation, where the Harness lists its
-   * conversations. DM Bench calls it only while no Turn runs in the Session, so that no
+   * conversations. DM Bench calls it only while the Session has no open stream, so that no
    * process of the Harness has the conversation open. It is bounded in time: the Host gives it
    * up at its limit. A Harness Adapter without it is a Harness whose conversations cannot be
    * named, and DM Bench writes nothing into them.

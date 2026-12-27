@@ -1,20 +1,13 @@
 /**
- * Running a Turn: what the Harness Adapter reports is saved into the Session Record, and so is
- * a further message the user sends into it. Text that streams is saved on a plain timer, every
- * 400 milliseconds in which it changed, and once more when its Session Item closes (ADR 0022);
- * each save is one numbered change.
+ * Recording a Turn: what the Harness Adapter reports of it is saved into the Session Record,
+ * and so is a further message the user sends into it. Text that streams is saved when the
+ * stream it runs on asks (ADR 0022), and once more when its Session Item closes; each save is
+ * one numbered change.
  */
-import { Cause, Clock, Duration, Effect, Exit, Option, Semaphore, Stream } from "effect";
+import { Clock, Effect, Exit, Option, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 
-import type {
-  HarnessAdapter,
-  HarnessReport,
-  ItemReported,
-  OptionsAnswer,
-  TurnInput,
-  TurnStart,
-} from "./harness-contract.ts";
+import type { ItemReported, OptionsAnswer, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
@@ -31,19 +24,13 @@ import type {
   SnapshotOutcome,
   StopReason,
   TurnEndReason,
+  TurnId,
 } from "./shapes.ts";
 
-const textSaveInterval = Duration.millis(400);
-
-export interface TurnToRun {
+export interface TurnToRecord {
   readonly sessionId: SessionId;
-  readonly adapter: HarnessAdapter;
-  readonly start: TurnStart;
-  /**
-   * What the Turn takes while it runs, such as a stop or a further message, in the order it
-   * was handed over; a further message once `takeMessage` saved it.
-   */
-  readonly inputs: Stream.Stream<TurnInput>;
+  /** The folder the Harness works in, of which the Turn's Snapshots are captured. */
+  readonly workingFolder: string;
   /** Takes what the Harness said at the Turn's start that it can be set to. */
   readonly optionsAnswered: (answer: OptionsAnswer) => Effect.Effect<void>;
   readonly turn: TurnWrite;
@@ -90,28 +77,41 @@ export type MessageTaking = "saved" | "turnEnded" | "requestOpen";
 
 /** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
+  readonly id: TurnId;
   /**
-   * Runs the Turn until the Harness ends it, saving what it reports. A Session Item is saved
-   * at once when it closes, and a Harness Request also when it opens, since the Turn waits on
-   * its answer. A resume position in a conversation other than the one the Turn resumed starts
-   * a new Harness Conversation of the Session, which the Turn runs on from then on, so that
-   * the Turns before keep theirs. The Turn's end is saved as soon as the Harness reports it;
-   * the Turn runs on until the Harness Adapter has stopped what it ran.
+   * Saves what the Harness reported of the Turn. A Session Item is saved at once when it
+   * closes, and a Harness Request also when it opens, since the Turn waits on its answer. A
+   * resume position in a conversation other than the one the Turn resumed starts a new Harness
+   * Conversation of the Session, which the Turn runs on from then on, so that the Turns before
+   * keep theirs. The Turn's end is saved as soon as the Harness reports it.
    *
    * An end that completed the Harness's work while a message sent into the Turn is untaken is
    * held up, as the Harness takes that message next; the end after it counts the usage of both:
    * the figures of both, the Models of either, and other tokens unknown where either does not
-   * know them; where only one of the two reports usage, its usage. When the Harness Adapter
-   * stops reporting without an end and without failing, the Turn ends at an end it held up, and
+   * know them; where only one of the two reports usage, its usage.
+   *
+   * After the Host's stop reached the Turn, an end the Harness reports as interrupted is no end
+   * of the Turn's: what the Harness reported is saved with the usage it reported, and the Turn
+   * stays open, to be ended as cut at the Host's next start.
+   */
+  readonly take: (report: TurnReport) => Effect.Effect<void>;
+  /** Saves what changed of the Turn and its Session Items since the last save. */
+  readonly save: Effect.Effect<void>;
+  /** Whether the Turn's end is saved. */
+  readonly endSaved: () => boolean;
+  /** Whether the Host's stop cut the Turn, which stays open for the Host's next start. */
+  readonly cutByHost: () => boolean;
+  /** The Harness Conversation the Turn runs on, as it stands. */
+  readonly conversation: () => ConversationWrite;
+  /**
+   * Ends the Turn once its stream ended before the Turn's end, as `reported` says. When the
+   * Harness Adapter stopped reporting without failing, the Turn ends at an end it held up, and
    * the message never taken closes as interrupted; else it ends as failed with no message,
    * since the message of a Turn's end is only ever the Harness's, and what went wrong is
-   * logged.
-   *
-   * When the Turn is interrupted, as when the Host stops and the stop did not end it in time,
-   * what it reported is saved and the Turn stays open, to be ended at the Host's next start; so
-   * does a Turn that ends by the Host's stop, with the usage the Harness reported.
+   * logged. After the Host's stop reached it, what it reported is saved and the Turn stays
+   * open, as when the stream was interrupted.
    */
-  readonly run: Effect.Effect<void>;
+  readonly afterTheHarness: (reported: Exit.Exit<void>) => Effect.Effect<void>;
   /**
    * Saves a further message of the user's open as a Session Item of the Turn, after what the
    * Turn reported before it, unless the Turn has ended or a Harness Request of it waits for
@@ -129,13 +129,25 @@ export interface StartedTurn {
    * reach in time is. Any other end the Harness reports is the Turn's own.
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
+  /**
+   * Captures the Turn's first Snapshot, or why it has none, to be saved with the Turn's next
+   * save. It runs before the Turn's message is handed to the Harness.
+   */
+  readonly captureBefore: Effect.Effect<void>;
+  /**
+   * Once the Turn's end is saved, captures its second Snapshot and works out its list of
+   * changes, and saves both, uninterruptibly; once only. It captures nothing for a Turn the
+   * Host cut, which gets its second Snapshot at the Host's next start, nor for one whose first
+   * capture found no repository or no Git.
+   */
+  readonly captureAfter: Effect.Effect<void>;
 }
 
 const secondIsWorthTrying = (before: SnapshotOutcome | undefined): before is SnapshotOutcome =>
   before !== undefined && (before._tag === "SnapshotTaken" || before.reason === "failed");
 
-/** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
-export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
+/** Starts recording a Turn, from the moment its message is saved. */
+export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const records = yield* SessionRecords;
   const snapshots = yield* Snapshots;
   const items = new Map<SessionItemId, ItemWrite>([[run.message.id, run.message]]);
@@ -261,7 +273,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       ),
     );
 
-  const take = (report: HarnessReport): Effect.Effect<void> => {
+  const take = (report: TurnReport): Effect.Effect<void> => {
     switch (report._tag) {
       case "OptionsAnswered":
         return run.optionsAnswered(report.answer);
@@ -317,7 +329,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   };
 
   const placeOf = (side: TurnSide) => ({
-    folder: run.start.workingFolder,
+    folder: run.workingFolder,
     sessionId: run.sessionId,
     turnId: turn.id,
     side,
@@ -332,18 +344,18 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     ),
   );
 
+  let afterBegun = false;
   const captureAfter = Effect.uninterruptible(
     Effect.gen(function* () {
       const before = turn.snapshots?.before;
-      if (!secondIsWorthTrying(before) || turn.end === null || cutByHost) {
+      if (afterBegun || !secondIsWorthTrying(before) || turn.end === null || cutByHost) {
         return;
       }
+      afterBegun = true;
       const after = yield* snapshots.capture(placeOf("after"));
       const changes =
         after._tag === "SnapshotTaken" && before._tag === "SnapshotTaken"
-          ? Option.getOrNull(
-              yield* snapshots.changesBetween(run.start.workingFolder, before, after),
-            )
+          ? Option.getOrNull(yield* snapshots.changesBetween(run.workingFolder, before, after))
           : null;
       yield* saving.withPermit(
         Effect.suspend(() => {
@@ -354,25 +366,6 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       );
     }),
   );
-
-  const runIt = Effect.gen(function* () {
-    yield* captureBefore;
-    const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
-      Stream.mapEffect(take),
-      Stream.takeUntil(() => turn.end !== null || cutByHost),
-      Stream.runDrain,
-      Effect.raceFirst(Effect.forever(Effect.andThen(Effect.sleep(textSaveInterval), save))),
-      Effect.onInterrupt(() => save),
-      Effect.exit,
-    );
-    if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
-      return yield* Effect.interrupt;
-    }
-    if (turn.end === null) {
-      yield* afterTheHarness(reported);
-    }
-    yield* captureAfter;
-  });
 
   const stopForHost = (handTheStop: Effect.Effect<void>) =>
     saving.withPermit(
@@ -385,5 +378,17 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       }),
     );
 
-  return { run: runIt, saveMessage, stopForHost } satisfies StartedTurn;
+  return {
+    id: run.turn.id,
+    take,
+    save,
+    endSaved: () => turn.end !== null,
+    cutByHost: () => cutByHost,
+    conversation: () => conversation,
+    afterTheHarness,
+    saveMessage,
+    stopForHost,
+    captureBefore,
+    captureAfter,
+  } satisfies StartedTurn;
 });

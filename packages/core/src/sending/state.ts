@@ -5,8 +5,9 @@ import type { HarnessSlot } from "../harness-slot.ts";
 import type { Projects } from "../projects.ts";
 import type { SessionRecords } from "../session-records.ts";
 import type { Settings } from "../settings.ts";
+import type { Snapshots } from "../snapshots.ts";
 import type { SessionId } from "../shapes.ts";
-import type { LastTurn } from "./running-turns.ts";
+import type { OpenStream } from "./open-streams.ts";
 
 /** What the operations of Sending share: the services they use and what runs per Session. */
 export interface SendingState {
@@ -14,15 +15,20 @@ export interface SendingState {
   readonly projects: Projects["Service"];
   readonly records: SessionRecords["Service"];
   readonly settings: Settings["Service"];
-  /** The running Turns, title calls, name writes and deletes, in a scope the Host's stop closes. */
+  readonly snapshots: Snapshots["Service"];
+  /** The open streams, title calls, name writes and deletes, in a scope the Host's stop closes. */
   readonly running: FiberSet.FiberSet<void>;
   /**
    * The permit that orders the Sessions' messages, stops, answers and changes of what they are
-   * set to, the start of a name write, a delete's start and the Host's stop.
+   * set to, a change of whether a stream is held, the start of a name write, a delete's start
+   * and the Host's stop.
    */
   readonly taking: Semaphore.Semaphore;
-  /** The last Turn of each Session, from the moment its message is saved until it ends. */
-  readonly lastTurns: Map<SessionId, LastTurn>;
+  /**
+   * The open stream of each Session, from the moment the message of the Turn that opens it is
+   * saved until it has ended.
+   */
+  readonly streams: Map<SessionId, OpenStream>;
   /**
    * The name write on its way of each Session, from its start: the Session's next Turn waits
    * for it, so that no Harness process has the conversation open while it is named.

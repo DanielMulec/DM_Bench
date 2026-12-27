@@ -1,5 +1,4 @@
 import {
-  Clock,
   Context,
   Effect,
   Exit,
@@ -10,75 +9,61 @@ import {
   Queue,
   Scope,
   Semaphore,
-  Stream,
 } from "effect";
-import { randomUUID } from "node:crypto";
 
-import type { ResumedConversation, TurnInput } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
-import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records/changes.ts";
 import { Settings } from "./settings.ts";
 import { Snapshots } from "./snapshots.ts";
-import { SessionSettings, TurnId, UserMessage } from "./shapes.ts";
+import { UserMessage } from "./shapes.ts";
 import type {
   AnswerRefused,
   RenameRefused,
   SendRefused,
   SessionId,
-  SessionItemId,
   SettingsRefused,
 } from "./shapes.ts";
-import { startTurn } from "./turns.ts";
 import { takeAnswer } from "./sending/answers.ts";
 import type { Answer } from "./sending/answers.ts";
 import { deleteSession } from "./sending/deleting.ts";
-import { nameWhenQuiet, titleCall } from "./sending/naming.ts";
-import { refuse, refuseRequestOpen, refuseTaken, refuseWhileRunning } from "./sending/refusals.ts";
+import { nameWhenQuiet } from "./sending/naming.ts";
 import {
-  keepWhileRunning,
+  endStream,
   stopForHost,
   stopGrace,
   stopOnce,
+  turnRuns,
   turnsStopWithin,
-} from "./sending/running-turns.ts";
+} from "./sending/open-streams.ts";
+import { refuse, refuseRequestOpen, refuseTaken, refuseWhileRunning } from "./sending/refusals.ts";
 import { settingsForTurn, takeSettings } from "./sending/settings-change.ts";
 import type { ChangeOfSession } from "./sending/settings-change.ts";
+import { startTurnFor, windowAccess } from "./sending/starting.ts";
+import type { Message } from "./sending/starting.ts";
 import { sessionHere } from "./sending/state.ts";
 import type { SendingState } from "./sending/state.ts";
 
-// Until Pairing (ADR 0014), the Window's access is the only access.
-const windowAccess = "window";
-
 const clientMadeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
-export interface Message {
-  readonly sessionId: SessionId;
-  readonly itemId: SessionItemId;
-  readonly text: string;
-}
-
-const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
-  conversation.conversationId === null
-    ? null
-    : { conversationId: conversation.conversationId, resumeAt: conversation.resumeAt };
 
 /**
  * Sending a message, directly: the Host saves the user's message as a Session Item under the
  * id its Client made, starts a Turn in the Project's folder and hands the message to the
- * Harness under that id, with what the Session is set to. A further message, where the Harness
- * takes one while a Turn runs, is saved open in the running Turn and handed to it directly: no
- * queue, no Receipt and no list of work owed is kept for it. The message that gives a Session
- * its first title also starts the one title call that replaces it, beside the Turn.
+ * Harness under that id, with what the Session is set to. The Turn runs on the Session's open
+ * stream where that stream takes a next Turn, and else opens one. A further message, where the
+ * Harness takes one while a Turn runs, is saved open in the running Turn and handed to its
+ * stream directly: no queue, no Receipt and no list of work owed is kept for it. The message
+ * that gives a Session its first title also starts the one title call that replaces it, beside
+ * the Turn.
  *
  * What a Session is set to, the writing of its title into its Harness Conversation and its
- * delete are changed here too, so that none of them crosses a message. A Turn that waited for
- * the one before it does not start its Harness once the Host stops or the Session is removed.
+ * delete are changed here too, so that none of them crosses a message. A stream that waited
+ * for the one before it does not start its Harness once the Host stops or the Session is being
+ * deleted.
  *
  * When the Host stops, each running Turn that no stop reached yet is stopped as the user stops
- * one, so that its Harness keeps that its work was stopped; the Host waits for the running
- * Turns and title calls a limited time only.
+ * one, so that its Harness keeps that its work was stopped, and each open stream on which no
+ * Turn runs is ended; the Host waits for the open streams and title calls a limited time only.
  */
 export class Sending extends Context.Service<
   Sending,
@@ -140,31 +125,40 @@ export class Sending extends Context.Service<
         projects,
         records,
         settings,
+        snapshots,
         running: yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope)),
         taking: yield* Semaphore.make(1),
-        lastTurns: new Map(),
+        streams: new Map(),
         namings: new Map(),
         queuedNamings: new Set(),
         titleCalls: new Map(),
         deletions: new Map(),
         hostStops: false,
       };
-      const { lastTurns, namings, running, taking } = state;
+      const { streams, taking } = state;
 
-      const stopTurnsForHost = Effect.flatMap(
+      const stopStreamsForHost = Effect.flatMap(
         taking.withPermit(
           Effect.suspend(() => {
             state.hostStops = true;
-            const turns = [...lastTurns.values()].filter((last) => !last.stopping);
-            return Effect.as(Effect.forEach(turns, stopForHost, { discard: true }), turns);
+            const open = [...streams.values()];
+            const running = open.filter((stream) => turnRuns(stream) && !stream.turn.stopping);
+            const idle = open.filter((stream) => !turnRuns(stream));
+            return Effect.as(
+              Effect.andThen(
+                Effect.forEach(running, stopForHost, { discard: true }),
+                Effect.forEach(idle, endStream, { discard: true }),
+              ),
+              [...running, ...idle],
+            );
           }),
         ),
-        (turns) => Fiber.awaitAll(turns.map((turn) => turn.fiber)),
+        (stopped) => Fiber.awaitAll(stopped.map((stream) => stream.fiber)),
       ).pipe(Effect.asVoid);
       yield* Effect.addFinalizer(() =>
         Effect.forkDetach(
           Effect.andThen(
-            Effect.timeoutOption(stopTurnsForHost, turnsStopWithin),
+            Effect.timeoutOption(stopStreamsForHost, turnsStopWithin),
             Scope.close(turnsScope, Exit.void),
           ),
         ).pipe(
@@ -198,21 +192,22 @@ export class Sending extends Context.Service<
       });
 
       const sendIntoRunningTurn = Effect.fnUntraced(function* (message: Message) {
-        const last = lastTurns.get(message.sessionId);
-        if (last === undefined) {
+        const stream = streams.get(message.sessionId);
+        if (stream === undefined) {
           return false;
         }
+        const last = stream.turn;
         if (last.stopping) {
           return yield* refuse(
             "turnRunning",
             "The Turn in the Session is being stopped; a message can be sent when it has ended.",
           );
         }
-        const taking = yield* last
+        const taking = yield* last.started
           .saveMessage({
             id: message.itemId,
             rawId: null,
-            turnId: last.id,
+            turnId: last.started.id,
             closing: null,
             subagent: null,
             content: new UserMessage({ text: message.text, sentBy: windowAccess }),
@@ -222,7 +217,7 @@ export class Sending extends Context.Service<
           return yield* refuseRequestOpen;
         }
         if (taking === "saved") {
-          yield* Queue.offer(last.inputs, {
+          yield* Queue.offer(stream.inputs, {
             _tag: "SendMessage",
             message: { id: message.itemId, text: message.text },
           });
@@ -236,129 +231,7 @@ export class Sending extends Context.Service<
           return;
         }
         const setTo = yield* settingsForTurn(state, message.sessionId);
-        const resumable = Option.filter(
-          yield* records.conversationOf(message.sessionId, harness.id),
-          (kept) => kept.conversationId !== null,
-        );
-        const conversation = Option.getOrElse(resumable, (): ConversationWrite => ({
-          id: randomUUID(),
-          harness: harness.id,
-          conversationId: null,
-          resumeAt: null,
-        }));
-        const turn: TurnWrite = {
-          id: TurnId.make(randomUUID()),
-          conversation: conversation.id,
-          startedAt: yield* Clock.currentTimeMillis,
-          end: null,
-          usage: null,
-          snapshots: null,
-          changes: null,
-        };
-        const userMessage: ItemWrite = {
-          id: message.itemId,
-          rawId: null,
-          turnId: turn.id,
-          closing: "completed",
-          subagent: null,
-          content: new UserMessage({ text: message.text, sentBy: windowAccess }),
-        };
-        const saved = yield* records
-          .save(message.sessionId, {
-            conversations: [conversation],
-            turns: [turn],
-            newItems: [userMessage],
-          })
-          .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
-        const sessionId = message.sessionId;
-        const resume = resumeOf(conversation);
-        const titleAfterSave = Option.match(yield* projects.session(sessionId), {
-          onNone: () => null,
-          onSome: (found) => found.title,
-        });
-        if (resume === null) {
-          yield* records.keepNameWritten(conversation.id, titleAfterSave);
-        }
-        const waitsFor = lastTurns.get(sessionId)?.fiber ?? namings.get(sessionId);
-        const inputs = yield* Queue.unbounded<TurnInput>();
-        const planOffOnceApproved = Effect.flatMap(settings.of(sessionId), (setTo) =>
-          Option.isSome(setTo) && setTo.value.plan
-            ? settings.save(
-                sessionId,
-                new SessionSettings({
-                  permissionMode: setTo.value.permissionMode,
-                  plan: false,
-                  picks: setTo.value.picks,
-                }),
-              )
-            : Effect.void,
-        );
-        const started = yield* startTurn({
-          sessionId: message.sessionId,
-          adapter: harness.adapter,
-          start: {
-            workingFolder: folder,
-            message: { id: message.itemId, text: message.text },
-            resume,
-            title: titleAfterSave,
-            permissionMode: setTo.permissionMode,
-            plan: setTo.plan,
-            picks: setTo.picks,
-          },
-          inputs: Stream.fromQueue(inputs),
-          optionsAnswered: settings.answered,
-          turn,
-          conversation,
-          message: userMessage,
-          planApproved: planOffOnceApproved,
-        }).pipe(
-          Effect.provideService(SessionRecords, records),
-          Effect.provideService(Snapshots, snapshots),
-        );
-        const nameAfterTurn = taking.withPermit(
-          Effect.suspend(() => {
-            if (lastTurns.get(sessionId)?.id !== turn.id) {
-              return Effect.void;
-            }
-            lastTurns.delete(sessionId);
-            return nameWhenQuiet(state, sessionId);
-          }),
-        );
-        const runIfStillHere = Effect.flatMap(
-          taking.withPermit(sessionHere(state, sessionId)),
-          (here) => (Option.isSome(here) && !state.hostStops ? started.run : Effect.void),
-        );
-        const fiber = yield* FiberSet.run(
-          running,
-          Effect.andThen(
-            waitsFor === undefined
-              ? started.run
-              : Effect.andThen(Fiber.await(waitsFor), runIfStillHere),
-            nameAfterTurn,
-          ),
-        );
-        lastTurns.set(sessionId, {
-          id: turn.id,
-          fiber,
-          inputs,
-          saveMessage: started.saveMessage,
-          stopForHost: started.stopForHost,
-          answered: new Set(),
-          stopping: false,
-        });
-        fiber.addObserver(() => {
-          if (lastTurns.get(sessionId)?.fiber === fiber) {
-            lastTurns.delete(sessionId);
-          }
-        });
-        const { makeTitle } = harness.adapter;
-        if (saved.firstTitle !== null && makeTitle !== undefined) {
-          const calling = yield* FiberSet.run(
-            running,
-            titleCall(state, sessionId, saved.firstTitle, makeTitle, message.text),
-          );
-          keepWhileRunning(state.titleCalls, sessionId, calling);
-        }
+        yield* startTurnFor(state, { message, harness, folder, setTo });
       });
 
       const send = (message: Message) => taking.withPermit(Effect.uninterruptible(take(message)));
@@ -366,8 +239,8 @@ export class Sending extends Context.Service<
       const stop = (sessionId: SessionId) =>
         taking.withPermit(
           Effect.suspend(() => {
-            const last = lastTurns.get(sessionId);
-            return last === undefined ? Effect.void : stopOnce(last);
+            const stream = streams.get(sessionId);
+            return stream === undefined ? Effect.void : stopOnce(stream);
           }),
         );
 
