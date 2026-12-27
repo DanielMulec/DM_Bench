@@ -15,16 +15,28 @@ import { channelMessages } from "./channel-names.ts";
 const name: typeof shellChannelName = "dmBenchShell";
 
 // Electron hands over each answer untyped; the Core decodes it before it uses it.
+
+// What the Shell told last of whether the Window is in front, and who follows it. The Shell
+// tells it at each load of the page, after this preload has run, and at every change.
+let toldInFront: { readonly told: unknown } | undefined;
+const followers = new Set<(told: unknown) => void>();
+ipcRenderer.on(channelMessages.windowInFront, (_event: IpcRendererEvent, told: unknown) => {
+  toldInFront = { told };
+  for (const follower of followers) {
+    follower(told);
+  }
+});
+
 const channel: ShellChannel = {
   hostAddress: () => ipcRenderer.invoke(channelMessages.hostAddress),
   pickFolder: () => ipcRenderer.invoke(channelMessages.pickFolder),
-  // The Shell tells it on the same way as every change after it, so that none overtakes it.
   followWindowInFront: (listener) => {
-    const told = (_event: IpcRendererEvent, inFront: unknown) => listener(inFront);
-    ipcRenderer.on(channelMessages.windowInFront, told);
-    ipcRenderer.send(channelMessages.followWindowInFront);
+    followers.add(listener);
+    if (toldInFront !== undefined) {
+      listener(toldInFront.told);
+    }
     return () => {
-      ipcRenderer.removeListener(channelMessages.windowInFront, told);
+      followers.delete(listener);
     };
   },
 };

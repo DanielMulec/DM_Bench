@@ -208,7 +208,7 @@ export const startHost = Effect.fn("startHost")(function* (
         OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
         ChangeSessionSettings: (change) => sending.changeSettings(change),
         RenameSession: ({ sessionId, title }) => projects.rename(sessionId, title),
-        TellSessionSeen: ({ sessionId }) => projects.seen(sessionId),
+        TellSessionSeen: ({ endedTurn, sessionId }) => projects.seen(sessionId, endedTurn),
       });
     }),
   );

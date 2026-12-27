@@ -649,6 +649,7 @@ export type SessionState = typeof SessionState.Type;
 export class RowTurnEnd extends Schema.Class<RowTurnEnd, { readonly brand: unique symbol }>(
   "RowTurnEnd",
 )({
+  turn: TurnId,
   at: Schema.DateTimeUtcFromMillis,
   reason: TurnEndReason,
 }) {}
@@ -929,10 +930,12 @@ export const HostRpcs = RpcGroup.make(
     payload: { sessionId: SessionId, title: Schema.String },
     error: RenameRefused,
   }),
-  // Tells the Host that the user sees the Session now, which it keeps as when the Session was
-  // last seen, by its own clock. It keeps no Receipt: telling it twice does no harm.
+  // Tells the Host that the user sees the Session now, as the Client shows it: with the newest
+  // Turn that ended on its row, or none. The Host keeps it as when the Session was last seen,
+  // by its own clock, unless a newer Turn has ended meanwhile, which the user has not seen. It
+  // keeps no Receipt: telling it twice does no harm.
   Rpc.make("TellSessionSeen", {
-    payload: { sessionId: SessionId },
+    payload: { sessionId: SessionId, endedTurn: Schema.NullOr(TurnId) },
     error: SessionNotFound,
   }),
 ).middleware(Access);

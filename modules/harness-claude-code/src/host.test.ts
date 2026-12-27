@@ -5111,6 +5111,15 @@ const endAndSeenOf = (row: {
   lastSeen: millisOf(row.lastSeen),
 });
 
+// How and when each change of the Session's row on the list says its newest Turn ended, and
+// when the Session was last seen.
+const rowChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
+  updates.flatMap((update) =>
+    update._tag === "SessionRowChanged" && update.row.id === sessionId
+      ? [endAndSeenOf(update.row)]
+      : [],
+  );
+
 // How and when the Session Record says the Session's newest Turn ended.
 const endInRecordOf = (whole: SessionUpdate) => {
   const end = whole.turns.at(-1)?.end;
@@ -5170,6 +5179,7 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
         for (const [row, whole] of ends) {
           const { reason, at } = endAndSeenOf(row);
           assert.deepStrictEqual({ reason, at }, endInRecordOf(whole));
+          assert.strictEqual(row.turnEnd?.turn, whole.turns.at(-1)?.id);
           assert.isNull(row.lastSeen);
           assert.strictEqual(row.state, "idle");
         }
@@ -5177,22 +5187,99 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
   );
 
   it.effect(
-    "a Turn that ends after the Client told the Host that the Session was seen ends after that date, and the date told after the end is not before it; each arrives on the list with its row",
+    "a made title and a rename leave the row's Turn end and seen date as they were, and a telling that the Session was seen leaves its title",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: titleCall }),
+        );
+        const sessionId = yield* startSession(client, titleCall);
+        const follower = yield* follow(client, sessionId);
+        yield* client.TellSessionSeen({ sessionId, endedTurn: null });
+        yield* TestClock.adjust("1 second");
+        yield* send(client, sessionId, recordedOf(titleCall).message);
+        yield* playToTheEnd(client, sessionId, follower);
+        const ended = yield* rowNow(client, sessionId);
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        const renamed = yield* rowNow(client, sessionId);
+        const toldAt = yield* Clock.currentTimeMillis;
+        yield* client.TellSessionSeen({ sessionId, endedTurn: ended.turnEnd?.turn ?? null });
+        const seen = yield* rowNow(client, sessionId);
+
+        assert.strictEqual(ended.title, recordedTitleOf(titleCall));
+        assert.deepStrictEqual(endAndSeenOf(ended), {
+          reason: "completed",
+          at: millisOf(ended.turnEnd?.at),
+          lastSeen: 0,
+        });
+        assert.strictEqual(renamed.title, ourName);
+        assert.deepStrictEqual(endAndSeenOf(renamed), endAndSeenOf(ended));
+        assert.strictEqual(seen.title, ourName);
+        assert.deepStrictEqual(endAndSeenOf(seen), { ...endAndSeenOf(ended), lastSeen: toldAt });
+      }),
+  );
+
+  it.effect(
+    "the row holds the end of the Turn started last, also when the Host's clock was set back between two Turns",
+    () =>
+      Effect.gen(function* () {
+        const [first = "", second = ""] = recordedMessages("second-turn");
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: "second-turn" }),
+        );
+        const sessionId = yield* startSession(client, "second-turn");
+        const follower = yield* follow(client, sessionId);
+        yield* TestClock.setTime(3_600_000);
+        yield* send(client, sessionId, first);
+        yield* playToTheEnd(client, sessionId, follower);
+
+        // The clock is set back an hour.
+        yield* TestClock.setTime(0);
+        yield* send(client, sessionId, second);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+        const row = yield* rowNow(client, sessionId);
+
+        // Each Turn by the message that started it.
+        const turnOf = (message: string) => {
+          const turnId = whole.items.find(
+            (item) => item.content._tag === "UserMessage" && item.content.text === message,
+          )?.turnId;
+          return whole.turns.find((turn) => turn.id === turnId);
+        };
+        const [firstTurn, secondTurn] = [turnOf(first), turnOf(second)];
+        assert.isAbove(millisOf(firstTurn?.end?.at) ?? -1, millisOf(secondTurn?.end?.at) ?? -1);
+        assert.strictEqual(row.turnEnd?.turn, secondTurn?.id);
+        assert.deepStrictEqual(
+          { reason: row.turnEnd?.reason ?? null, at: millisOf(row.turnEnd?.at) },
+          { reason: secondTurn?.end?.reason ?? null, at: millisOf(secondTurn?.end?.at) },
+        );
+      }),
+  );
+
+  it.effect(
+    "a Turn that ends after the Client told the Host that the Session was seen ends after that date; a telling of the Session as it was before that end changes nothing, also when it arrives after the end, and one that names the end sets the date by the Host's clock, with its row on the list",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
         const list = yield* followList(client);
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
-        yield* client.TellSessionSeen({ sessionId });
+        yield* client.TellSessionSeen({ sessionId, endedTurn: null });
         yield* TestClock.adjust("1 second");
         yield* send(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower);
         const unread = yield* rowNow(client, sessionId);
         const untilEnd = yield* list.allSoFar;
 
+        // A telling made before the Turn ended that arrives after it.
+        yield* TestClock.adjust("1 second");
+        yield* client.TellSessionSeen({ sessionId, endedTurn: null });
+        const afterLate = yield* rowNow(client, sessionId);
+        const toldOfLate = yield* list.allSoFar;
         const toldAt = yield* Clock.currentTimeMillis;
-        yield* client.TellSessionSeen({ sessionId });
+        yield* client.TellSessionSeen({ sessionId, endedTurn: unread.turnEnd?.turn ?? null });
         const read = yield* rowNow(client, sessionId);
         const afterTelling = yield* list.allSoFar;
 
@@ -5200,26 +5287,12 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
         assert.strictEqual(ended.reason, "completed");
         assert.strictEqual(ended.lastSeen, 0);
         assert.isAbove(ended.at ?? -1, ended.lastSeen ?? 0);
-        assert.deepStrictEqual(
-          untilEnd
-            .flatMap((update) =>
-              update._tag === "SessionRowChanged" && update.row.id === sessionId
-                ? [endAndSeenOf(update.row)]
-                : [],
-            )
-            .at(-1),
-          ended,
-        );
+        assert.deepStrictEqual(rowChangesOf(sessionId, untilEnd).at(-1), ended);
+        assert.deepStrictEqual(afterLate, unread);
+        assert.deepStrictEqual(rowChangesOf(sessionId, toldOfLate), []);
         assert.deepStrictEqual(endAndSeenOf(read), { ...ended, lastSeen: toldAt });
         assert.isAtLeast(toldAt, ended.at ?? Number.POSITIVE_INFINITY);
-        assert.deepStrictEqual(
-          afterTelling.flatMap((update) =>
-            update._tag === "SessionRowChanged" && update.row.id === sessionId
-              ? [endAndSeenOf(update.row)]
-              : [],
-          ),
-          [endAndSeenOf(read)],
-        );
+        assert.deepStrictEqual(rowChangesOf(sessionId, afterTelling), [endAndSeenOf(read)]);
       }),
   );
 });

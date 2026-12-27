@@ -1365,7 +1365,7 @@ describe("when the user last saw a Session", () => {
         const started = yield* client.StartSession({ projectId: app.id });
         yield* TestClock.adjust("1 minute");
 
-        yield* client.TellSessionSeen({ sessionId: started.id });
+        yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
 
         assert.isNull(started.lastSeen);
         for (const follower of followers) {
@@ -1389,15 +1389,15 @@ describe("when the user last saw a Session", () => {
         const started = yield* client.StartSession({ projectId: app.id });
 
         yield* TestClock.setTime(120_000);
-        yield* client.TellSessionSeen({ sessionId: started.id });
-        yield* client.TellSessionSeen({ sessionId: started.id });
+        yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
+        yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
         const twice = lastSeenIn(yield* wholeList(client));
         // A telling made earlier by the Host's clock that arrives after the later one.
         yield* TestClock.setTime(60_000);
-        yield* client.TellSessionSeen({ sessionId: started.id });
+        yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
         const earlierAfterLater = lastSeenIn(yield* wholeList(client));
         yield* TestClock.setTime(180_000);
-        yield* client.TellSessionSeen({ sessionId: started.id });
+        yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
 
         const told = yield* follower.until(
           (update) =>
@@ -1423,7 +1423,7 @@ describe("when the user last saw a Session", () => {
                 const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
                 const started = yield* client.StartSession({ projectId: app.id });
                 yield* TestClock.adjust("1 minute");
-                yield* client.TellSessionSeen({ sessionId: started.id });
+                yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
                 return started;
               }),
             ),
@@ -1448,7 +1448,10 @@ describe("when the user last saw a Session", () => {
             const before = yield* wholeList(client);
             yield* TestClock.adjust("1 minute");
             const refused = yield* Effect.flip(
-              client.TellSessionSeen({ sessionId: SessionId.make("no-such-session") }),
+              client.TellSessionSeen({
+                sessionId: SessionId.make("no-such-session"),
+                endedTurn: null,
+              }),
             );
             return { before, refused, after: yield* wholeList(client) };
           }),
@@ -1476,14 +1479,16 @@ describe("when the user last saw a Session", () => {
             ),
           ),
         );
-        // Sessions as spec 2 saved them, each with a Turn that ended in its own way, at dates
-        // after the Host's clock at the migration, and one without a Turn.
+        // Sessions as spec 2 saved them, each with a Turn that ended in its own way, one
+        // without a Turn, and one whose Turn ended after the Host's clock at the migration, as
+        // after the clock was set back.
         const saved = [
           { id: "a1000000-0000-4000-8000-000000000000", end: "completed", at: 5000 },
           { id: "a2000000-0000-4000-8000-000000000000", end: "failed", at: 6000 },
           { id: "a3000000-0000-4000-8000-000000000000", end: "hostStopped", at: 7000 },
           { id: "a4000000-0000-4000-8000-000000000000", end: "interrupted", at: 8000 },
-          { id: "a5000000-0000-4000-8000-000000000000", end: null, at: 9000 },
+          { id: "a5000000-0000-4000-8000-000000000000", end: null, at: 8200 },
+          { id: "a6000000-0000-4000-8000-000000000000", end: "completed", at: 9000 },
         ];
         const db = new DatabaseSync(join(dataFolder, databaseFileName));
         for (const session of saved) {
@@ -1511,7 +1516,7 @@ describe("when the user last saw a Session", () => {
           }
         }
         db.close();
-        yield* TestClock.setTime(3000);
+        yield* TestClock.setTime(8500);
 
         const listed = yield* asClient(yield* hostOn(dataFolder), wholeList);
 
@@ -1529,11 +1534,12 @@ describe("when the user last saw a Session", () => {
             ]),
           ),
           {
-            "a1000000-0000-4000-8000-000000000000": ["completed", 5000, null],
-            "a2000000-0000-4000-8000-000000000000": ["failed", 6000, null],
-            "a3000000-0000-4000-8000-000000000000": ["hostStopped", 7000, null],
-            "a4000000-0000-4000-8000-000000000000": ["interrupted", 8000, null],
-            "a5000000-0000-4000-8000-000000000000": [null, 3000, null],
+            "a1000000-0000-4000-8000-000000000000": ["completed", 8500, null],
+            "a2000000-0000-4000-8000-000000000000": ["failed", 8500, null],
+            "a3000000-0000-4000-8000-000000000000": ["hostStopped", 8500, null],
+            "a4000000-0000-4000-8000-000000000000": ["interrupted", 8500, null],
+            "a5000000-0000-4000-8000-000000000000": [null, 8500, null],
+            "a6000000-0000-4000-8000-000000000000": ["completed", 9000, null],
           },
         );
       }),

@@ -4,7 +4,7 @@
  * the Window is visible and in front (ADR 0005). Nothing about a Project, a Session or a
  * Harness goes through it.
  */
-import { Context, Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
+import { Cause, Context, Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
 
 import type { HostAddress } from "./connection.ts";
 
@@ -15,8 +15,9 @@ export interface ShellChannel {
   /** Opens the system's folder picker: the absolute path of the picked folder, or null. */
   readonly pickFolder: () => Promise<string | null>;
   /**
-   * Follows whether the Window is visible and in front: the Shell tells the listener at once,
-   * and again at every change, without being asked. It gives back what stops following.
+   * Follows whether the Window is visible and in front, as the Shell tells it without being
+   * asked: the listener is told what the Shell told last, if it told anything yet, and again
+   * at every change. It gives back what stops following.
    */
   readonly followWindowInFront: (listener: (inFront: unknown) => void) => () => void;
 }
@@ -41,6 +42,7 @@ export class NoShellChannel extends Schema.TaggedError<
 
 const OfferedAddress = Schema.Struct({ url: Schema.String, access: Schema.String });
 const PickedFolder = Schema.NullOr(Schema.String);
+const isInFront = Schema.is(Schema.Boolean);
 
 const ask = <S extends Schema.Top, A>(schema: S, call: () => Promise<A>) =>
   Effect.tryPromise({
@@ -81,23 +83,28 @@ const overChannel = (channel: ShellChannel): Shell["Service"] => ({
     Effect.map(({ access, url }) => ({ url, access: Redacted.make(access) })),
   ),
   pickFolder: ask(PickedFolder, () => channel.pickFolder()).pipe(Effect.map(Option.fromNullishOr)),
-  // Of told values that wait, the newest are kept.
-  windowInFront: Stream.callback<unknown, ShellFailed>(
+  // Each told value is checked as it arrives, and one that is no such answer ends the stream
+  // there; of checked values that wait, the newest are kept.
+  windowInFront: Stream.callback<boolean, ShellFailed>(
     (queue) =>
       Effect.acquireRelease(
         Effect.try({
-          try: () => channel.followWindowInFront((told) => Queue.offerUnsafe(queue, told)),
+          try: () =>
+            channel.followWindowInFront((told) => {
+              if (isInFront(told)) {
+                Queue.offerUnsafe(queue, told);
+              } else {
+                Queue.failCauseUnsafe(
+                  queue,
+                  Cause.fail(new ShellFailed({ detail: `The Shell told ${String(told)}.` })),
+                );
+              }
+            }),
           catch: (cause) => new ShellFailed({ detail: String(cause) }),
         }),
         (stop) => Effect.sync(stop),
       ),
     { bufferSize: 16, strategy: "sliding" },
-  ).pipe(
-    Stream.mapEffect((told) =>
-      Schema.decodeUnknownEffect(Schema.Boolean)(told).pipe(
-        Effect.mapError((cause) => new ShellFailed({ detail: cause.message })),
-      ),
-    ),
   ),
 });
 

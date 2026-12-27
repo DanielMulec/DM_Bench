@@ -25,7 +25,6 @@ import {
   contentSecurityPolicy,
   interfaceSchemeSettings,
   interfaceUrl,
-  isFromInterface,
   refuseRequests,
   secureShell,
   windowPreferences,
@@ -155,6 +154,8 @@ const startShell = async () => {
 
   // Whether the Window is visible and in front: a hidden Window, as on macOS after it was
   // closed or in a hidden Development Copy, is not, and neither is one behind another app.
+  // The page is told without asking: at each load, once its preload has run, and at every
+  // change.
   const inFront = () => window.isVisible() && !window.isMinimized() && window.isFocused();
   let toldInFront: boolean | null = null;
   const tellInFront = (again: boolean) => {
@@ -168,11 +169,7 @@ const startShell = async () => {
       window.webContents.send(channelMessages.windowInFront, now);
     }
   };
-  ipcMain.on(channelMessages.followWindowInFront, (event) => {
-    if (isFromInterface(event, window)) {
-      tellInFront(true);
-    }
-  });
+  window.webContents.on("dom-ready", () => tellInFront(true));
   const changed = () => tellInFront(false);
   window.on("show", changed);
   window.on("hide", changed);

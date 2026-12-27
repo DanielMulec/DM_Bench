@@ -1,7 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Option } from "effect";
 
-import { HostId, ProjectId, RowTurnEnd, SessionId, SessionItemId, SessionRow } from "../shapes.ts";
+import {
+  HostId,
+  ProjectId,
+  RowTurnEnd,
+  SessionId,
+  SessionItemId,
+  SessionRow,
+  TurnId,
+} from "../shapes.ts";
 import type { SessionState, TurnEndReason } from "../shapes.ts";
 import { heldSessionOf } from "./held.ts";
 import { markOf } from "./marks.ts";
@@ -26,7 +34,11 @@ const sessionWith = (facts: {
       turnEnd:
         facts.ended === undefined
           ? null
-          : new RowTurnEnd({ reason: facts.ended[0], at: DateTime.makeUnsafe(facts.ended[1]) }),
+          : new RowTurnEnd({
+              turn: TurnId.make("a-turn"),
+              reason: facts.ended[0],
+              at: DateTime.makeUnsafe(facts.ended[1]),
+            }),
       lastSeen: facts.lastSeen === undefined ? null : DateTime.makeUnsafe(facts.lastSeen),
     }),
   );

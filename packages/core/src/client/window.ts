@@ -8,8 +8,8 @@
  */
 import {
   Context,
-  DateTime,
   Deferred,
+  Duration,
   Effect,
   Layer,
   Option,
@@ -26,6 +26,7 @@ import type {
   ProjectId,
   RenameRefusal,
   SessionRow,
+  TurnId,
 } from "../shapes.ts";
 import { connectToHost, whileConnectionLost } from "./connection.ts";
 import type { HostClient } from "./connection.ts";
@@ -83,19 +84,30 @@ export interface OpenSession {
 export const seenSession = (state: WindowState, inFront: boolean): Option.Option<SessionRef> =>
   inFront && state._tag === "Connected" ? state.open : Option.none();
 
-// What the Host is told was seen: the Session the user sees now, with when its newest Turn
-// that ended ended, so that the Host is told again when a Turn ends while the user sees it.
-const seenNow = (state: WindowState, inFront: boolean) =>
-  Option.map(seenSession(state, inFront), (ref) => {
-    const ended =
+/** A telling that the user sees a Session: as it shows, with its newest Turn that ended. */
+interface Sighting {
+  readonly ref: SessionRef;
+  readonly endedTurn: TurnId | null;
+}
+
+// What the user sees now, if anything: the Session the Window shows in front, with its newest
+// Turn that ended, so that the Host is told again when a Turn ends while the user sees it.
+const sightingNow = (state: WindowState, inFront: boolean): Option.Option<Sighting> =>
+  Option.map(seenSession(state, inFront), (ref) => ({
+    ref,
+    endedTurn:
       state._tag === "Connected"
-        ? Option.getOrUndefined(heldSession(state.held, ref))?.turnEnd?.at
-        : undefined;
-    return {
-      ref,
-      key: `${sessionKey(ref)} ${ended === undefined ? "" : DateTime.toEpochMillis(ended)}`,
-    };
-  });
+        ? (Option.getOrUndefined(heldSession(state.held, ref))?.turnEnd?.turn ?? null)
+        : null,
+  }));
+
+const sameSighting = (a: Option.Option<Sighting>, b: Option.Option<Sighting>): boolean =>
+  Option.isSome(a) && Option.isSome(b)
+    ? sessionKey(a.value.ref) === sessionKey(b.value.ref) && a.value.endedTurn === b.value.endedTurn
+    : Option.isNone(a) && Option.isNone(b);
+
+/** How long the Window waits for the Host to take a telling that a Session was seen. */
+const tellingLimit = Duration.seconds(10);
 
 /** The open Session with its Project, when a Session is open. */
 export const openSession = (state: WindowState): Option.Option<OpenSession> => {
@@ -245,22 +257,25 @@ export class WindowClient extends Context.Service<
 
       // The Host is told that the open Session was seen while the Window is visible and in
       // front: when it is opened there, when the Window comes to the front with it open, and
-      // when its Turn ends while it is shown there. A telling that does not reach the Host is
-      // not made again: telling it is no work the Window owes.
-      const tellSeen = (ref: SessionRef) =>
+      // when its Turn ends while it is shown there. A telling that does not reach the Host in
+      // time is not made again: telling it is no work the Window owes.
+      const tell = ({ endedTurn, ref }: Sighting) =>
         Deferred.await(connection).pipe(
-          Effect.flatMap(({ client }) => client.TellSessionSeen({ sessionId: ref.sessionId })),
+          Effect.flatMap(({ client }) =>
+            client.TellSessionSeen({ sessionId: ref.sessionId, endedTurn }),
+          ),
+          Effect.timeout(tellingLimit),
           Effect.ignore({ log: "Warn", message: "The Host was not told that a Session was seen" }),
         );
       yield* Stream.zipLatest(
         SubscriptionRef.changes(state),
         SubscriptionRef.changes(inFront),
       ).pipe(
-        Stream.map(([current, front]) => seenNow(current, front)),
-        Stream.changesWith((a, b) =>
-          Option.isSome(a) && Option.isSome(b) ? a.value.key === b.value.key : a._tag === b._tag,
+        Stream.map(([current, front]) => sightingNow(current, front)),
+        Stream.changesWith(sameSighting),
+        Stream.runForEach((sighting) =>
+          Option.isSome(sighting) ? tell(sighting.value) : Effect.void,
         ),
-        Stream.runForEach((seen) => (Option.isSome(seen) ? tellSeen(seen.value.ref) : Effect.void)),
         Effect.forkScoped,
       );
 

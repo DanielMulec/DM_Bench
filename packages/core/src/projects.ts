@@ -42,6 +42,7 @@ import {
   SessionRowChanged,
   SessionStarted,
   TurnEndReason,
+  TurnId,
   WholeList,
 } from "./shapes.ts";
 import type { ListChange, ListUpdate } from "./shapes.ts";
@@ -62,7 +63,8 @@ const RowInDatabase = Schema.Struct({
   /** 1 while a Turn of the Session has not ended, else 0. */
   turn_running: Schema.Int,
   open_request: Schema.NullOr(SessionItemId),
-  /** When and why the Session's newest Turn that ended ended; both null while none has. */
+  /** The Session's newest Turn that ended, when and why it ended; all null while none has. */
+  turn_ended_id: Schema.NullOr(TurnId),
   turn_ended_at: Schema.NullOr(Schema.Int),
   turn_end_reason: Schema.NullOr(TurnEndReason),
   last_seen: Schema.NullOr(Schema.Int),
@@ -91,9 +93,12 @@ const toRow = (record: RowInDatabase) =>
     openRequest: record.open_request,
     lastActivity: DateTime.makeUnsafe(record.last_activity),
     turnEnd:
-      record.turn_ended_at === null || record.turn_end_reason === null
+      record.turn_ended_id === null ||
+      record.turn_ended_at === null ||
+      record.turn_end_reason === null
         ? null
         : new RowTurnEnd({
+            turn: record.turn_ended_id,
             at: DateTime.makeUnsafe(record.turn_ended_at),
             reason: record.turn_end_reason,
           }),
@@ -106,25 +111,29 @@ const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): bo
   before.value.last_activity === after.last_activity &&
   before.value.turn_running === after.turn_running &&
   before.value.open_request === after.open_request &&
+  before.value.turn_ended_id === after.turn_ended_id &&
   before.value.turn_ended_at === after.turn_ended_at &&
   before.value.turn_end_reason === after.turn_end_reason &&
   before.value.last_seen === after.last_seen;
 
-// The newest of a Session's Turns that ended.
-const newestEnded = (column: string) => `(SELECT t.${column} FROM turns t
-    WHERE t.session_id = sessions.id AND t.end_reason IS NOT NULL
-    ORDER BY t.ended_at DESC, t.rowid DESC LIMIT 1)`;
+// The Sessions, each with its newest Turn that ended, in the order its Turns were started.
+const rowSource = `(SELECT s.*, s.rowid AS session_order,
+    (SELECT t.id FROM turns t WHERE t.session_id = s.id AND t.end_reason IS NOT NULL
+      ORDER BY t.rowid DESC LIMIT 1) AS ended_turn
+    FROM sessions s) AS sessions
+  LEFT JOIN turns ended ON ended.id = sessions.ended_turn`;
 
 // A row's columns, its state read from the Session Record: whether a Turn of it has not
 // ended, its oldest open Harness Request, and how and when its newest Turn that ended ended.
-const rowColumns = `id, project_id, title, last_activity, last_seen,
+const rowColumns = `sessions.id, sessions.project_id, sessions.title, sessions.last_activity,
+  sessions.last_seen,
   EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id AND t.end_reason IS NULL)
     AS turn_running,
   (SELECT i.id FROM session_items i WHERE i.session_id = sessions.id
     AND i.kind = '${HarnessRequest.identifier}' AND i.closing IS NULL
     ORDER BY i.position LIMIT 1) AS open_request,
-  ${newestEnded("ended_at")} AS turn_ended_at,
-  ${newestEnded("end_reason")} AS turn_end_reason`;
+  ended.id AS turn_ended_id, ended.ended_at AS turn_ended_at,
+  ended.end_reason AS turn_end_reason`;
 
 /**
  * A Session's last activity at `now`: the Host's clock, or one millisecond after the latest
@@ -170,9 +179,13 @@ export class Projects extends Context.Service<
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
      * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later
-     * already, and tells the list the row when that moved it.
+     * already or a Turn other than `endedTurn` is its newest that ended, and tells the list the
+     * row when that moved it.
      */
-    readonly seen: (sessionId: SessionId) => Effect.Effect<void, SessionNotFound>;
+    readonly seen: (
+      sessionId: SessionId,
+      endedTurn: TurnId | null,
+    ) => Effect.Effect<void, SessionNotFound>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
@@ -193,13 +206,15 @@ export class Projects extends Context.Service<
         Request: Schema.Void,
         Result: RowInDatabase,
         execute: () =>
-          sql`SELECT ${sql.literal(rowColumns)} FROM sessions
-              ORDER BY last_activity DESC, rowid DESC`,
+          sql`SELECT ${sql.literal(rowColumns)} FROM ${sql.literal(rowSource)}
+              ORDER BY sessions.last_activity DESC, sessions.session_order DESC`,
       });
       const rowById = SqlSchema.findOneOption({
         Request: SessionId,
         Result: RowInDatabase,
-        execute: (id) => sql`SELECT ${sql.literal(rowColumns)} FROM sessions WHERE id = ${id}`,
+        execute: (id) =>
+          sql`SELECT ${sql.literal(rowColumns)} FROM ${sql.literal(rowSource)}
+              WHERE sessions.id = ${id}`,
       });
       const projectByFolder = SqlSchema.findOne({
         Request: Schema.String,
@@ -392,21 +407,29 @@ export class Projects extends Context.Service<
         }
       });
 
-      // The clock is read under the list's lock, and the date only moves forward, so that of
-      // two tellings the later one stands, in whichever order they are saved.
-      const seen = Effect.fn("Projects.seen")(function* (sessionId: SessionId) {
+      // The row and the clock are read under the list's lock, and the date only moves forward,
+      // so that of two tellings the later one stands, in whichever order they are saved. A
+      // telling of the Session as it was before its newest Turn ended sees nothing of that
+      // end, and changes nothing.
+      const seen = Effect.fn("Projects.seen")(function* (
+        sessionId: SessionId,
+        endedTurn: TurnId | null,
+      ) {
         yield* savingSession(
           sessionId,
           Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis;
-            const updated = yield* Effect.orDie(
-              sql<{ readonly id: string }>`
-                UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
-                WHERE id = ${sessionId} RETURNING id`,
-            );
-            if (updated.length === 0) {
+            const row = yield* Effect.orDie(rowById(sessionId));
+            if (Option.isNone(row)) {
               return yield* new SessionNotFound({ sessionId });
             }
+            if (row.value.turn_ended_id !== endedTurn) {
+              return;
+            }
+            const now = yield* Clock.currentTimeMillis;
+            yield* Effect.orDie(
+              sql`UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
+                  WHERE id = ${sessionId}`,
+            );
           }),
         );
       });
