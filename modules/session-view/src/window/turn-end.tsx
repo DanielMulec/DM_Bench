@@ -1,10 +1,3 @@
-/**
- * How a Turn that did not complete ended, as variant A of the session view's prototype draws
- * it: a Turn the user stopped or DM Bench's stop cut ends with a centred line between two
- * hairlines; a Turn that failed with a card in the colour of an error, with the Harness's own
- * words beside DM Bench's; and a Turn that a known reason stopped with a notice that names the
- * way out, its command ready to copy, in the colour of what is asked of the user.
- */
 import { dateAndTime, text } from "@dm-bench/core/texts";
 import type { TextKey } from "@dm-bench/core/texts";
 import type {
@@ -30,10 +23,6 @@ export interface NoticeActions {
   readonly starting: boolean;
 }
 
-/**
- * A line of its own in the middle of the column, between two hairlines, with the Harness's
- * own words under it when it gave any.
- */
 const Divider = ({
   reason,
   words,
@@ -58,7 +47,6 @@ const Divider = ({
   </div>
 );
 
-/** A card with a warning sign: red for an error, warm for what is asked of the user. */
 const AlertCard = ({
   tone,
   children,
@@ -84,22 +72,16 @@ const AlertCard = ({
   </div>
 );
 
-// The Harness's own words, beside DM Bench's.
 const HarnessWords = ({ words }: { readonly words: string | null }) =>
   words === null ? null : (
     <p className="text-[13px] whitespace-pre-wrap wrap-anywhere text-muted-foreground">{words}</p>
   );
 
-// What the interface says of a Turn that the user stopped or DM Bench's stop cut.
 const dividerTexts = {
   interrupted: "session.turn.stopped",
   hostStopped: "session.turn.cut",
 } as const satisfies Record<string, TextKey>;
 
-/**
- * What a notice says in DM Bench's words, the command it shows, when it shows one, whether
- * it offers a new Session, and its colour.
- */
 const noticeOf = (stop: StopReason, harness: HarnessDescription) => {
   switch (stop._tag) {
     case "HarnessMissing":
@@ -139,9 +121,6 @@ const noticeOf = (stop: StopReason, harness: HarnessDescription) => {
   }
 };
 
-// A Turn that a known reason stopped: the reason and the way out in DM Bench's words, with
-// what the Harness Adapter knows of the way out, and the Harness's own words beside them.
-// DM Bench runs no command and changes no setting; nothing is sent again by itself.
 const Notice = ({
   stop,
   harness,
@@ -186,8 +165,10 @@ const Notice = ({
 };
 
 /**
- * Why a Turn that did not complete ended: a notice when a known reason stopped it and the
- * Harness Adapter describes the way out, otherwise the end as it is.
+ * Why a Turn that did not complete ended, the Harness's own words beside DM Bench's: a notice
+ * that names the way out, its command ready to copy, when a known reason stopped it and the
+ * Harness Adapter describes the way out; otherwise the end as it is. A notice runs no command
+ * and changes no setting, and nothing is sent again by itself. A completed Turn draws nothing.
  */
 export const EndOfTurn = ({
   end,
