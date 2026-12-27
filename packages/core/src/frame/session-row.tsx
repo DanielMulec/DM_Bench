@@ -95,6 +95,7 @@ const TitleField = ({
   readonly onDone: (title: Option.Option<string>, byKey: boolean) => void;
 }) => {
   const field = useRef<HTMLInputElement>(null);
+  // oxlint-disable-next-line dm-bench/no-use-effect -- focuses and selects the rename field in the DOM
   useEffect(() => {
     const input = field.current;
     if (input === null) {
@@ -233,6 +234,7 @@ export const SessionRow = ({
   // An edit that Enter or Escape ended hands the focus back to the row.
   const link = useRef<HTMLAnchorElement>(null);
   const focusBack = useRef(false);
+  // oxlint-disable-next-line dm-bench/no-use-effect -- hands the focus back to the row in the DOM
   useEffect(() => {
     if (!editing && focusBack.current) {
       focusBack.current = false;

@@ -71,6 +71,7 @@ export const CodeBlockCopyButton = ({
   readonly copiedLabel: string;
 }) => {
   const [copied, setCopied] = useState(false);
+  // oxlint-disable-next-line dm-bench/no-use-effect -- a timer that takes the check mark away
   useEffect(() => {
     if (!copied) {
       return undefined;

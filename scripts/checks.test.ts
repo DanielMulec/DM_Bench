@@ -316,6 +316,61 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(status).not.toBe(0);
   });
 
+  it("fails the Host's code reached from the code of the Window's page, also through a file they share", () => {
+    const direct = copyOfWorkingTree();
+    plant(direct, {
+      "packages/core/src/frame/probe.ts": 'export { Projects } from "../projects.ts";\n',
+    });
+    const throughShared = copyOfWorkingTree();
+    plant(throughShared, {
+      "packages/core/src/shapes/relay.ts": 'export { Projects } from "../projects.ts";\n',
+      "packages/core/src/client/probe.ts": 'export { Projects } from "../shapes/relay.ts";\n',
+    });
+
+    const inDirect = importCheck(direct);
+    const inShared = importCheck(throughShared);
+
+    expect(inDirect.output).toContain(
+      "window-code-reaches-no-host-code: packages/core/src/frame/probe.ts",
+    );
+    expect(inDirect.status).not.toBe(0);
+    expect(inShared.output).toContain(
+      "window-code-reaches-no-host-code: packages/core/src/client/probe.ts",
+    );
+    expect(inShared.status).not.toBe(0);
+  });
+
+  it("fails a Node module imported by the code of the Window's page or by the shapes it shares", () => {
+    const copy = copyOfWorkingTree();
+    plant(copy, {
+      "packages/ui/src/probe.ts": 'import "node:fs";\nexport const probe = 1;\n',
+      "packages/core/src/shapes/probe.ts": 'import "node:path";\nexport const probe = 1;\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("window-code-imports-no-node: packages/ui/src/probe.ts");
+    expect(output).toContain("window-code-imports-no-node: packages/core/src/shapes/probe.ts");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails React reached from the Core's Host half through another file", () => {
+    const copy = copyOfWorkingTree();
+    plant(copy, {
+      "packages/core/src/hooks-probe.ts": 'export { useState } from "react";\n',
+      ...withLine(
+        copy,
+        "packages/core/src/projects.ts",
+        'export { useState } from "./hooks-probe.ts";',
+      ),
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("host-code-reaches-no-react: packages/core/src/host.ts");
+    expect(status).not.toBe(0);
+  });
+
   it("fails when dependency-cruiser's compiler is missing", () => {
     const copy = copyOfWorkingTree();
 
@@ -356,6 +411,15 @@ const switchOffFile = (name: string) => `packages/core/src/switch-off-${name}.ts
 
 // Where a planted function atom goes.
 const fnAtomFile = (name: string) => `packages/core/src/${name}.ts`;
+
+// Where each rule's planted files go.
+const commentFile = (name: string) => `packages/core/src/comments-${name}.tsx`;
+const rawControlFile = (name: string) => `modules/session-view/src/window/raw-${name}.tsx`;
+const effectFile = (name: string) => `modules/session-view/src/window/effect-${name}.tsx`;
+const colourFile = (name: string) => `modules/session-view/src/window/colour-${name}.tsx`;
+
+const numberedExports = (count: number) =>
+  Array.from({ length: count }, (_, index) => `export const n${index} = ${index};`);
 
 // Plants each file in one copy of this working tree and lints it once.
 const lintPlanted = (files: Record<string, string>) => {
@@ -414,12 +478,12 @@ describe("the lint", { timeout: 60_000 }, () => {
 
   it("lets a Harness Adapter's package, a registering list and a comment name a Harness", () => {
     const [name = ""] = harnessNames;
-    const code = `// Drives ${name}.\nexport const ${name}Adapter = "${name}";\n`;
+    const code = `// Drives ${name} (#38).\nexport const ${name}Adapter = "${name}";\n`;
     const copy = copyOfWorkingTree();
     plant(copy, {
       [`modules/harness-${name}/src/host.ts`]: code,
       "programs/host/src/modules.ts": `${code}export const hostModules = [];\n`,
-      "packages/core/src/commented.ts": `// A comment may name ${name}.\nexport const commented = 1;\n`,
+      "packages/core/src/commented.ts": `// A comment may name ${name} (#38).\nexport const commented = 1;\n`,
     });
 
     const { output, status } = lint(copy);
@@ -471,8 +535,8 @@ describe("the lint", { timeout: 60_000 }, () => {
     };
     const mentions = {
       "effect-mentioned":
-        "// Effect's @effect-diagnostics comments are written as lint switch-offs.",
-      "effect-other-word": "// @effect-diagnostics-example is no switch-off.",
+        "// Effect's @effect-diagnostics comments are written as lint switch-offs (#50).",
+      "effect-other-word": "// @effect-diagnostics-example is no switch-off (#50).",
     };
 
     const { output } = lintPlanted(
@@ -689,10 +753,185 @@ describe("the lint", { timeout: 60_000 }, () => {
     }
   });
 
+  it("fails a file of the product's code over 400 lines of code, and passes a test and blank or comment lines", () => {
+    const files = {
+      long: "packages/core/src/long.ts",
+      longTest: "packages/core/src/long.test.ts",
+      padded: "packages/core/src/padded.ts",
+    };
+    const padding = Array.from({ length: 150 }, () => "\n// Padding (#52).");
+
+    const { output } = lintPlanted({
+      [files.long]: `${numberedExports(401).join("\n")}\n`,
+      [files.longTest]: `${numberedExports(401).join("\n")}\n`,
+      [files.padded]: `${numberedExports(400).join("\n")}${padding.join("")}\n`,
+    });
+
+    expect(reportsOn(output, files.long)).toContain("max-lines");
+    expect(reportsOn(output, files.longTest)).not.toContain("max-lines");
+    expect(reportsOn(output, files.padded)).not.toContain("max-lines");
+  });
+
+  it("fails a comment of the product's code that code could say, and passes directives, citations and JSDoc on contracts", () => {
+    const fails = {
+      line: "// Counts up.\nexport const count = 1;\n",
+      block: "/* Counts up. */\nexport const count = 1;\n",
+      jsx: "export const Note = () => <p>{/* A note. */}</p>;\n",
+      internalJsDoc: "/** Counts. */\nconst count = 1;\nexport const counted = count;\n",
+      jsDocInBody:
+        "export const outer = () => {\n  /** Inside. */\n  const inner = 1;\n  return inner;\n};\n",
+      privateMember:
+        "export class Counter {\n  /** Private. */\n  #count = 1;\n  read = () => this.#count;\n}\n",
+      header: "/** The planted module. */\nconst count = 1;\nexport const counted = count;\n",
+    };
+    const passes = {
+      directive:
+        "export const stop = () => {\n  // oxlint-disable-next-line eslint/no-debugger -- the planted pause\n  debugger;\n};\n",
+      url: "// The Harness writes it first: https://example.com/notes\nexport const count = 1;\n",
+      adr: "/* As ADRs 0003 and 0010 decide. */\nexport const count = 1;\n",
+      issue: "// Found in #52.\nexport const count = 1;\n",
+      citedHeader:
+        "/** The planted module (ADR 0010). */\nconst count = 1;\nexport const counted = count;\n",
+      exported: "/** Counts. */\nexport const count = 1;\n",
+      exportedMember:
+        "export interface Counter {\n  /** How far. */\n  readonly count: number;\n}\n",
+      typeMember:
+        'interface Counter {\n  /** How far. */\n  readonly count: number;\n}\n/** A counter\'s count. */\ntype Count = Counter["count"];\nexport const count: Count = 1;\n',
+      publicMember: "export class Counter {\n  /** How far. */\n  readonly count = 1;\n}\n",
+    };
+    const inTest = "packages/core/src/comments.test.ts";
+
+    const { output } = lintPlanted({
+      ...Object.fromEntries(
+        Object.entries({ ...fails, ...passes }).map(([name, code]) => [commentFile(name), code]),
+      ),
+      [inTest]: "// Counts up.\nexport const count = 1;\n",
+    });
+
+    for (const name of Object.keys(fails)) {
+      expect(reportsOn(output, commentFile(name)), name).toContain("restricted-comments");
+    }
+    for (const name of Object.keys(passes)) {
+      expect(reportsOn(output, commentFile(name)), name).not.toContain("restricted-comments");
+    }
+    expect(reportsOn(output, inTest)).not.toContain("restricted-comments");
+  });
+
+  it("fails a raw select, checkbox or radio outside the shared interface library", () => {
+    const fails = {
+      select: "export const Raw = () => <select />;\n",
+      checkbox: 'export const Raw = () => <input type="checkbox" />;\n',
+      radio: 'export const Raw = () => <input type={"radio"} />;\n',
+      unknownType: "export const Raw = ({ kind }: { kind: string }) => <input type={kind} />;\n",
+    };
+    const passes = {
+      text: 'export const Raw = () => <input type="text" />;\n',
+      untyped: "export const Raw = () => <input />;\n",
+      textarea: "export const Raw = () => <textarea />;\n",
+    };
+    const inLibrary = "packages/ui/src/raw-select.tsx";
+
+    const { output } = lintPlanted({
+      ...Object.fromEntries(
+        Object.entries({ ...fails, ...passes }).map(([name, code]) => [rawControlFile(name), code]),
+      ),
+      [inLibrary]: "export const Raw = () => <select />;\n",
+    });
+
+    for (const name of Object.keys(fails)) {
+      expect(reportsOn(output, rawControlFile(name)), name).toContain("no-raw-form-controls");
+    }
+    for (const name of Object.keys(passes)) {
+      expect(reportsOn(output, rawControlFile(name)), name).not.toContain("no-raw-form-controls");
+    }
+    expect(reportsOn(output, inLibrary)).not.toContain("no-raw-form-controls");
+  });
+
+  it("fails a React effect, by its name, under another name and through React's object, and passes a reasoned bridge", () => {
+    const fails = {
+      named:
+        'import { useEffect } from "react";\nexport const useTick = () => useEffect(() => {}, []);\n',
+      aliased:
+        'import { useLayoutEffect as onDraw } from "react";\nexport const useTick = () => onDraw(() => {}, []);\n',
+      namespace:
+        'import * as React from "react";\nexport const useTick = () => React.useEffect(() => {}, []);\n',
+      default:
+        'import React from "react";\nexport const useTick = () => React.useInsertionEffect(() => {}, []);\n',
+    };
+    const passes = {
+      bridge:
+        'import { useEffect } from "react";\nexport const useTick = () => {\n  // oxlint-disable-next-line dm-bench/no-use-effect -- the planted bridge\n  useEffect(() => {}, []);\n};\n',
+      ownFunction:
+        "const useEffect = (run: () => void) => run();\nexport const useTick = () => useEffect(() => {});\n",
+    };
+
+    const { output } = lintPlanted(
+      Object.fromEntries(
+        Object.entries({ ...fails, ...passes }).map(([name, code]) => [effectFile(name), code]),
+      ),
+    );
+
+    for (const name of Object.keys(fails)) {
+      expect(reportsOn(output, effectFile(name)), name).toContain("no-use-effect");
+    }
+    for (const name of Object.keys(passes)) {
+      expect(reportsOn(output, effectFile(name)), name).not.toContain("no-use-effect");
+    }
+  });
+
+  it("fails a palette or arbitrary colour outside the shared interface library, and passes the tokens", () => {
+    const fails = {
+      palette: 'export const C = () => <p className="p-2 bg-red-500" />;\n',
+      white: 'export const C = () => <p className="text-white" />;\n',
+      opacity: "export const c = `border-zinc-200/50 p-2`;\n",
+      hex: 'export const c = "hover:bg-[#ffffff]";\n',
+      oklch: 'export const c = "dark:ring-[oklch(0.5_0.1_20)]";\n',
+    };
+    const passes = {
+      tokens: 'export const C = () => <p className="bg-background text-muted-foreground" />;\n',
+      transition: 'export const c = "transition-[color,box-shadow] text-destructive/80";\n',
+    };
+    const inLibrary = "packages/ui/src/colour.tsx";
+
+    const { output } = lintPlanted({
+      ...Object.fromEntries(
+        Object.entries({ ...fails, ...passes }).map(([name, code]) => [colourFile(name), code]),
+      ),
+      [inLibrary]: 'export const c = "bg-black/30";\n',
+    });
+
+    for (const name of Object.keys(fails)) {
+      expect(reportsOn(output, colourFile(name)), name).toContain("token-colours-only");
+    }
+    for (const name of Object.keys(passes)) {
+      expect(reportsOn(output, colourFile(name)), name).not.toContain("token-colours-only");
+    }
+    expect(reportsOn(output, inLibrary)).not.toContain("token-colours-only");
+  });
+
   it("passes this working tree", () => {
     const { output, status } = lint(copyOfWorkingTree());
 
     expect(status, output).toBe(0);
+  });
+});
+
+const installCheck = (folder: string) => {
+  const run = spawnSync(process.execPath, ["scripts/check-install.ts"], {
+    cwd: folder,
+    encoding: "utf8",
+  });
+  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
+describe("the install check", { timeout: 60_000 }, () => {
+  it("fails a checkout whose node_modules links to another checkout's packages, and passes this working tree", () => {
+    const linked = installCheck(copyOfWorkingTree());
+    const own = installCheck(repo);
+
+    expect(linked.output).toContain("rm node_modules && pnpm install");
+    expect(linked.status).not.toBe(0);
+    expect(own.status, own.output).toBe(0);
   });
 });
 

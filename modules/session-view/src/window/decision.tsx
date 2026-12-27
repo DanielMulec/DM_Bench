@@ -102,6 +102,7 @@ const Folded = ({ children }: { readonly children: ReactNode }) => {
   const body = useRef<HTMLDivElement>(null);
   const [whole, setWhole] = useState(false);
   const [taller, setTaller] = useState(false);
+  // oxlint-disable-next-line dm-bench/no-use-effect -- measures the folded text's height through a ResizeObserver
   useEffect(() => {
     const element = body.current;
     if (element === null) {

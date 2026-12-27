@@ -39,6 +39,7 @@ export const MessageScroller = ({
   // Puts the list at its end and follows it; set once the list is there.
   const follow = useRef<() => void>(() => {});
   const [away, setAway] = useState(false);
+  // oxlint-disable-next-line dm-bench/no-use-effect -- follows the list's scroll and size in the DOM
   useEffect(() => {
     const scroller = list.current;
     const grows = content.current;
@@ -86,6 +87,7 @@ export const MessageScroller = ({
       scroller.removeEventListener("scroll", onScroll);
     };
   }, []);
+  // oxlint-disable-next-line dm-bench/no-use-effect -- puts the list in the DOM at its end when followKey changes
   useEffect(() => {
     follow.current();
   }, [followKey]);

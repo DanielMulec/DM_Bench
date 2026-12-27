@@ -14,6 +14,18 @@ const react = String.raw`(^|/)node_modules/[^/@]*react[^/]*/|(^|/)node_modules/@
 // each a `client.ts` with the `client/` folder beside it.
 const clientState = String.raw`^(packages/core|modules/[^/]+)/src/client(\.ts$|/)`;
 
+// The code that runs in the Window's page: the Core's Client half and frame, the shared
+// interface library, a Module's state and window halves, and the Window's program.
+const windowCode = String.raw`^(packages/core/src/(client|frame)(\.tsx?$|/)|packages/ui/|modules/[^/]+/src/(client|window)(\.tsx?$|/)|programs/window/src/)`;
+const testFile = String.raw`\.test\.tsx?$`;
+
+// What the Core's Client half shares with its Host half.
+const sharedWithHost = String.raw`^packages/core/src/(shapes\.ts$|shapes/|texts\.ts$)`;
+
+// The code that runs in the Host: the Host program, the Core's Host half and a Harness
+// Adapter.
+const hostCode = String.raw`^(programs/host/src/|packages/core/src/host\.ts$|modules/harness-[^/]+/src/)`;
+
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -88,6 +100,39 @@ module.exports = {
       to: { path: react, reachable: true },
     },
     {
+      name: "window-code-reaches-no-host-code",
+      comment:
+        "The code of the Window's page reaches none of the Host's code, also through another file: of the Core only its Client half, its frame, the shapes and the texts, no Harness Adapter, no other program and nothing of Node's runtime (ADRs 0005 and 0009).",
+      severity: "error",
+      from: { path: windowCode, pathNot: testFile },
+      to: {
+        path: String.raw`^packages/core/src/(?!(client|frame)(\.tsx?$|/)|shapes\.ts$|shapes/|texts\.ts$)|^modules/harness-|^programs/(host|shell)/|(^|/)node_modules/@effect/platform-node`,
+        reachable: true,
+      },
+    },
+    {
+      name: "window-code-imports-no-node",
+      comment:
+        "The code of the Window's page, and the shapes and texts it shares with the Host, import none of Node's built-in modules: a browser has none.",
+      severity: "error",
+      from: {
+        path: `${windowCode}|${sharedWithHost}`,
+        pathNot: testFile,
+      },
+      to: { dependencyTypes: ["core"] },
+    },
+    {
+      name: "host-code-reaches-no-react",
+      comment:
+        "The Host's code reaches no React, no shared interface library and no frame of the Window, also through another file, so that the Host runs without an interface (ADR 0005).",
+      severity: "error",
+      from: { path: hostCode },
+      to: {
+        path: String.raw`${react}|^packages/ui/|^packages/core/src/frame(\.tsx?$|/)`,
+        reachable: true,
+      },
+    },
+    {
       name: "no-electron-in-host",
       comment:
         "The Host program, the Core's Host half and a Harness Adapter never use Electron, so that the Host runs without the Shell (ADR 0005).",
@@ -105,7 +150,7 @@ module.exports = {
       from: { path: "^programs/shell/" },
       to: {
         path: String.raw`^(modules/|programs/(?!shell/)|packages/core/)`,
-        pathNot: String.raw`^packages/core/src/(client\.ts$|client/|shapes\.ts$|texts\.ts$)`,
+        pathNot: String.raw`^packages/core/src/(client\.ts$|client/|shapes\.ts$|shapes/|texts\.ts$)`,
         reachable: true,
       },
     },

@@ -34,6 +34,7 @@ const tick = 1000;
 /** The moment now, on this device's clock, once a second. */
 const useNow = (): number => {
   const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line dm-bench/no-use-effect -- the device's clock, once a second
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), tick);
     return () => clearInterval(timer);

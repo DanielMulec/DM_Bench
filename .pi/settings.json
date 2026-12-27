@@ -23,6 +23,8 @@
         "claude-opus-5-5",
         "openai/*"
       ]
-    }
+    },
+    "worktreeSetupHook": "./scripts/setup-worktree.sh",
+    "worktreeSetupHookTimeoutMs": 180000
   }
 }

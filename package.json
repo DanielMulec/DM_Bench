@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "pnpm run check:static && pnpm run check:unused && pnpm run test",
-    "check:static": "effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts",
+    "check:static": "node scripts/check-install.ts && effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts",
     "check:unused": "knip",
     "dev": "node programs/shell/src/development-copy.ts",
     "prepare": "effect-tsgo vp config --no-agent && playwright install --only-shell chromium",
