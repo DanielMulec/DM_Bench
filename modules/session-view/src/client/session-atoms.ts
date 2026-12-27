@@ -3,6 +3,7 @@ import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type {
   AnswerRefusal,
+  TurnId,
   RequestAnswer,
   SendRefusal,
   SettingsChange,
@@ -35,6 +36,15 @@ export type NotAnswered =
 export type NotChanged =
   | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
   | ConnectionFailure;
+
+/**
+ * Where the diff panel stands: the Turn whose changes it shows, and the file it opened first,
+ * or null when it opened at every file.
+ */
+export interface PanelAt {
+  readonly turnId: TurnId;
+  readonly file: string | null;
+}
 
 const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
   const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
@@ -158,14 +168,34 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  return { record, pending, draft, send, stop, answer, settings, changeSettings };
+  const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
+  const changeLines = Atom.family((turnId: TurnId) =>
+    runtime.atom(
+      Effect.flatMap(connection, ({ client }) =>
+        client.ChangesOfTurn({ sessionId: ref.sessionId, turnId }),
+      ),
+    ),
+  );
+  return {
+    record,
+    pending,
+    draft,
+    send,
+    stop,
+    answer,
+    settings,
+    changeSettings,
+    panel,
+    changeLines,
+  };
 };
 
 /**
  * The atoms of one open Session. `record` and `settings` are followed while the Session is
  * shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
  * this page, also once the Host saved it; `send` takes a message off it only when
- * `SendMessage` fails or is cut off.
+ * `SendMessage` fails or is cut off. `panel` says where the diff panel stands, for the page's
+ * life; `changeLines` asks the Host for a Turn's lines while the panel shows them.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

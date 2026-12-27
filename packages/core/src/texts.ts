@@ -171,6 +171,22 @@ const english = {
   "session.changes.binary": "binary",
   "session.changes.showMore": "Show {count} more",
   "session.changes.showLess": "Show less",
+  "session.changes.show": "Show changes",
+  "session.changes.panel": "Changes",
+  "session.changes.close": "Close changes",
+  "session.changes.loading": "Reading the changes…",
+  "session.changes.binaryFile": "A binary file: there are no lines to show.",
+  "session.changes.cutFile": "The Host cut this file's lines at its limit.",
+  "session.changes.leftOut": "This file's lines did not fit the answer.",
+  "session.changes.unavailable": "These changes are no longer available.",
+  "session.changes.unreachable": "The changes could not be read: DM Bench cannot reach its Host.",
+  "session.changes.tryAgain": "Try again",
+  "fault.sidebar": "The sidebar ran into a problem.",
+  "fault.mainArea": "The Session ran into a problem.",
+  "fault.diffPanel": "The changes ran into a problem.",
+  "fault.goesOn": "The rest of DM Bench keeps working, and a running Turn goes on.",
+  "fault.retry": "Retry",
+  "fault.close": "Close",
 } as const;
 
 export type TextKey = keyof typeof english;

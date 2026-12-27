@@ -109,6 +109,36 @@ const snapshotsIn = (folder: string): number => {
     .filter((line) => line.length > 0).length;
 };
 
+/**
+ * Removes DM Bench's refs of the repository's Snapshots by hand, as a user might, and gives
+ * back each ref with the commit it pointed at.
+ */
+const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string]> => {
+  refuseOtherFolder(folder);
+  const refs = gitIn(folder, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dm-bench/")
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line): readonly [string, string] => {
+      const [ref = "", commit = ""] = line.split(" ");
+      return [ref, commit];
+    });
+  for (const [ref] of refs) {
+    gitIn(folder, "update-ref", "-d", ref);
+  }
+  return refs;
+};
+
+/** Points each ref at its commit again, as `removeSnapshots` gave them back. */
+const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, string]>) => {
+  refuseOtherFolder(folder);
+  for (const [ref, commit] of refs) {
+    if (!ref.startsWith("refs/dm-bench/")) {
+      throw new Error(`${ref} is no ref of DM Bench's.`);
+    }
+    gitIn(folder, "update-ref", ref, commit);
+  }
+};
+
 /** Removes every repository this file made. */
 export const endRepositories = (): void => {
   for (const folder of made) {
@@ -127,4 +157,10 @@ export const repositoryCommands = {
     apply(folder, changes);
   },
   snapshotsIn: (_context: unknown, folder: string) => snapshotsIn(folder),
+  removeSnapshots: (_context: unknown, folder: string) => removeSnapshots(folder),
+  restoreSnapshots: (
+    _context: unknown,
+    folder: string,
+    refs: ReadonlyArray<readonly [string, string]>,
+  ) => restoreSnapshots(folder, refs),
 };

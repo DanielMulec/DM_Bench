@@ -15,6 +15,7 @@ import {
 } from "./shapes/refusals.ts";
 import { RequestAnswer } from "./shapes/answers.ts";
 import { Project, SessionUpdate } from "./shapes/sessions.ts";
+import { ChangesUnavailable, TurnChangeLines } from "./shapes/snapshots.ts";
 import {
   BenchSettings,
   BenchSettingsChange,
@@ -116,6 +117,10 @@ export {
   LinesChanged,
   ChangedFile,
   TurnChanges,
+  FileLinesHeld,
+  FileLines,
+  TurnChangeLines,
+  ChangesUnavailable,
 } from "./shapes/snapshots.ts";
 export {
   TurnEndReason,
@@ -153,9 +158,10 @@ export {
  * deleting a Session, a Session gone from the list, and a Session's own subscription that
  * ends with "not found", version 19 the detail of a permission: what the tool call will do in
  * full, version 20 the change a permission's tool call will make to a file, line by line,
- * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes.
+ * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes, version 22
+ * the lines of a Turn's changes.
  */
-export const connectionVersion = 21;
+export const connectionVersion = 22;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -278,4 +284,16 @@ export const HostRpcs = RpcGroup.make(
    * before, is no error: nothing is done. No Receipt is kept.
    */
   Rpc.make("DeleteSession", { payload: { sessionId: SessionId } }),
+  /**
+   * The lines of each file the list of a Turn's changes holds, worked out from the Turn's two
+   * Snapshots each time it is asked. A file's lines are cut at 2,000 lines or 100,000
+   * characters; past 5 MB for the whole answer, the files after come without lines; a binary
+   * file comes without them. It answers that the changes are no longer available once the
+   * Turn's Snapshots are gone from the repository.
+   */
+  Rpc.make("ChangesOfTurn", {
+    payload: { sessionId: SessionId, turnId: TurnId },
+    success: TurnChangeLines,
+    error: Schema.Union([SessionNotFound, ChangesUnavailable]),
+  }),
 ).middleware(Access);

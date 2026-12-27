@@ -1,5 +1,5 @@
 import type { Atom } from "effect/reactivity";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 import type { OpenSession, WindowClient } from "../client.ts";
 import type { HarnessDescription } from "../shapes.ts";
@@ -8,6 +8,8 @@ export interface MainViewProps {
   readonly open: OpenSession;
   /** The Harness that sending a message reaches, or null when the Host has none. */
   readonly harness: HarnessDescription | null;
+  /** The Session's head, with its title and Project, which the view sets atop its column. */
+  readonly head: ReactNode;
 }
 
 /** What the Window offers a Module when it starts: its runtime, on which the Module makes its atoms. */

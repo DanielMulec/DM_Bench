@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { TurnId } from "./ids.ts";
+import { ChangeHunk } from "./requests.ts";
 
 const whyNoSnapshot = Schema.Literals(["notARepository", "gitMissing", "failed"]);
 
@@ -70,4 +72,39 @@ export class TurnChanges extends Schema.Class<TurnChanges, { readonly brand: uni
   fileCount: Schema.Int,
   added: Schema.Int,
   removed: Schema.Int,
+}) {}
+
+/**
+ * How much of a file's lines an answer holds: all of them; the first of them, as the Host cut
+ * the file at its limit; none, as they did not fit the answer; or none, as the file is binary.
+ */
+export const FileLinesHeld = Schema.Literals(["whole", "cut", "leftOut", "binary"]);
+export type FileLinesHeld = typeof FileLinesHeld.Type;
+
+/** The lines of one file a Turn changed, as runs of lines with their line numbers. */
+export class FileLines extends Schema.Class<FileLines, { readonly brand: unique symbol }>(
+  "FileLines",
+)({
+  path: Schema.String,
+  hunks: Schema.Array(ChangeHunk),
+  held: FileLinesHeld,
+}) {}
+
+/** The lines of each file the list of a Turn's changes holds, in the list's order. */
+export class TurnChangeLines extends Schema.Class<
+  TurnChangeLines,
+  { readonly brand: unique symbol }
+>("TurnChangeLines")({
+  files: Schema.Array(FileLines),
+}) {}
+
+/**
+ * The changes of a Turn are no longer available: its Snapshots are gone from the repository,
+ * the Turn had none, or the Host does not hold the Turn.
+ */
+export class ChangesUnavailable extends Schema.TaggedError<
+  ChangesUnavailable,
+  { readonly brand: unique symbol }
+>()("ChangesUnavailable", {
+  turnId: TurnId,
 }) {}

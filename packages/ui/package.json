@@ -12,6 +12,7 @@
     "./class-names": "./src/class-names.ts",
     "./code-block": "./src/code-block.tsx",
     "./diff": "./src/diff.tsx",
+    "./error-boundary": "./src/error-boundary.tsx",
     "./highlight": "./src/highlight.ts",
     "./icons": "./src/icons.ts",
     "./input": "./src/input.tsx",

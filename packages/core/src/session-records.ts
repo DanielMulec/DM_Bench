@@ -4,7 +4,14 @@ import { Database } from "./database/database.ts";
 import { Projects } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
 import { SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
-import type { SessionChange, SessionItem, SessionItemId, SessionUpdate } from "./shapes.ts";
+import type {
+  SessionChange,
+  SessionItem,
+  SessionItemId,
+  SessionUpdate,
+  Turn,
+  TurnId,
+} from "./shapes.ts";
 import { ItemIdTaken } from "./session-records/changes.ts";
 import type { Changes, ConversationWrite, ItemWrite } from "./session-records/changes.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
@@ -100,6 +107,8 @@ export class SessionRecords extends Context.Service<
       sessionId: SessionId,
       id: SessionItemId,
     ) => Effect.Effect<Option.Option<SessionItem>>;
+    /** The Turn with that id, as saved, if the Session holds one. */
+    readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
      * Closes what a run of the Host left open, as one change of each Session it touches: each
      * open Session Item as cancelled, each open Turn as ended because DM Bench stopped. A Turn
@@ -179,6 +188,12 @@ export class SessionRecords extends Context.Service<
       const item = (sessionId: SessionId, id: SessionItemId) =>
         statements.itemsOf({ sessionId, ids: [id] }).pipe(
           Effect.map((rows) => Option.map(Option.fromUndefinedOr(rows[0]), toItem)),
+          Effect.orDie,
+        );
+
+      const turn = (sessionId: SessionId, id: TurnId) =>
+        statements.turnsOf({ sessionId, ids: [id] }).pipe(
+          Effect.map((rows) => Option.map(Option.fromUndefinedOr(rows[0]), toTurn)),
           Effect.orDie,
         );
 
@@ -319,6 +334,7 @@ export class SessionRecords extends Context.Service<
         hasOpenTurn,
         hasOpenRequest,
         item,
+        turn,
         closeLeftOpen,
         remove,
       });

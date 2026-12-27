@@ -1,5 +1,5 @@
 import { text } from "@dm-bench/core/texts";
-import type { HarnessDescription } from "@dm-bench/core/shapes";
+import type { HarnessDescription, TurnId } from "@dm-bench/core/shapes";
 import {
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -55,11 +55,14 @@ export const TurnView = ({
   shown,
   harness,
   actions,
+  onShowChanges,
 }: {
   readonly shown: ShownTurn;
   /** The Harness that sending a message reaches, whose words a notice needs; null when none is. */
   readonly harness: HarnessDescription | null;
   readonly actions: NoticeActions;
+  /** Opens the diff panel at a Turn, with that file first, or null for every file. */
+  readonly onShowChanges: (turnId: TurnId, file: string | null) => void;
 }) => {
   const sentInto =
     harness === null
@@ -73,7 +76,7 @@ export const TurnView = ({
       </div>
     );
   }
-  const { changes, end } = shown.turn;
+  const { changes, end, id } = shown.turn;
   return (
     <div data-turn={shown.id} data-state="ended" className="flex flex-col pt-1">
       {shown.work.length === 0 ? null : (
@@ -93,7 +96,9 @@ export const TurnView = ({
         <AnswerTextItem key={item.id} item={item} />
       ))}
       {end === null ? null : <EndOfTurn end={end} harness={harness} actions={actions} />}
-      {changes === null || changes.files.length === 0 ? null : <ChangesCard changes={changes} />}
+      {changes === null || changes.files.length === 0 ? null : (
+        <ChangesCard changes={changes} onOpen={(file) => onShowChanges(id, file)} />
+      )}
     </div>
   );
 };

@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 
 import { BenchSettingsStore } from "./bench-settings.ts";
+import { makeChangeLines } from "./change-lines.ts";
 import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
@@ -197,6 +198,7 @@ export const startHost = Effect.fn("startHost")(function* (
       const sending = yield* Sending;
       const settings = yield* Settings;
       const benchSettings = yield* BenchSettingsStore;
+      const changeLines = yield* makeChangeLines;
       return HostRpcs.of({
         DescribeHost: () => identity.describe,
         OpenList: () => projects.openList,
@@ -213,6 +215,7 @@ export const startHost = Effect.fn("startHost")(function* (
         OpenBenchSettings: () => benchSettings.open,
         ChangeBenchSettings: (change) => benchSettings.change(change),
         DeleteSession: ({ sessionId }) => sending.delete(sessionId),
+        ChangesOfTurn: ({ sessionId, turnId }) => changeLines(sessionId, turnId),
       });
     }),
   );

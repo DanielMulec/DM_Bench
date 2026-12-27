@@ -28,7 +28,8 @@ class IndexFileFailed extends Data.TaggedError("IndexFileFailed")<{
   readonly cause: unknown;
 }> {}
 
-const refOf = ({ sessionId, side, turnId }: Omit<SnapshotPlace, "folder">): string =>
+/** The ref that points at a Snapshot, under a name of DM Bench's own. */
+export const refOf = ({ sessionId, side, turnId }: Omit<SnapshotPlace, "folder">): string =>
   `refs/dm-bench/snapshots/${sessionId}/${turnId}/${side}`;
 
 const refusedAsOutsideAWorkTree = (failed: GitFailed) =>

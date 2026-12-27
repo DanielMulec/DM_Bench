@@ -10,6 +10,7 @@ import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/cor
 import { text } from "@dm-bench/core/texts";
 import { Allow, SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
+import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -40,6 +41,11 @@ declare module "vite-plus/test/browser" {
     makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
     snapshotsIn: (folder: string) => Promise<number>;
+    removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
+    restoreSnapshots: (
+      folder: string,
+      refs: ReadonlyArray<readonly [string, string]>,
+    ) => Promise<void>;
   }
 }
 
@@ -76,6 +82,8 @@ const shell: {
   picking: Promise<void>;
   /** How many times the page asked the folder picker. */
   pickerAsked: number;
+  /** The surfaces that throw while they draw, as the page reads them on each draw. */
+  throwing: Array<string>;
 } = {
   host: undefined,
   picks: [],
@@ -88,6 +96,7 @@ const shell: {
   storageBreaks: false,
   picking: Promise.resolve(),
   pickerAsked: 0,
+  throwing: [],
 };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
@@ -147,6 +156,7 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   shell.following.clear();
   shell.clicking.clear();
   Reflect.set(child, shellChannelName, standIn);
+  Reflect.set(child, surfacesThrowingName, shell.throwing);
   // As a browser whose storage is turned off answers every use of it.
   if (shell.storageBreaks) {
     Object.defineProperty(child, "localStorage", {
@@ -177,6 +187,7 @@ afterEach(async () => {
   localStorage.clear();
   shell.picking = Promise.resolve();
   shell.pickerAsked = 0;
+  shell.throwing = [];
   await commands.endHosts();
 });
 
@@ -3841,7 +3852,7 @@ const turnChangingFiles = async (files: Readonly<Record<string, string>>, change
   await commands.changeRepository(folder, changes);
   const playUntil = playUntilIn(host, sessionId);
   await playUntil((saved) => (saved.turns[0]?.changes ?? null) !== null);
-  return { ...opened, folder, host };
+  return { ...opened, folder, host, playUntil };
 };
 
 const changesCardIn = (window: FrameLocator, files: string | RegExp) =>
@@ -3852,8 +3863,8 @@ const fileRowsOf = (all: (selector: string) => ReadonlyArray<Element>, files: st
   all(`section[aria-label="${files}"] li`).map((row) => row.textContent);
 
 describe("the card of the files a Turn changed", () => {
-  it("shows the files under the answer: four, then Show 2 more and Show less; no Show changes, and rows that do nothing", async () => {
-    const { address, all, window } = await turnChangingFiles(
+  it("shows the files under the answer: four, then Show 2 more and Show less, with Show changes", async () => {
+    const { all, window } = await turnChangingFiles(
       {
         "src/app.ts": "one\ntwo\nthree\n",
         "README.md": "# App\n",
@@ -3883,17 +3894,12 @@ describe("the card of the files a Turn changed", () => {
         "old/notes.txtdeleted+0−3",
         "src/app.ts+2−1",
       ]);
-    expect(all(`section[aria-label="${head}"] > div`)[0]?.textContent).toBe(`${head}+6−4`);
-    expect(all(`section[aria-label="${head}"] button`).map((button) => button.textContent)).toEqual(
-      [text("session.changes.showMore", { count: "2" })],
+    expect(all(`section[aria-label="${head}"] > div`)[0]?.textContent).toBe(
+      `${head}+6−4${text("session.changes.show")}`,
     );
     // The card follows the answer and the Turn's end in the conversation.
     expect(all("[data-turn]").at(-1)?.lastElementChild?.getAttribute("aria-label")).toBe(head);
 
-    const addressBefore = address();
-    await card.getByRole("listitem").first().click();
-    expect(fileRowsOf(all, head)).toHaveLength(4);
-    expect(address()).toBe(addressBefore);
     await card
       .getByRole("button", { name: text("session.changes.showMore", { count: "2" }) })
       .click();
@@ -3932,5 +3938,223 @@ describe("the card of the files a Turn changed", () => {
 
     await expect.element(answerIn(window)).toBeVisible();
     expect(changesCardIn(window, /files? changed/u).query()).toBeNull();
+  });
+});
+
+const panelIn = (window: FrameLocator) =>
+  window.getByRole("complementary", { name: text("session.changes.panel") });
+
+/** Each part of the open diff panel: its file and whether it is open. */
+const panelPartsOf = (all: (selector: string) => ReadonlyArray<Element>) =>
+  all("aside [data-file]").map(
+    (part) =>
+      `${part.getAttribute("data-file")} ${part.querySelector("button")?.getAttribute("aria-expanded")}`,
+  );
+
+/** The lines a part of the panel draws, each with its number and sign. */
+const panelLinesOf = (all: (selector: string) => ReadonlyArray<Element>, path: string) =>
+  all(`aside [data-file="${path}"] [data-slot=diff-line]`).map((line) =>
+    line.textContent.replaceAll(/\s+/gu, " ").trim(),
+  );
+
+/** Where an element's top and bottom stand in its page. */
+const edges = (element: Element | null | undefined) => {
+  const box = element?.getBoundingClientRect();
+  return [box?.top, box?.bottom];
+};
+
+const numberedLines = (count: number, word: string) =>
+  Array.from({ length: count }, (_, at) => `${word} ${at + 1}\n`).join("");
+
+describe("the diff panel", () => {
+  it("Show changes opens it beside the conversation with every file's part open, each with its lines and numbers; it closes from its own control and the conversation stays as it was", async () => {
+    const { all, items, window } = await turnChangingFiles(
+      { "src/app.ts": "one\ntwo\nthree\n", "old.txt": "gone\n" },
+      { write: { "src/app.ts": "one\n2\nthree\n", "new.md": "# New\n" }, remove: ["old.txt"] },
+    );
+    const before = items();
+
+    await window.getByRole("button", { name: text("session.changes.show") }).click();
+
+    await expect.element(panelIn(window)).toBeVisible();
+    await expect
+      .poll(() => panelPartsOf(all))
+      .toEqual(["new.md true", "old.txt true", "src/app.ts true"]);
+    await expect
+      .poll(() => panelLinesOf(all, "src/app.ts"))
+      .toEqual(["1 one", "2−two", "2+2", "3 three"]);
+    expect(panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
+    expect(panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
+    // The panel's head stands level with the Session's.
+    const [sessionHead] = all("header");
+    const panelHead = all("aside h2")[0]?.parentElement;
+    expect(edges(panelHead)).toEqual(edges(sessionHead));
+    expect(edges(sessionHead)).toEqual([0, 48]);
+
+    await panelIn(window)
+      .getByRole("button", { name: text("session.changes.close") })
+      .click();
+
+    await expect.poll(() => panelIn(window).query()).toBeNull();
+    expect(items()).toEqual(before);
+    await expect.element(answerIn(window)).toBeVisible();
+  });
+
+  it("a click on a file in the card opens it with that file first and open and the others folded; a part folds and opens from its head, and a long part shows 90 lines and the rest on its control", async () => {
+    const { all, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n", "long.txt": numberedLines(120, "line"), "z.txt": "z\n" } },
+    );
+
+    await changesCardIn(window, "3 files changed")
+      .getByRole("button", { name: /^long\.txt/u })
+      .click();
+
+    await expect
+      .poll(() => panelPartsOf(all))
+      .toEqual(["long.txt true", "a.txt false", "z.txt false"]);
+    await expect.poll(() => panelLinesOf(all, "long.txt").length).toBe(90);
+    await panelIn(window)
+      .getByRole("button", { name: text("session.diff.showAll", { lines: "120" }) })
+      .click();
+    await expect.poll(() => panelLinesOf(all, "long.txt").length).toBe(120);
+    expect(panelLinesOf(all, "long.txt").at(-1)).toBe("120+line 120");
+
+    await panelIn(window)
+      .getByRole("button", { name: /^long\.txt/u })
+      .click();
+    await panelIn(window)
+      .getByRole("button", { name: /^a\.txt/u })
+      .click();
+
+    await expect
+      .poll(() => panelPartsOf(all))
+      .toEqual(["long.txt false", "a.txt true", "z.txt false"]);
+    expect(panelLinesOf(all, "long.txt")).toEqual([]);
+    expect(panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
+  });
+
+  it("says so in place for a binary file and a file the Host cut, and in the panel's place when the changes are no longer available, and Try again asks the Host again", async () => {
+    const { all, folder, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "many.txt": numberedLines(2100, "row") }, binary: ["logo.png"] },
+    );
+    const refs = await commands.removeSnapshots(folder);
+
+    await window.getByRole("button", { name: text("session.changes.show") }).click();
+
+    await expect
+      .element(panelIn(window).getByText(text("session.changes.unavailable")))
+      .toBeVisible();
+    await commands.restoreSnapshots(folder, refs);
+    await panelIn(window)
+      .getByRole("button", { name: text("session.changes.tryAgain") })
+      .click();
+
+    await expect.poll(() => panelPartsOf(all)).toEqual(["logo.png true", "many.txt true"]);
+    await expect
+      .element(panelIn(window).getByText(text("session.changes.binaryFile")))
+      .toBeVisible();
+    await expect.element(panelIn(window).getByText(text("session.changes.cutFile"))).toBeVisible();
+    await panelIn(window)
+      .getByRole("button", { name: text("session.diff.showAll", { lines: "2000" }) })
+      .click();
+    await expect.poll(() => panelLinesOf(all, "many.txt").length).toBe(2000);
+  });
+
+  it("stays as it is while a Turn runs in the Session", async () => {
+    const { all, host, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n", "b.txt": "b\n" } },
+    );
+    await changesCardIn(window, "2 files changed")
+      .getByRole("button", { name: /^b\.txt/u })
+      .click();
+    await panelIn(window)
+      .getByRole("button", { name: /^a\.txt/u })
+      .click();
+    await expect.poll(() => panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
+
+    await sendIn(window, await commands.recordedMessage());
+    await expect.poll(() => all("[data-state=running]").length).toBe(1);
+    await commands.advanceClock(host.url, 100);
+
+    expect(panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
+    expect(panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
+  });
+});
+
+describe("the fault boundaries", () => {
+  it("a child that throws in the sidebar shows the soft message with Retry there, while the open Session still takes a message; Retry draws the sidebar again once it no longer throws", async () => {
+    shell.throwing = ["sidebar"];
+    const { all, playUntil, window } = await sessionInWindow();
+
+    await expect.element(window.getByText(text("fault.sidebar"))).toBeVisible();
+    expect(sidebarIn(window).query()).toBeNull();
+    await sendIn(window, await commands.recordedMessage());
+    await playUntil(turnEnded);
+    await expect.element(answerIn(window)).toBeVisible();
+
+    shell.throwing.splice(0);
+    await window.getByRole("button", { name: text("fault.retry") }).click();
+
+    await expect.element(sidebarIn(window)).toBeVisible();
+    expect(all("[data-session]")).toHaveLength(1);
+  });
+
+  it("a child that throws in the main area shows the soft message with Retry there, while the sidebar still lists and opens Sessions; Retry draws it again", async () => {
+    shell.throwing = ["mainArea"];
+    const host = await startHost();
+    const [first, second] = await startSessions(host, [app, site]);
+    const { address, all, window } = openWindow(addressOf(await hostIdOf(host), first?.id ?? ""));
+
+    await expect.element(window.getByText(text("fault.mainArea"))).toBeVisible();
+    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.poll(() => all("[data-session]").length).toBe(2);
+    await rowOfProject(window, "site").click();
+    await expect.poll(() => sessionIdIn(address())).toBe(second?.id);
+    expect(rowIn(all, second?.id ?? "")?.open).toBe(true);
+
+    shell.throwing.splice(0);
+    await window.getByRole("button", { name: text("fault.retry") }).click();
+
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+  });
+
+  it("a child that throws in the diff panel shows the soft message with Retry and Close there, while the conversation beside it goes on; Close closes the panel, and Retry draws it again", async () => {
+    shell.throwing = ["diffPanel"];
+    const { all, playUntil, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" } },
+    );
+
+    await window.getByRole("button", { name: text("session.changes.show") }).click();
+
+    await expect.element(panelIn(window).getByText(text("fault.diffPanel"))).toBeVisible();
+    await expect
+      .element(panelIn(window).getByRole("button", { name: text("fault.retry") }))
+      .toBeVisible();
+    await sendIn(window, await commands.recordedMessage());
+    await playUntil(
+      (saved) => saved.turns.length === 2 && saved.turns.every((turn) => turn.end !== null),
+    );
+    await expect.poll(() => all("[data-turn][data-state=ended]").length).toBe(2);
+    await panelIn(window)
+      .getByRole("button", { name: text("fault.close") })
+      .click();
+    await expect.poll(() => panelIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).toBeVisible();
+
+    await changesCardIn(window, "1 file changed")
+      .getByRole("button", { name: text("session.changes.show") })
+      .click();
+    await expect.element(panelIn(window).getByText(text("fault.diffPanel"))).toBeVisible();
+    shell.throwing.splice(0);
+    await panelIn(window)
+      .getByRole("button", { name: text("fault.retry") })
+      .click();
+
+    await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
   });
 });

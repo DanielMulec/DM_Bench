@@ -1,5 +1,6 @@
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
+import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
 import { FolderIcon, FolderPlusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
 import {
   Sidebar as SidebarFrame,
@@ -250,9 +251,9 @@ const SessionFrame = ({
   readonly MainView: FrameProps["MainView"];
   readonly open: OpenSession;
   readonly harness: HarnessDescription | null;
-}) => (
-  <>
-    <header className="flex h-12 shrink-0 items-center gap-3 px-4">
+}) => {
+  const head = (
+    <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
       <h1 className="min-w-0 truncate text-sm font-medium">{titleOf(open.session)}</h1>
       <h2
         aria-label={text("frame.openProject")}
@@ -263,13 +264,22 @@ const SessionFrame = ({
         {folderNameOf(open.project)}
       </h2>
     </header>
-    <main aria-label={text("frame.mainArea")} className="min-h-0 flex-1">
-      {MainView === undefined ? null : (
-        <MainView key={sessionKey(open.session.ref)} open={open} harness={harness} />
-      )}
+  );
+  return (
+    <main aria-label={text("frame.mainArea")} className="flex min-h-0 flex-1 flex-col">
+      <ErrorBoundary
+        key={sessionKey(open.session.ref)}
+        surface="mainArea"
+        message={text("fault.mainArea")}
+        detail={text("fault.goesOn")}
+        retry={text("fault.retry")}
+        className="flex-1"
+      >
+        {MainView === undefined ? head : <MainView open={open} harness={harness} head={head} />}
+      </ErrorBoundary>
     </main>
-  </>
-);
+  );
+};
 
 const NoSessionOpen = () => (
   <main
@@ -303,13 +313,21 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
         }
         return (
           <div className="flex min-h-0 flex-1">
-            <Sidebar
-              atoms={atoms}
-              projects={projects}
-              harness={state.harness}
-              open={state.open}
-              seen={seenSession(state, inFront)}
-            />
+            <ErrorBoundary
+              surface="sidebar"
+              message={text("fault.sidebar")}
+              detail={text("fault.goesOn")}
+              retry={text("fault.retry")}
+              className="w-64 shrink-0 border-r border-sidebar-border bg-sidebar"
+            >
+              <Sidebar
+                atoms={atoms}
+                projects={projects}
+                harness={state.harness}
+                open={state.open}
+                seen={seenSession(state, inFront)}
+              />
+            </ErrorBoundary>
             <div className="flex min-w-0 flex-1 flex-col">
               {Option.isSome(open) ? (
                 <SessionFrame MainView={MainView} open={open.value} harness={state.harness} />

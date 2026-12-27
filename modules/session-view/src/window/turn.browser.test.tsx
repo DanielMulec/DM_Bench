@@ -96,6 +96,7 @@ const draw = (
       }}
       harness={described}
       actions={{ startSession: () => {}, starting: false }}
+      onShowChanges={() => {}}
     />,
   );
   return container;

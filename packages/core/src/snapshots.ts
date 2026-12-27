@@ -2,10 +2,20 @@ import { Context, Effect, Layer, Option, Semaphore } from "effect";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { NoSnapshot } from "./shapes.ts";
-import type { SnapshotOutcome, SnapshotTaken, TurnChanges } from "./shapes.ts";
-import { capture, changesBetween } from "./snapshots/capture.ts";
-import type { SnapshotPlace } from "./snapshots/capture.ts";
+import { ChangesUnavailable, NoSnapshot } from "./shapes.ts";
+import type {
+  ChangedFile,
+  SessionId,
+  SnapshotOutcome,
+  SnapshotTaken,
+  TurnChangeLines,
+  TurnChanges,
+  TurnId,
+} from "./shapes.ts";
+import { capture, changesBetween, refOf } from "./snapshots/capture.ts";
+import type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
+import { git } from "./snapshots/git.ts";
+import { linesBetween } from "./snapshots/lines.ts";
 
 export type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
 
@@ -30,6 +40,34 @@ const listBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken
     ),
   );
 
+/** A Turn of a Session in a Working Folder, whose two Snapshots a list of changes was made of. */
+export interface TurnOfFolder {
+  readonly folder: string;
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId;
+  readonly before: SnapshotTaken;
+  readonly after: SnapshotTaken;
+}
+
+// The objects of a Snapshot whose ref is gone stay until Git's own cleanup
+// (https://git-scm.com/docs/git-gc); the Snapshot counts as gone with its ref (#63).
+const stillThere = (turn: TurnOfFolder, side: TurnSide) => {
+  const args = ["rev-parse", "--verify", "--quiet", `${refOf({ ...turn, side })}^{commit}`];
+  return git(turn.folder, args).pipe(
+    Effect.map((printed) => printed.trim() === turn[side].commit),
+    Effect.orElseSucceed(() => false),
+  );
+};
+
+const linesOfTurn = (turn: TurnOfFolder, files: ReadonlyArray<ChangedFile>) =>
+  Effect.gen(function* () {
+    const unavailable = new ChangesUnavailable({ turnId: turn.turnId });
+    if (!(yield* stillThere(turn, "before")) || !(yield* stillThere(turn, "after"))) {
+      return yield* unavailable;
+    }
+    return yield* linesBetween(turn.folder, turn.before, turn.after, files);
+  });
+
 /**
  * The Snapshots of Working Folders, kept in each Project's own Git repository (ADR 0033).
  * Captures in one folder run one at a time. What fails goes to the log, and nothing of it is
@@ -46,6 +84,14 @@ export class Snapshots extends Context.Service<
       before: SnapshotTaken,
       after: SnapshotTaken,
     ) => Effect.Effect<Option.Option<TurnChanges>>;
+    /**
+     * The lines of each of the files from the Turn's Snapshot before to the one after, or that
+     * they are no longer available, as the Turn's refs are gone.
+     */
+    readonly linesOf: (
+      turn: TurnOfFolder,
+      files: ReadonlyArray<ChangedFile>,
+    ) => Effect.Effect<TurnChangeLines, ChangesUnavailable>;
   }
 >()("dm-bench/core/Snapshots") {
   static readonly layer = (dataFolder: string) =>
@@ -88,7 +134,11 @@ export class Snapshots extends Context.Service<
             ),
           );
 
-        return Snapshots.of({ capture: captureOne, changesBetween: listBetween });
+        return Snapshots.of({
+          capture: captureOne,
+          changesBetween: listBetween,
+          linesOf: linesOfTurn,
+        });
       }),
     );
 }

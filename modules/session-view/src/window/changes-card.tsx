@@ -19,34 +19,53 @@ const markOf = (file: ChangedFile): string | null => {
   }
 };
 
-const FileRow = ({ file }: { readonly file: ChangedFile }) => {
+/** What a file's counts show: its lines added and removed, or that it is binary. */
+export const FileCounts = ({ file }: { readonly file: ChangedFile }) =>
+  file.lines === null ? (
+    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+      {text("session.changes.binary")}
+    </span>
+  ) : (
+    <LineCounts className="ml-auto" added={file.lines.added} removed={file.lines.removed} />
+  );
+
+const FileRow = ({ file, onOpen }: { readonly file: ChangedFile; readonly onOpen: () => void }) => {
   const { folder, name } = pathParts(file.path);
   const mark = markOf(file);
   return (
-    <li className="flex min-h-9 w-full items-center gap-2 px-3.5 text-left text-[13px] hover:bg-muted/50 max-md:min-h-11">
-      <span className="min-w-0 truncate">
-        <span className="text-muted-foreground">{folder}</span>
-        {name}
-      </span>
-      {mark === null ? null : (
-        <span className="shrink-0 text-xs text-muted-foreground">{mark}</span>
-      )}
-      {file.lines === null ? (
-        <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-          {text("session.changes.binary")}
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-h-9 w-full items-center gap-2 px-3.5 text-left text-[13px] hover:bg-muted/50 max-md:min-h-11"
+      >
+        <span className="min-w-0 truncate">
+          <span className="text-muted-foreground">{folder}</span>
+          {name}
         </span>
-      ) : (
-        <LineCounts className="ml-auto" added={file.lines.added} removed={file.lines.removed} />
-      )}
+        {mark === null ? null : (
+          <span className="shrink-0 text-xs text-muted-foreground">{mark}</span>
+        )}
+        <FileCounts file={file} />
+      </button>
     </li>
   );
 };
 
 /**
  * The card of the files a Turn changed, under its answer: how many and the lines added and
- * removed over all of them, then the first four files and the rest behind "Show N more".
+ * removed over all of them, with "Show changes", which opens the diff panel at every file,
+ * then the first four files, each of which opens it at that file, and the rest behind "Show N
+ * more".
  */
-export const ChangesCard = ({ changes }: { readonly changes: TurnChanges }) => {
+export const ChangesCard = ({
+  changes,
+  onOpen,
+}: {
+  readonly changes: TurnChanges;
+  /** Opens the diff panel at the Turn, with that file first, or null for every file. */
+  readonly onOpen: (file: string | null) => void;
+}) => {
   const [all, setAll] = useState(false);
   const { files } = changes;
   const shown = all ? files : files.slice(0, filesBeforeShowMore);
@@ -59,10 +78,18 @@ export const ChangesCard = ({ changes }: { readonly changes: TurnChanges }) => {
       <div className="flex min-h-12 items-center gap-2.5 px-3.5">
         <span className="text-sm font-medium">{head}</span>
         <LineCounts added={changes.added} removed={changes.removed} />
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-auto min-h-8"
+          onClick={() => onOpen(null)}
+        >
+          {text("session.changes.show")}
+        </Button>
       </div>
       <ul className="border-t py-1">
         {shown.map((file) => (
-          <FileRow key={file.path} file={file} />
+          <FileRow key={file.path} file={file} onOpen={() => onOpen(file.path)} />
         ))}
       </ul>
       {files.length > filesBeforeShowMore ? (

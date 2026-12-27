@@ -4,6 +4,7 @@ import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { Allow, Deny, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
+import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
@@ -29,6 +30,11 @@ declare module "vite-plus/test/browser" {
     makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
     snapshotsIn: (folder: string) => Promise<number>;
+    removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
+    restoreSnapshots: (
+      folder: string,
+      refs: ReadonlyArray<readonly [string, string]>,
+    ) => Promise<void>;
   }
 }
 
@@ -38,7 +44,10 @@ const app = "/Users/someone/code/dm-bench";
 const site = "/Users/someone/code/weather-station";
 const recipes = "/Users/someone/code/recipe-box";
 
-const shell: { host: RunningHost | undefined } = { host: undefined };
+const shell: { host: RunningHost | undefined; throwing: Array<string> } = {
+  host: undefined,
+  throwing: [],
+};
 const standIn: ShellChannel = {
   hostAddress: async () => {
     if (shell.host === undefined) {
@@ -56,11 +65,13 @@ const standIn: ShellChannel = {
 };
 Reflect.set(globalThis, installShellName, (child: Window) => {
   Reflect.set(child, shellChannelName, standIn);
+  Reflect.set(child, surfacesThrowingName, shell.throwing);
 });
 
 afterEach(async () => {
   document.body.replaceChildren();
   shell.host = undefined;
+  shell.throwing = [];
   localStorage.clear();
   await commands.endHosts();
 });
@@ -231,6 +242,72 @@ const workedLineIn = (opened: OpenedWindow) =>
 
 const lines = (count: number, word: string) =>
   Array.from({ length: count }, (_, index) => `${word} ${index + 1}`).join("\n");
+
+/**
+ * A Session in a new repository named dm-bench, whose one Turn changes the files as
+ * `changes` says, played until the list of its changes is saved.
+ */
+const turnChanging = async (
+  files: Readonly<Record<string, string>>,
+  changes: FileChanges,
+  title = "Tests for the scripts and a docs site",
+) => {
+  const recording = "plain-text-answer";
+  const folder = await commands.makeRepository(files, "dm-bench");
+  const host = await startHost({ recording });
+  const id = await startSession(host, folder, recording);
+  await rename(host, id, title);
+  const opened = openWindow(await addressOf(host, id));
+  await sendTo(host, id, await commands.recordedMessage(recording));
+  await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+  await commands.changeRepository(folder, changes);
+  await playUntil(host, id, (saved) => (saved.turns[0]?.changes ?? null) !== null);
+  await expect
+    .element(opened.window.getByRole("region", { name: /files? changed/u }))
+    .toBeVisible();
+  return { folder, host, id, opened };
+};
+
+const pythonTest = [
+  '"""Tests for scripts/check-records.py. Standard library only, and gh is never called.',
+  "",
+  "Run from the repo root: python3 -m unittest discover -s scripts/tests",
+  '"""',
+  "import contextlib",
+  "import importlib.util",
+  "import io",
+  "import json",
+  "import os",
+  "import pathlib",
+  "import sys",
+  "import tempfile",
+  "import time",
+  "import unittest",
+  "from unittest import mock",
+  "",
+  'SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check-records.py"',
+  "# The file name has a hyphen, so it cannot be imported by name.",
+  'spec = importlib.util.spec_from_file_location("check_records", SCRIPT)',
+  "records = importlib.util.module_from_spec(spec)",
+  "spec.loader.exec_module(records)",
+  "",
+  "",
+  'def ticket(title, state="OPEN", body="", comments=()):',
+  '    return {"title": title, "state": state, "body": body, "comments": list(comments)}',
+  "",
+  "",
+  'def comment(body="Done.", created="2026-03-05T12:00:00Z"):',
+  '    return {"body": body, "createdAt": created}',
+  "",
+  "",
+  "class TrackerTest(unittest.TestCase):",
+  "    def setUp(self):",
+  "        # The resolution date is compared in local time, so pin the time zone.",
+  "        self.addCleanup(time.tzset)",
+  '        patcher = mock.patch.dict(os.environ, {"TZ": "UTC"})',
+  "        patcher.start()",
+  "        self.addCleanup(patcher.stop)",
+].join("\n");
 
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
@@ -544,5 +621,81 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(showLess).toBeVisible();
     await userEvent.unhover(showLess);
     await shoot(opened, "27-changes-card-whole");
+  });
+  it("the diff panel open beside the card", async () => {
+    const { opened } = await turnChanging(
+      { "scripts/check-records.py": `${lines(40, "check")}\n` },
+      {
+        write: {
+          "scripts/tests/test_check_records.py": `${pythonTest}\n${lines(222, "    pass  #")}\n`,
+          "scripts/README.md": `${lines(70, "line")}\n`,
+        },
+      },
+    );
+    await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
+    const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
+    await expect
+      .element(panel.getByRole("button", { name: /^scripts\/README\.md/u }))
+      .toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "28-changes-panel");
+  });
+
+  it("the diff panel's parts for a binary file, a cut file and lines that came cut", async () => {
+    const { opened } = await turnChanging(
+      { "src/app.ts": `${lines(10, "const line =")}\n` },
+      {
+        write: {
+          "src/app.ts": `${lines(130, "const line =")}\n`,
+          "data/huge.csv": `${Array.from({ length: 30 }, (_, row) => `${row + 1},${"x".repeat(5000)}`).join("\n")}\n`,
+        },
+        binary: ["assets/logo.png"],
+      },
+      "A binary file and two long ones",
+    );
+    await opened.window.getByRole("button", { name: /^data\/huge\.csv/u }).click();
+    const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
+    await expect.element(panel.getByRole("button", { name: /^data\/huge\.csv/u })).toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "29-changes-panel-from-a-file");
+    for (const name of ["assets/logo.png", "src/app.ts"]) {
+      await panel.getByRole("button", { name: new RegExp(`^${name}`, "u") }).click();
+    }
+    await panel.getByRole("button", { name: /^data\/huge\.csv/u }).click();
+    await userEvent.unhover(panel);
+    await shoot(opened, "30-changes-panel-binary-and-long");
+  });
+
+  it("the diff panel when the changes are no longer available", async () => {
+    const { folder, opened } = await turnChanging(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" } },
+      "Changes whose Snapshots are gone",
+    );
+    await commands.removeSnapshots(folder);
+    await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
+    await expect
+      .element(opened.window.getByText(text("session.changes.unavailable")))
+      .toBeVisible();
+    await shoot(opened, "31-changes-unavailable");
+  });
+
+  it("the soft message of a fault in the sidebar", async () => {
+    shell.throwing = ["sidebar"];
+    const { opened } = await oneSession("plain-text-answer", "A Session beside a broken sidebar");
+    await expect.element(opened.window.getByText(text("fault.sidebar"))).toBeVisible();
+    await shoot(opened, "32-fault-sidebar");
+  });
+
+  it("the soft message of a fault in the diff panel", async () => {
+    shell.throwing = ["diffPanel"];
+    const { opened } = await turnChanging(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n", "b.txt": "b\n" } },
+      "A Session beside a broken diff panel",
+    );
+    await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
+    await expect.element(opened.window.getByText(text("fault.diffPanel"))).toBeVisible();
+    await shoot(opened, "33-fault-diff-panel");
   });
 });

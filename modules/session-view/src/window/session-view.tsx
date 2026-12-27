@@ -10,6 +10,7 @@ import type {
   SessionItem,
   SessionItemId,
   SettingsChange,
+  TurnId,
 } from "@dm-bench/core/shapes";
 import { startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
@@ -28,6 +29,7 @@ import type { ConnectionFailure, NotAnswered, NotChanged, NotSent, ShownEntry } 
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
+import { SessionColumns } from "./session-columns.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
 
@@ -35,17 +37,19 @@ const Entry = ({
   entry,
   harness,
   actions,
+  onShowChanges,
 }: {
   readonly entry: ShownEntry;
   readonly harness: MainViewProps["harness"];
   readonly actions: NoticeActions;
+  readonly onShowChanges: (turnId: TurnId, file: string | null) => void;
 }) =>
   entry._tag === "Message" ? (
     <Bubble id={entry.id} state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}>
       {entry.text}
     </Bubble>
   ) : (
-    <TurnView shown={entry} harness={harness} actions={actions} />
+    <TurnView shown={entry} harness={harness} actions={actions} onShowChanges={onShowChanges} />
   );
 
 /** A Client Request of the message box or of a request card that was not carried out, and why. */
@@ -122,7 +126,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     ),
   );
 
-  const SessionView = ({ open, harness }: MainViewProps) => {
+  const SessionView = ({ open, harness, head }: MainViewProps) => {
     const atoms = atomsOf(open.session.ref);
     const record = AsyncResult.getOrElse(useAtomValue(atoms.record), () => undefined);
     const pending = useAtomValue(atoms.pending);
@@ -137,6 +141,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
     const [draft, setDraft] = useAtom(atoms.draft);
+    const [panelAt, setPanelAt] = useAtom(atoms.panel);
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
@@ -231,7 +236,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
 
     return (
-      <div className="flex h-full flex-col">
+      <SessionColumns
+        head={head}
+        at={panelAt}
+        turns={record?.turns ?? []}
+        linesOf={atoms.changeLines}
+        onClose={() => setPanelAt(null)}
+      >
         <MessageScroller
           aria-label={text("session.items")}
           className="flex-1"
@@ -240,7 +251,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           followKey={`${sendAttempts} ${lastShownRequest ?? ""}`}
         >
           {shownSession(record, pending).map((entry) => (
-            <Entry key={entry.id} entry={entry} harness={harness} actions={actions} />
+            <Entry
+              key={entry.id}
+              entry={entry}
+              harness={harness}
+              actions={actions}
+              onShowChanges={(turnId, file) => setPanelAt({ turnId, file })}
+            />
           ))}
         </MessageScroller>
         <form
@@ -288,7 +305,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             />
           )}
         </form>
-      </div>
+      </SessionColumns>
     );
   };
 

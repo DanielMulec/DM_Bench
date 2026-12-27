@@ -10,8 +10,14 @@ import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { coreMigrations, databaseFileName, startHost } from "@dm-bench/core/host";
 import type { RunningHost } from "@dm-bench/core/host";
-import { NoSnapshot, SessionId, SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionUpdate, Turn } from "@dm-bench/core/shapes";
+import {
+  ChangesUnavailable,
+  NoSnapshot,
+  SessionId,
+  SessionItemId,
+  TurnId,
+} from "@dm-bench/core/shapes";
+import type { SessionUpdate, TurnChangeLines, Turn } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
@@ -220,7 +226,7 @@ const turnIn = Effect.fnUntraced(function* (
   if (options.listed !== false) {
     yield* untilAfterSnapshot(follower);
   }
-  return { dataFolder, sessionId, follower, turn: lastTurn(follower.updates) };
+  return { client, dataFolder, sessionId, follower, turn: lastTurn(follower.updates) };
 });
 
 const listOf = (turn: Turn | undefined) =>
@@ -601,6 +607,149 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
       assert.strictEqual(saved?.end?.reason, "completed");
       assert.isNull(saved?.snapshots ?? null);
       assert.isNull(saved?.changes ?? null);
+    }),
+  );
+});
+
+/** Each file of an answer with its runs of lines, each line as its sign and its text. */
+const linesIn = (answer: TurnChangeLines) =>
+  answer.files.map((file) => ({
+    path: file.path,
+    held: file.held,
+    hunks: file.hunks.map((hunk) => [
+      hunk.oldStart,
+      hunk.newStart,
+      hunk.lines.map((line) => `${line.sign}${line.text}`),
+    ]),
+  }));
+
+const numbered = (count: number, line: (at: number) => string) =>
+  Array.from({ length: count }, (_, at) => `${line(at)}\n`).join("");
+
+describe("the lines of a Turn's changes", () => {
+  it.effect(
+    "come for a new, a changed and a deleted file with their line numbers, and without lines for a binary one",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository({
+          ...committed,
+          "long.txt": numbered(20, (at) => `line ${at + 1}`),
+        });
+
+        const { client, sessionId, turn } = yield* turnIn(folder, () => {
+          writeFileSync(join(folder, "a.txt"), "one\n2\nthree\n");
+          rmSync(join(folder, "c.txt"));
+          writeFileSync(join(folder, "n.txt"), "new\nlines\n");
+          writeFileSync(join(folder, "bin.dat"), Uint8Array.from([0, 1, 2, 0, 255, 254]));
+          writeFileSync(
+            join(folder, "long.txt"),
+            numbered(20, (at) => (at === 9 ? "the tenth" : `line ${at + 1}`)),
+          );
+        });
+        const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+        assert.deepStrictEqual(linesIn(answer), [
+          { path: "a.txt", held: "whole", hunks: [[1, 1, [" one", "-two", "+2", " three"]]] },
+          { path: "bin.dat", held: "binary", hunks: [] },
+          { path: "c.txt", held: "whole", hunks: [[1, 0, ["-see", "-sea"]]] },
+          {
+            path: "long.txt",
+            held: "whole",
+            hunks: [
+              [
+                7,
+                7,
+                [
+                  " line 7",
+                  " line 8",
+                  " line 9",
+                  "-line 10",
+                  "+the tenth",
+                  " line 11",
+                  " line 12",
+                  " line 13",
+                ],
+              ],
+            ],
+          },
+          { path: "n.txt", held: "whole", hunks: [[0, 1, ["+new", "+lines"]]] },
+        ]);
+      }),
+  );
+
+  it.effect("a file past 2,000 lines or past 100,000 characters comes cut and says so", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+
+      const { client, sessionId, turn } = yield* turnIn(folder, () => {
+        writeFileSync(
+          join(folder, "many.txt"),
+          numbered(2500, (at) => `${at}`),
+        );
+        writeFileSync(
+          join(folder, "wide.txt"),
+          numbered(500, () => "x".repeat(399)),
+        );
+      });
+      const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+      const [many, wide] = answer.files;
+      const linesOf = (file: typeof many) => (file?.hunks ?? []).flatMap((hunk) => hunk.lines);
+      assert.strictEqual(many?.held, "cut");
+      assert.strictEqual(linesOf(many).length, 2000);
+      assert.strictEqual(linesOf(many).at(-1)?.text, "1999");
+      assert.strictEqual(wide?.held, "cut");
+      assert.strictEqual(linesOf(wide).length, 250);
+    }),
+  );
+
+  it.effect("an answer past 5 MB gives the files after that without lines, and each says so", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+      const files = Array.from({ length: 45 }, (_, at) => `f${String(at).padStart(2, "0")}.txt`);
+
+      const { client, sessionId, turn } = yield* turnIn(folder, () => {
+        for (const file of files) {
+          writeFileSync(
+            join(folder, file),
+            numbered(1900, (at) => `${file} ${at} `.padEnd(50, "x")),
+          );
+        }
+      });
+      const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+      const held = answer.files.map((file) => file.held);
+      const firstLeftOut = held.indexOf("leftOut");
+      assert.isAbove(firstLeftOut, 20);
+      assert.deepStrictEqual(held.slice(0, firstLeftOut), Array(firstLeftOut).fill("whole"));
+      assert.deepStrictEqual(held.slice(firstLeftOut), Array(45 - firstLeftOut).fill("leftOut"));
+      for (const file of answer.files.slice(firstLeftOut)) {
+        assert.deepStrictEqual(file.hunks, []);
+      }
+      assert.isAtMost(JSON.stringify(answer).length, 5 * 1024 * 1024);
+    }),
+  );
+
+  it.effect("after the Turn's refs were removed by hand, the changes are no longer available", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+
+      const { client, sessionId, turn } = yield* turnIn(folder, () => {
+        writeFileSync(join(folder, "n.txt"), "new\n");
+      });
+      for (const line of benchRefs(folder)) {
+        gitIn(folder, "update-ref", "-d", line.split(" ")[0] ?? "");
+      }
+      const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id }).pipe(Effect.flip);
+      const unknown = yield* client
+        .ChangesOfTurn({ sessionId, turnId: TurnId.make("no-such-turn") })
+        .pipe(Effect.flip);
+
+      assert.deepStrictEqual(answer, new ChangesUnavailable({ turnId: turn!.id }));
+      assert.deepStrictEqual(
+        unknown,
+        new ChangesUnavailable({ turnId: TurnId.make("no-such-turn") }),
+      );
     }),
   );
 });
