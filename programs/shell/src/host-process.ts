@@ -24,11 +24,10 @@ const hostStopGraceMilliseconds = 30_000;
 const wholeAddressLine = /listening on (ws:\/\/\S+)\r?\n/u;
 
 /**
- * Starts the Host as a process of its own on the Node that Electron contains (ADR 0007). The
- * Shell hands it the Window's access in its environment, which the Host removes at once, and
- * keeps a pipe on its standard input: closing the pipe tells the Host to stop, and the system
- * closes it too when the Shell's process is gone, however it ended, so a Host that a Shell
- * started never outlives it.
+ * Starts the Host as a process of its own on the Node that Electron contains (ADR 0007), with
+ * the Window's access in its environment. A Host that a Shell started never outlives it: the
+ * Host stops when its standard input closes, which the system does too when the Shell's
+ * process is gone, however it ended.
  */
 export const startHostProcess = (start: HostStart): HostProcess => {
   const child = spawn(
