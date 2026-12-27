@@ -1,13 +1,3 @@
-/**
- * A Turn in the session view, variant A of the prototype ("answer first"): while it runs, a
- * line that says how long it has worked over a hairline, and its thinking and tool calls as
- * rows as they are saved, a message the user sent into it as a bubble where it was sent;
- * once it has ended, its work folds behind one line that says how long it worked, with the
- * messages sent into it, the questions and plans the user answered and the answer below it;
- * a Turn that did no work has no such line.
- * An open Harness Request is not drawn in the Turn. A Turn that did not complete ends with
- * why.
- */
 import { text } from "@dm-bench/core/texts";
 import type { HarnessDescription } from "@dm-bench/core/shapes";
 import {
@@ -28,26 +18,20 @@ import { AnswerTextItem, SentInto, WorkRows } from "./work-rows.tsx";
 
 export type { NoticeActions } from "./turn-end.tsx";
 
-// How often the line of a running Turn counts on.
-const tick = 1000;
+const workingLineTickMs = 1000;
 
-/** The moment now, on this device's clock, once a second. */
-const useNow = (): number => {
+const useNowEachSecond = (): number => {
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line dm-bench/no-use-effect -- the device's clock, once a second
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), tick);
+    const timer = setInterval(() => setNow(Date.now()), workingLineTickMs);
     return () => clearInterval(timer);
   }, []);
   return now;
 };
 
-/**
- * The line of a running Turn: how long it has worked so far, from its start as the Host
- * saved it, over a hairline; that it works, until its start has arrived.
- */
 const WorkingLine = ({ startedAt }: { readonly startedAt: DateTime.Utc | undefined }) => {
-  const now = useNow();
+  const now = useNowEachSecond();
   return (
     <p className="mb-2 flex min-h-9 items-center border-b text-sm text-muted-foreground tabular-nums">
       {startedAt === undefined
@@ -59,9 +43,7 @@ const WorkingLine = ({ startedAt }: { readonly startedAt: DateTime.Utc | undefin
   );
 };
 
-// What stays in sight of a Turn that ended: a message sent into it, or a question or a plan
-// the user answered.
-const Kept = ({ kept, sentInto }: { readonly kept: KeptItem; readonly sentInto: string }) =>
+const KeptInSight = ({ kept, sentInto }: { readonly kept: KeptItem; readonly sentInto: string }) =>
   kept.item.content._tag === "UserMessage" ? (
     <SentInto item={kept.item} caption={sentInto} />
   ) : (
@@ -69,8 +51,12 @@ const Kept = ({ kept, sentInto }: { readonly kept: KeptItem; readonly sentInto: 
   );
 
 /**
- * A Turn: its rows while it runs; once ended, its work folded behind one line, then what stays
- * in sight of it, its answer, and, when it did not complete, why.
+ * A Turn, as Variant A draws it ("answer first"): while it runs, a line that says how long it
+ * has worked over a hairline, and its thinking and tool calls as rows as they are saved, a
+ * message the user sent into it as a bubble where it was sent; once it has ended, its work
+ * folded behind one line that says how long it worked, then the messages sent into it, the
+ * questions and plans the user answered, its answer, and, when it did not complete, why. A
+ * Turn that did no work has no such line. An open Harness Request is not drawn in the Turn.
  */
 export const TurnView = ({
   shown,
@@ -97,7 +83,6 @@ export const TurnView = ({
   const { end } = shown.turn;
   return (
     <div data-turn={shown.id} data-state="ended" className="flex flex-col pt-1">
-      {/* A Turn that did no work has no fold: there would be nothing in it. */}
       {shown.work.length === 0 ? null : (
         <TraceCollapsible>
           <TraceCollapsibleTrigger className="group/worked min-h-9 w-full gap-1.5 rounded-none text-sm aria-expanded:mb-2 aria-expanded:border-b">
@@ -109,7 +94,7 @@ export const TurnView = ({
         </TraceCollapsible>
       )}
       {shown.kept.map((kept) => (
-        <Kept key={kept.item.id} kept={kept} sentInto={sentInto} />
+        <KeptInSight key={kept.item.id} kept={kept} sentInto={sentInto} />
       ))}
       {shown.answer.map((item) => (
         <AnswerTextItem key={item.id} item={item} />
