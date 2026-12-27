@@ -1,9 +1,3 @@
-/**
- * The colours of code, as variant A of the session view's prototype gives them: Light+ on a
- * light page and Dark+ on a dark one, each token's colour as one CSS `light-dark()` value, so
- * that the code follows the page. A language the highlighter does not know, and code it
- * cannot colour, is plain.
- */
 import { codeToTokens, isSupportedLanguage } from "@pierre/highlights";
 import darkPlus from "@pierre/highlights/themes/dark-plus";
 import lightPlus from "@pierre/highlights/themes/light-plus";
@@ -15,15 +9,16 @@ export interface CodeToken {
   readonly style: CSSProperties;
 }
 
-// The colours of code, for a light and a dark page.
-const themes = { light: lightPlus, dark: darkPlus };
+const lightAndDarkThemes = { light: lightPlus, dark: darkPlus };
 
 const plainLines = (code: string): ReadonlyArray<ReadonlyArray<CodeToken>> =>
   code.split("\n").map((line) => [{ text: line, style: {} }]);
 
 /**
- * The lines of the code, each a list of tokens with their colour; one plain token for each
- * line when the language is not known.
+ * The lines of the code, each a list of tokens with their colour, as Variant A gives them:
+ * Light+ on a light page and Dark+ on a dark one, each token's colour one CSS `light-dark()`
+ * value, so that the code follows the page. One plain token for each line when the language is
+ * not known or the highlighter cannot colour the code.
  */
 export const codeTokens = (
   code: string,
@@ -36,12 +31,11 @@ export const codeTokens = (
   try {
     ({ tokens } = codeToTokens(code, {
       lang: language,
-      themes,
+      themes: lightAndDarkThemes,
       defaultColor: "light-dark()",
       tokenizeMaxLineLength: 20_000,
     }));
   } catch {
-    // Code the highlighter cannot colour, or a page that may not run it, shows it plain.
     return plainLines(code);
   }
   return tokens.map((line) =>
