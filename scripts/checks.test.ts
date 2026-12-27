@@ -74,7 +74,13 @@ const plant = (copy: string, files: Record<string, string>) => {
   }
 };
 
-// Lets the Module `from` reach the Module `to` by its name.
+const modulePackage = (name: string) =>
+  JSON.stringify({
+    name: `@dm-bench/${name}`,
+    type: "module",
+    exports: { "./index": "./src/index.ts" },
+  });
+
 const linkModule = (copy: string, from: string, to: string) => {
   mkdirSync(join(copy, `modules/${from}/node_modules/@dm-bench`), { recursive: true });
   symlinkSync(
@@ -86,32 +92,18 @@ const linkModule = (copy: string, from: string, to: string) => {
 // Two Modules, alpha and beta, where alpha can reach beta by its name.
 const twoModules = (copy: string) => {
   plant(copy, {
-    "modules/alpha/package.json": JSON.stringify({
-      name: "@dm-bench/alpha",
-      type: "module",
-      exports: { "./index": "./src/index.ts" },
-    }),
+    "modules/alpha/package.json": modulePackage("alpha"),
     "modules/alpha/src/index.ts": 'export const alpha = "alpha";\n',
-    "modules/beta/package.json": JSON.stringify({
-      name: "@dm-bench/beta",
-      type: "module",
-      exports: { "./index": "./src/index.ts" },
-    }),
+    "modules/beta/package.json": modulePackage("beta"),
     "modules/beta/src/index.ts": 'export const beta = "beta";\n',
   });
   linkModule(copy, "alpha", "beta");
 };
 
-// A Harness Adapter, harness-probe, beside the Modules alpha and beta, where alpha and the
-// Harness Adapter can reach each other by their names.
 const harnessAdapterBesideModules = (copy: string) => {
   twoModules(copy);
   plant(copy, {
-    "modules/harness-probe/package.json": JSON.stringify({
-      name: "@dm-bench/harness-probe",
-      type: "module",
-      exports: { "./index": "./src/index.ts" },
-    }),
+    "modules/harness-probe/package.json": modulePackage("harness-probe"),
     "modules/harness-probe/src/index.ts": 'export const probe = "probe";\n',
   });
   linkModule(copy, "alpha", "harness-probe");
@@ -244,7 +236,7 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(status).not.toBe(0);
   });
 
-  it("fails an import of a Module anywhere but a program's registering list", () => {
+  it("fails an import of a Module in a program anywhere but its registering list", () => {
     const copy = copyOfWorkingTree();
     twoModules(copy);
     programWithModules(copy);
