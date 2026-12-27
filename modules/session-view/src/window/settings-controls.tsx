@@ -1,12 +1,3 @@
-/**
- * What the Session is set to, in the message box, as variant A of the session view's prototype
- * draws it: small ghost pills that each open a menu, one for each Harness Option the Harness
- * Adapter declares, with Default first, and one for the Permission Modes, and Plan as a pill
- * that is filled while it is on, each drawn only from what the Harness Adapter declares. Each
- * pill shows what is picked, a thinking level in the interface's own words, and the option's
- * name while Default is. While they cannot be changed, they are greyed out with the reason,
- * and so is a Permission Mode the picks cannot run.
- */
 import { text } from "@dm-bench/core/texts";
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type {
@@ -29,6 +20,13 @@ import {
 import { SwitchPill } from "@dm-bench/ui/switch";
 import type { ReactNode } from "react";
 
+/**
+ * What the Session is set to, as the message box's controls show it, each drawn only from
+ * what the Harness Adapter declares: a menu for each Harness Option, with Default first, one
+ * for the Permission Modes, and Plan. A thinking level that Harnesses share shows in the
+ * interface's own words. While `lockedBecause` holds a reason, the controls are disabled with
+ * it, and so is a Permission Mode that the picks cannot run.
+ */
 export interface SettingsControlsProps {
   readonly shown: SettingsOfSession;
   /** Why what the Session is set to cannot be changed now, or undefined when it can. */
@@ -36,8 +34,6 @@ export interface SettingsControlsProps {
   readonly onChange: (change: SettingsChange) => void;
 }
 
-// The interface's own words for the two options every Harness has, and the Harness's own
-// name for any other, or its id when the Harness gives none.
 const optionName = (option: HarnessOption): string => {
   switch (option.id) {
     case modelOption:
@@ -49,8 +45,7 @@ const optionName = (option: HarnessOption): string => {
   }
 };
 
-// The interface's own words for the thinking levels Harnesses share, by their id.
-const thinkingLevelWords = {
+const sharedThinkingLevelWords = {
   low: "session.thinkingLevel.low",
   medium: "session.thinkingLevel.medium",
   high: "session.thinkingLevel.high",
@@ -58,33 +53,18 @@ const thinkingLevelWords = {
   max: "session.thinkingLevel.max",
 } as const;
 
-const isSharedLevel = (id: string): id is keyof typeof thinkingLevelWords =>
-  Object.hasOwn(thinkingLevelWords, id);
+const isSharedLevel = (id: string): id is keyof typeof sharedThinkingLevelWords =>
+  Object.hasOwn(sharedThinkingLevelWords, id);
 
-// The name the interface shows for a value of the option: its own words for a thinking level
-// Harnesses share, and the Harness's own name for any other.
 const valueName = (option: HarnessOption, value: OptionValue): string =>
   option.id === thinkingLevelOption && isSharedLevel(value.id)
-    ? text(thinkingLevelWords[value.id])
+    ? text(sharedThinkingLevelWords[value.id])
     : value.name;
 
-// The menu names a value of the Harness by its place, so that no id of the Harness's, not
-// even an empty one, can stand for Default, which has a name of its own.
-const onDefault = "default";
-const placeOf = (index: number) => `value-${index}`;
+const defaultMenuValue = "default";
+const menuValueOfPlace = (index: number) => `value-${index}`;
 
-/**
- * A pill that opens a menu of the values of one setting under the setting's name: what is
- * picked and a chevron, named for a screen reader by the setting and what is picked.
- */
-const PickerPill = ({
-  name,
-  picked,
-  shown,
-  icon,
-  lockedBecause,
-  children,
-}: {
+interface PickerPillProps {
   readonly name: string;
   /** The name of what is picked. */
   readonly picked: string;
@@ -94,7 +74,9 @@ const PickerPill = ({
   readonly lockedBecause: string | undefined;
   /** The menu's entries. */
   readonly children: ReactNode;
-}) => (
+}
+
+const PickerPill = ({ name, picked, shown, icon, lockedBecause, children }: PickerPillProps) => (
   <Menu>
     <MenuTrigger
       disabled={lockedBecause !== undefined}
@@ -145,17 +127,20 @@ const OptionPicker = ({
       lockedBecause={lockedBecause}
     >
       <MenuRadioGroup
-        value={value === undefined ? onDefault : placeOf(option.values.indexOf(value))}
+        value={
+          value === undefined ? defaultMenuValue : menuValueOfPlace(option.values.indexOf(value))
+        }
         onValueChange={(place) => {
-          const chosen = option.values.find((_, index) => placeOf(index) === place)?.id ?? null;
+          const chosen =
+            option.values.find((_, index) => menuValueOfPlace(index) === place)?.id ?? null;
           onChange({ picks: { [option.id]: chosen } });
         }}
       >
-        <MenuRadioItem value={onDefault} closeOnClick>
+        <MenuRadioItem value={defaultMenuValue} closeOnClick>
           {text("session.option.default")}
         </MenuRadioItem>
         {option.values.map((entry, index) => (
-          <MenuRadioItem key={placeOf(index)} value={placeOf(index)} closeOnClick>
+          <MenuRadioItem key={menuValueOfPlace(index)} value={menuValueOfPlace(index)} closeOnClick>
             {valueName(option, entry)}
           </MenuRadioItem>
         ))}

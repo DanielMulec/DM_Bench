@@ -49,7 +49,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "modules/session-view/src/client/session-atoms.ts",
   "modules/session-view/src/client/shown-session.ts",
   "modules/session-view/src/window/session-view.tsx",
-  "modules/session-view/src/window/settings-controls.tsx",
 ];
 
 export default defineConfig({
