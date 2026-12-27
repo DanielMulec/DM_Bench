@@ -6466,10 +6466,17 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
       Effect.gen(function* () {
         // The first Turn's Claude Code ends only once the gate opens, after the delete began.
         const firstEnds = yield* Deferred.make<void>();
-        const watched = watchedSdk(endingWhenTold(replayRecording(secondTurn), firstEnds));
-        const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
-        );
+        const gated = endingWhenTold(replayRecording(secondTurn), firstEnds);
+        let queriesStarted = 0;
+        const counted: AgentSdk = {
+          ...gated,
+          query: (params) =>
+            Effect.suspend(() => {
+              queriesStarted += 1;
+              return gated.query(params);
+            }),
+        };
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: counted }));
         const { sessionId } = yield* firstOfTwoTurns(client);
         // The second Turn is saved and waits for the first to have stopped its Claude Code.
         yield* send(client, sessionId, secondOfTwo);
@@ -6484,7 +6491,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
 
         assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
         assert.isBelow(tookMore, 10_000);
-        assert.deepStrictEqual(watched.ended, ["stopped"]);
+        assert.strictEqual(queriesStarted, 1);
         assert.isFalse(yield* listHolds(client, sessionId));
       }),
   );

@@ -38,6 +38,10 @@ const decodeRejectedLimit = Schema.decodeUnknownOption(
   Schema.Struct({ status: Schema.Literal("rejected"), resetsAt: Schema.Finite }),
 );
 
+const decodeTaskNotice = Schema.decodeUnknownOption(
+  Schema.Struct({ origin: Schema.Struct({ kind: Schema.Literal("task-notification") }) }),
+);
+
 interface OpenRequest {
   readonly id: SessionItemId;
   readonly rawId: string | null;
@@ -200,7 +204,7 @@ export class Translation {
         this.#position.seen(message);
         return this.#assistant(message);
       case "result":
-        if (message.origin?.kind === "task-notification") {
+        if (Option.isSome(decodeTaskNotice(message))) {
           return [];
         }
         return [

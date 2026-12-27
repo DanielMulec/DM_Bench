@@ -12,7 +12,8 @@ import type {
   SessionItemId,
 } from "../shapes.ts";
 import { refuseAnswer } from "./refusals.ts";
-import type { StreamToOpen } from "./open-streams.ts";
+import { turnRuns } from "./open-streams.ts";
+import type { StreamState } from "./open-streams.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -81,9 +82,9 @@ const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
 
 const waitingStream = (
   item: SessionItem | undefined,
-  stream: StreamToOpen | undefined,
+  stream: StreamState | undefined,
   answer: RequestAnswer,
-): Effect.Effect<StreamToOpen, AnswerRefused> => {
+): Effect.Effect<StreamState, AnswerRefused> => {
   if (item?.content._tag !== "HarnessRequest") {
     return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
   }
@@ -97,7 +98,10 @@ const waitingStream = (
   if (notOfferedBecause !== undefined) {
     return refuseAnswer("answerNotOffered", notOfferedBecause);
   }
-  return stream === undefined || stream.turn.started.id !== item.turnId || stream.turn.stopping
+  return stream === undefined ||
+    !turnRuns(stream) ||
+    stream.turn.started.id !== item.turnId ||
+    stream.turn.stopping
     ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
     : Effect.succeed(stream);
 };

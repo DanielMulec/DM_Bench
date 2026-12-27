@@ -29,12 +29,17 @@ interface StreamTurn {
 }
 
 /**
- * A Session's open stream, as Sending holds it from the moment the message of the Turn that
- * opens it is saved until it has ended. Its Turn, whether it is held and whether it is ending
- * change only under the permit of `taking`, apart from the end of its Turn.
+ * Where a stream is in its life: open; to end once no Turn runs on it, held or not; or ended,
+ * once the Harness Adapter's stream has, after which it takes nothing more.
  */
-export interface OpenStream {
-  readonly fiber: Fiber.Fiber<void>;
+type StreamPhase = "open" | "ending" | "ended";
+
+/**
+ * A Session's stream, as Sending holds it from the moment the message of the Turn that opens it
+ * is saved, apart from the fiber that runs it. Its Turn, whether it is held and its phase change
+ * only under the permit of `taking`, apart from the end of its Turn.
+ */
+export interface StreamState {
   readonly inputs: Queue.Queue<StreamInput>;
   /** The picks of the Harness Options it was opened with, which every Turn on it runs with. */
   readonly picks: OptionPicks;
@@ -42,21 +47,23 @@ export interface OpenStream {
   turn: StreamTurn;
   /** Whether the Harness Adapter holds it open after a Turn's end. */
   held: boolean;
-  /** Whether it ends once no Turn runs on it, held or not. */
-  ending: boolean;
+  phase: StreamPhase;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
 }
 
-/** An open stream before its run has begun. */
-export type StreamToOpen = Omit<OpenStream, "fiber">;
+/** A Session's open stream, with the fiber that runs it until it has ended. */
+export interface OpenStream extends StreamState {
+  readonly fiber: Fiber.Fiber<void>;
+}
 
-/** Whether a Turn runs on the stream: one whose end is not saved and that the Host did not cut. */
-export const turnRuns = ({ turn }: StreamToOpen): boolean =>
-  !turn.started.endSaved() && !turn.started.cutByHost();
+/** Whether a Turn runs on the stream: one that has not ended and that the Host did not cut. */
+export const turnRuns = ({ turn }: StreamState): boolean =>
+  !turn.started.ended() && !turn.started.cutByHost();
 
-const isOver = (stream: StreamToOpen): boolean =>
-  stream.turn.started.cutByHost() || (!turnRuns(stream) && (!stream.held || stream.ending));
+const isOver = (stream: StreamState): boolean =>
+  stream.turn.started.cutByHost() ||
+  (!turnRuns(stream) && (!stream.held || stream.phase !== "open"));
 
 const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
   const keys = Object.keys(a);
@@ -64,12 +71,11 @@ const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
 };
 
 /**
- * Whether the stream takes the next Turn of its Session, with these picks: it is held, no Turn
- * runs on it, it is not ending, and it was opened with the same picks. Read under the permit of
- * `taking`.
+ * Whether the stream takes the next Turn of its Session, with these picks: it is open and held,
+ * no Turn runs on it, and it was opened with the same picks. Read under the permit of `taking`.
  */
-export const takesNextTurn = (stream: StreamToOpen, picks: OptionPicks): boolean =>
-  stream.held && !stream.ending && !turnRuns(stream) && samePicks(stream.picks, picks);
+export const takesNextTurn = (stream: StreamState, picks: OptionPicks): boolean =>
+  stream.phase === "open" && stream.held && !turnRuns(stream) && samePicks(stream.picks, picks);
 
 /**
  * Runs the stream: what the Harness Adapter reports is saved into the Turn that runs on it, and
@@ -77,8 +83,10 @@ export const takesNextTurn = (stream: StreamToOpen, picks: OptionPicks): boolean
  * every 400 milliseconds in which it changed (ADR 0022). A change of whether the stream is held
  * is taken under `whileTaking`, so that no next Turn is handed over in between. The stream ends
  * once no Turn runs on it and it is not held or is ending, or the Host cut its Turn; the run
- * goes on until the Harness Adapter has stopped what it ran. When the Harness Adapter ends the
- * stream before the end of the Turn on it, the Turn ends as `StartedTurn.afterTheHarness` says.
+ * goes on until the Harness Adapter has stopped what it ran. Its phase then turns to ended
+ * under `whileTaking`; a run interrupted until then saves what its Turn reported. When the
+ * Turn on it has not ended, as when the Harness Adapter ended the stream before, or after it
+ * was handed the next Turn, the Turn ends as `StartedTurn.afterTheHarness` says.
  *
  * Each Turn's first Snapshot is captured before its message reaches the Harness: the first
  * Turn's before the stream opens, a next Turn's before its start is handed over, and after the
@@ -87,10 +95,10 @@ export const takesNextTurn = (stream: StreamToOpen, picks: OptionPicks): boolean
  * ended, which ends only once every Turn's second Snapshot is done.
  */
 export const runStream = (
-  stream: StreamToOpen,
+  stream: StreamState,
   adapter: HarnessAdapter,
   start: TurnStart,
-  whileTaking: (change: Effect.Effect<void>) => Effect.Effect<void>,
+  whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>,
   beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
@@ -151,11 +159,16 @@ export const runStream = (
     if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
       return yield* Effect.interrupt;
     }
-    const { started } = stream.turn;
-    if (!started.endSaved()) {
-      yield* started.afterTheHarness(reported);
+    const last = yield* whileTaking(
+      Effect.sync(() => {
+        stream.phase = "ended";
+        return stream.turn.started;
+      }),
+    ).pipe(Effect.onInterrupt(() => saveTurn));
+    if (!last.ended()) {
+      yield* last.afterTheHarness(reported);
     }
-    yield* started.captureAfter;
+    yield* last.captureAfter;
     yield* Fiber.awaitAll(afters);
   });
 
@@ -163,7 +176,7 @@ export const runStream = (
  * Hands the user's stop to the Turn that runs on the stream, once, in one step: from then on it
  * takes no answer and no message. When no Turn runs, it does nothing.
  */
-export const stopOnce = (stream: StreamToOpen) =>
+export const stopOnce = (stream: StreamState) =>
   Effect.sync(() => {
     if (turnRuns(stream) && !stream.turn.stopping) {
       stream.turn.stopping = true;
@@ -176,16 +189,18 @@ export const stopOnce = (stream: StreamToOpen) =>
  * Harness's work as the user's stop does, so that the Harness keeps in its conversation that
  * its work was stopped, and the Turn is left to the Host's next start.
  */
-export const stopForHost = (stream: StreamToOpen) =>
+export const stopForHost = (stream: StreamState) =>
   stream.turn.started.stopForHost(stopOnce(stream));
 
 /**
  * Has the stream end once no Turn runs on it, also while it is held: at once when none runs.
  * Run under the permit of `taking`.
  */
-export const endStream = (stream: StreamToOpen) =>
+export const endStream = (stream: StreamState) =>
   Effect.sync(() => {
-    stream.ending = true;
+    if (stream.phase === "open") {
+      stream.phase = "ending";
+    }
     if (!turnRuns(stream)) {
       Deferred.doneUnsafe(stream.endNow, Effect.void);
     }

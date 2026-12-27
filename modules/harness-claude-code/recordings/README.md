@@ -40,7 +40,7 @@ One JSON object per line:
 
 - `{"about": …}` first: the day it was made, the messages, the Model and the version of Claude Code; or, for a recording written by hand, `writtenByHand` with how and why, in place of the Model and the version. `pnpm check` fails on a recording that says neither or both.
 - `{"t": …, "startUp": …}` next, in a recording made since DM Bench asks for it: Claude Code's start-up answer when the Harness Adapter asked for it without a message, `t` in milliseconds since it asked. It holds only what the Harness Adapter reads of the answer, the Models with Claude Code's id and name of each, its effort levels and whether it reports auto mode, and none of the account's data, which the Harness Adapter leaves out where the answer enters.
-- For each query, which carries one Turn or more, and may hold more than one result:
+- For each query, which the Harness Adapter started for a Turn, and which may hold more than one of Claude Code's results:
   - `{"query": …}`: the Harness Conversation the Harness Adapter resumed (`resume`) and where (`resumeSessionAt`), both null for a new one, and the mode it started Claude Code in (`permissionMode`), with whether it permitted bypassing Claude Code's permissions (`allowDangerouslySkipPermissions`), and the Model (`model`) and effort level (`effort`) it handed Claude Code, each only when it handed one, as for a Session on a pick other than Default, and, in a recording made since DM Bench names Claude Code's conversations, the title it gave a new conversation (`title`), which is the Session's title as the Turn started. The recordings made before DM Bench had Permission Modes were all made in `default`, which their `system/init` says, and their query lines were given that mode afterwards.
   - `{"t": …, "startUp": …}`: the query's own start-up answer, in a recording made since DM Bench reads it.
   - `{"t": …, "in": …}` for each message the Harness Adapter handed to the Agent SDK.
@@ -136,7 +136,7 @@ A message handed in shows in a recording as an `in` line among the `out` lines, 
 pnpm run record background-command-cut --mode fullAccess "Use the Bash tool once, with run_in_background set to true, to run the command sleep 30. Do not wait for it. Then reply with the single word started." "Reply with the single word next."
 ```
 
-The first Turn's result came while the command still ran, and the end of that Turn ended Claude Code's process and the command with it. The second Turn's process resumed the conversation, closed the command with a `system/task_notification` whose `reason` is `unfinished_at_resume`, and gave a `result` with `origin` `{"kind": "task-notification"}`, `num_turns` 0 and an empty `result` before it took the message, which it then answered with a result of its own.
+The first Turn's result came with no `system/task_notification` for the command before it, and when the recorder had ended, about eleven seconds after it started, no `sleep 30` process was left: the end of the first Turn, which ended Claude Code's process, ended the command with it. The second Turn's process resumed the conversation, closed the command with a `system/task_notification` whose `reason` is `unfinished_at_resume`, and gave a `result` with `origin` `{"kind": "task-notification"}`, `num_turns` 0 and an empty `result` before it took the message, which it then answered with a result of its own.
 
 `title-call.jsonl` was made with:
 

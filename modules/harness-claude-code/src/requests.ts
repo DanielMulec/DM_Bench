@@ -70,24 +70,16 @@ export class WaitingRequests {
     return !signal.aborted && !this.#over;
   }
 
-  /**
-   * Whether `ready` came before Claude Code gave up its ask and before the Turn ended; true
-   * or false, it waits no longer than either. Its caller resumes later than it settles, so it
-   * asks `waits` again once it does.
-   */
-  async until(ready: Promise<void>, signal: AbortSignal): Promise<boolean> {
+  /** Settles once `ready` came, Claude Code gave up its ask or the Turn ended, whichever first. */
+  async until(ready: Promise<void>, signal: AbortSignal): Promise<void> {
     if (!this.waits(signal)) {
-      return false;
+      return;
     }
-    const { promise: aborted, resolve: abort } = Promise.withResolvers<boolean>();
-    const onAbort = () => abort(false);
+    const { promise: aborted, resolve: abort } = Promise.withResolvers<void>();
+    const onAbort = () => abort();
     signal.addEventListener("abort", onAbort, { once: true });
     try {
-      return await Promise.race([
-        ready.then(() => this.waits(signal)),
-        aborted,
-        this.#ended.promise.then(() => false),
-      ]);
+      await Promise.race([ready, aborted, this.#ended.promise]);
     } finally {
       signal.removeEventListener("abort", onAbort);
     }
@@ -167,8 +159,8 @@ export const answerRequests =
     report: (report: HarnessReport) => void,
   ): CanUseTool =>
   async (tool, input, { blockedPath, decisionReason, requestId, signal, title, toolUseID }) => {
-    const ready = await waiting.until(translation.toolCallRead(toolUseID), signal);
-    if (!ready || !waiting.waits(signal)) {
+    await waiting.until(translation.toolCallRead(toolUseID), signal);
+    if (!waiting.waits(signal)) {
       return withdrawnResult;
     }
     const opened = translation.requestOpened({

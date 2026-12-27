@@ -15,7 +15,7 @@ import type { SessionId, SessionItemId } from "../shapes.ts";
 import { startTurn } from "../turns.ts";
 import { nameWhenQuiet, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
-import type { OpenStream, StreamToOpen } from "./open-streams.ts";
+import type { OpenStream, StreamState } from "./open-streams.ts";
 import { refuseTaken } from "./refusals.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -63,7 +63,7 @@ const planOffOnceApproved = (state: SendingState, sessionId: SessionId) =>
 const conversationFor = Effect.fnUntraced(function* (
   state: SendingState,
   { harness, message }: TurnToStart,
-  open: StreamToOpen | undefined,
+  open: StreamState | undefined,
 ) {
   if (open !== undefined) {
     return open.turn.started.conversation();
@@ -82,7 +82,7 @@ const conversationFor = Effect.fnUntraced(function* (
 
 const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   state: SendingState,
-  stream: StreamToOpen,
+  stream: StreamState,
   { harness, message }: TurnToStart,
   start: TurnStart,
 ) {
@@ -93,7 +93,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     stream,
     harness.adapter,
     start,
-    (change) => taking.withPermit(change),
+    (step) => taking.withPermit(step),
     (capture) => FiberSet.run(running, capture),
   );
   const nameAfterStream = taking.withPermit(
@@ -181,7 +181,12 @@ export const startTurnFor = Effect.fnUntraced(function* (
     Effect.provideService(Snapshots, state.snapshots),
   );
   const streamTurn = { started, answered: new Set<SessionItemId>(), stopping: false };
-  const handed = { id: message.itemId, text: message.text };
+  const next = {
+    message: { id: message.itemId, text: message.text },
+    title,
+    permissionMode: setTo.permissionMode,
+    plan: setTo.plan,
+  };
   if (onOpen === undefined) {
     if (open?.held === true) {
       yield* endStream(open);
@@ -190,32 +195,23 @@ export const startTurnFor = Effect.fnUntraced(function* (
     if (resume === null) {
       yield* records.keepNameWritten(conversation.id, title);
     }
-    const stream: StreamToOpen = {
+    const stream: StreamState = {
       inputs: yield* Queue.unbounded<StreamInput>(),
       picks: setTo.picks,
       turn: streamTurn,
       held: false,
-      ending: false,
+      phase: "open",
       endNow: yield* Deferred.make<void>(),
     };
     yield* openStreamAfterTheOneBefore(state, stream, toStart, {
+      ...next,
       workingFolder: folder,
-      message: handed,
       resume,
-      title,
-      permissionMode: setTo.permissionMode,
-      plan: setTo.plan,
       picks: setTo.picks,
     });
   } else {
     onOpen.turn = streamTurn;
-    yield* Queue.offer(onOpen.inputs, {
-      _tag: "StartTurn",
-      message: handed,
-      title,
-      permissionMode: setTo.permissionMode,
-      plan: setTo.plan,
-    });
+    yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }
   const { makeTitle } = harness.adapter;
   if (saved.firstTitle !== null && makeTitle !== undefined) {

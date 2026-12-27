@@ -97,8 +97,8 @@ export interface StartedTurn {
   readonly take: (report: TurnReport) => Effect.Effect<void>;
   /** Saves what changed of the Turn and its Session Items since the last save. */
   readonly save: Effect.Effect<void>;
-  /** Whether the Turn's end is saved. */
-  readonly endSaved: () => boolean;
+  /** Whether the Turn has ended: its end is taken, and saved or being saved. */
+  readonly ended: () => boolean;
   /** Whether the Host's stop cut the Turn, which stays open for the Host's next start. */
   readonly cutByHost: () => boolean;
   /** The Harness Conversation the Turn runs on, as it stands. */
@@ -382,7 +382,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     id: run.turn.id,
     take,
     save,
-    endSaved: () => turn.end !== null,
+    ended: () => turn.end !== null,
     cutByHost: () => cutByHost,
     conversation: () => conversation,
     afterTheHarness,

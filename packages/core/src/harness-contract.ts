@@ -119,12 +119,8 @@ interface SendMessage {
  * that opened the stream, and with the Session's title, Permission Mode and Plan as they are
  * now; it reports the message taken once it took it, and the Turn's end as for any Turn.
  */
-interface StartTurn {
+interface StartTurn extends Pick<TurnStart, "message" | "title" | "permissionMode" | "plan"> {
   readonly _tag: "StartTurn";
-  readonly message: { readonly id: SessionItemId; readonly text: string };
-  readonly title: string | null;
-  readonly permissionMode: PermissionMode;
-  readonly plan: boolean;
 }
 
 /**

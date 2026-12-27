@@ -58,12 +58,12 @@ const clientMadeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  *
  * What a Session is set to, the writing of its title into its Harness Conversation and its
  * delete are changed here too, so that none of them crosses a message. A stream that waited
- * for the one before it does not start its Harness once the Host stops or the Session is being
- * deleted.
+ * for the one before it does not start its Harness when, as it would start, the Host stops or
+ * the Session is being deleted; a delete that begins after that stops its Turn.
  *
  * When the Host stops, each running Turn that no stop reached yet is stopped as the user stops
- * one, so that its Harness keeps that its work was stopped, and each open stream on which no
- * Turn runs is ended; the Host waits for the open streams and title calls a limited time only.
+ * one, so that its Harness keeps that its work was stopped, and each open stream ends once no
+ * Turn runs on it; the Host waits for the open streams and title calls a limited time only.
  */
 export class Sending extends Context.Service<
   Sending,
@@ -94,15 +94,17 @@ export class Sending extends Context.Service<
     readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
     /**
      * Renames the Session as `Projects.rename` does, and writes the new title into its newest
-     * Harness Conversation when no Turn runs in it, after the name write on its way; else once
-     * the running Turn has ended. Both go to their end also when the Client goes away meanwhile.
+     * Harness Conversation when the Session has no open stream, after the name write on its
+     * way; else once its open stream has ended. Both go to their end also when the Client goes
+     * away meanwhile.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
      * Deletes the Session: from its start on, a message, an answer and a change of what it is
      * set to are refused as for a Session the Host does not have, and no name write of it
-     * starts; its running Turn is stopped, its title call ended, and once they and its name
-     * write are done, or the Host's limit for them is up, it is removed as
+     * starts; its running Turn is stopped, its open stream ended once no Turn runs on it, its
+     * title call ended, and once they and its name write are done, or the Host's limit for
+     * them is up, it is removed as
      * `SessionRecords.remove` does, and nothing a Turn reports later is saved for it. A rename
      * and a telling that it was seen, which change its row alone, still reach it until it is
      * removed. It runs to its end, also when its Client goes away, unless the Host's stop ends
@@ -142,14 +144,15 @@ export class Sending extends Context.Service<
           Effect.suspend(() => {
             state.hostStops = true;
             const open = [...streams.values()];
-            const running = open.filter((stream) => turnRuns(stream) && !stream.turn.stopping);
-            const idle = open.filter((stream) => !turnRuns(stream));
+            const stopped = open.filter((stream) => !turnRuns(stream) || !stream.turn.stopping);
+            const stopTurns = Effect.forEach(
+              stopped.filter((stream) => turnRuns(stream)),
+              stopForHost,
+              { discard: true },
+            );
             return Effect.as(
-              Effect.andThen(
-                Effect.forEach(running, stopForHost, { discard: true }),
-                Effect.forEach(idle, endStream, { discard: true }),
-              ),
-              [...running, ...idle],
+              Effect.andThen(stopTurns, Effect.forEach(open, endStream, { discard: true })),
+              stopped,
             );
           }),
         ),
