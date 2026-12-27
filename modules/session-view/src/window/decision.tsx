@@ -156,11 +156,11 @@ const AnsweredPlan = ({ approval }: { readonly approval: PlanApproval }) => {
 };
 
 /**
- * A question or a plan the user answered, as it stays in the conversation, as Variant A draws
- * it: each question with its header and the options it offered, the ones picked ticked, or
- * the user's own answer; or the plan drawn as Markdown, folded to a readable height until the
- * user opens it whole, with the answer given under it. Who asked is named where a subagent
- * did.
+ * A question or a plan the user answered, as it stays in the conversation: each question with
+ * the options it offered and the ones picked, or the user's own answer; or the plan, folded
+ * to a readable height until the user opens it whole, with the answer given. Who asked is
+ * named where a subagent did. A permission, or an item that is no Harness Request, draws
+ * nothing.
  */
 export const DecisionView = ({ item, subagentTask }: KeptItem) => {
   if (item.content._tag !== "HarnessRequest" || item.content.request._tag === "Permission") {
