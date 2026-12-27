@@ -16,6 +16,7 @@ import {
   connecting,
   listedProjects,
   makeWindowAtoms,
+  markOf,
   openSession,
   sessionKey,
   windowInPage,
@@ -23,6 +24,7 @@ import {
 import type {
   HeldSession,
   ListedProject,
+  Mark,
   OpenSession,
   Problem,
   SessionRef,
@@ -97,6 +99,31 @@ const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
 // A Session without a title is named in the interface's own words.
 const titleOf = (session: HeldSession): string => session.title ?? text("frame.untitled");
 
+const markTexts = {
+  waitingForUser: "frame.mark.waitingForUser",
+  working: "frame.mark.working",
+} as const;
+
+const markLooks = {
+  waitingForUser: "bg-primary ring-2 ring-primary/30",
+  working: "animate-pulse bg-muted-foreground",
+} as const;
+
+/** A Session's mark, with its text for a screen reader and on hover; none when it has none. */
+const RowMark = ({ session }: { readonly session: HeldSession }) =>
+  Option.match(markOf(session), {
+    onNone: () => null,
+    onSome: (mark: Mark) => (
+      <span
+        role="img"
+        aria-label={text(markTexts[mark])}
+        title={text(markTexts[mark])}
+        data-mark={mark}
+        className={`size-2 shrink-0 rounded-full ${markLooks[mark]}`}
+      />
+    ),
+  });
+
 // Whether a click asks the browser for something of its own, such as a new window, which
 // the Window leaves to the browser.
 const leavesClickToBrowser = (event: MouseEvent<HTMLAnchorElement>): boolean =>
@@ -105,8 +132,8 @@ const leavesClickToBrowser = (event: MouseEvent<HTMLAnchorElement>): boolean =>
 /**
  * The sidebar: the control that picks a folder, then the Projects in the order they were
  * added, each by its folder's name with the full path on hover, with the control that starts
- * a new Session in it and its Sessions, the one with the newest activity first. A click on a
- * Session opens it; the open one is marked.
+ * a new Session in it and its Sessions, the one with the newest activity first, each with its
+ * mark and its title on one line. A click on a Session opens it; the open one is marked.
  */
 const Sidebar = ({
   atoms,
@@ -167,11 +194,12 @@ const Sidebar = ({
                             openSession(session.ref);
                           }
                         }}
-                        className={`block truncate rounded-md px-2 py-1 text-sm ${
+                        className={`flex items-center gap-2 rounded-md px-2 py-1 text-sm ${
                           isOpen ? "bg-muted font-medium" : "hover:bg-muted"
                         }`}
                       >
-                        {titleOf(session)}
+                        <RowMark session={session} />
+                        <span className="truncate">{titleOf(session)}</span>
                       </a>
                     </li>
                   );

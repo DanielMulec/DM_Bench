@@ -5,7 +5,15 @@
  */
 import { DateTime, Option } from "effect";
 
-import type { HostId, ListUpdate, ProjectId, SessionId, SessionRow } from "../shapes.ts";
+import type {
+  HostId,
+  ListUpdate,
+  ProjectId,
+  SessionId,
+  SessionItemId,
+  SessionRow,
+  SessionState,
+} from "../shapes.ts";
 
 export interface ProjectRef {
   readonly hostId: HostId;
@@ -28,6 +36,10 @@ export interface HeldSession {
   readonly project: ProjectRef;
   /** The Session's title, or null while it has none. */
   readonly title: string | null;
+  /** The Session's state as the Host read it from the Session Record. */
+  readonly state: SessionState;
+  /** The Session Item of its oldest open Harness Request, or null while none waits. */
+  readonly openRequest: SessionItemId | null;
   readonly lastActivity: DateTime.Utc;
 }
 
@@ -66,6 +78,8 @@ export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => (
   ref: { hostId, sessionId: row.id },
   project: { hostId, projectId: row.projectId },
   title: row.title,
+  state: row.state,
+  openRequest: row.openRequest,
   lastActivity: row.lastActivity,
 });
 

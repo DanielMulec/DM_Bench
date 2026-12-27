@@ -3,7 +3,8 @@
  * and the Harness Conversations of each Session. Every save is one change of its Session,
  * numbered one more than the change before it, and Clients are told after the save. A save
  * also keeps the Session's row in the list of Projects and Sessions: a user's message and the
- * end of a Turn move its last activity, and its first message gives it its title.
+ * end of a Turn move its last activity, its first message gives it its title, and its state
+ * follows its running Turn and its open Harness Requests.
  */
 import {
   Clock,

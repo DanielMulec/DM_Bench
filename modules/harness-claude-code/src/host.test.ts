@@ -266,11 +266,16 @@ const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<Sessio
 /**
  * Starts a Session and sets it to what the recording needs to play: the mode Claude Code was
  * started in when it was made. The recordings made before DM Bench had Permission Modes were
- * all made under "Ask for approval".
+ * all made under "Ask for approval". The Session is in the Project for `inFolder`, the one for
+ * `folder` when not named.
  */
-const startSession = (client: HostClient, recording: string = plainTextAnswer) =>
+const startSession = (
+  client: HostClient,
+  recording: string = plainTextAnswer,
+  inFolder: string = folder,
+) =>
   Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder });
+    const project = yield* client.ProjectForFolder({ folder: inFolder });
     const { id } = yield* client.StartSession({ projectId: project.id });
     const { permissionMode, plan } = recordedSettings(recording);
     yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
@@ -3919,6 +3924,474 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
           rows.map(() => null),
         );
         assert.strictEqual(userMessagesIn((yield* wholeOf(client, sessionId)).items).length, 2);
+      }),
+  );
+});
+
+// The states the list's changes carry for the Session's row, in their order, each with the
+// Session's oldest open Harness Request.
+const statesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
+  updates.flatMap((update) =>
+    (update._tag === "SessionStarted" || update._tag === "SessionRowChanged") &&
+    update.row.id === sessionId
+      ? [[update.row.state, update.row.openRequest]]
+      : [],
+  );
+
+// Each row of a complete list, by its Session's id, with its state and its oldest open
+// Harness Request.
+const wholeStatesOf = (whole: ListUpdate | undefined) =>
+  Object.fromEntries(
+    (whole?._tag === "WholeList" ? whole.projects : []).flatMap(({ sessions }) =>
+      sessions.map((row) => [row.id, [row.state, row.openRequest]]),
+    ),
+  );
+
+describe("the state of a Session's row with the Claude Code Harness Adapter", () => {
+  it.effect(
+    "arrives on the list in order: working as the Turn starts, waiting for the user with the request's id as a Harness Request opens, working again once it is answered, and idle once the Turn ends",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
+        );
+        const list = yield* followList(client);
+        const { follower, request, sessionId } = yield* waitingSession(client, permissionAllowed);
+        const untilRequest = yield* list.allSoFar;
+
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
+        yield* playToTheEnd(client, sessionId, follower);
+        const untilEnd = yield* list.allSoFar;
+
+        assert.deepStrictEqual(statesOf(sessionId, untilRequest), [
+          ["idle", null],
+          ["working", null],
+          ["waitingForUser", request.id],
+        ]);
+        assert.deepStrictEqual(statesOf(sessionId, untilEnd), [
+          ["working", null],
+          ["idle", null],
+        ]);
+        assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "of two Harness Requests open at once names the older one, and the other once the older is answered",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: subagentRequests }),
+        );
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client, subagentRequests);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, recordedOf(subagentRequests).message);
+        yield* playToTheEnd(client, sessionId, follower, {
+          until: (_steps, received) => openRequestsIn(received).length === 2,
+        });
+        const [older, newer] = requestsIn((yield* wholeOf(client, sessionId)).items);
+        const whileBoth = yield* list.allSoFar;
+
+        yield* client.AnswerRequest({
+          sessionId,
+          itemId: older?.id ?? SessionItemId.make(""),
+          answer: new Allow({}),
+        });
+        yield* playToTheEnd(client, sessionId, follower, {
+          until: (_steps, received) => openRequestsIn(received).length === 1,
+        });
+        const afterOlder = yield* list.allSoFar;
+        yield* playToTheEnd(client, sessionId, follower, { answer: new Allow({}) });
+        const atEnd = yield* list.allSoFar;
+
+        assert.isBelow(older?.position ?? 0, newer?.position ?? 0);
+        // The newer request opening changed nothing of the row.
+        assert.deepStrictEqual(statesOf(sessionId, whileBoth), [
+          ["idle", null],
+          ["working", null],
+          ["waitingForUser", older?.id ?? null],
+        ]);
+        assert.deepStrictEqual(statesOf(sessionId, afterOlder), [
+          ["waitingForUser", newer?.id ?? null],
+        ]);
+        assert.deepStrictEqual(statesOf(sessionId, atEnd), [
+          ["working", null],
+          ["idle", null],
+        ]);
+      }),
+  );
+});
+
+const otherFolder = "/Users/someone/code/site";
+
+/** A Session that a Client follows, by its id. */
+interface Followed {
+  readonly sessionId: SessionId;
+  readonly follower: {
+    readonly upTo: (number: number) => Effect.Effect<ReadonlyArray<SessionUpdate>>;
+  };
+}
+
+const followed = (client: HostClient, sessionId: SessionId) =>
+  Effect.map(follow(client, sessionId), (follower): Followed => ({ sessionId, follower }));
+
+/**
+ * Moves the clock in steps of 100 ms until every Turn of each Session has ended, or until
+ * `until` holds of what the followers received; what each follower received by then, in the
+ * order of the Sessions.
+ */
+const playSessions = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessions: ReadonlyArray<Followed>,
+  until: (received: ReadonlyArray<ReadonlyArray<SessionUpdate>>) => boolean = () => false,
+) {
+  const receivedNow = Effect.forEach(sessions, ({ follower, sessionId }) =>
+    Effect.flatMap(newestNumber(client, sessionId), follower.upTo),
+  );
+  let received = yield* receivedNow;
+  while (!received.every(allEnded) && !until(received)) {
+    yield* TestClock.adjust("100 millis");
+    received = yield* receivedNow;
+  }
+  return received;
+});
+
+// Whether an answer streams as the updates so far tell it.
+const answerOpenIn = (updates: ReadonlyArray<SessionUpdate>) =>
+  [...itemsIn(updates).values()].some(
+    (item) => item.content._tag === "AnswerText" && item.closing === null,
+  );
+
+const answerOf = (items: ReadonlyArray<SessionItem>) =>
+  items.find((item) => item.content._tag === "AnswerText");
+
+const everyAnswerStreams = (received: ReadonlyArray<ReadonlyArray<SessionUpdate>>) =>
+  received.every(answerOpenIn);
+
+/**
+ * The Agent SDK of a recording whose Claude Code gives each conversation it starts an id of
+ * its own, as the real Claude Code does, in place of the recorded one; a query that resumes
+ * one of them plays the recorded query that resumed the recorded one. It notes each
+ * conversation a query resumed.
+ */
+const ownConversations = (recording: string) => {
+  const sdk = replayRecording(recording);
+  const recordedId = recordedOf(recording).conversation ?? "";
+  const resumed: Array<string> = [];
+  const own: AgentSdk = {
+    startUp: sdk.startUp,
+    query: (params) =>
+      Effect.gen(function* () {
+        const { resume } = params.options;
+        const id = resume ?? randomUUID();
+        if (resume !== undefined) {
+          resumed.push(resume);
+        }
+        const running = yield* sdk.query(
+          resume === undefined
+            ? params
+            : { ...params, options: { ...params.options, resume: recordedId } },
+        );
+        return {
+          ...running,
+          messages: running.messages.pipe(
+            Stream.map((message): SDKMessage =>
+              message.session_id === recordedId ? { ...message, session_id: id } : message,
+            ),
+          ),
+        };
+      }),
+  };
+  return { sdk: own, resumed };
+};
+
+// How the recording's query was started, which the replay takes only as it was.
+const recordedStartOf = (recording: string) =>
+  readRecording(recording).flatMap((entry) => ("query" in entry ? [entry.query] : []))[0];
+
+/**
+ * The Agent SDK of the picked-model recording, which notes how each query starts Claude Code
+ * and in which folder, and plays every query as the recording's was started, so that a
+ * Session set to something else plays it too.
+ */
+const startsNoting = () => {
+  const sdk = replayRecording(pickedModel);
+  const recordedModel = recordedStartOf(pickedModel)?.model ?? "";
+  const started: Array<{
+    readonly cwd: unknown;
+    readonly permissionMode: unknown;
+    readonly bypass: unknown;
+    readonly model: unknown;
+  }> = [];
+  const noting: AgentSdk = {
+    startUp: sdk.startUp,
+    query: (params) =>
+      Effect.andThen(
+        Effect.sync(() =>
+          started.push({
+            cwd: params.options.cwd,
+            permissionMode: params.options.permissionMode,
+            bypass: params.options.allowDangerouslySkipPermissions,
+            model: params.options.model,
+          }),
+        ),
+        sdk.query({
+          ...params,
+          options: {
+            ...params.options,
+            permissionMode: "default",
+            allowDangerouslySkipPermissions: false,
+            model: recordedModel,
+          },
+        }),
+      ),
+  };
+  return { sdk: noting, started };
+};
+
+describe("Turns in several Sessions at once with the Claude Code Harness Adapter", () => {
+  it.effect(
+    "Turns in two Sessions of one Project and in a Session of another Project run side by side on the same recording, every row working at once, and each Session Record holds only its own Session Items and Turns",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const list = yield* followList(client);
+        const sessions = [
+          yield* startSession(client),
+          yield* startSession(client),
+          yield* startSession(client, plainTextAnswer, otherFolder),
+        ];
+        const all = yield* Effect.forEach(sessions, (sessionId) => followed(client, sessionId));
+        const messages = yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId));
+
+        yield* playSessions(client, all, everyAnswerStreams);
+        const midway = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
+        const listMidway = yield* list.allSoFar;
+        yield* playSessions(client, all);
+        const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
+
+        assert.deepStrictEqual(
+          midway.map((whole) => whole.turns.map((turn) => turn.end)),
+          [[null], [null], [null]],
+        );
+        assert.deepStrictEqual(
+          sessions.map((sessionId) => statesOf(sessionId, listMidway).at(-1)),
+          [
+            ["working", null],
+            ["working", null],
+            ["working", null],
+          ],
+        );
+        const turnIds = wholes.flatMap((whole) => whole.turns.map((turn) => turn.id));
+        assert.strictEqual(new Set(turnIds).size, 3);
+        for (const [index, whole] of wholes.entries()) {
+          const own = new Set(whole.turns.map((turn) => turn.id));
+          assert.strictEqual(whole.turns.length, 1);
+          assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+          assert.isTrue(whole.items.every((item) => item.turnId !== null && own.has(item.turnId)));
+          assert.deepStrictEqual(
+            whole.items.flatMap((item) => (item.content._tag === "UserMessage" ? [item.id] : [])),
+            [messages[index]],
+          );
+          assert.strictEqual(textOf(answerOf(whole.items)), recorded.answer);
+        }
+        assert.strictEqual(new Set(wholes.map((whole) => whole.turns[0]?.conversation.id)).size, 3);
+      }),
+  );
+
+  it.effect(
+    "stopping one Session's Turn ends that Turn as interrupted, and the other runs on to its own end",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(replayRecording(plainTextAnswer));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const [stopped, other] = [yield* startSession(client), yield* startSession(client)];
+        const all = yield* Effect.forEach([stopped, other], (sessionId) =>
+          followed(client, sessionId),
+        );
+        yield* Effect.forEach([stopped, other], (sessionId) => send(client, sessionId));
+        yield* playSessions(client, all, everyAnswerStreams);
+        const otherWhenStopped = yield* wholeOf(client, other);
+
+        yield* client.StopTurn({ sessionId: stopped });
+        yield* playSessions(client, all);
+        const [stoppedWhole, otherWhole] = yield* Effect.forEach([stopped, other], (sessionId) =>
+          wholeOf(client, sessionId),
+        );
+
+        assert.strictEqual(stoppedWhole?.turns[0]?.end?.reason, "interrupted");
+        assert.isNull(answerOf(otherWhenStopped.items)?.closing);
+        assert.notStrictEqual(textOf(answerOf(otherWhenStopped.items)), recorded.answer);
+        assert.strictEqual(otherWhole?.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(answerOf(otherWhole?.items ?? [])?.closing, "completed");
+        assert.strictEqual(textOf(answerOf(otherWhole?.items ?? [])), recorded.answer);
+        assert.deepStrictEqual(
+          watched.happened.filter((happened) => happened === "interrupt"),
+          ["interrupt"],
+        );
+      }),
+  );
+
+  it.effect(
+    "each Session's second Turn resumes that Session's own Harness Conversation, also when both run at once",
+    () =>
+      Effect.gen(function* () {
+        const conversations = ownConversations("second-turn");
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: conversations.sdk }),
+        );
+        const [first = "", second = ""] = recordedMessages("second-turn");
+        const sessions = [yield* startSession(client), yield* startSession(client)];
+        const all = yield* Effect.forEach(sessions, (sessionId) => followed(client, sessionId));
+
+        yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId, first));
+        yield* playSessions(client, all);
+        yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId, second));
+        yield* playSessions(client, all);
+        const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
+
+        const firsts = wholes.map((whole) => whole.turns[0]?.conversation);
+        assert.deepStrictEqual(
+          wholes.map((whole) => whole.turns[1]?.conversation),
+          firsts,
+        );
+        assert.strictEqual(new Set(firsts.map((conversation) => conversation?.id)).size, 2);
+        assert.strictEqual(
+          new Set(firsts.map((conversation) => conversation?.conversationId)).size,
+          2,
+        );
+        assert.sameMembers(
+          conversations.resumed,
+          firsts.map((conversation) => conversation?.conversationId ?? ""),
+        );
+        assert.deepStrictEqual(
+          wholes.map((whole) => whole.turns.map((turn) => turn.end?.reason)),
+          [
+            ["completed", "completed"],
+            ["completed", "completed"],
+          ],
+        );
+        assert.deepStrictEqual(
+          wholes.map((whole) => textOf(whole.items.at(-1))),
+          ["teapot", "teapot"],
+        );
+      }),
+  );
+
+  it.effect(
+    "each Session keeps its own Permission Mode, Plan and picks while Turns run in both, and each Turn's start is handed its own Session's",
+    () =>
+      Effect.gen(function* () {
+        const noting = startsNoting();
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: noting.sdk }),
+        );
+        const asRecorded = yield* startSession(client, pickedModel);
+        const other = yield* startSession(client, pickedModel, otherFolder);
+        yield* (yield* followSettings(client, asRecorded)).until(declaresOptions);
+        const recordedModel = recordedStartOf(pickedModel)?.model ?? "";
+        yield* client.ChangeSessionSettings({
+          sessionId: asRecorded,
+          picks: { [modelOption]: recordedModel },
+        });
+        yield* client.ChangeSessionSettings({
+          sessionId: other,
+          permissionMode: "fullAccess",
+          plan: true,
+          picks: { [modelOption]: "claude-opus-4-6" },
+        });
+        const all = yield* Effect.forEach([asRecorded, other], (sessionId) =>
+          followed(client, sessionId),
+        );
+        const [message = ""] = recordedMessages(pickedModel);
+
+        yield* Effect.forEach([asRecorded, other], (sessionId) => send(client, sessionId, message));
+        const whileBoth = yield* Effect.forEach([asRecorded, other], (sessionId) =>
+          Effect.all([wholeOf(client, sessionId), settingsOf(client, sessionId)]),
+        );
+        yield* playSessions(client, all);
+        const wholes = yield* Effect.forEach([asRecorded, other], (sessionId) =>
+          wholeOf(client, sessionId),
+        );
+
+        assert.deepStrictEqual(
+          whileBoth.map(([whole]) => whole.turns.map((turn) => turn.end)),
+          [[null], [null]],
+        );
+        assert.deepStrictEqual(
+          whileBoth.map(([, settings]) => settings.settings),
+          [
+            new SessionSettings({
+              permissionMode: "askForApproval",
+              plan: false,
+              picks: { [modelOption]: recordedModel },
+            }),
+            new SessionSettings({
+              permissionMode: "fullAccess",
+              plan: true,
+              picks: { [modelOption]: "claude-opus-4-6" },
+            }),
+          ],
+        );
+        assert.sameDeepMembers(noting.started, [
+          { cwd: folder, permissionMode: "default", bypass: undefined, model: recordedModel },
+          { cwd: otherFolder, permissionMode: "plan", bypass: true, model: "claude-opus-4-6" },
+        ]);
+        assert.deepStrictEqual(
+          wholes.map((whole) => whole.turns[0]?.end?.reason),
+          ["completed", "completed"],
+        );
+      }),
+  );
+
+  it.effect(
+    "stopping the Host while Turns run in two Sessions tells the Harness Adapter to stop both; at the next start both Turns are cut, and no row is working or waiting",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const watched = watchedSdk(replayRecording(permissionAllowed));
+        const { beforeStop, request, sessions } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { sdk: watched.sdk }));
+            const list = yield* followList(client);
+            const { request, sessionId: waiting } = yield* waitingSession(
+              client,
+              permissionAllowed,
+            );
+            const working = yield* startSession(client, permissionAllowed, otherFolder);
+            const follower = yield* follow(client, working);
+            yield* send(client, working, recordedOf(permissionAllowed).message);
+            yield* playToTheEnd(client, working, follower, {
+              until: (steps) => steps.length === 3,
+            });
+            const listed = yield* list.allSoFar;
+            return {
+              sessions: [waiting, working],
+              beforeStop: [statesOf(waiting, listed).at(-1), statesOf(working, listed).at(-1)],
+              request: request.id,
+            };
+          }),
+        );
+        const toldToStop = [...watched.ended];
+
+        const client = yield* connect(yield* hostOn(dataFolder));
+        const restarted = yield* followList(client);
+        const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
+
+        assert.deepStrictEqual(beforeStop[0], ["waitingForUser", request]);
+        assert.deepStrictEqual(beforeStop[1], ["working", null]);
+        assert.deepStrictEqual(toldToStop, ["stopped", "stopped"]);
+        assert.deepStrictEqual(
+          wholes.map((whole) => whole.turns.map((turn) => turn.end?.reason)),
+          [["hostStopped"], ["hostStopped"]],
+        );
+        assert.deepStrictEqual(wholeStatesOf(restarted.whole), {
+          [sessions[0] ?? ""]: ["idle", null],
+          [sessions[1] ?? ""]: ["idle", null],
+        });
       }),
   );
 });

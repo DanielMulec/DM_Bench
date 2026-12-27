@@ -14,7 +14,11 @@
  * written then, and that Plan is off afterwards. It picks a Model and a thinking level, with
  * Claude Code's own setting for the Model taken away, and checks that the Turn ran on that
  * Model. It sends a message into a running Turn while a tool call of it runs and checks that
- * Claude Code took it into that Turn and that one Turn answered both messages. Each run first
+ * Claude Code took it into that Turn and that one Turn answered both messages. It runs Turns in
+ * two Sessions of one Project at once, two in each, and checks that both were answered, each
+ * in its own Harness Conversation, which each Session's second Turn resumed, that each Claude
+ * Code remembered only its own Session's first message, and that no Claude Code process is
+ * left after the Host stopped. Each run but that of two Sessions first
  * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
@@ -27,8 +31,8 @@ import type { SessionItem } from "@dm-bench/core/shapes";
 import { Console, Data, DateTime, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
-import { cheapestModel, heldOf, liveJourney, watchPlans } from "./journey.ts";
-import type { JourneyOptions, JourneyResult } from "./journey.ts";
+import { cheapestModel, heldOf, liveJourney, liveSessionsAtOnce, watchPlans } from "./journey.ts";
+import type { JourneyOptions, JourneyResult, SessionsAtOnceResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
 
@@ -40,6 +44,13 @@ const remembering = [
   `Remember the code word ${codeWord}. Reply with the single word ok.`,
   "What was the code word I asked you to remember? Reply with that word only.",
 ];
+// The code word each of two Sessions at once asks Claude Code to remember, and asks back.
+const codeWords = [codeWord, "lantern"];
+const rememberingIn = (word: string) => [
+  `Remember the code word ${word}. Reply with the single word ok.`,
+  remembering[1] ?? "",
+];
+
 // A task long enough that its answer still streams when the Host is stopped.
 const longTask = [
   "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
@@ -69,7 +80,7 @@ const numberOf = (update: JourneyResult["updates"][number]): number =>
 const textOf = (item: SessionItem | undefined): string =>
   item?.content._tag === "AnswerText" ? item.content.text : "";
 
-const streamChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+const streamChecks = (result: Pick<JourneyResult, "updates">): ReadonlyArray<Check> => {
   const numbers = result.updates.map(numberOf);
   return [
     ["the stream starts with the whole Session", result.updates[0]?._tag === "WholeSession"],
@@ -433,6 +444,73 @@ const sentIntoChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
+const millisOf = (date: DateTime.Utc | undefined) =>
+  date === undefined ? Number.NaN : DateTime.toEpochMillis(date);
+
+// Turns in two Sessions of one Project at once: both answered, each in its own Harness
+// Conversation, which each Session's second Turn resumed, and each Claude Code remembered its
+// own Session's code word only.
+const sessionsAtOnceChecks = (result: SessionsAtOnceResult): ReadonlyArray<Check> => {
+  const held = result.updates.map(heldOf);
+  const turnsOf = held.map(({ turns }) => [...turns.values()]);
+  const answerOf = (index: number, turnId: string | undefined) =>
+    [...(held[index]?.items.values() ?? [])]
+      .flatMap((item) =>
+        item.turnId === turnId && item.content._tag === "AnswerText" ? [textOf(item)] : [],
+      )
+      .join("\n")
+      .toLowerCase();
+  const conversations = turnsOf.map((turns) => turns[0]?.conversation.conversationId);
+  const [first, second] = turnsOf.map((turns) => turns[0]);
+  return [
+    ...result.updates.flatMap((updates) => streamChecks({ updates })),
+    [
+      "both Sessions' Turns ran at the same time",
+      first !== undefined &&
+        second !== undefined &&
+        millisOf(first.startedAt) < millisOf(second.end?.at) &&
+        millisOf(second.startedAt) < millisOf(first.end?.at),
+    ],
+    [
+      "a Claude Code process of its own ran for each Session while both worked",
+      result.claudeTogether >= 2,
+    ],
+    [
+      "every Turn ended as completed with an answer",
+      turnsOf.every(
+        (turns, index) =>
+          turns.length === 2 &&
+          turns.every(
+            (turn) => turn.end?.reason === "completed" && answerOf(index, turn.id).length > 0,
+          ),
+      ),
+    ],
+    [
+      "each Session ran on a Harness Conversation of its own",
+      conversations.every((id) => typeof id === "string") && new Set(conversations).size === 2,
+    ],
+    [
+      "each Session's second Turn resumed its own Harness Conversation",
+      turnsOf.every(
+        (turns) =>
+          turns[1] !== undefined &&
+          turns[1].conversation.id === turns[0]?.conversation.id &&
+          turns[1].conversation.conversationId === turns[0].conversation.conversationId,
+      ),
+    ],
+    [
+      `each Claude Code remembered its own Session's code word only: ${codeWords.join(" and ")}`,
+      turnsOf.every((turns, index) => {
+        const answer = answerOf(index, turns[1]?.id);
+        return codeWords.every(
+          (word, wordIndex) => answer.includes(word) === (wordIndex === index),
+        );
+      }),
+    ],
+    ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
+  ];
+};
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -475,6 +553,7 @@ const program = Effect.gen(function* () {
       sendWhileRunning: { text: intoRunningTurn.further, when: "toolRuns" },
     }),
   );
+  const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
@@ -508,6 +587,10 @@ const program = Effect.gen(function* () {
     )),
     ...(yield* report("A Turn on a picked Model and thinking level:", pickChecks(picked))),
     ...(yield* report("A message sent into a running Turn:", sentIntoChecks(sentInto))),
+    ...(yield* report(
+      "Turns in two Sessions of one Project at once:",
+      sessionsAtOnceChecks(atOnce),
+    )),
   ];
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
@@ -526,6 +609,7 @@ const program = Effect.gen(function* () {
     ...planned.leftAfterStop,
     ...picked.leftAfterStop,
     ...sentInto.leftAfterStop,
+    ...atOnce.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

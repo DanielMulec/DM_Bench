@@ -21,6 +21,8 @@ const english = {
   "frame.newSessionIn": "New Session in {project}",
   "frame.newSessionMark": "+",
   "frame.untitled": "New Session",
+  "frame.mark.working": "Working",
+  "frame.mark.waitingForUser": "Waiting for you",
   "frame.noSessionOpen": "Pick a Session in the sidebar, or start a new one in a Project.",
   "frame.openProject": "Project",
   "frame.mainArea": "Session",

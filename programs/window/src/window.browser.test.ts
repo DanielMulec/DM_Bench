@@ -2146,3 +2146,188 @@ describe("the sidebar", () => {
     expect(sidebarIn(window).query()).toBeNull();
   });
 });
+
+// The link of the one Session of the Project of that folder's name, in the sidebar.
+const rowOfProject = (window: FrameLocator, project: string) =>
+  sidebarIn(window).getByRole("list", { name: project }).getByRole("link");
+
+// The mark of the one Session of that Project, by its text for a screen reader.
+const markOfProject = (
+  window: FrameLocator,
+  project: string,
+  mark: "frame.mark.working" | "frame.mark.waitingForUser",
+) => rowOfProject(window, project).getByRole("img", { name: text(mark), exact: true });
+
+// The marks the sidebar shows, by the id of their Session: each mark's kind, its text for a
+// screen reader and its text on hover.
+const marksOf = (all: (selector: string) => ReadonlyArray<Element>) => {
+  const marks: Record<string, ReadonlyArray<string | null | undefined>> = {};
+  for (const row of all("[data-session]")) {
+    const mark = row.querySelector<HTMLElement>("[data-mark]");
+    if (mark !== null) {
+      marks[row.getAttribute("data-session") ?? ""] = [
+        mark.dataset["mark"],
+        mark.getAttribute("aria-label"),
+        mark.getAttribute("title"),
+      ];
+    }
+  }
+  return marks;
+};
+
+/**
+ * A Window with a Session open in the Project for `app` and set as recorded, and a second
+ * Session started by picking the folder `site` in the sidebar and set as recorded, which is
+ * open then.
+ */
+const twoSessionsInWindow = async (options?: HostOptions) => {
+  const opened = await sessionInWindow(options);
+  const inApp = opened.sessionId();
+  shell.picks = [site];
+  await sidebarIn(opened.window)
+    .getByRole("button", { name: text("frame.pickFolder") })
+    .click();
+  await expect.element(openProjectIn(opened.window)).toHaveTextContent("site");
+  const inSite = opened.sessionId();
+  await setAsRecorded(opened.host, inSite, opened.window, options?.recording ?? undefined);
+  return { ...opened, inApp, inSite };
+};
+
+// Opens the one Session of the Project from the sidebar and waits until it is open.
+const switchTo = async (window: FrameLocator, project: string) => {
+  await rowOfProject(window, project).click();
+  await expect.element(openProjectIn(window)).toHaveTextContent(project);
+};
+
+const textOfAnswer = (items: ReadonlyArray<SessionItem>) => {
+  const answer = answerOf(items);
+  return answer?.content._tag === "AnswerText" ? answer.content.text : "";
+};
+
+const itemIdsOf = (saved: SavedSession | undefined) => saved?.items.map((item) => item.id);
+
+describe("several Sessions at once", () => {
+  it("streams an answer in the open Session while the other's row shows Working; after switching back and forth each shows its whole Session Record, with no item twice and none missing, and a Turn that still runs goes on streaming", async () => {
+    const { all, host, inApp, inSite, items, shownAnswer, window } = await twoSessionsInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    await sendIn(window, message);
+
+    await playUntilIn(host, () => inApp)(answerArriving);
+    await expect.poll(shownAnswer).not.toBeNull();
+    await expect.element(markOfProject(window, "site", "frame.mark.working")).toBeVisible();
+    expect(marksOf(all)).toEqual({
+      [inApp]: ["working", text("frame.mark.working"), text("frame.mark.working")],
+      [inSite]: ["working", text("frame.mark.working"), text("frame.mark.working")],
+    });
+
+    await switchTo(window, "site");
+    const siteMidway = await savedSession(host, inSite);
+    await expect.poll(() => items().map((item) => item.id)).toEqual(itemIdsOf(siteMidway));
+    expect(answerOf(siteMidway?.items ?? [])?.closing).toBeNull();
+    const shownMidway = shownAnswer();
+    expect(shownMidway).not.toBeNull();
+    await commands.advanceClock(host.url, 800);
+    await expect.poll(shownAnswer).not.toBe(shownMidway);
+
+    await switchTo(window, "app");
+    await expect
+      .poll(() => items().map((item) => item.id))
+      .toEqual(itemIdsOf(await savedSession(host, inApp)));
+    const finished = await playUntilIn(host, () => inApp)(turnEnded);
+    await expect
+      .poll(() => shownText(shownAnswer()))
+      .toBe(visibleText(textOfAnswer(finished.items)));
+    expect(items().map((item) => item.id)).toEqual(itemIdsOf(finished));
+    expect(new Set(items().map((item) => item.id)).size).toBe(items().length);
+
+    await playUntilIn(host, () => inSite)(turnEnded);
+    await switchTo(window, "site");
+    const siteFinished = await savedSession(host, inSite);
+    await expect.poll(() => items().map((item) => item.id)).toEqual(itemIdsOf(siteFinished));
+    expect(shownText(shownAnswer())).toBe(visibleText(textOfAnswer(siteFinished?.items ?? [])));
+    await expect.poll(() => marksOf(all)).toEqual({});
+  });
+
+  it("Stop ends the Turn of the open Session only, and the other row still shows Working", async () => {
+    const { all, host, inApp, inSite, window } = await twoSessionsInWindow();
+    const message = await commands.recordedMessage();
+    await switchTo(window, "app");
+    await sendIn(window, message);
+    // The other Session's Turn starts later and so ends later.
+    await commands.advanceClock(host.url, 3000);
+    await switchTo(window, "site");
+    await sendIn(window, message);
+    await switchTo(window, "app");
+
+    await stopButtonIn(window).click();
+    const stopped = await playUntilIn(host, () => inApp)(turnEnded);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    expect((await savedSession(host, inSite))?.turns[0]?.end).toBeNull();
+    await expect.poll(() => Object.keys(marksOf(all))).toEqual([inSite]);
+    await expect.element(markOfProject(window, "site", "frame.mark.working")).toBeVisible();
+    const finished = await playUntilIn(host, () => inSite)(turnEnded);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    await expect.poll(() => marksOf(all)).toEqual({});
+  });
+
+  it("shows Waiting for you, and not Working, on the row of a Session that is not open when its Harness Request opens; opening it shows the request card, and the answer reaches the waiting Turn", async () => {
+    const { all, host, inApp, inSite, window } = await twoSessionsInWindow({
+      recording: permissionAllowed,
+    });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await switchTo(window, "app");
+
+    const waiting = await playUntilIn(host, () => inSite)(requestWaiting);
+
+    await expect.element(markOfProject(window, "site", "frame.mark.waitingForUser")).toBeVisible();
+    expect(marksOf(all)).toEqual({
+      [inSite]: [
+        "waitingForUser",
+        text("frame.mark.waitingForUser"),
+        text("frame.mark.waitingForUser"),
+      ],
+    });
+    expect(markOfProject(window, "site", "frame.mark.working").query()).toBeNull();
+    expect(requestCardIn(window).query()).toBeNull();
+    await switchTo(window, "site");
+    await expect
+      .element(requestCardIn(window))
+      .toHaveAttribute("data-request", requestsIn(waiting)[0]?.id ?? "");
+    await buttonIn(window, "session.request.allow").click();
+    const finished = await playUntilIn(host, () => inSite)(turnEnded);
+
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    expect(toolCallIn(finished.items, "Write")?.closing).toBe("completed");
+    expect(inApp).not.toBe(inSite);
+    await expect.poll(() => marksOf(all)).toEqual({});
+  });
+
+  it("keeps what was typed and not sent in each of two Sessions across switching away and back, also when a request card took the message box's place meanwhile", async () => {
+    const { host, inApp, window } = await twoSessionsInWindow({ recording: permissionAllowed });
+    await messageBoxIn(window).fill("What I keep for site");
+    await switchTo(window, "app");
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await messageBoxIn(window).fill("What I keep for app");
+
+    await switchTo(window, "site");
+    await expect.element(messageBoxIn(window)).toHaveValue("What I keep for site");
+    await playUntilIn(host, () => inApp)(requestWaiting);
+    await switchTo(window, "app");
+    await expect.element(requestCardIn(window)).toBeVisible();
+    expect(messageBoxIn(window).query()).toBeNull();
+    await switchTo(window, "site");
+    await switchTo(window, "app");
+    await buttonIn(window, "session.request.allow").click();
+
+    await expect.element(messageBoxIn(window)).toHaveValue("What I keep for app");
+    await switchTo(window, "site");
+    await expect.element(messageBoxIn(window)).toHaveValue("What I keep for site");
+    await playUntilIn(host, () => inApp)(turnEnded);
+    await switchTo(window, "app");
+    await expect.element(messageBoxIn(window)).toHaveValue("What I keep for app");
+  });
+});

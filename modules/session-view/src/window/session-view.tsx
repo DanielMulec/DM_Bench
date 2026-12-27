@@ -4,10 +4,12 @@
  * text, and the message box at the bottom, with what the Session is set to, whose place a
  * Harness Request that waits for the user's answer takes. While a Turn runs, the message box
  * sends into it where the Harness takes a message while a Turn runs, but for a command of the
- * Harness, which stays in the message box until the Turn has ended. The list follows its end while it
- * grows, until the user scrolls up, and again once the user is back at the end.
+ * Harness, which stays in the message box until the Turn has ended. What the user typed and did
+ * not send stays with its Session while another one is open, for the page's life. The list
+ * opens at its end and follows it while it grows, until the user scrolls up, and again once the
+ * user is back at the end.
  */
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { WindowClient } from "@dm-bench/core/client";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
 import { text } from "@dm-bench/core/texts";
@@ -226,7 +228,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
-    const [draft, setDraft] = useState("");
+    // What the user typed stays with its Session, also while a request card takes the
+    // message box's place and while another Session is open.
+    const [draft, setDraft] = useAtom(atoms.draft);
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     // The request an answer or a stop is on its way for, until the Host has taken it.
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);

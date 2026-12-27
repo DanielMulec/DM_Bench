@@ -27,6 +27,8 @@ const row = (id: string, projectName: string) =>
     id: SessionId.make(id),
     projectId: ProjectId.make(projectName),
     title: null,
+    state: "idle",
+    openRequest: null,
     lastActivity: DateTime.makeUnsafe(0),
   });
 

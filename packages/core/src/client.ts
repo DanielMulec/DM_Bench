@@ -6,6 +6,8 @@ export { connectToHost } from "./client/connection.ts";
 export type { HostClient } from "./client/connection.ts";
 export { listedProjects, sessionKey } from "./client/held.ts";
 export type { HeldSession, ListedProject, SessionRef } from "./client/held.ts";
+export { markOf } from "./client/marks.ts";
+export type { Mark } from "./client/marks.ts";
 export { addressOf } from "./client/page-address.ts";
 export { followSession } from "./client/session-record.ts";
 export type { HeldRecord } from "./client/session-record.ts";

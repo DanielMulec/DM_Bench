@@ -20,9 +20,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * picking, version 12 the Harness's Capabilities, a message sent into a running Turn, and the
  * refusal of a Slash Command while a Turn runs, version 13 the list of Projects and Sessions
  * as a subscription of its own, in place of the one-time listing, with each Session's title
- * and last activity.
+ * and last activity, version 14 each Session's state on its row: working, waiting for the user
+ * with its oldest open Harness Request, or idle.
  */
-export const connectionVersion = 13;
+export const connectionVersion = 14;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -635,6 +636,14 @@ export class HostDescription extends Schema.Class<
 }) {}
 
 /**
+ * A Session's state, read from its Session Record: waiting for the user while a Harness
+ * Request of it is open, working while a Turn of it runs, otherwise idle. The Host works out
+ * no mark from it; the Client does.
+ */
+export const SessionState = Schema.Literals(["idle", "working", "waitingForUser"]);
+export type SessionState = typeof SessionState.Type;
+
+/**
  * A Session's row in the list of Projects and Sessions: light, and drawn without any Session
  * Item.
  */
@@ -648,6 +657,9 @@ export class SessionRow extends Schema.Class<SessionRow, { readonly brand: uniqu
    * the interface has its own words for a Session without one.
    */
   title: Schema.NullOr(Schema.String),
+  state: SessionState,
+  /** The Session Item of the Session's oldest open Harness Request, or null while none waits. */
+  openRequest: Schema.NullOr(SessionItemId),
   /**
    * The latest of when the Session was started, when the user last sent a message in it and
    * when its newest Turn ended, by the Host's clock. The Host keeps these dates rising, so

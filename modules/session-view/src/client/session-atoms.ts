@@ -1,6 +1,7 @@
 /**
  * The open Session as the session view holds it: the Session Record as the Host saved it,
- * and the messages the user sent that the Host's copy has not yet replaced; and what the
+ * the messages the user sent that the Host's copy has not yet replaced, and what the user
+ * typed and did not send, both kept with their Session across a switch; and what the
  * user asks of it: sending a message, answering a Harness Request and stopping the running
  * Turn; and what the Session is set to, with changing it.
  */
@@ -104,6 +105,9 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     ),
   );
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
+  // What the user typed in the message box and did not send, kept for the page's life, not
+  // across a reload.
+  const draft = Atom.keepAlive(Atom.make(""));
   const forget = (id: SessionItemId, get: Atom.FnContext) =>
     Effect.sync(() =>
       get.set(
@@ -173,7 +177,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  return { record, pending, send, stop, answer, settings, changeSettings };
+  return { record, pending, draft, send, stop, answer, settings, changeSettings };
 };
 
 export type SessionAtoms = ReturnType<typeof makeFor>;

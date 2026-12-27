@@ -389,10 +389,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 13);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.12`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 13, which knew no Session's state on its row",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.13",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 14);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.13`,
         );
       }),
   );

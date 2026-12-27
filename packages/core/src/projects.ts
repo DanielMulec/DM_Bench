@@ -2,7 +2,9 @@
  * The Projects and their Sessions, as the Core keeps them in its database, and the list of
  * them that Clients subscribe to. Every save that changes the list runs under the list's one
  * lock and tells the list after it, so that a subscribe, which reads the whole list under the
- * same lock, misses no change and gets none twice.
+ * same lock, misses no change and gets none twice. A row's state is read from the Session
+ * Record with the row, so that the save that starts or ends a Turn, or opens or closes a
+ * Harness Request, tells the list.
  */
 import {
   Clock,
@@ -23,6 +25,7 @@ import { isAbsolute, resolve } from "node:path";
 import { Database } from "./database/database.ts";
 import {
   FolderRefused,
+  HarnessRequest,
   Project,
   ProjectAdded,
   ProjectId,
@@ -30,6 +33,7 @@ import {
   ProjectWithSessions,
   Session,
   SessionId,
+  SessionItemId,
   SessionRow,
   SessionRowChanged,
   SessionStarted,
@@ -49,6 +53,9 @@ const RowInDatabase = Schema.Struct({
   project_id: ProjectId,
   title: Schema.NullOr(Schema.String),
   last_activity: Schema.Int,
+  /** 1 while a Turn of the Session has not ended, else 0. */
+  turn_running: Schema.Int,
+  open_request: Schema.NullOr(SessionItemId),
 });
 type RowInDatabase = typeof RowInDatabase.Type;
 
@@ -65,15 +72,31 @@ const toRow = (record: RowInDatabase) =>
     id: record.id,
     projectId: record.project_id,
     title: record.title,
+    state:
+      record.open_request !== null
+        ? "waitingForUser"
+        : record.turn_running === 1
+          ? "working"
+          : "idle",
+    openRequest: record.open_request,
     lastActivity: DateTime.makeUnsafe(record.last_activity),
   });
 
 const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): boolean =>
   Option.isSome(before) &&
   before.value.title === after.title &&
-  before.value.last_activity === after.last_activity;
+  before.value.last_activity === after.last_activity &&
+  before.value.turn_running === after.turn_running &&
+  before.value.open_request === after.open_request;
 
-const rowColumns = "id, project_id, title, last_activity";
+// A row's columns, its state read from the Session Record: whether a Turn of it has not
+// ended, and its oldest open Harness Request.
+const rowColumns = `id, project_id, title, last_activity,
+  EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id AND t.end_reason IS NULL)
+    AS turn_running,
+  (SELECT i.id FROM session_items i WHERE i.session_id = sessions.id
+    AND i.kind = '${HarnessRequest.identifier}' AND i.closing IS NULL
+    ORDER BY i.position LIMIT 1) AS open_request`;
 
 /**
  * A Session's last activity at `now`: the Host's clock, or one millisecond after the latest
