@@ -1,0 +1,100 @@
+/**
+ * The Git repositories that the Window's journeys run their Turns in: each in a throwaway
+ * folder that this file made, with the real `git`. The browser tests make, change and read them
+ * through Vitest's browser commands, which run here, in Node.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+// The journeys' own `git` names no repository of the program that runs them, as a hook that
+// runs them would, and reads neither the user's nor the system's settings.
+const gitEnvironment = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Someone",
+  GIT_AUTHOR_EMAIL: "someone@example.com",
+  GIT_COMMITTER_NAME: "Someone",
+  GIT_COMMITTER_EMAIL: "someone@example.com",
+};
+
+const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
+  execFileSync("git", args, { cwd: folder, env: gitEnvironment, encoding: "utf8" });
+
+// The repositories this file made; no other folder is changed or removed.
+const made = new Set<string>();
+
+/** What a journey does to a repository's files: writes each text, writes binary files, removes. */
+export interface FileChanges {
+  readonly write?: Readonly<Record<string, string>>;
+  /** Files written with bytes that make Git take them as binary. */
+  readonly binary?: ReadonlyArray<string>;
+  readonly remove?: ReadonlyArray<string>;
+}
+
+const apply = (folder: string, changes: FileChanges) => {
+  for (const [path, content] of Object.entries(changes.write ?? {})) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), content);
+  }
+  for (const path of changes.binary ?? []) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), Uint8Array.from([0, 1, 2, 0, 255, 254, 0, 9]));
+  }
+  for (const path of changes.remove ?? []) {
+    rmSync(join(folder, path));
+  }
+};
+
+/**
+ * A repository in a new throwaway folder, with the files written in its one commit; in a
+ * folder of that name inside it when `name` is given, so that its Project has that name.
+ */
+const makeRepository = (files: Readonly<Record<string, string>>, name?: string): string => {
+  const throwaway = mkdtempSync(join(tmpdir(), "dm-bench-window-repository-"));
+  const folder = name === undefined ? throwaway : join(throwaway, name);
+  mkdirSync(folder, { recursive: true });
+  made.add(throwaway);
+  made.add(folder);
+  gitIn(folder, "init", "--quiet", "--initial-branch=main");
+  apply(folder, { write: files });
+  gitIn(folder, "add", "--all");
+  gitIn(folder, "commit", "--quiet", "--message", "The first commit");
+  return folder;
+};
+
+const refuseOtherFolder = (folder: string) => {
+  if (!made.has(folder)) {
+    throw new Error(`${folder} is no throwaway repository of these tests.`);
+  }
+};
+
+/** How many of DM Bench's Snapshots the repository holds. */
+const snapshotsIn = (folder: string): number => {
+  refuseOtherFolder(folder);
+  return gitIn(folder, "for-each-ref", "--format=%(refname)", "refs/dm-bench/")
+    .split("\n")
+    .filter((line) => line.length > 0).length;
+};
+
+/** Removes every repository this file made. */
+export const endRepositories = (): void => {
+  for (const folder of made) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+
+  made.clear();
+};
+
+/** The browser commands for the repositories of the Window's journeys. */
+export const repositoryCommands = {
+  makeRepository: (_context: unknown, files: Readonly<Record<string, string>>, name?: string) =>
+    makeRepository(files, name),
+  changeRepository: (_context: unknown, folder: string, changes: FileChanges) => {
+    refuseOtherFolder(folder);
+    apply(folder, changes);
+  },
+  snapshotsIn: (_context: unknown, folder: string) => snapshotsIn(folder),
+};

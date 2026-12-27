@@ -4,7 +4,7 @@
  * 400 milliseconds in which it changed, and once more when its Session Item closes (ADR 0022);
  * each save is one numbered change.
  */
-import { Cause, Clock, Duration, Effect, Exit, Semaphore, Stream } from "effect";
+import { Cause, Clock, Duration, Effect, Exit, Option, Semaphore, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type {
@@ -16,13 +16,15 @@ import type {
   TurnStart,
 } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
+import { Snapshots } from "./snapshots.ts";
+import type { TurnSide } from "./snapshots.ts";
 import type {
   ConversationWrite,
   ItemIdTaken,
   ItemWrite,
   TurnWrite,
 } from "./session-records/changes.ts";
-import { TurnUsage } from "./shapes.ts";
+import { TurnSnapshots, TurnUsage } from "./shapes.ts";
 import type { SessionId, SessionItemId, StopReason, TurnEndReason } from "./shapes.ts";
 
 const textSaveInterval = Duration.millis(400);
@@ -126,6 +128,7 @@ export interface StartedTurn {
 /** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   const records = yield* SessionRecords;
+  const snapshots = yield* Snapshots;
   const items = new Map<SessionItemId, ItemWrite>([[run.message.id, run.message]]);
   const changedItems = new Set<SessionItemId>();
   let turn = run.turn;
@@ -304,7 +307,45 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     );
   };
 
+  const placeOf = (side: TurnSide) => ({
+    folder: run.start.workingFolder,
+    sessionId: run.sessionId,
+    turnId: turn.id,
+    side,
+  });
+
+  const captureBefore = Effect.flatMap(snapshots.capture(placeOf("before")), (before) =>
+    Effect.sync(() => {
+      turn = { ...turn, snapshots: new TurnSnapshots({ before, after: null }) };
+      turnChanged = true;
+    }),
+  );
+
+  const captureAfter = Effect.uninterruptible(
+    Effect.gen(function* () {
+      const before = turn.snapshots?.before;
+      if (before?._tag !== "SnapshotTaken" || turn.end === null || cutByHost) {
+        return;
+      }
+      const after = yield* snapshots.capture(placeOf("after"));
+      const changes =
+        after._tag === "SnapshotTaken"
+          ? Option.getOrNull(
+              yield* snapshots.changesBetween(run.start.workingFolder, before, after),
+            )
+          : null;
+      yield* saving.withPermit(
+        Effect.suspend(() => {
+          turn = { ...turn, snapshots: new TurnSnapshots({ before, after }), changes };
+          turnChanged = true;
+          return saveChanged;
+        }),
+      );
+    }),
+  );
+
   const runIt = Effect.gen(function* () {
+    yield* captureBefore;
     const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
       Stream.mapEffect(take),
       Stream.takeUntil(() => turn.end !== null || cutByHost),
@@ -319,6 +360,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     if (turn.end === null) {
       yield* afterTheHarness(reported);
     }
+    yield* captureAfter;
   });
 
   const stopForHost = (handTheStop: Effect.Effect<void>) =>

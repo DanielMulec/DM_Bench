@@ -28,6 +28,7 @@ import {
   sessionsAtOnceChecks,
 } from "./live-checks/sessions.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
+import { liveSnapshotJourney, snapshotChecks } from "./live-checks/snapshots.ts";
 import {
   afterTheRename,
   conversationNameChecks,
@@ -120,6 +121,7 @@ const program = Effect.gen(function* () {
       "Think it through step by step: what is 17 times 23? Reply with the number only.",
     ]),
   );
+  const snapshotted = yield* Effect.scoped(liveSnapshotJourney(agentSdk));
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
@@ -172,6 +174,10 @@ const program = Effect.gen(function* () {
       ),
     )).flat(),
     ...(yield* report("A sum Claude Code thinks about:", thinkingChecks(thought))),
+    ...(yield* report(
+      "A Turn whose shell command writes a file in a Git repository:",
+      snapshotChecks(snapshotted),
+    )),
   ];
   yield* titleCost(titled, titleEntries);
   for (const plan of plansLeft) {

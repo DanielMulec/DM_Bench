@@ -164,6 +164,13 @@ const english = {
   "session.copied": "Copied",
   "session.messageBox.placeholderWhileWorking": "Add something while {harness} works",
   "session.request.picked": "Picked:",
+  "session.changes.oneFile": "1 file changed",
+  "session.changes.files": "{count} files changed",
+  "session.changes.new": "new",
+  "session.changes.deleted": "deleted",
+  "session.changes.binary": "binary",
+  "session.changes.showMore": "Show {count} more",
+  "session.changes.showLess": "Show less",
 } as const;
 
 export type TextKey = keyof typeof english;

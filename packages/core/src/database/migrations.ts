@@ -250,4 +250,17 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  /**
+   * `snapshots`: a Turn's Snapshots or why it lacks them, and `changes`: the list of its
+   * changes, each as JSON; null for a Turn saved before.
+   */
+  {
+    id: 15,
+    name: "snapshots-of-turns",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`ALTER TABLE turns ADD COLUMN snapshots TEXT`;
+      yield* sql`ALTER TABLE turns ADD COLUMN changes TEXT`;
+    }),
+  },
 ];

@@ -19,6 +19,7 @@ import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
+import { Snapshots } from "./snapshots.ts";
 import {
   Access,
   AccessRefused,
@@ -223,6 +224,7 @@ export const startHost = Effect.fn("startHost")(function* (
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
       Layer.provide([Sending.layer, HostIdentity.layer, BenchSettingsStore.layer]),
+      Layer.provide(Snapshots.layer(options.dataFolder)),
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),

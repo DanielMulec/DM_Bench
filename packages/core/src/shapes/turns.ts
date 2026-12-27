@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { TurnId } from "./ids.ts";
+import { TurnChanges, TurnSnapshots } from "./snapshots.ts";
 
 /**
  * Why a Turn ended: the Harness completed it, it failed, it was interrupted, as when the user
@@ -90,4 +91,8 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
   end: Schema.NullOr(TurnEnd),
   /** The usage totals the Harness reported, or null when it reported none. */
   usage: Schema.NullOr(TurnUsage),
+  /** The Turn's Snapshots or why it lacks them; null for a Turn saved before DM Bench made any. */
+  snapshots: Schema.NullOr(TurnSnapshots).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
+  /** The list of the Turn's changes, once both its Snapshots are there; null without it. */
+  changes: Schema.NullOr(TurnChanges).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
 }) {}

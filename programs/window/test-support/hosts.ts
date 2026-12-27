@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { endRepositories, repositoryCommands } from "./repositories.ts";
+
 export interface RunningHost {
   readonly url: string;
   readonly access: string;
@@ -125,13 +127,17 @@ const stopHost = async (url: string): Promise<void> => {
   }
 };
 
-/** Stops every Host this file started and removes the Data Folders it made. */
+/**
+ * Stops every Host this file started and removes the Data Folders it made, and the
+ * repositories of the journeys.
+ */
 const endHosts = async (): Promise<void> => {
   const all = [...running.values()];
   running.clear();
   await Promise.all(all.map(stop));
   await Promise.all([...throwaway].map((folder) => rm(folder, { recursive: true, force: true })));
   throwaway.clear();
+  endRepositories();
 };
 
 /**
@@ -180,6 +186,7 @@ const copyDataFolder = async (
 
 /** The browser commands of the Window's journeys. */
 export const hostCommands = {
+  ...repositoryCommands,
   startHost: (_context: unknown, options?: HostOptions) => startHost(options),
   advanceClock: (_context: unknown, url: string, millis: number) => advanceClock(url, millis),
   stopHost: (_context: unknown, url: string) => stopHost(url),

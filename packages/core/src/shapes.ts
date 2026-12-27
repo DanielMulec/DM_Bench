@@ -108,6 +108,16 @@ export {
   SettingsChange,
 } from "./shapes/settings.ts";
 export {
+  SnapshotTaken,
+  NoSnapshot,
+  SnapshotOutcome,
+  TurnSnapshots,
+  FileChangeKind,
+  LinesChanged,
+  ChangedFile,
+  TurnChanges,
+} from "./shapes/snapshots.ts";
+export {
   TurnEndReason,
   HarnessMissing,
   NotSignedIn,
@@ -142,9 +152,10 @@ export {
  * notifications are on, as a subscription of their own, and changing one, version 18
  * deleting a Session, a Session gone from the list, and a Session's own subscription that
  * ends with "not found", version 19 the detail of a permission: what the tool call will do in
- * full, version 20 the change a permission's tool call will make to a file, line by line.
+ * full, version 20 the change a permission's tool call will make to a file, line by line,
+ * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes.
  */
-export const connectionVersion = 20;
+export const connectionVersion = 21;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

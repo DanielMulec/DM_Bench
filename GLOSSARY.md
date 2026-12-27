@@ -127,6 +127,10 @@ _Avoid_: Sync, reconcile, import
 **Turn**:
 One stretch of work by a **Harness**, from when it starts working until it stops. A Turn can start without a message from the user.
 
+**Snapshot**:
+The state of a **Session**'s **Working Folder** as DM Bench captured it at one moment, before or after a **Turn**, kept as a commit in the **Project**'s Git repository that no branch points to.
+_Avoid_: Checkpoint
+
 **Session Item**:
 One thing that happened in a **Session** and is kept in its **Session Record**, such as a message, a tool call or a file change. It can stay in the record without being shown.
 _Avoid_: Event, row, entry

@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { turnEnded, workedFor } from "../client.ts";
 import type { KeptItem, ShownTurn } from "../client.ts";
 import { DecisionView } from "./decision.tsx";
+import { ChangesCard } from "./changes-card.tsx";
 import { duration } from "./duration.ts";
 import { EndOfTurn } from "./turn-end.tsx";
 import type { NoticeActions } from "./turn-end.tsx";
@@ -72,7 +73,7 @@ export const TurnView = ({
       </div>
     );
   }
-  const { end } = shown.turn;
+  const { changes, end } = shown.turn;
   return (
     <div data-turn={shown.id} data-state="ended" className="flex flex-col pt-1">
       {shown.work.length === 0 ? null : (
@@ -92,6 +93,7 @@ export const TurnView = ({
         <AnswerTextItem key={item.id} item={item} />
       ))}
       {end === null ? null : <EndOfTurn end={end} harness={harness} actions={actions} />}
+      {changes === null || changes.files.length === 0 ? null : <ChangesCard changes={changes} />}
     </div>
   );
 };

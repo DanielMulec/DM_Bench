@@ -20,6 +20,7 @@ import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./session-records/changes.ts";
 import { Settings } from "./settings.ts";
+import { Snapshots } from "./snapshots.ts";
 import { SessionSettings, TurnId, UserMessage } from "./shapes.ts";
 import type {
   AnswerRefused,
@@ -132,6 +133,7 @@ export class Sending extends Context.Service<
       const projects = yield* Projects;
       const records = yield* SessionRecords;
       const settings = yield* Settings;
+      const snapshots = yield* Snapshots;
       const turnsScope = yield* Scope.make();
       const state: SendingState = {
         slot,
@@ -250,6 +252,8 @@ export class Sending extends Context.Service<
           startedAt: yield* Clock.currentTimeMillis,
           end: null,
           usage: null,
+          snapshots: null,
+          changes: null,
         };
         const userMessage: ItemWrite = {
           id: message.itemId,
@@ -307,7 +311,10 @@ export class Sending extends Context.Service<
           conversation,
           message: userMessage,
           planApproved: planOffOnceApproved,
-        }).pipe(Effect.provideService(SessionRecords, records));
+        }).pipe(
+          Effect.provideService(SessionRecords, records),
+          Effect.provideService(Snapshots, snapshots),
+        );
         const nameAfterTurn = taking.withPermit(
           Effect.suspend(() => {
             if (lastTurns.get(sessionId)?.id !== turn.id) {

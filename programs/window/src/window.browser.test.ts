@@ -16,6 +16,7 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
+import type { FileChanges } from "../test-support/repositories.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
 
 declare module "vite-plus/test/browser" {
@@ -36,6 +37,9 @@ declare module "vite-plus/test/browser" {
       dataFolder: string,
       hostId?: string,
     ) => Promise<{ readonly dataFolder: string; readonly hostId: string }>;
+    makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
+    changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
+    snapshotsIn: (folder: string) => Promise<number>;
   }
 }
 
@@ -3816,5 +3820,114 @@ describe("the switch for notifications", () => {
       .element(window.getByRole("alert"))
       .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
     await expectSwitchShows(window, true);
+  });
+});
+
+/**
+ * A Window with a Session open in a Project for a new repository holding `files`, whose Turn
+ * of the recording changes the files as `changes` says once its first Snapshot is taken, and
+ * plays on until the list of its changes is saved.
+ */
+const turnChangingFiles = async (files: Readonly<Record<string, string>>, changes: FileChanges) => {
+  const folder = await commands.makeRepository(files);
+  const host = await startHost();
+  const [session] = await startSessions(host, [folder]);
+  const sessionId = () => session?.id ?? SessionId.make("");
+  const address = addressOf(await hostIdOf(host), sessionId());
+  const opened = openWindow(address, 900);
+  await expect.element(messageBoxIn(opened.window)).toBeVisible();
+  await setAsRecorded(host, sessionId(), opened.window);
+  await sendIn(opened.window, await commands.recordedMessage());
+  await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+  await commands.changeRepository(folder, changes);
+  const playUntil = playUntilIn(host, sessionId);
+  await playUntil((saved) => (saved.turns[0]?.changes ?? null) !== null);
+  return { ...opened, address, folder, host };
+};
+
+const changesCardIn = (window: FrameLocator, files: string | RegExp) =>
+  window.getByRole("region", { name: files });
+
+/** The rows of the card whose head names `files`, each as its text. */
+const fileRowsOf = (all: (selector: string) => ReadonlyArray<Element>, files: string) =>
+  all(`section[aria-label="${files}"] li`).map((row) => row.textContent);
+
+describe("the card of the files a Turn changed", () => {
+  it("shows the files under the answer: four, then Show 2 more and Show less; no Show changes, and rows that do nothing", async () => {
+    const { address, all, window } = await turnChangingFiles(
+      {
+        "src/app.ts": "one\ntwo\nthree\n",
+        "README.md": "# App\n",
+        "old/notes.txt": "a\nb\nc\n",
+      },
+      {
+        write: {
+          "src/app.ts": "one\n2\nthree\nfour\n",
+          "src/new-module.ts": "export const x = 1;\nexport const y = 2;\n",
+          "docs/guide.md": "# Guide\n",
+          "z-last.txt": "z\n",
+        },
+        binary: ["assets/logo.png"],
+        remove: ["old/notes.txt"],
+      },
+    );
+    const head = "6 files changed";
+    const card = changesCardIn(window, head);
+
+    await expect.element(card).toBeVisible();
+    await expect.element(answerIn(window)).toBeVisible();
+    await expect
+      .poll(() => fileRowsOf(all, head))
+      .toEqual([
+        "assets/logo.pngnewbinary",
+        "docs/guide.mdnew+1",
+        "old/notes.txtdeleted+0−3",
+        "src/app.ts+2−1",
+      ]);
+    expect(all(`section[aria-label="${head}"] > div`)[0]?.textContent).toBe(`${head}+6−4`);
+    expect(all(`section[aria-label="${head}"] button`).map((button) => button.textContent)).toEqual(
+      [text("session.changes.showMore", { count: "2" })],
+    );
+    // The card follows the answer and the Turn's end in the conversation.
+    expect(all("[data-turn]").at(-1)?.lastElementChild?.getAttribute("aria-label")).toBe(head);
+
+    await card.getByRole("listitem").first().click();
+    expect(fileRowsOf(all, head)).toHaveLength(4);
+    expect(address).toContain("session=");
+    await card
+      .getByRole("button", { name: text("session.changes.showMore", { count: "2" }) })
+      .click();
+    await expect
+      .poll(() => fileRowsOf(all, head))
+      .toEqual([
+        "assets/logo.pngnewbinary",
+        "docs/guide.mdnew+1",
+        "old/notes.txtdeleted+0−3",
+        "src/app.ts+2−1",
+        "src/new-module.tsnew+2",
+        "z-last.txtnew+1",
+      ]);
+    await card.getByRole("button", { name: text("session.changes.showLess") }).click();
+    await expect.poll(() => fileRowsOf(all, head).length).toBe(4);
+  });
+
+  it("is there again after a reload", async () => {
+    const { all, reload, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" } },
+    );
+    await expect.element(changesCardIn(window, "1 file changed")).toBeVisible();
+
+    await reload();
+
+    await expect.element(changesCardIn(window, "1 file changed")).toBeVisible();
+    await expect.poll(() => fileRowsOf(all, "1 file changed")).toEqual(["a.txt+1"]);
+  });
+
+  it("shows no card under a Turn that changed nothing", async () => {
+    const { window } = await turnChangingFiles({ "a.txt": "a\n" }, {});
+
+    await expect.element(answerIn(window)).toBeVisible();
+    expect(changesCardIn(window, /files? changed/u).query()).toBeNull();
   });
 });

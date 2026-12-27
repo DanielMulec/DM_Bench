@@ -7,7 +7,9 @@ import type {
   SessionItemId,
   StopReason,
   TurnEndReason,
+  TurnChanges,
   TurnId,
+  TurnSnapshots,
   TurnUsage,
 } from "../shapes.ts";
 
@@ -35,6 +37,10 @@ export interface TurnWrite {
     readonly stopReason: StopReason | null;
   } | null;
   readonly usage: TurnUsage | null;
+  /** Its Snapshots or why it lacks them, null before its first capture. */
+  readonly snapshots: TurnSnapshots | null;
+  /** The list of its changes, null until both its Snapshots are there. */
+  readonly changes: TurnChanges | null;
 }
 
 /** A Harness Conversation of a Session, by DM Bench's own id for it. */

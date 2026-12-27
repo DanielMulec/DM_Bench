@@ -203,7 +203,8 @@ export const Diff = memo(function Diff({
   );
 });
 
-const LineCounts = ({
+/** How many lines a change adds and removes: the removed only when it removes any. */
+export const LineCounts = ({
   added,
   removed,
   className,

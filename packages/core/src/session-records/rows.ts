@@ -8,10 +8,12 @@ import {
   SessionItemId,
   StopReason,
   Turn,
+  TurnChanges,
   TurnConversation,
   TurnEnd,
   TurnEndReason,
   TurnId,
+  TurnSnapshots,
   TurnUsage,
 } from "../shapes.ts";
 
@@ -34,6 +36,8 @@ export const TurnRow = Schema.Struct({
   end_message: Schema.NullOr(Schema.String),
   stop_reason: Schema.NullOr(Schema.fromJsonString(StopReason)),
   usage: Schema.NullOr(Schema.fromJsonString(TurnUsage)),
+  snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)),
+  changes: Schema.NullOr(Schema.fromJsonString(TurnChanges)),
   conversation: Schema.String,
   harness: Schema.String,
   conversation_id: Schema.NullOr(Schema.String),
@@ -80,10 +84,16 @@ export const toTurn = (row: typeof TurnRow.Type) =>
             stopReason: row.stop_reason,
           }),
     usage: row.usage,
+    snapshots: row.snapshots,
+    changes: row.changes,
   });
 
 export const encodeContent = Schema.encodeSync(Schema.fromJsonString(ItemContent));
 export const encodeUsage = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(TurnUsage)));
+export const encodeSnapshots = Schema.encodeSync(
+  Schema.NullOr(Schema.fromJsonString(TurnSnapshots)),
+);
+export const encodeChanges = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(TurnChanges)));
 export const encodeStopReason = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(StopReason)));
 
 export const savedKindOf = (content: ItemContent): string =>

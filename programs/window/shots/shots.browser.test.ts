@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
+import type { FileChanges } from "../test-support/repositories.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
 
 declare module "vite-plus/test/browser" {
@@ -25,6 +26,9 @@ declare module "vite-plus/test/browser" {
       readonly picks: OptionPicks;
     }>;
     colourScheme: (scheme: "light" | "dark") => Promise<void>;
+    makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
+    changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
+    snapshotsIn: (folder: string) => Promise<number>;
   }
 }
 
@@ -224,6 +228,9 @@ const noRequestCardIn = (opened: OpenedWindow) =>
 
 const workedLineIn = (opened: OpenedWindow) =>
   opened.window.getByRole("button", { name: /^Worked for/u });
+
+const lines = (count: number, word: string) =>
+  Array.from({ length: count }, (_, index) => `${word} ${index + 1}`).join("\n");
 
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
@@ -496,5 +503,45 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByRole("button", { name: text("session.stop") }))
       .toBeVisible();
     await shoot(opened, "25-narrow");
+  });
+
+  it("the card of the files a Turn changed, folded and whole", async () => {
+    const recording = "plain-text-answer";
+    const folder = await commands.makeRepository(
+      {
+        "scripts/check-records.py": `${lines(40, "check")}\n`,
+        "scripts/README.md": `${lines(12, "line")}\n`,
+        "docs/old-notes.md": `${lines(18, "note")}\n`,
+      },
+      "dm-bench",
+    );
+    const host = await startHost({ recording });
+    const id = await startSession(host, folder, recording);
+    await rename(host, id, "Tests for the scripts and a docs site");
+    const opened = openWindow(await addressOf(host, id));
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+    await commands.changeRepository(folder, {
+      write: {
+        "scripts/tests/test_check_records.py": `${lines(260, "test")}\n`,
+        "scripts/README.md": `${lines(12, "line")}\n${lines(70, "more")}\n`,
+        "scripts/check-records.py": `${lines(36, "check")}\n${lines(9, "fixed")}\n`,
+        "docs/site/index.md": `${lines(24, "page")}\n`,
+        "docs/site/style.css": `${lines(31, "rule")}\n`,
+      },
+      binary: ["docs/site/logo.png"],
+      remove: ["docs/old-notes.md"],
+    });
+    await playUntil(host, id, (saved) => (saved.turns[0]?.changes ?? null) !== null);
+    const showMore = opened.window.getByRole("button", {
+      name: text("session.changes.showMore", { count: "3" }),
+    });
+    await expect.element(showMore).toBeVisible();
+    await shoot(opened, "26-changes-card");
+    await showMore.click();
+    const showLess = opened.window.getByRole("button", { name: text("session.changes.showLess") });
+    await expect.element(showLess).toBeVisible();
+    await userEvent.unhover(showLess);
+    await shoot(opened, "27-changes-card-whole");
   });
 });
