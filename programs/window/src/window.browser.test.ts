@@ -1189,9 +1189,7 @@ describe("the answer in the session view", () => {
     await stopButtonIn(window).click();
     await playUntil(turnEnded);
     // The answer, one number a line, is taller than the list; near its end no button leads back.
-    await expect
-      .poll(() => (list()?.scrollHeight ?? 0) - (list()?.clientHeight ?? 0))
-      .toBeGreaterThan(300);
+    await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(300);
     expect(latest.query()).toBeNull();
 
     scrollTo(0);
@@ -1235,6 +1233,10 @@ describe("the answer in the session view", () => {
 // How far a scrolling list stands from its end.
 const fromTheEndOf = (scroller: HTMLElement | undefined) =>
   scroller === undefined ? 0 : scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+
+// How far a scrolling list scrolls from its top to its end.
+const scrollRangeOf = (scroller: HTMLElement | undefined) =>
+  scroller === undefined ? 0 : scroller.scrollHeight - scroller.clientHeight;
 
 // Scrolls a list as the user does.
 const scrollListTo = (scroller: HTMLElement | undefined, top: number) => {
@@ -1352,7 +1354,17 @@ describe("a Harness Request in the session view", () => {
       280,
     );
     await sendIn(window, await commands.recordedMessage(permissionAllowed));
-    await playUntil((saved) => fromTheEndOf(list()) > 20 || requestWaiting(saved));
+    // The user scrolls up while the Turn still runs, long before the request opens: once the
+    // message is saved, and while the Host's clock stands still, the list is taller than it
+    // shows and stands at its end.
+    const beforeRequest = await playUntil(
+      (saved) =>
+        saved.items.some((item) => item.content._tag === "UserMessage") || requestWaiting(saved),
+    );
+    expect(requestWaiting(beforeRequest)).toBe(false);
+    await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(20);
+    await expect.poll(() => fromTheEndOf(list())).toBeLessThan(2);
+    expect(requestCardIn(window).query()).toBeNull();
     scrollListTo(list(), 0);
     expect(fromTheEndOf(list())).toBeGreaterThan(20);
 

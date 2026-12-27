@@ -21,15 +21,15 @@ const latest = "Latest";
 const listName = "Rows";
 const rowText = (index: number) => `Row ${index}`;
 
-// The list with that many rows of 40 px, 200 px high; the library's own styles are not
-// loaded here, so the list's height and scrolling are set on it directly.
-const render = (rows: number, followKey = 0) => {
+// The list with that many rows of 40 px, 200 px high unless told otherwise; the library's own
+// styles are not loaded here, so the list's height and scrolling are set on it directly.
+const render = (rows: number, followKey = 0, height = 200) => {
   root?.render(
     <MessageScroller
       aria-label={listName}
       jumpLabel={latest}
       followKey={followKey}
-      style={{ height: 200, overflowY: "auto" }}
+      style={{ height, overflowY: "auto" }}
     >
       {Array.from({ length: rows }, (_, index) => (
         <p key={index} style={{ height: 40, margin: 0 }}>
@@ -109,6 +109,22 @@ describe("the Message Scroller", () => {
 
     await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
     render(36, 1);
+    await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
+    expect(jumpIn().query()).toBeNull();
+  });
+
+  it("puts the list at its end when asked to as the list grows shorter, as when a card takes the place below it, and follows the end while it shrinks further", async () => {
+    const container = draw(30);
+    await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
+    scrollTo(container, 0);
+    await expect.element(jumpIn()).toBeVisible();
+
+    render(30, 1, 120);
+
+    await expect.poll(() => listIn(container)?.clientHeight).toBe(120);
+    await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
+    render(30, 1, 80);
+    await expect.poll(() => listIn(container)?.clientHeight).toBe(80);
     await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
     expect(jumpIn().query()).toBeNull();
   });
