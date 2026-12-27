@@ -2,7 +2,7 @@ import { Clock, Effect, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { risingLastActivity } from "../projects.ts";
+import { risingLastActivity } from "../projects/rows.ts";
 import { HarnessRequest, UserMessage } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
