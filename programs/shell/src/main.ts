@@ -1,15 +1,3 @@
-/**
- * The Shell: `electron programs/shell --data-folder=<folder> [--visible]`.
- *
- * It makes the Window's access, starts the Host on the Data Folder, opens the Window on the
- * interface build and offers the page its channel. The Window's browser storage is the
- * folder `window` inside the Data Folder. The Window starts hidden unless `--visible` is
- * given, and a debugging port opens on a free port, written to the file `debugging-port`
- * inside the Data Folder. Quitting stops the Host and waits for it to end; on macOS closing
- * the Window quits neither, and a click on the Dock icon brings the Window back. The Shell
- * tells the page whether the Window is visible and in front, and every change of that, and
- * shows the system notifications the page asks for.
- */
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from "electron";
 import type { OpenDialogOptions } from "electron";
 import { randomBytes } from "node:crypto";
@@ -50,13 +38,13 @@ if (!isAbsolute(dataFolder)) {
 }
 const visible = app.commandLine.hasSwitch("visible");
 const debuggingPortFile = join(dataFolder, "debugging-port");
-// Chromium writes the port it opened here, in the Window's browser storage.
+// Chromium writes the debugging port it opened into its browser storage (#41).
 const chromiumPortFile = join(dataFolder, "window", "DevToolsActivePort");
 
-// Before anything else, so that Electron writes nothing outside the Data Folder.
+// First, so that Electron writes nothing outside the Data Folder (#41).
 app.setPath("userData", join(dataFolder, "window"));
-// One Shell per Data Folder: a second one would start a second Host on the same records.
-if (!app.requestSingleInstanceLock()) {
+const theOnlyShellOnThisDataFolder = app.requestSingleInstanceLock();
+if (!theOnlyShellOnThisDataFolder) {
   report(`a Shell already runs on ${dataFolder}.`);
   process.exit(1);
 }
@@ -71,8 +59,7 @@ if (!visible) {
 
 let quitting = false;
 let failed = false;
-// The Host, from its start until its process has ended.
-let host: HostProcess | null = null;
+let runningHost: HostProcess | null = null;
 let hostStopping = false;
 app.on("before-quit", () => {
   quitting = true;
@@ -80,24 +67,24 @@ app.on("before-quit", () => {
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => app.quit());
 }
-// A Shell that cannot go on says why and quits, with an exit code that says it failed.
-const fail = (reason: string) => {
+const quitAsFailed = (reason: string) => {
   if (!failed) {
     failed = true;
     report(reason);
   }
   app.quit();
 };
-// The Host is stopped, also while it is still starting, and the Shell waits for it to end
-// before it ends itself; a quit asked for again meanwhile waits too.
+const stopTheHostOnceThenQuit = (host: HostProcess) => {
+  if (!hostStopping) {
+    hostStopping = true;
+    report("stopping the Host.");
+    void host.stop().then(() => app.quit());
+  }
+};
 app.on("will-quit", (event) => {
-  if (host !== null) {
+  if (runningHost !== null) {
     event.preventDefault();
-    if (!hostStopping) {
-      hostStopping = true;
-      report("stopping the Host.");
-      void host.stop().then(() => app.quit());
-    }
+    stopTheHostOnceThenQuit(runningHost);
     return;
   }
   rmSync(debuggingPortFile, { force: true });
@@ -106,25 +93,21 @@ app.on("will-quit", (event) => {
     app.exit(1);
   }
 });
-// On macOS the Window is hidden instead, and the Shell runs on; elsewhere this quits.
 app.on("window-all-closed", () => app.quit());
 
-// Runs once Electron is ready. Not awaited at the top of this module: Electron is ready
-// only after a main module's top-level awaits have ended, so that would wait forever.
 const startShell = async () => {
   writeFileSync(debuggingPortFile, `${readFileSync(chromiumPortFile, "utf8").split("\n")[0]}\n`);
   refuseRequests(session.defaultSession);
 
-  // The Window's access lives in this process's memory, in the Host's and in the page's.
   const access = randomBytes(32).toString("base64url");
   const started = startHostProcess({ program: paths.hostProgram, dataFolder, access });
-  host = started;
+  runningHost = started;
   void started.ended.then((code) => {
-    host = null;
+    runningHost = null;
     if (hostStopping) {
       report(`the Host ended with ${code}.`);
     } else {
-      fail(`the Host ended by itself with ${code}; the Shell ends too.`);
+      quitAsFailed(`the Host ended by itself with ${code}; the Shell ends too.`);
     }
   });
   const hostUrl = await started.address;
@@ -155,23 +138,20 @@ const startShell = async () => {
   });
   showNotifications({ window, visible, report });
 
-  // Whether the Window is visible and in front: a hidden Window, as on macOS after it was
-  // closed or in a hidden Development Copy, is not, and neither is one behind another app.
-  // The page is told without asking: at each load, once its preload has run, and at every
-  // change.
-  const inFront = () => window.isVisible() && !window.isMinimized() && window.isFocused();
+  const visibleAndInFront = () => window.isVisible() && !window.isMinimized() && window.isFocused();
+  const pageGone = () => window.isDestroyed() || window.webContents.isDestroyed();
   let toldInFront: boolean | null = null;
   const tellInFront = (again: boolean) => {
-    // A Window that closes as the Shell quits has no page left to tell.
-    if (window.isDestroyed() || window.webContents.isDestroyed()) {
+    if (pageGone()) {
       return;
     }
-    const now = inFront();
+    const now = visibleAndInFront();
     if (again || now !== toldInFront) {
       toldInFront = now;
       window.webContents.send(channelMessages.windowInFront, now);
     }
   };
+  // dom-ready comes at each load, once the preload has run (#55).
   window.webContents.on("dom-ready", () => tellInFront(true));
   const changed = () => tellInFront(false);
   window.on("show", changed);
@@ -201,9 +181,10 @@ const startShell = async () => {
   await window.loadURL(interfaceUrl);
 };
 
+// Electron is ready only after the main module's top-level awaits have ended (#41).
 app
   .whenReady()
   .then(startShell)
   .catch((error: unknown) => {
-    fail(error instanceof Error ? error.message : String(error));
+    quitAsFailed(error instanceof Error ? error.message : String(error));
   });
