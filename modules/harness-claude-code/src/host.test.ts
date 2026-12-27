@@ -5986,6 +5986,22 @@ const untilDone = Effect.fnUntraced(function* (
   return (yield* Clock.currentTimeMillis) - started;
 });
 
+/**
+ * Asks the Host to take an answer in the Session, which changes nothing, with the clock standing
+ * still, until it refuses it as for a Session it does not have, as once a delete began.
+ */
+const untilRefusedAsGone = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const itemId = SessionItemId.make(randomUUID());
+  for (;;) {
+    const refused = yield* Effect.flip(
+      client.AnswerRequest({ sessionId, itemId, answer: new Allow({}) }),
+    );
+    if (refusalOf(refused) === "sessionNotFound") {
+      return;
+    }
+  }
+});
+
 /** Makes round trips to the Host, with the clock standing still, until `done` holds. */
 const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
   while (!done()) {
@@ -6397,6 +6413,35 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
 
         assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
         assert.strictEqual(queriesAtTheAnswer, 1);
+        assert.deepStrictEqual(watched.ended, ["stopped"]);
+        assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "a Turn a message started while the Turn before it still stopped its Claude Code never starts Claude Code when the delete began before the Turn before it stopped, within the delete's limit",
+    () =>
+      Effect.gen(function* () {
+        // The first Turn's Claude Code ends only once the gate opens, after the delete began.
+        const firstEnds = yield* Deferred.make<void>();
+        const watched = watchedSdk(endingWhenTold(replayRecording(secondTurn), firstEnds));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const { sessionId } = yield* firstOfTwoTurns(client);
+        // The second Turn is saved and waits for the first to have stopped its Claude Code.
+        yield* send(client, sessionId, secondOfTwo);
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        // The delete has begun once an answer is refused as for a Session the Host does not have.
+        yield* untilRefusedAsGone(client, sessionId);
+        yield* Deferred.succeed(firstEnds, undefined);
+        const tookMore = yield* untilDone(client, deleting);
+        yield* TestClock.adjust("1 minute");
+        yield* client.DescribeHost();
+
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
+        assert.isBelow(tookMore, 10_000);
         assert.deepStrictEqual(watched.ended, ["stopped"]);
         assert.isFalse(yield* listHolds(client, sessionId));
       }),

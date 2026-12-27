@@ -105,8 +105,9 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       return nameWhenQuiet(state, sessionId);
     }),
   );
-  const runIfStillHere = Effect.flatMap(taking.withPermit(sessionHere(state, sessionId)), (here) =>
-    Option.isSome(here) && !state.hostStops ? run : Effect.void,
+  const runIfStillHere = Effect.flatMap(
+    taking.withPermit(Effect.suspend(() => sessionHere(state, sessionId))),
+    (here) => (Option.isSome(here) && !state.hostStops ? run : Effect.void),
   );
   const fiber = yield* FiberSet.run(
     running,
