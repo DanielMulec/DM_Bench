@@ -1,14 +1,14 @@
-/**
- * shadcn/ui's Alert Dialog on Base UI's Alert Dialog, in the Base UI style of variant A of the
- * session view's prototype: a question in a layer of its own over the page, which waits for
- * the user's answer, with its answers in a row at its foot.
- */
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import type { ComponentProps } from "react";
 
 import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 
+/**
+ * shadcn/ui's Alert Dialog on Base UI's Alert Dialog, in the Base UI style of variant A of the
+ * session view's prototype: a question in a layer of its own over the page, which waits for
+ * the user's answer, with its answers in a row at its foot.
+ */
 export const AlertDialog = (props: ComponentProps<typeof AlertDialogPrimitive.Root>) => (
   <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
 );
