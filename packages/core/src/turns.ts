@@ -86,8 +86,9 @@ export interface StartedTurn {
   /**
    * Runs the Turn until the Harness ends it, saving what it reports. The Turn's end is saved
    * as soon as the Harness reports it; the Turn runs on until the Harness Adapter has stopped
-   * what it ran. When the Turn is interrupted, as when the Host stops, what it reported is
-   * saved and the Turn stays open, to be ended at the Host's next start.
+   * what it ran. When the Turn is interrupted, as when the Host stops and the stop did not end
+   * it in time, what it reported is saved and the Turn stays open, to be ended at the Host's
+   * next start; so does a Turn that ends by the Host's stop (`hostStopping`).
    */
   readonly run: Effect.Effect<void>;
   /**
@@ -98,6 +99,16 @@ export interface StartedTurn {
    * once the Harness took it, and as interrupted when the Turn ended first.
    */
   readonly saveMessage: (message: ItemWrite) => Effect.Effect<MessageTaking, ItemIdTaken>;
+  /**
+   * Notes that the Host's stop is about to stop the Turn, before it hands the Turn the stop:
+   * the end the Harness reports as interrupted then is no end of the Turn's. What the Harness
+   * reports until then is saved, the place to resume its Harness Conversation at among it, and
+   * the Turn stays open, to be ended as cut at the Host's next start, as a Turn the stop did
+   * not reach in time is. Any other end the Harness reports is the Turn's own. False when the
+   * Turn's end is saved already, as while its Harness Adapter stops what it ran: such a Turn
+   * takes no stop.
+   */
+  readonly hostStopping: Effect.Effect<boolean>;
 }
 
 /** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
@@ -111,6 +122,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   // The end the Harness reported while a message sent into the Turn was still untaken, which
   // the Harness takes next: its usage counts into the Turn's end.
   let heldEnd: TurnEnding | null = null;
+  // Whether the Host's stop stops the Turn, and whether the Harness has reported the end that
+  // stop caused, which leaves the Turn open.
+  let hostStopping = false;
+  let cutByHost = false;
 
   const saving = yield* Semaphore.make(1);
   // Saves what changed since the last save, as one change of the Session, under the permit of
@@ -153,6 +168,22 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       (item) => item.content._tag === "UserMessage" && item.closing === null,
     );
 
+  // Ends the Turn at `at`, as the ending says, with what is still open cut short, to be saved.
+  const closeTurn = (ending: TurnEnding, at: number) => {
+    for (const item of items.values()) {
+      if (item.closing === null) {
+        items.set(item.id, { ...item, closing: "interrupted" });
+        changedItems.add(item.id);
+      }
+    }
+    turn = {
+      ...turn,
+      end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
+      usage: ending.usage,
+    };
+    turnChanged = true;
+  };
+
   // Ends the Turn at an end the Harness reported: what is still open was cut short, and the
   // end is saved with it, with the usage of an end held up before. An end that completed the
   // Harness's work while a message sent into the Turn is untaken is held up instead, as the
@@ -165,6 +196,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
         if (turn.end !== null) {
           return Effect.void;
         }
+        if (hostStopping && reported.reason === "interrupted") {
+          cutByHost = true;
+          return saveChanged;
+        }
         const ending = {
           ...reported,
           usage: combinedUsage(heldEnd?.usage ?? null, reported.usage),
@@ -173,23 +208,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
           heldEnd = ending;
           return Effect.void;
         }
-        for (const item of items.values()) {
-          if (item.closing === null) {
-            items.set(item.id, { ...item, closing: "interrupted" });
-            changedItems.add(item.id);
-          }
-        }
-        turn = {
-          ...turn,
-          end: {
-            at,
-            reason: ending.reason,
-            message: ending.message,
-            stopReason: ending.stopReason,
-          },
-          usage: ending.usage,
-        };
-        turnChanged = true;
+        closeTurn(ending, at);
         return saveChanged;
       }),
     );
@@ -261,10 +280,36 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     }
   };
 
+  // What follows once the Harness has stopped reporting without the Turn's end saved. The Host
+  // stops: what the Harness reported is saved, and the Turn is left to its next start. The
+  // Harness stopped after an end that a message it never took held up: the Turn ends there,
+  // and the message closes as interrupted. Otherwise the Turn failed without the Harness's own
+  // words: the message of a Turn's end is only ever the Harness's, and what went wrong is
+  // logged for whoever looks into it.
+  const afterTheHarness = (reported: Exit.Exit<void>): Effect.Effect<void> => {
+    if (hostStopping) {
+      return Exit.isFailure(reported)
+        ? Effect.andThen(
+            Effect.logWarning("The Harness Adapter failed as the Host stopped.", reported.cause),
+            save,
+          )
+        : save;
+    }
+    if (heldEnd !== null && Exit.isSuccess(reported)) {
+      return end({ ...heldEnd, usage: null }, false);
+    }
+    return Effect.andThen(
+      Exit.isFailure(reported)
+        ? Effect.logWarning("The Harness Adapter failed.", reported.cause)
+        : Effect.logWarning("The Harness stopped without ending the Turn."),
+      end({ reason: "failed", message: null, stopReason: null, usage: null }),
+    );
+  };
+
   const runIt = Effect.gen(function* () {
     const reported = yield* run.adapter.runTurn(run.start, run.inputs).pipe(
       Stream.mapEffect(take),
-      Stream.takeUntil(() => turn.end !== null),
+      Stream.takeUntil(() => turn.end !== null || cutByHost),
       Stream.runDrain,
       Effect.raceFirst(Effect.forever(Effect.andThen(Effect.sleep(textSaveInterval), save))),
       Effect.onInterrupt(() => save),
@@ -273,24 +318,17 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
       return yield* Effect.interrupt;
     }
-    if (turn.end !== null) {
-      return;
+    if (turn.end === null) {
+      yield* afterTheHarness(reported);
     }
-    // The Harness stopped after an end that a message it never took held up: the Turn ends
-    // there, and the message closes as interrupted.
-    if (heldEnd !== null && Exit.isSuccess(reported)) {
-      return yield* end({ ...heldEnd, usage: null }, false);
-    }
-    // The Turn failed without the Harness's own words: the message of a Turn's end is only
-    // ever the Harness's, and what went wrong is logged for whoever looks into it.
-    yield* Effect.logWarning(
-      Exit.isFailure(reported)
-        ? "The Harness Adapter failed."
-        : "The Harness stopped without ending the Turn.",
-      ...(Exit.isFailure(reported) ? [reported.cause] : []),
-    );
-    yield* end({ reason: "failed", message: null, stopReason: null, usage: null });
   });
 
-  return { run: runIt, saveMessage } satisfies StartedTurn;
+  const noteHostStopping = saving.withPermit(
+    Effect.sync(() => {
+      hostStopping = turn.end === null;
+      return hostStopping;
+    }),
+  );
+
+  return { run: runIt, saveMessage, hostStopping: noteHostStopping } satisfies StartedTurn;
 });

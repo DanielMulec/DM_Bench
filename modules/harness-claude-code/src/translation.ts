@@ -30,6 +30,8 @@ import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 
+import { ResumePosition } from "./resume-position.ts";
+
 type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
 type AssistantBlock = AssistantMessage["message"]["content"][number];
 type UserMessage = Extract<SDKMessage, { type: "user" }>;
@@ -397,6 +399,8 @@ export class Translation {
   // How many results Claude Code gave in this Turn: it goes on after a result to take a
   // message handed in that it had not taken.
   #results = 0;
+  // Where a later Turn resumes the conversation, once a result settles it.
+  readonly #position = new ResumePosition();
 
   /** `resumed` tells whether the Turn resumed a Harness Conversation. */
   constructor(messageId: string, resumed: boolean) {
@@ -508,13 +512,19 @@ export class Translation {
       case "system":
         return this.#system(message);
       case "user":
-        return [...this.#position(message), ...this.#user(message)];
+        this.#position.seen(message);
+        return this.#user(message);
       case "stream_event":
         return message.parent_tool_use_id === null ? this.#streamEvent(message.event) : [];
       case "assistant":
-        return [...this.#position(message), ...this.#assistant(message)];
+        this.#position.seen(message);
+        return this.#assistant(message);
       case "result":
-        return [...this.#takenBy(message), this.#result(message)];
+        return [
+          ...this.#takenBy(message),
+          ...this.#position.settled(message.subtype === "success" && !message.is_error),
+          this.#result(message),
+        ];
       case "rate_limit_event":
         return this.#rateLimit(message);
       default:
@@ -533,28 +543,14 @@ export class Translation {
     return [];
   }
 
+  // The conversation Claude Code names at its start, which is reported with the place a
+  // result settles in it.
   #system(message: Extract<SDKMessage, { type: "system" }>): ReadonlyArray<HarnessReport> {
-    if (message.subtype !== "init") {
-      return [];
+    if (message.subtype === "init") {
+      this.#conversation = message.session_id;
+      this.#position.named(message.session_id);
     }
-    this.#conversation = message.session_id;
-    return [{ _tag: "ConversationNamed", conversationId: message.session_id }];
-  }
-
-  /**
-   * A message of the main conversation that Claude Code keeps moves the position a later
-   * Turn resumes at. A message Claude Code made up for an error is no such message.
-   */
-  #position(
-    message: Extract<SDKMessage, { type: "user" | "assistant" }>,
-  ): ReadonlyArray<HarnessReport> {
-    const kept =
-      message.parent_tool_use_id === null &&
-      message.uuid !== undefined &&
-      !("error" in message && message.error !== undefined);
-    return kept && message.uuid !== undefined
-      ? [{ _tag: "ResumePositionMoved", position: message.uuid }]
-      : [];
+    return [];
   }
 
   // Claude Code's copy of a message of the user's comes back under the id it was handed in

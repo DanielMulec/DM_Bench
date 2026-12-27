@@ -28,8 +28,15 @@
  * answer streams and checks that the Host answered the delete once Claude Code's process had
  * ended, that the list holds the Session no more and opening it answers "not found", that the
  * Session's conversation file is still in Claude Code's folder, that a file of the Project's own
- * is still in the Project's folder, and that no Claude Code process is left.
- * Each run but that of two Sessions first
+ * is still in the Project's folder, and that no Claude Code process is left. It cuts a Turn
+ * that runs a tool and writes at length, four times: early, once Claude Code took its message,
+ * and while its answer streams, each by the Host's own stop and by killing the Host's process,
+ * the Host program started as the Shell starts it; it checks that no Claude Code process of the
+ * cut Turn is left, that the next start ends the Turn as cut where its last activity was saved,
+ * and that the next message completes in the same conversation, remembers the Session's first
+ * message, and neither runs a tool nor writes at length again. It asks for a sum that Claude
+ * Code thinks about and checks that its thinking is saved as text.
+ * Each run but those of two Sessions and of a cut Turn first
  * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
@@ -47,6 +54,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { agentSdk, smallModel } from "../src/host.ts";
+import { cutChecks, liveCutJourney } from "./cut-journey.ts";
+import type { CutJourneyOptions } from "./cut-journey.ts";
 import { recordingThrough } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import {
@@ -206,8 +215,9 @@ const stoppingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
     ...processChecks(result),
     ["the Turn is ended as cut by DM Bench stopping", turn?.end?.reason === "hostStopped"],
     [
-      "the answer that was open is closed as cancelled",
-      answers.length > 0 && answers.every((item) => item.closing === "cancelled"),
+      "the answer that was open is closed as cut short: by Claude Code's interruption the Host's stop asked for, or at the next start",
+      answers.length > 0 &&
+        answers.every((item) => item.closing === "interrupted" || item.closing === "cancelled"),
     ],
   ];
 };
@@ -788,6 +798,28 @@ const titleCost = Effect.fnUntraced(function* (
   }
 });
 
+// Claude Code's thinking is saved as the text it summarized.
+const thinkingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const thoughts = [...heldOf(result.updates).items.values()].flatMap((item) =>
+    item.content._tag === "Thinking" ? [item.content.text] : [],
+  );
+  return [
+    [
+      `Claude Code's thinking is saved as text (${thoughts.map((text) => text.length).join(", ")} characters)`,
+      thoughts.length > 0 && thoughts.every((text) => text.trim().length > 0),
+    ],
+    ...processChecks(result),
+  ];
+};
+
+// The four ways a Turn is cut.
+const cuts: ReadonlyArray<CutJourneyOptions> = [
+  { when: "early", how: "stop" },
+  { when: "streaming", how: "stop" },
+  { when: "early", how: "kill" },
+  { when: "streaming", how: "kill" },
+];
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -840,6 +872,14 @@ const program = Effect.gen(function* () {
   );
   const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
   const deleted = yield* Effect.scoped(liveJourney(agentSdk, longTask, { cutLastTurn: "delete" }));
+  const cutTurns = yield* Effect.forEach(cuts, (cut) =>
+    Effect.map(Effect.scoped(liveCutJourney(agentSdk, cut)), (result) => ({ cut, result })),
+  );
+  const thought = yield* Effect.scoped(
+    liveJourney(agentSdk, [
+      "Think it through step by step: what is 17 times 23? Reply with the number only.",
+    ]),
+  );
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
@@ -886,6 +926,13 @@ const program = Effect.gen(function* () {
       conversationNameChecks(titled, titleEntries, listed),
     )),
     ...(yield* report("A Session deleted while its answer streams:", deleteChecks(deleted))),
+    ...(yield* Effect.forEach(cutTurns, ({ cut, result }) =>
+      report(
+        `A Turn cut ${cut.when === "early" ? "once Claude Code took its message" : "while its answer streams"} by ${cut.how === "stop" ? "the Host's stop" : "killing the Host's process"}, then a next message:`,
+        cutChecks(result),
+      ),
+    )).flat(),
+    ...(yield* report("A sum Claude Code thinks about:", thinkingChecks(thought))),
   ];
   yield* titleCost(titled, titleEntries);
   for (const plan of plansLeft) {
@@ -908,6 +955,8 @@ const program = Effect.gen(function* () {
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,
     ...deleted.leftAfterStop,
+    ...cutTurns.flatMap(({ result }) => result.leftAtTheEnd),
+    ...thought.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

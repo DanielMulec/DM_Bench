@@ -636,17 +636,24 @@ export class SessionRecords extends Context.Service<
               UNION SELECT session_id FROM session_items WHERE closing IS NULL`,
       });
 
-      // One change of the Session: its open Session Items cancelled, its open Turns ended.
+      // One change of the Session: its open Session Items cancelled, its open Turns ended. A
+      // Turn ends where its last activity was saved, the Session's last change, which a Turn
+      // that runs makes, and not at this start, so that the time DM Bench was not running does
+      // not count as the Turn's work; the Session's row takes that end as its activity.
       const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
-        const now = yield* Clock.currentTimeMillis;
         const items = yield* sql<{ readonly id: string }>`
           UPDATE session_items SET closing = 'cancelled'
           WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
-        const turns = yield* sql<{ readonly id: string }>`
-          UPDATE turns SET ended_at = ${now}, end_reason = 'hostStopped', end_message = NULL,
-            stop_reason = NULL
-          WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id`;
-        yield* writeRow(sessionId, yield* rowChangeOf(sessionId, [], turns.length > 0));
+        const turns = yield* sql<{ readonly id: string; readonly ended_at: number }>`
+          UPDATE turns SET
+            ended_at = MAX(started_at, (SELECT changed_at FROM sessions WHERE id = ${sessionId})),
+            end_reason = 'hostStopped', end_message = NULL, stop_reason = NULL
+          WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id, ended_at`;
+        const endedAt = turns.reduce<number | null>(
+          (latest, turn) => Math.max(latest ?? turn.ended_at, turn.ended_at),
+          null,
+        );
+        yield* writeRow(sessionId, { activityAt: endedAt, title: null });
         return new SessionChange({
           number: yield* nextNumber(sessionId),
           items: yield* savedItems(

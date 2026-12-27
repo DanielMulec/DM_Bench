@@ -24,6 +24,7 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import type { SettableMode } from "./modes.ts";
+import { orphanGuard } from "./orphan-guard.ts";
 
 /** The Agent SDK or Claude Code failed, in its own words. */
 export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
@@ -175,7 +176,8 @@ const running = (started: ChildProcessWithoutNullStreams) =>
 /**
  * Claude Code's process, started by the Harness Adapter itself so that it knows when the
  * process has ended. It runs in a process group of its own, so that what it started ends
- * with it when it has to be killed.
+ * with it when it has to be killed, and the guard of the Host's run watches that group from
+ * its start until it is gone, so that it ends also when the Host is killed.
  */
 const claudeProcess = () => {
   let child: ChildProcessWithoutNullStreams | undefined;
@@ -193,6 +195,9 @@ const claudeProcess = () => {
     });
     // The abort of the forwarded signal ends the process; the error it raises says no more.
     started.on("error", () => {});
+    if (started.pid !== undefined) {
+      orphanGuard().watch(started.pid);
+    }
     child = started;
     return started;
   };
@@ -207,7 +212,8 @@ const claudeProcess = () => {
     return Effect.sync(() => started.off("exit", onExit));
   });
   // Kills what is left of the process group: Claude Code, if it still runs, and whatever it
-  // started that did not end with it. A group that is gone already is left as it is.
+  // started that did not end with it. A group that is gone already is left as it is. The
+  // guard no longer watches the group then.
   const killGroup = Effect.sync(() => {
     const pid = child?.pid;
     if (pid === undefined) {
@@ -218,6 +224,7 @@ const claudeProcess = () => {
     } catch {
       // No process of the group is left.
     }
+    orphanGuard().release(pid);
   });
   // Waits a limited time for the process to end, kills it with what it started then, and
   // kills whatever it started that outlived it.

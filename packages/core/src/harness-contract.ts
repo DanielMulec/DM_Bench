@@ -77,8 +77,9 @@ export interface OptionsAnswer {
 }
 
 /**
- * The user stopped the Turn. The Harness ends it as interrupted and keeps in its Harness
- * Conversation that the user stopped it; what the Turn did so far stays.
+ * The user stopped the Turn, or the Host's stop stops it. The Harness ends it as interrupted
+ * and keeps in its Harness Conversation that its work was stopped; what the Turn did so far
+ * stays.
  */
 interface StopTurn {
   readonly _tag: "StopTurn";
@@ -116,7 +117,11 @@ interface SendMessage {
  */
 export type TurnInput = SendMessage | StopTurn | AnswerRequest;
 
-/** The Harness named the Harness Conversation the Turn runs on. */
+/**
+ * The Harness named the Harness Conversation the Turn runs on. A Harness Adapter whose Harness
+ * resumes a conversation only at a place it has settled names it together with its first such
+ * place, so that a Session whose first Turn settled none starts a new one with its next Turn.
+ */
 interface ConversationNamed {
   readonly _tag: "ConversationNamed";
   /** The Harness's own id of the conversation. */
@@ -125,7 +130,9 @@ interface ConversationNamed {
 
 /**
  * The Harness Conversation moved on: a later Turn resumes it at this position. The position
- * is the Harness's own; no code outside its Harness Adapter reads it.
+ * is the Harness's own; no code outside its Harness Adapter reads it. A Harness Adapter reports
+ * only a position the Harness has settled, from which a later Turn goes on without being
+ * refused and without doing again what a cut Turn left unanswered.
  */
 interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";

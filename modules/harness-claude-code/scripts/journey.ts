@@ -117,7 +117,7 @@ const isClaudeCommand = (command: string): boolean => /(^|\/)claude(\s|$)/u.test
  * The `claude` processes that descend from this process, with every process they started,
  * as `ps` lists them.
  */
-const claudeProcesses = (): ReadonlyArray<string> => {
+export const claudeProcesses = (): ReadonlyArray<string> => {
   const rows = processes();
   const ours = withDescendants(rows, new Set([String(process.pid)]));
   const claude = ours.filter((row) => isClaudeCommand(row.command));
@@ -125,7 +125,7 @@ const claudeProcesses = (): ReadonlyArray<string> => {
 };
 
 /** Of the processes given as `claudeProcesses` described them, those that still run. */
-const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
+export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   const now = new Set(processes().map(described));
   return seen.filter((entry) => now.has(entry));
 };
@@ -346,7 +346,7 @@ export const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
 const processesEndWithin = Duration.seconds(15);
 
 /** Waits until none of the processes is left, or the time is up; those still left. */
-const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
+export const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
   const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(processesEndWithin);
   while (stillRunning(seen).length > 0 && (yield* Clock.currentTimeMillis) < until) {
     yield* Effect.sleep("200 millis");

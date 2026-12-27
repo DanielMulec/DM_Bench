@@ -657,7 +657,7 @@ describe("the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "stopping the Host in the middle of a Turn tells the Harness Adapter to stop; at the next start the open items are cancelled and the Turn is ended as cut",
+    "stopping the Host in the middle of a Turn interrupts Claude Code as the user's stop does; at the next start the open items are cancelled and the Turn is ended as cut",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -672,7 +672,7 @@ describe("the Claude Code Harness Adapter", () => {
             return { sessionId, newest: yield* newestNumber(client, sessionId) };
           }),
         );
-        const toldToStop = [...watched.ended];
+        const toldToStop = [...watched.happened];
 
         const client = yield* connect(yield* hostOn(dataFolder));
         const reopened = Option.getOrThrow(
@@ -682,7 +682,10 @@ describe("the Claude Code Harness Adapter", () => {
         yield* TestClock.adjust("10 seconds");
         const later = yield* newestNumber(client, before.sessionId);
 
-        assert.deepStrictEqual(toldToStop, ["stopped"]);
+        // The recording was made without a stop, so its Claude Code delivers nothing after the
+        // interrupt, as a Claude Code that gives no result.
+        assert.deepStrictEqual(toldToStop, ["interrupt", "query ended"]);
+        assert.deepStrictEqual(watched.ended, ["finished"]);
         const answer = reopened.items.find((item) => item.content._tag === "AnswerText");
         assert.strictEqual(answer?.closing, "cancelled");
         assert.isTrue(recorded.answer?.startsWith(textOf(answer) ?? "-"));
@@ -1428,8 +1431,10 @@ describe("stopping a Turn in the Claude Code Harness Adapter", () => {
 
         assert.isNull(beforeTheLimit.turns[0]?.end ?? null);
         assert.strictEqual(atTheLimit.turns[0]?.end?.reason, "interrupted");
-        // The next message starts a Turn of its own.
+        // The next message starts a Turn of its own, which the Host's stop ends at the limit.
         assert.isTrue(Exit.isSuccess(yield* Effect.exit(send(client, sessionId, stoppedTask))));
+        yield* client.StopTurn({ sessionId });
+        yield* TestClock.adjust(stopLimit);
       }),
   );
 
@@ -2574,6 +2579,9 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
         );
         assert.deepStrictEqual(watched.happened, []);
         assert.isTrue((yield* settingsOf(client, sessionId)).settings.plan);
+        // The recording's Turn ends with the user's stop of the plan presented again.
+        yield* client.StopTurn({ sessionId });
+        yield* playToTheEnd(client, sessionId, follower);
       }),
   );
 
@@ -3767,7 +3775,12 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
 
   it.effect("refuses a message while the running Turn is being stopped, with the reason", () =>
     Effect.gen(function* () {
-      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+      // Claude Code does not end the Turn at the stop, so that it is still being stopped.
+      const client = yield* connect(
+        yield* hostOn(yield* throwawayDataFolder, {
+          sdk: deafToStop(replayRecording(plainTextAnswer)),
+        }),
+      );
       const sessionId = yield* startSession(client);
       yield* send(client, sessionId);
       yield* client.StopTurn({ sessionId });
@@ -4451,7 +4464,7 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
             };
           }),
         );
-        const toldToStop = [...watched.ended];
+        const toldToStop = [...watched.happened];
 
         const client = yield* connect(yield* hostOn(dataFolder));
         const restarted = yield* followList(client);
@@ -4459,7 +4472,12 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
 
         assert.deepStrictEqual(beforeStop[0], ["waitingForUser", request]);
         assert.deepStrictEqual(beforeStop[1], ["working", null]);
-        assert.deepStrictEqual(toldToStop, ["stopped", "stopped"]);
+        assert.deepStrictEqual(toldToStop.toSorted(), [
+          "interrupt",
+          "interrupt",
+          "query ended",
+          "query ended",
+        ]);
         assert.deepStrictEqual(
           wholes.map((whole) => whole.turns.map((turn) => turn.end?.reason)),
           [["hostStopped"], ["hostStopped"]],
@@ -6184,7 +6202,9 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         assert.isUndefined(before);
         assert.isTrue(held);
         assert.strictEqual(tookMore, 0);
-        assert.deepStrictEqual(endedThen, ["stopped"]);
+        // The recording was made without a stop, so its Claude Code delivers nothing after the
+        // interrupt; what does not end is its process.
+        assert.deepStrictEqual(endedThen, ["finished"]);
         assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
         assert.isFalse(yield* listHolds(client, sessionId));
       }),
@@ -6265,7 +6285,10 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         const toldToStop = yield* Deferred.make<void>();
-        const watched = watchedSdk(neverStopping(replayRecording(plainTextAnswer), toldToStop));
+        // Claude Code ends neither the Turn at the delete's stop nor its process once told to.
+        const watched = watchedSdk(
+          deafToStop(neverStopping(replayRecording(plainTextAnswer), toldToStop)),
+        );
         const run = yield* Scope.make();
         const client = yield* connect(
           yield* hostOn(dataFolder, { sdk: watched.sdk }).pipe(Scope.provide(run)),

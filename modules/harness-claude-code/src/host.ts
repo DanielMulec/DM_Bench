@@ -19,7 +19,6 @@ import type {
 import { HarnessMissing, takesKindOf } from "@dm-bench/core/shapes";
 import type { QuestionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
 import { Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
-import type { UUID } from "node:crypto";
 import { homedir } from "node:os";
 
 import { agentSdk } from "./agent-sdk.ts";
@@ -32,6 +31,8 @@ import type {
 } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { optionsAnswerOf, pickedOptions } from "./options.ts";
+import { promptOf } from "./prompt.ts";
+import { refusesPlace } from "./resume-position.ts";
 import { Translation } from "./translation.ts";
 import type { AskedRequest } from "./translation.ts";
 
@@ -231,51 +232,6 @@ const resultOf = (
   }
 };
 
-const isUuid = (id: string): id is UUID =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
-
-// A message of the user's as Claude Code takes it, under its id, with no priority of its own.
-// Claude Code takes a message's id only in the form of a UUID, which is what a Client makes.
-const userMessageOf = (message: TurnStart["message"]): SDKUserMessage => ({
-  type: "user",
-  message: { role: "user", content: message.text },
-  parent_tool_use_id: null,
-  ...(isUuid(message.id) ? { uuid: message.id } : null),
-});
-
-// The prompt Claude Code reads: the Turn's message, then each message handed in while the Turn
-// runs, in their order, kept open until the Turn has ended.
-const promptOf = (start: TurnStart) => {
-  const waiting: Array<SDKUserMessage> = [userMessageOf(start.message)];
-  let ended = false;
-  // Settles when a message is handed in or the Turn has ended, for a prompt that waits.
-  let woken = Promise.withResolvers<void>();
-  async function* prompt() {
-    for (;;) {
-      const next = waiting.shift();
-      if (next !== undefined) {
-        yield next;
-      } else if (ended) {
-        return;
-      } else {
-        await woken.promise;
-        woken = Promise.withResolvers<void>();
-      }
-    }
-  }
-  return {
-    prompt: prompt(),
-    handIn: (message: TurnStart["message"]) => {
-      waiting.push(userMessageOf(message));
-      woken.resolve();
-    },
-    end: () => {
-      ended = true;
-      woken.resolve();
-    },
-  };
-};
-
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
   Stream.make({ _tag: "TurnEnded", reason: "failed", message, stopReason: null, usage: null });
 
@@ -380,7 +336,7 @@ const runTurn =
   (sdk: AgentSdk) =>
   (start: TurnStart, inputs: Stream.Stream<TurnInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
-      const { end, handIn, prompt } = promptOf(start);
+      const { end, handIn, read } = promptOf(start.message);
       const translation = new Translation(start.message.id, start.resume !== null);
       const waiting = new WaitingRequests();
       return Stream.unwrap(
@@ -436,7 +392,7 @@ const runTurn =
               Effect.as(interruptedTurn),
             ),
           );
-          const turn = claudeCodeTurn(sdk, start, prompt, translation, {
+          const turn = claudeCodeTurn(sdk, start, read, translation, {
             canUseTool,
             requests: Stream.fromQueue(requests),
             stop,
@@ -461,7 +417,7 @@ interface TurnControls {
   readonly requests: Stream.Stream<HarnessReport>;
   /** The user's stop. */
   readonly stop: Deferred.Deferred<void>;
-  /** Claude Code's query, once it has started. */
+  /** Claude Code's query, once it has started its session. */
   readonly started: Deferred.Deferred<AgentQuery>;
 }
 
@@ -497,23 +453,28 @@ const goOnInPermissionMode = (
     ),
   );
 
-// Claude Code's Turn: its messages, translated. A stop interrupts it, so that Claude Code
-// keeps in its conversation that the user stopped it, and the result that follows ends the
-// Turn as interrupted; so do messages that end without a result after a stop.
-const claudeCodeTurn = (
+// One query of Claude Code in the Turn, on the conversation the options name: its messages,
+// translated, up to Claude Code's refusal to resume the conversation at the place the options
+// name, which `refused` is told and which ends the query without a Turn's end. A stop
+// interrupts it, so that Claude Code keeps in its conversation that the user stopped it, and
+// the result that follows ends the Turn as interrupted. The query counts as started once
+// Claude Code has started its session, so that a query it refused to start is none.
+const claudeCodeQuery = (
   sdk: AgentSdk,
   start: TurnStart,
-  prompt: AsyncIterable<SDKUserMessage>,
+  read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, requests, started, stop }: TurnControls,
+  { canUseTool, started, stop }: TurnControls,
+  conversation: ReturnType<typeof conversationOptions>,
+  refused: () => void,
 ): Stream.Stream<HarnessReport> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const running = yield* sdk.query({
-        prompt,
+        prompt: read(),
         options: {
           cwd: start.workingFolder,
-          ...conversationOptions(start),
+          ...conversation,
           ...modeOptions(start),
           ...pickedOptions(start.picks),
           canUseTool,
@@ -524,7 +485,6 @@ const claudeCodeTurn = (
           extraArgs: { "replay-user-messages": null },
         },
       });
-      yield* Deferred.succeed(started, running);
       yield* Deferred.await(stop).pipe(
         Effect.andThen(running.interrupt),
         Effect.catch((error) =>
@@ -533,9 +493,26 @@ const claudeCodeTurn = (
         Effect.forkScoped,
       );
       const startedUp = withStartUp(running);
+      const place =
+        conversation !== null && "resumeSessionAt" in conversation
+          ? conversation.resumeSessionAt
+          : undefined;
+      let begun = false;
       return running.messages.pipe(
+        Stream.takeWhile((message) => {
+          begun ||= message.type === "system" && message.subtype === "init";
+          const refusing = !begun && refusesPlace(message, place);
+          if (refusing) {
+            refused();
+          }
+          return !refusing;
+        }),
+        Stream.tap((message) =>
+          message.type === "system" && message.subtype === "init"
+            ? Deferred.succeed(started, running)
+            : Effect.void,
+        ),
         Stream.flatMap((message) => startedUp(translation.read(message))),
-        Stream.merge(requests, { haltStrategy: "left" }),
         Stream.catch((error) =>
           translation.isStopped
             ? Stream.fromEffectDrain(
@@ -543,14 +520,44 @@ const claudeCodeTurn = (
               )
             : failedTurn(error.message),
         ),
-        Stream.concat(
-          Stream.suspend(() =>
-            translation.isStopped ? Stream.make(interruptedTurn) : Stream.empty,
-          ),
-        ),
       );
     }),
   ).pipe(Stream.catch(notStarted));
+
+// Claude Code's Turn: its query, translated, with the reports of its Harness Requests beside
+// it. When Claude Code refuses to resume the conversation at the place DM Bench kept, as one
+// it never wrote to its file, it took none of the Turn's messages, and the Turn goes on in a
+// new conversation, so that the Session is never stuck on that place; what came before is
+// then left behind with the old one. Messages that end without a result after a stop end the
+// Turn as interrupted.
+const claudeCodeTurn = (
+  sdk: AgentSdk,
+  start: TurnStart,
+  read: () => AsyncIterable<SDKUserMessage>,
+  translation: Translation,
+  controls: TurnControls,
+): Stream.Stream<HarnessReport> => {
+  let refused = false;
+  const query = (conversation: ReturnType<typeof conversationOptions>) =>
+    claudeCodeQuery(sdk, start, read, translation, controls, conversation, () => {
+      refused = true;
+    });
+  const afresh = Stream.fromEffectDrain(
+    Effect.logWarning(
+      "Claude Code refused to resume its conversation at the place DM Bench kept; the Turn goes on in a new conversation.",
+      { conversation: start.resume?.conversationId, place: start.resume?.resumeAt },
+    ),
+  ).pipe(Stream.concat(query(conversationOptions({ ...start, resume: null }))));
+  return query(conversationOptions(start)).pipe(
+    Stream.concat(
+      Stream.suspend(() => (refused && !translation.isStopped ? afresh : Stream.empty)),
+    ),
+    Stream.merge(controls.requests, { haltStrategy: "left" }),
+    Stream.concat(
+      Stream.suspend(() => (translation.isStopped ? Stream.make(interruptedTurn) : Stream.empty)),
+    ),
+  );
+};
 
 /** Claude Code's small Model, by the name Claude Code gives it. */
 export const smallModel = "haiku";

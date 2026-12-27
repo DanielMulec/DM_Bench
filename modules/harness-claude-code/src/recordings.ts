@@ -29,7 +29,7 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Clock, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -519,9 +519,11 @@ export const recordedSettings = (name: string): SessionSettings => {
  * not the recorded one, waits for the Harness Adapter's call where the recording holds one,
  * and delivers the recorded messages at their times. A recorded answer to a question is the
  * same only with the same answers, and a recorded call only with the same call. As Claude Code
- * does, an interrupt and the query's end give up every ask still waiting for its answer;
- * beside that, a call the recording does not hold changes nothing in what it delivers, but
- * fails the next call it holds.
+ * does, an interrupt and the query's end give up every ask still waiting for its answer. An
+ * interrupt where the recording holds none still to come ends what it delivers at once, as a
+ * Claude Code that stops and gives no result, as when DM Bench's stop interrupts a Turn that
+ * was recorded without a stop; beside that, a call the recording does not hold changes nothing
+ * in what it delivers, but fails the next call it holds.
  * A query gives its start-up answer where the recording holds one, and none when it holds
  * none. Asked for a start-up answer without a message, it gives the one the recording holds,
  * at its time, and fails when it holds none. A title call plays a recorded title call that
@@ -619,6 +621,12 @@ export const replayRecording = (name: string): Playback => {
       // The calls the Harness Adapter made, as it made them, and how many the recording took.
       const made: Array<Call> = [];
       let callsPlayed = 0;
+      // The place of the entry the playback is at, and whether an interrupt the recording holds
+      // no more of ended what it delivers.
+      let at = 0;
+      const stopped = yield* Deferred.make<void>();
+      const interruptAhead = () =>
+        entries.slice(at).some((entry) => "call" in entry && entry.call === "interrupt");
       const call = (madeNow: Call) =>
         Effect.andThen(
           Effect.sync(() => made.push(madeNow)),
@@ -784,8 +792,19 @@ export const replayRecording = (name: string): Playback => {
       };
       return {
         startUpAnswer: Effect.sync(() => startedUp),
-        messages: Stream.fromIterable(entries).pipe(Stream.flatMap(play)),
-        interrupt: Effect.andThen(giveUpAsks, call("interrupt")),
+        messages: Stream.fromIterable([...entries.entries()]).pipe(
+          Stream.flatMap(([place, entry]) => {
+            at = place;
+            return play(entry);
+          }),
+          Stream.interruptWhen(Deferred.await(stopped)),
+        ),
+        interrupt: Effect.andThen(
+          giveUpAsks,
+          Effect.suspend(() =>
+            interruptAhead() ? call("interrupt") : Deferred.succeed(stopped, undefined),
+          ),
+        ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
       } satisfies AgentQuery;
     }),

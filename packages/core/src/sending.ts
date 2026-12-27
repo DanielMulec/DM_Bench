@@ -102,6 +102,12 @@ type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
  */
 const stopGrace = Duration.seconds(10);
 
+// Hands the Host's stop to the Turn, unless its end is saved already: it ends the Harness's work
+// as the user's stop does, so that the Harness keeps in its conversation that its work was
+// stopped, and the Turn is left to the Host's next start.
+const stopForHost = (last: LastTurn) =>
+  Effect.flatMap(last.hostStopping, (runs) => (runs ? stopOnce(last) : Effect.void));
+
 // Keeps the Session's fiber under its id from its start until it ends, unless a later fiber
 // of the Session took its place meanwhile.
 const keepWhileRunning = (
@@ -223,6 +229,8 @@ interface LastTurn {
   readonly inputs: Queue.Queue<TurnInput>;
   /** Saves a further message open in the Turn, unless the Turn has ended or waits on a request. */
   readonly saveMessage: StartedTurn["saveMessage"];
+  /** Notes that the Host's stop stops the Turn. */
+  readonly hostStopping: StartedTurn["hostStopping"];
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
@@ -404,16 +412,14 @@ export class Sending extends Context.Service<
       const records = yield* SessionRecords;
       const settings = yield* Settings;
       // The running Turns and title calls, in a scope of their own. When the Host stops, each
-      // is told to stop its Harness, and the Host waits for them a limited time only: the
+      // running Turn is stopped as the user stops one, so that its Harness ends its work
+      // cleanly and keeps that it was stopped, and once they have ended, the scope is closed,
+      // which stops whatever still runs. The Host waits for all of it a limited time only: the
       // closing goes on by itself while the Host ends.
       const turnsScope = yield* Scope.make();
       const running = yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope));
-      yield* Effect.addFinalizer(() =>
-        Effect.forkDetach(Scope.close(turnsScope, Exit.void)).pipe(
-          Effect.flatMap((closing) => Effect.timeoutOption(Fiber.await(closing), stopGrace)),
-          Effect.asVoid,
-        ),
-      );
+      // Whether the Host stops, from which on no Turn starts its Harness.
+      let hostStops = false;
       // The last Turn of each Session, from the moment its message is saved: its fiber, which
       // a new Turn waits for, since a Turn's end is saved before its Harness Adapter has
       // stopped what it ran; and its inputs, where an input that arrives while the Turn
@@ -435,6 +441,28 @@ export class Sending extends Context.Service<
       // message started. Whether a Turn runs in a Session, before a name write, is read under
       // it too.
       const taking = yield* Semaphore.make(1);
+
+      // Hands the Host's stop to every running Turn that no stop reached yet, under the permit
+      // where a message starts a Turn, and waits until they have ended. A Turn the user's stop
+      // or a delete is stopping already is cut by the scope's close, as before.
+      const stopTurnsForHost = Effect.flatMap(
+        taking.withPermit(
+          Effect.suspend(() => {
+            hostStops = true;
+            const turns = [...lastTurns.values()].filter((last) => !last.stopping);
+            return Effect.as(Effect.forEach(turns, stopForHost, { discard: true }), turns);
+          }),
+        ),
+        (turns) => Fiber.awaitAll(turns.map((turn) => turn.fiber)),
+      ).pipe(Effect.asVoid);
+      yield* Effect.addFinalizer(() =>
+        Effect.forkDetach(
+          Effect.andThen(stopTurnsForHost, Scope.close(turnsScope, Exit.void)),
+        ).pipe(
+          Effect.flatMap((closing) => Effect.timeoutOption(Fiber.await(closing), stopGrace)),
+          Effect.asVoid,
+        ),
+      );
 
       // The Session, unless the Host does not have it or is deleting it, which counts the same.
       // Under the permit of `taking`, where a delete begins.
@@ -688,10 +716,11 @@ export class Sending extends Context.Service<
           }),
         );
         // A Turn that waited for the one before it starts its Harness only while the Session is
-        // still here, as read under the permit where a delete begins: a delete that began
-        // meanwhile leaves it nothing to run, also once it has removed the Session.
+        // still here and the Host does not stop, as read under the permit where a delete and
+        // the Host's stop begin: a delete that began meanwhile leaves it nothing to run, also
+        // once it has removed the Session, and the Host's stop leaves it to the next start.
         const runIfHere = Effect.flatMap(taking.withPermit(sessionHere(sessionId)), (here) =>
-          Option.isSome(here) ? started.run : Effect.void,
+          Option.isSome(here) && !hostStops ? started.run : Effect.void,
         );
         const fiber = yield* FiberSet.run(
           running,
@@ -705,6 +734,7 @@ export class Sending extends Context.Service<
           fiber,
           inputs,
           saveMessage: started.saveMessage,
+          hostStopping: started.hostStopping,
           answered: new Set(),
           stopping: false,
         });
