@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./alert-dialog": "./src/alert-dialog.tsx",
     "./button": "./src/button.tsx",
     "./class-names": "./src/class-names.ts",
     "./code-block": "./src/code-block.tsx",

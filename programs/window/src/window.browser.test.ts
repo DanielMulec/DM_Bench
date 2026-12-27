@@ -2745,6 +2745,192 @@ describe("renaming a Session", () => {
   });
 });
 
+// Chooses Delete in the menu of the Session's row; the question it asks.
+const deleteInMenu = async (window: FrameLocator, title: string) => {
+  await sidebarIn(window)
+    .getByRole("button", { name: text("frame.sessionMenu", { session: title }) })
+    .click();
+  await window.getByRole("menuitem", { name: text("frame.delete") }).click();
+  const question = window.getByRole("alertdialog", {
+    name: text("frame.deleteQuestion", { session: title }),
+  });
+  await expect.element(question).toBeVisible();
+  return question;
+};
+
+// Answers the question with Delete.
+const confirmDelete = (question: ReturnType<FrameLocator["getByRole"]>) =>
+  question.getByRole("button", { name: text("frame.deleteConfirm") }).click();
+
+// Whether the Host's list holds the Session.
+const hostHolds = async (host: RunningHost, sessionId: string) =>
+  (await listOf(host)).some(({ sessions }) => sessions.some((row) => row.id === sessionId));
+
+/**
+ * Moves the Host's clock in steps of 100 ms until the sidebar shows the Session's row no
+ * more, as when its delete waits for its Turn to stop.
+ */
+const untilRowGone = async (
+  host: RunningHost,
+  all: (selector: string) => ReadonlyArray<Element>,
+  sessionId: string,
+) => {
+  while (rowIn(all, sessionId) !== undefined) {
+    await commands.advanceClock(host.url, 100);
+    await askHost(host, (client) => client.DescribeHost());
+  }
+};
+
+// The sentence of the main area with Projects and no open Session.
+const noSessionOpenIn = (window: FrameLocator) =>
+  window.getByRole("main", { name: text("frame.mainArea") }).getByText(text("frame.noSessionOpen"));
+
+describe("deleting a Session", () => {
+  it("Delete in the row's menu asks first, with the Session's title, that it is removed from DM Bench for good and that the Harness's own conversation files stay, by the Harness's name; Cancel has the focus, and Cancel and Escape change nothing", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+    const { name } = await harnessOf(host);
+
+    const question = await deleteInMenu(window, "Tea notes");
+
+    await expect.element(question.getByText(text("frame.deleteForGood"))).toBeVisible();
+    await expect
+      .element(question.getByText(text("frame.deleteHarnessFilesStay", { harness: name })))
+      .toBeVisible();
+    const cancel = question.getByRole("button", { name: text("frame.deleteCancel") });
+    await expect.element(cancel).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => question.query()).toBeNull();
+    await deleteInMenu(window, "Tea notes");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => question.query()).toBeNull();
+    expect(rowIn(all, sessionId())).toEqual({ title: "Tea notes", open: true });
+    await expect.element(headIn(window)).toHaveTextContent("Tea notes");
+    expect(await hostHolds(host, sessionId())).toBe(true);
+  });
+
+  it("Delete removes the open Session's row and opens the Session of the same Project with the newest activity, not a newer one of another Project; after a reload it is still gone", async () => {
+    const { address, all, host, reload, sessionId, window } = await sessionInWindow();
+    const deleted = sessionId();
+    const [first, second, inSite] = await askHost(host, (client) =>
+      Effect.gen(function* () {
+        const inApp = yield* client.ProjectForFolder({ folder: app });
+        const inOther = yield* client.ProjectForFolder({ folder: site });
+        return [
+          yield* client.StartSession({ projectId: inApp.id }),
+          yield* client.StartSession({ projectId: inApp.id }),
+          yield* client.StartSession({ projectId: inOther.id }),
+        ];
+      }),
+    );
+    if (first === undefined || second === undefined || inSite === undefined) {
+      throw new Error("The Host started no Sessions.");
+    }
+    await renamedByHost(host, all, first.id, "First in app");
+    await renamedByHost(host, all, second.id, "Second in app");
+    await renamedByHost(host, all, deleted, "To be deleted");
+    await expect
+      .poll(() => sidebarOf(all).map((listed) => listed.sessions))
+      .toEqual([[second.id, first.id, deleted], [inSite.id]]);
+
+    await confirmDelete(await deleteInMenu(window, "To be deleted"));
+
+    await expect.poll(() => rowIn(all, deleted)).toBeUndefined();
+    await expect.poll(() => sessionIdIn(address())).toBe(second.id);
+    await expect.element(headIn(window)).toHaveTextContent("Second in app");
+    expect(rowIn(all, second.id)?.open).toBe(true);
+    expect(sidebarOf(all).map((listed) => listed.sessions)).toEqual([
+      [second.id, first.id],
+      [inSite.id],
+    ]);
+    expect(await hostHolds(host, deleted)).toBe(false);
+    await reload();
+    await expect.element(headIn(window)).toHaveTextContent("Second in app");
+    await expect.poll(() => sidebarOf(all).flatMap((listed) => listed.sessions)).toHaveLength(3);
+    expect(rowIn(all, deleted)).toBeUndefined();
+    expect(window.getByRole("alert").query()).toBeNull();
+  });
+
+  it("deleting the last Session of a Project leaves the Project in the sidebar with no Session open, the main area says so, and a new Session can be started in it", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    const deleted = sessionId();
+
+    await confirmDelete(await deleteInMenu(window, text("frame.untitled")));
+
+    await expect.element(noSessionOpenIn(window)).toBeVisible();
+    expect(sidebarOf(all)).toEqual([{ name: "app", path: app, sessions: [] }]);
+    expect(messageBoxIn(window).query()).toBeNull();
+    expect(await hostHolds(host, deleted)).toBe(false);
+    await newSessionIn(window, "app").click();
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await expect.poll(() => sidebarOf(all)[0]?.sessions).toHaveLength(1);
+    expect(sidebarOf(all)[0]?.sessions).not.toContain(deleted);
+  });
+
+  it("deletes a Session whose Turn runs, and the other Session's Turn goes on to its end", async () => {
+    const { all, host, inApp, inSite, shownAnswer, window } = await twoSessionsInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    await sendIn(window, message);
+    await playUntilIn(host, () => inSite)(answerArriving);
+    await renamedByHost(host, all, inSite, "Working in site");
+    await expect.poll(() => marksOf(all)[inSite]?.[0]).toBe("working");
+
+    await confirmDelete(await deleteInMenu(window, "Working in site"));
+    await untilRowGone(host, all, inSite);
+
+    expect(rowIn(all, inApp)?.open).toBe(true);
+    const finished = await playUntilIn(host, () => inApp)(turnEnded);
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    await expect
+      .poll(() => shownText(shownAnswer()))
+      .toBe(visibleText(textOfAnswer(finished.items)));
+    expect(await hostHolds(host, inSite)).toBe(false);
+    expect(sidebarOf(all)).toEqual([
+      { name: "app", path: app, sessions: [inApp] },
+      { name: "site", path: site, sessions: [] },
+    ]);
+  });
+
+  it("closes a Session that another Client deletes while it is open here without a notice, and opens the next Session of its Project", async () => {
+    const { address, all, host, sessionId, window } = await sessionInWindow();
+    const deleted = sessionId();
+    const [project] = await listOf(host);
+    if (project === undefined) {
+      throw new Error("The Host has no Project for app.");
+    }
+    const next = await askHost(host, (client) =>
+      client.StartSession({ projectId: project.project.id }),
+    );
+    await renamedByHost(host, all, next.id, "The next one");
+    setInFront(false);
+
+    await askHost(host, (client) => client.DeleteSession({ sessionId: deleted }));
+
+    await expect.poll(() => sessionIdIn(address())).toBe(next.id);
+    await expect.element(headIn(window)).toHaveTextContent("The next one");
+    expect(rowIn(all, deleted)).toBeUndefined();
+    expect(window.getByRole("alert").query()).toBeNull();
+    expect(window.getByRole("alertdialog").query()).toBeNull();
+    expect(shell.notifications).toEqual([]);
+  });
+
+  it("a delete that does not reach the Host leaves the row as it was, and the frame says why", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+
+    await commands.stopHost(host.url);
+    await confirmDelete(await deleteInMenu(window, "Tea notes"));
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+    expect(rowIn(all, sessionId())).toEqual({ title: "Tea notes", open: true });
+    await expect.element(headIn(window)).toHaveTextContent("Tea notes");
+  });
+});
+
 // Whether the Host keeps the Session as seen at or after the end of its newest Turn that ended.
 const seenAfterEnd = async (host: RunningHost, sessionId: SessionId) => {
   const row = (await listOf(host))

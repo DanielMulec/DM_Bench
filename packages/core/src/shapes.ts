@@ -24,9 +24,11 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * with its oldest open Harness Request, or idle, version 15 renaming a Session, version 16
  * how and when a Session's newest Turn ended and when the user last saw it, on its row, and
  * telling the Host that a Session was seen, version 17 DM Bench's own settings, with whether
- * notifications are on, as a subscription of their own, and changing one.
+ * notifications are on, as a subscription of their own, and changing one, version 18
+ * deleting a Session, a Session gone from the list, and a Session's own subscription that
+ * ends with "not found".
  */
-export const connectionVersion = 17;
+export const connectionVersion = 18;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -737,8 +739,16 @@ export class SessionRowChanged extends Schema.TaggedClass<
   row: SessionRow,
 }) {}
 
+/** A change of the list: a Session was deleted, and the list holds it no more. */
+export class SessionGone extends Schema.TaggedClass<
+  SessionGone,
+  { readonly brand: unique symbol }
+>()("SessionGone", {
+  sessionId: SessionId,
+}) {}
+
 /** A change of the list of Projects and Sessions, in the order it was saved. */
-export type ListChange = ProjectAdded | SessionStarted | SessionRowChanged;
+export type ListChange = ProjectAdded | SessionStarted | SessionRowChanged | SessionGone;
 
 /**
  * What subscribing to the list streams: the complete list first, which replaces what the
@@ -749,6 +759,7 @@ export const ListUpdate = Schema.Union([
   ProjectAdded,
   SessionStarted,
   SessionRowChanged,
+  SessionGone,
 ]);
 export type ListUpdate = typeof ListUpdate.Type;
 
@@ -907,7 +918,8 @@ export const HostRpcs = RpcGroup.make(
     success: SessionRow,
     error: ProjectNotFound,
   }),
-  // The whole Session as saved, then every later saved change in order.
+  // The whole Session as saved, then every later saved change in order; it ends with "not
+  // found" when the Session is deleted.
   Rpc.make("OpenSession", {
     payload: { sessionId: SessionId },
     success: SessionUpdate,
@@ -929,7 +941,7 @@ export const HostRpcs = RpcGroup.make(
     error: AnswerRefused,
   }),
   // What the Session is set to, with what the Harness Adapter declares, then again whenever
-  // either changes.
+  // either changes; it ends with "not found" when the Session is deleted.
   Rpc.make("OpenSessionSettings", {
     payload: { sessionId: SessionId },
     success: SettingsOfSession,
@@ -962,4 +974,9 @@ export const HostRpcs = RpcGroup.make(
   // Changes DM Bench's own settings; what is not named stays. A value a setting already has
   // changes nothing and tells nothing. It keeps no Receipt: asking it twice does no harm.
   Rpc.make("ChangeBenchSettings", { payload: BenchSettingsChange.fields }),
+  // Deletes the Session from DM Bench for good, once its running Turn is stopped and its
+  // Harness Adapter has stopped what it ran. It removes nothing from the Harness's own files
+  // and nothing from the Project's folder. A Session the Host does not have, also one deleted
+  // before, is no error: nothing is done. No Receipt is kept.
+  Rpc.make("DeleteSession", { payload: { sessionId: SessionId } }),
 ).middleware(Access);

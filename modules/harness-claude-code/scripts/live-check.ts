@@ -24,7 +24,11 @@
  * checks that the Session's first Turn started its Harness Conversation with the first message
  * cut short, that Claude Code lists the conversation under the made title once that Turn has
  * ended, and under the new name after the Session was renamed, and that the next message in
- * the Session goes on in the same conversation and is answered.
+ * the Session goes on in the same conversation and is answered. It deletes a Session while its
+ * answer streams and checks that the Host answered the delete once Claude Code's process had
+ * ended, that the list holds the Session no more and opening it answers "not found", that the
+ * Session's conversation file is still in Claude Code's folder, that a file of the Project's own
+ * is still in the Project's folder, and that no Claude Code process is left.
  * Each run but that of two Sessions first
  * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
@@ -50,6 +54,7 @@ import {
   heldOf,
   liveJourney,
   liveSessionsAtOnce,
+  projectsOwnFile,
   titlesOf,
   watchPlans,
 } from "./journey.ts";
@@ -401,7 +406,7 @@ const planChecks = (result: JourneyResult): ReadonlyArray<Check> => {
       "after the approval, the file was written into the working folder",
       result.inWorkingFolder.includes("notes.txt"),
     ],
-    ["Plan is off in the Session afterwards", !result.settingsAfter.plan],
+    ["Plan is off in the Session afterwards", result.settingsAfter?.plan === false],
     completedTurn(result),
     ...processChecks(result),
   ];
@@ -738,6 +743,36 @@ const conversationNameChecks = (
   ];
 };
 
+// A deleted Session: the Host answered the delete once Claude Code's process had ended; the
+// Session is gone from DM Bench, and Claude Code's conversation file and the Project's own
+// file stay.
+const deleteChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const { turns } = heldOf(result.updates);
+  const conversation = [...turns.values()][0]?.conversation.conversationId;
+  const deleted = result.deleted;
+  return [
+    [
+      "a Claude Code process ran as the delete was asked, and none of it was left when the Host answered",
+      deleted !== undefined &&
+        deleted.runningAtDelete.length > 0 &&
+        deleted.leftAtAnswer.length === 0,
+    ],
+    [
+      'the list holds the Session no more, and opening it answers "not found"',
+      deleted?.listed === false && deleted.opened === "SessionNotFound",
+    ],
+    [
+      "the deleted Session's conversation file is still in Claude Code's folder",
+      typeof conversation === "string" && conversationFiles(conversation).length > 0,
+    ],
+    [
+      "the file of the Project's own is still in the Project's folder",
+      result.inWorkingFolder.includes(projectsOwnFile),
+    ],
+    ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
+  ];
+};
+
 // What the title call cost in time and usage.
 const titleCost = Effect.fnUntraced(function* (
   result: JourneyResult,
@@ -804,6 +839,9 @@ const program = Effect.gen(function* () {
     }),
   );
   const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
+  const deleted = yield* Effect.scoped(
+    liveJourney(agentSdk, longTask, { deleteDuringLastTurn: true }),
+  );
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
@@ -849,6 +887,7 @@ const program = Effect.gen(function* () {
       "The title in Claude Code's own conversation:",
       conversationNameChecks(titled, titleEntries, listed),
     )),
+    ...(yield* report("A Session deleted while its answer streams:", deleteChecks(deleted))),
   ];
   yield* titleCost(titled, titleEntries);
   for (const plan of plansLeft) {
@@ -870,6 +909,7 @@ const program = Effect.gen(function* () {
     ...sentInto.leftAfterStop,
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,
+    ...deleted.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

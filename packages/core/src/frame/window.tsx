@@ -4,6 +4,12 @@
  * view.
  */
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@dm-bench/ui/alert-dialog";
 import { Button } from "@dm-bench/ui/button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@dm-bench/ui/menu";
 import { Option } from "effect";
@@ -189,25 +195,85 @@ const TitleField = ({
 };
 
 /**
+ * The question before a Session is deleted: it names the Session's title, says that the
+ * Session is removed from DM Bench for good and that the Harness's own conversation files
+ * stay, by the name its Harness Adapter gives. Cancel has the focus at first; Cancel, Escape
+ * and a click beside it change nothing.
+ */
+const DeleteQuestion = ({
+  session,
+  harness,
+  open,
+  onAnswer,
+}: {
+  readonly session: HeldSession;
+  readonly harness: HarnessDescription | null;
+  readonly open: boolean;
+  /** Ends the question: whether the user chose Delete. */
+  readonly onAnswer: (deleteIt: boolean) => void;
+}) => {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(opened) => {
+        if (!opened) {
+          onAnswer(false);
+        }
+      }}
+    >
+      <AlertDialogContent initialFocus={cancel}>
+        <AlertDialogTitle>
+          {text("frame.deleteQuestion", { session: titleOf(session) })}
+        </AlertDialogTitle>
+        <AlertDialogDescription render={<div className="flex flex-col gap-1" />}>
+          <p>{text("frame.deleteForGood")}</p>
+          <p>
+            {harness === null
+              ? text("frame.deleteHarnessFilesStayUnnamed")
+              : text("frame.deleteHarnessFilesStay", { harness: harness.name })}
+          </p>
+        </AlertDialogDescription>
+        <div className="flex justify-end gap-2">
+          <Button ref={cancel} variant="outline" onClick={() => onAnswer(false)}>
+            {text("frame.deleteCancel")}
+          </Button>
+          <Button
+            className="bg-destructive text-white hover:bg-destructive/80"
+            onClick={() => onAnswer(true)}
+          >
+            {text("frame.deleteConfirm")}
+          </Button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+};
+
+/**
  * A Session's row: its mark and its title on one line, which a click opens, and its menu.
  * Rename in the menu and a double click on the row put the title into an edit field in the
- * row.
+ * row; Delete in the menu asks first.
  */
 const SessionEntry = ({
   atoms,
   session,
+  harness,
   isOpen,
   seenNow,
 }: {
   readonly atoms: WindowAtoms;
   readonly session: HeldSession;
+  readonly harness: HarnessDescription | null;
   readonly isOpen: boolean;
   /** Whether the user sees the Session now: open in a Window that is in front. */
   readonly seenNow: boolean;
 }) => {
   const openSession = useAtomSet(atoms.open);
   const rename = useAtomSet(atoms.rename);
+  const deleteSession = useAtomSet(atoms.delete);
   const [editing, setEditing] = useState(false);
+  const [askingToDelete, setAskingToDelete] = useState(false);
   // A menu closed with Rename leaves the focus in the edit field, and does not hand it back
   // to its button, which would end the edit at once.
   const choseRename = useRef(false);
@@ -284,8 +350,20 @@ const SessionEntry = ({
           >
             {text("frame.rename")}
           </MenuItem>
+          <MenuItem onClick={() => setAskingToDelete(true)}>{text("frame.delete")}</MenuItem>
         </MenuContent>
       </Menu>
+      <DeleteQuestion
+        session={session}
+        harness={harness}
+        open={askingToDelete}
+        onAnswer={(deleteIt) => {
+          setAskingToDelete(false);
+          if (deleteIt) {
+            deleteSession(session.ref);
+          }
+        }}
+      />
     </li>
   );
 };
@@ -329,11 +407,14 @@ const NotificationsSwitch = ({ atoms }: { readonly atoms: WindowAtoms }) => {
 const Sidebar = ({
   atoms,
   projects,
+  harness,
   open,
   seen,
 }: {
   readonly atoms: WindowAtoms;
   readonly projects: ReadonlyArray<ListedProject>;
+  /** The Harness that sending a message reaches, whose files a delete leaves alone. */
+  readonly harness: HarnessDescription | null;
   readonly open: Option.Option<SessionRef>;
   /** The Session the user sees now, if the Window is in front with one open. */
   readonly seen: Option.Option<SessionRef>;
@@ -379,6 +460,7 @@ const Sidebar = ({
                     key={session.ref.sessionId}
                     atoms={atoms}
                     session={session}
+                    harness={harness}
                     isOpen={sessionKey(session.ref) === openKey}
                     seenNow={sessionKey(session.ref) === seenKey}
                   />
@@ -459,6 +541,7 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
             <Sidebar
               atoms={atoms}
               projects={projects}
+              harness={state.harness}
               open={state.open}
               seen={seenSession(state, inFront)}
             />

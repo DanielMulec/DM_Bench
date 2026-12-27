@@ -214,6 +214,7 @@ export const startHost = Effect.fn("startHost")(function* (
         TellSessionSeen: ({ endedTurn, sessionId }) => projects.seen(sessionId, endedTurn),
         OpenBenchSettings: () => benchSettings.open,
         ChangeBenchSettings: (change) => benchSettings.change(change),
+        DeleteSession: ({ sessionId }) => sending.delete(sessionId),
       });
     }),
   );

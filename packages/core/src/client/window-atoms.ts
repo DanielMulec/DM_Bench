@@ -83,6 +83,13 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
         { concurrent: true },
       ),
     ),
+    /** Asks the Host to delete a Session; each delete runs to its end. */
+    delete: Atom.keepAlive(
+      runtime.fn(
+        (ref: SessionRef) => Effect.flatMap(WindowClient, (window) => window.delete(ref)),
+        { concurrent: true },
+      ),
+    ),
     /** Opens a Session of the list in place of the open one; a later click wins. */
     open: Atom.keepAlive(
       runtime.fn((ref: SessionRef) => Effect.flatMap(WindowClient, (window) => window.open(ref)), {

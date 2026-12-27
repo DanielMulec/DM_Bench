@@ -7,7 +7,7 @@
  *
  * What the Harness can be set to is asked of the Harness Adapter once in the Host's run, when
  * a Client first opens a Session's settings, and kept for the run; the answer each Turn brings
- * replaces it.
+ * replaces it. A deleted Session's stream ends with "not found".
  */
 import {
   Context,
@@ -43,10 +43,14 @@ const SettingsRow = Schema.Struct({
 
 const PickRow = Schema.Struct({ option: Schema.String, value: Schema.String });
 
-/** A save of a Session's settings, or a new answer of the Harness, which every Session shows. */
+/**
+ * A save of a Session's settings, a new answer of the Harness, which every Session shows, or
+ * that a Session was deleted.
+ */
 type Published =
   | { readonly _tag: "Saved"; readonly sessionId: SessionId; readonly settings: SessionSettings }
-  | { readonly _tag: "Answered" };
+  | { readonly _tag: "Answered" }
+  | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
 /**
  * The picks without those that the declarations for them no longer offer, and the
@@ -128,13 +132,19 @@ export class Settings extends Context.Service<
      * one of these agree on what was declared.
      */
     readonly declarations: Effect.Effect<Declarations>;
-    /** Saves what the Session is set to and tells the Clients after the save. */
+    /**
+     * Saves what the Session is set to and tells the Clients after the save; a Session that is
+     * gone takes nothing.
+     */
     readonly save: (sessionId: SessionId, settings: SessionSettings) => Effect.Effect<void>;
     /**
      * What the Session is set to with what is declared, then again after every change of
-     * either. Opening it asks the Harness what it can be set to, once in the Host's run.
+     * either, until `gone` ends it with "not found". Opening it asks the Harness what it can be
+     * set to, once in the Host's run.
      */
     readonly open: (sessionId: SessionId) => Stream.Stream<SettingsOfSession, SessionNotFound>;
+    /** Ends the streams of a Session that was deleted, once it is gone from the database. */
+    readonly gone: (sessionId: SessionId) => Effect.Effect<void>;
     /** Keeps the answer of the Harness that a Turn brought, in place of the one kept. */
     readonly answered: (answer: OptionsAnswer) => Effect.Effect<void>;
   }
@@ -218,25 +228,39 @@ export class Settings extends Context.Service<
             ),
         });
 
-      // A change that is saved is also told, also when the saver is interrupted.
+      // A change that is saved is also told, also when the saver is interrupted. A Session
+      // that is gone gets no picks, which would name it.
       const save = (sessionId: SessionId, settings: SessionSettings) =>
         saving.withPermit(
           sql
             .withTransaction(
-              Effect.andThen(
-                sql`UPDATE sessions SET permission_mode = ${settings.permissionMode},
-                      plan = ${settings.plan ? 1 : 0}
-                    WHERE id = ${sessionId}`,
-                writePicks(sessionId, settings.picks),
+              Effect.flatMap(
+                sql<{ readonly id: string }>`UPDATE sessions
+                    SET permission_mode = ${settings.permissionMode}, plan = ${settings.plan ? 1 : 0}
+                    WHERE id = ${sessionId} RETURNING id`,
+                (saved) =>
+                  saved.length === 0
+                    ? Effect.succeed(false)
+                    : Effect.as(writePicks(sessionId, settings.picks), true),
               ),
             )
             .pipe(
-              Effect.andThen(PubSub.publish(published, { _tag: "Saved", sessionId, settings })),
+              Effect.flatMap((saved) =>
+                saved
+                  ? PubSub.publish(published, { _tag: "Saved", sessionId, settings })
+                  : Effect.void,
+              ),
               Effect.asVoid,
               Effect.orDie,
               Effect.uninterruptible,
             ),
         );
+
+      // Told under the permit of the saves, after which no save for the Session tells anything.
+      const gone = (sessionId: SessionId) =>
+        saving
+          .withPermit(PubSub.publish(published, { _tag: "Gone", sessionId }))
+          .pipe(Effect.asVoid);
 
       // An answer the Harness gave replaces the one kept, and every Client is told, also when
       // the keeper is interrupted once it has the permit.
@@ -287,6 +311,11 @@ export class Settings extends Context.Service<
             yield* askOnce;
             const later = Stream.fromSubscription(subscription).pipe(
               Stream.filter((entry) => entry._tag === "Answered" || entry.sessionId === sessionId),
+              Stream.mapEffect((entry) =>
+                entry._tag === "Gone"
+                  ? Effect.fail(new SessionNotFound({ sessionId }))
+                  : Effect.succeed(entry),
+              ),
               Stream.mapAccum(
                 () => first.value,
                 (settings, entry) => {
@@ -303,7 +332,7 @@ export class Settings extends Context.Service<
           }),
         );
 
-      return Settings.of({ of, declarations, save, open, answered });
+      return Settings.of({ of, declarations, save, open, answered, gone });
     }),
   );
 }

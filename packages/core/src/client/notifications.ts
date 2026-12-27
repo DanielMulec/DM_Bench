@@ -111,6 +111,7 @@ export const notificationsFor = (
   switch (update._tag) {
     case "WholeList":
     case "ProjectAdded":
+    case "SessionGone":
       return [[], notified];
     case "SessionStarted":
     case "SessionRowChanged": {

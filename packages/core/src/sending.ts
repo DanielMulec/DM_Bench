@@ -12,6 +12,9 @@
  * that starts one hands it the title, and the Session's newest one is named while no Turn runs
  * in the Session, right after the title changed or else once the running Turn has ended and
  * its Harness Adapter has stopped what it ran; the Session's next Turn waits for that write.
+ * A Session is deleted here too, so that a delete and a message never cross: once the delete
+ * has begun, the Session takes no message; a Turn a message started before it is stopped, and
+ * the Session is removed once that Turn, its title call and its name write are done.
  */
 import {
   Clock,
@@ -95,9 +98,24 @@ type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
 
 /**
  * How long the Host waits, when it stops, for its running Turns and title calls to stop their
- * Harness.
+ * Harness, and a delete for the Session's Turn, title call and name write to end.
  */
 const stopGrace = Duration.seconds(10);
+
+// Keeps the Session's fiber under its id from its start until it ends, unless a later fiber
+// of the Session took its place meanwhile.
+const keepWhileRunning = (
+  fibers: Map<SessionId, Fiber.Fiber<void>>,
+  sessionId: SessionId,
+  fiber: Fiber.Fiber<void>,
+) => {
+  fibers.set(sessionId, fiber);
+  fiber.addObserver(() => {
+    if (fibers.get(sessionId) === fiber) {
+      fibers.delete(sessionId);
+    }
+  });
+};
 
 const refuse = (reason: SendRefusal, message: string) =>
   Effect.fail(new SendRefused({ reason, message }));
@@ -210,6 +228,36 @@ interface LastTurn {
   /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
   stopping: boolean;
 }
+
+// Hands the user's stop to the Turn, once: from then on it takes no answer and no message.
+const stopOnce = (last: LastTurn) =>
+  Effect.suspend(() => {
+    if (last.stopping) {
+      return Effect.void;
+    }
+    last.stopping = true;
+    return Queue.offer(last.inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
+  });
+
+/** What a delete waits for, of what the Session runs as it begins. */
+interface RunningForSession {
+  /** Its last Turn, which ends once its Harness Adapter has stopped what it ran. */
+  readonly turn: LastTurn | undefined;
+  /** Its title call on its way, which the delete ends. */
+  readonly titleCall: Fiber.Fiber<void> | undefined;
+  /** Its name write on its way, which is bounded by its own limit. */
+  readonly naming: Fiber.Fiber<void> | undefined;
+}
+
+const endOf = ({ naming, titleCall, turn }: RunningForSession): Effect.Effect<void> =>
+  Effect.all(
+    [
+      ...(turn === undefined ? [] : [Fiber.await(turn.fiber)]),
+      ...(titleCall === undefined ? [] : [Fiber.interrupt(titleCall)]),
+      ...(naming === undefined ? [] : [Fiber.await(naming)]),
+    ],
+    { concurrency: "unbounded", discard: true },
+  );
 
 // The Turn that waits on the Harness Request `item` for the answer: the Session's last Turn
 // `last`, unless the answer cannot be given.
@@ -333,6 +381,14 @@ export class Sending extends Context.Service<
      * ended.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
+    /**
+     * Deletes the Session: from its start on, the Session takes no message and is answered
+     * as one the Host does not have; its running Turn is stopped, its title call ended, and
+     * once they and its name write are done, or the Host's limit for them is up, it is removed
+     * as `SessionRecords.remove` does. It runs to its end, also when its Client goes away. A
+     * second delete waits for the first; a Session the Host does not have is left alone.
+     */
+    readonly delete: (sessionId: SessionId) => Effect.Effect<void>;
   }
 >()("dm-bench/core/Sending") {
   static readonly layer = Layer.effect(
@@ -364,16 +420,26 @@ export class Sending extends Context.Service<
       // writes, the newest; while one is queued, a further title change queues no other.
       const namings = new Map<SessionId, Fiber.Fiber<void>>();
       const queuedNamings = new Set<SessionId>();
+      // The title call of each Session on its way, from its start, which a delete ends.
+      const titleCalls = new Map<SessionId, Fiber.Fiber<void>>();
+      // The deletes on their way, by Session, from their start until the Session is gone from
+      // the database: meanwhile the Session takes no message, and a second delete waits.
+      const deletions = new Map<SessionId, Fiber.Fiber<void>>();
       // One message at a time is checked and saved, so that two cannot start two Turns; a
       // stop or an answer waits for a message before it, so that it reaches the Turn that
       // message started. Whether a Turn runs in a Session, before a name write, is read under
       // it too.
       const taking = yield* Semaphore.make(1);
 
+      // The Session, unless the Host does not have it or is deleting it, which counts the same.
+      // Under the permit of `taking`, where a delete begins.
+      const sessionHere = (sessionId: SessionId) =>
+        deletions.has(sessionId) ? Effect.succeedNone : projects.session(sessionId);
+
       // Starts writing the Session's title into its newest Harness Conversation, unless a Turn
-      // runs in the Session, whose end does it, the Harness Adapter cannot name one, or a write
-      // is queued already; after the write on its way, if there is one. Under the permit of
-      // `taking`.
+      // runs in the Session, whose end does it, the Harness Adapter cannot name one, a write
+      // is queued already, or the Session is being deleted; after the write on its way, if
+      // there is one. Under the permit of `taking`.
       const nameWhenQuiet = (sessionId: SessionId) =>
         Effect.suspend(() => {
           const nameConversation = Option.getOrUndefined(slot)?.adapter.nameConversation;
@@ -381,18 +447,20 @@ export class Sending extends Context.Service<
             Option.isNone(slot) ||
             nameConversation === undefined ||
             lastTurns.has(sessionId) ||
-            queuedNamings.has(sessionId)
+            queuedNamings.has(sessionId) ||
+            deletions.has(sessionId)
           ) {
             return Effect.void;
           }
           const before = namings.get(sessionId);
           queuedNamings.add(sessionId);
           // As the write begins, whether no Turn runs is read again under the permit: a Turn
-          // that started meanwhile writes the title once it has ended.
+          // that started meanwhile writes the title once it has ended, and a delete that began
+          // meanwhile leaves nothing to name.
           const begin = taking.withPermit(
             Effect.sync(() => {
               queuedNamings.delete(sessionId);
-              return !lastTurns.has(sessionId);
+              return !lastTurns.has(sessionId) && !deletions.has(sessionId);
             }),
           );
           const write = Effect.andThen(
@@ -412,16 +480,7 @@ export class Sending extends Context.Service<
             ),
           );
           return FiberSet.run(running, write).pipe(
-            Effect.tap((fiber) =>
-              Effect.sync(() => {
-                namings.set(sessionId, fiber);
-                fiber.addObserver(() => {
-                  if (namings.get(sessionId) === fiber) {
-                    namings.delete(sessionId);
-                  }
-                });
-              }),
-            ),
+            Effect.tap((fiber) => Effect.sync(() => keepWhileRunning(namings, sessionId, fiber))),
             Effect.asVoid,
           );
         });
@@ -438,7 +497,7 @@ export class Sending extends Context.Service<
             "No Harness Adapter is registered, so no Harness can take a message.",
           );
         }
-        const found = yield* projects.session(message.sessionId);
+        const found = yield* sessionHere(message.sessionId);
         if (Option.isNone(found)) {
           return yield* refuse("sessionNotFound", "The Host has no such Session.");
         }
@@ -647,10 +706,11 @@ export class Sending extends Context.Service<
         // the Turn, tracked with the running Turns from its start.
         const { makeTitle } = harness.adapter;
         if (saved.firstTitle !== null && makeTitle !== undefined) {
-          yield* FiberSet.run(
+          const calling = yield* FiberSet.run(
             running,
             titleCall(sessionId, saved.firstTitle, makeTitle, message.text),
           );
+          keepWhileRunning(titleCalls, sessionId, calling);
         }
       });
 
@@ -663,16 +723,12 @@ export class Sending extends Context.Service<
         taking.withPermit(
           Effect.suspend(() => {
             const last = lastTurns.get(sessionId);
-            if (last === undefined) {
-              return Effect.void;
-            }
-            last.stopping = true;
-            return Queue.offer(last.inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
+            return last === undefined ? Effect.void : stopOnce(last);
           }),
         );
 
       const takeAnswer = Effect.fnUntraced(function* ({ answer, itemId, sessionId }: Answer) {
-        if (Option.isNone(yield* projects.session(sessionId))) {
+        if (Option.isNone(yield* sessionHere(sessionId))) {
           return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
         }
         const found = yield* records.item(sessionId, itemId);
@@ -692,7 +748,9 @@ export class Sending extends Context.Service<
       const answer = (given: Answer) => taking.withPermit(takeAnswer(given));
 
       const takeSettings = Effect.fnUntraced(function* (change: ChangeOfSession) {
-        const current = yield* settings.of(change.sessionId);
+        const current = deletions.has(change.sessionId)
+          ? Option.none()
+          : yield* settings.of(change.sessionId);
         if (Option.isNone(current)) {
           return yield* refuseSettings("sessionNotFound", "The Host has no such Session.");
         }
@@ -725,7 +783,63 @@ export class Sending extends Context.Service<
           ),
         );
 
-      return Sending.of({ send, stop, answer, changeSettings, rename });
+      // Waits for the Session's Turn to end and its Harness Adapter to stop what it ran, for
+      // its title call to be ended and for its name write, a limited time only, and removes
+      // the Session then; nothing that a Turn reports later is saved for it.
+      const removeOnceStopped = (sessionId: SessionId, runningThen: RunningForSession) =>
+        Effect.gen(function* () {
+          const stopped = yield* Effect.timeoutOption(endOf(runningThen), stopGrace);
+          if (Option.isNone(stopped)) {
+            yield* Effect.logWarning(
+              "The deleted Session's Harness Adapter did not stop what it ran in time; the Session is removed all the same.",
+            );
+          }
+          // Once begun, the removal and the end of the settings' streams go to their end.
+          yield* Effect.uninterruptible(
+            Effect.andThen(records.remove(sessionId), settings.gone(sessionId)),
+          );
+        });
+
+      // Begins under the permit, where a message is checked, so that a message before it
+      // started the Turn it stops, and one after it finds the Session gone. The removal runs
+      // in the scope of the running Turns, tracked from its start: a second delete waits for
+      // it, and the Host's stop ends it.
+      const beginDelete = (sessionId: SessionId) =>
+        taking.withPermit(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              const onItsWay = deletions.get(sessionId);
+              if (onItsWay !== undefined) {
+                return Option.some(onItsWay);
+              }
+              if (Option.isNone(yield* projects.session(sessionId))) {
+                return Option.none<Fiber.Fiber<void>>();
+              }
+              const turn = lastTurns.get(sessionId);
+              if (turn !== undefined) {
+                yield* stopOnce(turn);
+              }
+              const removal = yield* FiberSet.run(
+                running,
+                removeOnceStopped(sessionId, {
+                  turn,
+                  titleCall: titleCalls.get(sessionId),
+                  naming: namings.get(sessionId),
+                }),
+              );
+              keepWhileRunning(deletions, sessionId, removal);
+              return Option.some(removal);
+            }),
+          ),
+        );
+
+      const deleteSession = (sessionId: SessionId) =>
+        Effect.flatMap(
+          beginDelete(sessionId),
+          Option.match({ onNone: () => Effect.void, onSome: Fiber.join }),
+        );
+
+      return Sending.of({ send, stop, answer, changeSettings, rename, delete: deleteSession });
     }),
   );
 }

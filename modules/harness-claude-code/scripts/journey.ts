@@ -10,7 +10,8 @@
  * before the second Turn if asked, what is asked done between the first Turn and the second,
  * each Harness Request answered as told, one reply after the other; then, after the title
  * Claude Code makes for the first message if asked, the Host stops, or it is stopped while the
- * last answer streams. It notes every row of the Session the
+ * last answer streams, or the Session is deleted while the last answer streams and the Host
+ * stops after it. It notes every row of the Session the
  * list of Projects and Sessions told. It runs on real time and spends the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
@@ -260,6 +261,12 @@ export interface JourneyOptions {
    */
   readonly stopHostDuringLastTurn?: boolean;
   /**
+   * Writes a file of the Project's own into the scratch folder before the first message, and
+   * deletes the Session once the answer to the last message streams, then reads what the
+   * Host holds of it before the Host stops.
+   */
+  readonly deleteDuringLastTurn?: boolean;
+  /**
    * Once the last Turn has ended, waits for the title Claude Code makes for the first message
    * before the Host stops: until the list tells the Session a second title after the first
    * message's, or the Host's limit for the title call, with some room, is up.
@@ -297,8 +304,8 @@ export interface JourneyResult {
   readonly leftAfterStop: ReadonlyArray<string>;
   /** With `stopHostDuringLastTurn`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
-  /** What the Session was set to once its last Turn had ended. */
-  readonly settingsAfter: SessionSettings;
+  /** What the Session was set to once its last Turn had ended; none once it was deleted. */
+  readonly settingsAfter: SessionSettings | undefined;
   /** Every row of the Session the list told while the Host ran, in their order. */
   readonly rowsTold: ReadonlyArray<SessionRow>;
   /** The scratch folder Claude Code worked in, by each of its paths. */
@@ -310,7 +317,24 @@ export interface JourneyResult {
   readonly inWorkingFolder: ReadonlyArray<string>;
   /** What the scratch folder held as each reply was given, in the order of the replies. */
   readonly inWorkingFolderAtReplies: ReadonlyArray<ReadonlyArray<string>>;
+  /** With `deleteDuringLastTurn`, what was seen of the delete. */
+  readonly deleted: DeleteSeen | undefined;
 }
+
+/** What the journey saw of a delete while the last answer streamed. */
+interface DeleteSeen {
+  /** The `claude` processes seen as the delete was asked. */
+  readonly runningAtDelete: ReadonlyArray<string>;
+  /** Of those, the ones that still ran once the Host answered the delete. */
+  readonly leftAtAnswer: ReadonlyArray<string>;
+  /** Whether the list, at a subscribe after the delete, still held the Session. */
+  readonly listed: boolean;
+  /** What opening the Session answered after the delete: its error's tag, or that it opened. */
+  readonly opened: string;
+}
+
+/** The file of the Project's own that the journey of a delete writes before the first message. */
+export const projectsOwnFile = "notes-of-the-project.txt";
 
 /** What the Session's stream has delivered so far, by id. */
 export const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
@@ -381,7 +405,10 @@ const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: S
               sessions.filter((row) => row.id === sessionId),
             ),
           );
-        } else if (update._tag !== "ProjectAdded" && update.row.id === sessionId) {
+        } else if (
+          (update._tag === "SessionStarted" || update._tag === "SessionRowChanged") &&
+          update.row.id === sessionId
+        ) {
           rows.push(update.row);
         }
       }),
@@ -396,6 +423,28 @@ const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: S
     return titlesOf(rows);
   });
   return { rows, awaitTitle };
+});
+
+/**
+ * Deletes the Session; the `claude` processes seen as it was asked and those left when the
+ * Host answered, and then whether the list holds the Session and what opening it answers.
+ */
+const deleteNow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const runningAtDelete = claudeProcesses();
+  yield* client.DeleteSession({ sessionId });
+  const leftAtAnswer = stillRunning(runningAtDelete);
+  const whole = yield* client.OpenList().pipe(Stream.runHead);
+  const listed =
+    Option.isSome(whole) &&
+    whole.value._tag === "WholeList" &&
+    whole.value.projects.some(({ sessions }) => sessions.some((row) => row.id === sessionId));
+  const opened = yield* client
+    .OpenSession({ sessionId })
+    .pipe(
+      Stream.runHead,
+      Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "opened" }),
+    );
+  return { runningAtDelete, leftAtAnswer, listed, opened } satisfies DeleteSeen;
 });
 
 /** Answers the Harness Request with the reply, at once or once it has waited `replyAfter`. */
@@ -479,7 +528,9 @@ const sendEach = Effect.fnUntraced(function* (
     const stopTurn = index === 0 && options.stopFirstTurn === true;
     const sendInto = index === 0 ? options.sendWhileRunning : undefined;
     const stopAfterSending = sendInto?.thenStop === true;
-    const stopHost = last && options.stopHostDuringLastTurn === true;
+    // The last Turn is cut once its answer streams, by the Host's stop or by a delete.
+    const cutWhileStreaming =
+      last && (options.stopHostDuringLastTurn === true || options.deleteDuringLastTurn === true);
     let stopped = false;
     const answered = new Set<SessionItemId>();
     // Answers each Harness Request that is open, once, with the next reply.
@@ -527,7 +578,7 @@ const sendEach = Effect.fnUntraced(function* (
     const ended = () =>
       [...heldOf(updates).turns.values()].filter((turn) => turn.end !== null).length > index;
     yield* Effect.gen(function* () {
-      while (!ended() && !(stopHost && answering())) {
+      while (!ended() && !(cutWhileStreaming && answering())) {
         updates.push(yield* Queue.take(received));
         yield* reply();
         if (last && answering() && runningDuringTurn.length === 0) {
@@ -571,6 +622,9 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       join(workingFolder, ".claude", "settings.local.json"),
       JSON.stringify({ permissions: { ask: options.askRules } }),
     );
+  }
+  if (options.deleteDuringLastTurn === true) {
+    writeFileSync(join(workingFolder, projectsOwnFile), "The Project's own notes.\n");
   }
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   // Claude Code keeps a conversation in a file named by its id, in a folder of its projects
@@ -630,15 +684,22 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       if (options.awaitTitle === true) {
         yield* rows.awaitTitle();
       }
-      const settingsAfter = yield* client
-        .OpenSessionSettings({ sessionId: session.id })
-        .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+      const deleted =
+        options.deleteDuringLastTurn === true ? yield* deleteNow(client, session.id) : undefined;
+      // A deleted Session has no settings left to read.
+      const settingsAfter =
+        deleted === undefined
+          ? (yield* client
+              .OpenSessionSettings({ sessionId: session.id })
+              .pipe(Stream.runHead, Effect.map(Option.getOrThrow))).settings
+          : undefined;
       return {
         sessionId: session.id,
         ...startUp,
         ...sent,
+        deleted,
         rowsTold: [...rows.rows],
-        settingsAfter: settingsAfter.settings,
+        settingsAfter,
       };
     }),
   );

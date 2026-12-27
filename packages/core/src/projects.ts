@@ -38,6 +38,7 @@ import {
   SessionItemId,
   SessionRow,
   RowTurnEnd,
+  SessionGone,
   SessionNotFound,
   SessionRowChanged,
   SessionStarted,
@@ -116,6 +117,19 @@ const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): bo
   before.value.turn_end_reason === after.turn_end_reason &&
   before.value.last_seen === after.last_seen;
 
+// What a save changed of the Session's row: the row, when it changed, or that the Session is
+// gone, when the save removed it.
+const rowChangeOf = (
+  sessionId: SessionId,
+  before: Option.Option<RowInDatabase>,
+  after: Option.Option<RowInDatabase>,
+): ReadonlyArray<ListChange> => {
+  if (Option.isNone(after)) {
+    return Option.isSome(before) ? [new SessionGone({ sessionId })] : [];
+  }
+  return sameRow(before, after.value) ? [] : [new SessionRowChanged({ row: toRow(after.value) })];
+};
+
 // The Sessions, each with its newest Turn that ended, in the order its Turns were started.
 const rowSource = `(SELECT s.*, s.rowid AS session_order,
     (SELECT t.id FROM turns t WHERE t.session_id = s.id AND t.end_reason IS NOT NULL
@@ -162,7 +176,8 @@ export class Projects extends Context.Service<
     >;
     /**
      * Runs a save of the Session under the list's lock, to its end, and tells the list the
-     * Session's row after the save when the save changed it.
+     * Session's row after the save when the save changed it, or that the Session is gone when
+     * the save removed it.
      */
     readonly savingSession: <A, E>(
       sessionId: SessionId,
@@ -357,11 +372,7 @@ export class Projects extends Context.Service<
           }),
           ({ before }) =>
             rowById(sessionId).pipe(
-              Effect.map((after) =>
-                Option.isNone(after) || sameRow(before, after.value)
-                  ? []
-                  : [new SessionRowChanged({ row: toRow(after.value) })],
-              ),
+              Effect.map((after) => rowChangeOf(sessionId, before, after)),
               Effect.orDie,
             ),
         ).pipe(Effect.map(({ saved }) => saved));

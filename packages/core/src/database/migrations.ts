@@ -250,4 +250,19 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`INSERT INTO bench_settings (id, notifications) VALUES (1, 1)`;
     }),
   },
+  {
+    id: 14,
+    name: "deleted-sessions",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // A marker for each Session that was deleted: its id and when it was deleted, by the
+      // Host's clock in milliseconds since 1970. What the Session held is gone with it.
+      yield* sql`
+        CREATE TABLE deleted_sessions (
+          id TEXT PRIMARY KEY,
+          deleted_at INTEGER NOT NULL
+        ) STRICT
+      `;
+    }),
+  },
 ];

@@ -4,7 +4,9 @@
  * numbered one more than the change before it, and Clients are told after the save. A save
  * also keeps the Session's row in the list of Projects and Sessions: a user's message and the
  * end of a Turn move its last activity, its first message gives it its title, and its state
- * follows its running Turn and its open Harness Requests.
+ * follows its running Turn and its open Harness Requests. A Session that is deleted is
+ * removed whole in one save, which leaves a marker of it; its subscriptions end with "not
+ * found", and a later save for it saves nothing.
  */
 import {
   Clock,
@@ -181,9 +183,8 @@ const encodeStopReason = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(S
 const kindOf = (content: ItemContent): string =>
   content._tag === "OtherKind" ? content.kind : content._tag;
 
-/** What a save did: its change, and the title the Session's first message gave it with it. */
+/** What a save did: the title the Session's first message gave it with it. */
 export interface Saved {
-  readonly change: SessionChange;
   /**
    * The title the save gave the Session from the first message it saved, or null when it gave
    * none, as when it held no first message or the Session already had a title.
@@ -191,18 +192,36 @@ export interface Saved {
   readonly firstTitle: string | null;
 }
 
-interface Published {
-  readonly sessionId: SessionId;
+interface Written extends Saved {
   readonly change: SessionChange;
 }
+
+/** A saved change of a Session, or that the Session was deleted. */
+type Published =
+  | { readonly _tag: "Changed"; readonly sessionId: SessionId; readonly change: SessionChange }
+  | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
 export class SessionRecords extends Context.Service<
   SessionRecords,
   {
-    /** Saves the changes as the Session's next change and tells the Clients after the save. */
+    /**
+     * Saves the changes as the Session's next change and tells the Clients after the save. A
+     * Session that is gone, as one deleted meanwhile, takes nothing: the save saves nothing
+     * and tells no one.
+     */
     readonly save: (sessionId: SessionId, changes: Changes) => Effect.Effect<Saved, ItemIdTaken>;
-    /** The whole Session as saved, then every later saved change in order. */
+    /**
+     * The whole Session as saved, then every later saved change in order, until the Session
+     * is deleted, which ends it with "not found".
+     */
     readonly open: (sessionId: SessionId) => Stream.Stream<SessionUpdate, SessionNotFound>;
+    /**
+     * Removes the Session in one save, with its Session Items, its Turns, its Harness
+     * Conversations and its picks, and leaves a marker with its id and when it was deleted;
+     * the other Sessions stay as they are. The list is told that it is gone, and its
+     * subscriptions end with "not found". A Session that is not there is left alone.
+     */
+    readonly remove: (sessionId: SessionId) => Effect.Effect<void>;
     /** The Session's newest Harness Conversation on that Harness, if it has one. */
     readonly conversationOf: (
       sessionId: SessionId,
@@ -475,7 +494,17 @@ export class SessionRecords extends Context.Service<
           ? Effect.succeed([])
           : Effect.map(turnsOf({ sessionId, ids }), (rows) => rows.map(toTurn));
 
+      const sessionHere = Effect.fnUntraced(function* (sessionId: SessionId) {
+        const found = yield* sql<{ readonly id: string }>`
+          SELECT id FROM sessions WHERE id = ${sessionId}`;
+        return found.length > 0;
+      });
+
+      // The change the save wrote, with the title it gave, or none for a Session that is gone.
       const write = Effect.fnUntraced(function* (sessionId: SessionId, changes: Changes) {
+        if (!(yield* sessionHere(sessionId))) {
+          return Option.none<Written>();
+        }
         const newItems = changes.newItems ?? [];
         yield* refuseTaken(sessionId, newItems);
         const items = [...newItems, ...(changes.items ?? [])];
@@ -502,7 +531,7 @@ export class SessionRecords extends Context.Service<
             turns.map((turn) => turn.id),
           ),
         });
-        return { change, firstTitle: titled } satisfies Saved;
+        return Option.some<Written>({ change, firstTitle: titled });
       });
 
       // A change that is saved is also told, also when the saver is interrupted: to the
@@ -513,7 +542,50 @@ export class SessionRecords extends Context.Service<
             sessionId,
             sql.withTransaction(write(sessionId, changes)).pipe(
               Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
-              Effect.tap(({ change }) => PubSub.publish(published, { sessionId, change })),
+              Effect.flatMap(
+                Option.match({
+                  onNone: (): Effect.Effect<Saved> => Effect.succeed({ firstTitle: null }),
+                  onSome: ({ change, firstTitle }) =>
+                    Effect.as(PubSub.publish(published, { _tag: "Changed", sessionId, change }), {
+                      firstTitle,
+                    }),
+                }),
+              ),
+            ),
+          ),
+        );
+
+      // The rows that hang on the Session first, so that no reference outlives what it names;
+      // the marker only when there was a Session to remove.
+      const removeWhole = Effect.fnUntraced(function* (sessionId: SessionId) {
+        yield* sql`DELETE FROM session_items WHERE session_id = ${sessionId}`;
+        yield* sql`DELETE FROM turns WHERE session_id = ${sessionId}`;
+        yield* sql`DELETE FROM harness_conversations WHERE session_id = ${sessionId}`;
+        yield* sql`DELETE FROM harness_option_picks WHERE session_id = ${sessionId}`;
+        const removed = yield* sql<{ readonly id: string }>`
+          DELETE FROM sessions WHERE id = ${sessionId} RETURNING id`;
+        if (removed.length === 0) {
+          return false;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        yield* sql`INSERT INTO deleted_sessions (id, deleted_at) VALUES (${sessionId}, ${now})
+                   ON CONFLICT (id) DO NOTHING`;
+        return true;
+      });
+
+      // Under the permit of the saves and the list's lock, so that a save, an open and a
+      // subscribe to the list each see the Session whole or not at all; told, also when the
+      // remover is interrupted.
+      const remove = (sessionId: SessionId) =>
+        saving.withPermit(
+          projects.savingSession(
+            sessionId,
+            sql.withTransaction(removeWhole(sessionId)).pipe(
+              Effect.orDie,
+              Effect.flatMap((removed) =>
+                removed ? PubSub.publish(published, { _tag: "Gone", sessionId }) : Effect.void,
+              ),
+              Effect.asVoid,
             ),
           ),
         );
@@ -534,7 +606,7 @@ export class SessionRecords extends Context.Service<
         );
 
       // Subscribed before the whole Session is read, so that no change falls between the two;
-      // a change the whole Session already holds is passed over.
+      // a change the whole Session already holds is passed over. The Session's removal ends it.
       const open = (sessionId: SessionId): Stream.Stream<SessionUpdate, SessionNotFound> =>
         Stream.unwrap(
           Effect.gen(function* () {
@@ -543,9 +615,14 @@ export class SessionRecords extends Context.Service<
             const later = Stream.fromSubscription(subscription).pipe(
               Stream.filter(
                 (entry) =>
-                  entry.sessionId === sessionId && entry.change.number > first.session.newestChange,
+                  entry.sessionId === sessionId &&
+                  (entry._tag === "Gone" || entry.change.number > first.session.newestChange),
               ),
-              Stream.map((entry) => entry.change),
+              Stream.mapEffect((entry) =>
+                entry._tag === "Gone"
+                  ? Effect.fail(new SessionNotFound({ sessionId }))
+                  : Effect.succeed(entry.change),
+              ),
             );
             return Stream.concat(Stream.succeed<SessionUpdate>(first), later);
           }),
@@ -603,7 +680,11 @@ export class SessionRecords extends Context.Service<
               sessionId,
               sql
                 .withTransaction(closeSession(sessionId))
-                .pipe(Effect.tap((change) => PubSub.publish(published, { sessionId, change }))),
+                .pipe(
+                  Effect.tap((change) =>
+                    PubSub.publish(published, { _tag: "Changed", sessionId, change }),
+                  ),
+                ),
             ),
           );
         }
@@ -619,6 +700,7 @@ export class SessionRecords extends Context.Service<
         hasOpenRequest,
         item,
         closeLeftOpen,
+        remove,
       });
     }),
   );

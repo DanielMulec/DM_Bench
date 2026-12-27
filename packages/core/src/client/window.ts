@@ -3,7 +3,8 @@
  * Host the Shell names, following its list of Projects and Sessions, opening at start the
  * Session the page's address names, else the one its browser storage keeps for that Host,
  * else the one with the newest activity, opening another Session and keeping it, picking
- * a folder, starting a new Session and renaming one; following whether the Window is
+ * a folder, starting a new Session, renaming and deleting one, and opening the next Session
+ * of its Project when the open one is gone; following whether the Window is
  * visible and in front, and telling the Host that the open Session was seen while it is;
  * following DM Bench's own settings and changing them; and asking for a system notification
  * for what the list reports while notifications are on and the Window is not in front, and
@@ -49,6 +50,7 @@ import {
   latestSession,
   nothingHeld,
   sessionKey,
+  stillOpen,
 } from "./held.ts";
 import type { Held, HeldProject, HeldSession, SessionRef } from "./held.ts";
 import { noRequestsNotified, Notifier, notificationsFor, sessionTagged } from "./notifications.ts";
@@ -112,9 +114,9 @@ const sightingNow = (state: WindowState, inFront: boolean): Option.Option<Sighti
         : null,
   }));
 
-const sameSighting = (a: Option.Option<Sighting>, b: Option.Option<Sighting>): boolean =>
+const sameOpen = (a: Option.Option<SessionRef>, b: Option.Option<SessionRef>): boolean =>
   Option.isSome(a) && Option.isSome(b)
-    ? sessionKey(a.value.ref) === sessionKey(b.value.ref) && a.value.endedTurn === b.value.endedTurn
+    ? sessionKey(a.value) === sessionKey(b.value)
     : Option.isNone(a) && Option.isNone(b);
 
 /**
@@ -159,6 +161,12 @@ interface Asked {
   readonly notification: SystemNotification;
   readonly run: number;
 }
+
+const sameSighting = (a: Option.Option<Sighting>, b: Option.Option<Sighting>): boolean =>
+  sameOpen(
+    Option.map(a, (sighting) => sighting.ref),
+    Option.map(b, (sighting) => sighting.ref),
+  ) && Option.getOrUndefined(a)?.endedTurn === Option.getOrUndefined(b)?.endedTurn;
 
 /** How long the Window waits for the Host to take a telling that a Session was seen. */
 const tellingLimit = Duration.seconds(10);
@@ -233,6 +241,12 @@ export class WindowClient extends Context.Service<
      */
     readonly rename: (ref: SessionRef, title: string) => Effect.Effect<void>;
     /**
+     * Asks the Host to delete the Session. The list shows it gone once the Host reports it,
+     * and the open Session gone opens its Project's next one; a delete that does not reach
+     * the Host leaves the row as it was, and the refusal says why.
+     */
+    readonly delete: (ref: SessionRef) => Effect.Effect<void>;
+    /**
      * Opens a Session the list holds in place of the open one, and names it in the page's
      * address.
      */
@@ -251,9 +265,9 @@ export class WindowClient extends Context.Service<
       const connection = yield* Deferred.make<Connected>();
       // One thing the user asked for at a time, in the order asked.
       const oneAtATime = yield* Semaphore.make(1);
-      // One rename at a time, in the order asked, so that what the frame says of a rename is
-      // about the last one answered.
-      const renamesInTurn = yield* Semaphore.make(1);
+      // One rename or delete at a time, in the order asked, so that what the frame says of one
+      // is about the last one answered.
+      const rowRequestsInTurn = yield* Semaphore.make(1);
       // Each change of the open Session together with naming it in the address and keeping it
       // in the browser storage, so that both always name the Session opened last.
       const opening = yield* Semaphore.make(1);
@@ -320,8 +334,10 @@ export class WindowClient extends Context.Service<
 
       // Each update of the list is applied to what is held. The first one connects the
       // Window and opens the Session it opens at start, of those the address and the browser
-      // storage name. A later one asks for the notifications it is worth while notifications
-      // are on and the Window is not in front.
+      // storage name. A later one that takes the open Session away, as its delete, here or by
+      // another Client, opens the next Session of its Project, with no notice; and it asks for
+      // the notifications it is worth while notifications are on and the Window is not in
+      // front.
       const told = (
         connected: Connected,
         harness: HarnessDescription | null,
@@ -339,9 +355,12 @@ export class WindowClient extends Context.Service<
               WindowState,
             ] => {
               if (current._tag === "Connected") {
+                const held = heldWith(current.held, hostId, update);
+                const open = stillOpen(current.held, held, current.open);
+                const moved = !sameOpen(open, current.open);
                 return [
-                  [Option.none(), Option.some(current.held)],
-                  { ...current, held: heldWith(current.held, hostId, update) },
+                  [moved ? Option.some(open) : Option.none(), Option.some(current.held)],
+                  { ...current, held, open },
                 ];
               }
               const held = heldWith(nothingHeld, hostId, update);
@@ -352,8 +371,8 @@ export class WindowClient extends Context.Service<
               ];
             },
           );
-          const [first, before] = yield* changeOpen(changed, ([opened]) => opened);
-          if (Option.isSome(first)) {
+          const [, before] = yield* changeOpen(changed, ([opened]) => opened);
+          if (Option.isNone(before)) {
             yield* Deferred.succeed(connection, connected);
           }
           const { run } = yield* Ref.get(notifying);
@@ -512,8 +531,13 @@ export class WindowClient extends Context.Service<
         );
 
       const rename = (ref: SessionRef, title: string) =>
-        askedInTurn(renamesInTurn, (client) =>
+        askedInTurn(rowRequestsInTurn, (client) =>
           client.RenameSession({ sessionId: ref.sessionId, title }),
+        );
+
+      const deleteSession = (ref: SessionRef) =>
+        askedInTurn(rowRequestsInTurn, (client) =>
+          client.DeleteSession({ sessionId: ref.sessionId }),
         );
 
       const changeBenchSettings = (change: BenchSettingsChange) =>
@@ -543,6 +567,7 @@ export class WindowClient extends Context.Service<
         pickFolder,
         startSession,
         rename,
+        delete: deleteSession,
         // In its turn among what the user asked for, so that a Session that is still being
         // started does not take the place of one opened later.
         open: (ref) => oneAtATime.withPermit(show(ref)),

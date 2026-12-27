@@ -5784,3 +5784,401 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
       }),
   );
 });
+
+/**
+ * Moves the clock in steps of 100 milliseconds, each after a round trip to the Host, until
+ * the fiber is done; how long that took on the clock.
+ */
+const untilDone = Effect.fnUntraced(function* (
+  client: HostClient,
+  fiber: Fiber.Fiber<unknown, unknown>,
+) {
+  const started = yield* Clock.currentTimeMillis;
+  while (fiber.pollUnsafe() === undefined) {
+    yield* TestClock.adjust("100 millis");
+    yield* client.DescribeHost();
+  }
+  return (yield* Clock.currentTimeMillis) - started;
+});
+
+// The tables of the Core's database that hold a Session's rows, with the column naming it.
+const sessionTables = [
+  ["sessions", "id"],
+  ["session_items", "session_id"],
+  ["turns", "session_id"],
+  ["harness_conversations", "session_id"],
+  ["harness_option_picks", "session_id"],
+  ["deleted_sessions", "id"],
+] as const;
+
+/** How many rows each table of the Data Folder's database holds of the Session. */
+const rowsOfSession = (dataFolder: string, sessionId: SessionId) => {
+  const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
+  try {
+    return Object.fromEntries(
+      sessionTables.map(([table, column]) => [
+        table,
+        Number(
+          db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = ?`).get(sessionId)?.[
+            "count"
+          ] ?? -1,
+        ),
+      ]),
+    );
+  } finally {
+    db.close();
+  }
+};
+
+// The changes of the list that name the Session, by kind, in their order.
+const listChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
+  updates.flatMap((update) => {
+    switch (update._tag) {
+      case "SessionStarted":
+      case "SessionRowChanged":
+        return update.row.id === sessionId ? [update._tag] : [];
+      case "SessionGone":
+        return update.sessionId === sessionId ? [update._tag] : [];
+      default:
+        return [];
+    }
+  });
+
+// Whether the complete list, as a new subscribe tells it, holds the Session.
+const listHolds = (client: HostClient, sessionId: SessionId) =>
+  client.OpenList().pipe(
+    Stream.runHead,
+    Effect.map(
+      (head) =>
+        Option.isSome(head) &&
+        head.value._tag === "WholeList" &&
+        head.value.projects.some(({ sessions }) => sessions.some((row) => row.id === sessionId)),
+    ),
+  );
+
+// What a request came to: done, or the tag of its failure with its reason, if it has one.
+const outcomeOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>): string => {
+  if (Exit.isSuccess(exit)) {
+    return "done";
+  }
+  const error = Option.getOrUndefined(Exit.findErrorOption(exit));
+  const reason = error !== undefined && "reason" in error ? String(error.reason) : "";
+  return error === undefined ? "defect" : `${error._tag} ${reason}`;
+};
+
+const outcome = <E extends { readonly _tag: string }>(asked: Effect.Effect<unknown, E>) =>
+  Effect.map(Effect.exit(asked), outcomeOf);
+
+describe("deleting a Session with the Claude Code Harness Adapter", () => {
+  it.effect(
+    "a delete while a Turn runs stops the Turn first: Claude Code is interrupted and its process ended before the delete is answered; the Session is gone from the list, also after a restart, and nothing is saved for it afterwards",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const watched = watchedSdk(replayRecording(stoppedTurn));
+        const run = yield* Scope.make();
+        const client = yield* connect(
+          yield* hostOn(dataFolder, { sdk: watched.sdk }).pipe(Scope.provide(run)),
+        );
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, stoppedTask);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+        const whileRunning = [...watched.happened];
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDone(client, deleting);
+        const atTheAnswer = [...watched.happened];
+        yield* TestClock.adjust("1 minute");
+        const told = yield* list.allSoFar;
+        const opened = yield* Effect.flip(wholeOf(client, sessionId));
+        const held = yield* listHolds(client, sessionId);
+        yield* Scope.close(run, Exit.void);
+        const afterRestart = yield* connect(yield* hostOn(dataFolder));
+
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
+        assert.deepStrictEqual(whileRunning, []);
+        assert.deepStrictEqual(atTheAnswer, ["interrupt", "query ended"]);
+        assert.deepStrictEqual(watched.ended, ["stopped"]);
+        assert.deepStrictEqual(listChangesOf(sessionId, told).at(-1), "SessionGone");
+        assert.strictEqual(opened._tag, "SessionNotFound");
+        assert.isFalse(held);
+        assert.isFalse(yield* listHolds(afterRestart, sessionId));
+        assert.deepStrictEqual(rowsOfSession(dataFolder, sessionId), {
+          sessions: 0,
+          session_items: 0,
+          turns: 0,
+          harness_conversations: 0,
+          harness_option_picks: 0,
+          deleted_sessions: 1,
+        });
+      }),
+  );
+
+  it.effect(
+    "a delete while a Harness Request waits goes through without an answer to the request, and Claude Code's process is ended",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(replayRecording(permissionStopped));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const { sessionId } = yield* waitingSession(client, permissionStopped);
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDone(client, deleting);
+
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
+        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+        assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "a delete while the title call is on its way ends the call's Claude Code process before it is answered",
+    () =>
+      Effect.gen(function* () {
+        const silent = silentTitleCalls(replayRecording(plainTextAnswer));
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, silent));
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whileCalling = { ...silent.processes };
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDone(client, deleting);
+
+        assert.deepStrictEqual(whileCalling, { started: 1, ended: 0 });
+        assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
+        assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "no title and no name is written for a deleted Session: a title call ended by the delete gives none, and the made title waiting for the Turn's Harness Adapter to stop is not written into the conversation",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const titleGate = yield* Deferred.make<void>();
+        const playback = replayRecording(titleCall);
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: endingWhenTold(playback, gate),
+          }),
+        );
+        const list = yield* followList(client);
+        // One Session whose made title arrived while its Turn ran, and which waits for the
+        // Turn's Harness Adapter to stop before it is written.
+        const named = yield* startSession(client, titleCall);
+        const namedFollower = yield* follow(client, named);
+        const { conversation, message } = recordedOf(titleCall);
+        yield* send(client, named, message);
+        yield* playToTheEnd(client, named, namedFollower);
+        // Another, in a Host whose title call waits for a gate the delete never sees open.
+        const gated = connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: gatedTitleCalls(replayRecording(titleCall), titleGate),
+          }),
+        );
+        const other = yield* gated;
+        const otherList = yield* followList(other);
+        const untitled = yield* startSession(other, titleCall);
+        const untitledFollower = yield* follow(other, untitled);
+        yield* send(other, untitled, message);
+        yield* playToTheEnd(other, untitled, untitledFollower);
+        yield* otherList.allSoFar;
+        yield* list.allSoFar;
+
+        const deletingNamed = yield* Effect.forkChild(client.DeleteSession({ sessionId: named }));
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.succeed(gate, undefined);
+        yield* untilDone(client, deletingNamed);
+        yield* other.DeleteSession({ sessionId: untitled });
+        yield* Deferred.succeed(titleGate, undefined);
+        yield* TestClock.adjust("1 minute");
+
+        assert.deepStrictEqual(playback.names, [startedWith(conversation, cutShort(message))]);
+        assert.deepStrictEqual(listChangesOf(named, yield* list.allSoFar), ["SessionGone"]);
+        assert.deepStrictEqual(listChangesOf(untitled, yield* otherList.allSoFar), ["SessionGone"]);
+      }),
+  );
+
+  it.effect(
+    "a message and a delete never cross: a message sent just before the delete starts a Turn the delete stops; one sent while the delete waits for the Turn to stop, and one after it, is refused as for a Session the Host does not have; no Turn is left running and no row comes back",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(deafToStop(replayRecording(plainTextAnswer)));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const list = yield* followList(client);
+        // The message first, then the delete.
+        const first = yield* startSession(client);
+        yield* send(client, first);
+        yield* client.DeleteSession({ sessionId: first }).pipe(
+          Effect.forkChild,
+          Effect.flatMap((deleting) => untilDone(client, deleting)),
+        );
+        const afterFirst = [...watched.happened];
+        // The delete first, then the message, while the delete waits for the Turn to stop.
+        const second = yield* startSession(client);
+        const secondFollower = yield* follow(client, second);
+        yield* send(client, second);
+        yield* playToTheEnd(client, second, secondFollower, { until: streamingAnswer });
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId: second }));
+        yield* TestClock.adjust("1 second");
+        const whileDeleting = yield* Effect.flip(send(client, second));
+        const deletingThen = deleting.pollUnsafe();
+        yield* untilDone(client, deleting);
+        const afterDelete = yield* Effect.flip(send(client, second));
+        yield* TestClock.adjust("1 minute");
+        const told = yield* list.allSoFar;
+
+        assert.deepStrictEqual(afterFirst, ["interrupt", "query ended"]);
+        assert.isUndefined(deletingThen);
+        for (const refused of [whileDeleting, afterDelete]) {
+          assert.strictEqual(refusalOf(refused), "sessionNotFound");
+        }
+        assert.deepStrictEqual(watched.happened, [
+          "interrupt",
+          "query ended",
+          "interrupt",
+          "query ended",
+        ]);
+        for (const sessionId of [first, second]) {
+          assert.strictEqual(listChangesOf(sessionId, told).at(-1), "SessionGone");
+          assert.isFalse(yield* listHolds(client, sessionId));
+        }
+      }),
+  );
+
+  it.effect(
+    "answers every request that names a deleted Session as for a Session the Host never had",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const { sessionId: deleted, whole } = yield* playedSession(client);
+        yield* client.DeleteSession({ sessionId: deleted });
+        const unknown = SessionId.make(randomUUID());
+        const itemId = whole?.items[0]?.id ?? SessionItemId.make(randomUUID());
+        const everyRequest = (sessionId: SessionId) =>
+          Effect.all({
+            open: outcome(client.OpenSession({ sessionId }).pipe(Stream.runHead)),
+            send: outcome(client.SendMessage({ sessionId, itemId, text: "Hello" })),
+            stop: outcome(client.StopTurn({ sessionId })),
+            answer: outcome(client.AnswerRequest({ sessionId, itemId, answer: new Allow({}) })),
+            settings: outcome(client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead)),
+            change: outcome(client.ChangeSessionSettings({ sessionId, plan: false })),
+            rename: outcome(client.RenameSession({ sessionId, title: "A name" })),
+            seen: outcome(client.TellSessionSeen({ sessionId, endedTurn: null })),
+            delete: outcome(client.DeleteSession({ sessionId })),
+          });
+
+        const ofDeleted = yield* everyRequest(deleted);
+        const ofUnknown = yield* everyRequest(unknown);
+
+        assert.deepStrictEqual(ofDeleted, ofUnknown);
+        assert.deepStrictEqual(ofDeleted, {
+          open: "SessionNotFound ",
+          send: "SendRefused sessionNotFound",
+          stop: "done",
+          answer: "AnswerRefused sessionNotFound",
+          settings: "SessionNotFound ",
+          change: "SettingsRefused sessionNotFound",
+          rename: "RenameRefused sessionNotFound",
+          seen: "SessionNotFound ",
+          delete: "done",
+        });
+      }),
+  );
+
+  it.effect(
+    "removes the Session's Session Items, Turns, Harness Conversations and picks from the database and leaves a marker with its id, and leaves the Project's other Session as it was",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const client = yield* connect(yield* hostOn(dataFolder, { recording: pickedModel }));
+        const [deleted, kept] = [
+          yield* startSession(client, pickedModel),
+          yield* startSession(client, pickedModel),
+        ];
+        yield* (yield* followSettings(client, deleted)).until(declaresOptions);
+        for (const sessionId of [deleted, kept]) {
+          yield* client.ChangeSessionSettings({
+            sessionId,
+            picks: recordedSettings(pickedModel).picks,
+          });
+          const follower = yield* follow(client, sessionId);
+          yield* send(client, sessionId, recordedOf(pickedModel).message);
+          yield* playToTheEnd(client, sessionId, follower);
+        }
+        const keptBefore = yield* wholeOf(client, kept);
+        const keptRowsBefore = rowsOfSession(dataFolder, kept);
+        const keptSettingsBefore = yield* settingsOf(client, kept);
+
+        yield* client.DeleteSession({ sessionId: deleted });
+
+        assert.deepStrictEqual(rowsOfSession(dataFolder, deleted), {
+          sessions: 0,
+          session_items: 0,
+          turns: 0,
+          harness_conversations: 0,
+          harness_option_picks: 0,
+          deleted_sessions: 1,
+        });
+        const { session_items: keptItems, ...keptOthers } = keptRowsBefore;
+        assert.isAbove(keptItems ?? 0, 1);
+        assert.deepStrictEqual(keptOthers, {
+          sessions: 1,
+          turns: 1,
+          harness_conversations: 1,
+          harness_option_picks: Object.keys(recordedSettings(pickedModel).picks).length,
+          deleted_sessions: 0,
+        });
+        assert.isAbove(keptOthers["harness_option_picks"] ?? 0, 0);
+        assert.deepStrictEqual(rowsOfSession(dataFolder, kept), keptRowsBefore);
+        assert.deepStrictEqual(yield* wholeOf(client, kept), keptBefore);
+        assert.deepStrictEqual(yield* settingsOf(client, kept), keptSettingsBefore);
+      }),
+  );
+
+  it.effect(
+    "a delete waits a limited time for a Harness Adapter that does not stop what it ran, and then removes the Session",
+    () =>
+      Effect.gen(function* () {
+        // Claude Code's process ends only once the gate opens, after the delete.
+        const gate = yield* Deferred.make<void>();
+        const watched = watchedSdk(endingWhenTold(replayRecording(plainTextAnswer), gate));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        // The delete has begun once it told Claude Code to stop; the clock stands still so far.
+        while (!watched.happened.includes("interrupt")) {
+          yield* client.DescribeHost();
+        }
+        yield* TestClock.adjust("9999 millis");
+        yield* client.DescribeHost();
+        const before = deleting.pollUnsafe();
+        const held = yield* listHolds(client, sessionId);
+        yield* TestClock.adjust("1 millis");
+        const tookMore = yield* untilDone(client, deleting);
+        const endedThen = [...watched.ended];
+        yield* Deferred.succeed(gate, undefined);
+
+        assert.isUndefined(before);
+        assert.isTrue(held);
+        assert.strictEqual(tookMore, 0);
+        assert.deepStrictEqual(endedThen, ["stopped"]);
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
+        assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+});

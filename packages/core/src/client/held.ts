@@ -108,7 +108,8 @@ const holdRow = (held: Held, session: HeldSession): Held => ({
 
 /**
  * What is held with an update of a Host's list applied: the complete list replaces what was
- * held of that Host, and leaves other Hosts' items; a change adds or replaces its item.
+ * held of that Host, and leaves other Hosts' items; a change adds or replaces its item, and a
+ * Session that is gone is held no more.
  */
 export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held => {
   switch (update._tag) {
@@ -142,6 +143,10 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
     case "SessionStarted":
     case "SessionRowChanged":
       return holdRow(held, heldSessionOf(hostId, update.row));
+    case "SessionGone": {
+      const gone = sessionKey({ hostId, sessionId: update.sessionId });
+      return { ...held, sessions: new Map([...held.sessions].filter(([key]) => key !== gone)) };
+    }
   }
 };
 
@@ -182,6 +187,34 @@ export const latestSession = (held: Held, hostId: HostId): Option.Option<HeldSes
     [...held.sessions.values()]
       .filter((session) => session.ref.hostId === hostId)
       .toSorted(newestFirst)[0],
+  );
+
+/** The Session of the Project with the newest activity, if the Project has any. */
+const latestSessionIn = (held: Held, project: ProjectRef): Option.Option<HeldSession> =>
+  Option.fromUndefinedOr(
+    [...held.sessions.values()]
+      .filter((session) => projectKey(session.project) === projectKey(project))
+      .toSorted(newestFirst)[0],
+  );
+
+/**
+ * The Session that is open once the list changed what is held: the one open before, unless
+ * the list held it and holds it no more, as after it was deleted; then the Session of its
+ * Project with the newest activity, or none when its Project has none left.
+ */
+export const stillOpen = (
+  before: Held,
+  after: Held,
+  open: Option.Option<SessionRef>,
+): Option.Option<SessionRef> =>
+  Option.flatMap(open, (ref) =>
+    Option.match(heldSession(before, ref), {
+      onNone: () => Option.some(ref),
+      onSome: (was) =>
+        Option.isSome(heldSession(after, ref))
+          ? Option.some(ref)
+          : Option.map(latestSessionIn(after, was.project), (session) => session.ref),
+    }),
   );
 
 /** A Project with its Sessions, as the sidebar lists them. */

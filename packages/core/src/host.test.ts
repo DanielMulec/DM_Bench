@@ -1,6 +1,17 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Exit, FileSystem, Layer, Option, Queue, Redacted, Stream } from "effect";
+import {
+  DateTime,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  Queue,
+  Redacted,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
@@ -34,6 +45,7 @@ import {
   SessionId,
   SessionItemId,
   SessionRow,
+  SessionGone,
   SessionRowChanged,
   SessionSettings,
   SessionStarted,
@@ -469,12 +481,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 17);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.16`,
         );
       }),
+  );
+
+  it.effect("refuses a Client of connection version 17, which could not delete a Session", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder);
+
+      const close = yield* closeOfBareSocket(host.url, [
+        "dm-bench.17",
+        `${accessProtocolPrefix}${Redacted.value(access)}`,
+      ]);
+
+      assert.strictEqual(close.code, 4001);
+      assert.strictEqual(connectionVersion, 18);
+      assert.include(
+        close.reason,
+        `connection version ${connectionVersion} and the Client offered dm-bench.17`,
+      );
+    }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>
@@ -1736,6 +1765,120 @@ describe("DM Bench's own settings", () => {
         assert.deepStrictEqual(
           first,
           (first ?? []).map((_, index) => index % 2 === 1),
+        );
+      }),
+  );
+});
+
+const goneFrom = (id: string) => (update: ListUpdate) =>
+  update._tag === "SessionGone" && update.sessionId === id;
+
+describe("deleting a Session", () => {
+  it.effect(
+    "tells every subscribed Client that the Session is gone; a new subscribe does not hold it, nor one after the Host was stopped and started again, and the other Sessions stay",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { kept, told, whole, deleted } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn(dataFolder);
+            const client = yield* connected(host);
+            const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+            const deleted = yield* client.StartSession({ projectId: project.id });
+            const kept = yield* client.StartSession({ projectId: project.id });
+            const followers = [
+              yield* followList(yield* connected(host)),
+              yield* followList(yield* connected(host)),
+            ];
+
+            yield* client.DeleteSession({ sessionId: deleted.id });
+
+            const told = [];
+            for (const follower of followers) {
+              told.push(yield* follower.until(goneFrom(deleted.id)));
+            }
+            return { kept, told, whole: yield* wholeList(client), deleted };
+          }),
+        );
+        const afterRestart = yield* asClient(yield* hostOn(dataFolder), wholeList);
+
+        for (const updates of told) {
+          assert.deepStrictEqual(updates.slice(1), [new SessionGone({ sessionId: deleted.id })]);
+        }
+        for (const listed of [whole, afterRestart]) {
+          assert.deepStrictEqual(
+            listed.map(({ sessions }) => sessions.map((row) => row.id)),
+            [[kept.id]],
+          );
+        }
+      }),
+  );
+
+  it.effect(
+    'ends the subscriptions of a Client that has the Session open with "not found": the Session\'s own and its settings, after what they told before',
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const client = yield* connected(host);
+        const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const session = yield* client.StartSession({ projectId: project.id });
+        const records = yield* Queue.unbounded<string>();
+        const settings = yield* Queue.unbounded<string>();
+        const openRecord = yield* client.OpenSession({ sessionId: session.id }).pipe(
+          Stream.runForEach((update) => Queue.offer(records, update._tag)),
+          Effect.forkScoped,
+        );
+        const openSettings = yield* client.OpenSessionSettings({ sessionId: session.id }).pipe(
+          Stream.runForEach(() => Queue.offer(settings, "SettingsOfSession")),
+          Effect.forkScoped,
+        );
+        const firstRecord = yield* Queue.take(records);
+        const firstSettings = yield* Queue.take(settings);
+
+        yield* client.DeleteSession({ sessionId: session.id });
+
+        const recordExit = yield* Fiber.await(openRecord);
+        const settingsExit = yield* Fiber.await(openSettings);
+        assert.deepStrictEqual([firstRecord, firstSettings], ["WholeSession", "SettingsOfSession"]);
+        for (const exit of [recordExit, settingsExit]) {
+          const error = Exit.isFailure(exit)
+            ? Option.getOrUndefined(Exit.findErrorOption(exit))
+            : undefined;
+          assert.strictEqual(error?._tag, "SessionNotFound");
+          assert.strictEqual(error?._tag === "SessionNotFound" ? error.sessionId : "", session.id);
+        }
+      }),
+  );
+
+  it.effect(
+    "does nothing and reports no error for a Session it does not have, nor for one deleted before, and tells the list nothing of either",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const client = yield* connected(host);
+        const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const deleted = yield* client.StartSession({ projectId: project.id });
+        const kept = yield* client.StartSession({ projectId: project.id });
+        yield* client.DeleteSession({ sessionId: deleted.id });
+        const follower = yield* followList(client);
+
+        const deletes = yield* Effect.all([
+          Effect.exit(client.DeleteSession({ sessionId: deleted.id })),
+          Effect.exit(client.DeleteSession({ sessionId: SessionId.make(randomUUID()) })),
+        ]);
+        const fence = yield* client.ProjectForFolder({ folder: "/Users/someone/code/fence" });
+        const told = yield* follower.until(
+          (update) => update._tag === "ProjectAdded" && update.project.id === fence.id,
+        );
+
+        assert.isTrue(deletes.every(Exit.isSuccess));
+        assert.deepStrictEqual(
+          told.slice(1).map((update) => update._tag),
+          ["ProjectAdded"],
+        );
+        assert.deepStrictEqual(
+          (yield* wholeList(client)).map(({ sessions }) => sessions.map((row) => row.id)),
+          [[kept.id], []],
         );
       }),
   );

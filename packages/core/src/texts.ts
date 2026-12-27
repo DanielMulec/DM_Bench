@@ -35,6 +35,13 @@ const english = {
   "frame.notifications.on": "System notifications are on.",
   "frame.notifications.off":
     "System notifications are off. The marks in the sidebar still show what happened.",
+  "frame.delete": "Delete",
+  "frame.deleteQuestion": "Delete “{session}”?",
+  "frame.deleteForGood": "The Session is removed from DM Bench for good.",
+  "frame.deleteHarnessFilesStay": "{harness}’s own conversation files stay as they are.",
+  "frame.deleteHarnessFilesStayUnnamed": "The Harness’s own conversation files stay as they are.",
+  "frame.deleteCancel": "Cancel",
+  "frame.deleteConfirm": "Delete",
   "notification.finished": "Finished in {project}.",
   "notification.failed": "Failed in {project}.",
   "notification.waitingForUser": "Waiting for your answer in {project}.",
