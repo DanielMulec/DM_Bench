@@ -1,9 +1,3 @@
-/**
- * The import check: runs dependency-cruiser over the workspace and fails when an import
- * rule is broken, or when dependency-cruiser checked fewer files than there are, which is
- * what happens when its compiler, the `typescript` package, is missing: it then checks no
- * file and reports success.
- */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";

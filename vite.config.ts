@@ -140,8 +140,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "packages/ui/src/spinner.tsx",
   "packages/ui/src/switch.tsx",
   "packages/ui/src/trace.tsx",
-  "programs/host/src/main.ts",
-  "programs/host/src/modules.ts",
   "programs/shell/src/development-app.ts",
   "programs/shell/src/development-copy.ts",
   "programs/shell/src/host-process.ts",
@@ -150,9 +148,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "programs/shell/src/notifications.ts",
   "programs/shell/src/preload.ts",
   "programs/shell/src/safety.ts",
-  "programs/window/src/main.ts",
-  "programs/window/src/modules.ts",
-  "scripts/check-imports.ts",
 ];
 
 export default defineConfig({
