@@ -161,37 +161,13 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   return { record, pending, draft, send, stop, answer, settings, changeSettings };
 };
 
-type MadeAtoms = ReturnType<typeof makeFor>;
-
-/** The open Session as the session view holds it, and what the user asks of it. */
-export interface SessionAtoms {
-  /** The Session Record as the Host saved it, followed while the Session is shown. */
-  readonly record: MadeAtoms["record"];
-  /** The messages the user sent that the Host's copy has not yet replaced. */
-  readonly pending: MadeAtoms["pending"];
-  /** What the user typed in the message box and did not send, for the page's life. */
-  readonly draft: MadeAtoms["draft"];
-  /**
-   * Sends a message, pending until the Host's copy replaces it; one that was not sent, or
-   * whose sending was cut off, is no longer shown. A later message does not cut off an earlier
-   * one.
-   */
-  readonly send: MadeAtoms["send"];
-  /**
-   * Stops the Session's running Turn; when none runs, the Host does nothing. A second stop does
-   * not cut off the first.
-   */
-  readonly stop: MadeAtoms["stop"];
-  /** Answers a Harness Request of the Session, named by its Session Item. */
-  readonly answer: MadeAtoms["answer"];
-  /** What the Session is set to, with what the Harness Adapter declares, followed while shown. */
-  readonly settings: MadeAtoms["settings"];
-  /**
-   * Changes what the Session is set to; `settings` shows the change once it is saved. A later
-   * change does not cut off an earlier one.
-   */
-  readonly changeSettings: MadeAtoms["changeSettings"];
-}
+/**
+ * The atoms of one open Session. `record` and `settings` are followed while the Session is
+ * shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
+ * this page, also once the Host saved it; `send` takes a message off it only when
+ * `SendMessage` fails or is cut off.
+ */
+export type SessionAtoms = ReturnType<typeof makeFor>;
 
 /** The atoms of each Session, made once for the Window's runtime and kept for the page's life. */
 export const makeSessionAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {

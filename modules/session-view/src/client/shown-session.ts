@@ -35,7 +35,7 @@ export interface ShownTurn {
   readonly turn: Turn | undefined;
   /**
    * The main agent's rows of the Turn's work; a subagent's rows stand under the tool call that
-   * started it, or among the main agent's when that tool call is not in the Turn.
+   * started it when that call has a work row, and among the main agent's otherwise.
    */
   readonly work: ReadonlyArray<WorkRow>;
   /**

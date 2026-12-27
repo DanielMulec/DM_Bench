@@ -58,12 +58,7 @@ export const Head = ({
   </h2>
 );
 
-/**
- * The card of a Harness Request, as Variant A draws it: the subagent that asks and how many
- * more wait, what is asked, which scrolls when long so that the answers and Stop stay in
- * sight, and the answers, with Stop apart from them. A card without a `head`, a subagent that
- * asks or more requests waiting starts with what is asked.
- */
+/** The card of a Harness Request; Stop on it is a deviation from Variant A that #10 approved. */
 export const Frame = ({
   answers,
   besideStop,

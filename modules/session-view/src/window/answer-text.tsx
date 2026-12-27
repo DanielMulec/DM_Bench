@@ -19,8 +19,11 @@ import remarkParse from "remark-parse";
 import remend from "remend";
 import { unified } from "unified";
 
-const githubsAllowList = defaultSchema;
-const rehypePlugins: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, githubsAllowList]];
+const githubStyleSanitizerSchema = defaultSchema;
+const rehypePlugins: Options["rehypePlugins"] = [
+  rehypeRaw,
+  [rehypeSanitize, githubStyleSanitizerSchema],
+];
 const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
 
 type Element = NonNullable<ExtraProps["node"]>;
@@ -36,7 +39,7 @@ const textOf = (nodes: ReadonlyArray<ElementContent>): string =>
     })
     .join("");
 
-const languageOfFencedCode = (code: Element): string | undefined => {
+const languageOfCodeElement = (code: Element): string | undefined => {
   const classes = code.properties["className"];
   const names = Array.isArray(classes) ? classes.map(String) : [];
   return names.find((name) => name.startsWith("language-"))?.slice("language-".length);
@@ -91,7 +94,7 @@ const components: Components = {
     return code === undefined ? (
       <pre>{children}</pre>
     ) : (
-      <FencedCode code={textOf(code.children)} language={languageOfFencedCode(code)} />
+      <FencedCode code={textOf(code.children)} language={languageOfCodeElement(code)} />
     );
   },
 };
@@ -129,12 +132,11 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown }: { readonly markd
 });
 
 /**
- * The text of an answer, drawn from its Markdown in the typeset of Variant A, each block of
- * code coloured by its language and with a copy button. A single line break stays a line
- * break, as the Harness's own terminal shows it. HTML in the text passes an allow-list
+ * The text of an answer, drawn from its Markdown. HTML in the text passes an allow-list
  * cleaner, and no raw HTML is inserted. While the text is `arriving`, Markdown that has only
- * half arrived is drawn as if it were closed, and only the block still arriving is drawn
- * again as more arrives.
+ * half arrived is drawn as if it were closed. Each block is drawn again only when its own
+ * Markdown changes; that is not only the block still arriving, since a link definition that
+ * arrives changes the Markdown of every block, and a text with footnotes is one block.
  */
 export const AnswerText = ({
   text,
