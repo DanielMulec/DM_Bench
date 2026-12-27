@@ -1,10 +1,12 @@
 /**
  * A message of the user's, as a bubble on the right: one that started a Turn, or one sent
- * into a running Turn, which stands where it was sent. Until the Host's copy takes its place
- * under the same id, it is shown as sending; a message the Harness never took says so.
+ * into a running Turn, which stands where it was sent with a line under it that says so.
+ * Until the Host's copy takes its place under the same id, it is shown as sending; a message
+ * the Harness never took is drawn apart, as an outline, and says so.
  */
 import { text } from "@dm-bench/core/texts";
 import type { ItemClosing } from "@dm-bench/core/shapes";
+import { Bubble as BubbleShape, BubbleContent } from "@dm-bench/ui/bubble";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 
 /**
@@ -23,20 +25,41 @@ export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
 export const Bubble = ({
   id,
   state,
+  sentInto,
   children,
 }: {
   readonly id: string;
   readonly state: BubbleState;
+  /**
+   * For a message sent into a running Turn, the line under it that says so; undefined for
+   * one that started a Turn.
+   */
+  readonly sentInto?: string | undefined;
   readonly children: string;
-}) => (
-  <Message align="end" data-item-id={id} data-kind="UserMessage" data-state={state}>
-    <MessageContent>
-      <div className="max-w-[80%] self-end rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap group-data-[state=sending]/message:opacity-70">
-        {children}
-      </div>
-      {state === "notTaken" ? (
-        <p className="self-end text-xs text-muted-foreground">{text("session.message.notTaken")}</p>
-      ) : null}
-    </MessageContent>
-  </Message>
-);
+}) => {
+  const caption = state === "notTaken" ? text("session.message.notTaken") : sentInto;
+  return (
+    <Message
+      align="end"
+      data-item-id={id}
+      data-kind="UserMessage"
+      data-state={state}
+      className="pt-4 pb-2"
+    >
+      <MessageContent className="items-end gap-1.5">
+        <BubbleShape
+          align="end"
+          variant={state === "notTaken" ? "outline" : "muted"}
+          className="group-data-[state=sending]/message:opacity-70"
+        >
+          <BubbleContent>{children}</BubbleContent>
+        </BubbleShape>
+        {caption === undefined ? null : (
+          <p className="max-w-[85%] px-1 text-right text-xs text-pretty text-muted-foreground">
+            {caption}
+          </p>
+        )}
+      </MessageContent>
+    </Message>
+  );
+};

@@ -12,7 +12,9 @@
   },
   "dependencies": {
     "@dm-bench/core": "workspace:*",
-    "@dm-bench/session-view": "workspace:*"
+    "@dm-bench/session-view": "workspace:*",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1"
   },
   "devDependencies": {
     "@dm-bench/host-program": "workspace:*",

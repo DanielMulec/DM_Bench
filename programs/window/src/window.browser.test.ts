@@ -13,7 +13,7 @@ import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/c
 import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
-import type { FrameLocator } from "vite-plus/test/browser";
+import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
@@ -472,8 +472,44 @@ describe("the Window", () => {
 const messageBoxIn = (window: FrameLocator) =>
   window.getByRole("textbox", { name: text("session.messageBox") });
 
-const permissionModeIn = (window: FrameLocator) =>
-  window.getByRole("combobox", { name: text("session.permissionMode") });
+// The pill of a setting in the message box, by the setting's name, which opens its menu.
+const pickerIn = (window: FrameLocator, option: string) =>
+  window.getByRole("button", {
+    name: new RegExp(`^${text("session.option.picked", { option, value: "" })}`, "u"),
+  });
+
+const permissionModeIn = (window: FrameLocator) => pickerIn(window, text("session.permissionMode"));
+
+// What the pill of a setting is named once that value is picked.
+const pickedIn = (option: string, value: string) =>
+  text("session.option.picked", { option, value });
+
+// What the Permission Mode's pill is named with that mode picked.
+const modePicked = (mode: PermissionMode) =>
+  pickedIn(text("session.permissionMode"), text(`session.permissionMode.${mode}`));
+
+// Picks a value in the menu that a setting's pill opens.
+const pickIn = async (window: FrameLocator, picker: Locator, value: string) => {
+  await picker.click();
+  await window.getByRole("menuitemradio", { name: value, exact: true }).click();
+};
+
+/**
+ * The entries of the menu that a setting's pill opens, in their order, each with its name,
+ * whether it is greyed out and why; the menu closes again.
+ */
+const entriesIn = async (all: (selector: string) => ReadonlyArray<Element>, picker: Locator) => {
+  await picker.click();
+  await expect.poll(() => all("[role=menuitemradio]").length).toBeGreaterThan(0);
+  const entries = all("[role=menuitemradio]").map((entry) => ({
+    name: entry.textContent,
+    disabled: entry.getAttribute("aria-disabled") === "true",
+    description: entry.getAttribute("aria-description"),
+  }));
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => all("[role=menuitemradio]").length).toBe(0);
+  return entries;
+};
 
 const planSwitchIn = (window: FrameLocator) =>
   window.getByRole("switch", { name: text("session.plan") });
@@ -545,7 +581,9 @@ const setAsRecorded = async (
     await untilDeclared(host, sessionId);
   }
   await askHost(host, (client) => client.ChangeSessionSettings({ sessionId, ...settings }));
-  await expect.element(permissionModeIn(window)).toHaveValue(settings.permissionMode);
+  await expect
+    .element(permissionModeIn(window))
+    .toHaveAccessibleName(modePicked(settings.permissionMode));
 };
 
 /**
@@ -795,6 +833,7 @@ describe("the session view", () => {
 
     await expect.element(regionIn(again.window).getByText(text("session.turn.cut"))).toBeVisible();
     await expect.element(answerIn(again.window)).toBeVisible();
+    await messageBoxIn(again.window).fill("And now?");
     await expect.element(sendButtonIn(again.window)).toBeEnabled();
     expect(again.window.getByText(text("session.turnRunning")).query()).toBeNull();
   });
@@ -806,9 +845,12 @@ describe("the session view", () => {
     await sendIn(window, task);
 
     await expect.element(stopButtonIn(window)).toBeVisible();
-    // Beside Send, in the message box.
+    // In Send's place while nothing is written, and beside Send, in the message box, once
+    // something is.
+    expect(sendButtonIn(window).query()).toBeNull();
+    await messageBoxIn(window).fill(next);
     const buttonNamed = (name: string) =>
-      all("button").find((button) => button.textContent === name);
+      all("button").find((button) => button.getAttribute("aria-label") === name);
     expect(buttonNamed(text("session.stop"))?.parentElement).toBe(
       buttonNamed(text("session.send"))?.parentElement,
     );
@@ -907,6 +949,15 @@ const denyingIn = (window: FrameLocator) => async () => {
 const turnIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.items") });
 
+// The line of a running Turn: that it works, then for how long.
+const workingLineIn = (window: FrameLocator) =>
+  turnIn(window).getByText(
+    new RegExp(
+      `^(?:${text("session.working")}|${text("session.workingFor", { duration: ".+" })})$`,
+      "u",
+    ),
+  );
+
 // The line of a Turn that has ended, as the page draws it for the Turn as saved.
 const workedLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }) => {
   const turn = saved.turns[0];
@@ -924,7 +975,7 @@ describe("the work of a Turn in the session view", () => {
     const { playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
     await sendIn(window, await commands.recordedMessage(toolCalls));
     // The Turn shows that it runs before its Harness has reported anything.
-    await expect.element(turnIn(window).getByText(text("session.working"))).toBeVisible();
+    await expect.element(workingLineIn(window)).toBeVisible();
 
     const thinking = await playUntil((saved) =>
       saved.items.some((item) => item.content._tag === "Thinking" && item.closing === null),
@@ -959,7 +1010,7 @@ describe("the work of a Turn in the session view", () => {
       expect(calls[index]?.text).toContain(tool);
       expect(calls[index]?.text).toContain(asked);
     }
-    await expect.element(turnIn(window).getByText(text("session.working"))).toBeVisible();
+    await expect.element(workingLineIn(window)).toBeVisible();
   });
 
   it("folds a finished Turn's work behind one line that says how long it worked, with the answer below it, and the line opens and closes", async () => {
@@ -979,7 +1030,7 @@ describe("the work of a Turn in the session view", () => {
     await expect
       .element(turnIn(window).getByText(/^Step 1 failed: the Write call was refused/u))
       .toBeVisible();
-    expect(turnIn(window).getByText(text("session.working")).query()).toBeNull();
+    expect(workingLineIn(window).query()).toBeNull();
 
     await line.click();
 
@@ -1127,6 +1178,38 @@ describe("the answer in the session view", () => {
     await expect.poll(atEnd).toBe(true);
   });
 
+  it("leads back to the end with Latest once the user has scrolled away, and puts the list at its end when the user sends a message, wherever it was", async () => {
+    const { list, playUntil, window } = await sessionInWindow({ recording: stoppedTurn }, 300);
+    const [task = "", next = ""] = await commands.recordedMessages(stoppedTurn);
+    const fromTheEnd = () => fromTheEndOf(list());
+    const scrollTo = (top: number) => scrollListTo(list(), top);
+    const latest = window.getByRole("button", { name: text("session.latest") });
+    await sendIn(window, task);
+    await playUntil(answerArriving);
+    await stopButtonIn(window).click();
+    await playUntil(turnEnded);
+    // The answer, one number a line, is taller than the list; near its end no button leads back.
+    await expect
+      .poll(() => (list()?.scrollHeight ?? 0) - (list()?.clientHeight ?? 0))
+      .toBeGreaterThan(300);
+    expect(latest.query()).toBeNull();
+
+    scrollTo(0);
+
+    await expect.element(latest).toBeVisible();
+    await latest.click();
+    await expect.poll(fromTheEnd).toBeLessThan(2);
+    await expect.poll(() => latest.query()).toBeNull();
+
+    scrollTo(0);
+    await sendIn(window, next);
+
+    await expect.poll(fromTheEnd).toBeLessThan(2);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+    await expect.element(regionIn(window).getByText("yes", { exact: true })).toBeVisible();
+    await expect.poll(fromTheEnd).toBeLessThan(2);
+  });
+
   it("leaves out a Session Item of a kind it does not know, without an error", async () => {
     const { host, items, playUntil, sessionId, window } = await sessionInWindow();
     await sendIn(window, await commands.recordedMessage());
@@ -1148,6 +1231,18 @@ describe("the answer in the session view", () => {
     expect(again.window.getByRole("alert").query()).toBeNull();
   });
 });
+
+// How far a scrolling list stands from its end.
+const fromTheEndOf = (scroller: HTMLElement | undefined) =>
+  scroller === undefined ? 0 : scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+
+// Scrolls a list as the user does.
+const scrollListTo = (scroller: HTMLElement | undefined, top: number) => {
+  if (scroller !== undefined) {
+    scroller.scrollTop = top;
+    scroller.dispatchEvent(new Event("scroll"));
+  }
+};
 
 const requestsIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   saved.items.filter((item) => item.content._tag === "HarnessRequest");
@@ -1175,6 +1270,13 @@ describe("a Harness Request in the session view", () => {
     // Nothing goes on while the request waits.
     const waiting = await playUntil(requestWaiting);
     expect(turnEnded(waiting)).toBe(false);
+    // The tool call's row says that it waits for the user, and the request is no row of its own.
+    const asked = toolCallIn(waiting.items, "Write");
+    await expect.poll(() => rows().find((row) => row.id === asked?.id)?.state).toBe("waiting");
+    expect(rows().find((row) => row.id === asked?.id)?.text).toContain(
+      text("session.tool.waiting"),
+    );
+    expect(rows().filter((row) => row.kind === "HarnessRequest")).toEqual([]);
 
     await buttonIn(window, "session.request.allow").click();
     const finished = await playUntil(turnEnded);
@@ -1217,7 +1319,7 @@ describe("a Harness Request in the session view", () => {
     );
   });
 
-  it("Stop on the request ends the Turn, which says the user stopped it, and the request shows as no longer answerable", async () => {
+  it("Stop on the request ends the Turn, which says the user stopped it, and the request's tool call shows that it never finished, in one row", async () => {
     const { playUntil, rows, window } = await sessionInWindow({ recording: permissionStopped });
     await sendIn(window, await commands.recordedMessage(permissionStopped));
     await playUntil(requestWaiting);
@@ -1232,11 +1334,38 @@ describe("a Harness Request in the session view", () => {
     await expect.poll(() => requestCardIn(window).query()).toBeNull();
     await expect.element(messageBoxIn(window)).toBeVisible();
     await window.getByRole("button", { name: workedLineFor(stopped) }).click();
-    const request = requestsIn(stopped)[0];
-    await expect.poll(() => rows().find((row) => row.id === request?.id)?.visible).toBe(true);
-    expect(rows().find((row) => row.id === request?.id)?.text).toContain(
-      text("session.request.unanswerable"),
+    const request = requestsIn(stopped)[0]?.content;
+    const asked =
+      request?._tag === "HarnessRequest" && request.request._tag === "Permission"
+        ? request.request.toolCall
+        : undefined;
+    await expect.poll(() => rows().find((row) => row.id === asked)?.visible).toBe(true);
+    expect(rows().find((row) => row.id === asked)).toMatchObject({ state: "unfinished" });
+    expect(rows().find((row) => row.id === asked)?.text).toContain(text("session.tool.unfinished"));
+    // The request is no row of its own beside its tool call.
+    expect(rows().filter((row) => row.kind === "HarnessRequest")).toEqual([]);
+  });
+
+  it("puts the list at its end when a request opens while the user reads further up, and leaves it where the user reads once the last request has closed", async () => {
+    const { list, playUntil, window } = await sessionInWindow(
+      { recording: permissionAllowed },
+      280,
     );
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await playUntil((saved) => fromTheEndOf(list()) > 20 || requestWaiting(saved));
+    scrollListTo(list(), 0);
+    expect(fromTheEndOf(list())).toBeGreaterThan(20);
+
+    await playUntil(requestWaiting);
+
+    await expect.element(requestCardIn(window)).toBeVisible();
+    await expect.poll(() => fromTheEndOf(list())).toBeLessThan(2);
+    scrollListTo(list(), 0);
+    await buttonIn(window, "session.request.allow").click();
+    await playUntil(turnEnded);
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    expect(fromTheEndOf(list())).toBeGreaterThan(20);
+    expect(list()?.scrollTop).toBe(0);
   });
 
   it("shows the request again after a reload, and the answer given after the reload reaches the waiting Turn", async () => {
@@ -1270,10 +1399,19 @@ describe("a Harness Request in the session view", () => {
       .element(card.getByText(text("session.subagent", { task: "Write a.txt file" })))
       .toBeVisible();
     await expect.element(card.getByText("/scratch/work/a.txt", { exact: true })).toBeVisible();
+    // The card says that another waits after it.
+    await expect
+      .element(card.getByText(text("session.request.position", { position: "1", count: "2" })))
+      .toBeVisible();
 
     await buttonIn(window, "session.request.allow").click();
 
     await expect.element(requestCardIn(window)).toHaveAttribute("data-request", newer?.id ?? "");
+    expect(
+      requestCardIn(window)
+        .getByText(text("session.request.position", { position: "1", count: "2" }))
+        .query(),
+    ).toBeNull();
     await expect
       .element(
         requestCardIn(window).getByText(text("session.subagent", { task: "Write b.txt file" })),
@@ -1325,7 +1463,7 @@ const openRequestIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
 
 describe("questions and plan approvals in the session view", () => {
   it("shows every question on one card with header, options and descriptions; Send waits for an answer to each, and the question stays with its answers", async () => {
-    const { playUntil, window } = await sessionInWindow({ recording: questionAnswered });
+    const { all, playUntil, window } = await sessionInWindow({ recording: questionAnswered });
     await sendIn(window, await commands.recordedMessage(questionAnswered));
     await messageBoxIn(window).fill("The next thing to do");
 
@@ -1392,9 +1530,15 @@ describe("questions and plan approvals in the session view", () => {
         }),
       )
       .toBeVisible();
-    for (const answer of ["Tea", "Biscuits, Cake", "A tall glass"]) {
-      await expect.element(decision.getByText(answer, { exact: true })).toBeVisible();
-    }
+    // Each question shows the options it offered, the ones picked ticked, or the own answer.
+    await expect
+      .poll(() =>
+        all("[data-chosen]")
+          .filter((chosen) => chosen.closest("[data-kind=HarnessRequest]") !== null)
+          .map((chosen) => chosen.textContent?.replace(text("session.request.picked"), "")),
+      )
+      .toEqual(["Tea", "Biscuits", "Cake", "A tall glass"]);
+    await expect.element(decision.getByText("Coffee", { exact: true })).toBeVisible();
   });
 
   it("Stop on a question ends the Turn, which says the user stopped it, and the question shows as no longer answerable", async () => {
@@ -1671,11 +1815,11 @@ describe("the Permission Mode and Plan in the message box", () => {
     shell.picks = [app];
     await pickFolderIn(window);
 
-    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     await expect.element(planSwitchIn(window)).not.toBeChecked();
     await expect.element(permissionModeIn(window)).toBeEnabled();
     await expect.element(planSwitchIn(window)).toBeEnabled();
-    expect(all("option").map((option) => option.textContent)).toEqual(
+    expect((await entriesIn(all, permissionModeIn(window))).map(({ name }) => name)).toEqual(
       permissionModes.map((mode) => text(`session.permissionMode.${mode}`)),
     );
   });
@@ -1694,26 +1838,28 @@ describe("the Permission Mode and Plan in the message box", () => {
     const { address, reload, window } = openWindow();
     shell.picks = [app];
     await pickFolderIn(window);
-    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     const picked = sessionIdIn(address());
 
-    await permissionModeIn(window).selectOptions(text("session.permissionMode.acceptEdits"));
+    await pickIn(window, permissionModeIn(window), text("session.permissionMode.acceptEdits"));
     await planSwitchIn(window).click();
     await expect.element(planSwitchIn(window)).toBeChecked();
-    await expect.element(permissionModeIn(window)).toHaveValue("acceptEdits");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("acceptEdits"));
     await reload();
-    await expect.element(permissionModeIn(window)).toHaveValue("acceptEdits");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("acceptEdits"));
     await expect.element(planSwitchIn(window)).toBeChecked();
 
     await newSessionIn(window, "app").click();
     await expect.poll(() => sessionIdIn(address())).not.toBe(picked);
-    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     await expect.element(planSwitchIn(window)).not.toBeChecked();
 
     await commands.stopHost(host.url);
     await startHost({ dataFolder: host.dataFolder, port: host.port, access: host.access });
     const again = openWindow(addressOf(await hostIdOf(host), picked));
-    await expect.element(permissionModeIn(again.window)).toHaveValue("acceptEdits");
+    await expect
+      .element(permissionModeIn(again.window))
+      .toHaveAccessibleName(modePicked("acceptEdits"));
     await expect.element(planSwitchIn(again.window)).toBeChecked();
   });
 
@@ -1726,6 +1872,10 @@ describe("the Permission Mode and Plan in the message box", () => {
     await expect.element(planSwitchIn(window)).toBeDisabled();
     await expect.element(permissionModeIn(window)).toHaveAccessibleDescription(reason);
     await expect.element(planSwitchIn(window)).toHaveAccessibleDescription(reason);
+    // Reaching for a greyed-out control says why above the message box.
+    expect(window.getByText(reason).query()).toBeNull();
+    await planSwitchIn(window).click({ force: true });
+    await expect.element(window.getByRole("status")).toHaveTextContent(reason);
     const refused = await askHost(host, (client) =>
       Effect.flip(client.ChangeSessionSettings({ sessionId: sessionId(), plan: true })),
     );
@@ -1735,6 +1885,7 @@ describe("the Permission Mode and Plan in the message box", () => {
     await playUntil(turnEnded);
     await expect.element(permissionModeIn(window)).toBeEnabled();
     await expect.element(planSwitchIn(window)).toBeEnabled();
+    expect(window.getByText(reason).query()).toBeNull();
     await expect.element(planSwitchIn(window)).not.toHaveAttribute("aria-description");
     expect((await settingsOfSession(host, sessionId()))?.plan).toBe(false);
   });
@@ -1750,7 +1901,7 @@ describe("the Permission Mode and Plan in the message box", () => {
       }),
     );
 
-    await expect.element(permissionModeIn(window)).toHaveValue("approveForMe");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("approveForMe"));
     await expect.element(planSwitchIn(window)).toBeChecked();
   });
 
@@ -1770,15 +1921,17 @@ describe("the Permission Mode and Plan in the message box", () => {
 // The recording of a Turn on a Model the user picked, with Claude Code's start-up answer.
 const pickedModel = "picked-model";
 
-const modelIn = (window: FrameLocator) =>
-  window.getByRole("combobox", { name: text("session.model") });
+const modelIn = (window: FrameLocator) => pickerIn(window, text("session.model"));
 
-const thinkingLevelIn = (window: FrameLocator) =>
-  window.getByRole("combobox", { name: text("session.thinkingLevel") });
+const thinkingLevelIn = (window: FrameLocator) => pickerIn(window, text("session.thinkingLevel"));
 
-// The names a choice list of the page offers, in their order.
-const offeredIn = (all: (selector: string) => ReadonlyArray<Element>, label: string) =>
-  all(`select[aria-label="${label}"] option`).map((option) => option.textContent);
+// What the Model's and the thinking level's pills are named with that value picked.
+const modelPicked = (value: string) => pickedIn(text("session.model"), value);
+const levelPicked = (value: string) => pickedIn(text("session.thinkingLevel"), value);
+
+// The names the menu of a setting's pill offers, in their order.
+const offeredIn = async (all: (selector: string) => ReadonlyArray<Element>, picker: Locator) =>
+  (await entriesIn(all, picker)).map(({ name }) => name);
 
 // The names of the values the Host declares for a Harness Option, in their order.
 const declaredNames = (
@@ -1802,20 +1955,24 @@ describe("the Model and the thinking level in the message box", () => {
     shell.picks = [app];
     await pickFolderIn(window);
     // The Session opened without waiting for the Harness's answer.
-    await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     expect(modelIn(window).query()).toBeNull();
     expect(thinkingLevelIn(window).query()).toBeNull();
 
     const told = await untilDeclared(host, sessionIdIn(address()));
 
     const onDefault = text("session.option.default");
-    await expect.element(modelIn(window)).toHaveDisplayValue(onDefault);
-    await expect.element(thinkingLevelIn(window)).toHaveDisplayValue(onDefault);
-    expect(offeredIn(all, text("session.model"))).toEqual([
+    await expect.element(modelIn(window)).toHaveAccessibleName(modelPicked(onDefault));
+    await expect.element(thinkingLevelIn(window)).toHaveAccessibleName(levelPicked(onDefault));
+    // While Default is picked, each pill shows its setting's name.
+    await expect
+      .element(modelIn(window))
+      .toHaveTextContent(text("session.option.defaultOf", { option: text("session.model") }));
+    expect(await offeredIn(all, modelIn(window))).toEqual([
       onDefault,
       ...declaredNames(told, "model"),
     ]);
-    expect(offeredIn(all, text("session.thinkingLevel"))).toEqual([
+    expect(await offeredIn(all, thinkingLevelIn(window))).toEqual([
       onDefault,
       ...declaredNames(told, "thinkingLevel"),
     ]);
@@ -1840,29 +1997,31 @@ describe("the Model and the thinking level in the message box", () => {
     const { picks } = await commands.recordedSettings(pickedModel);
     const withoutLevels = picks["model"] ?? "";
     const withoutLevelsName = nameOf(told, "model", withoutLevels);
-    const approveForMe = window.getByRole("option", {
-      name: text("session.permissionMode.approveForMe"),
-    });
+    // "Approve for me" as the Permission Mode's menu offers it.
+    const approveForMe = async () =>
+      (await entriesIn(all, permissionModeIn(window))).find(
+        ({ name }) => name === text("session.permissionMode.approveForMe"),
+      );
 
-    await thinkingLevelIn(window).selectOptions(highest);
-    await expect.element(thinkingLevelIn(window)).toHaveDisplayValue(highest);
-    await expect.element(approveForMe).toBeEnabled();
-    await modelIn(window).selectOptions(withoutLevelsName);
+    await pickIn(window, thinkingLevelIn(window), highest);
+    await expect.element(thinkingLevelIn(window)).toHaveAccessibleName(levelPicked(highest));
+    expect((await approveForMe())?.disabled).toBe(false);
+    await pickIn(window, modelIn(window), withoutLevelsName);
 
-    await expect.element(modelIn(window)).toHaveDisplayValue(withoutLevelsName);
+    await expect.element(modelIn(window)).toHaveAccessibleName(modelPicked(withoutLevelsName));
     await expect.poll(() => thinkingLevelIn(window).query()).toBeNull();
-    await expect.element(approveForMe).toBeDisabled();
-    await expect
-      .element(approveForMe)
-      .toHaveAccessibleDescription(text("session.permissionMode.unsupported"));
+    expect(await approveForMe()).toMatchObject({
+      disabled: true,
+      description: text("session.permissionMode.unsupported"),
+    });
     expect((await settingsOfSession(host, sessionId))?.picks).toEqual({ model: withoutLevels });
 
-    await modelIn(window).selectOptions(text("session.option.default"));
+    await pickIn(window, modelIn(window), text("session.option.default"));
     await expect
       .element(thinkingLevelIn(window))
-      .toHaveDisplayValue(text("session.option.default"));
-    await expect.element(approveForMe).toBeEnabled();
-    expect(offeredIn(all, text("session.thinkingLevel"))).toHaveLength(levels.length + 1);
+      .toHaveAccessibleName(levelPicked(text("session.option.default")));
+    expect((await approveForMe())?.disabled).toBe(false);
+    expect(await offeredIn(all, thinkingLevelIn(window))).toHaveLength(levels.length + 1);
     expect((await settingsOfSession(host, sessionId))?.picks).toEqual({});
   });
 
@@ -1877,11 +2036,12 @@ describe("the Model and the thinking level in the message box", () => {
     const picked = told.declared.options.find(({ id }) => id === "model")?.values.at(-1);
     const pickedName = picked?.name ?? "";
 
-    await modelIn(window).selectOptions(pickedName);
-    await expect.element(modelIn(window)).toHaveDisplayValue(pickedName);
+    await pickIn(window, modelIn(window), pickedName);
+    await expect.element(modelIn(window)).toHaveAccessibleName(modelPicked(pickedName));
+    await expect.element(modelIn(window)).toHaveTextContent(pickedName);
     expect((await settingsOfSession(host, sessionId))?.picks).toEqual({ model: picked?.id });
     await reload();
-    await expect.element(modelIn(window)).toHaveDisplayValue(pickedName);
+    await expect.element(modelIn(window)).toHaveAccessibleName(modelPicked(pickedName));
 
     await commands.stopHost(host.url);
     const again = await startHost({
@@ -1892,7 +2052,7 @@ describe("the Model and the thinking level in the message box", () => {
     });
     const reopened = openWindow(addressOf(await hostIdOf(again), sessionId));
     await untilDeclared(again, sessionId);
-    await expect.element(modelIn(reopened.window)).toHaveDisplayValue(pickedName);
+    await expect.element(modelIn(reopened.window)).toHaveAccessibleName(modelPicked(pickedName));
   });
 
   it("greys out the pickers with the reason while a Turn runs, and the Turn runs on the picked Model", async () => {
@@ -1903,7 +2063,7 @@ describe("the Model and the thinking level in the message box", () => {
     const told = await settingsTold(host, sessionId());
     await expect
       .element(modelIn(window))
-      .toHaveDisplayValue(nameOf(told, "model", picks["model"] ?? ""));
+      .toHaveAccessibleName(modelPicked(nameOf(told, "model", picks["model"] ?? "")));
     await sendIn(window, await commands.recordedMessage(pickedModel));
     const reason = text("session.settings.turnRunning");
 
@@ -1962,6 +2122,7 @@ describe("a message sent into a running Turn", () => {
     const tool = running.items.find((item) => item.content._tag === "ToolCall");
     await expect.poll(() => rows().find((row) => row.id === tool?.id)?.visible).toBe(true);
     expect(window.getByText(text("session.turnRunning")).query()).toBeNull();
+    await messageBoxIn(window).fill(second);
     await expect.element(sendButtonIn(window)).toBeEnabled();
 
     await sendIn(window, second);
@@ -2065,7 +2226,10 @@ const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: str
   const row = all(`[data-session="${sessionId}"]`)[0];
   return row === undefined
     ? undefined
-    : { title: row.textContent, open: row.getAttribute("aria-current") === "page" };
+    : {
+        title: row.querySelector("[data-title]")?.textContent,
+        open: row.getAttribute("aria-current") === "page",
+      };
 };
 
 // The recording of a first message with the answer of its title call, and the title the

@@ -14,7 +14,7 @@ export {
   shownSession,
   subagentTask,
   turnEnded,
-  waitingRequest,
+  waitingRequests,
   workedFor,
 } from "./client/shown-session.ts";
 export type { KeptItem, ShownEntry, ShownTurn, WorkRow } from "./client/shown-session.ts";

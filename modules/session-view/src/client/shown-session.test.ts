@@ -6,6 +6,7 @@ import {
   AskedQuestion,
   HarnessRequest,
   ItemSubagent,
+  Permission,
   PickedOptions,
   Question,
   QuestionAnswers,
@@ -23,7 +24,7 @@ import type { ItemContent } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { shownSession } from "./shown-session.ts";
+import { shownSession, waitingRequests } from "./shown-session.ts";
 
 const turnId = TurnId.make("a-turn");
 const turn = (ended: boolean) =>
@@ -71,6 +72,28 @@ const late = item(
   new ToolCall({ tool: "Bash", asked: "ls", result: "", refused: false }),
   new ItemSubagent({ id: SessionItemId.make("the-agent"), parent: null }),
 );
+
+// An open permission the Harness asked for the tool call of that id.
+const permission = (id: string, position: number, toolCall: string) =>
+  new SessionItem({
+    id: SessionItemId.make(id),
+    rawId: null,
+    turnId,
+    closing: null,
+    position,
+    subagent: null,
+    content: new HarnessRequest({
+      request: new Permission({
+        tool: "Write",
+        asked: "notes.txt",
+        toolCall: SessionItemId.make(toolCall),
+        sentence: null,
+        reason: null,
+        blockedPath: null,
+        answer: null,
+      }),
+    }),
+  });
 
 describe("what the session view shows", () => {
   it("shows a Turn as soon as it has started, before its Harness reported anything", () => {
@@ -184,6 +207,36 @@ describe("what the session view shows", () => {
     ]);
     expect(finished?._tag === "Turn" ? finished.answer.map((entry) => entry.id) : []).toEqual([
       "the-end",
+    ]);
+  });
+
+  it("shows a permission on the row of the tool call it is about, and not as a row of its own; one whose tool call it does not hold stays a row", () => {
+    const write = item(
+      "the-write",
+      1,
+      new ToolCall({ tool: "Write", asked: "notes.txt", result: null, refused: false }),
+    );
+    const asked = permission("the-permission", 2, "the-write");
+    const elsewhere = permission("another-permission", 3, "a-call-of-another-turn");
+    const record = {
+      newestChange: 4,
+      items: [message, write, asked, elsewhere],
+      turns: [turn(false)],
+    };
+
+    const [, running] = shownSession(record, []);
+
+    expect(
+      running?._tag === "Turn"
+        ? running.work.map((row) => [row.item.id, row.permission?.id ?? null])
+        : [],
+    ).toEqual([
+      ["the-write", "the-permission"],
+      ["another-permission", null],
+    ]);
+    expect(waitingRequests(record).map((waiting) => waiting.id)).toEqual([
+      "the-permission",
+      "another-permission",
     ]);
   });
 });

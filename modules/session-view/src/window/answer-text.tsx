@@ -1,11 +1,21 @@
 /**
- * The text of an answer, drawn from its Markdown: headings, lists, tables, links and code
- * coloured by its language. While the text is still arriving, Markdown that has only half
- * arrived is drawn as if it were closed, and only the block still arriving is drawn again
- * when more text arrives. HTML in the text passes an allow-list cleaner, and no raw HTML is
- * inserted.
+ * The text of an answer, drawn from its Markdown in the typeset of variant A of the session
+ * view's prototype: headings, lists, quotes, tables, links, code in a chip, and blocks of code
+ * coloured by their language, each with a copy button. A single line break stays a line
+ * break, as the Harness's own terminal shows it. While the text is still arriving, Markdown
+ * that has only half arrived is drawn as if it were closed, and only the block still arriving
+ * is drawn again when more text arrives. HTML in the text passes an allow-list cleaner, and no
+ * raw HTML is inserted.
  */
-import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@dm-bench/ui/code-block";
+import { text as uiText } from "@dm-bench/core/texts";
+import { cn } from "@dm-bench/ui/class-names";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockLine,
+} from "@dm-bench/ui/code-block";
 import { codeToTokens, isSupportedLanguage } from "@pierre/highlights";
 import darkPlus from "@pierre/highlights/themes/dark-plus";
 import lightPlus from "@pierre/highlights/themes/light-plus";
@@ -15,6 +25,7 @@ import Markdown from "react-markdown";
 import type { Components, ExtraProps, Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remend from "remend";
@@ -23,7 +34,7 @@ import { unified } from "unified";
 // HTML is parsed and then cleaned by GitHub's allow-list: no script, no style, no event
 // handler, no frame.
 const rehypePlugins: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, defaultSchema]];
-const remarkPlugins: Options["remarkPlugins"] = [remarkGfm];
+const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
 
 type Element = NonNullable<ExtraProps["node"]>;
 type ElementContent = Element["children"][number];
@@ -97,6 +108,13 @@ const FencedCode = ({
   readonly language: string | undefined;
 }) => (
   <CodeBlock data-language={language}>
+    <CodeBlockActions>
+      <CodeBlockCopyButton
+        value={code}
+        label={uiText("session.copy")}
+        copiedLabel={uiText("session.copied")}
+      />
+    </CodeBlockActions>
     <CodeBlockContent>
       <code>
         {tokensOf(code.endsWith("\n") ? code.slice(0, -1) : code, language).map((line, index) => (
@@ -117,9 +135,15 @@ const FencedCode = ({
 const components: Components = {
   // A link opens outside the Window.
   a: ({ children, href }) => (
-    <a href={href} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+    <a href={href} target="_blank" rel="noreferrer">
       {children}
     </a>
+  ),
+  // A wide table scrolls on its own, and the text beside it stays in the column.
+  table: ({ children }) => (
+    <div className="typeset-scroll">
+      <table>{children}</table>
+    </div>
   ),
   // A fenced block of code, coloured by the language it names.
   pre: ({ children, node }) => {
@@ -177,14 +201,25 @@ const Block = memo(function Block({ markdown }: { readonly markdown: string }) {
 export const AnswerText = ({
   text,
   arriving,
+  dense = false,
+  className,
 }: {
   readonly text: string;
   /** Whether more of the text is still to come. */
   readonly arriving: boolean;
+  /** Whether it is drawn a size smaller, as text inside the work of a Turn is. */
+  readonly dense?: boolean;
+  readonly className?: string | undefined;
 }) => {
   const blocks = blocksOf(text, arriving);
   return (
-    <div className="flex flex-col gap-3 text-sm leading-6 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:w-fit [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
+    <div
+      className={cn(
+        "typeset min-w-0 wrap-break-word",
+        dense ? "typeset-dense" : "typeset-answer",
+        className,
+      )}
+    >
       {blocks.map((markdown, index) => (
         // A block is the block at its place in the text.
         <Block key={index} markdown={markdown} />

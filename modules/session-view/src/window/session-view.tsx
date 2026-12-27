@@ -1,19 +1,20 @@
 /**
  * The session view, variant A of the prototype ("answer first"): one centred column, the
  * user's message as a bubble on the right, each Turn with its work and its answer as plain
- * text, and the message box at the bottom, with what the Session is set to, whose place a
- * Harness Request that waits for the user's answer takes. While a Turn runs, the message box
- * sends into it where the Harness takes a message while a Turn runs, but for a command of the
- * Harness, which stays in the message box until the Turn has ended. What the user typed and did
- * not send stays with its Session while another one is open, for the page's life. The list
- * opens at its end and follows it while it grows, until the user scrolls up, and again once the
- * user is back at the end.
+ * text, and the message box floating at the bottom, with what the Session is set to, whose
+ * place a Harness Request that waits for the user's answer takes. While a Turn runs, the
+ * message box sends into it where the Harness takes a message while a Turn runs, but for a
+ * command of the Harness, which stays in the message box until the Turn has ended. What the
+ * user typed and did not send stays with its Session while another one is open, for the
+ * page's life. The list opens at its end and follows it while it grows, until the user
+ * scrolls up, and again once the user is back at the end, sends a message, or a Harness
+ * Request opens; scrolled away, a button leads back to the end.
  */
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { WindowClient } from "@dm-bench/core/client";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
 import { text } from "@dm-bench/core/texts";
-import { Button } from "@dm-bench/ui/button";
+import { TriangleAlertIcon } from "@dm-bench/ui/icons";
 import { MessageScroller } from "@dm-bench/ui/message-scroller";
 import type {
   ProjectId,
@@ -21,7 +22,6 @@ import type {
   SessionItem,
   SessionItemId,
   SettingsChange,
-  SettingsOfSession,
 } from "@dm-bench/core/shapes";
 import { startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
@@ -34,12 +34,12 @@ import {
   shownSession,
   subagentTask,
   turnRunning,
-  waitingRequest,
+  waitingRequests,
 } from "../client.ts";
 import type { ConnectionFailure, NotAnswered, NotChanged, NotSent, ShownEntry } from "../client.ts";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
+import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
-import { SettingsControls } from "./settings-controls.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
 
@@ -130,77 +130,6 @@ const heldBecause = (
   return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
 };
 
-// The message box, with what the Session is set to below the text, and Stop beside Send
-// while a Turn runs.
-const MessageBox = ({
-  draft,
-  harness,
-  held,
-  onDraft,
-  onKeyDown,
-  onSettings,
-  onStop,
-  running,
-  settings,
-  settling,
-}: {
-  readonly draft: string;
-  readonly harness: MainViewProps["harness"];
-  /** Why the message is not sent now, when it is not. */
-  readonly held: string | undefined;
-  readonly onDraft: (draft: string) => void;
-  readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  readonly onSettings: (change: SettingsChange) => void;
-  readonly onStop: () => void;
-  readonly running: boolean;
-  /** What the Session is set to, once the Host has told it. */
-  readonly settings: SettingsOfSession | undefined;
-  /** Whether a change of what the Session is set to is on its way, which a message waits for. */
-  readonly settling: boolean;
-}) => (
-  <>
-    {held === undefined ? null : (
-      <p role="status" className="text-sm text-muted-foreground">
-        {held}
-      </p>
-    )}
-    <div className="flex flex-col gap-2 rounded-xl border border-border p-2">
-      <textarea
-        aria-label={text("session.messageBox")}
-        placeholder={
-          harness === null
-            ? text("session.messageBox")
-            : text("session.messageBox.placeholder", { harness: harness.name })
-        }
-        rows={2}
-        value={draft}
-        onChange={(event) => onDraft(event.target.value)}
-        onKeyDown={onKeyDown}
-        className="min-h-10 resize-none bg-transparent px-1 text-sm outline-none"
-      />
-      <div className="flex items-center gap-2">
-        {settings === undefined ? null : (
-          <SettingsControls
-            shown={settings}
-            lockedBecause={running ? text("session.settings.turnRunning") : undefined}
-            onChange={onSettings}
-          />
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          {running ? (
-            <Button type="button" variant="outline" onClick={onStop}>
-              {text("session.stop")}
-            </Button>
-          ) : null}
-          <Button type="submit" disabled={held !== undefined || settling}>
-            {text("session.send")}
-          </Button>
-        </div>
-      </div>
-    </div>
-  </>
-);
-
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
@@ -238,7 +167,16 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     // The changes of what the Session is set to that are on their way; a message is not sent
     // before they have arrived, so that its Turn starts as the user set the Session.
     const [settling, setSettling] = useState(0);
-    const request = waitingRequest(record);
+    const waiting = waitingRequests(record);
+    const request = waiting[0];
+    // How many messages the user sent from here, and the request shown last: each message
+    // sent and each request that comes up puts the list at its end again, and one that closes
+    // leaves it where the user reads.
+    const [sent, setSent] = useState(0);
+    const [shownRequest, setShownRequest] = useState(request?.id);
+    if (request !== undefined && request.id !== shownRequest) {
+      setShownRequest(request.id);
+    }
 
     const submit = async () => {
       const message = draft;
@@ -252,12 +190,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       setDraft("");
       setFailed(undefined);
-      const sent = await send(message);
-      if (Exit.isFailure(sent)) {
+      setSent((count) => count + 1);
+      const result = await send(message);
+      if (Exit.isFailure(result)) {
         // A message that was not sent returns to the message box, with the reason, unless
         // the user has begun another one there.
         setDraft((current) => (current === "" ? message : current));
-        setFailed({ _tag: "NotSent", why: failureOf(sent) });
+        setFailed({ _tag: "NotSent", why: failureOf(result) });
       }
     };
 
@@ -319,21 +258,24 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         <MessageScroller
           aria-label={text("session.items")}
           className="flex-1"
-          contentClassName="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6"
+          contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
+          jumpLabel={text("session.latest")}
+          followKey={`${sent} ${shownRequest ?? ""}`}
         >
           {shownSession(record, pending).map((entry) => (
             <Entry key={entry.id} entry={entry} harness={harness} actions={actions} />
           ))}
         </MessageScroller>
         <form
-          className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-4"
+          className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
           {failed === undefined ? null : (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
               {failedRequestText(failed)}
             </p>
           )}
@@ -343,6 +285,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               item={request}
               request={request.content.request}
               subagentTask={request.subagent === null ? null : subagentTask(record, request)}
+              waiting={waiting.length}
               busy={busyRequest === request.id}
               onAnswer={(given) => void answer(request, given)}
               onStop={() => void stopFrom(request)}

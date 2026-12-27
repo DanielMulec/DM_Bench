@@ -3,6 +3,7 @@
  */
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
+import { text as uiText } from "@dm-bench/core/texts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -107,5 +108,30 @@ describe("the answer's text", () => {
     expect(drawn.querySelector("pre")).toBe(block);
     expect(block?.textContent).toBe("const cups = 2;");
     expect(changes).toEqual([]);
+  });
+
+  it("keeps a single line break as a line break, as the Harness's terminal shows it", async () => {
+    const drawn = draw("Apple\nMango\nBlueberry", false);
+
+    await expect.element(page.getByText(/Apple/u)).toBeVisible();
+    expect(drawn.querySelectorAll("p")).toHaveLength(1);
+    expect(drawn.querySelectorAll("p br")).toHaveLength(2);
+    expect(drawn.querySelector("p")?.innerText).toBe("Apple\nMango\nBlueberry");
+  });
+
+  it("draws a quote as a quote and code in the text as code", async () => {
+    const drawn = draw("> Quoted words\n\nRun `ls -a` first.", false);
+
+    await expect.element(page.getByText("Quoted words")).toBeVisible();
+    expect(drawn.querySelector("blockquote")?.textContent?.trim()).toBe("Quoted words");
+    expect(drawn.querySelector("p code")?.textContent).toBe("ls -a");
+  });
+
+  it("offers a copy button on a block of code", async () => {
+    draw("```sh\nls -a\n```", false);
+
+    await expect
+      .element(page.getByRole("button", { name: uiText("session.copy") }))
+      .toBeInTheDocument();
   });
 });

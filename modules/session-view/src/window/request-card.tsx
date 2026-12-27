@@ -1,41 +1,44 @@
 /**
- * A Harness Request that waits for the user's answer, drawn in the place of the message box:
- * what the Harness asks, with the Harness's own words beside DM Bench's, its answers, and
- * Stop, which ends the whole Turn. Each variant has its card: a permission with Allow and Deny
- * with words, questions with their options and an own answer for each, and a plan drawn as
- * Markdown with Approve and Keep planning with words.
+ * A Harness Request that waits for the user's answer, drawn in the place of the message box as
+ * variant A of the session view's prototype draws it: a card with a warm border, what the
+ * Harness asks with the Harness's own words beside DM Bench's, how many more wait after it,
+ * its answers at its foot, and Stop apart from them, since Stop ends the whole Turn where an
+ * answer lets the Harness go on. A permission shows what the tool was asked in a block of
+ * code, with Allow, and Deny with words; questions show every question with its options; a
+ * plan shows itself as Markdown, with Approve, and Keep planning with words.
  */
 import { text } from "@dm-bench/core/texts";
-import {
-  Allow,
-  Approve,
-  Deny,
-  KeepPlanning,
-  OwnAnswer,
-  PickedOptions,
-  QuestionAnswers,
-} from "@dm-bench/core/shapes";
+import { Allow, Approve, Deny, KeepPlanning, QuestionAnswers } from "@dm-bench/core/shapes";
 import type {
-  AskedQuestion,
   HarnessRequest,
   Permission,
   PlanApproval,
   Question,
-  QuestionAnswer,
   RequestAnswer,
   SessionItem,
 } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
+import {
+  ClipboardListIcon,
+  HandIcon,
+  MessageCircleQuestionIcon,
+  SquareIcon,
+} from "@dm-bench/ui/icons";
+import { Input } from "@dm-bench/ui/input";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { AnswerText } from "./answer-text.tsx";
+import { answerOf, emptyDraft, QuestionFields } from "./question-card.tsx";
+import type { QuestionDraft } from "./question-card.tsx";
 
 export interface RequestCardProps {
   readonly item: SessionItem;
   readonly request: HarnessRequest["request"];
   /** What the subagent that asks was asked to do, or null when the main agent asks. */
   readonly subagentTask: string | null;
+  /** How many requests wait for the user's answer, this one first. */
+  readonly waiting: number;
   /** Whether an answer or a stop is on its way, so that the card takes no second one. */
   readonly busy: boolean;
   readonly onAnswer: (answer: RequestAnswer) => void;
@@ -45,29 +48,39 @@ export interface RequestCardProps {
 // Words that say nothing are no words.
 const wordsOf = (words: string): string | null => (words.trim().length === 0 ? null : words);
 
-const wordsField = (label: string, words: string, setWords: (words: string) => void) => (
-  <input
+const WordsField = ({
+  label,
+  words,
+  onWords,
+}: {
+  readonly label: string;
+  readonly words: string;
+  readonly onWords: (words: string) => void;
+}) => (
+  <Input
     aria-label={label}
     placeholder={label}
     value={words}
-    onChange={(event) => setWords(event.target.value)}
-    className="rounded-md border border-border bg-transparent px-2 py-1 text-sm outline-none"
+    onChange={(event) => onWords(event.target.value)}
   />
 );
 
-/** What every card has: the subagent that asks, what is asked, and its answers beside Stop. */
+/**
+ * What every card has: its head with the subagent that asks and how many wait, what is asked,
+ * and its answers beside Stop.
+ */
 const Frame = ({
   answers,
   busy,
   children,
+  head,
   item,
   onStop,
   subagentTask,
-}: {
-  readonly item: SessionItem;
-  readonly subagentTask: string | null;
-  readonly busy: boolean;
-  readonly onStop: () => void;
+  waiting,
+}: Omit<RequestCardProps, "request" | "onAnswer"> & {
+  /** The card's head: an icon and what is asked. */
+  readonly head: ReactNode;
   /** The answers, beside Stop. */
   readonly answers: ReactNode;
   readonly children: ReactNode;
@@ -76,17 +89,37 @@ const Frame = ({
     aria-label={text("session.request")}
     data-request={item.id}
     {...(item.subagent === null ? null : { "data-subagent": item.subagent.id })}
-    className="flex flex-col gap-2 rounded-xl border border-border p-3"
+    className="flex flex-col gap-3 rounded-2xl border border-waiting/40 bg-card p-4 shadow-lg max-md:p-3"
   >
-    {subagentTask === null ? null : (
-      <p className="text-xs font-medium text-muted-foreground">
-        {text("session.subagent", { task: subagentTask })}
-      </p>
-    )}
+    <div className="flex items-start gap-2.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {subagentTask === null ? null : (
+          <p className="text-xs font-medium text-muted-foreground">
+            {text("session.subagent", { task: subagentTask })}
+          </p>
+        )}
+        {head}
+      </div>
+      {waiting > 1 ? (
+        <span className="shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">
+          {text("session.request.position", { position: "1", count: String(waiting) })}
+        </span>
+      ) : null}
+    </div>
     {/* A long request scrolls, so that its answers and Stop stay in sight. */}
-    <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto">{children}</div>
-    <div className="flex justify-end gap-2">
-      <Button type="button" variant="outline" disabled={busy} onClick={onStop}>
+    <div className="-mx-1 flex max-h-[min(55vh,34rem)] min-h-0 flex-col gap-3 overflow-y-auto px-1 py-0.5">
+      {children}
+    </div>
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="mr-auto text-muted-foreground"
+        disabled={busy}
+        onClick={onStop}
+      >
+        <SquareIcon aria-hidden className="size-3 fill-current" />
         {text("session.stop")}
       </Button>
       {answers}
@@ -94,139 +127,100 @@ const Frame = ({
   </section>
 );
 
+// The head of a card: an icon in the warm colour and what is asked.
+const Head = ({ icon, children }: { readonly icon: ReactNode; readonly children: string }) => (
+  <h2 className="flex items-center gap-2 text-sm font-medium">
+    <span aria-hidden className="text-waiting [&>svg]:size-4">
+      {icon}
+    </span>
+    {children}
+  </h2>
+);
+
 type CardProps<R> = Omit<RequestCardProps, "request"> & { readonly request: R };
 
+/**
+ * What the tool was asked, in a block of code. Once a permission carries what the tool would
+ * write or run as its detail, the block shows that, under what it was asked.
+ */
+const PermissionPreview = ({
+  asked,
+  detail,
+}: {
+  readonly asked: string;
+  readonly detail: string | null;
+}) => (
+  <div className="min-w-0 overflow-hidden rounded-lg bg-foreground/[0.05]">
+    {detail === null ? null : (
+      <p className="truncate border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">
+        {asked}
+      </p>
+    )}
+    <pre className="max-h-[28vh] overflow-auto px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere">
+      {detail ?? asked}
+    </pre>
+  </div>
+);
+
 /** The card of a permission: the tool and what it was asked, Allow, Deny with words, Stop. */
-const PermissionCard = ({ request: permission, ...props }: CardProps<Permission>) => {
+const PermissionCard = ({ request: permission, onAnswer, ...props }: CardProps<Permission>) => {
   const [words, setWords] = useState("");
   return (
     <Frame
       {...props}
+      head={
+        <>
+          <Head icon={<HandIcon />}>
+            {text("session.request.permission", { tool: permission.tool })}
+          </Head>
+          {permission.reason === null ? null : (
+            <p className="pl-6 text-[13px] text-pretty text-muted-foreground">
+              {text("session.request.reason", { reason: permission.reason })}
+            </p>
+          )}
+        </>
+      }
       answers={
         <>
           <Button
             type="button"
             variant="outline"
+            className="min-w-20"
             disabled={props.busy}
-            onClick={() => props.onAnswer(new Deny({ words: wordsOf(words) }))}
+            onClick={() => onAnswer(new Deny({ words: wordsOf(words) }))}
           >
             {text("session.request.deny")}
           </Button>
-          <Button type="button" disabled={props.busy} onClick={() => props.onAnswer(new Allow({}))}>
+          <Button
+            type="button"
+            className="min-w-20"
+            disabled={props.busy}
+            onClick={() => onAnswer(new Allow({}))}
+          >
             {text("session.request.allow")}
           </Button>
         </>
       }
     >
-      <h2 className="text-sm font-medium">
-        {text("session.request.permission", { tool: permission.tool })}
-      </h2>
-      <p className="font-mono text-xs break-all whitespace-pre-wrap">{permission.asked}</p>
-      {permission.sentence === null ? null : <p className="text-sm">{permission.sentence}</p>}
-      {permission.reason === null ? null : (
-        <p className="text-sm text-muted-foreground">
-          {text("session.request.reason", { reason: permission.reason })}
-        </p>
+      {permission.sentence === null ? null : (
+        <p className="text-sm text-pretty">{permission.sentence}</p>
       )}
+      <PermissionPreview asked={permission.asked} detail={null} />
       {permission.blockedPath === null ? null : (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-[13px] text-muted-foreground">
           {text("session.request.blockedPath", { path: permission.blockedPath })}
         </p>
       )}
-      {wordsField(text("session.request.words"), words, setWords)}
+      <WordsField label={text("session.request.words")} words={words} onWords={setWords} />
     </Frame>
   );
 };
-
-/** What the user has given a question so far: the options picked, and own words. */
-interface QuestionDraft {
-  readonly picked: ReadonlyArray<string>;
-  readonly own: string;
-}
-
-const emptyDraft: QuestionDraft = { picked: [], own: "" };
-
-// The answer to one question, once it has one: the user's own words when there are any, else
-// the options picked, in the order the question offers them.
-const answerOf = (question: AskedQuestion, draft: QuestionDraft): QuestionAnswer | undefined => {
-  if (draft.own.trim().length > 0) {
-    return new OwnAnswer({ text: draft.own });
-  }
-  const labels = question.options
-    .map((option) => option.label)
-    .filter((label) => draft.picked.includes(label));
-  return labels.length === 0 ? undefined : new PickedOptions({ labels });
-};
-
-// Picking an option: one only, unless the question allows several, where a second click takes
-// it back. Own words give way to it.
-const picking = (question: AskedQuestion, draft: QuestionDraft, label: string): QuestionDraft => {
-  if (!question.multiSelect) {
-    return { picked: [label], own: "" };
-  }
-  return {
-    picked: draft.picked.includes(label)
-      ? draft.picked.filter((picked) => picked !== label)
-      : [...draft.picked, label],
-    own: "",
-  };
-};
-
-/** One question: its header and text, its options with their descriptions, an own answer. */
-const QuestionFields = ({
-  draft,
-  group,
-  onDraft,
-  question,
-}: {
-  readonly question: AskedQuestion;
-  /** The name of the question's options as one group, unique in the page. */
-  readonly group: string;
-  readonly draft: QuestionDraft;
-  readonly onDraft: (draft: QuestionDraft) => void;
-}) => (
-  <fieldset className="flex flex-col gap-1.5">
-    <legend className="mb-1 text-sm font-medium">
-      <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs">{question.header}</span>
-      {question.text}
-    </legend>
-    {question.multiSelect ? (
-      <p className="text-xs text-muted-foreground">{text("session.request.severalAllowed")}</p>
-    ) : null}
-    {question.options.map((option, index) => (
-      <label key={option.label} className="flex items-start gap-2 text-sm">
-        <input
-          type={question.multiSelect ? "checkbox" : "radio"}
-          name={group}
-          aria-labelledby={`${group}-${index}`}
-          aria-describedby={`${group}-${index}-description`}
-          className="mt-1"
-          checked={draft.picked.includes(option.label) && draft.own.trim().length === 0}
-          onChange={() => onDraft(picking(question, draft, option.label))}
-        />
-        <span className="flex flex-col">
-          <span id={`${group}-${index}`}>{option.label}</span>
-          <span id={`${group}-${index}-description`} className="text-xs text-muted-foreground">
-            {option.description}
-          </span>
-        </span>
-      </label>
-    ))}
-    <input
-      aria-label={text("session.request.ownAnswer", { question: question.text })}
-      placeholder={text("session.request.ownAnswerPlaceholder")}
-      value={draft.own}
-      onChange={(event) => onDraft({ picked: [], own: event.target.value })}
-      className="rounded-md border border-border bg-transparent px-2 py-1 text-sm outline-none"
-    />
-  </fieldset>
-);
 
 /**
  * The card of a question request: every question it holds, and Send once every question has
  * an answer.
  */
-const QuestionCard = ({ request: question, ...props }: CardProps<Question>) => {
+const QuestionCard = ({ request: question, onAnswer, ...props }: CardProps<Question>) => {
   const [drafts, setDrafts] = useState<ReadonlyArray<QuestionDraft>>(() =>
     question.questions.map(() => emptyDraft),
   );
@@ -237,67 +231,74 @@ const QuestionCard = ({ request: question, ...props }: CardProps<Question>) => {
   return (
     <Frame
       {...props}
+      head={
+        <Head icon={<MessageCircleQuestionIcon />}>{text("session.request.answerQuestions")}</Head>
+      }
       answers={
         <Button
           type="button"
           disabled={props.busy || givenAnswers.length !== question.questions.length}
-          onClick={() => props.onAnswer(new QuestionAnswers({ answers: givenAnswers }))}
+          onClick={() => onAnswer(new QuestionAnswers({ answers: givenAnswers }))}
         >
           {text("session.request.sendAnswers")}
         </Button>
       }
     >
-      <h2 className="text-sm font-medium">{text("session.request.answerQuestions")}</h2>
-      {question.questions.map((asked, index) => (
-        <QuestionFields
-          key={asked.text}
-          question={asked}
-          group={`${props.item.id}-${index}`}
-          draft={drafts[index] ?? emptyDraft}
-          onDraft={(changed) =>
-            setDrafts((all) => all.map((before, at) => (at === index ? changed : before)))
-          }
-        />
-      ))}
+      <div className="flex flex-col gap-5">
+        {question.questions.map((asked, index) => (
+          <QuestionFields
+            key={asked.text}
+            question={asked}
+            group={`${props.item.id}-${index}`}
+            number={index + 1}
+            count={question.questions.length}
+            draft={drafts[index] ?? emptyDraft}
+            onDraft={(changed) =>
+              setDrafts((all) => all.map((before, at) => (at === index ? changed : before)))
+            }
+          />
+        ))}
+      </div>
     </Frame>
   );
 };
 
 /** The card of a plan approval: the plan drawn as Markdown, Approve, Keep planning with words. */
-const PlanCard = ({ request: approval, ...props }: CardProps<PlanApproval>) => {
+const PlanCard = ({ request: approval, onAnswer, ...props }: CardProps<PlanApproval>) => {
   const [words, setWords] = useState("");
   return (
     <Frame
       {...props}
+      head={<Head icon={<ClipboardListIcon />}>{text("session.request.approvePlan")}</Head>}
       answers={
         <>
           <Button
             type="button"
             variant="outline"
             disabled={props.busy}
-            onClick={() => props.onAnswer(new KeepPlanning({ words: wordsOf(words) }))}
+            onClick={() => onAnswer(new KeepPlanning({ words: wordsOf(words) }))}
           >
             {text("session.request.keepPlanning")}
           </Button>
           <Button
             type="button"
+            className="min-w-20"
             disabled={props.busy}
-            onClick={() => props.onAnswer(new Approve({}))}
+            onClick={() => onAnswer(new Approve({}))}
           >
             {text("session.request.approve")}
           </Button>
         </>
       }
     >
-      <h2 className="text-sm font-medium">{text("session.request.approvePlan")}</h2>
-      <div className="max-h-96 overflow-auto rounded-md border border-border px-3 py-2">
+      <div className="rounded-lg border bg-background/60 px-4 py-3">
         {approval.plan.trim().length === 0 ? (
           <p className="text-sm text-muted-foreground">{text("session.request.noPlan")}</p>
         ) : (
           <AnswerText text={approval.plan} arriving={false} />
         )}
       </div>
-      {wordsField(text("session.request.planWords"), words, setWords)}
+      <WordsField label={text("session.request.planWords")} words={words} onWords={setWords} />
     </Frame>
   );
 };

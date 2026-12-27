@@ -1,39 +1,41 @@
 /**
- * The frame of the interface: the empty state, the sidebar with the Projects and their
- * Sessions, and the main area with the open Session's title above the Slot for a Module's
- * view.
+ * The frame of the interface, as variant A of the session view's prototype draws it: the
+ * empty state, the sidebar with the Projects and their Sessions, and the main area with the
+ * open Session's title above the Slot for a Module's view. Why the Host or the Shell refused
+ * something shows over the frame, which it never moves, until it is dismissed or the next
+ * request succeeds.
  */
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-} from "@dm-bench/ui/alert-dialog";
 import { Button } from "@dm-bench/ui/button";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@dm-bench/ui/menu";
+import { FolderIcon, FolderPlusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
+import {
+  Sidebar as SidebarFrame,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+} from "@dm-bench/ui/sidebar";
+import { Switch } from "@dm-bench/ui/switch";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, useEffect, useRef, useState } from "react";
-import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
+import { StrictMode, useId, useState } from "react";
+import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
 import {
-  addressOf,
   connecting,
   folderNameOf,
   listedProjects,
   makeWindowAtoms,
-  markOf,
   openSession,
   seenSession,
   sessionKey,
   windowInPage,
 } from "../client.ts";
 import type {
-  HeldSession,
   ListedProject,
-  Mark,
   OpenSession,
   Problem,
   SessionRef,
@@ -42,6 +44,7 @@ import type {
 } from "../client.ts";
 import type { HarnessDescription } from "../shapes.ts";
 import { text } from "../texts.ts";
+import { SessionRow, titleOf } from "./session-row.tsx";
 import { mainViewOf } from "./slots.ts";
 import type { MainViewProps, WindowModule } from "./slots.ts";
 
@@ -74,335 +77,126 @@ const problemText = (problem: Problem): string => {
   }
 };
 
-const Refusal = ({ state }: { readonly state: WindowState }) =>
-  state._tag === "Connected" && Option.isSome(state.refusal) ? (
-    <p role="alert" className="px-3 py-2 text-sm text-destructive">
-      {problemText(state.refusal.value)}
-    </p>
-  ) : null;
+/**
+ * Why the Host or the Shell refused what the user asked, in a layer over the frame at its
+ * top, so that nothing under it moves when it comes or goes; dismissed by its button.
+ */
+const Refusal = ({ state }: { readonly state: WindowState }) => {
+  const [dismissed, setDismissed] = useState<Problem | undefined>(undefined);
+  if (state._tag !== "Connected" || Option.isNone(state.refusal)) {
+    return null;
+  }
+  const problem = state.refusal.value;
+  return problem === dismissed ? null : (
+    <div
+      role="alert"
+      className="fixed top-14 left-1/2 z-40 flex w-max max-w-[min(34rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-2.5 rounded-xl border border-destructive/30 bg-popover py-2 pr-2 pl-3.5 text-sm text-popover-foreground shadow-lg"
+    >
+      <TriangleAlertIcon aria-hidden className="mt-1 size-4 shrink-0 text-destructive" />
+      <p className="min-w-0 flex-1 py-0.5 text-pretty">{problemText(problem)}</p>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="mt-0.5"
+        aria-label={text("frame.dismiss")}
+        title={text("frame.dismiss")}
+        onClick={() => setDismissed(problem)}
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+};
 
-/** The control that picks a folder, which waits while a folder is being opened. */
+/**
+ * The control that picks a folder, which waits while a folder is being opened: a button with
+ * words in the empty state, an icon button in the sidebar's head.
+ */
 const PickFolder = ({
   atoms,
   busy = false,
-  variant,
-  size,
+  compact = false,
 }: {
   readonly atoms: WindowAtoms;
   readonly busy?: boolean;
-  readonly variant?: "default" | "outline";
-  readonly size?: "default" | "lg";
+  readonly compact?: boolean;
 }) => {
   const pickFolder = useAtomSet(atoms.pickFolder);
   const picking = AsyncResult.isWaiting(useAtomValue(atoms.pickFolder));
-  return (
-    <Button variant={variant} size={size} disabled={busy || picking} onClick={() => pickFolder()}>
+  return compact ? (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="text-muted-foreground"
+      aria-label={text("frame.pickFolder")}
+      title={text("frame.pickFolder")}
+      disabled={busy || picking}
+      onClick={() => pickFolder()}
+    >
+      <FolderPlusIcon />
+    </Button>
+  ) : (
+    <Button size="lg" disabled={busy || picking} onClick={() => pickFolder()}>
+      <FolderPlusIcon />
       {text("frame.pickFolder")}
     </Button>
   );
 };
 
 const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
-  <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-    <h1 className="text-lg font-semibold">{text("frame.emptyState.title")}</h1>
-    <p className="max-w-sm text-sm text-muted-foreground">{text("frame.emptyState.body")}</p>
-    <PickFolder atoms={atoms} size="lg" />
+  <main className="flex flex-1 flex-col items-center justify-center gap-5 p-6 text-center">
+    <span className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+      <FolderIcon aria-hidden className="size-5" />
+    </span>
+    <div className="flex flex-col gap-1.5">
+      <h1 className="text-xl font-medium tracking-tight text-balance">
+        {text("frame.emptyState.title")}
+      </h1>
+      <p className="max-w-sm text-sm text-pretty text-muted-foreground">
+        {text("frame.emptyState.body")}
+      </p>
+    </div>
+    <PickFolder atoms={atoms} />
   </main>
 );
 
-// A Session without a title is named in the interface's own words.
-const titleOf = (session: HeldSession): string => session.title ?? text("frame.untitled");
-
-// Each mark's text, for a screen reader and on hover, and its look.
-const marks = {
-  waitingForUser: { text: "frame.mark.waitingForUser", look: "bg-primary ring-2 ring-primary/30" },
-  working: { text: "frame.mark.working", look: "animate-pulse bg-muted-foreground" },
-  failed: { text: "frame.mark.failed", look: "bg-destructive" },
-  finishedUnread: { text: "frame.mark.finishedUnread", look: "bg-sky-500" },
-} as const;
-
 /**
- * A Session's mark, with its text for a screen reader and on hover; none when it has none.
- * `seenNow` while the user sees the Session.
- */
-const RowMark = ({
-  session,
-  seenNow,
-}: {
-  readonly session: HeldSession;
-  readonly seenNow: boolean;
-}) =>
-  Option.match(markOf(session, seenNow), {
-    onNone: () => null,
-    onSome: (mark: Mark) => (
-      <span
-        role="img"
-        aria-label={text(marks[mark].text)}
-        title={text(marks[mark].text)}
-        data-mark={mark}
-        className={`size-2 shrink-0 rounded-full ${marks[mark].look}`}
-      />
-    ),
-  });
-
-// Whether a click asks the browser for something of its own, such as a new window, which
-// the Window leaves to the browser.
-const leavesClickToBrowser = (event: MouseEvent<HTMLAnchorElement>): boolean =>
-  event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-
-/**
- * The field in a Session's row in which the user edits its title, with the title in it,
- * chosen. Enter asks the Host to rename the Session; Escape and leaving the field drop the
- * edit. The row shows the new title once the Host reports it.
- */
-const TitleField = ({
-  session,
-  onDone,
-}: {
-  readonly session: HeldSession;
-  /** Ends the edit with the title written, or none when it is dropped; whether a key ended it. */
-  readonly onDone: (title: Option.Option<string>, byKey: boolean) => void;
-}) => {
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, []);
-  // A key that picks or drops what an input method composes belongs to the composing.
-  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) {
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      onDone(Option.some(event.currentTarget.value), true);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      onDone(Option.none(), true);
-    }
-  };
-  return (
-    <input
-      ref={field}
-      aria-label={text("frame.renameField", { session: titleOf(session) })}
-      defaultValue={session.title ?? ""}
-      placeholder={text("frame.untitled")}
-      onKeyDown={keyDown}
-      onBlur={() => onDone(Option.none(), false)}
-      className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-    />
-  );
-};
-
-/**
- * The question before a Session is deleted: it names the Session's title, says that the
- * Session is removed from DM Bench for good and that the Harness's own conversation files
- * stay, by the name its Harness Adapter gives. Cancel has the focus at first; Cancel, Escape
- * and a click beside it change nothing.
- */
-const DeleteQuestion = ({
-  session,
-  harness,
-  open,
-  onAnswer,
-}: {
-  readonly session: HeldSession;
-  readonly harness: HarnessDescription | null;
-  readonly open: boolean;
-  /** Ends the question: whether the user chose Delete. */
-  readonly onAnswer: (deleteIt: boolean) => void;
-}) => {
-  const cancel = useRef<HTMLButtonElement>(null);
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(opened) => {
-        if (!opened) {
-          onAnswer(false);
-        }
-      }}
-    >
-      <AlertDialogContent initialFocus={cancel}>
-        <AlertDialogTitle>
-          {text("frame.deleteQuestion", { session: titleOf(session) })}
-        </AlertDialogTitle>
-        <AlertDialogDescription render={<div className="flex flex-col gap-1" />}>
-          <p>{text("frame.deleteForGood")}</p>
-          <p>
-            {harness === null
-              ? text("frame.deleteHarnessFilesStayUnnamed")
-              : text("frame.deleteHarnessFilesStay", { harness: harness.name })}
-          </p>
-        </AlertDialogDescription>
-        <div className="flex justify-end gap-2">
-          <Button ref={cancel} variant="outline" onClick={() => onAnswer(false)}>
-            {text("frame.deleteCancel")}
-          </Button>
-          <Button
-            className="bg-destructive text-white hover:bg-destructive/80"
-            onClick={() => onAnswer(true)}
-          >
-            {text("frame.deleteConfirm")}
-          </Button>
-        </div>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-};
-
-/**
- * A Session's row: its mark and its title on one line, which a click opens, and its menu.
- * Rename in the menu and a double click on the row put the title into an edit field in the
- * row; Delete in the menu asks first.
- */
-const SessionEntry = ({
-  atoms,
-  session,
-  harness,
-  isOpen,
-  seenNow,
-}: {
-  readonly atoms: WindowAtoms;
-  readonly session: HeldSession;
-  readonly harness: HarnessDescription | null;
-  readonly isOpen: boolean;
-  /** Whether the user sees the Session now: open in a Window that is in front. */
-  readonly seenNow: boolean;
-}) => {
-  const openSession = useAtomSet(atoms.open);
-  const rename = useAtomSet(atoms.rename);
-  const deleteSession = useAtomSet(atoms.delete);
-  const [editing, setEditing] = useState(false);
-  const [askingToDelete, setAskingToDelete] = useState(false);
-  // A menu closed with Rename leaves the focus in the edit field, and does not hand it back
-  // to its button, which would end the edit at once.
-  const choseRename = useRef(false);
-  // An edit that Enter or Escape ended hands the focus back to the row.
-  const link = useRef<HTMLAnchorElement>(null);
-  const focusBack = useRef(false);
-  useEffect(() => {
-    if (!editing && focusBack.current) {
-      focusBack.current = false;
-      link.current?.focus();
-    }
-  }, [editing]);
-  // An edit ends once: the field's leaving after Enter or Escape ends nothing more.
-  const ended = useRef(true);
-  const title = titleOf(session);
-  const startEdit = () => {
-    ended.current = false;
-    setEditing(true);
-  };
-  const done = (written: Option.Option<string>, byKey: boolean) => {
-    if (ended.current) {
-      return;
-    }
-    ended.current = true;
-    choseRename.current = false;
-    focusBack.current = byKey;
-    setEditing(false);
-    if (Option.isSome(written)) {
-      rename({ ref: session.ref, title: written.value });
-    }
-  };
-  return (
-    <li className="flex items-center gap-1">
-      {editing ? (
-        <TitleField session={session} onDone={done} />
-      ) : (
-        <a
-          ref={link}
-          href={addressOf(session.ref)}
-          data-session={session.ref.sessionId}
-          aria-current={isOpen ? "page" : undefined}
-          onClick={(event) => {
-            if (!leavesClickToBrowser(event)) {
-              event.preventDefault();
-              openSession(session.ref);
-            }
-          }}
-          onDoubleClick={(event) => {
-            if (!leavesClickToBrowser(event)) {
-              startEdit();
-            }
-          }}
-          className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-sm ${
-            isOpen ? "bg-muted font-medium" : "hover:bg-muted"
-          }`}
-        >
-          <RowMark session={session} seenNow={seenNow} />
-          <span className="truncate">{title}</span>
-        </a>
-      )}
-      <Menu>
-        <MenuTrigger
-          aria-label={text("frame.sessionMenu", { session: title })}
-          title={text("frame.sessionMenu", { session: title })}
-        >
-          {text("frame.sessionMenuMark")}
-        </MenuTrigger>
-        <MenuContent finalFocus={() => !choseRename.current}>
-          <MenuItem
-            onClick={() => {
-              choseRename.current = true;
-              startEdit();
-            }}
-          >
-            {text("frame.rename")}
-          </MenuItem>
-          <MenuItem onClick={() => setAskingToDelete(true)}>{text("frame.delete")}</MenuItem>
-        </MenuContent>
-      </Menu>
-      <DeleteQuestion
-        session={session}
-        harness={harness}
-        open={askingToDelete}
-        onAnswer={(deleteIt) => {
-          setAskingToDelete(false);
-          if (deleteIt) {
-            deleteSession(session.ref);
-          }
-        }}
-      />
-    </li>
-  );
-};
-
-/**
- * The switch for notifications, which shows what the Host reports and nothing before it has:
- * a click asks the Host for the change, and the switch changes once the Host reports it. It
- * names its state for a screen reader and on hover.
+ * The switch for notifications at the sidebar's foot, which shows what the Host reports and
+ * nothing before it has: a click asks the Host for the change, and the switch changes once
+ * the Host reports it. It names its state for a screen reader and on hover.
  */
 const NotificationsSwitch = ({ atoms }: { readonly atoms: WindowAtoms }) => {
   const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
   const change = useAtomSet(atoms.changeBenchSettings);
+  const label = useId();
   return Option.match(reported, {
     onNone: () => null,
     onSome: ({ notifications }) => {
       const state = text(notifications ? "frame.notifications.on" : "frame.notifications.off");
       return (
-        <label className="mt-auto flex items-center gap-1.5 px-2 py-1 text-sm">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-description={state}
-            title={state}
-            checked={notifications}
-            onChange={(event) => change({ notifications: event.target.checked })}
-          />
-          {text("frame.notifications")}
-        </label>
+        <SidebarFooter>
+          <label className="flex flex-1 items-center justify-between gap-2 text-[13px] text-muted-foreground">
+            <span id={label}>{text("frame.notifications")}</span>
+            <Switch
+              aria-labelledby={label}
+              aria-description={state}
+              title={state}
+              checked={notifications}
+              onCheckedChange={(checked) => change({ notifications: checked })}
+            />
+          </label>
+        </SidebarFooter>
       );
     },
   });
 };
 
 /**
- * The sidebar: the control that picks a folder, then the Projects in the order they were
- * added, each by its folder's name with the full path on hover, with the control that starts
- * a new Session in it and its Sessions, the one with the newest activity first, each with its
- * mark and its title on one line, and at its foot the switch for notifications. A click on a
- * Session opens it; the open one is marked.
+ * The sidebar: DM Bench's name with the control that picks a folder, then the Projects in the
+ * order they were added, each by its folder's name with the full path on hover and the
+ * control that starts a new Session in it, with its Sessions under it, the one with the
+ * newest activity first, and at its foot the switch for notifications. A click on a Session
+ * opens it; the open one is marked.
  */
 const Sidebar = ({
   atoms,
@@ -421,57 +215,62 @@ const Sidebar = ({
 }) => {
   const startSession = useAtomSet(atoms.startSession);
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
+  const openRow = useAtomSet(atoms.open);
+  const rename = useAtomSet(atoms.rename);
+  const deleteSession = useAtomSet(atoms.delete);
   const openKey = Option.getOrUndefined(Option.map(open, sessionKey));
   const seenKey = Option.getOrUndefined(Option.map(seen, sessionKey));
   return (
-    <nav
-      aria-label={text("frame.sidebar")}
-      className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border p-2"
-    >
-      <PickFolder atoms={atoms} variant="outline" busy={starting} />
-      <ul className="flex flex-col gap-4">
-        {projects.map(({ project, sessions }) => {
-          const name = folderNameOf(project);
-          const newSession = text("frame.newSessionIn", { project: name });
-          return (
-            <li key={project.ref.projectId} data-project={project.ref.projectId}>
-              <div className="flex items-center gap-1 px-2">
-                <span
-                  title={project.folder}
-                  className="truncate text-xs font-semibold text-muted-foreground"
-                >
-                  {name}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto"
-                  aria-label={newSession}
-                  title={newSession}
-                  disabled={starting}
-                  onClick={() => startSession(project.ref.projectId)}
-                >
-                  {text("frame.newSessionMark")}
-                </Button>
-              </div>
-              <ul aria-label={name} className="flex flex-col">
-                {sessions.map((session) => (
-                  <SessionEntry
-                    key={session.ref.sessionId}
-                    atoms={atoms}
-                    session={session}
-                    harness={harness}
-                    isOpen={sessionKey(session.ref) === openKey}
-                    seenNow={sessionKey(session.ref) === seenKey}
-                  />
-                ))}
-              </ul>
-            </li>
-          );
-        })}
-      </ul>
+    <SidebarFrame aria-label={text("frame.sidebar")}>
+      <SidebarHeader>
+        <span className="text-[15px] font-semibold tracking-tight">{text("window.title")}</span>
+        <PickFolder atoms={atoms} busy={starting} compact />
+      </SidebarHeader>
+      <SidebarContent>
+        <ul>
+          {projects.map(({ project, sessions }) => {
+            const name = folderNameOf(project);
+            const newSession = text("frame.newSessionIn", { project: name });
+            return (
+              <SidebarGroup key={project.ref.projectId} data-project={project.ref.projectId}>
+                <SidebarGroupLabel>
+                  <FolderIcon aria-hidden />
+                  <span title={project.folder} className="min-w-0 flex-1 truncate">
+                    {name}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground"
+                    aria-label={newSession}
+                    title={newSession}
+                    disabled={starting}
+                    onClick={() => startSession(project.ref.projectId)}
+                  >
+                    <PlusIcon />
+                  </Button>
+                </SidebarGroupLabel>
+                <SidebarMenu aria-label={name}>
+                  {sessions.map((session) => (
+                    <SessionRow
+                      key={session.ref.sessionId}
+                      session={session}
+                      harness={harness}
+                      isOpen={sessionKey(session.ref) === openKey}
+                      seenNow={sessionKey(session.ref) === seenKey}
+                      onOpen={() => openRow(session.ref)}
+                      onRename={(title) => rename({ ref: session.ref, title })}
+                      onDelete={() => deleteSession(session.ref)}
+                    />
+                  ))}
+                </SidebarMenu>
+              </SidebarGroup>
+            );
+          })}
+        </ul>
+      </SidebarContent>
       <NotificationsSwitch atoms={atoms} />
-    </nav>
+    </SidebarFrame>
   );
 };
 
@@ -486,17 +285,18 @@ const SessionFrame = ({
   readonly harness: HarnessDescription | null;
 }) => (
   <>
-    <header className="flex items-baseline gap-2 border-b border-border px-3 py-2">
-      <h1 className="truncate text-sm font-medium">{titleOf(open.session)}</h1>
+    <header className="flex h-12 shrink-0 items-center gap-3 px-4">
+      <h1 className="min-w-0 truncate text-sm font-medium">{titleOf(open.session)}</h1>
       <h2
         aria-label={text("frame.openProject")}
         title={open.project.folder}
-        className="shrink-0 truncate text-xs text-muted-foreground"
+        className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
       >
+        <FolderIcon aria-hidden className="size-3.5" />
         {folderNameOf(open.project)}
       </h2>
     </header>
-    <main aria-label={text("frame.mainArea")} className="min-h-0 flex-1 overflow-auto">
+    <main aria-label={text("frame.mainArea")} className="min-h-0 flex-1">
       {/* A Session that is opened is opened afresh: the view of the one left ends with it. */}
       {MainView === undefined ? null : (
         <MainView key={sessionKey(open.session.ref)} open={open} harness={harness} />
@@ -509,14 +309,14 @@ const SessionFrame = ({
 const NoSessionOpen = () => (
   <main
     aria-label={text("frame.mainArea")}
-    className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground"
+    className="flex flex-1 items-center justify-center p-6 text-center text-sm text-pretty text-muted-foreground"
   >
     <p>{text("frame.noSessionOpen")}</p>
   </main>
 );
 
 const Status = ({ children }: { readonly children: string }) => (
-  <main className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+  <main className="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
     <p role="status">{children}</p>
   </main>
 );

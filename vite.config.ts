@@ -147,11 +147,12 @@ export default defineConfig({
         },
       },
       {
-        // The components of the Modules, each drawn on its own in real Chromium.
+        // The components of the Modules and of the shared libraries, each drawn on its own in
+        // real Chromium.
         plugins: [react()],
         test: {
           name: "components",
-          include: ["modules/*/src/**/*.browser.test.tsx"],
+          include: ["{modules,packages}/*/src/**/*.browser.test.tsx"],
           browser: {
             enabled: true,
             headless: true,

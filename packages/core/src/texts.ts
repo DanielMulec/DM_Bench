@@ -21,14 +21,12 @@ const english = {
   "problem.hostUnreachable": "DM Bench cannot reach its Host: {detail}",
   "frame.sidebar": "Projects and Sessions",
   "frame.newSessionIn": "New Session in {project}",
-  "frame.newSessionMark": "+",
   "frame.untitled": "New Session",
   "frame.mark.working": "Working",
   "frame.mark.waitingForUser": "Waiting for you",
   "frame.mark.failed": "Failed",
   "frame.mark.finishedUnread": "Finished and unread",
   "frame.sessionMenu": "More for {session}",
-  "frame.sessionMenuMark": "⋯",
   "frame.rename": "Rename",
   "frame.renameField": "Title of {session}",
   "frame.notifications": "Notifications",
@@ -135,8 +133,8 @@ const english = {
     "Not answered: DM Bench cannot reach its Host. Answer again when it is back.",
   "session.turn.failed": "The Turn failed.",
   "session.turn.failedWithoutWords": "The Turn failed, and the Harness gave no reason.",
-  "session.turn.cut": "Cut off: DM Bench stopped while this Turn ran.",
-  "session.turn.stopped": "Stopped: you stopped this Turn.",
+  "session.turn.cut": "Cut off: DM Bench stopped while this Turn ran",
+  "session.turn.stopped": "You stopped this Turn",
   "session.notice.harnessMissing":
     "DM Bench cannot find {harness} on the Host machine, so the Turn could not start. Install it there with this command in a terminal, then send your message again:",
   "session.notice.notSignedIn":
@@ -146,6 +144,24 @@ const english = {
   "session.notice.conversationGone":
     "{harness} no longer has the conversation of this Session, so this Session cannot go on. {harness} removes its conversations after the time its setting {setting} names. Start a new Session to go on; this one stays as it is.",
   "session.notice.newSession": "Start a new Session",
+  // The words variant A of the session view's prototype added.
+  "frame.mark.waitingForUser.badge": "needs you",
+  "frame.dismiss": "Dismiss",
+  "session.latest": "Latest",
+  "session.workingFor": "Working for {duration}",
+  "session.tool.waiting": "Waiting",
+  "session.message.sentWhileWorking": "Sent while {harness} was working",
+  "session.message.sentWhileWorkingUnnamed": "Sent while the Harness was working",
+  "session.option.picked": "{option}: {value}",
+  "session.option.defaultOf": "{option}: Default",
+  "session.request.position": "{position} of {count}",
+  "session.request.questionNumber": "Question {number} of {count}",
+  "session.plan.showWhole": "Show the whole plan",
+  "session.plan.showLess": "Show less",
+  "session.copy": "Copy",
+  "session.copied": "Copied",
+  "session.messageBox.placeholderWhileWorking": "Add something while {harness} works",
+  "session.request.picked": "Picked:",
 } as const;
 
 export type TextKey = keyof typeof english;

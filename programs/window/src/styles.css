@@ -1,56 +1,182 @@
 @import "tailwindcss";
+@import "./typeset.css";
 
 /* The frame, the shared library and the Modules hold the class names. */
 @source "../../../packages/core/src";
 @source "../../../packages/ui/src";
 @source "../../../modules";
 
+/*
+ * The tokens of variant A of the session view's prototype (shadcn/ui's Base UI style "nova"
+ * on the neutral base colour), with the colours of its own for the states of a Session and of
+ * a change: waiting for the user, working, unread, added and removed.
+ */
 @theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-heading: var(--font-sans);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
+  --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-waiting: var(--waiting);
+  --color-waiting-foreground: var(--waiting-foreground);
+  --color-working: var(--working);
+  --color-unread: var(--unread);
+  --color-added: var(--added);
+  --color-removed: var(--removed);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
 }
 
 :root {
   color-scheme: light dark;
+  --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
+  --waiting: oklch(0.62 0.15 60);
+  /* The warm colour for small text, dark enough to read on white. */
+  --waiting-foreground: oklch(0.5 0.13 55);
+  --working: oklch(0.55 0.13 245);
+  --unread: oklch(0.58 0.17 250);
+  --added: oklch(0.55 0.14 150);
+  --removed: oklch(0.56 0.19 25);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
+    --background: oklch(0.175 0.004 260);
+    --foreground: oklch(0.94 0.003 260);
+    --card: oklch(0.215 0.005 260);
+    --card-foreground: oklch(0.94 0.003 260);
+    --popover: oklch(0.235 0.005 260);
+    --popover-foreground: oklch(0.94 0.003 260);
     --primary: oklch(0.922 0 0);
     --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
+    --secondary: oklch(0.27 0.005 260);
     --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.25 0.005 260);
+    --muted-foreground: oklch(0.69 0.008 260);
+    --accent: oklch(0.27 0.006 260);
+    --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
+    --border: oklch(1 0 0 / 9%);
+    --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
+    --waiting: oklch(0.8 0.14 75);
+    --waiting-foreground: oklch(0.8 0.14 75);
+    --working: oklch(0.75 0.11 235);
+    --unread: oklch(0.68 0.16 250);
+    --added: oklch(0.76 0.15 150);
+    --removed: oklch(0.71 0.16 25);
+    --sidebar: oklch(0.2 0.005 260);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.265 0.006 260);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
   }
 }
 
-body {
-  margin: 0;
-  font-family: ui-sans-serif, system-ui, sans-serif;
+@layer base {
+  /*
+   * Every border has the hairline colour, and an element that keeps the browser's own focus
+   * outline shows it in the ring's colour, never in the system's accent colour.
+   */
+  * {
+    border-color: var(--color-border);
+    outline-color: color-mix(in oklab, var(--color-ring) 50%, transparent);
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--color-muted-foreground) 35%, transparent) transparent;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    font-family: var(--font-sans);
+  }
+  body {
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Text that something is happening to: a light that runs over it, unless motion is reduced. */
+@utility shimmer {
+  background-image: linear-gradient(
+    90deg,
+    currentColor 0%,
+    currentColor 40%,
+    color-mix(in oklab, currentColor 35%, transparent) 50%,
+    currentColor 60%,
+    currentColor 100%
+  );
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer 2.2s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
 }

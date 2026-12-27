@@ -5,22 +5,33 @@
   "type": "module",
   "exports": {
     "./alert-dialog": "./src/alert-dialog.tsx",
+    "./badge": "./src/badge.tsx",
+    "./bubble": "./src/bubble.tsx",
     "./button": "./src/button.tsx",
+    "./choice": "./src/choice.tsx",
     "./class-names": "./src/class-names.ts",
     "./code-block": "./src/code-block.tsx",
+    "./icons": "./src/icons.ts",
+    "./input": "./src/input.tsx",
     "./menu": "./src/menu.tsx",
     "./message": "./src/message.tsx",
     "./message-scroller": "./src/message-scroller.tsx",
+    "./sidebar": "./src/sidebar.tsx",
+    "./spinner": "./src/spinner.tsx",
+    "./switch": "./src/switch.tsx",
     "./trace": "./src/trace.tsx"
   },
   "dependencies": {
     "@base-ui/react": "1.10.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "lucide-react": "1.96.0",
     "react": "19.3.1",
     "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
-    "@types/react": "19.3.4"
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react-dom": "19.3.1"
   }
 }

@@ -16,11 +16,14 @@ export interface PendingMessage {
 
 /**
  * One row of a Turn's work: a Session Item, and for a tool call that started a subagent, the
- * rows of that subagent's work.
+ * rows of that subagent's work. A tool call the Harness asked permission for carries that
+ * permission, which is no row of its own: the tool call's row shows how it stands.
  */
 export interface WorkRow {
   readonly item: SessionItem;
   readonly subagent: ReadonlyArray<WorkRow>;
+  /** The permission the Harness asked for this tool call, or null when it asked none. */
+  readonly permission: SessionItem | null;
 }
 
 /**
@@ -84,10 +87,12 @@ const isKnown = (item: SessionItem): boolean => item.content._tag !== "OtherKind
 const rowsOf = (
   subagent: string | null,
   bySubagent: ReadonlyMap<string | null, ReadonlyArray<SessionItem>>,
+  permissions: ReadonlyMap<string, SessionItem>,
 ): ReadonlyArray<WorkRow> =>
   (bySubagent.get(subagent) ?? []).map((item) => ({
     item,
-    subagent: bySubagent.has(item.id) ? rowsOf(item.id, bySubagent) : [],
+    subagent: bySubagent.has(item.id) ? rowsOf(item.id, bySubagent, permissions) : [],
+    permission: permissions.get(item.id) ?? null,
   }));
 
 // The items of the work done by each subagent, by its id, and by the main agent under null.
@@ -134,6 +139,20 @@ const askingToolCalls = (items: ReadonlyArray<SessionItem>): ReadonlySet<string>
     ),
   );
 
+// The permissions the Harness asked for tool calls among the items, by the tool call's id.
+const permissionsOf = (items: ReadonlyArray<SessionItem>): ReadonlyMap<string, SessionItem> => {
+  const calls = new Set<string>(items.map((item) => item.id));
+  return new Map(
+    items.flatMap((item) =>
+      item.content._tag === "HarnessRequest" &&
+      item.content.request._tag === "Permission" &&
+      calls.has(item.content.request.toolCall)
+        ? [[item.content.request.toolCall, item] as const]
+        : [],
+    ),
+  );
+};
+
 const shownTurn = (
   id: TurnId,
   turn: Turn | undefined,
@@ -141,7 +160,9 @@ const shownTurn = (
 ): ShownTurn => {
   const ended = turn !== undefined && turn.end !== null;
   const asking = askingToolCalls(items);
-  const shown = items.filter((item) => !asking.has(item.id));
+  const permissions = permissionsOf(items);
+  const onTheirCalls = new Set<SessionItem>(permissions.values());
+  const shown = items.filter((item) => !asking.has(item.id) && !onTheirCalls.has(item));
   const answer = ended ? answerOf(shown) : [];
   const stays = ended
     ? shown.filter((item) => item.content._tag === "UserMessage" || isDecision(item))
@@ -152,18 +173,18 @@ const shownTurn = (
     _tag: "Turn",
     id,
     turn,
-    work: rowsOf(null, groupedBySubagent(work)),
+    work: rowsOf(null, groupedBySubagent(work), permissions),
     kept,
     answer,
   };
 };
 
 /**
- * The Harness Request that waits for the user's answer: of those open, the one the Harness
- * asked first. The others follow once it is answered.
+ * The Harness Requests that wait for the user's answer, the one the Harness asked first
+ * first: it is the one shown, and the others follow once it is answered.
  */
-export const waitingRequest = (record: HeldRecord | undefined): SessionItem | undefined =>
-  (record?.items ?? []).find(
+export const waitingRequests = (record: HeldRecord | undefined): ReadonlyArray<SessionItem> =>
+  (record?.items ?? []).filter(
     (item) => item.content._tag === "HarnessRequest" && item.closing === null,
   );
 
