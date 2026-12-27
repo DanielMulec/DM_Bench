@@ -699,16 +699,19 @@ describe("the lines of a Turn's changes", () => {
           join(folder, "wide.txt"),
           numbered(500, () => "x".repeat(399)),
         );
+        writeFileSync(join(folder, "one-line.txt"), `${"y".repeat(100_001)}\n`);
       });
       const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
 
-      const [many, wide] = answer.files;
+      const [many, oneLine, wide] = answer.files;
       const linesOf = (file: typeof many) => (file?.hunks ?? []).flatMap((hunk) => hunk.lines);
       assert.strictEqual(many?.held, "cut");
       assert.strictEqual(linesOf(many).length, 2000);
       assert.strictEqual(linesOf(many).at(-1)?.text, "1999");
       assert.strictEqual(wide?.held, "cut");
       assert.strictEqual(linesOf(wide).length, 250);
+      assert.strictEqual(oneLine?.held, "cut");
+      assert.deepStrictEqual(linesOf(oneLine), []);
     }),
   );
 
@@ -830,7 +833,7 @@ describe("the lines of a Turn's changes", () => {
           Effect.scoped(
             Effect.gen(function* () {
               // The Host stops while its Client still waits for the answer.
-              const hostScope = yield* Scope.make();
+              const hostScope = yield* Scope.fork(yield* Effect.scope);
               const host = yield* hostOn(dataFolder, replayRecording(plainTextAnswer)).pipe(
                 Scope.provide(hostScope),
               );

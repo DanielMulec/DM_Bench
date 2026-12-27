@@ -208,7 +208,7 @@ const linesOfFile = (folder: string, between: ReadonlyArray<string>, file: Chang
     if (!("runs" in read)) {
       return yield* notRead(read.held, file, { args, text });
     }
-    if (counted > 0 && read.runs.length === 0) {
+    if (read.held === "whole" && counted > 0 && read.runs.length === 0) {
       return yield* notRead("unread", file, { args, text });
     }
     const hunks = read.runs.map(

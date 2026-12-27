@@ -752,4 +752,30 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(panel);
     await shoot(opened, "37-changes-unreachable");
   });
+  it("the diff panel from Show changes with every part open, and a long part shown whole", async () => {
+    const { opened } = await turnChanging(
+      { "src/app.ts": `${lines(10, "const line =")}\n`, "README.md": "# App\n" },
+      {
+        write: {
+          "src/app.ts": `${lines(130, "const line =")}\n`,
+          "README.md": "# App\n\nRun it with pnpm dev.\n",
+        },
+      },
+      "Every part open",
+    );
+    await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
+    const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
+    const showAll = panel.getByRole("button", {
+      name: text("session.diff.showAll", { lines: "123" }),
+    });
+    await expect.element(showAll).toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "38-changes-panel-every-part-open");
+    await showAll.click();
+    const showLess = panel.getByRole("button", { name: text("session.diff.showLess") });
+    await expect.element(showLess).toBeVisible();
+    showLess.element().scrollIntoView({ block: "end" });
+    await userEvent.unhover(panel);
+    await shoot(opened, "39-changes-panel-long-part-whole");
+  });
 });
