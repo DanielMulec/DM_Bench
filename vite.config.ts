@@ -53,7 +53,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "modules/session-view/src/window/message-box.tsx",
   "modules/session-view/src/window/question-card.tsx",
   "modules/session-view/src/window/request-card.tsx",
-  "modules/session-view/src/window/request-frame.tsx",
   "modules/session-view/src/window/session-view.tsx",
   "modules/session-view/src/window/settings-controls.tsx",
   "modules/session-view/src/window/turn-end.tsx",
