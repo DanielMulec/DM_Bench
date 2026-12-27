@@ -1612,6 +1612,7 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
           new Permission({
             tool: "Bash",
             asked: "mkdir ../dm-bench-made-here",
+            detail: "mkdir ../dm-bench-made-here",
             toolCall: call?.item.id ?? SessionItemId.make(""),
             sentence: null,
             reason: null,

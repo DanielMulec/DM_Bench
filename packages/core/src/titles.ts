@@ -114,12 +114,14 @@ const titleLabel = /^title:\s*/iu;
 
 /**
  * A title call's answer as a title: its first line that is not empty, a leading `Title:` label
- * and then one pair of outer quotes taken off, its whitespace collapsed, cut at 200 characters;
- * null when nothing is left.
+ * and one pair of outer quotes taken off, the label inside the quotes or outside them, its
+ * whitespace collapsed, cut at 200 characters; null when nothing is left.
  */
 const cleanedTitle = (answer: string): string | null => {
   const line = answer.split(/\r?\n/u).find((candidate) => candidate.trim() !== "") ?? "";
-  return fittedTitle(withoutOuterQuotes(line.trim().replace(titleLabel, "")));
+  const unquoted = withoutOuterQuotes(line.trim());
+  const unlabelled = unquoted.trim().replace(titleLabel, "");
+  return fittedTitle(unquoted === line.trim() ? withoutOuterQuotes(unlabelled) : unlabelled);
 };
 
 const emptyAnswer: TitleNotMade = {

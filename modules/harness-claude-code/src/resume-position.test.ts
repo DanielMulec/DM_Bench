@@ -37,11 +37,11 @@ const translated = (messages: ReadonlyArray<SDKMessage>, messageId = "a-message"
   return messages.flatMap((message) => translation.read(message));
 };
 
-// The reports about the conversation and the place to resume at, with where they came among
-// all reports, and where the Turn ended.
+// The reports of the place to resume at, with its conversation and where it came among all
+// reports, and where the Turn ended.
 const placesIn = (reports: ReadonlyArray<HarnessReport>) => ({
   named: reports.flatMap((report, at) =>
-    report._tag === "ConversationNamed" ? [[report.conversationId, at] as const] : [],
+    report._tag === "ResumePositionMoved" ? [[report.conversationId, at] as const] : [],
   ),
   moved: reports.flatMap((report, at) =>
     report._tag === "ResumePositionMoved" ? [[report.position, at] as const] : [],
@@ -69,10 +69,7 @@ describe("the place a later Turn resumes Claude Code's conversation at", () => {
       [conversationOf(first) ?? "-"],
     );
     // Reported once the result came, just before the Turn's end.
-    assert.deepStrictEqual(
-      [named[0]?.[1], moved[0]?.[1]],
-      [(ended[0] ?? 0) - 2, (ended[0] ?? 0) - 1],
-    );
+    assert.strictEqual(moved[0]?.[1], (ended[0] ?? 0) - 1);
     assert.strictEqual(conversationOf(second), conversationOf(first));
   });
 

@@ -36,19 +36,29 @@ const prefixedLines = (prefix: string, text: string): ReadonlyArray<string> =>
   text === "" ? [] : text.split("\n").map((line) => `${prefix}${line}`);
 
 /**
- * The detail cut to `detailLimit` with the mark that it was cut, never between the two halves
- * of a character that takes two code units.
+ * The text cut to `limit` with the mark that it was cut, never between the two halves of a
+ * character that takes two code units.
  */
-const capped = (detail: string): string => {
-  if (detail.length <= detailLimit) {
+const capped = (detail: string, limit = detailLimit): string => {
+  if (detail.length <= limit) {
     return detail;
   }
-  const kept = detail.slice(0, detailLimit - cutMark.length);
+  const kept = detail.slice(0, limit - cutMark.length);
   return `${firstHalfAtEnd.test(kept) ? kept.slice(0, -1) : kept}${cutMark}`;
 };
 
-// The detail before it is capped, of the tools whose input says more than `asked`.
-const fullDetail = (tool: string, input: unknown, asked: string): string | null => {
+// An edit's change, each side cut to half the limit, so that a long old text never hides the
+// new one.
+const editDetail = (oldText: string, newText: string): string =>
+  [
+    capped(prefixedLines("- ", oldText).join("\n"), detailLimit / 2),
+    capped(prefixedLines("+ ", newText).join("\n"), detailLimit / 2),
+  ]
+    .filter((side) => side !== "")
+    .join("\n");
+
+// The detail before it is capped, of the tools whose input says what the call will do.
+const fullDetail = (tool: string, input: unknown): string | null => {
   switch (tool) {
     case "Write":
       return Option.match(decodeWrite(input), {
@@ -58,10 +68,7 @@ const fullDetail = (tool: string, input: unknown, asked: string): string | null 
     case "Edit":
       return Option.match(decodeEdit(input), {
         onNone: () => null,
-        onSome: (edit) =>
-          [...prefixedLines("- ", edit.old_string), ...prefixedLines("+ ", edit.new_string)].join(
-            "\n",
-          ),
+        onSome: (edit) => editDetail(edit.old_string, edit.new_string),
       });
     case "NotebookEdit":
       return Option.match(decodeNotebookEdit(input), {
@@ -71,7 +78,7 @@ const fullDetail = (tool: string, input: unknown, asked: string): string | null 
     case "Bash":
       return Option.match(decodeBash(input), {
         onNone: () => null,
-        onSome: ({ command }) => (command === asked ? null : command),
+        onSome: ({ command }) => command,
       });
     default:
       return null;
@@ -79,12 +86,12 @@ const fullDetail = (tool: string, input: unknown, asked: string): string | null 
 };
 
 /**
- * What the tool call Claude Code asks about will do in full, from its input: a file write's
- * content, an edit's change as the old text's lines after "- " and the new text's after
- * "+ ", a notebook edit's new cell source, or a command that `asked` does not hold whole.
- * Null for any other tool, an input of another shape, and nothing to show.
+ * What the tool call Claude Code asks about will do, from its input, cut short when long: a
+ * file write's content, an edit's change as the old text's lines after "- " and the new text's
+ * after "+ ", a notebook edit's new cell source, or a command in full. Null for any other tool,
+ * an input of another shape, and nothing to show.
  */
-export const permissionDetailOf = (tool: string, input: unknown, asked: string): string | null => {
-  const detail = fullDetail(tool, input, asked);
+export const permissionDetailOf = (tool: string, input: unknown): string | null => {
+  const detail = fullDetail(tool, input);
   return detail === null || detail === "" ? null : capped(detail);
 };

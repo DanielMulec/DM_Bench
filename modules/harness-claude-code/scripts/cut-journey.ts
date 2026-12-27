@@ -15,20 +15,9 @@ import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import {
-  Clock,
-  Data,
-  DateTime,
-  Effect,
-  Exit,
-  FileSystem,
-  Option,
-  Queue,
-  Redacted,
-  Scope,
-  Stream,
-} from "effect";
+import { Clock, Data, DateTime, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +51,8 @@ export interface CutJourneyOptions {
 }
 
 export interface CutJourneyResult {
+  /** When the task's Turn was cut. */
+  readonly when: CutJourneyOptions["when"];
   /** The Session as the Host that started again held it, before the next message. */
   readonly cut: WholeSession | undefined;
   /** The Session once the next message's Turn ended. */
@@ -127,37 +118,76 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-// The Host program, started as the Shell starts it, with its standard input on a pipe; its
-// address once it gave it out, and its process.
-const hostProgram = (dataFolder: string, access: Redacted.Redacted<string>) =>
-  Effect.acquireRelease(
-    Effect.callback<{ readonly url: string; readonly kill: () => void }, HostProgramFailed>(
-      (resume) => {
-        const program = join(import.meta.dirname, "../../../programs/host/src/main.ts");
-        const child = spawn(
-          process.execPath,
-          [program, "--port", "0", "--data-folder", dataFolder, "--stop-when-input-ends"],
-          {
-            env: { ...process.env, DM_BENCH_HOST_ACCESS: Redacted.value(access) },
-            stdio: ["pipe", "pipe", "inherit"],
-          },
-        );
-        let told = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-          told += chunk.toString();
-          const url = /listening on (ws:\/\/\S+)\r?\n/u.exec(told)?.[1];
-          if (url !== undefined) {
-            resume(Effect.succeed({ url, kill: () => child.kill("SIGKILL") }));
-          }
-        });
-        child.once("exit", (code) =>
-          resume(Effect.fail(new HostProgramFailed({ message: `The Host ended with ${code}.` }))),
-        );
-      },
+// Kills the process and waits until it has ended, a limited time only.
+const killed = (child: ChildProcess) =>
+  Effect.callback<void>((resume) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resume(Effect.void);
+      return;
+    }
+    const onExit = () => resume(Effect.void);
+    child.once("exit", onExit);
+    child.kill("SIGKILL");
+    return Effect.sync(() => child.off("exit", onExit));
+  }).pipe(Effect.timeoutOption("10 seconds"), Effect.asVoid);
+
+// The address the Host program gives out, or its end before it gave one out.
+const addressOf = (child: ChildProcess) =>
+  Effect.callback<string, HostProgramFailed>((resume) => {
+    let told = "";
+    const onData = (chunk: Buffer) => {
+      told += chunk.toString();
+      const url = /listening on (ws:\/\/\S+)\r?\n/u.exec(told)?.[1];
+      if (url !== undefined) {
+        resume(Effect.succeed(url));
+      }
+    };
+    const onEnd = (code: number | null) =>
+      resume(Effect.fail(new HostProgramFailed({ message: `The Host ended with ${code}.` })));
+    const onError = (error: Error) =>
+      resume(Effect.fail(new HostProgramFailed({ message: error.message })));
+    child.stdout?.on("data", onData);
+    child.once("exit", onEnd);
+    child.once("error", onError);
+    return Effect.sync(() => {
+      child.stdout?.off("data", onData);
+      child.off("exit", onEnd);
+      child.off("error", onError);
+    });
+  });
+
+// The Host program, started as the Shell starts it, with its standard input on a pipe, tracked
+// from its start and killed, with the journey waiting until it has ended, when the scope
+// closes; its address once it gave it out, within a minute.
+const hostProgram = Effect.fnUntraced(function* (
+  dataFolder: string,
+  access: Redacted.Redacted<string>,
+) {
+  const program = join(import.meta.dirname, "../../../programs/host/src/main.ts");
+  const child = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      spawn(
+        process.execPath,
+        [program, "--port", "0", "--data-folder", dataFolder, "--stop-when-input-ends"],
+        {
+          env: { ...process.env, DM_BENCH_HOST_ACCESS: Redacted.value(access) },
+          stdio: ["pipe", "pipe", "inherit"],
+        },
+      ),
     ),
-    // A Host that is still running is killed, as the journey kills it anyway.
-    (host) => Effect.sync(host.kill),
+    killed,
   );
+  return yield* addressOf(child).pipe(
+    Effect.timeoutOption("1 minute"),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(new HostProgramFailed({ message: "The Host gave out no address in time." })),
+        onSome: Effect.succeed,
+      }),
+    ),
+  );
+});
 
 /**
  * Runs the journey against the Harness behind `sdk`, which the Host in this process uses; the
@@ -178,26 +208,28 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
     modules: [claudeCodeAdapter({ sdk })],
   });
 
-  const firstRun = yield* Scope.make();
-  const url =
-    options.how === "stop"
-      ? (yield* hostHere.pipe(Scope.provide(firstRun))).url
-      : (yield* hostProgram(dataFolder, access).pipe(Scope.provide(firstRun))).url;
-  const cutting = yield* Effect.gen(function* () {
-    const client = yield* connectToHost({ url, access });
-    const project = yield* client.ProjectForFolder({ folder: workingFolder });
-    const session = yield* client.StartSession({ projectId: project.id });
-    const first = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId: session.id, itemId: first, text: firstMessage });
-    yield* followUntil(client, session.id, turnEnded(first));
-    const task = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId: session.id, itemId: task, text: cutTask });
-    yield* followUntil(client, session.id, cutDue(task, options.when));
-    return { sessionId: session.id, runningAtCut: claudeProcesses() };
-  }).pipe(Scope.provide(firstRun));
-  const cutAt = yield* Clock.currentTimeMillis;
-  // The Host's own stop, or its process killed: the scope's close kills the Host program.
-  yield* Scope.close(firstRun, Exit.void);
+  // The first Host's scope closes at the cut: the Host's own stop, or its process killed.
+  const cutting = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const url =
+        options.how === "stop" ? (yield* hostHere).url : yield* hostProgram(dataFolder, access);
+      const client = yield* connectToHost({ url, access });
+      const project = yield* client.ProjectForFolder({ folder: workingFolder });
+      const session = yield* client.StartSession({ projectId: project.id });
+      const first = SessionItemId.make(randomUUID());
+      yield* client.SendMessage({ sessionId: session.id, itemId: first, text: firstMessage });
+      yield* followUntil(client, session.id, turnEnded(first));
+      const task = SessionItemId.make(randomUUID());
+      yield* client.SendMessage({ sessionId: session.id, itemId: task, text: cutTask });
+      yield* followUntil(client, session.id, cutDue(task, options.when));
+      return {
+        sessionId: session.id,
+        runningAtCut: claudeProcesses(),
+        cutAt: yield* Clock.currentTimeMillis,
+      };
+    }),
+  );
+  const { cutAt } = cutting;
   const leftAfterCut = yield* awaitGone(cutting.runningAtCut);
 
   const { after, cut } = yield* Effect.scoped(
@@ -213,6 +245,7 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
   );
   const marker = join(workingFolder, markerFile);
   return {
+    when: options.when,
     cut,
     after,
     cutAt,
@@ -230,21 +263,28 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
 const millisOf = (date: DateTime.Utc | undefined): number =>
   date === undefined ? Number.NaN : DateTime.toEpochMillis(date);
 
-/**
- * What the live check asks of a cut journey: the cut Turn is ended as cut where its last
- * activity was saved, no Claude Code process of it is left, and the next message's Turn
- * completes on the same Harness Conversation, remembers the first message, and neither runs a
- * tool nor writes at length again, so that the cut work is not done again.
- */
-export const cutChecks = (result: CutJourneyResult): ReadonlyArray<readonly [string, boolean]> => {
+type Check = readonly [string, boolean];
+
+// The cut Turn: cut where it was meant to be, its Claude Code gone, and ended as cut where its
+// last activity was saved.
+const cutTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
   const cutTurn = result.cut?.turns[1];
-  const next = result.after?.turns[2];
-  const nextItems = (result.after?.items ?? []).filter((item) => item.turnId === next?.id);
-  const answer = nextItems
-    .flatMap((item) => (item.content._tag === "AnswerText" ? [item.content.text] : []))
-    .join("\n");
   const endedAt = millisOf(cutTurn?.end?.at);
+  const cutAnswers = (result.cut?.items ?? []).filter(
+    (item) => item.turnId === cutTurn?.id && item.content._tag === "AnswerText",
+  );
+  const boundary: Check =
+    result.when === "early"
+      ? [
+          "the Turn was cut before Claude Code answered: it holds no answer",
+          cutTurn !== undefined && cutAnswers.length === 0,
+        ]
+      : [
+          "the Turn was cut while its answer streamed: it holds the answer cut short",
+          cutAnswers.length > 0 && cutAnswers.every((item) => item.closing !== "completed"),
+        ];
   return [
+    boundary,
     ["a Claude Code process ran when the Turn was cut", result.runningAtCut.length > 0],
     [
       "no Claude Code process of the cut Turn is left a while after the cut",
@@ -258,6 +298,19 @@ export const cutChecks = (result: CutJourneyResult): ReadonlyArray<readonly [str
       "the cut Turn ends where its last activity was saved, within seconds of the cut",
       endedAt >= millisOf(cutTurn?.startedAt) && endedAt - result.cutAt < 15_000,
     ],
+  ];
+};
+
+// The next message's Turn: completed in the same conversation, remembering the first message,
+// and doing nothing of the cut task again.
+const nextTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
+  const cutTurn = result.cut?.turns[1];
+  const next = result.after?.turns[2];
+  const nextItems = (result.after?.items ?? []).filter((item) => item.turnId === next?.id);
+  const answer = nextItems
+    .flatMap((item) => (item.content._tag === "AnswerText" ? [item.content.text] : []))
+    .join("\n");
+  return [
     ["the next message's Turn ended as completed", next?.end?.reason === "completed"],
     [
       "it went on in the same Harness Conversation and remembered the first message",
@@ -275,3 +328,15 @@ export const cutChecks = (result: CutJourneyResult): ReadonlyArray<readonly [str
     ["no Claude Code process is left at the end", result.leftAtTheEnd.length === 0],
   ];
 };
+
+/**
+ * What the live check asks of a cut journey: the cut Turn was cut where it was meant to be, is
+ * ended as cut where its last activity was saved, and no Claude Code process of it is left;
+ * the next message's Turn completes on the same Harness Conversation, remembers the first
+ * message, and neither runs a tool nor writes at length again, so that the cut work is not done
+ * again.
+ */
+export const cutChecks = (result: CutJourneyResult): ReadonlyArray<Check> => [
+  ...cutTurnChecks(result),
+  ...nextTurnChecks(result),
+];

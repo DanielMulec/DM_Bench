@@ -188,7 +188,16 @@ const answeredRequest = (request: AskedRequest, answer: RequestAnswer | null): A
 };
 
 // The fields of a tool's input that say best what it was asked, in this order.
-const summaryFields = ["command", "file_path", "path", "pattern", "url", "query", "description"];
+const summaryFields = [
+  "command",
+  "file_path",
+  "notebook_path",
+  "path",
+  "pattern",
+  "url",
+  "query",
+  "description",
+];
 
 // The first text in a value, looking into its fields and entries in their order.
 const firstText = (value: unknown): string | undefined => {
@@ -385,7 +394,8 @@ export class Translation {
   readonly #toolCallReaders = new Map<string, Array<() => void>>();
   // The tool calls whose request Claude Code gave up before the user answered, as on a stop.
   readonly #withdrawn = new Set<string>();
-  readonly #resumed: boolean;
+  // Whether the Turn runs on a conversation it resumed, whose figures carry earlier Turns.
+  #resumed: boolean;
   // The Models that answered in the main conversation.
   readonly #answeredBy = new Set<string>();
   // The words of the last error message Claude Code made up, for a result that names none.
@@ -411,6 +421,11 @@ export class Translation {
   constructor(messageId: string, resumed: boolean) {
     this.#messageId = messageId;
     this.#resumed = resumed;
+  }
+
+  /** Notes that the Turn goes on in a new conversation, as one that resumed none. */
+  startsAfresh(): void {
+    this.#resumed = false;
   }
 
   /** Notes that the user stopped the Turn: the result that follows ends it as interrupted. */
@@ -464,7 +479,7 @@ export class Translation {
       new Permission({
         tool: ask.tool,
         asked,
-        detail: permissionDetailOf(ask.tool, ask.input, asked),
+        detail: permissionDetailOf(ask.tool, ask.input),
         toolCall,
         sentence: presentOrNull(ask.title),
         reason: presentOrNull(ask.decisionReason),

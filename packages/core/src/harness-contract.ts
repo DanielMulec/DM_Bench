@@ -118,24 +118,20 @@ interface SendMessage {
 export type TurnInput = SendMessage | StopTurn | AnswerRequest;
 
 /**
- * The Harness named the Harness Conversation the Turn runs on. A Harness Adapter whose Harness
- * resumes a conversation only at a place it has settled names it together with its first such
- * place, so that a Session whose first Turn settled none starts a new one with its next Turn.
- */
-interface ConversationNamed {
-  readonly _tag: "ConversationNamed";
-  /** The Harness's own id of the conversation. */
-  readonly conversationId: string;
-}
-
-/**
- * The Harness Conversation moved on: a later Turn resumes it at this position. The position
- * is the Harness's own; no code outside its Harness Adapter reads it. A Harness Adapter reports
- * only a position the Harness has settled, from which a later Turn goes on without being
- * refused and without doing again what a cut Turn left unanswered.
+ * The Harness Conversation the Turn runs on moved on: a later Turn resumes it at this
+ * position. The position is the Harness's own; no code outside its Harness Adapter reads it. A
+ * Harness Adapter reports only a position the Harness has settled, from which a later Turn goes
+ * on without being refused and without doing again what a cut Turn left unanswered; the
+ * conversation and the position are saved together, in one change. A Turn that settles no
+ * position leaves the one before it, and a Session whose first Turn settled none starts a new
+ * conversation with its next Turn. A conversation other than the one the Turn resumed, as when
+ * the Harness started the Turn afresh, is a new Harness Conversation of the Session, which the
+ * Turn ran on.
  */
 interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";
+  /** The Harness's own id of the conversation. */
+  readonly conversationId: string;
   readonly position: string;
 }
 
@@ -207,7 +203,6 @@ interface OptionsAnswered {
 /** What a Harness reports while a Turn runs. */
 export type HarnessReport =
   | OptionsAnswered
-  | ConversationNamed
   | ResumePositionMoved
   | MessageTaken
   | ItemReported

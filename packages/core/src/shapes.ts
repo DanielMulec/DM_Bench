@@ -317,9 +317,10 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
     /** What the tool was asked, in a few words, as on its tool call. */
     asked: Schema.String,
     /**
-     * What the tool call will do in full, as the Harness gave it, such as the content a file
-     * write puts in the file; null when there is nothing more to show than `asked`. A
-     * permission saved before it existed has none.
+     * What the tool call will do, as the Harness gave it, such as the content a file write puts
+     * in the file or a command in full, cut short with a mark when it is long; null when the
+     * Harness Adapter has nothing to show for the tool. A permission saved before it existed
+     * has none.
      */
     detail: Schema.NullOr(Schema.String).pipe(
       Schema.withDecodingDefaultKey(Effect.succeed(null)),

@@ -451,9 +451,8 @@ export class Sending extends Context.Service<
       const taking = yield* Semaphore.make(1);
 
       // Hands the Host's stop to every running Turn that no stop reached yet, under the permit
-      // where a message starts a Turn, and waits until they have ended, a limited time only. A
-      // Turn the user's stop or a delete is stopping already is cut by the scope's close, as
-      // before.
+      // where a message starts a Turn, and waits until they have ended. A Turn the user's stop
+      // or a delete is stopping already is cut by the scope's close, as before.
       const stopTurnsForHost = Effect.flatMap(
         taking.withPermit(
           Effect.suspend(() => {
@@ -462,11 +461,16 @@ export class Sending extends Context.Service<
             return Effect.as(Effect.forEach(turns, stopForHost, { discard: true }), turns);
           }),
         ),
-        (turns) => Effect.timeoutOption(Fiber.awaitAll(turns.map((turn) => turn.fiber)), stopGrace),
+        (turns) => Fiber.awaitAll(turns.map((turn) => turn.fiber)),
       ).pipe(Effect.asVoid);
+      // The stop is handed out and waited for a limited time only, and the scope is closed
+      // after it all the same.
       yield* Effect.addFinalizer(() =>
         Effect.forkDetach(
-          Effect.andThen(stopTurnsForHost, Scope.close(turnsScope, Exit.void)),
+          Effect.andThen(
+            Effect.timeoutOption(stopTurnsForHost, stopGrace),
+            Scope.close(turnsScope, Exit.void),
+          ),
         ).pipe(
           Effect.flatMap((closing) => Effect.timeoutOption(Fiber.await(closing), stopGrace)),
           Effect.asVoid,

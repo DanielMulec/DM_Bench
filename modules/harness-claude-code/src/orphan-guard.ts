@@ -9,14 +9,19 @@
  * So the first Claude Code process the Host starts also starts this guard: a small `sh` process
  * in a process group of its own, which reads, on a pipe whose other end only the Host holds,
  * the process groups of Claude Code's processes as they start (`+<group>`) and end
- * (`-<group>`). When the pipe ends, which the system makes it do when the Host's process is
+ * (`-<group>`). A Claude Code process runs nothing before the guard was told of its group:
+ * it starts as an `sh` that waits for a line on its input before it becomes Claude Code. When the pipe ends, which the system makes it do when the Host's process is
  * gone, the guard kills every group it still keeps, at once, and ends itself: the Host's
  * records never rely on Claude Code ending cleanly, and a second signal later could reach a
  * group whose number the system gave out again meanwhile. A group that ended is taken back,
  * for the same reason; the system gives no group's number out again while the group lives.
  */
 import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type {
+  ChildProcess,
+  ChildProcessWithoutNullStreams,
+  SpawnOptions,
+} from "node:child_process";
 
 // The guard's program, for `sh -c`: it keeps the groups it was told of, and kills those still
 // kept once its input ends. Only a group written as digits is kept.
@@ -89,4 +94,34 @@ let guardOfThisHost: OrphanGuard | undefined;
 export const orphanGuard = (): OrphanGuard => {
   guardOfThisHost ??= startOrphanGuard();
   return guardOfThisHost;
+};
+
+// The start of a guarded process, for `sh -c` with the command and its arguments after it: it
+// reads one line, the gate, from its input, and only then becomes the command, as the same
+// process in the same group. An input that ends first, as when the Host is killed before it
+// opened the gate, leaves it without starting the command. `sh` reads the line alone, and the
+// command reads the rest of the input.
+export const gatedStart = 'IFS= read -r gate || exit 1; exec "$@"';
+
+/**
+ * Starts the command in a process group of its own that the guard of this run of the Host
+ * watches before the command runs: the group is written to the guard, then the gate is opened,
+ * in this one step and before the caller writes anything to the process's input.
+ */
+export const spawnGuarded = (
+  command: string,
+  args: ReadonlyArray<string>,
+  options: Pick<SpawnOptions, "cwd" | "env" | "signal">,
+): ChildProcessWithoutNullStreams => {
+  const guard = orphanGuard();
+  const started = spawn("/bin/sh", ["-c", gatedStart, "sh", command, ...args], {
+    ...options,
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: true,
+  });
+  if (started.pid !== undefined) {
+    guard.watch(started.pid);
+  }
+  started.stdin.write("open\n");
+  return started;
 };

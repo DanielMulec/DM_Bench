@@ -287,10 +287,11 @@ describe("the detail of a permission Claude Code asks for", () => {
     });
 
     assert.strictEqual(edited.opened?.detail, "print(1)");
+    assert.strictEqual(edited.opened?.asked, "/scratch/work/a.ipynb");
     assert.isNull(deleted.opened?.detail);
   });
 
-  it("holds nothing for a command that what it was asked already holds whole", () => {
+  it("holds a command in full", () => {
     const command = "git status && git diff --stat";
 
     const { opened } = permissionAsked({
@@ -299,7 +300,22 @@ describe("the detail of a permission Claude Code asks for", () => {
     });
 
     assert.strictEqual(opened?.asked, command);
-    assert.isNull(opened?.detail);
+    assert.strictEqual(opened?.detail, command);
+  });
+
+  it("cuts each side of a long edit at half the limit, so that the new text always shows", () => {
+    const { opened } = permissionAsked({
+      tool: "Edit",
+      input: {
+        file_path: "/scratch/work/notes.txt",
+        old_string: "o".repeat(detailLimit * 2),
+        new_string: "the new text",
+      },
+    });
+
+    assert.isAtMost(opened?.detail?.length ?? Infinity, detailLimit);
+    assert.isTrue(opened?.detail?.endsWith("\n+ the new text"));
+    assert.include(opened?.detail, "\n…\n");
   });
 
   it("holds nothing for a tool it shows nothing more of, and for an input of another shape", () => {

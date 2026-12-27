@@ -272,6 +272,8 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         );
         assert.include(textOf(cut.items[1]), "eight\nnine");
         assert.strictEqual(cut.turns[0]?.end?.reason, "hostStopped");
+        // The usage Claude Code reported at its result after the interrupt is kept.
+        assert.isNotNull(cut.turns[0]?.usage ?? null);
         const [stopped, answered] = [...turnsIn(after).values()];
         assert.deepStrictEqual(
           [stopped?.end?.reason, answered?.end?.reason],
@@ -371,19 +373,19 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
   );
 
   it.effect(
-    "a Turn whose resume Claude Code refuses, as at a place it never wrote, goes on in a new conversation with the message, and the Session goes on",
+    "a Turn whose resume Claude Code refuses, as at a place it never wrote, goes on in a new Harness Conversation of the Session with the message, the Turns before keep theirs, and the next message resumes the new one",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
+        // The first Turn on one recorded conversation, the Turn afresh on another.
+        const [first = ""] = recordedMessages(secondTurn);
         const [task = ""] = recordedMessages(plainTextAnswer);
         const stale = randomUUID();
         const sessionId = yield* Effect.scoped(
           Effect.gen(function* () {
-            const client = yield* connect(
-              yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
-            );
-            const sessionId = yield* startSession(client, plainTextAnswer);
-            yield* send(client, sessionId, task);
+            const client = yield* connect(yield* hostOn(dataFolder, replayRecording(secondTurn)));
+            const sessionId = yield* startSession(client, secondTurn);
+            yield* send(client, sessionId, first);
             yield* playUntil(client, sessionId);
             return sessionId;
           }),
@@ -395,30 +397,35 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         const messageId = yield* send(client, sessionId, task);
         const after = yield* playUntil(client, sessionId);
         const again = yield* Effect.exit(send(client, sessionId, task));
+        const reopened = yield* wholeOf(client, sessionId);
 
-        const conversation = conversationOf(plainTextAnswer);
         const [refused, afresh, later] = watched.queries;
         assert.deepStrictEqual(
           [refused, afresh].map((query) => [query?.resume, query?.resumeSessionAt]),
           [
-            [conversation, stale],
+            [conversationOf(secondTurn), stale],
             [undefined, undefined],
           ],
         );
-        // The next message resumes the new conversation where its Turn settled.
-        assert.strictEqual(later?.resume, conversation);
-        assert.isString(later?.resumeSessionAt);
-        assert.notStrictEqual(later?.resumeSessionAt, stale);
-        assert.isString(watched.queries[1]?.title);
-        const turns = [...turnsIn(after).values()];
-        assert.deepStrictEqual(
-          turns.map((turn) => turn.end?.reason),
-          ["completed", "completed"],
-        );
-        assert.strictEqual(turns[1]?.conversation.conversationId, conversation);
+        assert.isString(afresh?.title);
+        const [before, cut] = [...turnsIn(after).values()];
+        assert.deepStrictEqual([before?.end?.reason, cut?.end?.reason], ["completed", "completed"]);
+        // Each Turn names the Harness Conversation it ran on, also once the Session is opened
+        // again.
+        for (const turns of [[before, cut], reopened.turns.slice(0, 2)]) {
+          assert.deepStrictEqual(
+            turns.map((turn) => turn?.conversation.conversationId),
+            [conversationOf(secondTurn), conversationOf(plainTextAnswer)],
+          );
+          assert.notStrictEqual(turns[0]?.conversation.id, turns[1]?.conversation.id);
+        }
         // Claude Code took the message in the new conversation and sent its copy back.
         const message = itemsIn(after).get(messageId);
-        assert.deepStrictEqual([message?.turnId, message?.rawId], [turns[1]?.id, messageId]);
+        assert.deepStrictEqual([message?.turnId, message?.rawId], [cut?.id, messageId]);
+        // The next message resumes the new conversation where its Turn settled.
+        assert.strictEqual(later?.resume, conversationOf(plainTextAnswer));
+        assert.isString(later?.resumeSessionAt);
+        assert.notStrictEqual(later?.resumeSessionAt, stale);
         assert.isTrue(Exit.isSuccess(again));
       }),
   );
@@ -479,6 +486,41 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
 
         assert.isUndefined(beforeTheEnd);
         assert.deepStrictEqual(watched.happened, ["query ended"]);
+      }),
+  );
+
+  it.effect(
+    "a cut Turn that the user saw running after its last saved activity ends after that sight, so that the Session's row is marked for the cut",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [task = ""] = recordedMessages(plainTextAnswer);
+        const run = yield* Scope.make();
+        const client = yield* connect(
+          yield* hostOn(dataFolder, replayRecording(plainTextAnswer)).pipe(Scope.provide(run)),
+        );
+        const sessionId = yield* startSession(client, plainTextAnswer);
+        yield* send(client, sessionId, task);
+        yield* playUntil(client, sessionId, answerOpen);
+        yield* client.TellSessionSeen({ sessionId, endedTurn: null });
+
+        yield* Scope.close(run, Exit.void);
+        const back = yield* connect(yield* hostOn(dataFolder, replayRecording(plainTextAnswer)));
+        const listed = yield* back.OpenList().pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+        const row =
+          listed._tag === "WholeList"
+            ? listed.projects
+                .flatMap(({ sessions }) => sessions)
+                .find((one) => one.id === sessionId)
+            : undefined;
+        assert.strictEqual(row?.turnEnd?.reason, "hostStopped");
+        assert.isTrue(
+          row?.turnEnd !== null &&
+            row?.turnEnd !== undefined &&
+            row.lastSeen !== null &&
+            DateTime.isGreaterThan(row.turnEnd.at, row.lastSeen),
+        );
       }),
   );
 

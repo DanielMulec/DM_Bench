@@ -18,13 +18,12 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
-import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 
 import type { SettableMode } from "./modes.ts";
-import { orphanGuard } from "./orphan-guard.ts";
+import { orphanGuard, spawnGuarded } from "./orphan-guard.ts";
 
 /** The Agent SDK or Claude Code failed, in its own words. */
 export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
@@ -183,24 +182,16 @@ const claudeProcess = () => {
   let child: ChildProcessWithoutNullStreams | undefined;
   let stderr = "";
   const start = (options: SpawnOptions) => {
-    // The guard runs before Claude Code does, and is told of its group in the same step as
-    // it starts.
-    const guard = orphanGuard();
-    const started = spawn(options.command, options.args, {
+    const started = spawnGuarded(options.command, options.args, {
       cwd: options.cwd,
       env: options.env,
       signal: options.signal,
-      stdio: ["pipe", "pipe", "pipe"],
-      detached: true,
     });
     started.stderr.on("data", (chunk: Buffer) => {
       stderr = `${stderr}${chunk.toString()}`.slice(-stderrKept);
     });
     // The abort of the forwarded signal ends the process; the error it raises says no more.
     started.on("error", () => {});
-    if (started.pid !== undefined) {
-      guard.watch(started.pid);
-    }
     child = started;
     return started;
   };

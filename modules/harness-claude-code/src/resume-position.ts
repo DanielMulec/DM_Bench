@@ -17,14 +17,23 @@
  * failure before any answer. After the user's stop, Claude Code notes in the conversation that
  * the user interrupted it before its result, and that note settles. A Turn that settles no
  * place leaves the place before it, so that what the Turn did stays behind in Claude Code's
- * conversation and nothing of it is done again. The conversation is reported together with
- * its first place that settles, so that a Session whose first Turn settled none starts a new
- * conversation.
+ * conversation and nothing of it is done again. The place is reported with its conversation,
+ * so that a Session whose first Turn settled none starts a new conversation.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
+import { Option, Schema } from "effect";
 
 type ChainMessage = Extract<SDKMessage, { type: "user" | "assistant" }>;
+
+// What a refusal is read by, checked where it enters: an error result with Claude Code's words.
+const decodeStartFailure = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("result"),
+    subtype: Schema.Literal("error_during_execution"),
+    errors: Schema.Array(Schema.String),
+  }),
+);
 
 /**
  * Whether the message is Claude Code's refusal to resume its conversation at `place`, which it
@@ -32,13 +41,13 @@ type ChainMessage = Extract<SDKMessage, { type: "user" | "assistant" }>;
  * and takes any message (measured, with no `system/init` before it). Only these words prove
  * that Claude Code took none of the Turn's messages; any other failure is no refusal.
  */
-export const refusesPlace = (message: SDKMessage, place: string | undefined): boolean =>
+export const refusesPlace = (message: unknown, place: string | undefined): boolean =>
   place !== undefined &&
-  message.type === "result" &&
-  message.subtype === "error_during_execution" &&
-  message.errors.some(
-    (error) => error.trim() === `No message found with message.uuid of: ${place}`,
-  );
+  Option.match(decodeStartFailure(message), {
+    onNone: () => false,
+    onSome: ({ errors }) =>
+      errors.some((error) => error.trim() === `No message found with message.uuid of: ${place}`),
+  });
 
 /** The place a later Turn of the conversation can resume at, as one Turn settles it. */
 export class ResumePosition {
@@ -74,7 +83,7 @@ export class ResumePosition {
   }
 
   /**
-   * At a result: the conversation and the place that settled, or nothing. `completed` tells
+   * At a result: the place that settled, in its conversation, or nothing. `completed` tells
    * whether the result completed Claude Code's work, which answers every message before it.
    */
   settled(completed: boolean): ReadonlyArray<HarnessReport> {
@@ -83,9 +92,6 @@ export class ResumePosition {
     if (conversationId === null || last === null || (last.usersMessage && !completed)) {
       return [];
     }
-    return [
-      { _tag: "ConversationNamed", conversationId },
-      { _tag: "ResumePositionMoved", position: last.uuid },
-    ];
+    return [{ _tag: "ResumePositionMoved", conversationId, position: last.uuid }];
   }
 }

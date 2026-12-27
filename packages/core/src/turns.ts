@@ -5,6 +5,7 @@
  * each save is one numbered change.
  */
 import { Cause, Clock, Duration, Effect, Exit, Semaphore, Stream } from "effect";
+import { randomUUID } from "node:crypto";
 
 import type {
   HarnessAdapter,
@@ -156,9 +157,16 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
       changedItems.add(item.id);
     });
 
-  const changeConversation = (changed: Partial<ConversationWrite>) =>
+  // The Harness Conversation moved on to the position, in the conversation the Harness names.
+  // One other than the conversation the Turn resumed is a new Harness Conversation of the
+  // Session, which the Turn runs on from then on, so that the Turns before keep theirs.
+  const moveOn = (conversationId: string, position: string) =>
     Effect.sync(() => {
-      conversation = { ...conversation, ...changed };
+      conversation =
+        conversation.conversationId === null || conversation.conversationId === conversationId
+          ? { ...conversation, conversationId, resumeAt: position }
+          : { id: randomUUID(), harness: conversation.harness, conversationId, resumeAt: position };
+      turn = { ...turn, conversation: conversation.id };
       turnChanged = true;
     });
 
@@ -196,8 +204,13 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
         if (turn.end !== null) {
           return Effect.void;
         }
+        // The Host's stop cut the Turn: it stays open, with the usage the Harness reported.
         if (hostStopping && reported.reason === "interrupted") {
           cutByHost = true;
+          if (reported.usage !== null) {
+            turn = { ...turn, usage: combinedUsage(heldEnd?.usage ?? null, reported.usage) };
+            turnChanged = true;
+          }
           return saveChanged;
         }
         const ending = {
@@ -246,10 +259,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     switch (report._tag) {
       case "OptionsAnswered":
         return run.optionsAnswered(report.answer);
-      case "ConversationNamed":
-        return Effect.andThen(changeConversation({ conversationId: report.conversationId }), save);
       case "ResumePositionMoved":
-        return changeConversation({ resumeAt: report.position });
+        return Effect.andThen(moveOn(report.conversationId, report.position), save);
       case "MessageTaken": {
         const message = items.get(report.id);
         if (message === undefined) {

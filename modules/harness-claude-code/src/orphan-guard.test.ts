@@ -8,7 +8,10 @@ import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 
-import { startOrphanGuard } from "./orphan-guard.ts";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+
+import { gatedStart, spawnGuarded, startOrphanGuard } from "./orphan-guard.ts";
 
 // A process in a group of its own that runs until it is signalled, as Claude Code's does.
 const sleeper = (): ChildProcess & { readonly pid: number } => {
@@ -30,7 +33,40 @@ const signalOf = (process: ChildProcess): Promise<NodeJS.Signals | null> =>
 
 const running = (process: ChildProcess) => process.exitCode === null && process.signalCode === null;
 
+// What the process writes to its output until it ends.
+const outputOf = (process: ChildProcess): Promise<string> =>
+  new Promise((resolve) => {
+    let output = "";
+    process.stdout?.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+    });
+    process.once("exit", () => {
+      resolve(output);
+    });
+  });
+
 describe("the guard of Claude Code's processes", () => {
+  it("starts a guarded command once its gate is open, and the command reads its input from after the gate", async () => {
+    const started = spawnGuarded("/bin/cat", [], {});
+    const output = outputOf(started);
+
+    started.stdin.end('{"type":"user"}\n');
+
+    assert.strictEqual(await output, '{"type":"user"}\n');
+  });
+
+  it("runs nothing of a command whose gate never opens, as when the Host is killed before it opened it", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "dm-bench-gate-test-")), "ran");
+    const gated = spawn("/bin/sh", ["-c", gatedStart, "sh", "/usr/bin/touch", marker], {
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+
+    gated.stdin.end();
+    await signalOf(gated);
+
+    assert.deepStrictEqual([gated.exitCode, existsSync(marker)], [1, false]);
+  });
+
   it("ends every group it watches once its input ends, as when the Host is gone", async () => {
     const guard = startOrphanGuard();
     const [first, second] = [sleeper(), sleeper()];

@@ -20,7 +20,7 @@ const titleFrom = (answer: string) =>
 
 describe("a made title", () => {
   it.effect(
-    "takes off a leading Title: label in any case, with the whitespace after it, before it takes off one pair of outer quotes",
+    "takes off a leading Title: label in any case, with the whitespace after it, and one pair of outer quotes, the label inside the quotes or outside them",
     () =>
       Effect.gen(function* () {
         const answers = [
@@ -29,6 +29,7 @@ describe("a made title", () => {
           "TITLE:Lighthouse lens optics",
           "  title:\t \u201cLighthouse lens optics\u201d  ",
           "Lighthouse lens optics",
+          '"Title: Lighthouse lens optics"',
           // A label inside the title is part of it.
           "Lighthouse lens optics: Title: a guide",
         ];
@@ -39,6 +40,7 @@ describe("a made title", () => {
         }
 
         assert.deepStrictEqual(titles, [
+          "Lighthouse lens optics",
           "Lighthouse lens optics",
           "Lighthouse lens optics",
           "Lighthouse lens optics",

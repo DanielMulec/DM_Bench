@@ -324,9 +324,11 @@ export class SessionRecords extends Context.Service<
             VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
               ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
               ${encodeStopReason(turn.end?.stopReason ?? null)}, ${encodeUsage(turn.usage)})
-            ON CONFLICT (id) DO UPDATE SET ended_at = excluded.ended_at,
-              end_reason = excluded.end_reason, end_message = excluded.end_message,
-              stop_reason = excluded.stop_reason, usage = excluded.usage`;
+            ON CONFLICT (id) DO UPDATE SET
+              harness_conversation_id = excluded.harness_conversation_id,
+              ended_at = excluded.ended_at, end_reason = excluded.end_reason,
+              end_message = excluded.end_message, stop_reason = excluded.stop_reason,
+              usage = excluded.usage`;
 
       // Of the Turns to be saved, whether one ends that had not ended before.
       const endsATurn = Effect.fnUntraced(function* (
@@ -639,14 +641,18 @@ export class SessionRecords extends Context.Service<
       // One change of the Session: its open Session Items cancelled, its open Turns ended. A
       // Turn ends where its last activity was saved, the Session's last change, which a Turn
       // that runs makes, and not at this start, so that the time DM Bench was not running does
-      // not count as the Turn's work; the Session's row takes that end as its activity.
+      // not count as the Turn's work; but after the user last saw the Session, which was while
+      // the Turn still ran, so that the user is told of the cut. The Session's row takes that
+      // end as its activity.
       const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
         const items = yield* sql<{ readonly id: string }>`
           UPDATE session_items SET closing = 'cancelled'
           WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
         const turns = yield* sql<{ readonly id: string; readonly ended_at: number }>`
           UPDATE turns SET
-            ended_at = MAX(started_at, (SELECT changed_at FROM sessions WHERE id = ${sessionId})),
+            ended_at = MAX(started_at,
+              (SELECT MAX(changed_at, COALESCE(last_seen + 1, 0)) FROM sessions
+               WHERE id = ${sessionId})),
             end_reason = 'hostStopped', end_message = NULL, stop_reason = NULL
           WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id, ended_at`;
         const endedAt = turns.reduce<number | null>(
