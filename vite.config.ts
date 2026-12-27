@@ -86,7 +86,6 @@ const commentsNotYetCleanInHarness: ReadonlyArray<string> = [
   "modules/harness-*/scripts/record.ts",
   "modules/harness-*/src/agent-sdk.ts",
   "modules/harness-*/src/host.ts",
-  "modules/harness-*/src/scrubbing.ts",
   "modules/harness-*/src/turn-query.ts",
 ];
 const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
