@@ -4249,11 +4249,16 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
 
         yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId, first));
         yield* playSessions(client, all);
+        const afterFirst = yield* Effect.forEach(sessions, (sessionId) =>
+          wholeOf(client, sessionId),
+        );
         yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId, second));
         yield* playSessions(client, all);
         const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
 
-        const firsts = wholes.map((whole) => whole.turns[0]?.conversation);
+        // Each Session's Harness Conversation as its first Turn left it, before either second
+        // Turn could name another.
+        const firsts = afterFirst.map((whole) => whole.turns[0]?.conversation);
         assert.deepStrictEqual(
           wholes.map((whole) => whole.turns[1]?.conversation),
           firsts,

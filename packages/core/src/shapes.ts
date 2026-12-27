@@ -645,28 +645,37 @@ export type SessionState = typeof SessionState.Type;
 
 /**
  * A Session's row in the list of Projects and Sessions: light, and drawn without any Session
- * Item.
+ * Item. It waits for the user exactly when it names an open Harness Request; a row that says
+ * otherwise is refused whole.
  */
 export class SessionRow extends Schema.Class<SessionRow, { readonly brand: unique symbol }>(
   "SessionRow",
-)({
-  id: SessionId,
-  projectId: ProjectId,
-  /**
-   * The Session's title, its name, or null while it has none, as before its first message;
-   * the interface has its own words for a Session without one.
-   */
-  title: Schema.NullOr(Schema.String),
-  state: SessionState,
-  /** The Session Item of the Session's oldest open Harness Request, or null while none waits. */
-  openRequest: Schema.NullOr(SessionItemId),
-  /**
-   * The latest of when the Session was started, when the user last sent a message in it and
-   * when its newest Turn ended, by the Host's clock. The Host keeps these dates rising, so
-   * that of two Sessions the one with the later activity always has the later date.
-   */
-  lastActivity: Schema.DateTimeUtcFromMillis,
-}) {}
+)(
+  Schema.Struct({
+    id: SessionId,
+    projectId: ProjectId,
+    /**
+     * The Session's title, its name, or null while it has none, as before its first message;
+     * the interface has its own words for a Session without one.
+     */
+    title: Schema.NullOr(Schema.String),
+    state: SessionState,
+    /** The Session Item of the Session's oldest open Harness Request, or null while none waits. */
+    openRequest: Schema.NullOr(SessionItemId),
+    /**
+     * The latest of when the Session was started, when the user last sent a message in it and
+     * when its newest Turn ended, by the Host's clock. The Host keeps these dates rising, so
+     * that of two Sessions the one with the later activity always has the later date.
+     */
+    lastActivity: Schema.DateTimeUtcFromMillis,
+  }).check(
+    Schema.makeFilter(
+      (row: { readonly state: SessionState; readonly openRequest: SessionItemId | null }) =>
+        (row.state === "waitingForUser") === (row.openRequest !== null) ||
+        "A row waits for the user exactly when it names an open Harness Request",
+    ),
+  ),
+) {}
 
 /** A Project with the rows of its Sessions, the one with the newest activity first. */
 export class ProjectWithSessions extends Schema.Class<

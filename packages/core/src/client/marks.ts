@@ -11,8 +11,11 @@ import type { HeldSession } from "./held.ts";
 export type Mark = "waitingForUser" | "working";
 
 export const markOf = (session: HeldSession): Option.Option<Mark> => {
-  if (session.openRequest !== null || session.state === "waitingForUser") {
-    return Option.some("waitingForUser");
+  switch (session.state) {
+    case "waitingForUser":
+    case "working":
+      return Option.some(session.state);
+    case "idle":
+      return Option.none();
   }
-  return session.state === "working" ? Option.some("working") : Option.none();
 };

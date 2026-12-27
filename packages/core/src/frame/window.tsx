@@ -99,14 +99,10 @@ const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
 // A Session without a title is named in the interface's own words.
 const titleOf = (session: HeldSession): string => session.title ?? text("frame.untitled");
 
-const markTexts = {
-  waitingForUser: "frame.mark.waitingForUser",
-  working: "frame.mark.working",
-} as const;
-
-const markLooks = {
-  waitingForUser: "bg-primary ring-2 ring-primary/30",
-  working: "animate-pulse bg-muted-foreground",
+// Each mark's text, for a screen reader and on hover, and its look.
+const marks = {
+  waitingForUser: { text: "frame.mark.waitingForUser", look: "bg-primary ring-2 ring-primary/30" },
+  working: { text: "frame.mark.working", look: "animate-pulse bg-muted-foreground" },
 } as const;
 
 /** A Session's mark, with its text for a screen reader and on hover; none when it has none. */
@@ -116,10 +112,10 @@ const RowMark = ({ session }: { readonly session: HeldSession }) =>
     onSome: (mark: Mark) => (
       <span
         role="img"
-        aria-label={text(markTexts[mark])}
-        title={text(markTexts[mark])}
+        aria-label={text(marks[mark].text)}
+        title={text(marks[mark].text)}
         data-mark={mark}
-        className={`size-2 shrink-0 rounded-full ${markLooks[mark]}`}
+        className={`size-2 shrink-0 rounded-full ${marks[mark].look}`}
       />
     ),
   });

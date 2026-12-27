@@ -79,7 +79,7 @@ interface ProcessRow {
 }
 
 const processes = (): ReadonlyArray<ProcessRow> =>
-  execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+  execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8", timeout: 10_000 })
     .split("\n")
     .flatMap((line) => {
       const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
@@ -585,14 +585,14 @@ export interface SessionsAtOnceResult {
   /** How many of those were Claude Code itself. */
   readonly claudeTogether: number;
   /**
-   * The processes left after the Host stopped: those seen while the Turns ran at once that
-   * still run, and any `claude` process still below this one.
+   * The processes left after the Host stopped: those seen at any look while the Host ran that
+   * still run, wherever they now hang, and any `claude` process still below this one.
    */
   readonly leftAfterStop: ReadonlyArray<string>;
 }
 
 // Whether a process, as `claudeProcesses` describes it, is Claude Code itself.
-const isClaude = (entry: string): boolean => isClaudeCommand(entry.replace(/^\d+ /u, ""));
+const isClaudeEntry = (entry: string): boolean => isClaudeCommand(entry.replace(/^\d+ /u, ""));
 
 /**
  * Sends the messages of one Session, each once the Turn before has ended, and follows the
@@ -620,14 +620,14 @@ const sendInOneOf = Effect.fnUntraced(function* (
     }
   }
   return updates;
-}, Effect.timeout("3 minutes"));
+});
 
 /**
  * Runs Turns in several Sessions at once against the Harness behind `sdk`: a Host on a
  * throwaway Data Folder, a Project for an empty scratch folder, one Session in it for each
  * list of messages, and in each Session its messages, one Turn each, all Sessions at once;
- * then the Host stops. While a Turn of every Session runs, it looks at the processes every
- * 200 milliseconds.
+ * then the Host stops. It looks at the `claude` processes every 200 milliseconds while the
+ * Host runs, and gives up on the run after five minutes.
  */
 export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
   sdk: AgentSdk,
@@ -638,6 +638,8 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
   const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   let runningTogether: ReadonlyArray<string> = [];
+  // Every process seen at a look, so that one of a Turn that ran apart is checked too.
+  const seenEver = new Set<string>();
   const updates = yield* Effect.scoped(
     Effect.gen(function* () {
       const host = yield* startHost({
@@ -654,11 +656,14 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
       // The Sessions whose Turn runs, as their updates tell it.
       const running = new Set<SessionId>();
       const look = Effect.sync(() => {
-        if (running.size < sessions.length) {
-          return;
-        }
         const seen = claudeProcesses();
-        if (seen.filter(isClaude).length > runningTogether.filter(isClaude).length) {
+        for (const entry of seen) {
+          seenEver.add(entry);
+        }
+        if (
+          running.size === sessions.length &&
+          seen.filter(isClaudeEntry).length > runningTogether.filter(isClaudeEntry).length
+        ) {
           runningTogether = seen;
         }
       });
@@ -677,12 +682,12 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
           ),
         { concurrency: "unbounded" },
       );
-    }),
+    }).pipe(Effect.timeout("5 minutes")),
   );
   return {
     updates,
     runningTogether,
-    claudeTogether: runningTogether.filter(isClaude).length,
-    leftAfterStop: [...new Set([...stillRunning(runningTogether), ...claudeProcesses()])],
+    claudeTogether: runningTogether.filter(isClaudeEntry).length,
+    leftAfterStop: [...new Set([...stillRunning([...seenEver]), ...claudeProcesses()])],
   } satisfies SessionsAtOnceResult;
 }, Effect.provide(NodeFileSystem.layer));
