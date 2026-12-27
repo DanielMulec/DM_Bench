@@ -16,13 +16,11 @@ type ScrollerProps = ComponentProps<"section"> & {
 };
 
 /**
- * shadcn/ui's Message Scroller for AI interfaces, as variant A of the session view's prototype
- * has it: a scrolling list that follows its end while its content grows or the list itself
- * shrinks, as long as the user is at the end. Scrolling up stops it, and scrolling back to the
- * end starts it again. Well away from the end, a floating button with the words it is given
- * leads back, and hands the focus to the list. Whoever holds the list makes it follow its end
- * again by changing `followKey`, as after the user sent a message. It draws every row it is
- * given.
+ * shadcn/ui's Message Scroller for AI interfaces, as Variant A has it: a list that follows its
+ * end, also as its content grows, while the user is at the end; scrolling up stops that, and
+ * scrolling back to the end starts it again. Well away from the end, a button with
+ * `jumpLabel` leads back and hands the focus to the list. Changing `followKey` makes it follow
+ * its end again. It draws every row it is given.
  */
 export const MessageScroller = ({
   className,
