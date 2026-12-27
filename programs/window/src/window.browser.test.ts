@@ -32,6 +32,10 @@ declare module "vite-plus/test/browser" {
       readonly picks: OptionPicks;
     }>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
+    copyDataFolder: (
+      dataFolder: string,
+      hostId?: string,
+    ) => Promise<{ readonly dataFolder: string; readonly hostId: string }>;
   }
 }
 
@@ -62,6 +66,8 @@ const shell: {
   clicking: Set<(tag: unknown) => void>;
   /** What the Shell waits on before it answers that it showed a notification. */
   showing: Promise<void>;
+  /** Whether the page's browser storage can be neither read nor written. */
+  storageBreaks: boolean;
 } = {
   host: undefined,
   picks: [],
@@ -71,6 +77,7 @@ const shell: {
   notifications: [],
   clicking: new Set(),
   showing: Promise.resolve(),
+  storageBreaks: false,
 };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
@@ -128,6 +135,14 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   shell.following.clear();
   shell.clicking.clear();
   Reflect.set(child, shellChannelName, standIn);
+  // As a browser whose storage is turned off answers every use of it.
+  if (shell.storageBreaks) {
+    Object.defineProperty(child, "localStorage", {
+      get: () => {
+        throw new DOMException("The storage is turned off.", "SecurityError");
+      },
+    });
+  }
 });
 
 const startHost = async (options?: HostOptions) => {
@@ -145,6 +160,9 @@ afterEach(async () => {
   shell.notifications = [];
   shell.clicking.clear();
   shell.showing = Promise.resolve();
+  shell.storageBreaks = false;
+  // The Window's pages share the browser storage of the journeys' page.
+  localStorage.clear();
   await commands.endHosts();
 });
 
@@ -407,37 +425,6 @@ describe("the Window", () => {
     expect(projects[0]?.sessions).toHaveLength(2);
     expect(address()).toBe(addressOf(await hostIdOf(host), projects[0]?.sessions[1] ?? ""));
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
-  });
-
-  it("shows the Session its address names, also after a reload, though another changed later", async () => {
-    const host = await startHost();
-    const [older] = await startSessions(host, [app, site]);
-    const named = addressOf(await hostIdOf(host), older?.id ?? "");
-
-    const { address, reload, window } = openWindow(named);
-    await expect.element(openProjectIn(window)).toHaveTextContent("app");
-    await reload();
-
-    await expect.element(openProjectIn(window)).toHaveTextContent("app");
-    expect(address()).toBe(named);
-  });
-
-  it("opens the Session that changed last when its address names none, also after a fresh start", async () => {
-    const host = await startHost();
-    const sessions = await startSessions(host, [app, site, app]);
-    const hostId = await hostIdOf(host);
-    const latest = addressOf(hostId, sessions[2]?.id ?? "");
-
-    const first = openWindow();
-    await expect.element(openProjectIn(first.window)).toHaveTextContent("app");
-    expect(first.address()).toBe(latest);
-
-    await commands.stopHost(host.url);
-    await startHost({ dataFolder: host.dataFolder });
-    const again = openWindow();
-
-    await expect.element(openProjectIn(again.window)).toHaveTextContent("app");
-    expect(again.address()).toBe(latest);
   });
 
   it("files a Session under its Host: an address naming it under another Host opens this Host's latest", async () => {
@@ -2321,6 +2308,134 @@ const textOfAnswer = (items: ReadonlyArray<SessionItem>) => {
 };
 
 const itemIdsOf = (saved: SavedSession | undefined) => saved?.items.map((item) => item.id);
+
+// Starts a Session in each folder, in that order, each a second after the one before, so that
+// the last has the newest activity.
+const startSessionsInTurn = async (host: RunningHost, folders: ReadonlyArray<string>) => {
+  const started = [];
+  for (const folder of folders) {
+    await commands.advanceClock(host.url, 1000);
+    started.push(...(await startSessions(host, [folder])));
+  }
+  return started;
+};
+
+describe("the Window at start", () => {
+  it("opens the Session with the newest activity when neither its address nor its browser storage names one", async () => {
+    const host = await startHost();
+    const sessions = await startSessionsInTurn(host, [app, site, app]);
+
+    const { address, window } = openWindow();
+
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    expect(address()).toBe(addressOf(await hostIdOf(host), sessions[2]?.id ?? ""));
+  });
+
+  it("opens at a fresh start the Session that was open before, also when another has newer activity; opening another keeps it at once, and the next start opens that one", async () => {
+    const host = await startHost();
+    const [inApp, inSite] = await startSessionsInTurn(host, [app, site]);
+    const hostId = await hostIdOf(host);
+    const first = openWindow();
+    await expect.element(openProjectIn(first.window)).toHaveTextContent("site");
+    await switchTo(first.window, "app");
+
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder });
+    const restarted = openWindow();
+
+    await expect.element(openProjectIn(restarted.window)).toHaveTextContent("app");
+    expect(restarted.address()).toBe(addressOf(hostId, inApp?.id ?? ""));
+    await switchTo(restarted.window, "site");
+    const again = openWindow();
+    await expect.element(openProjectIn(again.window)).toHaveTextContent("site");
+    expect(again.address()).toBe(addressOf(hostId, inSite?.id ?? ""));
+  });
+
+  it("opens the Session its address names, as after a reload, whatever its browser storage names and though another changed later", async () => {
+    const host = await startHost();
+    const [older] = await startSessionsInTurn(host, [app, site]);
+    const named = addressOf(await hostIdOf(host), older?.id ?? "");
+    const first = openWindow();
+    await expect.element(openProjectIn(first.window)).toHaveTextContent("site");
+
+    const { address, reload, window } = openWindow(named);
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    await reload();
+
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    expect(address()).toBe(named);
+  });
+
+  it("passes over a Session its browser storage names that the list does not hold and opens the one with the newest activity; with no Session at all, none is open", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const hostId = await hostIdOf(host);
+    const first = openWindow();
+    await expect.element(openProjectIn(first.window)).toHaveTextContent("app");
+    await commands.stopHost(host.url);
+    // A Host of the same id whose Data Folder holds other Sessions.
+    const other = await startHost();
+    const [, latest] = await startSessionsInTurn(other, [app, site]);
+    await commands.stopHost(other.url);
+    const same = await startHost({
+      dataFolder: (await commands.copyDataFolder(other.dataFolder, hostId)).dataFolder,
+    });
+
+    const { address, window } = openWindow();
+
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    expect(address()).toBe(addressOf(hostId, latest?.id ?? ""));
+    await commands.stopHost(same.url);
+    // A Host of the same id with a Project and no Session.
+    const empty = await startHost();
+    await askHost(empty, (client) => client.ProjectForFolder({ folder: app }));
+    await commands.stopHost(empty.url);
+    await startHost({
+      dataFolder: (await commands.copyDataFolder(empty.dataFolder, hostId)).dataFolder,
+    });
+    const none = openWindow();
+    await expect.element(none.window.getByText(text("frame.noSessionOpen"))).toBeVisible();
+    expect(none.address()).toBe("");
+  });
+
+  it("keeps the open Session filed under its Host: a Host with another id that holds the same Sessions does not use that entry, and does not lose it", async () => {
+    const host = await startHost();
+    const [older, newer] = await startSessionsInTurn(host, [app, site]);
+    const hostId = await hostIdOf(host);
+    const first = openWindow();
+    await expect.element(openProjectIn(first.window)).toHaveTextContent("site");
+    await switchTo(first.window, "app");
+    await commands.stopHost(host.url);
+    const copy = await commands.copyDataFolder(host.dataFolder);
+    const other = await startHost({ dataFolder: copy.dataFolder });
+
+    const onOther = openWindow();
+
+    await expect.element(openProjectIn(onOther.window)).toHaveTextContent("site");
+    expect(onOther.address()).toBe(addressOf(copy.hostId, newer?.id ?? ""));
+    await commands.stopHost(other.url);
+    await startHost({ dataFolder: host.dataFolder });
+    const back = openWindow();
+    await expect.element(openProjectIn(back.window)).toHaveTextContent("app");
+    expect(back.address()).toBe(addressOf(hostId, older?.id ?? ""));
+  });
+
+  it("opens the Session with the newest activity, and another with a click, when its browser storage can be neither read nor written", async () => {
+    const host = await startHost();
+    const [older] = await startSessionsInTurn(host, [app, site]);
+    shell.storageBreaks = true;
+    const first = openWindow();
+    await expect.element(openProjectIn(first.window)).toHaveTextContent("site");
+
+    await switchTo(first.window, "app");
+
+    expect(first.address()).toBe(addressOf(await hostIdOf(host), older?.id ?? ""));
+    // The page shares the browser storage of the journeys' page, where nothing was kept.
+    expect(localStorage.length).toBe(0);
+    const again = openWindow();
+    await expect.element(openProjectIn(again.window)).toHaveTextContent("site");
+  });
+});
 
 describe("several Sessions at once", () => {
   it("streams an answer in the open Session while the other's row shows Working; after switching back and forth each shows its whole Session Record, with no item twice and none missing, and a Turn that still runs goes on streaming", async () => {

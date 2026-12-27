@@ -7,6 +7,7 @@ import { Atom } from "effect/reactivity";
 
 import type { ProjectId } from "../shapes.ts";
 import type { SessionRef } from "./held.ts";
+import { BrowserStorage } from "./browser-storage.ts";
 import { Notifier } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
@@ -18,7 +19,7 @@ import { connecting, WindowClient } from "./window.ts";
  */
 export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
   Layer.provide(Notifier.ofShell),
-  Layer.provide([Shell.ofPage, PageAddress.browser]),
+  Layer.provide([Shell.ofPage, PageAddress.browser, BrowserStorage.browser]),
 );
 
 /** The Window's state and what the user can ask of it, as atoms. */

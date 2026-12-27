@@ -1,7 +1,8 @@
 /**
  * The Window's state and what the frame of the interface does with it: connecting to the
- * Host the Shell names, following its list of Projects and Sessions, opening the Session the
- * page's address names or the one with the newest activity, opening another Session, picking
+ * Host the Shell names, following its list of Projects and Sessions, opening at start the
+ * Session the page's address names, else the one its browser storage keeps for that Host,
+ * else the one with the newest activity, opening another Session and keeping it, picking
  * a folder, starting a new Session and renaming one; following whether the Window is
  * visible and in front, and telling the Host that the open Session was seen while it is;
  * and asking for a system notification for what the list reports while the Window is not in
@@ -32,6 +33,7 @@ import type {
   SessionRow,
   TurnId,
 } from "../shapes.ts";
+import { BrowserStorage } from "./browser-storage.ts";
 import { connectToHost, whileConnectionLost } from "./connection.ts";
 import type { HostClient } from "./connection.ts";
 import {
@@ -112,6 +114,19 @@ const sameSighting = (a: Option.Option<Sighting>, b: Option.Option<Sighting>): b
     ? sessionKey(a.value.ref) === sessionKey(b.value.ref) && a.value.endedTurn === b.value.endedTurn
     : Option.isNone(a) && Option.isNone(b);
 
+/**
+ * The Session the Window opens at start: the first of those named, in their order, that the
+ * list holds; else the one of the Host with the newest activity; else none.
+ */
+const openAtStart = (
+  held: Held,
+  hostId: HostId,
+  named: ReadonlyArray<SessionRef>,
+): Option.Option<SessionRef> =>
+  Option.fromUndefinedOr(named.find((ref) => Option.isSome(heldSession(held, ref)))).pipe(
+    Option.orElse(() => Option.map(latestSession(held, hostId), (session) => session.ref)),
+  );
+
 /** How long the Window waits for the Host to take a telling that a Session was seen. */
 const tellingLimit = Duration.seconds(10);
 
@@ -190,6 +205,7 @@ export class WindowClient extends Context.Service<
       const shell = yield* Shell;
       const notifier = yield* Notifier;
       const address = yield* PageAddress;
+      const storage = yield* BrowserStorage;
       const state = yield* SubscriptionRef.make(connecting);
       const connection = yield* Deferred.make<Connected>();
       // One thing the user asked for at a time, in the order asked.
@@ -197,6 +213,14 @@ export class WindowClient extends Context.Service<
       // One rename at a time, in the order asked, so that what the frame says of a rename is
       // about the last one answered.
       const renamesInTurn = yield* Semaphore.make(1);
+      // Each change of the open Session together with naming it in the address and keeping it
+      // in the browser storage, so that both always name the Session opened last.
+      const opening = yield* Semaphore.make(1);
+      const named = (open: Option.Option<SessionRef>) =>
+        Effect.andThen(
+          address.show(open),
+          Option.match(open, { onNone: () => Effect.void, onSome: storage.keepOpen }),
+        );
 
       // A Window whose Shell cannot tell whether it is in front is taken as not in front.
       const inFront = yield* SubscriptionRef.make(false);
@@ -222,18 +246,18 @@ export class WindowClient extends Context.Service<
       const notified = yield* Ref.make(noRequestsNotified);
 
       // Each update of the list is applied to what is held. The first one connects the
-      // Window and opens the Session the address names, if the list holds it, or else the one
-      // with the newest activity. A later one asks for the notifications it is worth while the
-      // Window is not in front.
+      // Window and opens the Session it opens at start, of those the address and the browser
+      // storage name. A later one asks for the notifications it is worth while the Window is
+      // not in front.
       const told = (
         connected: Connected,
         harness: HarnessDescription | null,
-        named: Option.Option<SessionRef>,
+        atStart: ReadonlyArray<SessionRef>,
         update: ListUpdate,
       ) =>
         Effect.gen(function* () {
           const { hostId } = connected;
-          const [first, before] = yield* SubscriptionRef.modify(
+          const changed = SubscriptionRef.modify(
             state,
             (
               current,
@@ -248,21 +272,19 @@ export class WindowClient extends Context.Service<
                 ];
               }
               const held = heldWith(nothingHeld, hostId, update);
-              const open = Option.filter(named, (ref) =>
-                Option.isSome(heldSession(held, ref)),
-              ).pipe(
-                Option.orElse(() =>
-                  Option.map(latestSession(held, hostId), (session) => session.ref),
-                ),
-              );
+              const open = openAtStart(held, hostId, atStart);
               return [
                 [Option.some(open), Option.none()],
                 { _tag: "Connected", hostId, harness, held, open, refusal: Option.none() },
               ];
             },
           );
+          const [first, before] = yield* opening.withPermit(
+            Effect.tap(changed, ([opened]) =>
+              Option.isSome(opened) ? named(opened.value) : Effect.void,
+            ),
+          );
           if (Option.isSome(first)) {
-            yield* address.show(first.value);
             yield* Deferred.succeed(connection, connected);
           }
           if (Option.isSome(before) && !(yield* SubscriptionRef.get(inFront))) {
@@ -276,11 +298,14 @@ export class WindowClient extends Context.Service<
       const connect = Effect.gen(function* () {
         const client = yield* connectToHost(yield* shell.hostAddress);
         const { harness, id: hostId } = yield* client.DescribeHost();
-        const named = yield* address.read;
+        const atStart = [
+          ...Option.toArray(yield* address.read),
+          ...Option.toArray(yield* storage.openSession(hostId)),
+        ];
         // Subscribed anew after a lost connection, which gives the whole list again.
         yield* client.OpenList().pipe(
           Stream.retry(whileConnectionLost),
-          Stream.runForEach((update) => told({ client, hostId }, harness, named, update)),
+          Stream.runForEach((update) => told({ client, hostId }, harness, atStart, update)),
         );
       }).pipe(
         Effect.catch((error) =>
@@ -314,23 +339,25 @@ export class WindowClient extends Context.Service<
       );
 
       // Opens the Session, holding with it what `hold` adds to what is held, and names it in
-      // the address once it is open.
+      // the address and keeps it in the browser storage once it is open.
       const show = (ref: SessionRef, hold: (held: Held) => Held = (held) => held) =>
-        Effect.flatMap(
-          SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] =>
-            current._tag === "Connected"
-              ? [
-                  true,
-                  {
-                    ...current,
-                    held: hold(current.held),
-                    open: Option.some(ref),
-                    refusal: Option.none(),
-                  },
-                ]
-              : [false, current],
+        opening.withPermit(
+          Effect.flatMap(
+            SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] =>
+              current._tag === "Connected"
+                ? [
+                    true,
+                    {
+                      ...current,
+                      held: hold(current.held),
+                      open: Option.some(ref),
+                      refusal: Option.none(),
+                    },
+                  ]
+                : [false, current],
+            ),
+            (shown) => (shown ? named(Option.some(ref)) : Effect.void),
           ),
-          (shown) => (shown ? address.show(Option.some(ref)) : Effect.void),
         );
 
       // A Session the Host started is shown at once, also before the list has told it.

@@ -17,8 +17,8 @@ import {
 } from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -48,6 +48,7 @@ export interface HostOptions {
 }
 
 interface Started {
+  readonly dataFolder: string;
   readonly runtime: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>;
   readonly scope: Scope.Closeable;
 }
@@ -66,6 +67,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
   const access = options.access ?? randomBytes(24).toString("base64url");
   const recording = options.recording === undefined ? plainTextAnswer : options.recording;
   const started: Started = {
+    dataFolder,
     runtime: ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" })),
     scope: Scope.makeUnsafe(),
   };
@@ -145,6 +147,34 @@ const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
   }
 };
 
+/**
+ * Copies a Data Folder of these tests, while no Host runs on it, into a new throwaway one
+ * whose Host has another id: the one named, or a new one. A Host started on the copy holds
+ * the same Projects and Sessions under that id. Answers the copy's folder and its Host's id.
+ */
+const copyDataFolder = async (
+  dataFolder: string,
+  hostId?: string,
+): Promise<{ readonly dataFolder: string; readonly hostId: string }> => {
+  if (!throwaway.has(dataFolder)) {
+    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
+  }
+  if ([...running.values()].some((started) => started.dataFolder === dataFolder)) {
+    throw new Error(`A Host still runs on ${dataFolder}.`);
+  }
+  const copy = await mkdtemp(join(tmpdir(), "dm-bench-window-test-"));
+  throwaway.add(copy);
+  await cp(dataFolder, copy, { recursive: true });
+  const id = hostId ?? randomUUID();
+  const db = new DatabaseSync(join(copy, databaseFileName));
+  try {
+    db.prepare("UPDATE host SET id = ?").run(id);
+  } finally {
+    db.close();
+  }
+  return { dataFolder: copy, hostId: id };
+};
+
 /** The browser commands of the Window's journeys. */
 export const hostCommands = {
   startHost: (_context: unknown, options?: HostOptions) => startHost(options),
@@ -159,4 +189,6 @@ export const hostCommands = {
     recordedSettings(recording ?? plainTextAnswer),
   saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
     saveItemOfUnknownKind(dataFolder, sessionId),
+  copyDataFolder: (_context: unknown, dataFolder: string, hostId?: string) =>
+    copyDataFolder(dataFolder, hostId),
 };
