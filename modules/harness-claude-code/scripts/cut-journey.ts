@@ -1,14 +1,3 @@
-/**
- * The journey of a Turn cut by the Host, against the real Claude Code, for the live check: a
- * Host on a throwaway Data Folder, a Project for an empty scratch folder and a Session on Full
- * access, a first message that Claude Code answers, then a task that runs a tool and writes
- * at length, which is cut early (once Claude Code took the message, while it still thinks) or
- * while its answer streams; cut either by the Host's own stop, with the Host in this process,
- * or by killing the Host's process, the Host program started as the Shell starts it. Then a
- * Host starts again on the same Data Folder, the journey reads the Session as it holds it and
- * sends a next message, which asks what came before, and follows it until its Turn ends. It
- * runs on real time and spends the user's usage.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -24,18 +13,15 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
-import { awaitGone, claudeProcesses, heldOf, stillRunning } from "./journey.ts";
+import { heldOf } from "./journey-steps.ts";
+import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 
-/** The file the cut task's tool call appends a line to, once each time it runs. */
 const markerFile = "redo-marker.txt";
 
-// A first message Claude Code answers, so that the Session has a place to resume at.
 const firstMessage = "Remember the code word lantern. Reply with the single word ok.";
 
-/** The task that is cut: a tool call that leaves a mark, then a long answer. */
 const cutTask = `Use the Bash tool once to run the command \`echo redone >> ${markerFile}\`. Then write a 1500-word essay on the history of version control.`;
 
-/** The message after the cut, which asks what came before without asking for any work. */
 const afterTheCut =
   "Do not use any tool. In one short sentence: what was the code word, and what was the last thing I asked you to do before this message?";
 
@@ -69,7 +55,6 @@ export interface CutJourneyResult {
   readonly leftAtTheEnd: ReadonlyArray<string>;
 }
 
-// Follows the Session until `done` holds for what it received, or three minutes are up.
 const followUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -95,7 +80,6 @@ const turnEnded = (turnOf: SessionItemId) => (updates: ReadonlyArray<SessionUpda
   return turnId !== undefined && turnId !== null && (turns.get(turnId)?.end ?? null) !== null;
 };
 
-// Whether the Turn of the message is due to be cut.
 const cutDue =
   (message: SessionItemId, when: CutJourneyOptions["when"]) =>
   (updates: ReadonlyArray<SessionUpdate>): boolean => {
@@ -118,9 +102,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-// Kills the process and waits until it has ended, a limited time only; a process that did not
-// end in that time stops the journey, which reads the Data Folder again only once its Host
-// is gone.
 const killed = (child: ChildProcess) =>
   Effect.callback<void>((resume) => {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -141,7 +122,6 @@ const killed = (child: ChildProcess) =>
     ),
   );
 
-// The address the Host program gives out, or its end before it gave one out.
 const addressOf = (child: ChildProcess) =>
   Effect.callback<string, HostProgramFailed>((resume) => {
     let told = "";
@@ -166,9 +146,6 @@ const addressOf = (child: ChildProcess) =>
     });
   });
 
-// The Host program, started as the Shell starts it, with its standard input on a pipe, tracked
-// from its start and killed, with the journey waiting until it has ended, when the scope
-// closes; its address once it gave it out, within a minute.
 const hostProgram = Effect.fnUntraced(function* (
   dataFolder: string,
   access: Redacted.Redacted<string>,
@@ -200,8 +177,16 @@ const hostProgram = Effect.fnUntraced(function* (
 });
 
 /**
- * Runs the journey against the Harness behind `sdk`, which the Host in this process uses; the
- * Host program uses the user's installed Claude Code itself.
+ * Runs the journey of a Turn cut by the Host, against the real Claude Code, for the live check: a
+ * Host on a throwaway Data Folder, a Project for an empty scratch folder and a Session on Full
+ * access, a first message that Claude Code answers, then a task that runs a tool and writes
+ * at length, which is cut early (once Claude Code took the message, while it still thinks) or
+ * while its answer streams; cut either by the Host's own stop, with the Host in this process,
+ * or by killing the Host's process, the Host program started as the Shell starts it. Then a
+ * Host starts again on the same Data Folder, the journey reads the Session as it holds it and
+ * sends a next message, which asks what came before, and follows it until its Turn ends. It
+ * runs on real time and spends the user's usage. The Host in this process uses the Harness
+ * behind `sdk`; the Host program uses the user's installed Claude Code itself.
  */
 export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
   sdk: AgentSdk,
@@ -218,7 +203,6 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
     modules: [claudeCodeAdapter({ sdk })],
   });
 
-  // The first Host's scope closes at the cut: the Host's own stop, or its process killed.
   const cutting = yield* Effect.scoped(
     Effect.gen(function* () {
       const url =
@@ -275,8 +259,6 @@ const millisOf = (date: DateTime.Utc | undefined): number =>
 
 type Check = readonly [string, boolean];
 
-// The cut Turn: cut where it was meant to be, its Claude Code gone, and ended as cut where its
-// last activity was saved.
 const cutTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
   const cutTurn = result.cut?.turns[1];
   const endedAt = millisOf(cutTurn?.end?.at);
@@ -311,8 +293,6 @@ const cutTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
-// The next message's Turn: completed in the same conversation, remembering the first message,
-// and doing nothing of the cut task again.
 const nextTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
   const cutTurn = result.cut?.turns[1];
   const next = result.after?.turns[2];

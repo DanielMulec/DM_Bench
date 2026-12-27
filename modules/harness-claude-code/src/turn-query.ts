@@ -1,9 +1,3 @@
-/**
- * Claude Code's Turn as the Agent SDK runs it: its query, the messages it delivers translated
- * into the reports of the Harness Contract, with the reports of the Turn's Harness Requests
- * beside them, and a query started again in a new conversation when Claude Code refuses to
- * resume the conversation at the place DM Bench kept.
- */
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, TurnStart } from "@dm-bench/core/host";
 import { HarnessMissing } from "@dm-bench/core/shapes";
@@ -18,9 +12,6 @@ import type { Translation } from "./translation.ts";
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
   Stream.make({ _tag: "TurnEnded", reason: "failed", message, stopReason: null, usage: null });
 
-// A Turn that could not start: Claude Code is missing, which the Harness Adapter found out
-// itself, so the Turn's end holds no words of Claude Code's and the diagnosis goes to the
-// log; or Claude Code failed to start, in its own words.
 const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<HarnessReport> =>
   error._tag === "AgentSdkFailed"
     ? failedTurn(error.message)
@@ -34,10 +25,7 @@ const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<Harnes
         } satisfies HarnessReport),
       );
 
-// The Turn's own start-up answer, which replaces what the Host kept, reported once, before the
-// reports of the first message Claude Code delivers after it, and so before the Turn's end. A
-// Turn whose Claude Code gives none, as one that does not start, leaves the kept one as it is.
-const withStartUp = (running: AgentQuery) => {
+const withStartUpAnswerOnce = (running: AgentQuery) => {
   let told = false;
   return (reports: ReadonlyArray<HarnessReport>): Stream.Stream<HarnessReport> =>
     Stream.unwrap(
@@ -64,9 +52,6 @@ export const interruptedTurn: HarnessReport = {
   usage: null,
 };
 
-// A Turn on a Harness Conversation that Claude Code already has resumes it where DM Bench saw
-// it last, so that what came after, such as a cut answer, is left behind. A Turn that starts
-// one gives it the Session's title, so that Claude Code makes no title of its own.
 const conversationOptions = (start: TurnStart) =>
   start.resume === null
     ? start.title === null
@@ -89,12 +74,6 @@ export interface TurnControls {
   readonly started: Deferred.Deferred<AgentQuery>;
 }
 
-// One query of Claude Code in the Turn, on the conversation the options name: its messages,
-// translated, up to Claude Code's refusal to resume the conversation at the place the options
-// name, which `refused` is told and which ends the query without a Turn's end. A stop
-// interrupts it, so that Claude Code keeps in its conversation that the user stopped it, and
-// the result that follows ends the Turn as interrupted. The query counts as started once
-// Claude Code has started its session, so that a query it refused to start is none.
 const claudeCodeQuery = (
   sdk: AgentSdk,
   start: TurnStart,
@@ -102,7 +81,7 @@ const claudeCodeQuery = (
   translation: Translation,
   { canUseTool, started, stop }: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
-  refused: () => void,
+  onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -115,13 +94,11 @@ const claudeCodeQuery = (
           ...pickedOptions(start.picks),
           canUseTool,
           includePartialMessages: true,
-          // A subagent's text and thinking too, not only its tool calls.
           forwardSubagentText: true,
-          // Claude Code sends the user's message back under the id it was handed in under; and
-          // it streams its thinking summarized, where under the Agent SDK it streams none of
-          // the text by default. Only the display is passed: the Agent SDK's `thinking` option
-          // with a display would also pass `--thinking=adaptive` and so turn thinking on over
-          // the user's own setting of it.
+          /* Claude Code sends the user's message back under the id it was handed in under (#38),
+             and streams its thinking summarized, where under the Agent SDK it streams none of
+             its text; the Agent SDK's `thinking` option with a display would also pass
+             `--thinking=adaptive` over the user's own setting (#52). */
           extraArgs: { "replay-user-messages": null, "thinking-display": "summarized" },
         },
       });
@@ -132,7 +109,7 @@ const claudeCodeQuery = (
         ),
         Effect.forkScoped,
       );
-      const startedUp = withStartUp(running);
+      const startedUp = withStartUpAnswerOnce(running);
       const place =
         conversation !== null && "resumeSessionAt" in conversation
           ? conversation.resumeSessionAt
@@ -143,7 +120,7 @@ const claudeCodeQuery = (
           begun ||= message.type === "system" && message.subtype === "init";
           const refusing = !begun && refusesPlace(message, place);
           if (refusing) {
-            refused();
+            onRefusedPlace();
           }
           return !refusing;
         }),
@@ -164,12 +141,21 @@ const claudeCodeQuery = (
     }),
   ).pipe(Stream.catch(notStarted));
 
-// Claude Code's Turn: its query, translated, with the reports of its Harness Requests beside
-// it. When Claude Code refuses to resume the conversation at the place DM Bench kept, as one
-// it never wrote to its file, it took none of the Turn's messages, and the Turn goes on in a
-// new conversation, so that the Session is never stuck on that place; what came before is
-// then left behind with the old one. Messages that end without a result after a stop end the
-// Turn as interrupted.
+/**
+ * Claude Code's Turn as the Agent SDK runs it: its query, the messages it delivers translated
+ * into the reports of the Harness Contract, with the reports of its Harness Requests beside
+ * them. A Turn on a Harness Conversation that Claude Code already has resumes it where DM Bench
+ * saw it last, so that what came after, such as a cut answer, is left behind; a Turn that
+ * starts one gives it the Session's title, so that Claude Code makes no title of its own. When
+ * Claude Code refuses to resume the conversation at the place DM Bench kept, as one it never
+ * wrote to its file, it took none of the Turn's messages, and the Turn goes on in a new
+ * conversation, so that the Session is never stuck on that place; what came before is then
+ * left behind with the old one. A stop interrupts the query, so that Claude Code keeps in its
+ * conversation that the user stopped it, and the result that follows ends the Turn as
+ * interrupted; messages that end without a result after a stop end it as interrupted too.
+ * Claude Code's start-up answer of the Turn is reported once, before the reports of the first
+ * message after it.
+ */
 export const claudeCodeTurn = (
   sdk: AgentSdk,
   start: TurnStart,

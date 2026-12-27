@@ -1,7 +1,3 @@
-/**
- * DM Bench's Permission Modes and Plan as Claude Code's own modes: the one place that knows
- * Claude Code's modes by name.
- */
 import type { PermissionMode as ClaudeCodeMode } from "@anthropic-ai/claude-agent-sdk";
 import type { TurnStart } from "@dm-bench/core/host";
 import type { PermissionMode } from "@dm-bench/core/shapes";
@@ -10,7 +6,6 @@ import type { PermissionMode } from "@dm-bench/core/shapes";
 export const settableModes = ["default", "acceptEdits", "auto", "bypassPermissions"] as const;
 export type SettableMode = (typeof settableModes)[number];
 
-// DM Bench's Permission Modes as Claude Code's own.
 const claudeCodeModes = {
   askForApproval: "default",
   acceptEdits: "acceptEdits",

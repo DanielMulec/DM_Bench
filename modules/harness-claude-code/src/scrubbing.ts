@@ -1,25 +1,16 @@
-/**
- * What a recording of the real Claude Code leaves out, because it tells about this Mac's
- * installation or account and not about the scratch folder, and what it says in place of
- * this Mac's paths. `scripts/record.ts` writes recordings with it, and a test checks every
- * committed recording against it. `recordings/README.md` has the way.
- */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 
 import type { Entry } from "./recordings.ts";
 
-// What a recording leaves out: what lists this Mac's hooks, Skills, Plugins and commands. The
-// account's usage and limits are left out too, apart from a limit that rejects the account.
-const leftOut = new Set([
+const kindsLeftOut = new Set([
   "system/hook_started",
   "system/hook_progress",
   "system/hook_response",
   "system/commands_changed",
 ]);
-// Of the first message, the fields that say what the conversation is.
-const keptOfInit = new Set([
+const initFieldsKept = new Set([
   "type",
   "subtype",
   "session_id",
@@ -31,7 +22,6 @@ const keptOfInit = new Set([
   "apiKeySource",
   "user_message_uuids",
 ]);
-// Of every message, the fields that tell about the account rather than the conversation.
 const accountFields = new Set(["credential_expires_at"]);
 
 const kindOf = (message: object): string => {
@@ -42,9 +32,6 @@ const kindOf = (message: object): string => {
 const withoutAccountFields = (message: object): object =>
   Object.fromEntries(Object.entries(message).filter(([key]) => !accountFields.has(key)));
 
-// Of a report of the account's limits, the one that rejects the account, which stops its
-// Turn, with no more than what tells that: the limit and when it resets. Every other report
-// is the account's own data.
 const rejectedLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }>) => {
   const { rateLimitType, resetsAt, status } = message.rate_limit_info;
   return status === "rejected"
@@ -63,33 +50,39 @@ const rejectedLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }
     : [];
 };
 
-// A message Claude Code delivered, as a recording writes it: without what is left out.
+const isStreamedToolInputPiece = (message: SDKMessage): boolean =>
+  message.type === "stream_event" &&
+  message.event.type === "content_block_delta" &&
+  message.event.delta.type === "input_json_delta";
+
 const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
   const kind = kindOf(message);
-  if (leftOut.has(kind) || leftOut.has(message.type)) {
+  if (kindsLeftOut.has(kind) || kindsLeftOut.has(message.type)) {
     return [];
   }
   if (message.type === "rate_limit_event") {
     return rejectedLimit(message);
   }
-  // The streamed pieces of a tool call's input: a path in them can be cut in two and so
-  // escape the replacement of paths. The whole input follows in the assistant message.
-  if (
-    message.type === "stream_event" &&
-    message.event.type === "content_block_delta" &&
-    message.event.delta.type === "input_json_delta"
-  ) {
+  if (isStreamedToolInputPiece(message)) {
     return [];
   }
   if (kind === "system/init") {
-    return [Object.fromEntries(Object.entries(message).filter(([key]) => keptOfInit.has(key)))];
+    return [Object.fromEntries(Object.entries(message).filter(([key]) => initFieldsKept.has(key)))];
   }
   return [withoutAccountFields(message)];
 };
 
 /**
- * A line of a recording as it is written: without what is left out, of a message delivered
- * to a query and of one delivered to a title call alike.
+ * A line of a recording as it is written, of a message delivered to a query and of one
+ * delivered to a title call alike: without what tells about this Mac's installation or account
+ * and not about the scratch folder. It leaves out what lists this Mac's hooks, Skills, Plugins
+ * and commands; the account's fields and its usage and limits, apart from a limit that rejects
+ * the account, which stops its Turn, of which it keeps the limit and when it resets; of the
+ * first message, every field but those that say what the conversation is; and the streamed
+ * pieces of a tool call's input, in which a path can be cut in two and so escape the
+ * replacement of paths, as the whole input follows in the assistant message.
+ * `scripts/record.ts` writes recordings with it, and a test checks every committed recording
+ * against it. `recordings/README.md` has the way.
  */
 export const tidied = (entry: Entry): ReadonlyArray<object> => {
   if ("out" in entry) {
@@ -130,9 +123,6 @@ export const replacements = (
   [homedir(), someonesHome] as const,
 ];
 
-// Paths that tell about a Mac or an account wherever a recording was made: a home folder
-// other than the one put in place of this Mac's, also as Claude Code names a folder after
-// it, the system's folders for temporary files, and Claude Code's with the account's number.
 const leakingPaths = [
   /\/Users\/(?!someone\b)[^/"\\\s]+/gu,
   /-Users-(?!someone\b)[a-zA-Z0-9]+/gu,
@@ -142,7 +132,12 @@ const leakingPaths = [
   /\/tmp\/claude-\d+/gu,
 ];
 
-/** The paths in the text of a recording that tell about the Mac it was made on. */
+/**
+ * The paths in the text of a recording that tell about the Mac it was made on, or about an
+ * account wherever it was made: a home folder other than the one put in place of this Mac's,
+ * also as Claude Code names a folder after it, the system's folders for temporary files, and
+ * Claude Code's with the account's number.
+ */
 export const leakedPaths = (text: string): ReadonlyArray<string> => [
   ...(homedir() !== someonesHome && homedir().length > 1 && text.includes(homedir())
     ? [homedir()]

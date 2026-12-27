@@ -1,8 +1,3 @@
-/**
- * Claude Code's Harness Options, read from its start-up answer: the Model and the thinking
- * level, which are Claude Code's effort levels of the Model picked. The one place that knows
- * how Claude Code names its Models and thinking levels and how a Turn is handed the picks.
- */
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { DeclaredOptions, OptionsAnswer } from "@dm-bench/core/host";
 import {
@@ -17,18 +12,20 @@ import type { StartUpAnswer } from "./agent-sdk.ts";
 
 type Model = StartUpAnswer["models"][number];
 
-// Claude Code's entry for the Model it picks itself, which DM Bench's Default stands for: it
-// is not offered as a Model of its own, and its thinking levels are those of Default.
-const defaultModel = "default";
+const modelClaudeCodePicksItself = "default";
 
-// The effort levels the Agent SDK takes; a level Claude Code names beyond them is not offered.
-const effortLevels: ReadonlyArray<EffortLevel> = ["low", "medium", "high", "xhigh", "max"];
+const effortLevelsTheAgentSdkTakes: ReadonlyArray<EffortLevel> = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
 
 const isEffortLevel = (level: string): level is EffortLevel =>
-  effortLevels.some((known) => known === level);
+  effortLevelsTheAgentSdkTakes.some((known) => known === level);
 
-// The Permission Mode that is Claude Code's auto mode, which a Model reports it can run.
-const autoMode: PermissionMode = "approveForMe";
+const claudeCodesAutoMode: PermissionMode = "approveForMe";
 
 const thinkingLevelsOf = (model: Model | undefined): ReadonlyArray<EffortLevel> =>
   (model?.supportedEffortLevels ?? []).filter(isEffortLevel);
@@ -41,8 +38,8 @@ const thinkingLevelsOf = (model: Model | undefined): ReadonlyArray<EffortLevel> 
  * Model that does not report that it can run auto mode.
  */
 export const optionsAnswerOf = (answer: StartUpAnswer): OptionsAnswer => {
-  const models = answer.models.filter(({ value }) => value !== defaultModel);
-  const onDefault = answer.models.find(({ value }) => value === defaultModel);
+  const models = answer.models.filter(({ value }) => value !== modelClaudeCodePicksItself);
+  const onDefault = answer.models.find(({ value }) => value === modelClaudeCodePicksItself);
   return {
     declare: (picks: OptionPicks): DeclaredOptions => {
       const picked = picks[modelOption];
@@ -71,7 +68,8 @@ export const optionsAnswerOf = (answer: StartUpAnswer): OptionsAnswer => {
                 }),
               ]),
         ],
-        unsupportedModes: model === undefined || model.supportsAutoMode === true ? [] : [autoMode],
+        unsupportedModes:
+          model === undefined || model.supportsAutoMode === true ? [] : [claudeCodesAutoMode],
       };
     },
   };

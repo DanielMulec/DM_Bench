@@ -43,34 +43,8 @@ const switchedOff = (rules: ReadonlyArray<string>): Rules =>
 // product's code covers.
 const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
 
-// The ratchet of the Spec 3 retro (#52): the files not yet split below the line limit or
-// cleaned of comments, each list emptied by the track that owns it and then removed.
-const overTheLineLimit = [
-  "modules/harness-*/scripts/journey.ts",
-  "modules/harness-*/scripts/live-check.ts",
-  "modules/harness-*/src/recordings.ts",
-  "modules/harness-*/src/translation.ts",
-];
-const commentsNotYetCleanInCore: ReadonlyArray<string> = [];
-const commentsNotYetCleanInHarness: ReadonlyArray<string> = [
-  "modules/harness-*/scripts/cut-journey.ts",
-  "modules/harness-*/scripts/journey.ts",
-  "modules/harness-*/scripts/live-check.ts",
-  "modules/harness-*/scripts/record.ts",
-  "modules/harness-*/src/agent-sdk.ts",
-  "modules/harness-*/src/file-change.ts",
-  "modules/harness-*/src/host.ts",
-  "modules/harness-*/src/modes.ts",
-  "modules/harness-*/src/options.ts",
-  "modules/harness-*/src/orphan-guard.ts",
-  "modules/harness-*/src/permission-detail.ts",
-  "modules/harness-*/src/prompt.ts",
-  "modules/harness-*/src/recordings.ts",
-  "modules/harness-*/src/resume-position.ts",
-  "modules/harness-*/src/scrubbing.ts",
-  "modules/harness-*/src/translation.ts",
-  "modules/harness-*/src/turn-query.ts",
-];
+// The ratchet of the Spec 3 retro (#52): the files whose comments are not yet clean, emptied
+// by the track that owns them and then removed.
 const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "modules/session-view/src/client/session-atoms.ts",
   "modules/session-view/src/client/shown-session.ts",
@@ -207,18 +181,14 @@ export default defineConfig({
         files: ["packages/ui/**"],
         rules: switchedOff(["dm-bench/no-raw-form-controls", "dm-bench/token-colours-only"]),
       },
-      ...(overTheLineLimit.length > 0
-        ? [{ files: overTheLineLimit, rules: switchedOff(["eslint/max-lines"]) }]
+      ...(commentsNotYetCleanElsewhere.length > 0
+        ? [
+            {
+              files: [...commentsNotYetCleanElsewhere],
+              rules: switchedOff(["dm-bench/restricted-comments"]),
+            },
+          ]
         : []),
-      ...[
-        commentsNotYetCleanInCore,
-        commentsNotYetCleanInHarness,
-        commentsNotYetCleanElsewhere,
-      ].flatMap((files) =>
-        files.length > 0
-          ? [{ files: [...files], rules: switchedOff(["dm-bench/restricted-comments"]) }]
-          : [],
-      ),
       {
         // No test waits on real time, as a trial: in the test files and their support files.
         files: testFiles,

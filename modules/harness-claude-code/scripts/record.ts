@@ -1,31 +1,3 @@
-/**
- * Makes a recording of the real Claude Code: `node scripts/record.ts <name> [--mode <mode>]
- * [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn]
- * [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words
- * <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer]
- * [--then-stop]] [--await-title] <message>…`, run from this package on a Mac where Claude
- * Code is signed in. It runs the journey of the live check, which first takes Claude Code's
- * start-up answer, with the messages, one Turn each in one Session set to the Permission Mode
- * `--mode` names, with Plan on when `--plan` is given, picking the Model and thinking level
- * `--model` and `--thinking` name as Claude Code names them, and with each `--ask`
- * rule in the scratch folder's own settings of Claude Code, the first stopped by the user
- * while its answer streams when `--stop-first-turn` is given, the Harness Conversation's own
- * file moved away before the second message when `--lose-conversation` is given, the first
- * Harness Request answered as the first `--answer` says, each later one as the next, and the
- * rest as the last (a denial and keeping on planning with the words given, picking with the
- * words as the own answer to the last question), each after it waited `--answer-after`
- * seconds when that is given, with `--send-while-running` a message sent into the first Turn
- * once a tool call of it runs, or with `--when answer` once its answer streams, and the Turn
- * stopped once that message is saved when `--then-stop` is given, on the cheapest Model, with
- * `--await-title` the Host kept until Claude Code made the title for the first message, and
- * writes what the Harness Adapter
- * handed to the Agent SDK and what the Agent SDK delivered, the title call's too, with the
- * title a new conversation was started with and each name written into one, to
- * `recordings/<name>.jsonl`,
- * without what tells about this Mac's installation or account. It names the plan files Claude
- * Code wrote into its own folder of plans meanwhile, to be removed. `recordings/README.md`
- * has the way.
- */
 import { NodeRuntime } from "@effect/platform-node";
 import { Console, Data, DateTime, Duration, Effect, Schema } from "effect";
 import { writeFileSync } from "node:fs";
@@ -40,16 +12,16 @@ import { picksOf } from "../src/options.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
-import { cheapestModel, liveJourney, titlesOf, watchPlans } from "./journey.ts";
-import type { JourneyOptions, RequestReply } from "./journey.ts";
+import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
+import { titlesOf } from "./journey-steps.ts";
+import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
   "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] <message> [<message>…]";
 
-// The replies the recorder takes, by the name `--answer` gives them.
-const replies = {
+const repliesByAnswerName = {
   allow: "allow",
   deny: "deny",
   approve: "approve",
@@ -60,13 +32,8 @@ const replies = {
 
 const Reply = Schema.Literals(["allow", "deny", "approve", "keep-planning", "pick", "stop"]);
 
-// The replies that take words.
-const withWords: ReadonlySet<string> = new Set(["deny", "keep-planning", "pick"]);
+const answersThatTakeWords: ReadonlySet<string> = new Set(["deny", "keep-planning", "pick"]);
 
-// The recording's name, which names its file, its messages, the Session's Permission Mode and
-// Plan, the rules that ask, whether the first Turn is stopped, whether the Harness
-// Conversation's own file is moved away before the second message, and how the Harness
-// Requests are answered.
 const RecordArguments = Schema.Struct({
   name: Schema.String.check(
     Schema.makeFilter(
@@ -100,7 +67,7 @@ const RecordArguments = Schema.Struct({
     if (loseConversation && messages.length < 2) {
       return "--lose-conversation needs a second message, which resumes the lost conversation";
     }
-    if (words !== undefined && !answers.some((answer) => withWords.has(answer))) {
+    if (words !== undefined && !answers.some((answer) => answersThatTakeWords.has(answer))) {
       return "--words goes with --answer deny, keep-planning or pick";
     }
     return answerAfter === undefined || answers.length > 0 || "--answer-after goes with --answer";
@@ -153,8 +120,6 @@ const readArguments = Effect.try(() =>
   Effect.mapError(() => new Usage({ message: usage })),
 );
 
-// The message sent into the first Turn while it runs, once a tool call runs unless `--when`
-// names the answer, and whether the Turn is stopped then; none when none is named.
 const sentIntoOf = (
   text: string | undefined,
   when: "tool" | "answer" | undefined,
@@ -164,7 +129,6 @@ const sentIntoOf = (
     ? undefined
     : { text, when: when === "answer" ? "answerStreams" : "toolRuns", thenStop };
 
-// What a recording's first line says of the message sent into the first Turn, if one was.
 const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
   sentInto === undefined
     ? null
@@ -176,7 +140,6 @@ const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
         },
       };
 
-// What a recording's first line says of how its Turns were run, beside its messages.
 const aboutTheRun = (run: {
   readonly stopFirstTurn: boolean;
   readonly loseConversation: boolean;
@@ -212,7 +175,6 @@ const program = Effect.gen(function* () {
   } = yield* readArguments;
   const sentInto = sentIntoOf(sendWhileRunning, when, thenStop);
   const picks = picksOf({ model, effort: thinking });
-  // The cheapest Model, unless the one who records names another.
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
   const plansWritten = watchPlans();
@@ -224,7 +186,7 @@ const program = Effect.gen(function* () {
       ...(askRules.length === 0 ? null : { askRules }),
       stopFirstTurn,
       loseConversation,
-      replies: answers.map((answer) => replies[answer]),
+      replies: answers.map((answer) => repliesByAnswerName[answer]),
       ...(words === undefined ? null : { words }),
       ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
       sendWhileRunning: sentInto,
@@ -232,7 +194,6 @@ const program = Effect.gen(function* () {
     }),
   );
   const plansLeft = plansWritten();
-  // The first message's title, then the one Claude Code made, when it came.
   const titleCame = titlesOf(result.rowsTold).length >= 2;
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
