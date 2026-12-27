@@ -70,7 +70,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "packages/ui/src/diff.tsx",
   "packages/ui/src/highlight.ts",
   "packages/ui/src/message-scroller.tsx",
-  "packages/ui/src/spinner.tsx",
   "packages/ui/src/switch.tsx",
   "packages/ui/src/trace.tsx",
   "programs/shell/src/development-app.ts",
