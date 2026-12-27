@@ -1,9 +1,3 @@
-/**
- * The Client's connection to a Host: one WebSocket that carries Effect RPC, with the
- * connection's version and the Client's access on the connection and on every request.
- *
- * It runs in a browser page as in Node, through the global WebSocket, and holds no React.
- */
 import { Duration, Effect, Layer, Redacted, Schedule } from "effect";
 import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
@@ -25,7 +19,11 @@ export interface HostAddress {
   readonly access: Redacted.Redacted<string>;
 }
 
-/** Connects to a Host. The connection closes with the scope. */
+/**
+ * Connects to a Host: one WebSocket that carries Effect RPC (ADR 0008), with the connection's
+ * version and the Client's access on the connection and on every request. It runs in a
+ * browser page as in Node, through the global WebSocket. The connection closes with the scope.
+ */
 export const connectToHost = Effect.fnUntraced(function* (address: HostAddress) {
   const access = Redacted.value(address.access);
   const connection = Layer.mergeAll(
@@ -48,11 +46,8 @@ export const connectToHost = Effect.fnUntraced(function* (address: HostAddress) 
 
 export type HostClient = Effect.Success<ReturnType<typeof connectToHost>>;
 
-/** How often a Client subscribes again while its connection is lost. */
 const resubscribeInterval = Duration.millis(250);
 
-// The connection's own failure: the Host could not be reached, or the connection was lost.
-// A defect of the protocol, such as an answer that cannot be read, is no such failure.
 const isConnectionLost = (error: unknown): boolean =>
   typeof error === "object" &&
   error !== null &&
@@ -67,7 +62,8 @@ const isConnectionLost = (error: unknown): boolean =>
 
 /**
  * The schedule on which a subscription is made again after the connection was lost, as
- * soon as it is back; any other failure ends it.
+ * soon as it is back: the Host could not be reached, or the connection was lost. Any other
+ * failure ends it, also a defect of the protocol, such as an answer that cannot be read.
  */
 export const whileConnectionLost = Schedule.spaced(resubscribeInterval).pipe(
   Schedule.while(({ input }: { readonly input: unknown }) => isConnectionLost(input)),

@@ -104,13 +104,11 @@ export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => (
   lastSeen: row.lastSeen,
 });
 
-// What the Host answered with that the list has not told, of the Projects held.
 const stillAnswered = (
   answered: ReadonlyMap<string, HeldProject>,
   projects: ReadonlyMap<string, HeldProject>,
 ) => new Map([...answered].filter(([key]) => !projects.has(key)));
 
-/** Holds a Session's row, in place of the one held before. */
 const holdRow = (held: Held, session: HeldSession): Held => ({
   ...held,
   sessions: new Map([...held.sessions, [sessionKey(session.ref), session]]),
@@ -198,7 +196,6 @@ export const heldProject = (held: Held, ref: ProjectRef): Option.Option<HeldProj
 const newestFirst = (a: HeldSession, b: HeldSession): number =>
   DateTime.toEpochMillis(b.lastActivity) - DateTime.toEpochMillis(a.lastActivity);
 
-// Of the Sessions held that `counts`, the one with the newest activity.
 const newestOf = (
   held: Held,
   counts: (session: HeldSession) => boolean,
@@ -209,7 +206,6 @@ const newestOf = (
 export const latestSession = (held: Held, hostId: HostId): Option.Option<HeldSession> =>
   newestOf(held, (session) => session.ref.hostId === hostId);
 
-/** The Session of the Project with the newest activity, if the Project has any. */
 const latestSessionIn = (held: Held, project: ProjectRef): Option.Option<HeldSession> =>
   newestOf(held, (session) => projectKey(session.project) === projectKey(project));
 

@@ -1,9 +1,3 @@
-/**
- * DM Bench's own settings, as the Core keeps them in the one row of its database that holds
- * them, and the subscription to them that Clients make: the settings at subscribe, then again
- * after every change. They are the same for every Client; no device keeps a copy that could
- * differ (ADR 0005).
- */
 import { Context, Effect, Layer, PubSub, Schema, Semaphore, Stream } from "effect";
 import { SqlSchema } from "effect/sql";
 
@@ -13,14 +7,22 @@ import type { BenchSettingsChange } from "./shapes.ts";
 
 const SettingsInDatabase = Schema.Struct({ notifications: Schema.Literals([0, 1]) });
 
+/**
+ * DM Bench's own settings, as the Core keeps them in the one row of its database that holds
+ * them, the same for every Client; no device keeps a copy that could differ (ADR 0005).
+ */
 export class BenchSettingsStore extends Context.Service<
   BenchSettingsStore,
   {
-    /** DM Bench's own settings, then again after every change of them. */
+    /**
+     * DM Bench's own settings, then again after every change of them; no change falls between
+     * the settings first read and the later ones.
+     */
     readonly open: Stream.Stream<BenchSettings>;
     /**
-     * Saves the change and tells every subscribed Client the settings after it. A change that
-     * names only values the settings already have saves and tells nothing.
+     * Saves the change and tells every subscribed Client the settings after it, one change at
+     * a time in the order saved, also when whoever asked is interrupted. A change that names
+     * only values the settings already have saves and tells nothing.
      */
     readonly change: (change: BenchSettingsChange) => Effect.Effect<void>;
   }
@@ -30,7 +32,6 @@ export class BenchSettingsStore extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* Database;
       const told = yield* PubSub.unbounded<BenchSettings>();
-      // One change at a time, told in the order saved; a subscribe reads under it too.
       const lock = yield* Semaphore.make(1);
 
       const saved = SqlSchema.findOne({
@@ -43,8 +44,6 @@ export class BenchSettingsStore extends Context.Service<
         (row) => new BenchSettings({ notifications: row.notifications === 1 }),
       ).pipe(Effect.orDie);
 
-      // Subscribed and read under the lock, so that every change told later is newer than
-      // the settings read.
       const open: Stream.Stream<BenchSettings> = Stream.unwrap(
         lock.withPermit(
           Effect.gen(function* () {
@@ -55,8 +54,6 @@ export class BenchSettingsStore extends Context.Service<
         ),
       );
 
-      // The settings are read and written under the lock, and what is told is what was saved,
-      // also when whoever asked is interrupted.
       const change = (asked: BenchSettingsChange) =>
         lock.withPermit(
           Effect.uninterruptible(

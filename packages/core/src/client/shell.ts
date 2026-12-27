@@ -1,15 +1,13 @@
-/**
- * The channel between the Window and the Shell. It carries only what exists on the Host
- * machine alone: the Host's address with the Window's access, the folder picker, whether the
- * Window is visible and in front, and system notifications with the clicks on them (ADR
- * 0005). Nothing about a Project, a Session or a Harness goes through it: a notification is a
- * text the Client made and a tag it hands back, and the Shell acts on neither.
- */
 import { Cause, Context, Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
 
 import type { HostAddress } from "./connection.ts";
 
-/** The channel as the Shell offers it to the Window's page. */
+/**
+ * The channel between the Window and the Shell, as the Shell offers it to the Window's page.
+ * It carries only what exists on the Host machine alone (ADR 0005). Nothing about a Project,
+ * a Session or a Harness goes through it: a notification is a text the Client made and a tag
+ * it hands back, and the Shell acts on neither.
+ */
 export interface ShellChannel {
   /** The Host's address, such as `ws://127.0.0.1:4100/connection`, with the Window's access. */
   readonly hostAddress: () => Promise<{ readonly url: string; readonly access: string }>;
@@ -108,9 +106,6 @@ export class Shell extends Context.Service<
   });
 }
 
-// What the Shell tells without being asked, through a channel's follow: each told value is
-// checked as it arrives, and one that is not what `is` takes ends the stream there; of
-// checked values that wait, the newest are kept.
 const followed = <A>(
   follow: (listener: (told: unknown) => void) => () => void,
   is: (told: unknown) => told is A,
