@@ -1986,7 +1986,7 @@ const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: str
 // The recording of a first message with the answer of its title call, and the title the
 // Harness made in it.
 const titleCall = "title-call";
-const madeTitle = "Cat Learns Bread Baking";
+const madeTitle = "Cat Learns to Bake Bread";
 
 // The open Session's title above the main area.
 const headIn = (window: FrameLocator) =>

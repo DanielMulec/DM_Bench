@@ -3,12 +3,7 @@
  * through the Agent SDK for TypeScript, on whatever it is signed in with, and never reads,
  * stores or forwards a credential (ADR 0017).
  */
-import type {
-  CanUseTool,
-  PermissionResult,
-  SDKResultMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, PermissionResult, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   HarnessAdapter,
   HarnessReport,
@@ -21,7 +16,7 @@ import type {
 } from "@dm-bench/core/host";
 import { HarnessMissing, takesKindOf } from "@dm-bench/core/shapes";
 import type { QuestionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
-import { Deferred, Duration, Effect, Option, Queue, Stream } from "effect";
+import { Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import type { UUID } from "node:crypto";
 import { homedir } from "node:os";
 
@@ -577,13 +572,35 @@ const titleOptions = (instruction: string) =>
     persistSession: false,
   }) satisfies OnceParams["options"];
 
-// The words of a title call's result that is not a title: Claude Code's error.
-const resultError = (result: SDKResultMessage): string =>
-  result.subtype === "success"
-    ? result.result
-    : result.errors.join("\n") || `Claude Code ended the title call with ${result.subtype}.`;
+/**
+ * What the Harness Adapter reads of the result Claude Code gives a title call, checked where it
+ * enters: whether it succeeded, its text, and its errors.
+ */
+const TitleResult = Schema.Struct({
+  subtype: Schema.String,
+  is_error: Schema.Boolean,
+  result: Schema.optionalKey(Schema.String),
+  errors: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
+const decodeTitleResult = Schema.decodeUnknownEffect(TitleResult);
 
 const titleNotMade = (message: string): TitleNotMade => ({ _tag: "TitleNotMade", message });
+
+// The title Claude Code's result gives, or Claude Code's own words on why it gives none.
+const titleOf = (result: typeof TitleResult.Type): Effect.Effect<string, TitleNotMade> => {
+  if (result.subtype === "success" && !result.is_error && result.result !== undefined) {
+    return Effect.succeed(result.result);
+  }
+  const words = result.subtype === "success" ? result.result : result.errors?.join("\n");
+  return Effect.fail(
+    titleNotMade(
+      words === undefined || words === ""
+        ? `Claude Code ended the title call with ${result.subtype}.`
+        : words,
+    ),
+  );
+};
 
 // A title for the first message, as Claude Code's small Model answers DM Bench's instruction in
 // a Claude Code process of its own, through the Agent SDK. Interrupting it closes the query,
@@ -604,10 +621,12 @@ const makeTitle =
         if (Option.isNone(result)) {
           return yield* Effect.fail(titleNotMade("Claude Code gave no result to the title call."));
         }
-        if (result.value.subtype !== "success" || result.value.is_error) {
-          return yield* Effect.fail(titleNotMade(resultError(result.value)));
-        }
-        return result.value.result;
+        const read = yield* decodeTitleResult(result.value).pipe(
+          Effect.mapError((issue) =>
+            titleNotMade(`Claude Code's result to the title call: ${issue.message}`),
+          ),
+        );
+        return yield* titleOf(read);
       }),
     ).pipe(
       Effect.catchTags({

@@ -4578,7 +4578,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
 
         const made = recordedTitleOf(titleCall);
-        assert.strictEqual(made, "Cat Learns Bread Baking");
+        assert.strictEqual(made, "Cat Learns to Bake Bread");
         assert.deepStrictEqual(rowsOf(sessionId, atMessage), [
           { tag: "SessionRowChanged", title: cutShort(message), at: sentAt },
         ]);
@@ -4648,6 +4648,8 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
           '\n  \n  "Bread   with\ta cat"  \nAnd a second line',
           "\u201cBrot backen\u201d",
           "'Tea' and 'cake'",
+          "'Baker's apprentice'",
+          "\u2018Baker\u2019s bread\u2019",
           `${"x".repeat(199)}🍞🍞`,
           '  ""  \n\n',
         ];
@@ -4662,6 +4664,8 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
           "Bread with a cat",
           "Brot backen",
           "'Tea' and 'cake'",
+          "Baker's apprentice",
+          "Baker\u2019s bread",
           `${"x".repeat(199)}🍞`,
           cutShort(recorded.message),
         ]);
@@ -4730,6 +4734,40 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
         assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "a made title that comes after the Turn ended takes the place of the first message cut short, and keeps the last activity of the Turn's end",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: gatedTitleCalls(replayRecording(titleCall), gate),
+          }),
+        );
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client, titleCall);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, recordedOf(titleCall).message);
+        yield* playToTheEnd(client, sessionId, follower);
+        const untilEnd = rowsOf(sessionId, yield* list.allSoFar);
+
+        yield* Deferred.succeed(gate, undefined);
+        yield* TestClock.adjust("1 minute");
+        const after = rowsOf(sessionId, yield* list.allSoFar);
+
+        const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
+        const endedAt = end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at);
+        assert.deepStrictEqual(untilEnd.at(-1), {
+          tag: "SessionRowChanged",
+          title: cutShort(recordedOf(titleCall).message),
+          at: endedAt,
+        });
+        assert.deepStrictEqual(after, [
+          { tag: "SessionRowChanged", title: recordedTitleOf(titleCall), at: endedAt },
+        ]);
       }),
   );
 

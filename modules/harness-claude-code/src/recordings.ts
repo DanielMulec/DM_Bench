@@ -383,7 +383,7 @@ const titleCallFor = (
   return call === undefined
     ? Effect.fail(
         new AgentSdkFailed({
-          message: `The recording ${name} holds no title call that asks ${JSON.stringify(asked)}.`,
+          message: `The recording ${name} holds no title call that asks the same.`,
         }),
       )
     : Effect.succeed(call);

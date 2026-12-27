@@ -39,7 +39,7 @@ import { picksOf } from "../src/options.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
-import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
+import { cheapestModel, liveJourney, titlesOf, watchPlans } from "./journey.ts";
 import type { JourneyOptions, RequestReply } from "./journey.ts";
 
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
@@ -180,14 +180,14 @@ const aboutTheRun = (run: {
   readonly stopFirstTurn: boolean;
   readonly loseConversation: boolean;
   readonly sentInto: JourneyOptions["sendWhileRunning"];
-  readonly awaitTitle: boolean;
+  readonly titleCame: boolean;
 }) => ({
   ...(run.stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
   ...(run.loseConversation
     ? { lost: "the Harness Conversation's own file, before the second message" }
     : null),
   ...aboutSentInto(run.sentInto),
-  ...(run.awaitTitle ? { title: "the Host kept until Claude Code made the title" } : null),
+  ...(run.titleCame ? { title: "the Host kept until Claude Code made the title" } : null),
 });
 
 const program = Effect.gen(function* () {
@@ -231,6 +231,8 @@ const program = Effect.gen(function* () {
     }),
   );
   const plansLeft = plansWritten();
+  // The first message's title, then the one Claude Code made, when it came.
+  const titleCame = titlesOf(result.rowsTold).length >= 2;
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
       ? [entry.out]
@@ -243,7 +245,7 @@ const program = Effect.gen(function* () {
     ...(plan ? { plan } : null),
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
-    ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, awaitTitle }),
+    ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, titleCame }),
     ...(answers.length === 0
       ? null
       : { requests: answers, ...(words === undefined ? null : { words }) }),
@@ -262,6 +264,9 @@ const program = Effect.gen(function* () {
   yield* Console.log(`Wrote ${lines.length} lines to ${file}.`);
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
+  }
+  if (awaitTitle && !titleCame) {
+    yield* Console.log("No title came for the first message: the recording holds no made title.");
   }
 });
 

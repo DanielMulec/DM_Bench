@@ -339,6 +339,11 @@ const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, sessionId:
   };
 });
 
+/** The titles the rows of a Session give, each once, in their order. */
+export const titlesOf = (rows: ReadonlyArray<SessionRow>): ReadonlyArray<string> => [
+  ...new Set(rows.flatMap(({ title }) => (title === null ? [] : [title]))),
+];
+
 // How long the journey waits for the made title: the Host's limit for the title call, with
 // some room.
 const titleWithin = Duration.seconds(60);
@@ -365,10 +370,9 @@ const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: S
     ),
     Effect.forkScoped,
   );
-  const titles = () => new Set(rows.flatMap(({ title }) => (title === null ? [] : [title])));
   const awaitTitle = Effect.fnUntraced(function* () {
     const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(titleWithin);
-    while (titles().size < 2 && (yield* Clock.currentTimeMillis) < until) {
+    while (titlesOf(rows).length < 2 && (yield* Clock.currentTimeMillis) < until) {
       yield* Effect.sleep("200 millis");
     }
   });

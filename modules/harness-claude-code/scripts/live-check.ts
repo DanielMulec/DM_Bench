@@ -18,10 +18,10 @@
  * two Sessions of one Project at once, two in each, and checks that both were answered, each
  * in its own Harness Conversation, which each Session's second Turn resumed, that each Claude
  * Code remembered only its own Session's first message, and that no Claude Code process is
- * left after the Host stopped. It checks that Claude Code made a title for the first message of
- * the two in one Session, on its small Model, in a title call of its own that saved no
- * conversation, and says what the call cost in time and usage. Each run but that of two
- * Sessions first
+ * left after the Host stopped. It checks that Claude Code made a title for a Session's first
+ * message, on its small Model, in a title call of its own that saved no conversation, while
+ * the first answer was still being written, and says what the call cost in time and usage.
+ * Each run but that of two Sessions first
  * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
@@ -40,7 +40,14 @@ import { join } from "node:path";
 import { agentSdk, smallModel } from "../src/host.ts";
 import { recordingThrough } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
-import { cheapestModel, heldOf, liveJourney, liveSessionsAtOnce, watchPlans } from "./journey.ts";
+import {
+  cheapestModel,
+  heldOf,
+  liveJourney,
+  liveSessionsAtOnce,
+  titlesOf,
+  watchPlans,
+} from "./journey.ts";
 import type { JourneyOptions, JourneyResult, SessionsAtOnceResult } from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
@@ -64,6 +71,10 @@ const rememberingIn = (word: string) => [
 const longTask = [
   "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
 ];
+
+// A first message whose answer streams for a while, beside which Claude Code makes its title.
+const titledTask =
+  "Write a short story of about three hundred words about a cat who learns to bake bread.";
 
 // A task the user stops while its answer streams, and a message after it that asks Claude
 // Code whether it knows it was stopped.
@@ -537,10 +548,20 @@ const titleCallsIn = (entries: ReadonlyArray<Entry>) => ({
   ),
 });
 
-// The titles the list told the Session, each once, in their order.
-const titlesTold = (result: JourneyResult): ReadonlyArray<string> => [
-  ...new Set(result.rowsTold.flatMap(({ title }) => (title === null ? [] : [title]))),
-];
+// Whether the list told the made title before the first Turn's end.
+const madeWhileRunning = (result: JourneyResult): boolean => {
+  const [firstTurn] = heldOf(result.updates).turns.values();
+  const end = firstTurn?.end;
+  if (end === null || end === undefined) {
+    return false;
+  }
+  const made = titlesOf(result.rowsTold)[1];
+  const madeAt = result.rowsTold.findIndex((row) => row.title === made);
+  const endAt = result.rowsTold.findIndex(
+    (row) => DateTime.toEpochMillis(row.lastActivity) >= DateTime.toEpochMillis(end.at),
+  );
+  return madeAt !== -1 && (endAt === -1 || madeAt < endAt);
+};
 
 // Claude Code makes a title for the first message in a title call of its own: on its small
 // Model, with no tools, saving no conversation, and the list tells it in place of the first
@@ -550,7 +571,7 @@ const titleChecks = (
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Check> => {
   const { asked, delivered } = titleCallsIn(entries);
-  const [cutShort, made] = titlesTold(result);
+  const [cutShort, made] = titlesOf(result.rowsTold);
   const results = delivered.flatMap((message) => (message.type === "result" ? [message] : []));
   const models = results.flatMap((message) => Object.keys(message.modelUsage));
   const conversations = [
@@ -568,7 +589,7 @@ const titleChecks = (
       asked.length === 1 &&
         asked.every(
           (call) =>
-            call.prompt === remembering[0] &&
+            call.prompt === titledTask &&
             call.model === smallModel &&
             call.tools?.length === 0 &&
             !call.persistSession,
@@ -580,7 +601,11 @@ const titleChecks = (
         made !== undefined &&
         made.trim().length > 0 &&
         made.length <= 200 &&
-        titlesTold(result).length === 2,
+        titlesOf(result.rowsTold).length === 2,
+    ],
+    [
+      "the made title came while the first answer was still being written",
+      madeWhileRunning(result),
     ],
     [
       `the title call ran on a ${cheapestModel} Model and no other kind`,
@@ -593,25 +618,12 @@ const titleChecks = (
   ];
 };
 
-// What the title call cost in time and usage, and whether the title came before the first
-// Turn's end.
+// What the title call cost in time and usage.
 const titleCost = Effect.fnUntraced(function* (
   result: JourneyResult,
   entries: ReadonlyArray<Entry>,
 ) {
-  const [firstTurn] = heldOf(result.updates).turns.values();
-  const endedAt =
-    firstTurn?.end === null || firstTurn?.end === undefined
-      ? Infinity
-      : DateTime.toEpochMillis(firstTurn.end.at);
-  const made = titlesTold(result)[1];
-  const madeAt = result.rowsTold.find((row) => row.title === made);
-  const madeWhileRunning =
-    madeAt !== undefined &&
-    result.rowsTold.indexOf(madeAt) <
-      result.rowsTold.findIndex((row) => DateTime.toEpochMillis(row.lastActivity) >= endedAt);
-  yield* Console.log(`The title Claude Code made: ${JSON.stringify(made)}`);
-  yield* Console.log(`It came while the first Turn still ran: ${madeWhileRunning ? "yes" : "no"}`);
+  yield* Console.log(`The title Claude Code made: ${JSON.stringify(titlesOf(result.rowsTold)[1])}`);
   for (const message of titleCallsIn(entries).delivered) {
     if (message.type === "result") {
       yield* Console.log(
@@ -635,10 +647,11 @@ const program = Effect.gen(function* () {
   yield* Console.log(
     `Live check against the real Claude Code on ${process.env["ANTHROPIC_MODEL"]}…`,
   );
-  // Through the recorder, which notes the title call.
+  const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
+  // Through the recorder, which notes the title call; the first answer streams for a while.
   const titleEntries: Array<Entry> = [];
-  const twoTurns = yield* Effect.scoped(
-    liveJourney(recordingThrough(agentSdk, titleEntries), remembering, { awaitTitle: true }),
+  const titled = yield* Effect.scoped(
+    liveJourney(recordingThrough(agentSdk, titleEntries), [titledTask], { awaitTitle: true }),
   );
   const stopped = yield* Effect.scoped(
     liveJourney(agentSdk, longTask, { stopHostDuringLastTurn: true }),
@@ -705,12 +718,12 @@ const program = Effect.gen(function* () {
       "Turns in two Sessions of one Project at once:",
       sessionsAtOnceChecks(atOnce),
     )),
-    ...(yield* report(
-      "A title for the first message of the two in one Session:",
-      titleChecks(twoTurns, titleEntries),
-    )),
+    ...(yield* report("A title for a Session's first message:", [
+      ...titleChecks(titled, titleEntries),
+      ...processChecks(titled),
+    ])),
   ];
-  yield* titleCost(twoTurns, titleEntries);
+  yield* titleCost(titled, titleEntries);
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
   }
@@ -729,6 +742,7 @@ const program = Effect.gen(function* () {
     ...picked.leftAfterStop,
     ...sentInto.leftAfterStop,
     ...atOnce.leftAfterStop,
+    ...titled.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }
