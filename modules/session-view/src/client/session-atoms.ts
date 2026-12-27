@@ -1,10 +1,3 @@
-/**
- * The open Session as the session view holds it: the Session Record as the Host saved it,
- * the messages the user sent that the Host's copy has not yet replaced, and what the user
- * typed and did not send, both kept with their Session across a switch; and what the
- * user asks of it: sending a message, answering a Harness Request and stopping the running
- * Turn; and what the Session is set to, with changing it.
- */
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
@@ -96,7 +89,6 @@ const notChangedOf = (
     : connectionFailureOf(failure);
 
 const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
-  // Followed while the Session is shown.
   const record = runtime.atom(
     Stream.unwrap(
       Effect.map(connection, ({ client }) =>
@@ -105,8 +97,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     ),
   );
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
-  // What the user typed in the message box and did not send, kept for the page's life, not
-  // across a reload.
   const draft = Atom.keepAlive(Atom.make(""));
   const forget = (id: SessionItemId, get: Atom.FnContext) =>
     Effect.sync(() =>
@@ -124,16 +114,12 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
           const { client } = yield* connection;
           yield* client.SendMessage({ sessionId: ref.sessionId, itemId: id, text }).pipe(
             Effect.mapError(notSentOf),
-            // A message that was not sent, or whose sending was cut off, is no longer shown.
             Effect.onError(() => forget(id, get)),
           );
         }),
-      // Each message is sent to its end; a later one does not cut off an earlier one.
       { concurrent: true },
     ),
   );
-  // Stops the Session's running Turn; when none runs, the Host does nothing. A second stop
-  // does not cut off the first one on its way.
   const stop = Atom.keepAlive(
     runtime.fn(
       () =>
@@ -143,7 +129,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  // Answers a Harness Request of the Session, named by its Session Item.
   const answer = Atom.keepAlive(
     runtime.fn(
       (given: { readonly itemId: SessionItemId; readonly answer: RequestAnswer }) =>
@@ -155,8 +140,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  // What the Session is set to, with what the Harness Adapter declares, followed while the
-  // Session is shown.
   const settings = runtime.atom(
     Stream.unwrap(
       Effect.map(connection, ({ client }) =>
@@ -164,8 +147,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
-  // Changes what the Session is set to; the Session's settings show the change once it is
-  // saved. Each change is carried to its end; a later one does not cut off an earlier one.
   const changeSettings = Atom.keepAlive(
     runtime.fn(
       (change: SettingsChange) =>
@@ -180,7 +161,37 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   return { record, pending, draft, send, stop, answer, settings, changeSettings };
 };
 
-export type SessionAtoms = ReturnType<typeof makeFor>;
+type MadeAtoms = ReturnType<typeof makeFor>;
+
+/** The open Session as the session view holds it, and what the user asks of it. */
+export interface SessionAtoms {
+  /** The Session Record as the Host saved it, followed while the Session is shown. */
+  readonly record: MadeAtoms["record"];
+  /** The messages the user sent that the Host's copy has not yet replaced. */
+  readonly pending: MadeAtoms["pending"];
+  /** What the user typed in the message box and did not send, for the page's life. */
+  readonly draft: MadeAtoms["draft"];
+  /**
+   * Sends a message, pending until the Host's copy replaces it; one that was not sent, or
+   * whose sending was cut off, is no longer shown. A later message does not cut off an earlier
+   * one.
+   */
+  readonly send: MadeAtoms["send"];
+  /**
+   * Stops the Session's running Turn; when none runs, the Host does nothing. A second stop does
+   * not cut off the first.
+   */
+  readonly stop: MadeAtoms["stop"];
+  /** Answers a Harness Request of the Session, named by its Session Item. */
+  readonly answer: MadeAtoms["answer"];
+  /** What the Session is set to, with what the Harness Adapter declares, followed while shown. */
+  readonly settings: MadeAtoms["settings"];
+  /**
+   * Changes what the Session is set to; `settings` shows the change once it is saved. A later
+   * change does not cut off an earlier one.
+   */
+  readonly changeSettings: MadeAtoms["changeSettings"];
+}
 
 /** The atoms of each Session, made once for the Window's runtime and kept for the page's life. */
 export const makeSessionAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {
