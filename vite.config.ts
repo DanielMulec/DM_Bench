@@ -52,7 +52,6 @@ const overTheLineLimit = [
   "packages/core/src/shapes.ts",
   "modules/harness-*/scripts/journey.ts",
   "modules/harness-*/scripts/live-check.ts",
-  "modules/harness-*/src/translation.ts",
 ];
 const commentsNotYetCleanInCore: ReadonlyArray<string> = [
   "packages/core/src/bench-settings.ts",
@@ -99,7 +98,6 @@ const commentsNotYetCleanInHarness: ReadonlyArray<string> = [
   "modules/harness-*/src/prompt.ts",
   "modules/harness-*/src/resume-position.ts",
   "modules/harness-*/src/scrubbing.ts",
-  "modules/harness-*/src/translation.ts",
   "modules/harness-*/src/turn-query.ts",
 ];
 const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
