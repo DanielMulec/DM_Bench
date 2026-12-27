@@ -124,6 +124,15 @@ export class Projects extends Context.Service<
       sessionId: SessionId,
       save: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E>;
+    /**
+     * Gives the Session the title `to` when it still has the title `from`, and tells the list
+     * its row; whether it did. A Session whose title changed meanwhile keeps it.
+     */
+    readonly replaceTitle: (
+      sessionId: SessionId,
+      from: string,
+      to: string,
+    ) => Effect.Effect<boolean>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
@@ -287,7 +296,36 @@ export class Projects extends Context.Service<
             ),
         ).pipe(Effect.map(({ saved }) => saved));
 
-      return Projects.of({ openList, forFolder, startSession, session, savingSession });
+      // The title is compared and written under the list's lock, where every other change of
+      // the row is saved, and only the title is written.
+      const replaceTitle = (sessionId: SessionId, from: string, to: string) =>
+        saving(
+          Effect.orDie(
+            sql<{ readonly id: string }>`UPDATE sessions SET title = ${to}
+              WHERE id = ${sessionId} AND title = ${from} RETURNING id`,
+          ),
+          (replaced) =>
+            replaced.length === 0
+              ? Effect.succeed([])
+              : rowById(sessionId).pipe(
+                  Effect.map(
+                    Option.match({
+                      onNone: () => [],
+                      onSome: (row) => [new SessionRowChanged({ row: toRow(row) })],
+                    }),
+                  ),
+                  Effect.orDie,
+                ),
+        ).pipe(Effect.map((replaced) => replaced.length > 0));
+
+      return Projects.of({
+        openList,
+        forFolder,
+        startSession,
+        session,
+        savingSession,
+        replaceTitle,
+      });
     }),
   );
 }

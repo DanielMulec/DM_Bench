@@ -3,7 +3,7 @@
  * [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn]
  * [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words
  * <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer]
- * [--then-stop]] <message>…`, run from this package on a Mac where Claude
+ * [--then-stop]] [--await-title] <message>…`, run from this package on a Mac where Claude
  * Code is signed in. It runs the journey of the live check, which first takes Claude Code's
  * start-up answer, with the messages, one Turn each in one Session set to the Permission Mode
  * `--mode` names, with Plan on when `--plan` is given, picking the Model and thinking level
@@ -16,9 +16,11 @@
  * words as the own answer to the last question), each after it waited `--answer-after`
  * seconds when that is given, with `--send-while-running` a message sent into the first Turn
  * once a tool call of it runs, or with `--when answer` once its answer streams, and the Turn
- * stopped once that message is saved when `--then-stop` is given, on the cheapest Model, and
+ * stopped once that message is saved when `--then-stop` is given, on the cheapest Model, with
+ * `--await-title` the Host kept until Claude Code made the title for the first message, and
  * writes what the Harness Adapter
- * handed to the Agent SDK and what the Agent SDK delivered to `recordings/<name>.jsonl`,
+ * handed to the Agent SDK and what the Agent SDK delivered, the title call's too, to
+ * `recordings/<name>.jsonl`,
  * without what tells about this Mac's installation or account. It names the plan files Claude
  * Code wrote into its own folder of plans meanwhile, to be removed. `recordings/README.md`
  * has the way.
@@ -43,7 +45,7 @@ import type { JourneyOptions, RequestReply } from "./journey.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] <message> [<message>…]";
 
 // The replies the recorder takes, by the name `--answer` gives them.
 const replies = {
@@ -85,6 +87,7 @@ const RecordArguments = Schema.Struct({
   sendWhileRunning: Schema.optional(Schema.String),
   when: Schema.optional(Schema.Literals(["tool", "answer"])),
   thenStop: Schema.Boolean,
+  awaitTitle: Schema.Boolean,
 }).check(
   Schema.makeFilter(
     ({ sendWhileRunning, thenStop, when }) =>
@@ -120,6 +123,7 @@ const readArguments = Effect.try(() =>
       "send-while-running": { type: "string" },
       when: { type: "string" },
       "then-stop": { type: "boolean", default: false },
+      "await-title": { type: "boolean", default: false },
     },
     allowPositionals: true,
     strict: true,
@@ -142,6 +146,7 @@ const readArguments = Effect.try(() =>
       sendWhileRunning: values["send-while-running"],
       when: values.when,
       thenStop: values["then-stop"],
+      awaitTitle: values["await-title"],
     }),
   ),
   Effect.mapError(() => new Usage({ message: usage })),
@@ -170,11 +175,27 @@ const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
         },
       };
 
+// What a recording's first line says of how its Turns were run, beside its messages.
+const aboutTheRun = (run: {
+  readonly stopFirstTurn: boolean;
+  readonly loseConversation: boolean;
+  readonly sentInto: JourneyOptions["sendWhileRunning"];
+  readonly awaitTitle: boolean;
+}) => ({
+  ...(run.stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
+  ...(run.loseConversation
+    ? { lost: "the Harness Conversation's own file, before the second message" }
+    : null),
+  ...aboutSentInto(run.sentInto),
+  ...(run.awaitTitle ? { title: "the Host kept until Claude Code made the title" } : null),
+});
+
 const program = Effect.gen(function* () {
   const {
     answerAfter,
     answers,
     askRules,
+    awaitTitle,
     loseConversation,
     messages,
     model,
@@ -206,6 +227,7 @@ const program = Effect.gen(function* () {
       ...(words === undefined ? null : { words }),
       ...(answerAfter === undefined ? null : { replyAfter: Duration.seconds(answerAfter) }),
       sendWhileRunning: sentInto,
+      awaitTitle,
     }),
   );
   const plansLeft = plansWritten();
@@ -221,11 +243,7 @@ const program = Effect.gen(function* () {
     ...(plan ? { plan } : null),
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
-    ...(stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
-    ...(loseConversation
-      ? { lost: "the Harness Conversation's own file, before the second message" }
-      : null),
-    ...aboutSentInto(sentInto),
+    ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, awaitTitle }),
     ...(answers.length === 0
       ? null
       : { requests: answers, ...(words === undefined ? null : { words }) }),

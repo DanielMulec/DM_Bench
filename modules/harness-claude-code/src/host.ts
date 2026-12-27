@@ -3,12 +3,19 @@
  * through the Agent SDK for TypeScript, on whatever it is signed in with, and never reads,
  * stores or forwards a credential (ADR 0017).
  */
-import type { CanUseTool, PermissionResult, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  PermissionResult,
+  SDKResultMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import type {
   HarnessAdapter,
   HarnessReport,
   HostModule,
   OptionsAnswer,
+  TitleAsked,
+  TitleNotMade,
   TurnInput,
   TurnStart,
 } from "@dm-bench/core/host";
@@ -16,9 +23,16 @@ import { HarnessMissing, takesKindOf } from "@dm-bench/core/shapes";
 import type { QuestionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
 import { Deferred, Duration, Effect, Option, Queue, Stream } from "effect";
 import type { UUID } from "node:crypto";
+import { homedir } from "node:os";
 
 import { agentSdk } from "./agent-sdk.ts";
-import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
+import type {
+  AgentQuery,
+  AgentSdk,
+  AgentSdkFailed,
+  ClaudeMissing,
+  OnceParams,
+} from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { optionsAnswerOf, pickedOptions } from "./options.ts";
 import { Translation } from "./translation.ts";
@@ -538,6 +552,70 @@ const claudeCodeTurn = (
     }),
   ).pipe(Stream.catch(notStarted));
 
+/** Claude Code's small Model, by the name Claude Code gives it. */
+export const smallModel = "haiku";
+
+/**
+ * The options of a title call: on Claude Code's small Model, without thinking, with DM Bench's
+ * instruction as its system prompt, with no tools and no MCP server, the prompt taken as
+ * written, no hook run, only the user's own settings read, in the home folder, and saved as no
+ * conversation of Claude Code's.
+ */
+const titleOptions = (instruction: string) =>
+  ({
+    cwd: homedir(),
+    model: smallModel,
+    thinking: { type: "disabled" },
+    systemPrompt: instruction,
+    tools: [],
+    strictMcpConfig: true,
+    verbatimPrompts: true,
+    maxTurns: 1,
+    settingSources: ["user"],
+    settings: { disableAllHooks: true },
+    settingsDelivery: "argv",
+    persistSession: false,
+  }) satisfies OnceParams["options"];
+
+// The words of a title call's result that is not a title: Claude Code's error.
+const resultError = (result: SDKResultMessage): string =>
+  result.subtype === "success"
+    ? result.result
+    : result.errors.join("\n") || `Claude Code ended the title call with ${result.subtype}.`;
+
+const titleNotMade = (message: string): TitleNotMade => ({ _tag: "TitleNotMade", message });
+
+// A title for the first message, as Claude Code's small Model answers DM Bench's instruction in
+// a Claude Code process of its own, through the Agent SDK. Interrupting it closes the query,
+// which ends that process as a Turn's is ended.
+const makeTitle =
+  (sdk: AgentSdk) =>
+  (asked: TitleAsked): Effect.Effect<string, TitleNotMade> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const messages = yield* sdk.queryOnce({
+          prompt: asked.message,
+          options: titleOptions(asked.instruction),
+        });
+        const result = yield* messages.pipe(
+          Stream.filter((message) => message.type === "result"),
+          Stream.runHead,
+        );
+        if (Option.isNone(result)) {
+          return yield* Effect.fail(titleNotMade("Claude Code gave no result to the title call."));
+        }
+        if (result.value.subtype !== "success" || result.value.is_error) {
+          return yield* Effect.fail(titleNotMade(resultError(result.value)));
+        }
+        return result.value.result;
+      }),
+    ).pipe(
+      Effect.catchTags({
+        AgentSdkFailed: (error) => Effect.fail(titleNotMade(error.message)),
+        ClaudeMissing: () => Effect.fail(titleNotMade("No `claude` is on the PATH.")),
+      }),
+    );
+
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
   readonly sdk?: AgentSdk;
@@ -558,6 +636,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
     plan: true,
     askOptions: askOptions(sdk),
     runTurn: runTurn(sdk),
+    makeTitle: makeTitle(sdk),
   };
   return { id: "claude-code", harnessAdapter };
 };

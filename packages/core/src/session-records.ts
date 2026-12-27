@@ -170,6 +170,16 @@ const encodeStopReason = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(S
 const kindOf = (content: ItemContent): string =>
   content._tag === "OtherKind" ? content.kind : content._tag;
 
+/** What a save did: its change, and the title the Session's first message gave it with it. */
+export interface Saved {
+  readonly change: SessionChange;
+  /**
+   * The title the save gave the Session from the first message it saved, or null when it gave
+   * none, as when it held no first message or the Session already had a title.
+   */
+  readonly firstTitle: string | null;
+}
+
 interface Published {
   readonly sessionId: SessionId;
   readonly change: SessionChange;
@@ -179,10 +189,7 @@ export class SessionRecords extends Context.Service<
   SessionRecords,
   {
     /** Saves the changes as the Session's next change and tells the Clients after the save. */
-    readonly save: (
-      sessionId: SessionId,
-      changes: Changes,
-    ) => Effect.Effect<SessionChange, ItemIdTaken>;
+    readonly save: (sessionId: SessionId, changes: Changes) => Effect.Effect<Saved, ItemIdTaken>;
     /** The whole Session as saved, then every later saved change in order. */
     readonly open: (sessionId: SessionId) => Stream.Stream<SessionUpdate, SessionNotFound>;
     /** The Session's newest Harness Conversation on that Harness, if it has one. */
@@ -318,6 +325,8 @@ export class SessionRecords extends Context.Service<
         };
       });
 
+      // Writes the row's change; the title it gave the Session, or null when it gave none, as
+      // to a Session that already has one.
       const writeRow = Effect.fnUntraced(function* (
         sessionId: SessionId,
         change: { readonly activityAt: number | null; readonly title: string | null },
@@ -326,10 +335,13 @@ export class SessionRecords extends Context.Service<
           yield* sql`UPDATE sessions SET last_activity = ${risingLastActivity(sql, change.activityAt)}
                      WHERE id = ${sessionId}`;
         }
-        if (change.title !== null) {
-          yield* sql`UPDATE sessions SET title = COALESCE(title, ${change.title})
-                     WHERE id = ${sessionId}`;
+        if (change.title === null) {
+          return null;
         }
+        const titled = yield* sql<{ readonly title: string }>`
+          UPDATE sessions SET title = ${change.title}
+          WHERE id = ${sessionId} AND title IS NULL RETURNING title`;
+        return titled[0]?.title ?? null;
       });
 
       const writeConversation = (sessionId: SessionId, conversation: ConversationWrite) =>
@@ -433,8 +445,8 @@ export class SessionRecords extends Context.Service<
         );
         yield* Effect.forEach(turns, (turn) => writeTurn(sessionId, turn));
         yield* Effect.forEach(items, (item) => writeItem(sessionId, item));
-        yield* writeRow(sessionId, rowChange);
-        return new SessionChange({
+        const titled = yield* writeRow(sessionId, rowChange);
+        const change = new SessionChange({
           number: yield* nextNumber(sessionId),
           items: yield* savedItems(
             sessionId,
@@ -445,6 +457,7 @@ export class SessionRecords extends Context.Service<
             turns.map((turn) => turn.id),
           ),
         });
+        return { change, firstTitle: titled } satisfies Saved;
       });
 
       // A change that is saved is also told, also when the saver is interrupted: to the
@@ -455,7 +468,7 @@ export class SessionRecords extends Context.Service<
             sessionId,
             sql.withTransaction(write(sessionId, changes)).pipe(
               Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
-              Effect.tap((change) => PubSub.publish(published, { sessionId, change })),
+              Effect.tap(({ change }) => PubSub.publish(published, { sessionId, change })),
             ),
           ),
         );

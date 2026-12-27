@@ -2,7 +2,8 @@
  * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it: one call that
  * starts Claude Code with a prompt, and on the query it started, Claude Code's start-up
  * answer, the messages Claude Code delivers and the calls the Harness Adapter makes to it
- * while it runs; and one call that takes Claude Code's start-up answer without a message. The
+ * while it runs; one call that takes Claude Code's start-up answer without a message; and one
+ * call that starts Claude Code on one prompt that it answers once, as `claude -p` does. The
  * tests feed recorded messages and start-up answers in and take the calls at this boundary,
  * so that the rest of the Harness Adapter runs as it does with the real Claude Code.
  */
@@ -33,10 +34,18 @@ export class ClaudeMissing extends Data.TaggedError("ClaudeMissing")<{
   readonly searched: ReadonlyArray<string>;
 }> {}
 
+/** The options of a query; which Claude Code runs is the Agent SDK's to find. */
+type QueryOptions = Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
+
 export interface QueryParams {
   readonly prompt: AsyncIterable<SDKUserMessage>;
-  /** The options of the query; which Claude Code runs is the Agent SDK's to find. */
-  readonly options: Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
+  readonly options: QueryOptions;
+}
+
+/** A query of one prompt, which Claude Code answers once and ends, as `claude -p` runs one. */
+export interface OnceParams {
+  readonly prompt: string;
+  readonly options: QueryOptions;
 }
 
 /**
@@ -95,6 +104,17 @@ export interface AgentSdk {
    * answer and ends it as a query is ended; interrupting it ends Claude Code the same way.
    */
   readonly startUp: Effect.Effect<StartUpAnswer, AgentSdkFailed | ClaudeMissing>;
+  /**
+   * Starts Claude Code on one prompt, as `claude -p` runs it: the messages Claude Code delivers
+   * for it, until it ends; closing the scope ends Claude Code, also while it starts.
+   */
+  readonly queryOnce: (
+    params: OnceParams,
+  ) => Effect.Effect<
+    Stream.Stream<SDKMessage, AgentSdkFailed>,
+    AgentSdkFailed | ClaudeMissing,
+    Scope.Scope
+  >;
 }
 
 const failed = (cause: unknown) =>
@@ -195,7 +215,7 @@ const claudeProcess = () => {
 // the scope ends it within a limited time, also while it starts; with the query, the wait for
 // its start-up answer.
 const startQuery = (searchPath: () => string | undefined) =>
-  Effect.fnUntraced(function* (params: QueryParams) {
+  Effect.fnUntraced(function* (params: QueryParams | OnceParams) {
     const executable = yield* installedClaude(searchPath);
     const claude = claudeProcess();
     const running = yield* Effect.acquireRelease(
@@ -277,6 +297,7 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
   const start = startQuery(searchPath);
   return {
     query: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery),
+    queryOnce: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery.messages),
     startUp: Effect.scoped(
       Effect.gen(function* () {
         const { awaitStartUp } = yield* start({ prompt: yield* silentPrompt, options: {} });

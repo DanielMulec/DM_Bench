@@ -15,7 +15,10 @@
  * given, and one `{"t": …, "call": …}` for each call the Harness Adapter made to Claude Code
  * while it ran, `"interrupt"` or `{"setPermissionMode": …}`, `t` in milliseconds since the
  * query started. An ask
- * without its `answered` line was answered at once, or never when its answer is null.
+ * without its `answered` line was answered at once, or never when its answer is null. Beside
+ * the queries, for each title call, `{"titleCall": …}` with what the Harness Adapter asked,
+ * and one `{"t": …, "titleOut": …}` for each message Claude Code delivered to it, `t` in
+ * milliseconds since the call started; its lines can come among a query's.
  * `recordings/README.md` says how a recording is made.
  */
 import type {
@@ -31,7 +34,7 @@ import { join } from "node:path";
 import { SessionSettings } from "@dm-bench/core/shapes";
 
 import { AgentSdkFailed, StartUpAnswer } from "./agent-sdk.ts";
-import type { AgentQuery, AgentSdk, QueryParams } from "./agent-sdk.ts";
+import type { AgentQuery, AgentSdk, OnceParams, QueryParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes, settableModes } from "./modes.ts";
 import type { SettableMode } from "./modes.ts";
 import { picksOf } from "./options.ts";
@@ -64,6 +67,20 @@ const Call = Schema.Union([
 ]);
 type Call = typeof Call.Type;
 
+/**
+ * What the Harness Adapter asked a title call: the prompt, the system prompt, the Model, the
+ * tools it gave Claude Code and whether Claude Code was to save the conversation, each as it
+ * handed them in; null where it handed none or a preset.
+ */
+const TitleCall = Schema.Struct({
+  prompt: Schema.String,
+  systemPrompt: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  tools: Schema.NullOr(Schema.Array(Schema.String)),
+  persistSession: Schema.Boolean,
+});
+type TitleCall = typeof TitleCall.Type;
+
 const Line = Schema.Union([
   Schema.Struct({ about: Schema.Unknown }),
   Schema.Struct({ query: QueryStart }),
@@ -85,6 +102,8 @@ const Line = Schema.Union([
   Schema.Struct({ t: Schema.Finite, answered: Schema.String }),
   Schema.Struct({ t: Schema.Finite, call: Call }),
   Schema.Struct({ t: Schema.Finite, startUp: StartUpAnswer }),
+  Schema.Struct({ titleCall: TitleCall }),
+  Schema.Struct({ t: Schema.Finite, titleOut: Schema.Unknown }),
 ]);
 type Line = typeof Line.Type;
 
@@ -138,10 +157,13 @@ interface Ask {
  * answer, a message handed in, a message delivered, what Claude Code asked about a tool with
  * the answer it was given, where that answer was given, by the id of the tool call, or a call
  * the Harness Adapter made to Claude Code. A start-up answer before the first query is the one
- * Claude Code gave without a message, timed from when it was asked.
+ * Claude Code gave without a message, timed from when it was asked. Apart from these, the
+ * start of a title call, and a message delivered to the title call started last.
  */
 export type Entry =
   | { readonly query: QueryStart }
+  | { readonly titleCall: TitleCall }
+  | { readonly t: number; readonly titleOut: SDKMessage }
   | { readonly t: number; readonly startUp: StartUpAnswer }
   | { readonly t: number; readonly in: SDKUserMessage }
   | { readonly t: number; readonly out: SDKMessage }
@@ -174,6 +196,12 @@ const askOf = (ask: Extract<Line, { readonly ask: unknown }>["ask"]): Ask => ({
 const entryOf = (line: Line): ReadonlyArray<Entry> => {
   if ("query" in line) {
     return [{ query: line.query }];
+  }
+  if ("titleCall" in line) {
+    return [{ titleCall: line.titleCall }];
+  }
+  if ("titleOut" in line && isMessage(line.titleOut)) {
+    return [{ t: line.t, titleOut: line.titleOut }];
   }
   if ("call" in line) {
     return [{ t: line.t, call: line.call }];
@@ -250,7 +278,12 @@ const unlikeRecorded = (
 
 const callText = (call: Call): string => JSON.stringify(call);
 
-type Played = Exclude<Entry, { readonly query: QueryStart }>;
+type TitleEntry = Extract<
+  Entry,
+  { readonly titleCall: TitleCall } | { readonly titleOut: unknown }
+>;
+
+type Played = Exclude<Entry, { readonly query: QueryStart } | TitleEntry>;
 
 type StartUpEntry = Extract<Entry, { readonly startUp: StartUpAnswer }>;
 
@@ -259,16 +292,51 @@ interface RecordedQuery {
   readonly entries: ReadonlyArray<Played>;
 }
 
+interface RecordedTitleCall {
+  readonly asked: TitleCall;
+  /** The messages Claude Code delivered, each at its time since the call started. */
+  readonly messages: ReadonlyArray<{ readonly t: number; readonly titleOut: SDKMessage }>;
+}
+
 interface Recorded {
   /** The start-up answer Claude Code gave without a message, if the recording holds one. */
   readonly asked: StartUpEntry | undefined;
   readonly queries: ReadonlyArray<RecordedQuery>;
+  readonly titleCalls: ReadonlyArray<RecordedTitleCall>;
 }
+
+const isTitleEntry = (entry: Entry): entry is TitleEntry =>
+  "titleCall" in entry || "titleOut" in entry;
+
+// The title calls of a recording, each with the messages delivered to it, which follow its
+// start among the other lines. A message before the first start belongs to no call, and the
+// recording is refused whole.
+const titleCallsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedTitleCall> =>
+  entries.filter(isTitleEntry).reduce<
+    Array<{
+      asked: TitleCall;
+      messages: Array<{ readonly t: number; readonly titleOut: SDKMessage }>;
+    }>
+  >((found, entry) => {
+    if ("titleCall" in entry) {
+      found.push({ asked: entry.titleCall, messages: [] });
+      return found;
+    }
+    const last = found.at(-1);
+    if (last === undefined) {
+      throw new Error(
+        `A recording's title message comes before its first title call: ${JSON.stringify(entry)}`,
+      );
+    }
+    last.messages.push(entry);
+    return found;
+  }, []);
 
 // The start-up answer Claude Code gave without a message, which comes first if the recording
 // holds one, and the queries of a recording, each with the lines that follow its start. Any
 // other line before the first start belongs to no query, and the recording is refused whole.
-const recordedOf = (entries: ReadonlyArray<Entry>): Recorded => {
+const recordedOf = (all: ReadonlyArray<Entry>): Recorded => {
+  const entries = all.filter((entry) => !isTitleEntry(entry));
   const [first, ...rest] = entries;
   const asked = first !== undefined && "startUp" in first ? first : undefined;
   const queries = (asked === undefined ? entries : rest).reduce<
@@ -279,7 +347,7 @@ const recordedOf = (entries: ReadonlyArray<Entry>): Recorded => {
       return found;
     }
     const last = found.at(-1);
-    if (last === undefined) {
+    if (last === undefined || isTitleEntry(entry)) {
       throw new Error(
         `A recording's line comes before its first query line: ${JSON.stringify(entry)}`,
       );
@@ -287,7 +355,50 @@ const recordedOf = (entries: ReadonlyArray<Entry>): Recorded => {
     last.entries.push(entry);
     return found;
   }, []);
-  return { asked, queries };
+  return { asked, queries, titleCalls: titleCallsOf(all) };
+};
+
+/** What the Harness Adapter asks of a title call, as a recording holds it. */
+const titleCallOf = ({ options, prompt }: OnceParams): TitleCall => ({
+  prompt,
+  systemPrompt: typeof options.systemPrompt === "string" ? options.systemPrompt : null,
+  model: options.model ?? null,
+  tools: Array.isArray(options.tools) ? options.tools : null,
+  persistSession: options.persistSession ?? true,
+});
+
+/**
+ * The title call that plays a call that asks `asked`: of the recorded calls that asked the
+ * same, the one in the same place as this call among them, and the last once they are used
+ * up; or why there is none.
+ */
+const titleCallFor = (
+  name: string,
+  calls: ReadonlyArray<RecordedTitleCall>,
+  asked: TitleCall,
+  place: number,
+): Effect.Effect<RecordedTitleCall, AgentSdkFailed> => {
+  const same = calls.filter((call) => JSON.stringify(call.asked) === JSON.stringify(asked));
+  const call = same[Math.min(place, same.length - 1)];
+  return call === undefined
+    ? Effect.fail(
+        new AgentSdkFailed({
+          message: `The recording ${name} holds no title call that asks ${JSON.stringify(asked)}.`,
+        }),
+      )
+    : Effect.succeed(call);
+};
+
+// The messages of a recorded title call, each at its time since the call started.
+const playedTitleCall = ({ messages }: RecordedTitleCall): Stream.Stream<SDKMessage> => {
+  let played = 0;
+  return Stream.fromIterable(messages).pipe(
+    Stream.mapEffect(({ t, titleOut }) => {
+      const wait = Duration.millis(Math.max(0, t - played));
+      played = Math.max(played, t);
+      return Effect.as(Effect.sleep(wait), titleOut);
+    }),
+  );
 };
 
 const startOf = (options: {
@@ -352,11 +463,23 @@ export const recordedSettings = (name: string): SessionSettings => {
  * fails the next call it holds.
  * A query gives its start-up answer where the recording holds one, and none when it holds
  * none. Asked for a start-up answer without a message, it gives the one the recording holds,
- * at its time, and fails when it holds none.
+ * at its time, and fails when it holds none. A title call plays a recorded title call that
+ * asked the same, each message at its time, and fails when the recording holds none, as a
+ * Claude Code that gives no title.
  */
 export const replayRecording = (name: string): AgentSdk => {
-  const { asked, queries } = recordedOf(readRecording(name));
+  const { asked, queries, titleCalls } = recordedOf(readRecording(name));
+  // How many title calls asked the same so far, by what they asked.
+  const titleCallsMade = new Map<string, number>();
   return {
+    queryOnce: (params: OnceParams) =>
+      Effect.suspend(() => {
+        const titleCall = titleCallOf(params);
+        const key = JSON.stringify(titleCall);
+        const place = titleCallsMade.get(key) ?? 0;
+        titleCallsMade.set(key, place + 1);
+        return Effect.map(titleCallFor(name, titleCalls, titleCall, place), playedTitleCall);
+      }),
     startUp:
       asked === undefined
         ? Effect.fail(
@@ -555,6 +678,19 @@ export const replayRecording = (name: string): AgentSdk => {
  * a recording, each at its time on Effect's clock.
  */
 export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk => ({
+  queryOnce: Effect.fnUntraced(function* (params: OnceParams) {
+    const clock = yield* Clock.Clock;
+    const started = clock.currentTimeMillisUnsafe();
+    entries.push({ titleCall: titleCallOf(params) });
+    const messages = yield* sdk.queryOnce(params);
+    return messages.pipe(
+      Stream.tap((message) =>
+        Effect.sync(() => {
+          entries.push({ t: clock.currentTimeMillisUnsafe() - started, titleOut: message });
+        }),
+      ),
+    );
+  }),
   startUp: Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     const started = clock.currentTimeMillisUnsafe();

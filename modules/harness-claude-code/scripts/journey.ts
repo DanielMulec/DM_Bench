@@ -8,8 +8,9 @@
  * user while its answer streams if asked, a message sent into the first Turn while it runs if
  * asked, then that Turn stopped if asked, the Harness Conversation's own file moved away
  * before the second Turn if asked, each Harness Request answered as told, one reply after the
- * other; then the Host stops, or it is stopped while the last answer streams. It runs on real
- * time and spends the user's usage.
+ * other; then, after the title Claude Code makes for the first message if asked, the Host
+ * stops, or it is stopped while the last answer streams. It notes every row of the Session the
+ * list of Projects and Sessions told. It runs on real time and spends the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
@@ -30,6 +31,7 @@ import type {
   PermissionMode,
   RequestAnswer,
   SessionId,
+  SessionRow,
   SessionSettings,
   SessionUpdate,
   SettingsOfSession,
@@ -239,6 +241,12 @@ export interface JourneyOptions {
    * on the same Data Folder to read the Session as it holds it.
    */
   readonly stopHostDuringLastTurn?: boolean;
+  /**
+   * Once the last Turn has ended, waits for the title Claude Code makes for the first message
+   * before the Host stops: until the list tells the Session a second title after the first
+   * message's, or the Host's limit for the title call, with some room, is up.
+   */
+  readonly awaitTitle?: boolean;
 }
 
 export interface JourneyResult {
@@ -273,6 +281,8 @@ export interface JourneyResult {
   readonly afterRestart: WholeSession | undefined;
   /** What the Session was set to once its last Turn had ended. */
   readonly settingsAfter: SessionSettings;
+  /** Every row of the Session the list told while the Host ran, in their order. */
+  readonly rowsTold: ReadonlyArray<SessionRow>;
   /** The scratch folder Claude Code worked in, by each of its paths. */
   readonly workingFolder: ReadonlyArray<string>;
   /**
@@ -327,6 +337,42 @@ const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, sessionId:
     declaredAtStart: Option.getOrUndefined(answered),
     leftAfterStartUp: yield* awaitGone(claudeProcesses()),
   };
+});
+
+// How long the journey waits for the made title: the Host's limit for the title call, with
+// some room.
+const titleWithin = Duration.seconds(60);
+
+/**
+ * Follows the list of Projects and Sessions; the rows of the Session it told so far, and a
+ * wait until it told the Session a second title, or the time for it is up.
+ */
+const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const rows: Array<SessionRow> = [];
+  yield* client.OpenList().pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        if (update._tag === "WholeList") {
+          rows.push(
+            ...update.projects.flatMap(({ sessions }) =>
+              sessions.filter((row) => row.id === sessionId),
+            ),
+          );
+        } else if (update._tag !== "ProjectAdded" && update.row.id === sessionId) {
+          rows.push(update.row);
+        }
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  const titles = () => new Set(rows.flatMap(({ title }) => (title === null ? [] : [title])));
+  const awaitTitle = Effect.fnUntraced(function* () {
+    const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(titleWithin);
+    while (titles().size < 2 && (yield* Clock.currentTimeMillis) < until) {
+      yield* Effect.sleep("200 millis");
+    }
+  });
+  return { rows, awaitTitle };
 });
 
 /** Answers the Harness Request with the reply, at once or once it has waited `replyAfter`. */
@@ -526,6 +572,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const client = yield* connectToHost({ url: host.url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
+      const rows = yield* followRows(client, session.id);
       const startUp = yield* awaitStartUp(client, session.id);
       yield* client.ChangeSessionSettings({
         sessionId: session.id,
@@ -538,6 +585,9 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const sent = yield* sendEach(client, session.id, messages, options, loseConversation, () =>
         readdirSync(workingFolder),
       );
+      if (options.awaitTitle === true) {
+        yield* rows.awaitTitle();
+      }
       const settingsAfter = yield* client
         .OpenSessionSettings({ sessionId: session.id })
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
@@ -545,6 +595,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
         sessionId: session.id,
         ...startUp,
         ...sent,
+        rowsTold: [...rows.rows],
         settingsAfter: settingsAfter.settings,
       };
     }),

@@ -200,6 +200,24 @@ export type HarnessReport =
   | ItemReported
   | TurnEnded;
 
+/**
+ * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
+ * Session's first message, which the title is to name.
+ */
+export interface TitleAsked {
+  readonly instruction: string;
+  readonly message: string;
+}
+
+/**
+ * The Harness made no title. The words are for the log, the Harness's own where it gave any,
+ * else its Harness Adapter's.
+ */
+export interface TitleNotMade {
+  readonly _tag: "TitleNotMade";
+  readonly message: string;
+}
+
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
@@ -240,4 +258,14 @@ export interface HarnessAdapter {
     start: TurnStart,
     inputs: Stream.Stream<TurnInput>,
   ) => Stream.Stream<HarnessReport>;
+  /**
+   * Makes a title for a Session's first message, as the Harness's answer to the instruction;
+   * DM Bench cleans the answer. It runs beside the Session's Turn, never sees the Turn's
+   * answer, and keeps nothing of its own, such as a Harness Conversation. It is bounded in
+   * time: the Host gives it up at its limit, and interrupting it, as the Host's stop does, ends
+   * what it started within a limited time, also while it is starting. A Harness Adapter
+   * without it is a Harness that cannot make a title, and the Session keeps its first message,
+   * cut short.
+   */
+  readonly makeTitle?: (asked: TitleAsked) => Effect.Effect<string, TitleNotMade>;
 }

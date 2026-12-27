@@ -63,32 +63,42 @@ const rejectedLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }
     : [];
 };
 
-/** A line of a recording as it is written: without what is left out. */
-export const tidied = (entry: Entry): ReadonlyArray<object> => {
-  if (!("out" in entry)) {
-    return [entry];
-  }
-  const kind = kindOf(entry.out);
-  if (leftOut.has(kind) || leftOut.has(entry.out.type)) {
+// A message Claude Code delivered, as a recording writes it: without what is left out.
+const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
+  const kind = kindOf(message);
+  if (leftOut.has(kind) || leftOut.has(message.type)) {
     return [];
   }
-  if (entry.out.type === "rate_limit_event") {
-    return rejectedLimit(entry.out).map((out) => ({ t: entry.t, out }));
+  if (message.type === "rate_limit_event") {
+    return rejectedLimit(message);
   }
   // The streamed pieces of a tool call's input: a path in them can be cut in two and so
   // escape the replacement of paths. The whole input follows in the assistant message.
   if (
-    entry.out.type === "stream_event" &&
-    entry.out.event.type === "content_block_delta" &&
-    entry.out.event.delta.type === "input_json_delta"
+    message.type === "stream_event" &&
+    message.event.type === "content_block_delta" &&
+    message.event.delta.type === "input_json_delta"
   ) {
     return [];
   }
   if (kind === "system/init") {
-    const kept = Object.entries(entry.out).filter(([key]) => keptOfInit.has(key));
-    return [{ t: entry.t, out: Object.fromEntries(kept) }];
+    return [Object.fromEntries(Object.entries(message).filter(([key]) => keptOfInit.has(key)))];
   }
-  return [{ t: entry.t, out: withoutAccountFields(entry.out) }];
+  return [withoutAccountFields(message)];
+};
+
+/**
+ * A line of a recording as it is written: without what is left out, of a message delivered
+ * to a query and of one delivered to a title call alike.
+ */
+export const tidied = (entry: Entry): ReadonlyArray<object> => {
+  if ("out" in entry) {
+    return tidiedMessage(entry.out).map((out) => ({ t: entry.t, out }));
+  }
+  if ("titleOut" in entry) {
+    return tidiedMessage(entry.titleOut).map((titleOut) => ({ t: entry.t, titleOut }));
+  }
+  return [entry];
 };
 
 const someonesHome = "/Users/someone";

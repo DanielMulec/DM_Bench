@@ -5,7 +5,8 @@
  * from here while it runs: a further message, where the Harness takes one while a Turn runs,
  * the user's answers to its Harness Requests and the user's stop. A further message is saved
  * open in the running Turn and handed to it directly: no queue, no Receipt and no list of work
- * owed is kept for it.
+ * owed is kept for it. The message that gives a Session its first title also starts the one
+ * title call that replaces it, beside the Turn.
  * What a Session is set to is changed here too, so that a change and a Turn's start never
  * cross.
  */
@@ -60,6 +61,7 @@ import type {
   SettingsChange,
   SettingsRefusal,
 } from "./shapes.ts";
+import { madeTitle } from "./titles.ts";
 import { startTurn } from "./turns.ts";
 import type { StartedTurn } from "./turns.ts";
 
@@ -86,7 +88,10 @@ export interface Answer {
 /** A change of what a Session is set to, named by its Session. */
 type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
 
-/** How long the Host waits, when it stops, for its running Turns to stop their Harness. */
+/**
+ * How long the Host waits, when it stops, for its running Turns and title calls to stop their
+ * Harness.
+ */
 const stopGrace = Duration.seconds(10);
 
 const refuse = (reason: SendRefusal, message: string) =>
@@ -326,9 +331,9 @@ export class Sending extends Context.Service<
       const projects = yield* Projects;
       const records = yield* SessionRecords;
       const settings = yield* Settings;
-      // The running Turns, in a scope of their own. When the Host stops, each is told to stop
-      // its Harness, and the Host waits for them a limited time only: the closing goes on by
-      // itself while the Host ends.
+      // The running Turns and title calls, in a scope of their own. When the Host stops, each
+      // is told to stop its Harness, and the Host waits for them a limited time only: the
+      // closing goes on by itself while the Host ends.
       const turnsScope = yield* Scope.make();
       const running = yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope));
       yield* Effect.addFinalizer(() =>
@@ -423,6 +428,30 @@ export class Sending extends Context.Service<
           }),
         );
 
+      // Makes the title and gives it to the Session, unless the Session's title changed from
+      // the one the call started from.
+      const titleCall = (
+        sessionId: SessionId,
+        from: string,
+        makeTitle: NonNullable<HarnessAdapter["makeTitle"]>,
+        text: string,
+      ) =>
+        madeTitle(makeTitle, text).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.void,
+              onSome: (made) =>
+                made === from
+                  ? Effect.void
+                  : Effect.flatMap(projects.replaceTitle(sessionId, from, made), (replaced) =>
+                      replaced
+                        ? Effect.void
+                        : Effect.logInfo("The made title was dropped: the title had changed."),
+                    ),
+            }),
+          ),
+        );
+
       const take = Effect.fn("Sending.take")(function* (message: Message) {
         const { folder, harness, turnOpen } = yield* check(message);
         if (turnOpen && (yield* sendInto(message))) {
@@ -455,7 +484,7 @@ export class Sending extends Context.Service<
           subagent: null,
           content: new UserMessage({ text: message.text, sentBy: windowAccess }),
         };
-        yield* records
+        const saved = yield* records
           .save(message.sessionId, {
             conversations: [conversation],
             turns: [turn],
@@ -514,6 +543,15 @@ export class Sending extends Context.Service<
             lastTurns.delete(sessionId);
           }
         });
+        // The message that gave the Session its first title starts the one title call, beside
+        // the Turn, tracked with the running Turns from its start.
+        const { makeTitle } = harness.adapter;
+        if (saved.firstTitle !== null && makeTitle !== undefined) {
+          yield* FiberSet.run(
+            running,
+            titleCall(sessionId, saved.firstTitle, makeTitle, message.text),
+          );
+        }
       });
 
       // A message that was saved always starts its Turn or reaches the running one, also when

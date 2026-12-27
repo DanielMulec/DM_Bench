@@ -18,7 +18,10 @@
  * two Sessions of one Project at once, two in each, and checks that both were answered, each
  * in its own Harness Conversation, which each Session's second Turn resumed, that each Claude
  * Code remembered only its own Session's first message, and that no Claude Code process is
- * left after the Host stopped. Each run but that of two Sessions first
+ * left after the Host stopped. It checks that Claude Code made a title for the first message of
+ * the two in one Session, on its small Model, in a title call of its own that saved no
+ * conversation, and says what the call cost in time and usage. Each run but that of two
+ * Sessions first
  * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
  * is left. The requests need a Claude Code whose own settings do not already allow Write in a
@@ -28,9 +31,15 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Console, Data, DateTime, Effect } from "effect";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-import { agentSdk } from "../src/host.ts";
+import { agentSdk, smallModel } from "../src/host.ts";
+import { recordingThrough } from "../src/recordings.ts";
+import type { Entry } from "../src/recordings.ts";
 import { cheapestModel, heldOf, liveJourney, liveSessionsAtOnce, watchPlans } from "./journey.ts";
 import type { JourneyOptions, JourneyResult, SessionsAtOnceResult } from "./journey.ts";
 
@@ -511,6 +520,107 @@ const sessionsAtOnceChecks = (result: SessionsAtOnceResult): ReadonlyArray<Check
   ];
 };
 
+// The files in which Claude Code keeps a conversation by that id, in any folder of its projects.
+const conversationFiles = (conversationId: string): ReadonlyArray<string> => {
+  const projects = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "projects");
+  const folders = existsSync(projects) ? readdirSync(projects) : [];
+  return folders
+    .map((folder) => join(projects, folder, `${conversationId}.jsonl`))
+    .filter((file) => existsSync(file));
+};
+
+// What Claude Code delivered to the title calls of a journey, and what each was asked.
+const titleCallsIn = (entries: ReadonlyArray<Entry>) => ({
+  asked: entries.flatMap((entry) => ("titleCall" in entry ? [entry.titleCall] : [])),
+  delivered: entries.flatMap((entry): ReadonlyArray<SDKMessage> =>
+    "titleOut" in entry ? [entry.titleOut] : [],
+  ),
+});
+
+// The titles the list told the Session, each once, in their order.
+const titlesTold = (result: JourneyResult): ReadonlyArray<string> => [
+  ...new Set(result.rowsTold.flatMap(({ title }) => (title === null ? [] : [title]))),
+];
+
+// Claude Code makes a title for the first message in a title call of its own: on its small
+// Model, with no tools, saving no conversation, and the list tells it in place of the first
+// message cut short.
+const titleChecks = (
+  result: JourneyResult,
+  entries: ReadonlyArray<Entry>,
+): ReadonlyArray<Check> => {
+  const { asked, delivered } = titleCallsIn(entries);
+  const [cutShort, made] = titlesTold(result);
+  const results = delivered.flatMap((message) => (message.type === "result" ? [message] : []));
+  const models = results.flatMap((message) => Object.keys(message.modelUsage));
+  const conversations = [
+    ...new Set(
+      delivered.flatMap((message) =>
+        "session_id" in message && typeof message.session_id === "string"
+          ? [message.session_id]
+          : [],
+      ),
+    ),
+  ];
+  return [
+    [
+      "one title call was made, for the first message alone, on the small Model, with no tools and nothing saved",
+      asked.length === 1 &&
+        asked.every(
+          (call) =>
+            call.prompt === remembering[0] &&
+            call.model === smallModel &&
+            call.tools?.length === 0 &&
+            !call.persistSession,
+        ),
+    ],
+    [
+      "the list told the first message cut short, then a title Claude Code made in its place",
+      cutShort !== undefined &&
+        made !== undefined &&
+        made.trim().length > 0 &&
+        made.length <= 200 &&
+        titlesTold(result).length === 2,
+    ],
+    [
+      `the title call ran on a ${cheapestModel} Model and no other kind`,
+      models.length > 0 && models.every((model) => model.includes(cheapestModel)),
+    ],
+    [
+      "Claude Code saved no conversation of the title call",
+      conversations.length > 0 && conversations.every((id) => conversationFiles(id).length === 0),
+    ],
+  ];
+};
+
+// What the title call cost in time and usage, and whether the title came before the first
+// Turn's end.
+const titleCost = Effect.fnUntraced(function* (
+  result: JourneyResult,
+  entries: ReadonlyArray<Entry>,
+) {
+  const [firstTurn] = heldOf(result.updates).turns.values();
+  const endedAt =
+    firstTurn?.end === null || firstTurn?.end === undefined
+      ? Infinity
+      : DateTime.toEpochMillis(firstTurn.end.at);
+  const made = titlesTold(result)[1];
+  const madeAt = result.rowsTold.find((row) => row.title === made);
+  const madeWhileRunning =
+    madeAt !== undefined &&
+    result.rowsTold.indexOf(madeAt) <
+      result.rowsTold.findIndex((row) => DateTime.toEpochMillis(row.lastActivity) >= endedAt);
+  yield* Console.log(`The title Claude Code made: ${JSON.stringify(made)}`);
+  yield* Console.log(`It came while the first Turn still ran: ${madeWhileRunning ? "yes" : "no"}`);
+  for (const message of titleCallsIn(entries).delivered) {
+    if (message.type === "result") {
+      yield* Console.log(
+        `The title call took ${message.duration_ms} ms (${message.duration_api_ms} ms of it at the API), cost ${message.total_cost_usd} USD, input ${message.usage.input_tokens} + cache write ${message.usage.cache_creation_input_tokens} + cache read ${message.usage.cache_read_input_tokens} tokens, output ${message.usage.output_tokens} tokens.`,
+      );
+    }
+  }
+});
+
 const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
   yield* Console.log(title);
   for (const [check, passed] of results) {
@@ -525,7 +635,11 @@ const program = Effect.gen(function* () {
   yield* Console.log(
     `Live check against the real Claude Code on ${process.env["ANTHROPIC_MODEL"]}…`,
   );
-  const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
+  // Through the recorder, which notes the title call.
+  const titleEntries: Array<Entry> = [];
+  const twoTurns = yield* Effect.scoped(
+    liveJourney(recordingThrough(agentSdk, titleEntries), remembering, { awaitTitle: true }),
+  );
   const stopped = yield* Effect.scoped(
     liveJourney(agentSdk, longTask, { stopHostDuringLastTurn: true }),
   );
@@ -591,7 +705,12 @@ const program = Effect.gen(function* () {
       "Turns in two Sessions of one Project at once:",
       sessionsAtOnceChecks(atOnce),
     )),
+    ...(yield* report(
+      "A title for the first message of the two in one Session:",
+      titleChecks(twoTurns, titleEntries),
+    )),
   ];
+  yield* titleCost(twoTurns, titleEntries);
   for (const plan of plansLeft) {
     yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
   }

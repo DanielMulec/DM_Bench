@@ -35,6 +35,7 @@ import {
 } from "./shapes.ts";
 
 export { coreMigrations } from "./database/migrations.ts";
+export { titleInstruction } from "./titles.ts";
 export type * from "./harness-contract.ts";
 
 /** What a Module brings to the Host. The Core is handed its Modules as a list at start. */

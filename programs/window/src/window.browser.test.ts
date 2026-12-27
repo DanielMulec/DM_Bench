@@ -1983,8 +1983,14 @@ const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: str
     : { title: row.textContent, open: row.getAttribute("aria-current") === "page" };
 };
 
+// The recording of a first message with the answer of its title call, and the title the
+// Harness made in it.
+const titleCall = "title-call";
+const madeTitle = "Cat Learns Bread Baking";
+
 // The open Session's title above the main area.
-const headIn = (window: FrameLocator) => window.getByRole("heading", { level: 1 });
+const headIn = (window: FrameLocator) =>
+  window.getByRole("banner").getByRole("heading", { level: 1 });
 
 // The first message cut short, as a title: its whitespace collapsed, cut to 50 characters
 // with an ellipsis.
@@ -2074,6 +2080,32 @@ describe("the sidebar", () => {
     const [project] = await listOf(host);
     expect(project?.sessions.find((row) => row.id === started)?.title).toBe(cutShort(message));
     expect(rowIn(all, first)?.title).toBe(text("frame.untitled"));
+    // The recording holds no title call's answer: the call fails, and nothing says so.
+    await commands.advanceClock(host.url, 60_000);
+    await expect.element(headIn(window)).toHaveTextContent(cutShort(message));
+    expect(rowIn(all, started)?.title).toBe(cutShort(message));
+    expect(window.getByRole("alert").query()).toBeNull();
+  });
+
+  it("shows a new Session as New Session, then its first message cut short, then the title the Harness made, in the sidebar and above the conversation, without a reload", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: titleCall,
+    });
+    const started = sessionId();
+    expect(rowIn(all, started)?.title).toBe(text("frame.untitled"));
+    await expect.element(headIn(window)).toHaveTextContent(text("frame.untitled"));
+    const message = await commands.recordedMessage(titleCall);
+
+    await sendIn(window, message);
+    await expect.poll(() => rowIn(all, started)?.title).toBe(cutShort(message));
+    await expect.element(headIn(window)).toHaveTextContent(cutShort(message));
+    await commands.advanceClock(host.url, 2500);
+
+    await expect.poll(() => rowIn(all, started)?.title).toBe(madeTitle);
+    await expect.element(headIn(window)).toHaveTextContent(madeTitle);
+    await playUntil(turnEnded);
+    await expect.element(headIn(window)).toHaveTextContent(madeTitle);
+    expect(rowIn(all, started)?.title).toBe(madeTitle);
   });
 
   it("adds a picked folder's Project and its new Session without a reload, and gives a folder that is already a Project a new Session and no second Project", async () => {

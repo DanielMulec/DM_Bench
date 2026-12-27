@@ -6,7 +6,7 @@
  */
 import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
-import { startHost } from "@dm-bench/core/host";
+import { databaseFileName, startHost, titleInstruction } from "@dm-bench/core/host";
 import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
@@ -60,6 +60,8 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { CanUseTool, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -71,6 +73,7 @@ import {
   installCommand,
   modeChangeLimit,
   signInCommand,
+  smallModel,
   startUpLimit,
   stopLimit,
 } from "./host.ts";
@@ -136,17 +139,29 @@ const hostOn = (
      * while a Turn runs.
      */
     readonly withoutCapabilities?: boolean;
+    /** Whether the Harness Adapter has no title call, as one whose Harness makes no title. */
+    readonly withoutTitles?: boolean;
   } = {},
 ) => {
   const adapter = claudeCodeAdapter({
     sdk: options.sdk ?? replayRecording(options.recording ?? plainTextAnswer),
   });
+  const declared = options.withoutCapabilities === true ? withoutCapabilities(adapter) : adapter;
   return startHost({
     dataFolder,
     port: options.port ?? 0,
     access,
-    modules: [options.withoutCapabilities === true ? withoutCapabilities(adapter) : adapter],
+    modules: [options.withoutTitles === true ? withoutTitles(declared) : declared],
   });
+};
+
+// The Harness Adapter of the Module without its title call.
+const withoutTitles = (module: HostModule): HostModule => {
+  if (module.harnessAdapter === undefined) {
+    return module;
+  }
+  const { makeTitle: _made, ...adapter } = module.harnessAdapter;
+  return { ...module, harnessAdapter: adapter };
 };
 
 // The Harness Adapter of the Module with no Capability declared.
@@ -954,6 +969,7 @@ const watchedSdk = (sdk: AgentSdk) => {
   const happened: Array<string> = [];
   const watched: AgentSdk = {
     startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
     query: (params) =>
       Effect.gen(function* () {
         const running = yield* sdk.query(params);
@@ -994,6 +1010,7 @@ const watchedSdk = (sdk: AgentSdk) => {
  */
 const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): AgentSdk => ({
   startUp: sdk.startUp,
+  queryOnce: sdk.queryOnce,
   query: (params) =>
     Effect.tap(sdk.query(params), () =>
       Effect.addFinalizer(() =>
@@ -1204,6 +1221,7 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
  */
 const deafToStop = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
+  queryOnce: sdk.queryOnce,
   query: (params) =>
     Effect.gen(function* () {
       const running = yield* sdk.query(params);
@@ -1221,7 +1239,11 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
 });
 
 /** An Agent SDK whose Claude Code never gets started, as one that hangs at its start. */
-const neverStarting: AgentSdk = { startUp: Effect.never, query: () => Effect.never };
+const neverStarting: AgentSdk = {
+  startUp: Effect.never,
+  query: () => Effect.never,
+  queryOnce: () => Effect.never,
+};
 
 const stoppedTurn = "stopped-turn";
 const [stoppedTask = "", afterTheStop = ""] = recordedMessages(stoppedTurn);
@@ -1456,6 +1478,7 @@ const refusalOf = (
  */
 const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
+  queryOnce: sdk.queryOnce,
   query: (params) => {
     const { canUseTool } = params.options;
     return sdk.query(
@@ -1496,6 +1519,7 @@ const askingAhead = (recording: string): AgentSdk => {
   const sdk = replayRecording(recording);
   return {
     startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
     query: (params) =>
       Effect.gen(function* () {
         const { canUseTool } = params.options;
@@ -1930,6 +1954,7 @@ const modeNoting = (sdk: AgentSdk) => {
   const started: Array<{ readonly permissionMode: unknown; readonly bypass: unknown }> = [];
   const noting: AgentSdk = {
     startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -2661,6 +2686,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
  */
 const deafToModeChange = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
+  queryOnce: sdk.queryOnce,
   query: (params) =>
     Effect.map(sdk.query(params), (running) => ({
       ...running,
@@ -2675,6 +2701,7 @@ const askingWithInput = (
   input: Parameters<CanUseTool>[1],
 ): AgentSdk => ({
   startUp: sdk.startUp,
+  queryOnce: sdk.queryOnce,
   query: (params) => {
     const { canUseTool } = params.options;
     return sdk.query(
@@ -2853,6 +2880,7 @@ const countingStartUps = (sdk: AgentSdk) => {
   let asked = 0;
   const counting: AgentSdk = {
     query: sdk.query,
+    queryOnce: sdk.queryOnce,
     startUp: Effect.suspend(() => {
       asked += 1;
       return sdk.startUp;
@@ -2866,6 +2894,7 @@ const pickNoting = (sdk: AgentSdk) => {
   const handed: Array<{ readonly model: unknown; readonly effort: unknown }> = [];
   const noting: AgentSdk = {
     startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -2885,6 +2914,7 @@ const silentAtStartUp = (sdk: AgentSdk) => {
   const processes = { started: 0, ended: 0 };
   const silent: AgentSdk = {
     query: sdk.query,
+    queryOnce: sdk.queryOnce,
     startUp: Effect.scoped(
       Effect.andThen(
         Effect.acquireRelease(
@@ -3192,6 +3222,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
       const played = replayRecording(planApprovedAcceptEdits);
       const sdk: AgentSdk = {
         startUp: replayRecording(pickedModel).startUp,
+        queryOnce: played.queryOnce,
         query: ({ options: { effort, model, ...options }, prompt }) =>
           Effect.andThen(
             Effect.sync(() => handed.push({ model, effort })),
@@ -3246,6 +3277,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         const sdk: AgentSdk = {
           startUp: replayRecording(plainTextAnswer).startUp,
           query: replayRecording(notSignedIn).query,
+          queryOnce: replayRecording(notSignedIn).queryOnce,
         };
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
         const sessionId = yield* startSession(client, notSignedIn);
@@ -3272,6 +3304,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
       const sdk: AgentSdk = {
         startUp: replayRecording(pickedModel).startUp,
         query: replayRecording(notSignedIn).query,
+        queryOnce: replayRecording(notSignedIn).queryOnce,
       };
       const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
       const sessionId = yield* startSession(client, notSignedIn);
@@ -3515,6 +3548,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         const played = replayRecording(messageIntoTurn);
         const watching: AgentSdk = {
           startUp: played.startUp,
+          queryOnce: played.queryOnce,
           query: (params) => {
             async function* prompt() {
               for await (const message of params.prompt) {
@@ -4081,6 +4115,7 @@ const ownConversations = (recording: string) => {
   const resumed: Array<string> = [];
   const own: AgentSdk = {
     startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
     query: (params) =>
       Effect.gen(function* () {
         const { resume } = params.options;
@@ -4126,6 +4161,7 @@ const startsNoting = () => {
   }> = [];
   const noting: AgentSdk = {
     startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -4397,6 +4433,444 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
           [sessions[0] ?? ""]: ["idle", null],
           [sessions[1] ?? ""]: ["idle", null],
         });
+      }),
+  );
+});
+
+const titleCall = "title-call";
+
+type TitleCallParams = Parameters<AgentSdk["queryOnce"]>[0];
+
+// The messages Claude Code delivered to the recording's title call.
+const titleMessagesOf = (recording: string): ReadonlyArray<SDKMessage> =>
+  readRecording(recording).flatMap((entry) => ("titleOut" in entry ? [entry.titleOut] : []));
+
+// The title Claude Code made in the recording, as its result gave it.
+const recordedTitleOf = (recording: string): string =>
+  titleMessagesOf(recording).flatMap((message) =>
+    message.type === "result" && message.subtype === "success" ? [message.result] : [],
+  )[0] ?? "";
+
+/** An Agent SDK that notes what each title call was asked and when, and passes it on. */
+const notingTitleCalls = (sdk: AgentSdk) => {
+  const asked: Array<{ readonly at: number; readonly params: TitleCallParams }> = [];
+  const noting: AgentSdk = {
+    startUp: sdk.startUp,
+    query: sdk.query,
+    queryOnce: (params) =>
+      Effect.flatMap(Clock.currentTimeMillis, (at) => {
+        asked.push({ at, params });
+        return sdk.queryOnce(params);
+      }),
+  };
+  return { sdk: noting, asked };
+};
+
+/**
+ * An Agent SDK whose title calls deliver what Claude Code delivered to the recording's title
+ * call, with the text of its result replaced by what `answer` gives at the call.
+ */
+const answeringTitles = (sdk: AgentSdk, answer: () => string): AgentSdk => ({
+  startUp: sdk.startUp,
+  query: sdk.query,
+  queryOnce: () =>
+    Effect.sync(() => {
+      const text = answer();
+      return Stream.fromIterable(
+        titleMessagesOf(titleCall).map((message): SDKMessage =>
+          message.type === "result" && message.subtype === "success"
+            ? { ...message, result: text }
+            : message,
+        ),
+      );
+    }),
+});
+
+/**
+ * An Agent SDK whose title calls start a Claude Code process that never answers: one that
+ * delivers nothing, or with `stillStarting` one that never gets started. It counts the
+ * processes it started and those that ended, and with `toldToStop` its processes never finish
+ * ending once told to, which completes `toldToStop`.
+ */
+const silentTitleCalls = (
+  sdk: AgentSdk,
+  options: {
+    readonly stillStarting?: boolean;
+    readonly toldToStop?: Deferred.Deferred<void>;
+  } = {},
+) => {
+  const processes = { started: 0, ended: 0 };
+  const { stillStarting, toldToStop } = options;
+  const silent: AgentSdk = {
+    startUp: sdk.startUp,
+    query: sdk.query,
+    queryOnce: () =>
+      Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            processes.started += 1;
+          }),
+          () =>
+            toldToStop === undefined
+              ? Effect.sync(() => {
+                  processes.ended += 1;
+                })
+              : Effect.andThen(Deferred.succeed(toldToStop, undefined), Effect.never),
+        );
+        return stillStarting === true ? yield* Effect.never : Stream.never;
+      }),
+  };
+  return { sdk: silent, processes };
+};
+
+/** An Agent SDK whose title calls wait until `gate` opens before they start. */
+const gatedTitleCalls = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
+  startUp: sdk.startUp,
+  query: sdk.query,
+  queryOnce: (params) => Effect.andThen(Deferred.await(gate), sdk.queryOnce(params)),
+});
+
+// The title of the Session in the complete list, as a new subscribe tells it.
+const listedTitle = (client: HostClient, sessionId: SessionId) =>
+  client.OpenList().pipe(
+    Stream.runHead,
+    Effect.map((head) =>
+      Option.isSome(head) && head.value._tag === "WholeList"
+        ? head.value.projects
+            .flatMap(({ sessions }) => sessions)
+            .find((row) => row.id === sessionId)?.title
+        : undefined,
+    ),
+  );
+
+/** Plays the plain text answer through its message in a new Session, and a minute on. */
+const titledSession = Effect.fnUntraced(function* (client: HostClient) {
+  const sessionId = yield* startSession(client);
+  const follower = yield* follow(client, sessionId);
+  yield* send(client, sessionId);
+  yield* playToTheEnd(client, sessionId, follower);
+  yield* TestClock.adjust("1 minute");
+  return sessionId;
+});
+
+describe("a Session's title made by the Claude Code Harness Adapter", () => {
+  it.effect(
+    "the first message gives the Session its title cut short with the message's save; the title Claude Code made takes its place in a later change while the Turn still runs, and the Turn's end keeps it",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: titleCall }),
+        );
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client, titleCall);
+        const follower = yield* follow(client, sessionId);
+        const { message } = recordedOf(titleCall);
+        yield* list.allSoFar;
+
+        yield* send(client, sessionId, message);
+        const atMessage = yield* list.allSoFar;
+        const sentAt = rowsOf(sessionId, atMessage)[0]?.at ?? -1;
+        yield* TestClock.adjust("2500 millis");
+        const whileRunning = yield* list.allSoFar;
+        const turnThen = (yield* wholeOf(client, sessionId)).turns[0];
+        yield* playToTheEnd(client, sessionId, follower);
+        const atEnd = yield* list.allSoFar;
+        const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
+
+        const made = recordedTitleOf(titleCall);
+        assert.strictEqual(made, "Cat Learns Bread Baking");
+        assert.deepStrictEqual(rowsOf(sessionId, atMessage), [
+          { tag: "SessionRowChanged", title: cutShort(message), at: sentAt },
+        ]);
+        assert.deepStrictEqual(rowsOf(sessionId, whileRunning), [
+          { tag: "SessionRowChanged", title: made, at: sentAt },
+        ]);
+        assert.isNotNull(turnThen);
+        assert.isNull(turnThen?.end);
+        assert.strictEqual(end?.reason, "completed");
+        assert.deepStrictEqual(rowsOf(sessionId, atEnd), [
+          {
+            tag: "SessionRowChanged",
+            title: made,
+            at: end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at),
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "hands the title call the first message alone, cut to 4,000 characters, with DM Bench's instruction, on Claude Code's small Model, with no tools and nothing saved",
+    () =>
+      Effect.gen(function* () {
+        const noting = notingTitleCalls(replayRecording(titleCall));
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting));
+        const { message } = recordedOf(titleCall);
+        const short = yield* startSession(client, titleCall);
+        const follower = yield* follow(client, short);
+        yield* send(client, short, message);
+        yield* playToTheEnd(client, short, follower);
+        // A message the recording does not hold: its Turn fails, and its title call is asked.
+        const long = "A cup of tea, please. ".repeat(200);
+        const longOne = yield* startSession(client, titleCall);
+        yield* send(client, longOne, long);
+        yield* TestClock.adjust("1 minute");
+
+        const [first, ...ofLong] = noting.asked;
+        assert.deepStrictEqual(
+          [first?.params.prompt, first?.params.options.systemPrompt],
+          [message, titleInstruction],
+        );
+        assert.isAbove(long.length, 4000);
+        assert.isAbove(ofLong.length, 0);
+        for (const { params } of noting.asked) {
+          assert.strictEqual(params.options.model, smallModel);
+          assert.deepStrictEqual(params.options.tools, []);
+          assert.strictEqual(params.options.persistSession, false);
+        }
+        assert.deepStrictEqual(
+          ofLong.map(({ params }) => params.prompt),
+          ofLong.map(() => long.slice(0, 4000)),
+        );
+        assert.strictEqual(yield* listedTitle(client, short), recordedTitleOf(titleCall));
+      }),
+  );
+
+  it.effect(
+    "cleans the answer: its first line that is not empty, one pair of outer quotes off, whitespace collapsed, cut at 200 characters; an answer empty after that leaves the title as it was",
+    () =>
+      Effect.gen(function* () {
+        const answer = { text: "" };
+        const noting = notingTitleCalls(
+          answeringTitles(replayRecording(plainTextAnswer), () => answer.text),
+        );
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting));
+        const answers = [
+          '\n  \n  "Bread   with\ta cat"  \nAnd a second line',
+          "\u201cBrot backen\u201d",
+          "'Tea' and 'cake'",
+          `${"x".repeat(199)}🍞🍞`,
+          '  ""  \n\n',
+        ];
+
+        const titles: Array<string | null | undefined> = [];
+        for (const given of answers) {
+          answer.text = given;
+          titles.push(yield* listedTitle(client, yield* titledSession(client)));
+        }
+
+        assert.deepStrictEqual(titles, [
+          "Bread with a cat",
+          "Brot backen",
+          "'Tea' and 'cake'",
+          `${"x".repeat(199)}🍞`,
+          cutShort(recorded.message),
+        ]);
+        // The empty answer counts as a failed call, which is tried three times.
+        assert.strictEqual(noting.asked.length, answers.length - 1 + 3);
+      }),
+  );
+
+  it.effect(
+    "a title call that fails is tried three times and then given up; the title stays the first message cut short, and the Turn runs and ends as without the call",
+    () =>
+      Effect.gen(function* () {
+        const noting = notingTitleCalls(replayRecording(plainTextAnswer));
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting));
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        const sentAt = yield* Clock.currentTimeMillis;
+        yield* list.allSoFar;
+
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("2 minutes");
+        const rows = rowsOf(sessionId, yield* list.allSoFar);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(
+          noting.asked.map(({ at }) => at - sentAt),
+          [0, 2000, 6000],
+        );
+        assert.deepStrictEqual(
+          rows.map(({ title }) => title),
+          rows.map(() => cutShort(recorded.message)),
+        );
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(
+          textOf(whole.items.find((item) => item.content._tag === "AnswerText")),
+          recorded.answer,
+        );
+      }),
+  );
+
+  it.effect(
+    "a title call that gives no answer is given up 45 seconds after its first try began, which ends its Claude Code process; the title and the Turn stay as without the call",
+    () =>
+      Effect.gen(function* () {
+        const silent = silentTitleCalls(replayRecording(plainTextAnswer));
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, silent));
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        const sentAt = yield* Clock.currentTimeMillis;
+
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        const played = (yield* Clock.currentTimeMillis) - sentAt;
+        yield* TestClock.adjust(44_999 - played);
+        const justBefore = { ...silent.processes };
+        yield* TestClock.adjust(1);
+        const atTheLimit = { ...silent.processes };
+        yield* TestClock.adjust("2 minutes");
+
+        assert.isBelow(played, 44_999);
+        assert.deepStrictEqual(justBefore, { started: 1, ended: 0 });
+        assert.deepStrictEqual(atTheLimit, { started: 1, ended: 1 });
+        assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
+        assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
+      }),
+  );
+
+  it.effect(
+    "drops the made title when the Session's title changed after the call started from it",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const gate = yield* Deferred.make<void>();
+        const client = yield* connect(
+          yield* hostOn(dataFolder, { sdk: gatedTitleCalls(replayRecording(titleCall), gate) }),
+        );
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client, titleCall);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId, recordedOf(titleCall).message);
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* list.allSoFar;
+
+        // The title changes in the database while the call is on its way, as a later change of
+        // the title would change it.
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run("Named elsewhere", sessionId);
+        db.close();
+        yield* Deferred.succeed(gate, undefined);
+        yield* TestClock.adjust("1 minute");
+
+        assert.deepStrictEqual(rowsOf(sessionId, yield* list.allSoFar), []);
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Named elsewhere");
+      }),
+  );
+
+  it.effect(
+    "makes no title call for a second message, nor for a Session saved before, also after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [first = "", second = ""] = recordedMessages("second-turn");
+        const before = notingTitleCalls(replayRecording("second-turn"));
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, before));
+            const sessionId = yield* startSession(client, "second-turn");
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId, first);
+            yield* playToTheEnd(client, sessionId, follower);
+            yield* send(client, sessionId, second);
+            yield* playToTheEnd(client, sessionId, follower);
+            yield* TestClock.adjust("1 minute");
+            return sessionId;
+          }),
+        );
+        const after = notingTitleCalls(replayRecording("second-turn"));
+        const client = yield* connect(yield* hostOn(dataFolder, after));
+        const follower = yield* follow(client, sessionId);
+
+        yield* send(client, sessionId, first);
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 minute");
+
+        // The recording holds no title call: the one for the first message is tried three times.
+        assert.deepStrictEqual(
+          before.asked.map(({ params }) => params.prompt),
+          [first, first, first],
+        );
+        assert.deepStrictEqual(after.asked, []);
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(first));
+      }),
+  );
+
+  it.effect(
+    "a Harness Adapter without a title call makes none, and the Session keeps its first message cut short",
+    () =>
+      Effect.gen(function* () {
+        const noting = notingTitleCalls(replayRecording(plainTextAnswer));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: noting.sdk, withoutTitles: true }),
+        );
+
+        const sessionId = yield* titledSession(client);
+
+        assert.deepStrictEqual(noting.asked, []);
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
+      }),
+  );
+
+  it.effect(
+    "the Host's stop ends the Claude Code process of a title call on its way, also of one still starting",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const stopWhileCalling = (stillStarting: boolean) =>
+          Effect.gen(function* () {
+            const silent = silentTitleCalls(replayRecording(plainTextAnswer), { stillStarting });
+            const whileCalling = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const client = yield* connect(yield* hostOn(dataFolder, silent));
+                const sessionId = yield* startSession(client);
+                const follower = yield* follow(client, sessionId);
+                yield* send(client, sessionId);
+                yield* playToTheEnd(client, sessionId, follower);
+                return { ...silent.processes };
+              }),
+            );
+            return { whileCalling, afterStop: silent.processes };
+          });
+
+        const onItsWay = yield* stopWhileCalling(false);
+        const starting = yield* stopWhileCalling(true);
+
+        for (const stopped of [onItsWay, starting]) {
+          assert.deepStrictEqual(stopped.whileCalling, { started: 1, ended: 0 });
+          assert.deepStrictEqual(stopped.afterStop, { started: 1, ended: 1 });
+        }
+      }),
+  );
+
+  it.effect(
+    "stopping the Host waits a limited time for a title call whose process does not end, and then ends",
+    () =>
+      Effect.gen(function* () {
+        const run = yield* Scope.make();
+        const toldToStop = yield* Deferred.make<void>();
+        const silent = silentTitleCalls(replayRecording(plainTextAnswer), { toldToStop });
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, silent).pipe(Scope.provide(run)),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+
+        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+        yield* Deferred.await(toldToStop);
+        yield* TestClock.adjust("9 seconds");
+        const before = stopping.pollUnsafe();
+        yield* TestClock.adjust("1 second");
+        const stopped = yield* Fiber.await(stopping);
+
+        assert.isUndefined(before);
+        assert.isTrue(Exit.isSuccess(stopped));
       }),
   );
 });

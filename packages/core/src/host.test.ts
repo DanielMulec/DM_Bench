@@ -640,12 +640,12 @@ describe("the Host", () => {
   );
 
   it.effect(
-    "starts with no Harness Adapter: it says so, opens a Session, and refuses a message with the reason",
+    "starts with no Harness Adapter: it says so, opens a Session, and refuses a message with the reason, which gives the Session no title and makes no title call",
     () =>
       Effect.gen(function* () {
         const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
 
-        const { described, opened, refused, reopened } = yield* asClient(host, (client) =>
+        const { described, listed, opened, refused, reopened } = yield* asClient(host, (client) =>
           Effect.gen(function* () {
             const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
             const session = yield* client.StartSession({ projectId: project.id });
@@ -658,8 +658,10 @@ describe("the Host", () => {
             );
             const firstUpdate = (sessionId: SessionId) =>
               client.OpenSession({ sessionId }).pipe(Stream.runHead);
+            yield* TestClock.adjust("1 minute");
             return {
               described: yield* client.DescribeHost(),
+              listed: yield* wholeList(client),
               opened: yield* firstUpdate(session.id),
               refused,
               reopened: yield* Effect.flip(firstUpdate(SessionId.make("no-such-session"))),
@@ -673,6 +675,10 @@ describe("the Host", () => {
           "noHarness",
         );
         assert.include(refused.message, "No Harness Adapter");
+        assert.deepStrictEqual(
+          listed.flatMap(({ sessions }) => sessions.map((row) => row.title)),
+          [null],
+        );
         assert.isTrue(Option.isSome(opened));
         const whole = Option.getOrThrow(opened);
         assert.strictEqual(whole._tag, "WholeSession");

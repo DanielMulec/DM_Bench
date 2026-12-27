@@ -26,8 +26,8 @@ const decodeAbout = Schema.decodeUnknownSync(
   ),
 );
 
-// The kinds of Claude Code's messages (type, or type/subtype) a committed recording holds, each
-// one looked at for what it tells about the Mac or the account. A new kind is added here once
+// The kinds of Claude Code's messages (type, or type/subtype) a committed recording holds, to a
+// query or to a title call, each one looked at for what it tells about the Mac or the account. A new kind is added here once
 // `tidied` in scrubbing.ts leaves out of it what is not about the conversation.
 const lookedAtKinds = new Set([
   "assistant",
@@ -45,6 +45,30 @@ const lookedAtKinds = new Set([
   "system/thinking_tokens",
   "user",
 ]);
+
+// The kinds of lines a committed recording holds, by the field that names each, each one
+// looked at for what it tells about the Mac or the account. A new kind is added here once
+// `tidied` in scrubbing.ts writes it without what is not about the conversation.
+const lookedAtLines = new Set([
+  "about",
+  "query",
+  "startUp",
+  "in",
+  "out",
+  "ask",
+  "answered",
+  "call",
+  "titleCall",
+  "titleOut",
+]);
+
+// The field that names a line's kind: every field but its time and an ask's answer.
+const lineKindOf = (line: string): ReadonlyArray<string> => {
+  const parsed: unknown = JSON.parse(line);
+  return typeof parsed === "object" && parsed !== null
+    ? Object.keys(parsed).filter((key) => key !== "t" && key !== "answer")
+    : [line];
+};
 
 const kindOf = (message: SDKMessage): string =>
   "subtype" in message ? `${message.type}/${String(message.subtype)}` : message.type;
@@ -66,11 +90,24 @@ describe("the committed recordings", () => {
     });
 
     it(`${name} holds only kinds of messages whose scrubbing was looked at`, () => {
-      const kinds = readRecording(name).flatMap((entry) =>
-        "out" in entry ? [kindOf(entry.out)] : [],
-      );
+      const kinds = readRecording(name).flatMap((entry) => {
+        if ("out" in entry) {
+          return [kindOf(entry.out)];
+        }
+        return "titleOut" in entry ? [kindOf(entry.titleOut)] : [];
+      });
       assert.deepStrictEqual(
         kinds.filter((kind) => !lookedAtKinds.has(kind)),
+        [],
+      );
+    });
+
+    it(`${name} holds only kinds of lines whose scrubbing was looked at`, () => {
+      const lines = readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8")
+        .split("\n")
+        .filter((line) => line.trim().length > 0);
+      assert.deepStrictEqual(
+        lines.flatMap(lineKindOf).filter((kind) => !lookedAtLines.has(kind)),
         [],
       );
     });
