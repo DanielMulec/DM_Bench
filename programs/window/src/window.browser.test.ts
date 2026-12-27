@@ -2410,6 +2410,7 @@ describe("renaming a Session", () => {
     await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Lighthouse lens");
     await expect.element(headIn(window)).toHaveTextContent("Lighthouse lens");
     expect(field.query()).toBeNull();
+    await expect.element(rowNamed(window, "Lighthouse lens")).toHaveFocus();
     expect(await titleAtHost(host, sessionId())).toBe("Lighthouse lens");
     expect(window.getByRole("alert").query()).toBeNull();
   });
@@ -2421,7 +2422,7 @@ describe("renaming a Session", () => {
     await rowNamed(window, "Tea notes").dblClick();
     await expect.element(titleFieldIn(window, "Tea notes")).toHaveFocus();
     await userEvent.keyboard("Dropped by Escape{Escape}");
-    await expect.element(rowNamed(window, "Tea notes")).toBeVisible();
+    await expect.element(rowNamed(window, "Tea notes")).toHaveFocus();
     expect(titleFieldIn(window, "Tea notes").query()).toBeNull();
 
     await rowNamed(window, "Tea notes").dblClick();
@@ -2445,12 +2446,36 @@ describe("renaming a Session", () => {
 
     await expect
       .element(window.getByRole("alert"))
-      .toHaveTextContent(
-        text("problem.hostRefused", { detail: "A Session's title cannot be empty." }),
-      );
+      .toHaveTextContent(text("problem.renameRefused.titleEmpty"));
     expect(rowIn(all, sessionId())?.title).toBe("Tea notes");
     await expect.element(headIn(window)).toHaveTextContent("Tea notes");
     expect(await titleAtHost(host, sessionId())).toBe("Tea notes");
+
+    // A rename the Host takes afterwards ends what the frame said.
+    await renameInMenu(window, "Tea notes");
+    await titleFieldIn(window, "Tea notes").fill("Tea notes, kept");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Tea notes, kept");
+    expect(window.getByRole("alert").query()).toBeNull();
+  });
+
+  it("leaves a key that an input method takes while it composes to the composing, and saves with the Enter after it", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+    await rowNamed(window, "Tea notes").dblClick();
+    const field = titleFieldIn(window, "Tea notes");
+    await field.fill("お茶");
+
+    for (const key of ["Enter", "Escape"]) {
+      field
+        .element()
+        .dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true }));
+    }
+
+    await expect.element(field).toHaveFocus();
+    await expect.element(field).toHaveValue("お茶");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => rowIn(all, sessionId())?.title).toBe("お茶");
   });
 
   it("a rename that does not reach the Host leaves the row as it was, and the frame says why", async () => {

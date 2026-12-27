@@ -46,6 +46,12 @@ interface FrameProps {
 const folderName = (folder: string): string =>
   folder.split("/").findLast((part) => part !== "") ?? folder;
 
+// The interface's words for each reason the Host refuses a rename.
+const renameRefusalTexts = {
+  titleEmpty: "problem.renameRefused.titleEmpty",
+  sessionNotFound: "problem.renameRefused.sessionNotFound",
+} as const;
+
 const problemText = (problem: Problem): string => {
   switch (problem._tag) {
     case "NoShellChannel":
@@ -56,6 +62,8 @@ const problemText = (problem: Problem): string => {
       return text("problem.hostRefused", { detail: problem.detail });
     case "ProjectGone":
       return text("problem.projectGone");
+    case "RenameRefused":
+      return text(renameRefusalTexts[problem.reason]);
     case "HostUnreachable":
       return text("problem.hostUnreachable", { detail: problem.detail });
   }
@@ -136,20 +144,25 @@ const TitleField = ({
   onDone,
 }: {
   readonly session: HeldSession;
-  readonly onDone: (title: Option.Option<string>) => void;
+  /** Ends the edit with the title written, or none when it is dropped; whether a key ended it. */
+  readonly onDone: (title: Option.Option<string>, byKey: boolean) => void;
 }) => {
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     field.current?.focus();
     field.current?.select();
   }, []);
+  // A key that picks or drops what an input method composes belongs to the composing.
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
-      onDone(Option.some(event.currentTarget.value));
+      onDone(Option.some(event.currentTarget.value), true);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      onDone(Option.none());
+      onDone(Option.none(), true);
     }
   };
   return (
@@ -159,7 +172,7 @@ const TitleField = ({
       defaultValue={session.title ?? ""}
       placeholder={text("frame.untitled")}
       onKeyDown={keyDown}
-      onBlur={() => onDone(Option.none())}
+      onBlur={() => onDone(Option.none(), false)}
       className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     />
   );
@@ -185,9 +198,29 @@ const SessionEntry = ({
   // A menu closed with Rename leaves the focus in the edit field, and does not hand it back
   // to its button, which would end the edit at once.
   const choseRename = useRef(false);
+  // An edit that Enter or Escape ended hands the focus back to the row.
+  const link = useRef<HTMLAnchorElement>(null);
+  const focusBack = useRef(false);
+  useEffect(() => {
+    if (!editing && focusBack.current) {
+      focusBack.current = false;
+      link.current?.focus();
+    }
+  }, [editing]);
+  // An edit ends once: the field's leaving after Enter or Escape ends nothing more.
+  const ended = useRef(true);
   const title = titleOf(session);
-  const done = (written: Option.Option<string>) => {
+  const startEdit = () => {
+    ended.current = false;
+    setEditing(true);
+  };
+  const done = (written: Option.Option<string>, byKey: boolean) => {
+    if (ended.current) {
+      return;
+    }
+    ended.current = true;
     choseRename.current = false;
+    focusBack.current = byKey;
     setEditing(false);
     if (Option.isSome(written)) {
       rename({ ref: session.ref, title: written.value });
@@ -199,6 +232,7 @@ const SessionEntry = ({
         <TitleField session={session} onDone={done} />
       ) : (
         <a
+          ref={link}
           href={addressOf(session.ref)}
           data-session={session.ref.sessionId}
           aria-current={isOpen ? "page" : undefined}
@@ -210,7 +244,7 @@ const SessionEntry = ({
           }}
           onDoubleClick={(event) => {
             if (!leavesClickToBrowser(event)) {
-              setEditing(true);
+              startEdit();
             }
           }}
           className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-sm ${
@@ -232,7 +266,7 @@ const SessionEntry = ({
           <MenuItem
             onClick={() => {
               choseRename.current = true;
-              setEditing(true);
+              startEdit();
             }}
           >
             {text("frame.rename")}

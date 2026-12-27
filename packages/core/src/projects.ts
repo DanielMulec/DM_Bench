@@ -41,7 +41,7 @@ import {
   WholeList,
 } from "./shapes.ts";
 import type { ListChange, ListUpdate } from "./shapes.ts";
-import { userTitle } from "./titles.ts";
+import { fittedTitle } from "./titles.ts";
 
 const ProjectInDatabase = Schema.Struct({ id: ProjectId, folder: Schema.String });
 const SessionInDatabase = Schema.Struct({
@@ -306,10 +306,9 @@ export class Projects extends Context.Service<
         ).pipe(Effect.map(({ saved }) => saved));
 
       // The Session's row as a change of the list, when the save wrote it.
-      const rowChanged = (sessionId: SessionId, written: ReadonlyArray<unknown>) =>
-        written.length === 0
-          ? Effect.succeed([])
-          : rowById(sessionId).pipe(
+      const rowChanged = (sessionId: SessionId, wrote: boolean) =>
+        wrote
+          ? rowById(sessionId).pipe(
               Effect.map(
                 Option.match({
                   onNone: () => [],
@@ -317,7 +316,8 @@ export class Projects extends Context.Service<
                 }),
               ),
               Effect.orDie,
-            );
+            )
+          : Effect.succeed([]);
 
       // The title is compared and written under the list's lock, where every other change of
       // the row is saved, a rename too, and only the title is written.
@@ -328,7 +328,7 @@ export class Projects extends Context.Service<
               WHERE id = ${sessionId} AND title = ${from} AND title_set_by_user = 0
               RETURNING id`,
           ),
-          (replaced) => rowChanged(sessionId, replaced),
+          (replaced) => rowChanged(sessionId, replaced.length > 0),
         ).pipe(Effect.map((replaced) => replaced.length > 0));
 
       // Written under the list's lock, so that a title call's answer that arrives after it is
@@ -338,7 +338,7 @@ export class Projects extends Context.Service<
         sessionId: SessionId,
         written: string,
       ) {
-        const title = userTitle(written);
+        const title = fittedTitle(written);
         if (title === null) {
           return yield* new RenameRefused({
             reason: "titleEmpty",
@@ -351,7 +351,7 @@ export class Projects extends Context.Service<
               SET title = ${title}, title_set_by_user = 1
               WHERE id = ${sessionId} RETURNING id`,
           ),
-          (written) => rowChanged(sessionId, written),
+          (renamed) => rowChanged(sessionId, renamed.length > 0),
         );
         if (renamed.length === 0) {
           return yield* new RenameRefused({

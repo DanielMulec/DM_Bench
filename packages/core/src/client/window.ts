@@ -22,6 +22,7 @@ import type {
   ListUpdate,
   Project,
   ProjectId,
+  RenameRefusal,
   SessionRow,
 } from "../shapes.ts";
 import { connectToHost, whileConnectionLost } from "./connection.ts";
@@ -49,6 +50,7 @@ export type Problem =
   | { readonly _tag: "ShellFailed"; readonly detail: string }
   | { readonly _tag: "HostRefused"; readonly detail: string }
   | { readonly _tag: "ProjectGone" }
+  | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "HostUnreachable"; readonly detail: string };
 
 export type WindowState =
@@ -88,10 +90,8 @@ export const openSession = (state: WindowState): Option.Option<OpenSession> => {
 type Failure =
   | { readonly _tag: "NoShellChannel" }
   | { readonly _tag: "ShellFailed"; readonly detail: string }
-  | {
-      readonly _tag: "FolderRefused" | "RenameRefused" | "AccessRefused";
-      readonly message: string;
-    }
+  | { readonly _tag: "FolderRefused" | "AccessRefused"; readonly message: string }
+  | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "ProjectNotFound" }
   | { readonly _tag: "RpcClientError"; readonly message: string };
 
@@ -103,8 +103,9 @@ const problemOf = (failure: Failure): Problem => {
       return { _tag: "ProjectGone" };
     case "ShellFailed":
       return { _tag: "ShellFailed", detail: failure.detail };
-    case "FolderRefused":
     case "RenameRefused":
+      return { _tag: "RenameRefused", reason: failure.reason };
+    case "FolderRefused":
     case "AccessRefused":
       return { _tag: "HostRefused", detail: failure.message };
     case "RpcClientError":
@@ -149,6 +150,9 @@ export class WindowClient extends Context.Service<
       const connection = yield* Deferred.make<Connected>();
       // One thing the user asked for at a time, in the order asked.
       const oneAtATime = yield* Semaphore.make(1);
+      // One rename at a time, in the order asked, so that what the frame says of a rename is
+      // about the last one answered.
+      const renamesInTurn = yield* Semaphore.make(1);
 
       // Each update of the list is applied to what is held. The first one connects the
       // Window and opens the Session the address names, if the list holds it, or else the one
@@ -267,15 +271,18 @@ export class WindowClient extends Context.Service<
           }),
         );
 
-      // Not in turn with what the user asked for before: a rename waits for no folder picker.
+      // Not in turn with the rest the user asked for: a rename waits for no folder picker. A
+      // rename the Host took ends what the frame said of an earlier one.
       const rename = (ref: SessionRef, title: string) =>
-        Effect.gen(function* () {
-          const { client } = yield* Deferred.await(connection);
-          yield* client.RenameSession({ sessionId: ref.sessionId, title });
-          yield* SubscriptionRef.update(state, (current) =>
-            current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
-          );
-        }).pipe(Effect.catch(refused));
+        renamesInTurn.withPermit(
+          Effect.gen(function* () {
+            const { client } = yield* Deferred.await(connection);
+            yield* client.RenameSession({ sessionId: ref.sessionId, title });
+            yield* SubscriptionRef.update(state, (current) =>
+              current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
+            );
+          }).pipe(Effect.catch(refused)),
+        );
 
       return {
         state,

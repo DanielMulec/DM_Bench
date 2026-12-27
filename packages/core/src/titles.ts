@@ -15,7 +15,7 @@ const firstTitleLength = 50;
 const titleMessageLength = 4000;
 
 /** How many characters a made title and a title the user set keep. */
-const madeTitleLength = 200;
+const maxTitleLength = 200;
 
 /** How many times a title call is tried. */
 const titleTries = 3;
@@ -71,11 +71,11 @@ export const firstTitle = (message: string): string | null => {
 };
 
 /**
- * The title the user set for a Session: what the user wrote with its whitespace collapsed,
- * cut at 200 characters; null when nothing is left, which no Session takes as its title.
+ * The text as a title the user set or a title call made: its whitespace collapsed, cut at 200
+ * characters; null when nothing is left, which no Session takes as its title.
  */
-export const userTitle = (written: string): string | null => {
-  const title = cutTo(collapsed(written), madeTitleLength).trim();
+export const fittedTitle = (text: string): string | null => {
+  const title = cutTo(collapsed(text), maxTitleLength).trim();
   return title === "" ? null : title;
 };
 
@@ -114,8 +114,7 @@ const withoutOuterQuotes = (line: string): string => {
  */
 const cleanedTitle = (answer: string): string | null => {
   const line = answer.split(/\r?\n/u).find((candidate) => candidate.trim() !== "") ?? "";
-  const cleaned = cutTo(collapsed(withoutOuterQuotes(line.trim())), madeTitleLength).trim();
-  return cleaned === "" ? null : cleaned;
+  return fittedTitle(withoutOuterQuotes(line.trim()));
 };
 
 const emptyAnswer: TitleNotMade = {

@@ -830,7 +830,8 @@ export class SettingsRefused extends Schema.TaggedError<
 }) {}
 
 /** Why a rename was not taken: the title is empty once its whitespace is collapsed, or there is no such Session. */
-const RenameRefusal = Schema.Literals(["titleEmpty", "sessionNotFound"]);
+export const RenameRefusal = Schema.Literals(["titleEmpty", "sessionNotFound"]);
+export type RenameRefusal = typeof RenameRefusal.Type;
 
 export class RenameRefused extends Schema.TaggedError<
   RenameRefused,

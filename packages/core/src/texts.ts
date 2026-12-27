@@ -16,6 +16,8 @@ const english = {
   "problem.shellFailed": "The Shell could not do that: {detail}",
   "problem.hostRefused": "The Host refused: {detail}",
   "problem.projectGone": "The Host no longer has this Project.",
+  "problem.renameRefused.titleEmpty": "Not renamed: a Session's title cannot be empty.",
+  "problem.renameRefused.sessionNotFound": "Not renamed: the Host no longer has this Session.",
   "problem.hostUnreachable": "DM Bench cannot reach its Host: {detail}",
   "frame.sidebar": "Projects and Sessions",
   "frame.newSessionIn": "New Session in {project}",
