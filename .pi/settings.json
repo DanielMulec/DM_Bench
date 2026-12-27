@@ -7,7 +7,7 @@
     "agentOverrides": {
       "reviewer": {
         "model": "openai/gpt-6.2-sol",
-        "thinking": "medium"
+        "thinking": "high"
       },
       "worker": {
         "model": "anthropic/claude-opus-5-5"
