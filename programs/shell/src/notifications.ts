@@ -1,11 +1,3 @@
-/**
- * System notifications for the Window's page: the page asks for one with a title, a body and
- * a tag it made, and the Shell shows it through Electron's own notification, learning a text
- * to show and a tag to hand back, and acting on neither. A click shows the Window and brings
- * it to the front, and then hands the tag to the page. A Shell whose Window is hidden, as a
- * hidden Development Copy, shows none: it writes what it would have shown to its log. When
- * the system does not let the Shell notify, nothing is shown.
- */
 import { isSystemNotification } from "@dm-bench/core/client";
 import type { SystemNotification } from "@dm-bench/core/client";
 import { app, ipcMain, Notification } from "electron";
@@ -14,13 +6,16 @@ import type { BrowserWindow } from "electron";
 import { channelMessages } from "./channel-names.ts";
 import { assertFromInterface } from "./safety.ts";
 
-/**
- * How many shown notifications the Shell keeps hold of, the newest. Electron tells no click
- * on one it no longer holds, so an older one is taken off the screen and the system's list.
- */
-const keptNotifications = 32;
+// Electron tells no click on a notification it no longer holds (#60).
+const newestNotificationsKept = 32;
 
-/** Shows the notifications the Window's page asks for, or, with the Window hidden, logs them. */
+/**
+ * Shows the system notifications the Window's page asks for, through Electron's Notification,
+ * acting on neither their text nor their tag. A click shows the Window, brings it to the front
+ * and hands the tag to the page. With the Window hidden, as a hidden Development Copy's, it
+ * shows none and logs what it would have shown; where the system does not let the Shell
+ * notify, nothing is shown.
+ */
 export const showNotifications = (options: {
   readonly window: BrowserWindow;
   /** Whether the Window is shown, as opposed to a hidden Development Copy's. */
@@ -56,11 +51,11 @@ export const showNotifications = (options: {
     }
     const notification = new Notification({ title, body });
     kept.add(notification);
-    for (const old of [...kept].slice(0, Math.max(0, kept.size - keptNotifications))) {
+    for (const old of [...kept].slice(0, Math.max(0, kept.size - newestNotificationsKept))) {
       letGo(old);
       old.close();
     }
-    // Kept after it closes, too: a closed notification can still wait in the system's list.
+    // A closed notification can still wait in the system's list, and be clicked there (#60).
     notification.on("click", () => {
       letGo(notification);
       clicked(tag);
