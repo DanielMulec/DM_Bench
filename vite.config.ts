@@ -66,7 +66,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "programs/shell/src/development-app.ts",
   "programs/shell/src/development-copy.ts",
   "programs/shell/src/host-process.ts",
-  "programs/shell/src/interface.ts",
   "programs/shell/src/main.ts",
   "programs/shell/src/notifications.ts",
   "programs/shell/src/preload.ts",
