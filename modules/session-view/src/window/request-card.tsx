@@ -140,8 +140,9 @@ const Head = ({ icon, children }: { readonly icon: ReactNode; readonly children:
 type CardProps<R> = Omit<RequestCardProps, "request"> & { readonly request: R };
 
 /**
- * What the tool was asked, in a block of code. Once a permission carries what the tool would
- * write or run as its detail, the block shows that, under what it was asked.
+ * What the tool was asked, in a block of code. A permission that carries what the tool would
+ * write or run as its detail shows that in the block, under what it was asked; a detail that
+ * says no more than what was asked, as a command, is shown once.
  */
 const PermissionPreview = ({
   asked,
@@ -205,7 +206,10 @@ const PermissionCard = ({ request: permission, onAnswer, ...props }: CardProps<P
       {permission.sentence === null ? null : (
         <p className="text-sm text-pretty">{permission.sentence}</p>
       )}
-      <PermissionPreview asked={permission.asked} detail={null} />
+      <PermissionPreview
+        asked={permission.asked}
+        detail={permission.detail === permission.asked ? null : permission.detail}
+      />
       {permission.blockedPath === null ? null : (
         <p className="text-[13px] text-muted-foreground">
           {text("session.request.blockedPath", { path: permission.blockedPath })}
