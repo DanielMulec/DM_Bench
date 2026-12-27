@@ -2,7 +2,8 @@ import { connectToHost } from "@dm-bench/core/client";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { WholeList } from "@dm-bench/core/shapes";
-import { Data, Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import type { ListUpdate } from "@dm-bench/core/shapes";
+import { Data, Deferred, Effect, FileSystem, Redacted, Stream } from "effect";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -71,12 +72,18 @@ describe("the Host program", () => {
         const home = yield* throwawayHome;
         const { stop, url } = yield* startProgram(home);
 
-        // The Client stays connected while the Host is told to stop.
+        // The Client stays connected, subscribed to the list, while the Host is told to stop.
         const client = yield* connectToHost({ url, access: Redacted.make(access) });
-        const listed = yield* client.OpenList().pipe(Stream.runHead);
+        const first = yield* Deferred.make<ListUpdate>();
+        yield* client.OpenList().pipe(
+          Stream.runForEach((update) => Deferred.succeed(first, update)),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
+        const listed = yield* Deferred.await(first);
         const exitCode = yield* stop;
 
-        assert.deepStrictEqual(listed, Option.some(new WholeList({ projects: [] })));
+        assert.deepStrictEqual(listed, new WholeList({ projects: [] }));
         assert.isTrue(url.startsWith("ws://127.0.0.1:"));
         assert.isTrue(existsSync(join(home, ".dmbench", "dm-bench.sqlite")));
         assert.strictEqual(exitCode, 0);

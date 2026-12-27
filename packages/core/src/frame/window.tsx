@@ -99,7 +99,7 @@ const titleOf = (session: HeldSession): string => session.title ?? text("frame.u
 
 // Whether a click asks the browser for something of its own, such as a new window, which
 // the Window leaves to the browser.
-const asksForMore = (event: MouseEvent<HTMLAnchorElement>): boolean =>
+const leavesClickToBrowser = (event: MouseEvent<HTMLAnchorElement>): boolean =>
   event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
 /**
@@ -162,7 +162,7 @@ const Sidebar = ({
                         data-session={session.ref.sessionId}
                         aria-current={isOpen ? "page" : undefined}
                         onClick={(event) => {
-                          if (!asksForMore(event)) {
+                          if (!leavesClickToBrowser(event)) {
                             event.preventDefault();
                             openSession(session.ref);
                           }

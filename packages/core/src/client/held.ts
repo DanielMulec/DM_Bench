@@ -32,12 +32,17 @@ export interface HeldSession {
 }
 
 export interface Held {
-  /** The Projects, in the order they were added. */
+  /** The Projects the list told, in the order they were added. */
   readonly projects: ReadonlyMap<string, HeldProject>;
+  /**
+   * The Projects the Host answered with that the list has not told yet, in the order
+   * answered. They come after every Project the list told, which they are newer than.
+   */
+  readonly answered: ReadonlyMap<string, HeldProject>;
   readonly sessions: ReadonlyMap<string, HeldSession>;
 }
 
-export const nothingHeld: Held = { projects: new Map(), sessions: new Map() };
+export const nothingHeld: Held = { projects: new Map(), answered: new Map(), sessions: new Map() };
 
 const filedUnder = (hostId: HostId, id: string): string => `${hostId}/${id}`;
 
@@ -64,11 +69,11 @@ export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => (
   lastActivity: row.lastActivity,
 });
 
-/** Holds a Project; one already held keeps its place. */
-const holdProject = (held: Held, project: HeldProject): Held => ({
-  ...held,
-  projects: new Map([...held.projects, [projectKey(project.ref), project]]),
-});
+// What the Host answered with that the list has not told, of the Projects held.
+const stillAnswered = (
+  answered: ReadonlyMap<string, HeldProject>,
+  projects: ReadonlyMap<string, HeldProject>,
+) => new Map([...answered].filter(([key]) => !projects.has(key)));
 
 /** Holds a Session's row, in place of the one held before. */
 const holdRow = (held: Held, session: HeldSession): Held => ({
@@ -82,15 +87,17 @@ const holdRow = (held: Held, session: HeldSession): Held => ({
  */
 export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held => {
   switch (update._tag) {
-    case "WholeList":
+    case "WholeList": {
+      const projects = new Map([
+        ...withoutHost(held.projects, hostId),
+        ...update.projects.map(({ project }) => {
+          const entry = heldProjectOf(hostId, project);
+          return [projectKey(entry.ref), entry] as const;
+        }),
+      ]);
       return {
-        projects: new Map([
-          ...withoutHost(held.projects, hostId),
-          ...update.projects.map(({ project }) => {
-            const entry = heldProjectOf(hostId, project);
-            return [projectKey(entry.ref), entry] as const;
-          }),
-        ]),
+        projects,
+        answered: stillAnswered(held.answered, projects),
         sessions: new Map([
           ...withoutHost(held.sessions, hostId),
           ...update.projects.flatMap(({ sessions }) =>
@@ -101,8 +108,12 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
           ),
         ]),
       };
-    case "ProjectAdded":
-      return holdProject(held, heldProjectOf(hostId, update.project));
+    }
+    case "ProjectAdded": {
+      const project = heldProjectOf(hostId, update.project);
+      const projects = new Map([...held.projects, [projectKey(project.ref), project]]);
+      return { ...held, projects, answered: stillAnswered(held.answered, projects) };
+    }
     case "SessionStarted":
     case "SessionRowChanged":
       return holdRow(held, heldSessionOf(hostId, update.row));
@@ -111,7 +122,9 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
 
 /**
  * Holds a Session, and the Project, that the Host answered with, unless the list has already
- * told them, so that the list's own, maybe later, row is never replaced by an older one.
+ * told them, so that the list's own, maybe later, row is never replaced by an older one. Such
+ * a Project waits apart until the list tells it, so that it never takes the place of a
+ * Project the Host added before it.
  */
 export const holdAnswered = (
   held: Held,
@@ -119,9 +132,11 @@ export const holdAnswered = (
 ): Held => {
   const { project, session } = answered;
   const withProject =
-    project === undefined || held.projects.has(projectKey(project.ref))
+    project === undefined ||
+    held.projects.has(projectKey(project.ref)) ||
+    held.answered.has(projectKey(project.ref))
       ? held
-      : holdProject(held, project);
+      : { ...held, answered: new Map([...held.answered, [projectKey(project.ref), project]]) };
   return withProject.sessions.has(sessionKey(session.ref))
     ? withProject
     : holdRow(withProject, session);
@@ -131,7 +146,7 @@ export const heldSession = (held: Held, ref: SessionRef): Option.Option<HeldSess
   Option.fromUndefinedOr(held.sessions.get(sessionKey(ref)));
 
 export const heldProject = (held: Held, ref: ProjectRef): Option.Option<HeldProject> =>
-  Option.fromUndefinedOr(held.projects.get(projectKey(ref)));
+  Option.fromUndefinedOr(held.projects.get(projectKey(ref)) ?? held.answered.get(projectKey(ref)));
 
 const newestFirst = (a: HeldSession, b: HeldSession): number =>
   DateTime.toEpochMillis(b.lastActivity) - DateTime.toEpochMillis(a.lastActivity);
@@ -151,10 +166,13 @@ export interface ListedProject {
   readonly sessions: ReadonlyArray<HeldSession>;
 }
 
-/** One Host's Projects in the order they were added, each with its Sessions, newest first. */
+/**
+ * One Host's Projects in the order they were added, each with its Sessions, newest first; a
+ * Project the list has not told yet comes last.
+ */
 export const listedProjects = (held: Held, hostId: HostId): ReadonlyArray<ListedProject> => {
   const sessions = [...held.sessions.values()].toSorted(newestFirst);
-  return [...held.projects.values()].flatMap((project) =>
+  return [...held.projects.values(), ...held.answered.values()].flatMap((project) =>
     project.ref.hostId === hostId
       ? [
           {

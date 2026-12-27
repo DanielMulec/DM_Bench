@@ -22,7 +22,7 @@ import { SqlSchema } from "effect/sql";
 
 import { Database } from "./database/database.ts";
 import type { SubagentOfItem } from "./harness-contract.ts";
-import { Projects } from "./projects.ts";
+import { Projects, risingLastActivity } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
 import {
   HarnessRequest,
@@ -41,6 +41,7 @@ import {
   TurnEndReason,
   TurnId,
   TurnUsage,
+  UserMessage,
   WholeSession,
 } from "./shapes.ts";
 import type { SessionUpdate } from "./shapes.ts";
@@ -290,18 +291,18 @@ export class SessionRecords extends Context.Service<
         return endedBefore.length < ending.length;
       });
 
-      // The Session's last activity is now, or one millisecond after the latest when that is
-      // not earlier, so that the dates keep rising as a new Session's do.
-      const moveActivity = Effect.fnUntraced(function* (sessionId: SessionId) {
-        const now = yield* Clock.currentTimeMillis;
-        yield* sql`UPDATE sessions SET last_activity =
-                     MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1)
-                   WHERE id = ${sessionId}`;
+      // Whether the Session holds a message of the user's.
+      const hasMessage = Effect.fnUntraced(function* (sessionId: SessionId) {
+        const found = yield* sql<{ readonly id: string }>`
+          SELECT id FROM session_items WHERE session_id = ${sessionId}
+            AND kind = ${UserMessage.identifier} LIMIT 1`;
+        return found.length > 0;
       });
 
-      // A user's message and a Turn's end move the Session's last activity; its first message
-      // gives a Session without a title its title. Streamed text moves neither.
-      const keepRow = Effect.fnUntraced(function* (
+      // What a save changes of the Session's row: a user's message and a Turn's end move its
+      // last activity, and the Session's first message gives it its title, unless it has one.
+      // Streamed text changes neither. Read before the save's items are written.
+      const rowChangeOf = Effect.fnUntraced(function* (
         sessionId: SessionId,
         newItems: ReadonlyArray<ItemWrite>,
         turnEnds: boolean,
@@ -309,12 +310,24 @@ export class SessionRecords extends Context.Service<
         const messages = newItems.flatMap((item) =>
           item.content._tag === "UserMessage" ? [item.content.text] : [],
         );
-        if (messages.length > 0 || turnEnds) {
-          yield* moveActivity(sessionId);
+        const first = messages[0];
+        return {
+          activityAt: messages.length > 0 || turnEnds ? yield* Clock.currentTimeMillis : null,
+          title: first === undefined || (yield* hasMessage(sessionId)) ? null : firstTitle(first),
+        };
+      });
+
+      const writeRow = Effect.fnUntraced(function* (
+        sessionId: SessionId,
+        change: { readonly activityAt: number | null; readonly title: string | null },
+      ) {
+        if (change.activityAt !== null) {
+          yield* sql`UPDATE sessions SET last_activity = ${risingLastActivity(sql, change.activityAt)}
+                     WHERE id = ${sessionId}`;
         }
-        const title = messages[0] === undefined ? null : firstTitle(messages[0]);
-        if (title !== null) {
-          yield* sql`UPDATE sessions SET title = COALESCE(title, ${title}) WHERE id = ${sessionId}`;
+        if (change.title !== null) {
+          yield* sql`UPDATE sessions SET title = COALESCE(title, ${change.title})
+                     WHERE id = ${sessionId}`;
         }
       });
 
@@ -409,13 +422,17 @@ export class SessionRecords extends Context.Service<
         yield* refuseTaken(sessionId, newItems);
         const items = [...newItems, ...(changes.items ?? [])];
         const turns = changes.turns ?? [];
-        const turnEnds = yield* endsATurn(sessionId, turns);
+        const rowChange = yield* rowChangeOf(
+          sessionId,
+          newItems,
+          yield* endsATurn(sessionId, turns),
+        );
         yield* Effect.forEach(changes.conversations ?? [], (conversation) =>
           writeConversation(sessionId, conversation),
         );
         yield* Effect.forEach(turns, (turn) => writeTurn(sessionId, turn));
         yield* Effect.forEach(items, (item) => writeItem(sessionId, item));
-        yield* keepRow(sessionId, newItems, turnEnds);
+        yield* writeRow(sessionId, rowChange);
         return new SessionChange({
           number: yield* nextNumber(sessionId),
           items: yield* savedItems(
@@ -493,7 +510,7 @@ export class SessionRecords extends Context.Service<
           UPDATE turns SET ended_at = ${now}, end_reason = 'hostStopped', end_message = NULL,
             stop_reason = NULL
           WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id`;
-        yield* keepRow(sessionId, [], turns.length > 0);
+        yield* writeRow(sessionId, yield* rowChangeOf(sessionId, [], turns.length > 0));
         return new SessionChange({
           number: yield* nextNumber(sessionId),
           items: yield* savedItems(

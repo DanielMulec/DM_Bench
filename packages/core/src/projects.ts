@@ -37,22 +37,22 @@ import {
 } from "./shapes.ts";
 import type { ListChange, ListUpdate } from "./shapes.ts";
 
-const ProjectRecord = Schema.Struct({ id: ProjectId, folder: Schema.String });
-const SessionRecord = Schema.Struct({
+const ProjectInDatabase = Schema.Struct({ id: ProjectId, folder: Schema.String });
+const SessionInDatabase = Schema.Struct({
   id: SessionId,
   project_id: ProjectId,
   newest_change: Schema.Int,
   changed_at: Schema.Int,
 });
-const RowRecord = Schema.Struct({
+const RowInDatabase = Schema.Struct({
   id: SessionId,
   project_id: ProjectId,
   title: Schema.NullOr(Schema.String),
   last_activity: Schema.Int,
 });
-type RowRecord = typeof RowRecord.Type;
+type RowInDatabase = typeof RowInDatabase.Type;
 
-const toSession = (record: typeof SessionRecord.Type) =>
+const toSession = (record: typeof SessionInDatabase.Type) =>
   new Session({
     id: record.id,
     projectId: record.project_id,
@@ -60,7 +60,7 @@ const toSession = (record: typeof SessionRecord.Type) =>
     changedAt: DateTime.makeUnsafe(record.changed_at),
   });
 
-const toRow = (record: RowRecord) =>
+const toRow = (record: RowInDatabase) =>
   new SessionRow({
     id: record.id,
     projectId: record.project_id,
@@ -68,12 +68,19 @@ const toRow = (record: RowRecord) =>
     lastActivity: DateTime.makeUnsafe(record.last_activity),
   });
 
-const sameRow = (before: Option.Option<RowRecord>, after: RowRecord): boolean =>
+const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): boolean =>
   Option.isSome(before) &&
   before.value.title === after.title &&
   before.value.last_activity === after.last_activity;
 
 const rowColumns = "id, project_id, title, last_activity";
+
+/**
+ * A Session's last activity at `now`: the Host's clock, or one millisecond after the latest
+ * last activity when that is not earlier, so that the dates keep rising.
+ */
+export const risingLastActivity = (sql: Database["Service"], now: number) =>
+  sql`MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1)`;
 
 export class Projects extends Context.Service<
   Projects,
@@ -107,34 +114,34 @@ export class Projects extends Context.Service<
 
       const allProjects = SqlSchema.findAll({
         Request: Schema.Void,
-        Result: ProjectRecord,
+        Result: ProjectInDatabase,
         execute: () => sql`SELECT id, folder FROM projects ORDER BY rowid`,
       });
       const allRows = SqlSchema.findAll({
         Request: Schema.Void,
-        Result: RowRecord,
+        Result: RowInDatabase,
         execute: () =>
           sql`SELECT ${sql.literal(rowColumns)} FROM sessions
               ORDER BY last_activity DESC, rowid DESC`,
       });
       const rowById = SqlSchema.findOneOption({
         Request: SessionId,
-        Result: RowRecord,
+        Result: RowInDatabase,
         execute: (id) => sql`SELECT ${sql.literal(rowColumns)} FROM sessions WHERE id = ${id}`,
       });
       const projectByFolder = SqlSchema.findOne({
         Request: Schema.String,
-        Result: ProjectRecord,
+        Result: ProjectInDatabase,
         execute: (folder) => sql`SELECT id, folder FROM projects WHERE folder = ${folder}`,
       });
       const projectById = SqlSchema.findOneOption({
         Request: ProjectId,
-        Result: ProjectRecord,
+        Result: ProjectInDatabase,
         execute: (id) => sql`SELECT id, folder FROM projects WHERE id = ${id}`,
       });
       const sessionWithFolder = SqlSchema.findOneOption({
         Request: SessionId,
-        Result: Schema.Struct({ ...SessionRecord.fields, folder: Schema.String }),
+        Result: Schema.Struct({ ...SessionInDatabase.fields, folder: Schema.String }),
         execute: (id) =>
           sql`SELECT s.id, s.project_id, s.newest_change, s.changed_at, p.folder
               FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
@@ -207,27 +214,27 @@ export class Projects extends Context.Service<
       });
 
       const startSession = Effect.fn("Projects.startSession")(function* (projectId: ProjectId) {
-        const project = yield* Effect.orDie(projectById(projectId));
-        if (project._tag === "None") {
-          return yield* new ProjectNotFound({ projectId });
-        }
         const id = SessionId.make(randomUUID());
         const now = yield* Clock.currentTimeMillis;
-        // A new Session's dates are the Host's clock, or one millisecond after the latest
-        // date when that is not earlier, so that the dates keep rising.
-        const start = sql.withTransaction(
-          Effect.andThen(
-            sql`INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity)
-                VALUES (${id}, ${projectId},
-                  MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1),
-                  ${now},
-                  MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1))`,
-            Effect.map(rowById(id), Option.getOrThrow),
-          ),
-        );
-        return yield* saving(Effect.orDie(Effect.map(start, toRow)), (row) =>
-          Effect.succeed([new SessionStarted({ row })]),
-        );
+        // The Project is looked for under the list's lock, where the Session is saved. A new
+        // Session's dates are the Host's clock, or one millisecond after the latest date when
+        // that is not earlier, so that the dates keep rising.
+        const start = Effect.gen(function* () {
+          if (Option.isNone(yield* Effect.orDie(projectById(projectId)))) {
+            return yield* new ProjectNotFound({ projectId });
+          }
+          const insert = sql.withTransaction(
+            Effect.andThen(
+              sql`INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity)
+                  VALUES (${id}, ${projectId},
+                    MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1),
+                    ${now}, ${risingLastActivity(sql, now)})`,
+              Effect.map(rowById(id), Option.getOrThrow),
+            ),
+          );
+          return toRow(yield* Effect.orDie(insert));
+        });
+        return yield* saving(start, (row) => Effect.succeed([new SessionStarted({ row })]));
       });
 
       const session = (sessionId: SessionId) =>
@@ -238,20 +245,24 @@ export class Projects extends Context.Service<
           Effect.orDie,
         );
 
+      // The Session's row before the save is read under the list's lock too, and compared
+      // with the row after it.
       const savingSession = <A, E>(sessionId: SessionId, save: Effect.Effect<A, E>) =>
-        listLock.withPermit(
-          Effect.uninterruptible(
-            Effect.gen(function* () {
-              const before = yield* Effect.orDie(rowById(sessionId));
-              const saved = yield* save;
-              const after = yield* Effect.orDie(rowById(sessionId));
-              if (Option.isSome(after) && !sameRow(before, after.value)) {
-                yield* PubSub.publish(told, new SessionRowChanged({ row: toRow(after.value) }));
-              }
-              return saved;
-            }),
-          ),
-        );
+        saving(
+          Effect.gen(function* () {
+            const before = yield* Effect.orDie(rowById(sessionId));
+            return { before, saved: yield* save };
+          }),
+          ({ before }) =>
+            rowById(sessionId).pipe(
+              Effect.map((after) =>
+                Option.isNone(after) || sameRow(before, after.value)
+                  ? []
+                  : [new SessionRowChanged({ row: toRow(after.value) })],
+              ),
+              Effect.orDie,
+            ),
+        ).pipe(Effect.map(({ saved }) => saved));
 
       return Projects.of({ openList, forFolder, startSession, session, savingSession });
     }),

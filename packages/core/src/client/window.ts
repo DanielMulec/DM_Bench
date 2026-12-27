@@ -196,20 +196,24 @@ export class WindowClient extends Context.Service<
       );
       yield* Effect.forkScoped(connect);
 
-      // Opens the Session, holding with it what `hold` adds to what is held.
+      // Opens the Session, holding with it what `hold` adds to what is held, and names it in
+      // the address once it is open.
       const show = (ref: SessionRef, hold: (held: Held) => Held = (held) => held) =>
-        Effect.andThen(
-          SubscriptionRef.update(state, (current) =>
+        Effect.flatMap(
+          SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] =>
             current._tag === "Connected"
-              ? {
-                  ...current,
-                  held: hold(current.held),
-                  open: Option.some(ref),
-                  refusal: Option.none(),
-                }
-              : current,
+              ? [
+                  true,
+                  {
+                    ...current,
+                    held: hold(current.held),
+                    open: Option.some(ref),
+                    refusal: Option.none(),
+                  },
+                ]
+              : [false, current],
           ),
-          address.show(Option.some(ref)),
+          (shown) => (shown ? address.show(Option.some(ref)) : Effect.void),
         );
 
       // A Session the Host started is shown at once, also before the list has told it.
@@ -257,7 +261,9 @@ export class WindowClient extends Context.Service<
         state,
         pickFolder,
         startSession,
-        open: (ref) => show(ref),
+        // In its turn among what the user asked for, so that a Session that is still being
+        // started does not take the place of one opened later.
+        open: (ref) => oneAtATime.withPermit(show(ref)),
         connection: Deferred.await(connection),
       };
     }),

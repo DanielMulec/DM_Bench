@@ -3750,7 +3750,7 @@ const followList = Effect.fnUntraced(function* (client: HostClient) {
         }
       }
     });
-  yield* until((update) => update._tag === "WholeList");
+  const [whole] = yield* until((update) => update._tag === "WholeList");
   /**
    * What arrived from now on up to a Project made for a folder of its own, which every
    * change saved before it arrives ahead of.
@@ -3764,7 +3764,7 @@ const followList = Effect.fnUntraced(function* (client: HostClient) {
     );
     return taken.slice(0, -1);
   });
-  return { until, allSoFar };
+  return { whole, allSoFar };
 });
 
 // The rows of the Session that the list's changes carry, in their order.
@@ -3859,6 +3859,66 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
         assert.isAbove(atSecond ?? 0, atFirst ?? 0);
         assert.strictEqual(atSecond, sentAt);
         assert.isAbove(atTurnEnd ?? 0, atSecond ?? 0);
+      }),
+  );
+
+  it.effect(
+    "a Client that subscribes while an answer streams gets the row as the message's save left it, then only the Turn's end",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const client = yield* connect(host);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* TestClock.adjust("1 second");
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        const late = yield* followList(yield* connect(host));
+        yield* playToTheEnd(client, sessionId, follower);
+        const after = yield* late.allSoFar;
+
+        const whole = late.whole?._tag === "WholeList" ? late.whole.projects : [];
+        const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
+        assert.deepStrictEqual(
+          whole.flatMap(({ sessions }) =>
+            sessions.map((row) => [row.id, row.title, DateTime.toEpochMillis(row.lastActivity)]),
+          ),
+          [[sessionId, cutShort(recorded.message), 1000]],
+        );
+        assert.deepStrictEqual(rowsOf(sessionId, after), [
+          {
+            tag: "SessionRowChanged",
+            title: cutShort(recorded.message),
+            at: end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at),
+          },
+        ]);
+        assert.strictEqual(after.length, 1);
+      }),
+  );
+
+  it.effect(
+    "a first message of whitespace alone gives the Session no title, and no later message gives it one",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+
+        // The recording takes no such message: its Turn fails, and the next one is played.
+        yield* send(client, sessionId, " \n\t ");
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        const rows = rowsOf(sessionId, yield* list.allSoFar);
+
+        assert.isAtLeast(rows.length, 4);
+        assert.deepStrictEqual(
+          rows.map(({ title }) => title),
+          rows.map(() => null),
+        );
+        assert.strictEqual(userMessagesIn((yield* wholeOf(client, sessionId)).items).length, 2);
       }),
   );
 });

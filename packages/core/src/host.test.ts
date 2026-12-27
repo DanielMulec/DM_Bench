@@ -1038,8 +1038,8 @@ describe("the list of Projects and Sessions", () => {
             ),
           ),
         );
-        // Three Sessions as a DM Bench of migration 8 saved them: with two messages, with one
-        // short message, and with none.
+        // Sessions as a DM Bench of migration 8 saved them: with two messages, with none, with
+        // one short message, and with a first message of whitespace alone.
         const saved = [
           {
             id: "a1000000-0000-4000-8000-000000000000",
@@ -1054,6 +1054,11 @@ describe("the list of Projects and Sessions", () => {
             id: "a3000000-0000-4000-8000-000000000000",
             changedAt: 7000,
             messages: ["Hello there"],
+          },
+          {
+            id: "a4000000-0000-4000-8000-000000000000",
+            changedAt: 3000,
+            messages: [" \n ", "A message after one of whitespace alone."],
           },
         ];
         const db = new DatabaseSync(join(dataFolder, databaseFileName));
@@ -1095,6 +1100,7 @@ describe("the list of Projects and Sessions", () => {
               "Please explain the tea ceremony of Japan step by s…",
               5000,
             ],
+            ["a4000000-0000-4000-8000-000000000000", null, 3000],
           ],
         );
       }),
