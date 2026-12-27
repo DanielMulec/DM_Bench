@@ -130,6 +130,36 @@ const openAtStart = (
     Option.orElse(() => Option.map(latestSession(held, hostId), (session) => session.ref)),
   );
 
+/**
+ * Whether notifications are on, as the Window takes it: while they are, the run they are in,
+ * a new one each time they turn on; none while they are off, and none while the Host has not
+ * reported them since the Window connected or since the connection was lost. The runs that
+ * began are counted, so that no run comes twice.
+ */
+interface Notifying {
+  readonly run: Option.Option<number>;
+  readonly runsBegun: number;
+}
+
+const notNotifying: Notifying = { run: Option.none(), runsBegun: 0 };
+
+// What the Host reported of notifications: a new run when they turn on, the same run while
+// they stay on, and none while they are off.
+const notifyingAfter = (was: Notifying, settings: BenchSettings): Notifying => {
+  if (!settings.notifications) {
+    return { ...was, run: Option.none() };
+  }
+  return Option.isSome(was.run)
+    ? was
+    : { run: Option.some(was.runsBegun + 1), runsBegun: was.runsBegun + 1 };
+};
+
+/** A notification asked for, in the run of notifications it was asked for in. */
+interface Asked {
+  readonly notification: SystemNotification;
+  readonly run: number;
+}
+
 /** How long the Window waits for the Host to take a telling that a Session was seen. */
 const tellingLimit = Duration.seconds(10);
 
@@ -248,15 +278,15 @@ export class WindowClient extends Context.Service<
           ),
         );
 
-      // Notifications count as on only while the Host has reported them on, so that one the
-      // user switched off never shows before the Host has said so.
+      // The settings as the Host reported them last, which the switch shows, also while the
+      // connection is lost.
       const benchSettings = yield* SubscriptionRef.make<Option.Option<BenchSettings>>(
         Option.none(),
       );
-      const notificationsOn = Effect.map(
-        SubscriptionRef.get(benchSettings),
-        Option.exists((settings) => settings.notifications),
-      );
+      // Notifications count as on only while the Host has reported them on since the Window
+      // last connected, so that one switched off never shows before the Host has said so,
+      // and none shows that was asked for before they were last switched off.
+      const notifying = yield* Ref.make(notNotifying);
       // One change of the settings at a time, in the order asked, so that what the frame says
       // of a change is about the last one answered.
       const settingsInTurn = yield* Semaphore.make(1);
@@ -271,14 +301,16 @@ export class WindowClient extends Context.Service<
 
       // The notifications asked for, shown one at a time in the order asked, so that a slow
       // Shell never holds up the list; of those that wait, the newest are kept. One that
-      // waited until the Window came to the front, or until notifications were switched off,
-      // is not shown: the sidebar's marks tell.
-      const notifications = yield* Queue.sliding<SystemNotification>(16);
+      // waited until the Window came to the front, or past the run of notifications it was
+      // asked for in, as when they were switched off meanwhile, is not shown: the sidebar's
+      // marks tell.
+      const notifications = yield* Queue.sliding<Asked>(16);
       yield* Stream.fromQueue(notifications).pipe(
-        Stream.runForEach((notification) =>
+        Stream.runForEach(({ notification, run }) =>
           Effect.flatMap(
-            Effect.all([SubscriptionRef.get(inFront), notificationsOn]),
-            ([front, on]) => (front || !on ? Effect.void : notifier.show(notification)),
+            Effect.all([SubscriptionRef.get(inFront), Ref.get(notifying)]),
+            ([front, now]) =>
+              front || !Option.contains(now.run, run) ? Effect.void : notifier.show(notification),
           ),
         ),
         Effect.forkScoped,
@@ -324,15 +356,19 @@ export class WindowClient extends Context.Service<
           if (Option.isSome(first)) {
             yield* Deferred.succeed(connection, connected);
           }
+          const { run } = yield* Ref.get(notifying);
           if (
             Option.isSome(before) &&
-            !(yield* SubscriptionRef.get(inFront)) &&
-            (yield* notificationsOn)
+            Option.isSome(run) &&
+            !(yield* SubscriptionRef.get(inFront))
           ) {
             const asked = yield* Ref.modify(notified, (was) =>
               notificationsFor(before.value, was, hostId, update),
             );
-            yield* Queue.offerAll(notifications, asked);
+            yield* Queue.offerAll(
+              notifications,
+              asked.map((notification) => ({ notification, run: run.value })),
+            );
           }
         });
 
@@ -343,12 +379,20 @@ export class WindowClient extends Context.Service<
           ...Option.toArray(yield* address.read),
           ...Option.toArray(yield* storage.openSession(hostId)),
         ];
-        // Subscribed anew after a lost connection, which gives the settings again. Settings
-        // that cannot be followed stay as the Host reported them last.
+        // Subscribed anew after a lost connection, which gives the settings again. While the
+        // connection is lost, and once the settings cannot be followed, nothing notifies;
+        // the switch shows them as the Host reported them last. What notifies is changed
+        // before what the switch shows, so that the switch never shows notifications on
+        // before they are.
+        const lost = Ref.update(notifying, (was) => ({ ...was, run: Option.none() }));
         yield* client.OpenBenchSettings().pipe(
+          Stream.tapError(() => lost),
           Stream.retry(whileConnectionLost),
           Stream.runForEach((settings) =>
-            SubscriptionRef.set(benchSettings, Option.some(settings)),
+            Effect.andThen(
+              Ref.update(notifying, (was) => notifyingAfter(was, settings)),
+              SubscriptionRef.set(benchSettings, Option.some(settings)),
+            ),
           ),
           Effect.ignore({ log: "Warn", message: "DM Bench's own settings cannot be followed" }),
           Effect.forkScoped,
@@ -450,31 +494,30 @@ export class WindowClient extends Context.Service<
           }),
         );
 
-      // Not in turn with the rest the user asked for: a rename waits for no folder picker. A
-      // rename the Host took ends what the frame said of an earlier one.
-      const rename = (ref: SessionRef, title: string) =>
-        renamesInTurn.withPermit(
+      // A request of the Host in its turn among those of its kind, and not with the rest the
+      // user asked for, so that it waits for no folder picker. One the Host took ends what
+      // the frame said of an earlier one; one it refused or that did not reach it says why.
+      const askedInTurn = <E extends Failure>(
+        inTurn: Semaphore.Semaphore,
+        ask: (client: HostClient) => Effect.Effect<void, E>,
+      ) =>
+        inTurn.withPermit(
           Effect.gen(function* () {
             const { client } = yield* Deferred.await(connection);
-            yield* client.RenameSession({ sessionId: ref.sessionId, title });
+            yield* ask(client);
             yield* SubscriptionRef.update(state, (current) =>
               current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
             );
           }).pipe(Effect.catch(refused)),
         );
 
-      // Not in turn with the rest the user asked for: a change of the settings waits for no
-      // folder picker. A change the Host took ends what the frame said of an earlier one.
-      const changeBenchSettings = (change: BenchSettingsChange) =>
-        settingsInTurn.withPermit(
-          Effect.gen(function* () {
-            const { client } = yield* Deferred.await(connection);
-            yield* client.ChangeBenchSettings(change);
-            yield* SubscriptionRef.update(state, (current) =>
-              current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
-            );
-          }).pipe(Effect.catch(refused)),
+      const rename = (ref: SessionRef, title: string) =>
+        askedInTurn(renamesInTurn, (client) =>
+          client.RenameSession({ sessionId: ref.sessionId, title }),
         );
+
+      const changeBenchSettings = (change: BenchSettingsChange) =>
+        askedInTurn(settingsInTurn, (client) => client.ChangeBenchSettings(change));
 
       // A click on a notification opens the Session its tag stands for, in its turn among
       // what the user asked for, as the list holds it then; the Shell has brought the Window

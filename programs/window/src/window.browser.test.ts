@@ -3263,7 +3263,7 @@ describe("the switch for notifications", () => {
       ]);
   });
 
-  it("asks for nothing that waited while the Shell was still showing another, once notifications were switched off", async () => {
+  it("asks for nothing that waited while the Shell was still showing another and notifications were switched off, also once they are on again", async () => {
     const { all, host, inApp, inSite, window } = await twoSessionsInWindow();
     const message = await commands.recordedMessage();
     await sendIn(window, message);
@@ -3277,25 +3277,72 @@ describe("the switch for notifications", () => {
     const first = await notificationOf(host, inSite, "notification.finished", "site");
     await expect.poll(notificationsAsked).toEqual([first]);
     await playUntilIn(host, () => inApp)(turnEnded);
-    await expect
-      .poll(() => marksOf(all))
-      .toEqual({
-        [inSite]: shownMark("finishedUnread"),
-        [inApp]: shownMark("finishedUnread"),
-      });
+    // The list's later change shows only after the page asked for the one of the Turn's end.
+    await renamedByHost(host, all, inApp, "After the end");
     await notificationsSwitchIn(window).click();
     await expectSwitchShows(window, false);
-    shell.showing = Promise.resolve();
-    held.resolve();
-    // A round trip to the Host, while the page takes the notification that waited.
-    await hostIdOf(host);
     await notificationsSwitchIn(window).click();
     await expectSwitchShows(window, true);
+    shell.showing = Promise.resolve();
+    held.resolve();
     const ended = await turnElsewhere(host, app);
 
+    // Had the page shown the one that waited, it would stand before the last.
     await expect
       .poll(notificationsAsked)
       .toEqual([first, await notificationOf(host, ended, "notification.finished", "app")]);
+  });
+
+  it("while off, asks for none when a Turn fails, and the mark Failed still shows; on again, the next failed Turn asks for one", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "failing-turn",
+    });
+    const message = await commands.recordedMessage("failing-turn");
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, false);
+    setInFront(false);
+
+    await sendIn(window, message);
+    const failed = await playUntil(turnEnded);
+    await expect.element(markOfProject(window, "app", "frame.mark.failed")).toBeVisible();
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, true);
+    await sendIn(window, message);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    expect(failed.turns[0]?.end?.reason).toBe("failed");
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(host, sessionId(), "notification.failed", "app")]);
+  });
+
+  it("asks for none after a lost connection when another Client switched notifications off meanwhile, and the switch shows them off", async () => {
+    const host = await startHost();
+    await askHost(host, (client) => client.ProjectForFolder({ folder: app }));
+    const { window } = openWindow();
+    await expectSwitchShows(window, true);
+    setInFront(false);
+
+    await commands.stopHost(host.url);
+    // Meanwhile, on a port the Window does not know, another Client switches them off.
+    const meanwhile = await commands.startHost({ dataFolder: host.dataFolder, clockAt: 60_000 });
+    await switchedByHost(meanwhile, false);
+    await commands.stopHost(meanwhile.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      clockAt: 120_000,
+    });
+    await expect.element(notificationsSwitchIn(window), { timeout: 10_000 }).not.toBeChecked();
+    await turnElsewhere(back, app);
+    await switchedByHost(back, true);
+    await expectSwitchShows(window, true);
+    const ended = await turnElsewhere(back, site);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(back, ended, "notification.finished", "site")]);
   });
 
   it("a change that does not reach the Host leaves the switch as it was, and the frame says why", async () => {

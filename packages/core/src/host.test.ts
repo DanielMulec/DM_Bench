@@ -1570,18 +1570,24 @@ describe("when the user last saw a Session", () => {
 const benchSettingsOf = (client: HostClient) =>
   client.OpenBenchSettings().pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-/**
- * A Client's subscription to DM Bench's own settings, asked for each later update in turn;
- * it is subscribed once the settings at subscribe have arrived.
- */
-const followBenchSettings = Effect.fnUntraced(function* (client: HostClient) {
+/** A Client's subscription to DM Bench's own settings, asked for each update in turn. */
+const followBenchSettingsFromItsFirst = Effect.fnUntraced(function* (client: HostClient) {
   const received = yield* Queue.unbounded<BenchSettings>();
   yield* client.OpenBenchSettings().pipe(
     Stream.runForEach((update) => Queue.offer(received, update)),
     Effect.forkScoped,
   );
-  yield* Queue.take(received);
   return { next: Queue.take(received) };
+});
+
+/**
+ * A Client's subscription to DM Bench's own settings, asked for each later update in turn;
+ * it is subscribed once the settings at subscribe have arrived.
+ */
+const followBenchSettings = Effect.fnUntraced(function* (client: HostClient) {
+  const follower = yield* followBenchSettingsFromItsFirst(client);
+  yield* follower.next;
+  return follower;
 });
 
 describe("DM Bench's own settings", () => {
@@ -1628,10 +1634,15 @@ describe("DM Bench's own settings", () => {
             }),
           );
 
+        // Each Host is stopped before the next one starts on the same Data Folder.
+        const afterRestart = Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), (host) => asClient(host, benchSettingsOf)),
+        );
+
         const toldOff = yield* switched(false);
-        const afterRestartOff = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
+        const afterRestartOff = yield* afterRestart;
         const toldOn = yield* switched(true);
-        const afterRestartOn = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
+        const afterRestartOn = yield* afterRestart;
 
         const off = new BenchSettings({ notifications: false });
         const on = new BenchSettings({ notifications: true });
@@ -1664,6 +1675,67 @@ describe("DM Bench's own settings", () => {
         assert.deepStrictEqual(
           [yield* follower.next, yield* follower.next],
           [new BenchSettings({ notifications: false }), new BenchSettings({ notifications: true })],
+        );
+      }),
+  );
+
+  it.effect(
+    "gives a Client that subscribes after a change the settings as changed, and then the next change",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const client = yield* connected(host);
+        yield* client.ChangeBenchSettings({ notifications: false });
+
+        const follower = yield* Effect.flatMap(connected(host), followBenchSettingsFromItsFirst);
+        const first = yield* follower.next;
+        yield* client.ChangeBenchSettings({ notifications: true });
+
+        assert.deepStrictEqual(
+          [first, yield* follower.next],
+          [new BenchSettings({ notifications: false }), new BenchSettings({ notifications: true })],
+        );
+      }),
+  );
+
+  it.effect(
+    "tells every Client the changes that two Clients make at once in one order, which ends with the settings a new subscribe gets",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const followers = [
+          yield* followBenchSettings(yield* connected(host)),
+          yield* followBenchSettings(yield* connected(host)),
+        ];
+        const [one, other] = [yield* connected(host), yield* connected(host)];
+
+        yield* Effect.all(
+          [
+            one.ChangeBenchSettings({ notifications: false }),
+            other.ChangeBenchSettings({ notifications: false }),
+            one.ChangeBenchSettings({ notifications: true }),
+            other.ChangeBenchSettings({ notifications: true }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const now = yield* benchSettingsOf(yield* connected(host));
+        // A change is told only when it changed the settings, so what is told alternates from
+        // off, and ends with what a new subscribe gets. Each follower is read up to that end.
+        const told = yield* Effect.forEach(followers, (follower) =>
+          Effect.gen(function* () {
+            const seen: Array<boolean> = [];
+            while (seen.length === 0 || seen.at(-1) !== now.notifications) {
+              seen.push((yield* follower.next).notifications);
+            }
+            return seen;
+          }),
+        );
+
+        const [first, second] = told;
+        assert.deepStrictEqual(first, second);
+        assert.deepStrictEqual(
+          first,
+          (first ?? []).map((_, index) => index % 2 === 1),
         );
       }),
   );
