@@ -1,12 +1,3 @@
-/**
- * The change a permission's tool call will make to a file, line by line, for the user to see
- * before they allow it, from the input of the ask alone: a file write's content as added lines
- * from the first, and an edit's old text as removed lines and its new text as added ones, with
- * the lines both share kept. No file is read before the user allows the call, so an edit's
- * place in its file is not known and its lines carry no numbers. A change too long to hold
- * whole drops the lines it keeps and shows its removed lines, then its added ones, each side
- * cut to half the limit, with how many lines the whole change adds and removes.
- */
 import { ChangedLine, ChangeHunk, FileChange } from "@dm-bench/core/shapes";
 import { Option, Schema } from "effect";
 
@@ -19,17 +10,10 @@ import { cutText } from "./permission-detail.ts";
  */
 export const changeLimit = 10_000;
 
-// The most of an edit's side, so that a long old text never hides the new one.
-const sideLimit = Math.floor(changeLimit / 2);
+const editSideLimit = Math.floor(changeLimit / 2);
 
-// The most pairs of lines whose common lines are looked for; a bigger change shows all its old
-// lines removed and all its new lines added.
-const largestCompared = 1_000_000;
+const largestPairsCompared = 1_000_000;
 
-/**
- * As many of the lines as fit `limit` code units, counting one for the end of each line; a
- * first line longer than the limit is cut to it. Whether any line was left off.
- */
 const within = (
   lines: ReadonlyArray<ChangedLine>,
   limit: number,
@@ -53,17 +37,13 @@ const within = (
 const signed = (sign: ChangedLine["sign"], texts: ReadonlyArray<string>) =>
   texts.map((text) => new ChangedLine({ sign, text }));
 
-// The lines of a text: none for an empty text, and an end of line at its very end starts no
-// line of its own.
 const linesOf = (text: string): ReadonlyArray<string> =>
   text === "" ? [] : text.replace(/\r?\n$/u, "").split(/\r?\n/u);
 
 const countOf = (lines: ReadonlyArray<ChangedLine>, sign: ChangedLine["sign"]) =>
   lines.filter((line) => line.sign === sign).length;
 
-// For each line i of a and j of b, how many lines a from i and b from j share at most, in
-// order.
-const sharedTable = (
+const longestSharedFromTable = (
   a: ReadonlyArray<string>,
   b: ReadonlyArray<string>,
 ): ReadonlyArray<ReadonlyArray<number>> => {
@@ -78,19 +58,14 @@ const sharedTable = (
   return table;
 };
 
-/**
- * The lines of the old text and the new, each kept where both have it in the longest list of
- * lines they share, else removed or added, the removed before the added where they meet.
- */
 const lineDiff = (
   a: ReadonlyArray<string>,
   b: ReadonlyArray<string>,
 ): ReadonlyArray<ChangedLine> => {
-  if (a.length * b.length > largestCompared) {
+  if (a.length * b.length > largestPairsCompared) {
     return [...signed("-", a), ...signed("+", b)];
   }
-  const shared = sharedTable(a, b);
-  // Whether the next line of a goes as removed, before the next line of b is added.
+  const shared = longestSharedFromTable(a, b);
   const removesFirst = (i: number, j: number) =>
     j >= b.length || (shared[i + 1]?.[j] ?? 0) >= (shared[i]?.[j + 1] ?? 0);
   const lines: Array<ChangedLine> = [];
@@ -112,8 +87,7 @@ const lineDiff = (
   return lines;
 };
 
-// How many lines at the start of both lists are the same.
-const sharedHead = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): number => {
+const sharedLeadingLines = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): number => {
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) {
     head++;
@@ -121,7 +95,6 @@ const sharedHead = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): number 
   return head;
 };
 
-// A whole file's content as added lines from the first.
 const writtenFile = (path: string, content: string): FileChange => {
   const lines = signed("+", linesOf(content));
   const kept = within(lines, changeLimit);
@@ -135,10 +108,6 @@ const writtenFile = (path: string, content: string): FileChange => {
   });
 };
 
-/**
- * An edit's change: the old text's lines removed and the new text's added, and the lines both
- * share kept, at no known place.
- */
 const editedFile = (
   path: string,
   oldText: string,
@@ -147,8 +116,11 @@ const editedFile = (
 ): FileChange => {
   const oldLines = linesOf(oldText);
   const newLines = linesOf(newText);
-  const head = sharedHead(oldLines, newLines);
-  const tail = sharedHead(oldLines.slice(head).toReversed(), newLines.slice(head).toReversed());
+  const head = sharedLeadingLines(oldLines, newLines);
+  const tail = sharedLeadingLines(
+    oldLines.slice(head).toReversed(),
+    newLines.slice(head).toReversed(),
+  );
   const oldMiddle = oldLines.slice(head, oldLines.length - tail);
   const newMiddle = newLines.slice(head, newLines.length - tail);
   const middle = lineDiff(oldMiddle, newMiddle);
@@ -168,8 +140,8 @@ const editedFile = (
       everyOccurrence,
     });
   }
-  const oldSide = within(signed("-", oldMiddle), sideLimit);
-  const newSide = within(signed("+", newMiddle), sideLimit);
+  const oldSide = within(signed("-", oldMiddle), editSideLimit);
+  const newSide = within(signed("+", newMiddle), editSideLimit);
   const runs = oldSide.cut
     ? [oldSide.lines, newSide.lines]
     : [[...oldSide.lines, ...newSide.lines]];
@@ -199,7 +171,12 @@ const decodeEdit = Schema.decodeUnknownOption(
  * The change the tool call Claude Code asks about will make to a file, from its input, cut
  * short when long: a file write's content, or an edit's change, made at every place its old
  * text stands when it replaces all of them. Null for any other tool and an input of another
- * shape.
+ * shape. The user sees it before they allow the call, and no file is read before then, so an
+ * edit's place in its file is not known and its lines carry no numbers: its old text's lines
+ * are removed and its new text's added, with the lines both share kept, the removed before the
+ * added where they meet. A change too long to hold whole drops the lines it keeps and shows its
+ * removed lines, then its added ones, each side cut to half the limit, with how many lines the
+ * whole change adds and removes.
  */
 export const fileChangeOf = (tool: string, input: unknown): FileChange | null => {
   switch (tool) {
