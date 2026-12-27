@@ -1,14 +1,3 @@
-/**
- * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it: one call that
- * starts Claude Code with a prompt, and on the query it started, Claude Code's start-up
- * answer, the messages Claude Code delivers and the calls the Harness Adapter makes to it
- * while it runs; one call that takes Claude Code's start-up answer without a message; and one
- * call that starts Claude Code on one prompt that it answers once, as `claude -p` does; and
- * one call that writes a name into one of Claude Code's conversations, with no process of
- * Claude Code's. The tests feed recorded messages and start-up answers in and take the calls
- * at this boundary, so that the rest of the Harness Adapter runs as it does with the real
- * Claude Code.
- */
 import { query, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Options,
@@ -106,6 +95,11 @@ export interface AgentQuery {
   readonly setPermissionMode: (mode: SettableMode) => Effect.Effect<void, AgentSdkFailed>;
 }
 
+/**
+ * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it. The tests feed
+ * recorded messages and start-up answers in and take the calls at this boundary, so that the
+ * rest of the Harness Adapter runs as it does with the real Claude Code.
+ */
 export interface AgentSdk {
   /** Starts Claude Code on a query; closing the scope ends Claude Code. */
   readonly query: (
@@ -147,10 +141,6 @@ const isExecutable = (file: string): boolean => {
   }
 };
 
-/**
- * The user's installed `claude`, as found on the search path, read when a query starts; never
- * the copy the SDK bundles.
- */
 const installedClaude = (searchPath: () => string | undefined) =>
   Effect.suspend(() => {
     const searched = (searchPath() ?? "").split(delimiter).filter((folder) => folder.length > 0);
@@ -160,24 +150,23 @@ const installedClaude = (searchPath: () => string | undefined) =>
       : Effect.succeed(found);
   });
 
-/**
- * How long Claude Code is given to end once its query is closed; the Agent SDK itself gives
- * it about two seconds before it signals the process.
- */
+// The Agent SDK signals Claude Code's process about two seconds after its query closes (#40).
 const processGrace = Duration.seconds(5);
 
-// How much of what Claude Code writes to its standard error is kept for a failure's words.
-const stderrKept = 4000;
+const stderrCharactersKept = 4000;
 
 const running = (started: ChildProcessWithoutNullStreams) =>
   started.exitCode === null && started.signalCode === null;
 
-/**
- * Claude Code's process, started by the Harness Adapter itself so that it knows when the
- * process has ended. It runs in a process group of its own, so that what it started ends
- * with it when it has to be killed, and the guard of the Host's run watches that group from
- * its start until it is gone, so that it ends also when the Host is killed.
- */
+const killGroupIfAnyLeft = (pid: number): boolean => {
+  try {
+    process.kill(-pid, "SIGKILL");
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const claudeProcess = () => {
   let child: ChildProcessWithoutNullStreams | undefined;
   let stderr = "";
@@ -188,9 +177,9 @@ const claudeProcess = () => {
       signal: options.signal,
     });
     started.stderr.on("data", (chunk: Buffer) => {
-      stderr = `${stderr}${chunk.toString()}`.slice(-stderrKept);
+      stderr = `${stderr}${chunk.toString()}`.slice(-stderrCharactersKept);
     });
-    // The abort of the forwarded signal ends the process; the error it raises says no more.
+    // The abort of the forwarded signal ends the process; the error it raises says no more (#40).
     started.on("error", () => {});
     child = started;
     return started;
@@ -205,23 +194,14 @@ const claudeProcess = () => {
     started.once("exit", onExit);
     return Effect.sync(() => started.off("exit", onExit));
   });
-  // Kills what is left of the process group: Claude Code, if it still runs, and whatever it
-  // started that did not end with it. A group that is gone already is left as it is. The
-  // guard no longer watches the group then.
   const killGroup = Effect.sync(() => {
     const pid = child?.pid;
     if (pid === undefined) {
       return;
     }
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // No process of the group is left.
-    }
+    killGroupIfAnyLeft(pid);
     orphanGuard().release(pid);
   });
-  // Waits a limited time for the process to end, kills it with what it started then, and
-  // kills whatever it started that outlived it.
   const awaitEnd = Effect.flatMap(Effect.timeoutOption(ended, processGrace), (done) =>
     Option.isSome(done)
       ? killGroup
@@ -230,11 +210,9 @@ const claudeProcess = () => {
   return { start, awaitEnd, stderr: () => stderr.trim() };
 };
 
-// The code of the warning the Agent SDK gives as a query starts with `canUseTool` under
-// `bypassPermissions`: that Claude Code will not ask through `canUseTool`.
 const canUseToolShadowed = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
 
-// The function a warning's stack trace starts above, as `process.emitWarning` takes it.
+/** The function a warning's stack trace starts above, as `process.emitWarning` takes it. */
 type WarningCtor = NonNullable<NodeJS.EmitWarningOptions["ctor"]>;
 
 /**
@@ -242,14 +220,12 @@ type WarningCtor = NonNullable<NodeJS.EmitWarningOptions["ctor"]>;
  * synchronously as a query starts; every other warning goes out. The warning is wrong for DM
  * Bench: under `bypassPermissions` Claude Code still asks through `canUseTool` for its own ask
  * rules and for AskUserQuestion (the recordings `full-access-ask.jsonl` and
- * `question-answered.jsonl`), so `canUseTool` stays.
+ * `question-answered.jsonl`), so `canUseTool` stays (#52).
  */
 const withoutShadowedWarning = <A>(start: () => A): A => {
   // oxlint-disable-next-line typescript/unbound-method -- kept only to be put back as it was
   const emitWarning = process.emitWarning;
   const passOn = emitWarning.bind(process);
-  // Each form `process.emitWarning` takes, passed on as it came; the code is in the options
-  // or the third argument.
   process.emitWarning = (
     warning: string | Error,
     typeOrOptions?: string | WarningCtor | NodeJS.EmitWarningOptions,
@@ -275,9 +251,6 @@ const withoutShadowedWarning = <A>(start: () => A): A => {
   }
 };
 
-// Starts the user's installed Claude Code on a query, tracked from its start, so that closing
-// the scope ends it within a limited time, also while it starts; with the query, the wait for
-// its start-up answer.
 const startQuery = (searchPath: () => string | undefined) =>
   Effect.fnUntraced(function* (params: QueryParams | OnceParams) {
     const executable = yield* installedClaude(searchPath);
@@ -297,16 +270,13 @@ const startQuery = (searchPath: () => string | undefined) =>
           ),
         catch: failed,
       }),
-      // Closing the query ends Claude Code's input, and the Agent SDK signals the process
-      // after a short grace; the Harness Adapter waits until the process has ended.
       (running) =>
         Effect.andThen(
           Effect.sync(() => running.close()),
           claude.awaitEnd,
         ),
     );
-    // A failure is told in the Agent SDK's words, with what Claude Code wrote to its
-    // standard error, which the Agent SDK does not see when the Adapter starts Claude Code.
+    // The Agent SDK sees no standard error of a Claude Code the Harness Adapter started (#40).
     const withStderr = (cause: unknown) => {
       const error = failed(cause);
       const stderr = claude.stderr();
@@ -314,8 +284,6 @@ const startQuery = (searchPath: () => string | undefined) =>
         ? error
         : new AgentSdkFailed({ message: `${error.message}\n${stderr}` });
     };
-    // The start-up answer is taken as the Agent SDK resolves it, before it delivers the
-    // message that follows it; one that does not fit is not read.
     let startedUp = Option.none<StartUpAnswer>();
     running.initializationResult().then(
       (answer) => {
@@ -343,13 +311,11 @@ const startQuery = (searchPath: () => string | undefined) =>
     };
   });
 
-// A prompt that hands Claude Code no message and stays open until the scope closes.
-const silentPrompt = Effect.gen(function* () {
+const promptOfNoMessageOpenUntilScopeCloses = Effect.gen(function* () {
   const { promise: closed, resolve: close } = Promise.withResolvers<void>();
   yield* Effect.addFinalizer(() => Effect.sync(close));
   async function* prompt(): AsyncGenerator<SDKUserMessage> {
     await closed;
-    // It ends with no message.
     yield* [];
   }
   return prompt();
@@ -357,7 +323,12 @@ const silentPrompt = Effect.gen(function* () {
 
 /**
  * The real Agent SDK, on the user's installed Claude Code, as found on the search path that
- * `searchPath` gives when a query starts.
+ * `searchPath` gives when a query starts, never the copy the Agent SDK bundles. The Harness
+ * Adapter starts Claude Code's process itself, so that it knows when the process has ended, in
+ * a process group of its own, so that what it started ends with it when it has to be killed;
+ * the guard of the Host's run watches that group from its start until it is gone, so that it
+ * ends also when the Host is killed. Closing a query's scope ends Claude Code within a limited
+ * time, also while it starts, and kills whatever it started that outlived it.
  */
 export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => {
   const start = startQuery(searchPath);
@@ -371,7 +342,10 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
       }),
     startUp: Effect.scoped(
       Effect.gen(function* () {
-        const { awaitStartUp } = yield* start({ prompt: yield* silentPrompt, options: {} });
+        const { awaitStartUp } = yield* start({
+          prompt: yield* promptOfNoMessageOpenUntilScopeCloses,
+          options: {},
+        });
         return yield* awaitStartUp;
       }),
     ),
