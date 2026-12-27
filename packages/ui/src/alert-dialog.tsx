@@ -5,9 +5,8 @@ import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 
 /**
- * shadcn/ui's Alert Dialog on Base UI's Alert Dialog, in the Base UI style of variant A of the
- * session view's prototype: a question in a layer of its own over the page, which waits for
- * the user's answer, with its answers in a row at its foot.
+ * shadcn/ui's Alert Dialog on Base UI's Alert Dialog, in Variant A's style: a question over
+ * the page that waits for the user's answer.
  */
 export const AlertDialog = (props: ComponentProps<typeof AlertDialogPrimitive.Root>) => (
   <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
