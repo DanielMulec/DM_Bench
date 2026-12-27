@@ -53,7 +53,7 @@ export class WaitingRequests {
       resolve(answer);
     };
     const onAbort = () => settle(null);
-    if (signal.aborted || this.#over) {
+    if (!this.waits(signal)) {
       settle(null);
       return promise;
     }
@@ -63,11 +63,20 @@ export class WaitingRequests {
   }
 
   /**
+   * Whether a request asked under `signal` still waits: Claude Code did not give it up and the
+   * Turn has not ended.
+   */
+  waits(signal: AbortSignal): boolean {
+    return !signal.aborted && !this.#over;
+  }
+
+  /**
    * Whether `ready` came before Claude Code gave up its ask and before the Turn ended; true
-   * or false, it waits no longer than either.
+   * or false, it waits no longer than either. Its caller resumes later than it settles, so it
+   * asks `waits` again once it does.
    */
   async until(ready: Promise<void>, signal: AbortSignal): Promise<boolean> {
-    if (signal.aborted || this.#over) {
+    if (!this.waits(signal)) {
       return false;
     }
     const { promise: aborted, resolve: abort } = Promise.withResolvers<boolean>();
@@ -75,7 +84,7 @@ export class WaitingRequests {
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       return await Promise.race([
-        ready.then(() => !signal.aborted && !this.#over),
+        ready.then(() => this.waits(signal)),
         aborted,
         this.#ended.promise.then(() => false),
       ]);
@@ -145,18 +154,21 @@ const resultOf = (
 
 /**
  * The one place that answers what Claude Code asks about: each ask about a tool is a Harness
- * Request that waits for the user's answer, reported as it opens and as it closes. An Allow
- * and an approved plan run the tool with the input Claude Code gave; the answers to a question
- * go back with the question's own input, under the text of each question.
+ * Request that waits for the user's answer, reported as it opens and as it closes. An ask that
+ * Claude Code gave up, or that the Turn's end overtook, before its request opened is withdrawn
+ * and never reported. An Allow and an approved plan run the tool with the input Claude Code
+ * gave; the answers to a question go back with the question's own input, under the text of
+ * each question.
  */
 export const answerRequests =
   (
-    translation: Translation,
+    translation: Pick<Translation, "toolCallRead" | "requestOpened" | "requestClosed">,
     waiting: WaitingRequests,
     report: (report: HarnessReport) => void,
   ): CanUseTool =>
   async (tool, input, { blockedPath, decisionReason, requestId, signal, title, toolUseID }) => {
-    if (!(await waiting.until(translation.toolCallRead(toolUseID), signal))) {
+    const ready = await waiting.until(translation.toolCallRead(toolUseID), signal);
+    if (!ready || !waiting.waits(signal)) {
       return withdrawnResult;
     }
     const opened = translation.requestOpened({
@@ -168,12 +180,13 @@ export const answerRequests =
       decisionReason,
       blockedPath,
     });
-    report(opened.item);
-    const answer = await waiting.wait(
+    const waited = waiting.wait(
       opened.item.id,
       (given) => takesKindOf(opened.request, given),
       signal,
     );
+    report(opened.item);
+    const answer = await waited;
     const closed = translation.requestClosed(toolUseID, answer);
     if (closed !== undefined) {
       report(closed);
