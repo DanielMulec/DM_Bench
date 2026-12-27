@@ -11,7 +11,8 @@ import { BrowserStorage } from "./browser-storage.ts";
 import { Notifier } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
-import { connecting, WindowClient } from "./window.ts";
+import { WindowClient } from "./window.ts";
+import { connecting } from "./window-state.ts";
 
 /**
  * The Window in a browser page, with the channel the Shell offers on that page, which also
