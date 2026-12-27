@@ -2,11 +2,13 @@
  * The Window's state and what the frame of the interface does with it: connecting to the
  * Host the Shell names, following its list of Projects and Sessions, opening the Session the
  * page's address names or the one with the newest activity, opening another Session, picking
- * a folder, starting a new Session and renaming one. Effect code, with no React, so that
- * another interface can use it as it is.
+ * a folder, starting a new Session and renaming one; and following whether the Window is
+ * visible and in front, and telling the Host that the open Session was seen while it is.
+ * Effect code, with no React, so that another interface can use it as it is.
  */
 import {
   Context,
+  DateTime,
   Deferred,
   Effect,
   Layer,
@@ -36,6 +38,7 @@ import {
   holdAnswered,
   latestSession,
   nothingHeld,
+  sessionKey,
 } from "./held.ts";
 import type { Held, HeldProject, HeldSession, SessionRef } from "./held.ts";
 import { PageAddress } from "./page-address.ts";
@@ -73,6 +76,26 @@ export interface OpenSession {
   readonly session: HeldSession;
   readonly project: HeldProject;
 }
+
+/**
+ * The Session the user sees now: the open one, while the Window is visible and in front.
+ */
+export const seenSession = (state: WindowState, inFront: boolean): Option.Option<SessionRef> =>
+  inFront && state._tag === "Connected" ? state.open : Option.none();
+
+// What the Host is told was seen: the Session the user sees now, with when its newest Turn
+// that ended ended, so that the Host is told again when a Turn ends while the user sees it.
+const seenNow = (state: WindowState, inFront: boolean) =>
+  Option.map(seenSession(state, inFront), (ref) => {
+    const ended =
+      state._tag === "Connected"
+        ? Option.getOrUndefined(heldSession(state.held, ref))?.turnEnd?.at
+        : undefined;
+    return {
+      ref,
+      key: `${sessionKey(ref)} ${ended === undefined ? "" : DateTime.toEpochMillis(ended)}`,
+    };
+  });
 
 /** The open Session with its Project, when a Session is open. */
 export const openSession = (state: WindowState): Option.Option<OpenSession> => {
@@ -123,6 +146,8 @@ export class WindowClient extends Context.Service<
   WindowClient,
   {
     readonly state: SubscriptionRef.SubscriptionRef<WindowState>;
+    /** Whether the Window is visible and in front, as the Shell tells it. */
+    readonly inFront: SubscriptionRef.SubscriptionRef<boolean>;
     /** Lets the user pick a folder, and opens a new Session in its Project. */
     readonly pickFolder: Effect.Effect<void>;
     /** Starts a new Session in the Project and opens it. */
@@ -210,6 +235,35 @@ export class WindowClient extends Context.Service<
       );
       yield* Effect.forkScoped(connect);
 
+      // A Window whose Shell cannot tell whether it is in front is taken as not in front.
+      const inFront = yield* SubscriptionRef.make(false);
+      yield* shell.windowInFront.pipe(
+        Stream.runForEach((told) => SubscriptionRef.set(inFront, told)),
+        Effect.catch(() => SubscriptionRef.set(inFront, false)),
+        Effect.forkScoped,
+      );
+
+      // The Host is told that the open Session was seen while the Window is visible and in
+      // front: when it is opened there, when the Window comes to the front with it open, and
+      // when its Turn ends while it is shown there. A telling that does not reach the Host is
+      // not made again: telling it is no work the Window owes.
+      const tellSeen = (ref: SessionRef) =>
+        Deferred.await(connection).pipe(
+          Effect.flatMap(({ client }) => client.TellSessionSeen({ sessionId: ref.sessionId })),
+          Effect.ignore({ log: "Warn", message: "The Host was not told that a Session was seen" }),
+        );
+      yield* Stream.zipLatest(
+        SubscriptionRef.changes(state),
+        SubscriptionRef.changes(inFront),
+      ).pipe(
+        Stream.map(([current, front]) => seenNow(current, front)),
+        Stream.changesWith((a, b) =>
+          Option.isSome(a) && Option.isSome(b) ? a.value.key === b.value.key : a._tag === b._tag,
+        ),
+        Stream.runForEach((seen) => (Option.isSome(seen) ? tellSeen(seen.value.ref) : Effect.void)),
+        Effect.forkScoped,
+      );
+
       // Opens the Session, holding with it what `hold` adds to what is held, and names it in
       // the address once it is open.
       const show = (ref: SessionRef, hold: (held: Held) => Held = (held) => held) =>
@@ -286,6 +340,7 @@ export class WindowClient extends Context.Service<
 
       return {
         state,
+        inFront,
         pickFolder,
         startSession,
         rename,

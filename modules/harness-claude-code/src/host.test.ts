@@ -25,6 +25,7 @@ import {
   PickedOptions,
   QuestionAnswers,
   QuestionOption,
+  SessionId,
   SessionItemId,
   SessionSettings,
   SettingsOfSession,
@@ -34,13 +35,7 @@ import {
   UsageLimit,
   UserMessage,
 } from "@dm-bench/core/shapes";
-import type {
-  ListUpdate,
-  RequestAnswer,
-  SessionId,
-  SessionItem,
-  SessionUpdate,
-} from "@dm-bench/core/shapes";
+import type { ListUpdate, RequestAnswer, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -5058,8 +5053,19 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
               migrations: coreMigrations.slice(0, 9),
             });
             const client = yield* connect(older);
-            const project = yield* client.ProjectForFolder({ folder });
-            return (yield* client.StartSession({ projectId: project.id })).id;
+            return yield* client.ProjectForFolder({ folder });
+          }),
+        ).pipe(
+          // The Session as that DM Bench saved it: a row of this DM Bench reads what later
+          // migrations add.
+          Effect.map((project) => {
+            const id = SessionId.make(randomUUID());
+            const db = new DatabaseSync(join(dataFolder, databaseFileName));
+            db.prepare(
+              "INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity) VALUES (?, ?, 0, 0, 0)",
+            ).run(id, project.id);
+            db.close();
+            return id;
           }),
         );
         const client = yield* connect(yield* hostOn(dataFolder, { recording: titleCall }));
@@ -5076,6 +5082,144 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
 
         assert.strictEqual(atMessage, cutShort(message));
         assert.strictEqual(made, recordedTitleOf(titleCall));
+      }),
+  );
+});
+
+// The Session's row as the complete list tells it now.
+const rowNow = (client: HostClient, sessionId: SessionId) =>
+  client.OpenList().pipe(
+    Stream.runHead,
+    Effect.map((head) => {
+      const whole = Option.getOrThrow(head);
+      const rows = whole._tag === "WholeList" ? whole.projects.flatMap((p) => p.sessions) : [];
+      const row = rows.find((candidate) => candidate.id === sessionId);
+      return row ?? assert.fail(`the list holds no row of ${sessionId}`);
+    }),
+  );
+
+const millisOf = (at: DateTime.Utc | null | undefined) =>
+  at === null || at === undefined ? null : DateTime.toEpochMillis(at);
+
+// How and when the row says its newest Turn ended, and when the Session was last seen.
+const endAndSeenOf = (row: {
+  readonly turnEnd: { readonly at: DateTime.Utc; readonly reason: string } | null;
+  readonly lastSeen: DateTime.Utc | null;
+}) => ({
+  reason: row.turnEnd?.reason ?? null,
+  at: millisOf(row.turnEnd?.at),
+  lastSeen: millisOf(row.lastSeen),
+});
+
+// How and when the Session Record says the Session's newest Turn ended.
+const endInRecordOf = (whole: SessionUpdate) => {
+  const end = whole.turns.at(-1)?.end;
+  return { reason: end?.reason ?? null, at: millisOf(end?.at) };
+};
+
+describe("how a Session's newest Turn ended and when it was last seen, on its row, with the Claude Code Harness Adapter", () => {
+  it.effect(
+    "after a Turn ended, the row holds how and when it ended: as completed, as failed, as interrupted after a stop, and as cut at the Host's next start",
+    () =>
+      Effect.gen(function* () {
+        const ofRecording = (recording: string) =>
+          Effect.flatMap(
+            Effect.flatMap(throwawayDataFolder, (dataFolder) => hostOn(dataFolder, { recording })),
+            connect,
+          );
+        const completedClient = yield* ofRecording(plainTextAnswer);
+        const completed = yield* playedSession(completedClient);
+        const failingClient = yield* ofRecording("failing-turn");
+        const failed = yield* playedSession(failingClient, "failing-turn");
+        const stoppingClient = yield* ofRecording(stoppedTurn);
+        const stopped = yield* stoppedSession(stoppingClient);
+        const dataFolder = yield* throwawayDataFolder;
+        const cutId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder));
+            const sessionId = yield* startSession(client);
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId);
+            yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+            return sessionId;
+          }),
+        );
+        yield* TestClock.adjust("1 minute");
+        const restarted = yield* connect(yield* hostOn(dataFolder));
+
+        const ends = yield* Effect.all([
+          Effect.all([
+            rowNow(completedClient, completed.sessionId),
+            wholeOf(completedClient, completed.sessionId),
+          ]),
+          Effect.all([
+            rowNow(failingClient, failed.sessionId),
+            wholeOf(failingClient, failed.sessionId),
+          ]),
+          Effect.all([
+            rowNow(stoppingClient, stopped.sessionId),
+            wholeOf(stoppingClient, stopped.sessionId),
+          ]),
+          Effect.all([rowNow(restarted, cutId), wholeOf(restarted, cutId)]),
+        ]);
+
+        assert.deepStrictEqual(
+          ends.map(([row]) => endAndSeenOf(row).reason),
+          ["completed", "failed", "interrupted", "hostStopped"],
+        );
+        for (const [row, whole] of ends) {
+          const { reason, at } = endAndSeenOf(row);
+          assert.deepStrictEqual({ reason, at }, endInRecordOf(whole));
+          assert.isNull(row.lastSeen);
+          assert.strictEqual(row.state, "idle");
+        }
+      }),
+  );
+
+  it.effect(
+    "a Turn that ends after the Client told the Host that the Session was seen ends after that date, and the date told after the end is not before it; each arrives on the list with its row",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* client.TellSessionSeen({ sessionId });
+        yield* TestClock.adjust("1 second");
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+        const unread = yield* rowNow(client, sessionId);
+        const untilEnd = yield* list.allSoFar;
+
+        const toldAt = yield* Clock.currentTimeMillis;
+        yield* client.TellSessionSeen({ sessionId });
+        const read = yield* rowNow(client, sessionId);
+        const afterTelling = yield* list.allSoFar;
+
+        const ended = endAndSeenOf(unread);
+        assert.strictEqual(ended.reason, "completed");
+        assert.strictEqual(ended.lastSeen, 0);
+        assert.isAbove(ended.at ?? -1, ended.lastSeen ?? 0);
+        assert.deepStrictEqual(
+          untilEnd
+            .flatMap((update) =>
+              update._tag === "SessionRowChanged" && update.row.id === sessionId
+                ? [endAndSeenOf(update.row)]
+                : [],
+            )
+            .at(-1),
+          ended,
+        );
+        assert.deepStrictEqual(endAndSeenOf(read), { ...ended, lastSeen: toldAt });
+        assert.isAtLeast(toldAt, ended.at ?? Number.POSITIVE_INFINITY);
+        assert.deepStrictEqual(
+          afterTelling.flatMap((update) =>
+            update._tag === "SessionRowChanged" && update.row.id === sessionId
+              ? [endAndSeenOf(update.row)]
+              : [],
+          ),
+          [endAndSeenOf(read)],
+        );
       }),
   );
 });

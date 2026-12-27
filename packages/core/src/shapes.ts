@@ -21,9 +21,11 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * refusal of a Slash Command while a Turn runs, version 13 the list of Projects and Sessions
  * as a subscription of its own, in place of the one-time listing, with each Session's title
  * and last activity, version 14 each Session's state on its row: working, waiting for the user
- * with its oldest open Harness Request, or idle, version 15 renaming a Session.
+ * with its oldest open Harness Request, or idle, version 15 renaming a Session, version 16
+ * how and when a Session's newest Turn ended and when the user last saw it, on its row, and
+ * telling the Host that a Session was seen.
  */
-export const connectionVersion = 15;
+export const connectionVersion = 16;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -643,6 +645,14 @@ export class HostDescription extends Schema.Class<
 export const SessionState = Schema.Literals(["idle", "working", "waitingForUser"]);
 export type SessionState = typeof SessionState.Type;
 
+/** How and when a Session's newest Turn that ended ended, as its row carries it. */
+export class RowTurnEnd extends Schema.Class<RowTurnEnd, { readonly brand: unique symbol }>(
+  "RowTurnEnd",
+)({
+  at: Schema.DateTimeUtcFromMillis,
+  reason: TurnEndReason,
+}) {}
+
 /**
  * A Session's row in the list of Projects and Sessions: light, and drawn without any Session
  * Item. It waits for the user exactly when it names an open Harness Request; a row that says
@@ -668,6 +678,13 @@ export class SessionRow extends Schema.Class<SessionRow, { readonly brand: uniqu
      * that of two Sessions the one with the later activity always has the later date.
      */
     lastActivity: Schema.DateTimeUtcFromMillis,
+    /** How and when the Session's newest Turn that ended ended, or null while none has. */
+    turnEnd: Schema.NullOr(RowTurnEnd),
+    /**
+     * When the user last saw the Session, by the Host's clock, or null while the user never
+     * has. It only moves forward and is the same for every Client.
+     */
+    lastSeen: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   }).check(
     Schema.makeFilter(
       (row: { readonly state: SessionState; readonly openRequest: SessionItemId | null }) =>
@@ -911,5 +928,11 @@ export const HostRpcs = RpcGroup.make(
   Rpc.make("RenameSession", {
     payload: { sessionId: SessionId, title: Schema.String },
     error: RenameRefused,
+  }),
+  // Tells the Host that the user sees the Session now, which it keeps as when the Session was
+  // last seen, by its own clock. It keeps no Receipt: telling it twice does no harm.
+  Rpc.make("TellSessionSeen", {
+    payload: { sessionId: SessionId },
+    error: SessionNotFound,
   }),
 ).middleware(Access);

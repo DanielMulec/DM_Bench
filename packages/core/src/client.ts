@@ -13,7 +13,7 @@ export { followSession } from "./client/session-record.ts";
 export type { HeldRecord } from "./client/session-record.ts";
 export { shellChannelName } from "./client/shell.ts";
 export type { ShellChannel } from "./client/shell.ts";
-export { connecting, openSession, WindowClient } from "./client/window.ts";
+export { connecting, openSession, seenSession, WindowClient } from "./client/window.ts";
 export type { OpenSession, Problem, WindowState } from "./client/window.ts";
 export { makeWindowAtoms, windowInPage } from "./client/window-atoms.ts";
 export type { WindowAtoms } from "./client/window-atoms.ts";

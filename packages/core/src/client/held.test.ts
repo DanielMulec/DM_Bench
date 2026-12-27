@@ -30,6 +30,8 @@ const row = (id: string, projectName: string) =>
     state: "idle",
     openRequest: null,
     lastActivity: DateTime.makeUnsafe(0),
+    turnEnd: null,
+    lastSeen: null,
   });
 
 const namesOf = (

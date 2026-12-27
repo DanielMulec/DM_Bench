@@ -4,7 +4,8 @@
  * lock and tells the list after it, so that a subscribe, which reads the whole list under the
  * same lock, misses no change and gets none twice. A row's state is read from the Session
  * Record with the row, so that the save that starts or ends a Turn, or opens or closes a
- * Harness Request, tells the list.
+ * Harness Request, tells the list. When the user last saw a Session is kept here too, by the
+ * Host's clock, and only ever moves forward.
  */
 import {
   Clock,
@@ -36,8 +37,11 @@ import {
   SessionId,
   SessionItemId,
   SessionRow,
+  RowTurnEnd,
+  SessionNotFound,
   SessionRowChanged,
   SessionStarted,
+  TurnEndReason,
   WholeList,
 } from "./shapes.ts";
 import type { ListChange, ListUpdate } from "./shapes.ts";
@@ -58,6 +62,10 @@ const RowInDatabase = Schema.Struct({
   /** 1 while a Turn of the Session has not ended, else 0. */
   turn_running: Schema.Int,
   open_request: Schema.NullOr(SessionItemId),
+  /** When and why the Session's newest Turn that ended ended; both null while none has. */
+  turn_ended_at: Schema.NullOr(Schema.Int),
+  turn_end_reason: Schema.NullOr(TurnEndReason),
+  last_seen: Schema.NullOr(Schema.Int),
 });
 type RowInDatabase = typeof RowInDatabase.Type;
 
@@ -82,6 +90,14 @@ const toRow = (record: RowInDatabase) =>
           : "idle",
     openRequest: record.open_request,
     lastActivity: DateTime.makeUnsafe(record.last_activity),
+    turnEnd:
+      record.turn_ended_at === null || record.turn_end_reason === null
+        ? null
+        : new RowTurnEnd({
+            at: DateTime.makeUnsafe(record.turn_ended_at),
+            reason: record.turn_end_reason,
+          }),
+    lastSeen: record.last_seen === null ? null : DateTime.makeUnsafe(record.last_seen),
   });
 
 const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): boolean =>
@@ -89,16 +105,26 @@ const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): bo
   before.value.title === after.title &&
   before.value.last_activity === after.last_activity &&
   before.value.turn_running === after.turn_running &&
-  before.value.open_request === after.open_request;
+  before.value.open_request === after.open_request &&
+  before.value.turn_ended_at === after.turn_ended_at &&
+  before.value.turn_end_reason === after.turn_end_reason &&
+  before.value.last_seen === after.last_seen;
+
+// The newest of a Session's Turns that ended.
+const newestEnded = (column: string) => `(SELECT t.${column} FROM turns t
+    WHERE t.session_id = sessions.id AND t.end_reason IS NOT NULL
+    ORDER BY t.ended_at DESC, t.rowid DESC LIMIT 1)`;
 
 // A row's columns, its state read from the Session Record: whether a Turn of it has not
-// ended, and its oldest open Harness Request.
-const rowColumns = `id, project_id, title, last_activity,
+// ended, its oldest open Harness Request, and how and when its newest Turn that ended ended.
+const rowColumns = `id, project_id, title, last_activity, last_seen,
   EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id AND t.end_reason IS NULL)
     AS turn_running,
   (SELECT i.id FROM session_items i WHERE i.session_id = sessions.id
     AND i.kind = '${HarnessRequest.identifier}' AND i.closing IS NULL
-    ORDER BY i.position LIMIT 1) AS open_request`;
+    ORDER BY i.position LIMIT 1) AS open_request,
+  ${newestEnded("ended_at")} AS turn_ended_at,
+  ${newestEnded("end_reason")} AS turn_end_reason`;
 
 /**
  * A Session's last activity at `now`: the Host's clock, or one millisecond after the latest
@@ -142,6 +168,11 @@ export class Projects extends Context.Service<
      * and a Session the Host does not have are refused, and the title stays as it was.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
+    /**
+     * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later
+     * already, and tells the list the row when that moved it.
+     */
+    readonly seen: (sessionId: SessionId) => Effect.Effect<void, SessionNotFound>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
@@ -361,6 +392,25 @@ export class Projects extends Context.Service<
         }
       });
 
+      // The clock is read under the list's lock, and the date only moves forward, so that of
+      // two tellings the later one stands, in whichever order they are saved.
+      const seen = Effect.fn("Projects.seen")(function* (sessionId: SessionId) {
+        yield* savingSession(
+          sessionId,
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const updated = yield* Effect.orDie(
+              sql<{ readonly id: string }>`
+                UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
+                WHERE id = ${sessionId} RETURNING id`,
+            );
+            if (updated.length === 0) {
+              return yield* new SessionNotFound({ sessionId });
+            }
+          }),
+        );
+      });
+
       return Projects.of({
         openList,
         forFolder,
@@ -369,6 +419,7 @@ export class Projects extends Context.Service<
         savingSession,
         replaceTitle,
         rename,
+        seen,
       });
     }),
   );

@@ -6,7 +6,8 @@
  * folder `window` inside the Data Folder. The Window starts hidden unless `--visible` is
  * given, and a debugging port opens on a free port, written to the file `debugging-port`
  * inside the Data Folder. Quitting stops the Host and waits for it to end; on macOS closing
- * the Window quits neither, and a click on the Dock icon brings the Window back.
+ * the Window quits neither, and a click on the Dock icon brings the Window back. The Shell
+ * tells the page whether the Window is visible and in front, and every change of that.
  */
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from "electron";
 import type { OpenDialogOptions } from "electron";
@@ -24,6 +25,7 @@ import {
   contentSecurityPolicy,
   interfaceSchemeSettings,
   interfaceUrl,
+  isFromInterface,
   refuseRequests,
   secureShell,
   windowPreferences,
@@ -150,6 +152,34 @@ const startShell = async () => {
       : await dialog.showOpenDialog(options);
     return picked.canceled ? null : (picked.filePaths[0] ?? null);
   });
+
+  // Whether the Window is visible and in front: a hidden Window, as on macOS after it was
+  // closed or in a hidden Development Copy, is not, and neither is one behind another app.
+  const inFront = () => window.isVisible() && !window.isMinimized() && window.isFocused();
+  let toldInFront: boolean | null = null;
+  const tellInFront = (again: boolean) => {
+    // A Window that closes as the Shell quits has no page left to tell.
+    if (window.isDestroyed() || window.webContents.isDestroyed()) {
+      return;
+    }
+    const now = inFront();
+    if (again || now !== toldInFront) {
+      toldInFront = now;
+      window.webContents.send(channelMessages.windowInFront, now);
+    }
+  };
+  ipcMain.on(channelMessages.followWindowInFront, (event) => {
+    if (isFromInterface(event, window)) {
+      tellInFront(true);
+    }
+  });
+  const changed = () => tellInFront(false);
+  window.on("show", changed);
+  window.on("hide", changed);
+  window.on("focus", changed);
+  window.on("blur", changed);
+  window.on("minimize", changed);
+  window.on("restore", changed);
 
   window.on("close", (event) => {
     if (process.platform === "darwin" && !quitting) {

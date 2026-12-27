@@ -7,6 +7,7 @@ import { app, shell } from "electron";
 import type {
   BrowserWindow,
   CustomScheme,
+  IpcMainEvent,
   IpcMainInvokeEvent,
   Session,
   WebContents,
@@ -123,14 +124,22 @@ export const refuseRequests = (session: Session): void => {
   });
 };
 
+/** Whether a message on the Shell's channel comes from the Window's interface, in its main frame. */
+export const isFromInterface = (
+  event: IpcMainEvent | IpcMainInvokeEvent,
+  window: BrowserWindow,
+): boolean => {
+  const contents = window.webContents;
+  return (
+    event.sender === contents &&
+    event.senderFrame === contents.mainFrame &&
+    isInterface(event.senderFrame.url)
+  );
+};
+
 /** The Shell's channel answers the Window's interface only, in its main frame. */
 export const assertFromInterface = (event: IpcMainInvokeEvent, window: BrowserWindow): void => {
-  const contents = window.webContents;
-  if (
-    event.sender !== contents ||
-    event.senderFrame !== contents.mainFrame ||
-    !isInterface(event.senderFrame.url)
-  ) {
+  if (!isFromInterface(event, window)) {
     throw new Error("The Shell's channel answers the Window's interface only.");
   }
 };

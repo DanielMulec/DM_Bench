@@ -30,6 +30,15 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
         { initialValue: connecting },
       ),
     ),
+    /** Whether the Window is visible and in front, as the Shell tells it. */
+    inFront: Atom.keepAlive(
+      runtime.atom(
+        Stream.unwrap(
+          Effect.map(WindowClient, (window) => SubscriptionRef.changes(window.inFront)),
+        ),
+        { initialValue: false },
+      ),
+    ),
     pickFolder: Atom.keepAlive(
       runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.pickFolder), {
         concurrent: false,

@@ -1,13 +1,14 @@
 /**
  * The Window's journeys: the Window's page in real Chromium, connected to a real Host on a
  * throwaway Data Folder, whose Harness plays a recording of the real Harness on a clock the
- * journey moves. The one stand-in is the Shell's channel, which names the Host and answers
- * the folder picker with the folders a test chose.
+ * journey moves. The one stand-in is the Shell's channel, which names the Host, answers
+ * the folder picker with the folders a test chose, and tells whether the Window is in front,
+ * as the test says.
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { SessionId } from "@dm-bench/core/shapes";
+import { SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -47,12 +48,24 @@ const permissionDenied = "permission-denied";
 const permissionStopped = "permission-stopped";
 const subagentRequests = "subagent-requests";
 
-// The stand-in for the Shell's channel.
+// The stand-in for the Shell's channel. The Window is in front unless a test says otherwise.
 const shell: {
   host: RunningHost | undefined;
   picks: Array<string>;
   pickerBreaks: boolean;
-} = { host: undefined, picks: [], pickerBreaks: false };
+  inFront: boolean;
+  /** The page's listeners to whether the Window is in front. */
+  following: Set<(inFront: unknown) => void>;
+} = { host: undefined, picks: [], pickerBreaks: false, inFront: true, following: new Set() };
+
+/** Says whether the Window is visible and in front, as the Shell tells the page. */
+const setInFront = (inFront: boolean) => {
+  shell.inFront = inFront;
+  for (const listener of shell.following) {
+    listener(inFront);
+  }
+};
+
 const standIn: ShellChannel = {
   hostAddress: async () => {
     if (shell.host === undefined) {
@@ -66,8 +79,17 @@ const standIn: ShellChannel = {
     }
     return shell.picks.shift() ?? null;
   },
+  followWindowInFront: (listener) => {
+    shell.following.add(listener);
+    listener(shell.inFront);
+    return () => {
+      shell.following.delete(listener);
+    };
+  },
 };
+// A page that is loaded follows anew; the listeners of the page before it are gone with it.
 Reflect.set(globalThis, installShellName, (child: Window) => {
+  shell.following.clear();
   Reflect.set(child, shellChannelName, standIn);
 });
 
@@ -81,6 +103,8 @@ afterEach(async () => {
   shell.host = undefined;
   shell.picks = [];
   shell.pickerBreaks = false;
+  shell.inFront = true;
+  shell.following.clear();
   await commands.endHosts();
 });
 
@@ -147,6 +171,22 @@ const openWindow = (address = "", height = 600) => {
         ].map((bubble) => `${bubble.dataset["state"]} ${bubble.dataset["itemId"]}`);
         if (bubbles.join() !== (seen.at(-1) ?? []).join()) {
           seen.push(bubbles);
+        }
+      });
+      observer.observe(frame.contentDocument?.body ?? document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+      });
+      return seen;
+    },
+    /** Records each mark the sidebar shows from now on, as the page changes, by its kind. */
+    watchMarks: () => {
+      const seen = new Set<string>();
+      const observer = new MutationObserver(() => {
+        for (const mark of frame.contentDocument?.querySelectorAll<HTMLElement>("[data-mark]") ??
+          []) {
+          seen.add(mark.dataset["mark"] ?? "");
         }
       });
       observer.observe(frame.contentDocument?.body ?? document.body, {
@@ -2187,7 +2227,11 @@ const rowOfProject = (window: FrameLocator, project: string) =>
 const markOfProject = (
   window: FrameLocator,
   project: string,
-  mark: "frame.mark.working" | "frame.mark.waitingForUser",
+  mark:
+    | "frame.mark.working"
+    | "frame.mark.waitingForUser"
+    | "frame.mark.failed"
+    | "frame.mark.finishedUnread",
 ) => rowOfProject(window, project).getByRole("img", { name: text(mark), exact: true });
 
 // The marks the sidebar shows, by the id of their Session: each mark's kind, its text for a
@@ -2303,7 +2347,16 @@ describe("several Sessions at once", () => {
     await expect.element(markOfProject(window, "site", "frame.mark.working")).toBeVisible();
     const finished = await playUntilIn(host, () => inSite)(turnEnded);
     expect(finished.turns[0]?.end?.reason).toBe("completed");
-    await expect.poll(() => marksOf(all)).toEqual({});
+    // The other Session's Turn ended while it was not open.
+    await expect
+      .poll(() => marksOf(all))
+      .toEqual({
+        [inSite]: [
+          "finishedUnread",
+          text("frame.mark.finishedUnread"),
+          text("frame.mark.finishedUnread"),
+        ],
+      });
   });
 
   it("shows Waiting for you, and not Working, on the row of a Session that is not open when its Harness Request opens; opening it shows the request card, and the answer reaches the waiting Turn", async () => {
@@ -2515,5 +2568,173 @@ describe("renaming a Session", () => {
       .toBe(visibleText(textOfAnswer(finished.items)));
     expect(finished.turns[0]?.end?.reason).toBe("completed");
     expect(rowIn(all, sessionId())?.title).toBe("Renamed while working");
+  });
+});
+
+// Whether the Host keeps the Session as seen at or after the end of its newest Turn that ended.
+const seenAfterEnd = async (host: RunningHost, sessionId: SessionId) => {
+  const row = (await listOf(host))
+    .flatMap((project) => project.sessions)
+    .find((candidate) => candidate.id === sessionId);
+  return (
+    row?.turnEnd !== null &&
+    row?.turnEnd !== undefined &&
+    row.lastSeen !== null &&
+    DateTime.toEpochMillis(row.lastSeen) >= DateTime.toEpochMillis(row.turnEnd.at)
+  );
+};
+
+// A mark as the sidebar shows it: its kind, its text for a screen reader and on hover.
+const shownMark = (mark: "failed" | "finishedUnread") => {
+  const said = text(mark === "failed" ? "frame.mark.failed" : "frame.mark.finishedUnread");
+  return [mark, said, said];
+};
+
+describe("the marks finished and unread and failed", () => {
+  it("marks the row of a Session that is not open Finished and unread when its Turn ends; opening it in a Window that is in front removes the mark, which stays gone after a reload and after the Host was stopped and started again", async () => {
+    const { all, host, inSite, reload, window } = await twoSessionsInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await switchTo(window, "app");
+
+    await playUntilIn(host, () => inSite)(turnEnded);
+
+    await expect.element(markOfProject(window, "site", "frame.mark.finishedUnread")).toBeVisible();
+    expect(marksOf(all)).toEqual({ [inSite]: shownMark("finishedUnread") });
+    expect(await seenAfterEnd(host, inSite)).toBe(false);
+    await switchTo(window, "site");
+    await expect.poll(() => marksOf(all)).toEqual({});
+    await expect.poll(() => seenAfterEnd(host, inSite)).toBe(true);
+    // Not in front after the reload, so that only the Host's date keeps the mark away.
+    setInFront(false);
+    await reload();
+    await expect.poll(() => sidebarOf(all).flatMap((project) => project.sessions)).toHaveLength(2);
+    expect(marksOf(all)).toEqual({});
+    await commands.stopHost(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    const [inAppProject] = await listOf(back);
+    if (inAppProject === undefined) {
+      throw new Error("The Host lost the Project for app.");
+    }
+    const meanwhile = await askHost(back, (client) =>
+      client.StartSession({ projectId: inAppProject.project.id }),
+    );
+    await expect
+      .poll(() => sidebarOf(all).flatMap((listed) => listed.sessions), { timeout: 10_000 })
+      .toContain(meanwhile.id);
+    expect(marksOf(all)).toEqual({});
+  });
+
+  it("marks the open Session's row when its Turn ends while the Window is not in front, and the mark goes when the Window comes to the front", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    setInFront(false);
+
+    await playUntil(turnEnded);
+
+    await expect.poll(() => marksOf(all)).toEqual({ [sessionId()]: shownMark("finishedUnread") });
+    expect(await seenAfterEnd(host, sessionId())).toBe(false);
+    setInFront(true);
+    await expect.poll(() => marksOf(all)).toEqual({});
+    await expect.poll(() => seenAfterEnd(host, sessionId())).toBe(true);
+  });
+
+  it("leaves no mark when a Turn ends in the open Session while the Window is in front", async () => {
+    const { all, host, playUntil, sessionId, watchMarks, window } = await sessionInWindow();
+    const shown = watchMarks();
+    await sendIn(window, await commands.recordedMessage());
+
+    await playUntil(turnEnded);
+
+    await expect.poll(() => seenAfterEnd(host, sessionId())).toBe(true);
+    await expect.poll(() => marksOf(all)).toEqual({});
+    expect([...shown]).toEqual(["working"]);
+  });
+
+  it("marks the row of a Session that is not open Failed when its Turn failed, and the mark goes once the Session was seen", async () => {
+    const { all, host, inSite, window } = await twoSessionsInWindow({ recording: "failing-turn" });
+    await sendIn(window, await commands.recordedMessage("failing-turn"));
+    await switchTo(window, "app");
+
+    const failed = await playUntilIn(host, () => inSite)(turnEnded);
+
+    expect(failed.turns[0]?.end?.reason).toBe("failed");
+    await expect.element(markOfProject(window, "site", "frame.mark.failed")).toBeVisible();
+    expect(marksOf(all)).toEqual({ [inSite]: shownMark("failed") });
+    await switchTo(window, "site");
+    await expect.poll(() => marksOf(all)).toEqual({});
+    await expect.poll(() => seenAfterEnd(host, inSite)).toBe(true);
+  });
+
+  it("shows Failed on the row of a Session whose Turn the Host's stop cut, once the Host was started again, until the Session was seen", async () => {
+    const { all, host, inSite, window } = await twoSessionsInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await switchTo(window, "app");
+    await playUntilIn(host, () => inSite)(answerArriving);
+
+    await commands.stopHost(host.url);
+    // The Host starts again a minute later.
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      clockAt: 60_000,
+    });
+
+    await expect
+      .element(markOfProject(window, "site", "frame.mark.failed"), { timeout: 10_000 })
+      .toBeVisible();
+    expect(marksOf(all)).toEqual({ [inSite]: shownMark("failed") });
+    expect((await savedSession(back, inSite))?.turns[0]?.end?.reason).toBe("hostStopped");
+    await switchTo(window, "site");
+    await expect.poll(() => marksOf(all)).toEqual({});
+    await expect.poll(() => seenAfterEnd(back, inSite)).toBe(true);
+  });
+
+  it("leaves no mark after a Stop, also when the Session was not open when its stopped Turn ended", async () => {
+    const { all, host, inSite, watchMarks, window } = await twoSessionsInWindow({
+      recording: stoppedTurn,
+    });
+    const [task = ""] = await commands.recordedMessages(stoppedTurn);
+    await sendIn(window, task);
+    await playUntilIn(host, () => inSite)(answerArriving);
+    await stopButtonIn(window).click();
+    await switchTo(window, "app");
+    const shown = watchMarks();
+
+    const stopped = await playUntilIn(host, () => inSite)(turnEnded);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.poll(() => marksOf(all)).toEqual({});
+    expect(await seenAfterEnd(host, inSite)).toBe(false);
+    expect([...shown].filter((mark) => mark !== "working")).toEqual([]);
+  });
+
+  it("shows the first mark that applies: Working, and not Failed, while a new Turn runs in a Session whose failed Turn was not seen, and Failed again once that Turn failed too", async () => {
+    const { all, host, inSite, window } = await twoSessionsInWindow({ recording: "failing-turn" });
+    const message = await commands.recordedMessage("failing-turn");
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    await playUntilIn(host, () => inSite)(turnEnded);
+    await expect.element(markOfProject(window, "site", "frame.mark.failed")).toBeVisible();
+
+    await askHost(host, (client) =>
+      client.SendMessage({
+        sessionId: inSite,
+        itemId: SessionItemId.make(crypto.randomUUID()),
+        text: message,
+      }),
+    );
+
+    await expect.element(markOfProject(window, "site", "frame.mark.working")).toBeVisible();
+    expect(markOfProject(window, "site", "frame.mark.failed").query()).toBeNull();
+    expect(marksOf(all)).toEqual({
+      [inSite]: ["working", text("frame.mark.working"), text("frame.mark.working")],
+    });
+    await playUntilIn(host, () => inSite)(allTurnsEnded);
+    await expect.element(markOfProject(window, "site", "frame.mark.failed")).toBeVisible();
   });
 });

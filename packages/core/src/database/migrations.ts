@@ -2,7 +2,7 @@
  * The one numbered list of migrations that tells the format of the Core's data. A step is
  * only ever added at the end; a step that shipped is never changed.
  */
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { randomUUID } from "node:crypto";
 
@@ -204,6 +204,24 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       // Whether the user set the Session's title (1) or not (0). No Session from before was
       // renamed.
       yield* sql`ALTER TABLE sessions ADD COLUMN title_set_by_user INTEGER NOT NULL DEFAULT 0`;
+    }),
+  },
+  {
+    id: 11,
+    name: "sessions-last-seen",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // When the user last saw a Session, by the Host's clock in milliseconds since 1970; null
+      // while the user never has.
+      yield* sql`ALTER TABLE sessions ADD COLUMN last_seen INTEGER`;
+      // A Session from before counts as seen at the migration, so that none shows up as
+      // unread: by the Host's clock, or at its newest Turn's end where that is later, as after
+      // the clock was set back.
+      const now = yield* Clock.currentTimeMillis;
+      yield* sql`
+        UPDATE sessions SET last_seen = MAX(${now}, COALESCE(
+          (SELECT MAX(t.ended_at) FROM turns t WHERE t.session_id = sessions.id), ${now}))
+      `;
     }),
   },
 ];

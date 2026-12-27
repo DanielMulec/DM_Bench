@@ -11,6 +11,7 @@ import type {
   ProjectId,
   SessionId,
   SessionItemId,
+  RowTurnEnd,
   SessionRow,
   SessionState,
 } from "../shapes.ts";
@@ -41,6 +42,10 @@ export interface HeldSession {
   /** The Session Item of its oldest open Harness Request, or null while none waits. */
   readonly openRequest: SessionItemId | null;
   readonly lastActivity: DateTime.Utc;
+  /** How and when its newest Turn that ended ended, or null while none has. */
+  readonly turnEnd: RowTurnEnd | null;
+  /** When the user last saw it, by the Host's clock, or null while the user never has. */
+  readonly lastSeen: DateTime.Utc | null;
 }
 
 export interface Held {
@@ -81,6 +86,8 @@ export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => (
   state: row.state,
   openRequest: row.openRequest,
   lastActivity: row.lastActivity,
+  turnEnd: row.turnEnd,
+  lastSeen: row.lastSeen,
 });
 
 // What the Host answered with that the list has not told, of the Projects held.

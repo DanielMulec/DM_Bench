@@ -25,6 +25,8 @@ const english = {
   "frame.untitled": "New Session",
   "frame.mark.working": "Working",
   "frame.mark.waitingForUser": "Waiting for you",
+  "frame.mark.failed": "Failed",
+  "frame.mark.finishedUnread": "Finished and unread",
   "frame.sessionMenu": "More for {session}",
   "frame.sessionMenuMark": "⋯",
   "frame.rename": "Rename",

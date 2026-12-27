@@ -19,6 +19,7 @@ import {
   makeWindowAtoms,
   markOf,
   openSession,
+  seenSession,
   sessionKey,
   windowInPage,
 } from "../client.ts";
@@ -112,11 +113,22 @@ const titleOf = (session: HeldSession): string => session.title ?? text("frame.u
 const marks = {
   waitingForUser: { text: "frame.mark.waitingForUser", look: "bg-primary ring-2 ring-primary/30" },
   working: { text: "frame.mark.working", look: "animate-pulse bg-muted-foreground" },
+  failed: { text: "frame.mark.failed", look: "bg-destructive" },
+  finishedUnread: { text: "frame.mark.finishedUnread", look: "bg-sky-500" },
 } as const;
 
-/** A Session's mark, with its text for a screen reader and on hover; none when it has none. */
-const RowMark = ({ session }: { readonly session: HeldSession }) =>
-  Option.match(markOf(session), {
+/**
+ * A Session's mark, with its text for a screen reader and on hover; none when it has none.
+ * `seenNow` while the user sees the Session.
+ */
+const RowMark = ({
+  session,
+  seenNow,
+}: {
+  readonly session: HeldSession;
+  readonly seenNow: boolean;
+}) =>
+  Option.match(markOf(session, seenNow), {
     onNone: () => null,
     onSome: (mark: Mark) => (
       <span
@@ -187,10 +199,13 @@ const SessionEntry = ({
   atoms,
   session,
   isOpen,
+  seenNow,
 }: {
   readonly atoms: WindowAtoms;
   readonly session: HeldSession;
   readonly isOpen: boolean;
+  /** Whether the user sees the Session now: open in a Window that is in front. */
+  readonly seenNow: boolean;
 }) => {
   const openSession = useAtomSet(atoms.open);
   const rename = useAtomSet(atoms.rename);
@@ -251,7 +266,7 @@ const SessionEntry = ({
             isOpen ? "bg-muted font-medium" : "hover:bg-muted"
           }`}
         >
-          <RowMark session={session} />
+          <RowMark session={session} seenNow={seenNow} />
           <span className="truncate">{title}</span>
         </a>
       )}
@@ -287,14 +302,18 @@ const Sidebar = ({
   atoms,
   projects,
   open,
+  seen,
 }: {
   readonly atoms: WindowAtoms;
   readonly projects: ReadonlyArray<ListedProject>;
   readonly open: Option.Option<SessionRef>;
+  /** The Session the user sees now, if the Window is in front with one open. */
+  readonly seen: Option.Option<SessionRef>;
 }) => {
   const startSession = useAtomSet(atoms.startSession);
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
   const openKey = Option.getOrUndefined(Option.map(open, sessionKey));
+  const seenKey = Option.getOrUndefined(Option.map(seen, sessionKey));
   return (
     <nav
       aria-label={text("frame.sidebar")}
@@ -333,6 +352,7 @@ const Sidebar = ({
                     atoms={atoms}
                     session={session}
                     isOpen={sessionKey(session.ref) === openKey}
+                    seenNow={sessionKey(session.ref) === seenKey}
                   />
                 ))}
               </ul>
@@ -392,6 +412,7 @@ const Status = ({ children }: { readonly children: string }) => (
 
 const Frame = ({ atoms, MainView }: FrameProps) => {
   const state = AsyncResult.getOrElse(useAtomValue(atoms.state), () => connecting);
+  const inFront = AsyncResult.getOrElse(useAtomValue(atoms.inFront), () => false);
   const open = openSession(state);
   const body = () => {
     switch (state._tag) {
@@ -406,7 +427,12 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
         }
         return (
           <div className="flex min-h-0 flex-1">
-            <Sidebar atoms={atoms} projects={projects} open={state.open} />
+            <Sidebar
+              atoms={atoms}
+              projects={projects}
+              open={state.open}
+              seen={seenSession(state, inFront)}
+            />
             <div className="flex min-w-0 flex-1 flex-col">
               {Option.isSome(open) ? (
                 <SessionFrame MainView={MainView} open={open.value} harness={state.harness} />

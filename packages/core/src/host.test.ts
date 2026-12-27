@@ -15,6 +15,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { connectToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
+import { heldSessionOf } from "./client/held.ts";
+import { markOf } from "./client/marks.ts";
 import { coreMigrations, databaseFileName, startHost } from "./host.ts";
 import type { HostOptions, RunningHost } from "./host.ts";
 import {
@@ -23,6 +25,7 @@ import {
   accessProtocolPrefix,
   connectionVersion,
   HarnessDeclarations,
+  HostId,
   HostRpcs,
   OtherKind,
   ProjectAdded,
@@ -427,12 +430,31 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.strictEqual(connectionVersion, 15);
       assert.include(
         close.reason,
         `connection version ${connectionVersion} and the Client offered dm-bench.14`,
       );
     }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 15, which knew no Turn's end and no date the user last saw a Session on its row",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.15",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 16);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.15`,
+        );
+      }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>
@@ -1201,6 +1223,8 @@ describe("renaming a Session", () => {
             state: renamed.session.state,
             openRequest: renamed.session.openRequest,
             lastActivity: renamed.session.lastActivity,
+            turnEnd: renamed.session.turnEnd,
+            lastSeen: renamed.session.lastSeen,
           }),
         });
         for (const updates of told) {
@@ -1303,6 +1327,215 @@ describe("renaming a Session", () => {
         );
         assert.strictEqual(told.length, 2);
         assert.deepStrictEqual(titlesIn(yield* wholeList(client)), { [session.id]: "First" });
+      }),
+  );
+});
+
+// When the user last saw each Session, by its id, as the complete list tells it.
+const lastSeenIn = (listed: ReadonlyArray<ProjectWithSessions>) =>
+  Object.fromEntries(
+    listed.flatMap(({ sessions }) =>
+      sessions.map((row) => [
+        row.id,
+        row.lastSeen === null ? null : DateTime.toEpochMillis(row.lastSeen),
+      ]),
+    ),
+  );
+
+// When the user last saw the Session, as each change of its row on the list tells it.
+const seenChangesOf = (id: string, updates: ReadonlyArray<ListUpdate>) =>
+  updates.flatMap((update) =>
+    update._tag === "SessionRowChanged" && update.row.id === id
+      ? [update.row.lastSeen === null ? null : DateTime.toEpochMillis(update.row.lastSeen)]
+      : [],
+  );
+
+describe("when the user last saw a Session", () => {
+  it.effect(
+    "a new Session was never seen; telling the Host that it was seen sets the date by the Host's clock, and the row arrives at every subscribed Client with it",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const followers = [
+          yield* followList(yield* connected(host)),
+          yield* followList(yield* connected(host)),
+        ];
+        const client = yield* connected(host);
+        const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const started = yield* client.StartSession({ projectId: app.id });
+        yield* TestClock.adjust("1 minute");
+
+        yield* client.TellSessionSeen({ sessionId: started.id });
+
+        assert.isNull(started.lastSeen);
+        for (const follower of followers) {
+          const told = yield* follower.until(
+            (update) => update._tag === "SessionRowChanged" && update.row.id === started.id,
+          );
+          assert.deepStrictEqual(seenChangesOf(started.id, told), [60_000]);
+        }
+        assert.deepStrictEqual(lastSeenIn(yield* wholeList(client)), { [started.id]: 60_000 });
+      }),
+  );
+
+  it.effect(
+    "only moves forward: of two tellings the later one stands, in either order of arrival, and telling it twice changes nothing",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const follower = yield* followList(yield* connected(host));
+        const client = yield* connected(host);
+        const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const started = yield* client.StartSession({ projectId: app.id });
+
+        yield* TestClock.setTime(120_000);
+        yield* client.TellSessionSeen({ sessionId: started.id });
+        yield* client.TellSessionSeen({ sessionId: started.id });
+        const twice = lastSeenIn(yield* wholeList(client));
+        // A telling made earlier by the Host's clock that arrives after the later one.
+        yield* TestClock.setTime(60_000);
+        yield* client.TellSessionSeen({ sessionId: started.id });
+        const earlierAfterLater = lastSeenIn(yield* wholeList(client));
+        yield* TestClock.setTime(180_000);
+        yield* client.TellSessionSeen({ sessionId: started.id });
+
+        const told = yield* follower.until(
+          (update) =>
+            update._tag === "SessionRowChanged" &&
+            update.row.id === started.id &&
+            seenChangesOf(started.id, [update])[0] === 180_000,
+        );
+        assert.deepStrictEqual(twice, { [started.id]: 120_000 });
+        assert.deepStrictEqual(earlierAfterLater, { [started.id]: 120_000 });
+        assert.deepStrictEqual(seenChangesOf(started.id, told), [120_000, 180_000]);
+      }),
+  );
+
+  it.effect(
+    "keeps when the user last saw a Session after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const started = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), (host) =>
+            asClient(host, (client) =>
+              Effect.gen(function* () {
+                const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+                const started = yield* client.StartSession({ projectId: app.id });
+                yield* TestClock.adjust("1 minute");
+                yield* client.TellSessionSeen({ sessionId: started.id });
+                return started;
+              }),
+            ),
+          ),
+        );
+
+        const listed = yield* asClient(yield* hostOn(dataFolder), wholeList);
+
+        assert.deepStrictEqual(lastSeenIn(listed), { [started.id]: 60_000 });
+      }),
+  );
+
+  it.effect(
+    "answers a telling that names a Session it does not have as for an unknown id, and changes nothing",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        yield* projectAndTwoSessions(host);
+
+        const { after, before, refused } = yield* asClient(host, (client) =>
+          Effect.gen(function* () {
+            const before = yield* wholeList(client);
+            yield* TestClock.adjust("1 minute");
+            const refused = yield* Effect.flip(
+              client.TellSessionSeen({ sessionId: SessionId.make("no-such-session") }),
+            );
+            return { before, refused, after: yield* wholeList(client) };
+          }),
+        );
+
+        assert.strictEqual(refused._tag, "SessionNotFound");
+        assert.strictEqual(
+          refused._tag === "SessionNotFound" ? refused.sessionId : "",
+          "no-such-session",
+        );
+        assert.deepStrictEqual(after, before);
+      }),
+  );
+
+  it.effect(
+    "opens a Data Folder saved by spec 2 with every Session seen at the migration, so that none shows a mark, whichever way its newest Turn ended",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        // Spec 2's DM Bench knew the first eight migrations.
+        const app = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder, { migrations: coreMigrations.slice(0, 8) }), (host) =>
+            asClient(host, (client) =>
+              client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
+            ),
+          ),
+        );
+        // Sessions as spec 2 saved them, each with a Turn that ended in its own way, at dates
+        // after the Host's clock at the migration, and one without a Turn.
+        const saved = [
+          { id: "a1000000-0000-4000-8000-000000000000", end: "completed", at: 5000 },
+          { id: "a2000000-0000-4000-8000-000000000000", end: "failed", at: 6000 },
+          { id: "a3000000-0000-4000-8000-000000000000", end: "hostStopped", at: 7000 },
+          { id: "a4000000-0000-4000-8000-000000000000", end: "interrupted", at: 8000 },
+          { id: "a5000000-0000-4000-8000-000000000000", end: null, at: 9000 },
+        ];
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        for (const session of saved) {
+          db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, ?, ?)").run(
+            session.id,
+            app.id,
+            session.at,
+          );
+          if (session.end !== null) {
+            db.prepare(
+              `INSERT INTO harness_conversations (id, session_id, harness, conversation_id)
+               VALUES (?, ?, 'a-harness', NULL)`,
+            ).run(`conversation-of-${session.id}`, session.id);
+            db.prepare(
+              `INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at, end_reason)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+            ).run(
+              `turn-of-${session.id}`,
+              session.id,
+              `conversation-of-${session.id}`,
+              session.at - 1000,
+              session.at,
+              session.end,
+            );
+          }
+        }
+        db.close();
+        yield* TestClock.setTime(3000);
+
+        const listed = yield* asClient(yield* hostOn(dataFolder), wholeList);
+
+        const rows = listed.flatMap((entry) => entry.sessions);
+        const hostId = HostId.make("a-host");
+        assert.deepStrictEqual(
+          Object.fromEntries(
+            rows.map((row) => [
+              row.id,
+              [
+                row.turnEnd?.reason ?? null,
+                row.lastSeen === null ? null : DateTime.toEpochMillis(row.lastSeen),
+                Option.getOrNull(markOf(heldSessionOf(hostId, row), false)),
+              ],
+            ]),
+          ),
+          {
+            "a1000000-0000-4000-8000-000000000000": ["completed", 5000, null],
+            "a2000000-0000-4000-8000-000000000000": ["failed", 6000, null],
+            "a3000000-0000-4000-8000-000000000000": ["hostStopped", 7000, null],
+            "a4000000-0000-4000-8000-000000000000": ["interrupted", 8000, null],
+            "a5000000-0000-4000-8000-000000000000": [null, 3000, null],
+          },
+        );
       }),
   );
 });

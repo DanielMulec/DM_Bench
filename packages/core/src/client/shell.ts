@@ -1,9 +1,10 @@
 /**
  * The channel between the Window and the Shell. It carries only what exists on the Host
- * machine alone: the Host's address with the Window's access, and the folder picker
- * (ADR 0005). Nothing about a Project, a Session or a Harness goes through it.
+ * machine alone: the Host's address with the Window's access, the folder picker, and whether
+ * the Window is visible and in front (ADR 0005). Nothing about a Project, a Session or a
+ * Harness goes through it.
  */
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { Context, Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
 
 import type { HostAddress } from "./connection.ts";
 
@@ -13,6 +14,11 @@ export interface ShellChannel {
   readonly hostAddress: () => Promise<{ readonly url: string; readonly access: string }>;
   /** Opens the system's folder picker: the absolute path of the picked folder, or null. */
   readonly pickFolder: () => Promise<string | null>;
+  /**
+   * Follows whether the Window is visible and in front: the Shell tells the listener at once,
+   * and again at every change, without being asked. It gives back what stops following.
+   */
+  readonly followWindowInFront: (listener: (inFront: unknown) => void) => () => void;
 }
 
 /** The name under which the Shell offers its channel on the page's global object. */
@@ -54,6 +60,11 @@ export class Shell extends Context.Service<
     readonly hostAddress: Effect.Effect<HostAddress, ShellFailed | NoShellChannel>;
     /** The folder the user picked, or none when the picker was closed without one. */
     readonly pickFolder: Effect.Effect<Option.Option<string>, ShellFailed | NoShellChannel>;
+    /**
+     * Whether the Window is visible and in front: now, then at every change. A told value
+     * that is no such answer ends it.
+     */
+    readonly windowInFront: Stream.Stream<boolean, ShellFailed | NoShellChannel>;
   }
 >()("dm-bench/core/client/Shell") {
   static readonly layer = (channel: ShellChannel) => Layer.succeed(Shell)(overChannel(channel));
@@ -70,6 +81,24 @@ const overChannel = (channel: ShellChannel): Shell["Service"] => ({
     Effect.map(({ access, url }) => ({ url, access: Redacted.make(access) })),
   ),
   pickFolder: ask(PickedFolder, () => channel.pickFolder()).pipe(Effect.map(Option.fromNullishOr)),
+  // Of told values that wait, the newest are kept.
+  windowInFront: Stream.callback<unknown, ShellFailed>(
+    (queue) =>
+      Effect.acquireRelease(
+        Effect.try({
+          try: () => channel.followWindowInFront((told) => Queue.offerUnsafe(queue, told)),
+          catch: (cause) => new ShellFailed({ detail: String(cause) }),
+        }),
+        (stop) => Effect.sync(stop),
+      ),
+    { bufferSize: 16, strategy: "sliding" },
+  ).pipe(
+    Stream.mapEffect((told) =>
+      Schema.decodeUnknownEffect(Schema.Boolean)(told).pipe(
+        Effect.mapError((cause) => new ShellFailed({ detail: cause.message })),
+      ),
+    ),
+  ),
 });
 
 const isShellChannel = (value: unknown): value is ShellChannel =>
@@ -78,9 +107,12 @@ const isShellChannel = (value: unknown): value is ShellChannel =>
   "hostAddress" in value &&
   typeof value.hostAddress === "function" &&
   "pickFolder" in value &&
-  typeof value.pickFolder === "function";
+  typeof value.pickFolder === "function" &&
+  "followWindowInFront" in value &&
+  typeof value.followWindowInFront === "function";
 
 const withoutChannel: Shell["Service"] = {
   hostAddress: Effect.fail(new NoShellChannel()),
   pickFolder: Effect.fail(new NoShellChannel()),
+  windowInFront: Stream.fail(new NoShellChannel()),
 };
