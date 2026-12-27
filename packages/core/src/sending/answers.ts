@@ -102,11 +102,7 @@ const waitingTurn = (
     : Effect.succeed(last);
 };
 
-/**
- * Hands the answer to the Turn that waits on the Harness Request, with words that say nothing
- * taken as no words. Run under the permit of `taking`.
- */
-export const takeAnswer = Effect.fnUntraced(function* (
+const handAnswer = Effect.fnUntraced(function* (
   state: SendingState,
   { answer, itemId, sessionId }: Answer,
 ) {
@@ -126,3 +122,10 @@ export const takeAnswer = Effect.fnUntraced(function* (
     answer: tidiedAnswer(answer),
   });
 });
+
+/**
+ * Hands the answer to the Turn that waits on the Harness Request, with words that say nothing
+ * taken as no words.
+ */
+export const takeAnswer = (state: SendingState, given: Answer) =>
+  state.taking.withPermit(handAnswer(state, given));

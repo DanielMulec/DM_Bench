@@ -8,12 +8,10 @@ import { keepWhileRunning } from "./running-turns.ts";
 import type { SendingState } from "./state.ts";
 
 /**
- * Starts writing the Session's title into its newest Harness Conversation, unless a Turn runs
- * in the Session, whose end does it, the Harness Adapter cannot name one, a write is queued
- * already, or the Session is being deleted; after the write on its way, if there is one. Run
- * under the permit of `taking`. As the write begins, whether no Turn runs is read again under
- * that permit: a Turn that started meanwhile writes the title once it has ended, and a delete
- * that began meanwhile leaves nothing to name.
+ * Writes the Session's title into its newest Harness Conversation once the write on its way has
+ * ended, unless the Harness Adapter cannot name one, a Turn runs in the Session, whose end does
+ * it, or the Session is being deleted. While a write is queued, a further title change queues
+ * none: the write takes the newest title. Run under the permit of `taking`.
  */
 export const nameWhenQuiet = (state: SendingState, sessionId: SessionId) =>
   Effect.suspend(() => {
@@ -60,7 +58,8 @@ export const nameWhenQuiet = (state: SendingState, sessionId: SessionId) =>
 
 /**
  * Makes the title and gives it to the Session, unless the Session's title changed from the one
- * the call started from, and then writes it into the Session's Harness Conversation.
+ * the call started from; a title it gives is written into the Harness Conversation as
+ * `nameWhenQuiet` does.
  */
 export const titleCall = (
   state: SendingState,

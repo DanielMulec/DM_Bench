@@ -29,8 +29,7 @@ export const sightingNow = (state: WindowState, inFront: boolean): Option.Option
 /**
  * Whether notifications are on, as the Window takes it: while they are, the run they are in,
  * a new one each time they turn on; none while they are off, and none while the Host has not
- * reported them since the Window connected or since the connection was lost. The runs that
- * began are counted, so that no run comes twice.
+ * reported them since the Window connected or since the connection was lost.
  */
 export interface Notifying {
   readonly run: Option.Option<number>;
@@ -39,10 +38,6 @@ export interface Notifying {
 
 export const notNotifying: Notifying = { run: Option.none(), runsBegun: 0 };
 
-/**
- * What the Host reported of notifications: a new run when they turn on, the same run while
- * they stay on, and none while they are off.
- */
 export const notifyingAfter = (was: Notifying, settings: BenchSettings): Notifying => {
   if (!settings.notifications) {
     return { ...was, run: Option.none() };
@@ -52,8 +47,8 @@ export const notifyingAfter = (was: Notifying, settings: BenchSettings): Notifyi
     : { run: Option.some(was.runsBegun + 1), runsBegun: was.runsBegun + 1 };
 };
 
-/** A notification asked for, in the run of notifications it was asked for in. */
-export interface Asked {
+/** A notification waiting to be shown, with the run of notifications it was asked for in. */
+export interface QueuedNotification {
   readonly notification: SystemNotification;
   readonly run: number;
 }

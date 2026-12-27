@@ -14,50 +14,33 @@ export interface SendingState {
   readonly projects: Projects["Service"];
   readonly records: SessionRecords["Service"];
   readonly settings: Settings["Service"];
-  /**
-   * The running Turns, title calls, name writes and deletes, in a scope of their own, which
-   * the Host's stop closes once its running Turns have ended.
-   */
+  /** The running Turns, title calls, name writes and deletes, in a scope the Host's stop closes. */
   readonly running: FiberSet.FiberSet<void>;
   /**
-   * One message at a time is checked and saved under it, so that two cannot start two Turns;
-   * a stop or an answer waits for a message before it, so that it reaches the Turn that
-   * message started. Whether a Turn runs in a Session, before a name write, is read under it
-   * too, and a delete and the Host's stop begin under it.
+   * The permit that orders the Sessions' messages, stops, answers and changes of what they are
+   * set to, the start of a name write, a delete's start and the Host's stop.
    */
   readonly taking: Semaphore.Semaphore;
-  /**
-   * The last Turn of each Session, from the moment its message is saved: its fiber, which a
-   * new Turn waits for, since a Turn's end is saved before its Harness Adapter has stopped
-   * what it ran; and its inputs, where an input that arrives while the Turn starts waits for
-   * it.
-   */
+  /** The last Turn of each Session, from the moment its message is saved until it ends. */
   readonly lastTurns: Map<SessionId, LastTurn>;
   /**
-   * The name writes on their way, by Session, from the moment they start: the Session's next
-   * Turn waits for its write, so that no Harness process has the conversation open while it
-   * is named.
+   * The name write on its way of each Session, from its start: the Session's next Turn waits
+   * for it, so that no Harness process has the conversation open while it is named.
    */
   readonly namings: Map<SessionId, Fiber.Fiber<void>>;
-  /**
-   * The Sessions whose name write is queued and has not begun; while one is queued, a further
-   * title change queues no other, since the write reads the newest title as it begins.
-   */
+  /** The Sessions whose name write is queued and has not begun. */
   readonly queuedNamings: Set<SessionId>;
-  /** The title call of each Session on its way, from its start, which a delete ends. */
+  /** The title call on its way of each Session, from its start. */
   readonly titleCalls: Map<SessionId, Fiber.Fiber<void>>;
-  /**
-   * The deletes on their way, by Session, from their start until the Session is gone from the
-   * database: meanwhile the Session takes no message, and a second delete waits.
-   */
+  /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
-  /** Whether the Host stops, from which on no Turn starts its Harness. */
+  /** Whether the Host stops. */
   hostStops: boolean;
 }
 
 /**
- * The Session, unless the Host does not have it or is deleting it, which counts the same.
- * Read under the permit of `taking`, where a delete begins.
+ * The Session, unless the Host does not have it or, at the moment this is called, is deleting
+ * it, which counts the same.
  */
 export const sessionHere = (state: SendingState, sessionId: SessionId) =>
   state.deletions.has(sessionId) ? Effect.succeedNone : state.projects.session(sessionId);

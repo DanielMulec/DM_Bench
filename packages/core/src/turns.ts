@@ -92,9 +92,10 @@ export interface StartedTurn {
    *
    * An end that completed the Harness's work while a message sent into the Turn is untaken is
    * held up, as the Harness takes that message next; the end after it counts the usage of both:
-   * the figures of both, the Models of either, unknown where either does not know. When the
-   * Harness stops reporting without an end, the Turn ends at an end it held up, and the
-   * message never taken closes as interrupted; with none, it ends as failed with no message,
+   * the figures of both, the Models of either, and other tokens unknown where either does not
+   * know them; where only one of the two reports usage, its usage. When the Harness Adapter
+   * stops reporting without an end and without failing, the Turn ends at an end it held up, and
+   * the message never taken closes as interrupted; else it ends as failed with no message,
    * since the message of a Turn's end is only ever the Harness's, and what went wrong is
    * logged.
    *

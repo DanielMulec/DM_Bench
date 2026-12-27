@@ -105,9 +105,8 @@ const offeredAccess = (protocols: ReadonlyArray<string>): string | undefined =>
 
 const isVersionProtocol = (protocol: string): boolean => /^dm-bench\.\d+$/u.test(protocol);
 
-/* The Host answers with a version the Client offered, its own when it can: a Client fails a
-   connection that answers with another (https://www.rfc-editor.org/rfc/rfc6455#section-4.1),
-   before it could read why it is refused. */
+// A client fails a connection whose answer names a subprotocol the client did not offer
+// (https://www.rfc-editor.org/rfc/rfc6455#section-4.1).
 const chooseProtocol = (protocols: Set<string>): string | false =>
   protocols.has(versionProtocol(connectionVersion))
     ? versionProtocol(connectionVersion)

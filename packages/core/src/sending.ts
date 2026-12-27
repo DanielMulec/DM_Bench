@@ -66,27 +66,18 @@ const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =
 /**
  * Sending a message, directly: the Host saves the user's message as a Session Item under the
  * id its Client made, starts a Turn in the Project's folder and hands the message to the
- * Harness under that id, with what the Session is set to. The Turn it started takes its inputs
- * from here while it runs: a further message, where the Harness takes one while a Turn runs,
- * the user's answers to its Harness Requests and the user's stop. A further message is saved
- * open in the running Turn and handed to it directly: no queue, no Receipt and no list of work
- * owed is kept for it. The message that gives a Session its first title also starts the one
- * title call that replaces it, beside the Turn.
+ * Harness under that id, with what the Session is set to. A further message, where the Harness
+ * takes one while a Turn runs, is saved open in the running Turn and handed to it directly: no
+ * queue, no Receipt and no list of work owed is kept for it. The message that gives a Session
+ * its first title also starts the one title call that replaces it, beside the Turn.
  *
- * What a Session is set to is changed here too, so that a change and a Turn's start never
- * cross, and so is when the Session's title is written into its Harness Conversation: a Turn
- * that starts one hands it the title, and the Session's newest one is named while no Turn runs
- * in the Session, right after the title changed or else once the running Turn has ended and
- * its Harness Adapter has stopped what it ran; the Session's next Turn waits for that write.
- * A Session is deleted here too, so that a delete and a message never cross. A Turn that
- * waited for the one before it starts its Harness only while the Session is still here and
- * the Host does not stop.
+ * What a Session is set to, the writing of its title into its Harness Conversation and its
+ * delete are changed here too, so that none of them crosses a message. A Turn that waited for
+ * the one before it does not start its Harness once the Host stops or the Session is removed.
  *
  * When the Host stops, each running Turn that no stop reached yet is stopped as the user stops
- * one, so that its Harness ends its work cleanly and keeps that it was stopped, and once they
- * have ended, the scope of the running Turns and title calls is closed, which stops whatever
- * still runs. The Host waits for all of it a limited time only: the closing goes on by itself
- * while the Host ends.
+ * one, so that its Harness keeps that its work was stopped; the Host waits for the running
+ * Turns and title calls a limited time only.
  */
 export class Sending extends Context.Service<
   Sending,
@@ -117,15 +108,15 @@ export class Sending extends Context.Service<
     readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
     /**
      * Renames the Session as `Projects.rename` does, and writes the new title into its newest
-     * Harness Conversation at once when no Turn runs in it; else once the running Turn has
-     * ended. Both go to their end also when the Client goes away meanwhile.
+     * Harness Conversation when no Turn runs in it, after the name write on its way; else once
+     * the running Turn has ended. Both go to their end also when the Client goes away meanwhile.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
      * Deletes the Session: from its start on, a message, an answer and a change of what it is
-     * set to are refused as for a Session the Host does not have, and no Turn and no name write
-     * of it starts; its running Turn is stopped, its title call ended, and once they and its
-     * name write are done, or the Host's limit for them is up, it is removed as
+     * set to are refused as for a Session the Host does not have, and no name write of it
+     * starts; its running Turn is stopped, its title call ended, and once they and its name
+     * write are done, or the Host's limit for them is up, it is removed as
      * `SessionRecords.remove` does, and nothing a Turn reports later is saved for it. A rename
      * and a telling that it was seen, which change its row alone, still reach it until it is
      * removed. It runs to its end, also when its Client goes away, unless the Host's stop ends
@@ -373,10 +364,9 @@ export class Sending extends Context.Service<
           }),
         );
 
-      const answer = (given: Answer) => taking.withPermit(takeAnswer(state, given));
+      const answer = (given: Answer) => takeAnswer(state, given);
 
-      const changeSettings = (change: ChangeOfSession) =>
-        taking.withPermit(takeSettings(state, change));
+      const changeSettings = (change: ChangeOfSession) => takeSettings(state, change);
 
       const rename = (sessionId: SessionId, written: string) =>
         Effect.uninterruptible(

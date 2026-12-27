@@ -71,12 +71,7 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
     ),
   );
 
-/**
- * Deletes the Session as `Sending.delete` promises. It begins under the permit of `taking`,
- * where a message is checked, so that a message before it started the Turn it stops, and one
- * after it finds the Session gone; the removal runs with the running Turns, tracked from its
- * start.
- */
+/** Deletes the Session as `Sending.delete` promises. */
 export const deleteSession = (state: SendingState, sessionId: SessionId) =>
   Effect.flatMap(
     beginDelete(state, sessionId),

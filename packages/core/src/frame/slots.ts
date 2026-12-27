@@ -26,9 +26,8 @@ export interface WindowModule {
 }
 
 /**
- * The view that fills the main area: the first Module's that fills that Slot. The frame is
- * handed its Modules as one list, the program's registering list, and names no Module itself
- * (ADR 0010).
+ * The view that fills the main area: the first Module's that fills that Slot. The frame names
+ * no Module itself (ADR 0010).
  */
 export const mainViewOf = (
   modules: ReadonlyArray<WindowModule>,

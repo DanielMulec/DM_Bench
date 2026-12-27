@@ -21,11 +21,9 @@ export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
 
 /**
  * The Window's state and what the user can ask of it, as Effect atoms, which the frame binds
- * to React (ADR 0012). The Window lives as long as its page, and so do its atoms: what the
- * user asked for runs to its end, also when the control it was asked from is gone. A change
- * of the settings, a rename and a delete each run to their end beside the others; of the
- * opens, a later click wins. `runtime` is the Window's runtime, on which a Module makes atoms
- * of its own.
+ * to React (ADR 0012). They live as long as the page: what the user asked for runs to its end,
+ * also when the control it was asked from is gone; of the opens, a later click wins.
+ * `runtime` is the Window's runtime, on which a Module makes atoms of its own.
  */
 export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
   const runtime = Atom.keepAlive(Atom.runtime(layer));

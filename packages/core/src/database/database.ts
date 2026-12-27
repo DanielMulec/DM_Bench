@@ -148,9 +148,8 @@ export class Database extends Context.Service<Database, SqlClient.SqlClient>()(
   "dm-bench/core/database/Database",
 ) {
   /**
-   * Opens the database file, refusing a format this DM Bench does not know. A refused start
-   * writes nothing: the format is read on a read-only connection first, so not even the
-   * checkpoint that closing a writing connection can make is written.
+   * Opens the database file, refusing a format this DM Bench does not know; a refused start
+   * writes nothing.
    */
   static readonly layer = (file: string, migrations: ReadonlyArray<Migration>) =>
     Layer.effect(

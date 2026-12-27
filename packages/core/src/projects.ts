@@ -23,12 +23,10 @@ import { fittedTitle } from "./titles.ts";
 
 /**
  * The Projects and their Sessions, as the Core keeps them in its database, and the list of
- * them that Clients subscribe to. Every save that changes the list runs under the list's one
- * lock and tells the list after it, so that a subscribe, which reads the whole list under the
- * same lock, misses no change and gets none twice. A row's state is read from the Session
- * Record with the row, so that the save that starts or ends a Turn, or opens or closes a
- * Harness Request, tells the list. When the user last saw a Session is kept here too, by the
- * Host's clock, and only ever moves forward.
+ * them that Clients subscribe to: a subscriber misses no change of the list and gets none
+ * twice, and the save that starts or ends a Turn, or opens or closes a Harness Request, tells
+ * the list. When the user last saw a Session is kept here too, by the Host's clock, and only
+ * ever moves forward.
  */
 export class Projects extends Context.Service<
   Projects,
@@ -37,8 +35,8 @@ export class Projects extends Context.Service<
     readonly openList: Stream.Stream<ListUpdate>;
     readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
     /**
-     * Starts a Session in the Project, looked for under the list's lock, where the Session is
-     * saved. Its id is none a deleted Session had, and its dates keep rising.
+     * Starts a Session in the Project. Its id is none a deleted Session had, and its dates keep
+     * rising.
      */
     readonly startSession: (projectId: ProjectId) => Effect.Effect<SessionRow, ProjectNotFound>;
     /**
@@ -53,9 +51,9 @@ export class Projects extends Context.Service<
       }>
     >;
     /**
-     * Runs a save of the Session under the list's lock, to its end, and tells the list the
-     * Session's row after the save when the save changed it, or that the Session is gone when
-     * the save removed it.
+     * Runs a save of the Session to its end, in order with every other change of the list, and
+     * tells the list the Session's row after the save when the save changed it, or that the
+     * Session is gone when the save removed it.
      */
     readonly savingSession: <A, E>(
       sessionId: SessionId,
@@ -63,9 +61,8 @@ export class Projects extends Context.Service<
     ) => Effect.Effect<A, E>;
     /**
      * Gives the Session the title `to` when it still has the title `from` and the user has
-     * not set one, and tells the list its row; whether it did. The title is compared and
-     * written under the list's lock, where a rename is saved too, and only the title is
-     * written. A Session whose title changed meanwhile keeps it.
+     * not set one, and tells the list its row; whether it did. Only the title is written. A
+     * Session whose title changed meanwhile, as by a rename, keeps it.
      */
     readonly replaceTitle: (
       sessionId: SessionId,
@@ -74,18 +71,17 @@ export class Projects extends Context.Service<
     ) => Effect.Effect<boolean>;
     /**
      * Gives the Session the title the user wrote, with its whitespace collapsed and cut at
-     * 200 characters, marked as set by the user, and tells the list its row. An empty title
-     * and a Session the Host does not have are refused, and the title stays as it was. It is
-     * written under the list's lock, so that a title call's answer that arrives after it is
-     * dropped, and one that arrived before it is replaced. The list is told the row also when
-     * the title stays the same, as the user's rename to the title it had.
+     * 200 characters, marked as set by the user, and tells the list its row, also when the
+     * title stays the same. An empty title and a Session the Host does not have are refused,
+     * and the title stays as it was. A title call's answer that arrives after it is dropped,
+     * and one that arrived before it is replaced.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
      * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later
      * already or a Turn other than `endedTurn` is its newest that ended, and tells the list the
-     * row when that moved it. The row and the clock are read under the list's lock, so that of
-     * two tellings the later one stands, in whichever order they are saved. A telling that
+     * row when that moved it. Of two tellings the later one stands, in whichever order they are
+     * saved. A telling that
      * names the newest Turn that ended has seen its end, also an end set at a time the clock
      * has not reached, as a Turn cut by the Host's stop can be given.
      */

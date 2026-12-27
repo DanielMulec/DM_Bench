@@ -332,12 +332,8 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
 
 /**
  * Shows the Window's interface in a page's root element, with the Modules of the program's
- * registering list, as Variant A of the session view's prototype draws it (#10): the empty
- * state, the sidebar with the Projects in the order they were added and their Sessions, the one
- * with the newest activity first, and the main area with the open Session's title above the
- * Slot for a Module's view. Why the Host or the Shell refused something shows over the frame,
- * which it never moves, until it is dismissed or the next request succeeds. The Window connects
- * to the Host the Shell's channel names.
+ * registering list, as Variant A of the session view's prototype draws it (#10). The Window
+ * connects to the Host the Shell's channel names.
  */
 export const mountWindow = (root: Element, modules: ReadonlyArray<WindowModule>): void => {
   const atoms = makeWindowAtoms(windowInPage);

@@ -8,8 +8,8 @@ import type { BenchSettingsChange } from "./shapes.ts";
 const SettingsInDatabase = Schema.Struct({ notifications: Schema.Literals([0, 1]) });
 
 /**
- * DM Bench's own settings, as the Core keeps them in the one row of its database that holds
- * them, the same for every Client; no device keeps a copy that could differ (ADR 0005).
+ * DM Bench's own settings, as the Core keeps them, the same for every Client; no device keeps
+ * a copy that could differ (ADR 0005).
  */
 export class BenchSettingsStore extends Context.Service<
   BenchSettingsStore,

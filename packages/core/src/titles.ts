@@ -42,10 +42,10 @@ const cutTo = (text: string, length: number): string => cut(text, length).text;
 const collapsed = (text: string): string => text.replaceAll(/\s+/gu, " ").trim();
 
 /**
- * A Session's title is its name, never a Session Item. A Session without a message has none;
- * its first message, cut short, gives it one, and a moment later a title call replaces that
- * with a short title the Harness makes from the first message alone, once. A title the user
- * set stays: neither replaces it.
+ * A Session's title is its name, never a Session Item. A Session without a title takes one
+ * from its first message, cut short, and a moment later a title call replaces that with a
+ * short title the Harness makes from the first message alone, once. A title the user set
+ * stays: neither replaces it.
  *
  * The title a first message gives its Session: the message with its whitespace collapsed, cut
  * to 50 characters with an ellipsis; null for a message of whitespace alone. A character is
@@ -92,12 +92,12 @@ const withoutOuterQuotes = (line: string): string => {
   return match !== null && pairs[open] === close && !closesInside(inner, close) ? inner : line;
 };
 
-const titleLabelBeforeTitle = /^(?:[\p{L}\p{N}'’-]+\s+){0,3}title\s*:\s*/iu;
+const leadingTitleLabel = /^(?:[\p{L}\p{N}'’-]+\s+){0,3}title\s*:\s*/iu;
 
 const cleanedTitle = (answer: string): string | null => {
   const line = answer.split(/\r?\n/u).find((candidate) => candidate.trim() !== "") ?? "";
   const unquoted = withoutOuterQuotes(line.trim());
-  const unlabelled = unquoted.trim().replace(titleLabelBeforeTitle, "");
+  const unlabelled = unquoted.trim().replace(leadingTitleLabel, "");
   return fittedTitle(unquoted === line.trim() ? withoutOuterQuotes(unlabelled) : unlabelled);
 };
 

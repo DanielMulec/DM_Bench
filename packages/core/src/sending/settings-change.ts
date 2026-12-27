@@ -85,11 +85,7 @@ export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
     }),
   );
 
-/** Checks the change and saves it. Run under the permit of `taking`. */
-export const takeSettings = Effect.fnUntraced(function* (
-  state: SendingState,
-  change: ChangeOfSession,
-) {
+const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: ChangeOfSession) {
   const current = state.deletions.has(change.sessionId)
     ? Option.none()
     : yield* state.settings.of(change.sessionId);
@@ -110,3 +106,7 @@ export const takeSettings = Effect.fnUntraced(function* (
   }
   yield* state.settings.save(change.sessionId, saved);
 });
+
+/** Checks the change and saves it. */
+export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
+  state.taking.withPermit(checkAndSave(state, change));

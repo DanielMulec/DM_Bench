@@ -183,22 +183,8 @@ export interface SessionRowProps {
 }
 
 /**
- * A Session's row in the sidebar, as Variant A of the session view's prototype draws it (#10):
- * its title on one line, which a click opens, left-aligned whatever its mark, which stands at
- * the row's end with its text for a screen reader and on hover, and its menu, which shows in
- * the mark's place on hover, on focus and while it is open. The row holds no state of the
- * Window: it says what the user asked through its callbacks.
- *
- * Rename in the menu and a double click on the row put the title into an edit field that takes
- * the row's place at the row's height, with the title chosen from its start. Enter asks for
- * the rename and hands the focus back to the row; Escape drops the edit and does too, and
- * leaving the field drops it.
- *
- * Delete in the menu asks first: the question names the Session's title, says that the Session
- * is removed from DM Bench for good and that the Harness's own conversation files stay, by the
- * name its Harness Adapter gives. Cancel has the focus at first, with the ring of the
- * interface whichever way the question opened; Cancel, Escape and a click beside it change
- * nothing.
+ * A Session's row in the sidebar, as Variant A of the session view's prototype draws it (#10).
+ * The row holds no state of the Window: it says what the user asked through its callbacks.
  */
 export const SessionRow = ({
   session,
