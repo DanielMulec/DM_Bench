@@ -1,13 +1,3 @@
-/**
- * The rows of a Turn's work, as variant A of the session view's prototype draws them: each a
- * line with an icon for what it is, thinking, a command, a file, a search, the web or a
- * subagent, that opens to show more, with a word on how it stands where that is not plain:
- * running, waiting for the user's answer, failed, refused or never finished. A tool call the
- * Harness asked permission for is one row, which shows how the permission stands. A subagent's
- * rows stand indented under the tool call that started it, marked as its own; the text
- * between steps is drawn as Markdown, and a message the user sent into the Turn as a bubble
- * where it was sent.
- */
 import { text } from "@dm-bench/core/texts";
 import type { HarnessRequest, SessionItem, ToolCall } from "@dm-bench/core/shapes";
 import { cn } from "@dm-bench/ui/class-names";
@@ -126,8 +116,7 @@ const callState = (
   }
 };
 
-// The icon of a tool, by the words of its name, the Harness's own; a wrench for any other.
-const toolIcons = [
+const toolIconsByNameWords = [
   [/agent|task/iu, BotIcon],
   [/bash|shell|command|exec|terminal|run/iu, SquareTerminalIcon],
   [/grep|glob|search|find|list/iu, SearchIcon],
@@ -144,12 +133,10 @@ const ToolIcon = ({
 }) => {
   const Icon = startsSubagent
     ? BotIcon
-    : (toolIcons.find(([words]) => words.test(tool))?.[1] ?? WrenchIcon);
+    : (toolIconsByNameWords.find(([words]) => words.test(tool))?.[1] ?? WrenchIcon);
   return <Icon />;
 };
 
-// How a call stands, where that is not plain: a turning ring while it runs, and words for
-// the rest.
 const CallMark = ({ state }: { readonly state: CallState }) => {
   switch (state) {
     case "completed":
@@ -186,7 +173,6 @@ const CallMark = ({ state }: { readonly state: CallState }) => {
   }
 };
 
-// The tool's icon, its name and what it was asked, with how the call stands.
 const CallLine = ({
   call,
   state,
@@ -221,7 +207,6 @@ const ToolCallRow = ({
   const work = startsSubagent ? (
     <SubagentRows task={call.asked} rows={subagent} sentInto={sentInto} />
   ) : null;
-  // A refused call shows the reason at once; it has nothing else to show.
   if (state === "refused") {
     return (
       <div {...itemData(item)} data-state={state} className="flex flex-col">
@@ -257,7 +242,6 @@ const ToolCallRow = ({
   );
 };
 
-// The rows of a subagent's work, below the tool call that started it, marked as its own.
 const SubagentRows = ({
   task,
   rows,
@@ -279,8 +263,6 @@ const SubagentRows = ({
   </section>
 );
 
-// What a Harness Request was about, in a few words: the tool and what it was asked, the
-// headers of its questions, or that it presented a plan.
 const RequestLine = ({ request }: { readonly request: HarnessRequest["request"] }) => {
   switch (request._tag) {
     case "Permission":
@@ -303,9 +285,6 @@ const RequestLine = ({ request }: { readonly request: HarnessRequest["request"] 
   }
 };
 
-// A Harness Request that is no row of a tool call: a question or a plan the user answered,
-// drawn as the decision it was, or one whose Turn ended before the user answered it. An
-// open one is drawn in the place of the message box.
 const RequestRow = ({
   item,
   request,
@@ -370,6 +349,13 @@ export const SentInto = ({
     </Bubble>
   ) : null;
 
+/**
+ * The rows of a Turn's work, as Variant A draws them: each a line that may open to show more,
+ * with a word on how it stands where that is not plain. A tool call the Harness asked
+ * permission for shows how the permission stands. A subagent's rows stand under the tool call
+ * that started it, marked as its own; the text between steps is drawn as Markdown, and a
+ * message the user sent into the Turn as a bubble where it was sent.
+ */
 export const WorkRows = ({
   rows,
   sentInto,
