@@ -3102,6 +3102,107 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
   );
 
   it.effect(
+    'puts "Approve for me" back on "Ask for approval" once a Model is picked that cannot run it, saves that, and starts the next Turn in Claude Code\'s default mode',
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const noting = modeNoting(replayRecording(pickedModel));
+        const { onAutoMode, sessionId, switched, whole } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { sdk: noting.sdk }));
+            const sessionId = yield* newSession(client);
+            const settings = yield* followSettings(client, sessionId);
+            yield* settings.until(declaresOptions);
+            yield* client.ChangeSessionSettings({
+              sessionId,
+              permissionMode: "approveForMe",
+              picks: { [modelOption]: "haiku" },
+            });
+            const onAutoMode = yield* settings.until(
+              (told) => told.settings.permissionMode === "approveForMe",
+            );
+            // The recording was made under "Ask for approval" on the Model without auto mode.
+            yield* client.ChangeSessionSettings({
+              sessionId,
+              picks: recordedSettings(pickedModel).picks,
+            });
+            const switched = yield* settings.until(
+              (told) => told.settings.picks[modelOption] !== "haiku",
+            );
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId, recordedOf(pickedModel).message);
+            yield* playToTheEnd(client, sessionId, follower);
+            return { onAutoMode, sessionId, switched, whole: yield* wholeOf(client, sessionId) };
+          }),
+        );
+        // Started again with Claude Code silent at its start-up, nothing is settled: the
+        // settings show as saved.
+        const silent = silentAtStartUp(replayRecording(pickedModel));
+        const saved = yield* settingsOf(
+          yield* connect(yield* hostOn(dataFolder, { sdk: silent.sdk })),
+          sessionId,
+        );
+
+        assert.deepStrictEqual(onAutoMode.declared.unsupportedModes, []);
+        assert.deepStrictEqual(switched.settings, recordedSettings(pickedModel));
+        assert.deepStrictEqual(switched.declared.unsupportedModes, ["approveForMe"]);
+        assert.deepStrictEqual(noting.started, [{ permissionMode: "default", bypass: undefined }]);
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.deepStrictEqual(saved.declared.options, []);
+        assert.deepStrictEqual(saved.settings, recordedSettings(pickedModel));
+      }),
+  );
+
+  it.effect(
+    'refuses "Approve for me" for a picked Model that cannot run it, with the reason; with no start-up answer kept, it takes it',
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: pickedModel }),
+        );
+        const early = yield* newSession(client);
+        // Before any start-up answer, nothing is declared that Claude Code cannot run.
+        yield* client.ChangeSessionSettings({ sessionId: early, permissionMode: "approveForMe" });
+        const takenEarly = yield* settingsOf(client, early);
+        const sessionId = yield* newSession(client);
+        yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
+        const withoutAutoMode = { [modelOption]: "claude-haiku-4-5-20251001" };
+        const together = yield* Effect.flip(
+          client.ChangeSessionSettings({
+            sessionId,
+            permissionMode: "approveForMe",
+            picks: withoutAutoMode,
+          }),
+        );
+        yield* client.ChangeSessionSettings({ sessionId, picks: withoutAutoMode });
+        const alone = yield* Effect.flip(
+          client.ChangeSessionSettings({ sessionId, permissionMode: "approveForMe" }),
+        );
+        const after = yield* settingsOf(client, sessionId);
+
+        assert.strictEqual(takenEarly.settings.permissionMode, "approveForMe");
+        for (const refused of [together, alone]) {
+          assert.strictEqual(
+            refused._tag === "SettingsRefused" ? refused.reason : refused._tag,
+            "notDeclared",
+          );
+          assert.include(
+            refused.message,
+            "can run the Permission Mode approveForMe with the Session's picks",
+          );
+        }
+        assert.deepStrictEqual(
+          after.settings,
+          new SessionSettings({
+            permissionMode: "fullAccess",
+            plan: false,
+            picks: withoutAutoMode,
+          }),
+        );
+      }),
+  );
+
+  it.effect(
     "refuses a pick Claude Code does not declare and a pick while a Turn runs, with the reason, and puts an option back on Default",
     () =>
       Effect.gen(function* () {

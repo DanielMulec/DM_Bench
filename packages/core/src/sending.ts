@@ -296,9 +296,10 @@ const waitingTurn = (
 
 /**
  * Why the change names a value the Harness Adapter does not declare, or undefined when it
- * names none. Plan can always be off; it can be on only where the Harness Adapter declares it.
- * Any Harness Option can be put back on Default; a pick has to be among the values declared
- * for the picks the change makes.
+ * names none. A Permission Mode has to be declared, and not as one the Harness cannot run
+ * with the picks the change makes. Plan can always be off; it can be on only where the
+ * Harness Adapter declares it. Any Harness Option can be put back on Default; a pick has to be
+ * among the values declared for the picks the change makes.
  */
 const undeclaredIn = (
   change: ChangeOfSession,
@@ -309,6 +310,12 @@ const undeclaredIn = (
     !declared.permissionModes.includes(change.permissionMode)
   ) {
     return `The Harness Adapter does not declare the Permission Mode ${change.permissionMode}.`;
+  }
+  if (
+    change.permissionMode !== undefined &&
+    declared.unsupportedModes.includes(change.permissionMode)
+  ) {
+    return `The Harness does not report that it can run the Permission Mode ${change.permissionMode} with the Session's picks, such as its Model.`;
   }
   if (change.plan === true && !declared.plan) {
     return "The Harness Adapter does not declare Plan.";
@@ -341,9 +348,10 @@ const picksWith = (picks: OptionPicks, change: SettingsChange["picks"]): OptionP
 /**
  * What the Session is set to with the change: as the change's values are checked, and as it
  * is saved. A change of the picks starts from the picks as the Client is shown them, each
- * that is no longer declared on Default, and puts each pick it leaves undeclared back on
- * Default, as a thinking level the picked Model lacks. Any other change leaves the picks as
- * saved, also one the Harness does not offer at the moment.
+ * that is no longer declared on Default, puts each pick it leaves undeclared back on
+ * Default, as a thinking level the picked Model lacks, and saves a Permission Mode the
+ * Harness cannot run with them as the one it falls back to, as the Client is shown it. Any
+ * other change leaves the picks as saved, also one the Harness does not offer at the moment.
  */
 const withChange = (
   current: SessionSettings,

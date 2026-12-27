@@ -86,11 +86,27 @@ export interface Declarations {
   /** What the Harness Adapter declares for these picks as they are. */
   readonly declaredFor: (picks: OptionPicks) => HarnessDeclarations;
   /**
-   * The settings with each pick that is no longer declared back on Default, with what is
-   * declared for them. With no answer of the Harness kept, the picks stay as saved.
+   * The settings with each pick that is no longer declared back on Default and a Permission
+   * Mode the Harness cannot run with the picks left replaced by one it can, with what is
+   * declared for them. With no answer of the Harness kept, they stay as saved.
    */
   readonly settle: (settings: SessionSettings) => SettingsOfSession;
 }
+
+/**
+ * The Permission Mode, unless the declarations list it as one the Harness cannot run with the
+ * picks: then the first of DM Bench's Permission Modes, which run from the one that asks the
+ * most to the one that asks the least, that is declared and that it can run. With none such,
+ * the Permission Mode as it is.
+ */
+const runnableMode = (mode: PermissionMode, declared: HarnessDeclarations): PermissionMode =>
+  declared.unsupportedModes.includes(mode)
+    ? (PermissionMode.literals.find(
+        (fallback) =>
+          declared.permissionModes.includes(fallback) &&
+          !declared.unsupportedModes.includes(fallback),
+      ) ?? mode)
+    : mode;
 
 // What the Harness Adapter declares of itself, its Permission Modes and Plan, with what the
 // answer kept declares.
@@ -109,14 +125,15 @@ const declarationsOf = (
   return {
     declaredFor: (picks) => new HarnessDeclarations({ ...fixed, ...answer.declare(picks) }),
     settle: (settings) => {
-      const { declared, picks } = settledPicks(settings.picks, answer);
+      const settled = settledPicks(settings.picks, answer);
+      const declared = new HarnessDeclarations({ ...fixed, ...settled.declared });
       return new SettingsOfSession({
         settings: new SessionSettings({
-          permissionMode: settings.permissionMode,
+          permissionMode: runnableMode(settings.permissionMode, declared),
           plan: settings.plan,
-          picks,
+          picks: settled.picks,
         }),
-        declared: new HarnessDeclarations({ ...fixed, ...declared }),
+        declared,
       });
     },
   };
