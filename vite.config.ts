@@ -45,9 +45,7 @@ const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
 
 // The ratchet of the Spec 3 retro (#52): the files whose comments are not yet clean, emptied
 // by the track that owns them and then removed.
-const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
-  "modules/session-view/src/client/shown-session.ts",
-];
+const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [];
 
 export default defineConfig({
   staged: {
