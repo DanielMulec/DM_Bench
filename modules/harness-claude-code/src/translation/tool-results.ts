@@ -30,7 +30,7 @@ export interface ToolResult {
   readonly failed: boolean;
 }
 
-/** The tool results a user message carries back to Claude Code. */
+/** The tool results Claude Code delivers in a user message. */
 export const toolResultsOf = (message: UserMessage): ReadonlyArray<ToolResult> => {
   const { content } = message.message;
   return typeof content === "string"

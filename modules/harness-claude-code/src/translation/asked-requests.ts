@@ -60,10 +60,8 @@ const decodeAskUserQuestionInput = Schema.decodeUnknownOption(
 const decodeExitPlanModeInput = Schema.decodeUnknownOption(Schema.Struct({ plan: Schema.String }));
 
 /**
- * The question or plan approval that Claude Code's ask about a tool is, when it is one: its
- * tool for presenting a plan, which shows no plan when its input holds none, and its tool for
- * asking the user, with an input of the form it has. Every other ask, and a question that
- * cannot be shown and answered, is a permission, which the user allows or denies. Claude Code
+ * The question or plan approval that Claude Code's ask about a tool is, when it is one; every
+ * other ask, and a question that cannot be shown and answered, is a permission. Claude Code
  * takes the answers to a question under each question's text, and names an option by its
  * label, so a question whose texts or labels repeat cannot be answered.
  */
@@ -172,10 +170,7 @@ const firstTextIn = (value: unknown): string | undefined => {
   return undefined;
 };
 
-/**
- * What a tool was asked, in a few words: the field of its input that tells most; nothing for an
- * input with no entries, as EnterPlanMode's.
- */
+/** What a tool was asked, in a few words; nothing for an input with no entries. */
 export const askedOf = (input: unknown): string => {
   if (typeof input !== "object" || input === null || Object.keys(input).length === 0) {
     return "";

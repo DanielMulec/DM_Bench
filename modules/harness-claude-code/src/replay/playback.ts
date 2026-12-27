@@ -6,7 +6,14 @@ import type { AgentQuery, AgentSdk, OnceParams, QueryParams, StartUpAnswer } fro
 import type { SettableMode } from "../modes.ts";
 import { isMessage, readRecording } from "./format.ts";
 import type { Ask, Call, QueryStart } from "./format.ts";
-import { playedTitleCall, recordedOf, startOf, titleCallFor, titleCallOf } from "./recorded.ts";
+import {
+  playedTitleCall,
+  recordedOf,
+  recordedTime,
+  startOf,
+  titleCallFor,
+  titleCallOf,
+} from "./recorded.ts";
 import type { Played } from "./recorded.ts";
 
 const withReplaced = (
@@ -73,30 +80,9 @@ export interface Playback extends AgentSdk {
 }
 
 /**
- * An Agent SDK that plays the recording with that name: a query plays the recorded query
- * that resumed the same conversation at the same place, with Claude Code started in the same
- * mode, and fails when the recording has no such query. It reads each message handed in
- * where the recording took one and fails when that message is not the recorded one, asks the Harness Adapter about a tool where Claude
- * Code asked, waits for its answer where the recording took it and fails when the answer is
- * not the recorded one, waits for the Harness Adapter's call where the recording holds one,
- * and delivers the recorded messages at their times. A recorded answer to a question is the
- * same only with the same answers, and a recorded call only with the same call. As Claude Code
- * does, an interrupt and the query's end give up every ask still waiting for its answer. An
- * interrupt where the recording holds none still to come ends what it delivers at once, as a
- * Claude Code that stops and gives no result, as when DM Bench's stop interrupts a Turn that
- * was recorded without a stop; beside that, a call the recording does not hold changes nothing
- * in what it delivers, but fails the next call it holds.
- * A query gives its start-up answer where the recording holds one, and none when it holds
- * none. Asked for a start-up answer without a message, it gives the one the recording holds,
- * at its time, and fails when it holds none. A title call plays a recorded title call that
- * asked the same, each message at its time, and fails when the recording holds none, as a
- * Claude Code that gives no title.
- * It notes, in `names`, the title a query that starts a new conversation gives it, which a
- * query that resumes one does not take, as Claude Code keeps the resumed one's own; and each
- * name written into a conversation the recording holds, in a folder a query of this playback
- * ran it in, or in any folder when none did, as after a restart. Writing one into any other
- * fails in Claude Code's words, as for a conversation it does not keep. A test reads the names
- * from here and never from Claude Code's files.
+ * An Agent SDK that plays the recording with that name, as "The form of a recording" in
+ * `recordings/README.md` says. A test reads the names the Harness Adapter gave Claude Code's
+ * conversations from here, never from Claude Code's files.
  */
 export const replayRecording = (name: string): Playback => {
   const { asked, queries, titleCalls } = recordedOf(readRecording(name));
@@ -195,10 +181,7 @@ export const replayRecording = (name: string): Playback => {
           nowByRecorded.set(recorded, now);
         }
       };
-      let played = 0;
-      const timeWhatFollowsFrom = (t: number) => {
-        played = Math.max(played, t);
-      };
+      const time = recordedTime();
       const takeHandedIn = (recorded: SDKUserMessage) =>
         Effect.flatMap(
           Effect.promise(() => handedIn.next()),
@@ -309,17 +292,16 @@ export const replayRecording = (name: string): Playback => {
           return Stream.fromEffectDrain(takeHandedIn(entry.in));
         }
         if ("call" in entry) {
-          timeWhatFollowsFrom(entry.t);
+          time.moveTo(entry.t);
           const place = callsTaken;
           callsTaken += 1;
           return Stream.fromEffectDrain(takeCall(entry.call, place));
         }
         if ("answered" in entry) {
-          timeWhatFollowsFrom(entry.t);
+          time.moveTo(entry.t);
           return Stream.fromEffectDrain(answered(entry.answered));
         }
-        const wait = Duration.millis(Math.max(0, entry.t - played));
-        played = Math.max(played, entry.t);
+        const wait = time.waitFor(entry.t);
         if ("startUp" in entry) {
           return Stream.fromEffectDrain(
             Effect.andThen(

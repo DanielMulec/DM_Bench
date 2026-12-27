@@ -107,6 +107,9 @@ export const deleteChecks = (result: JourneyResult): ReadonlyArray<Check> => {
       'the list holds the Session no more, and opening it answers "not found"',
       deleted?.listed === false && deleted.opened === "SessionNotFound",
     ],
+    // A Turn cut before Claude Code settled a place in its conversation leaves DM Bench no id
+    // of that conversation, and Claude Code keeps its file in its folder of the Project all the
+    // same (#52).
     [
       "the deleted Session's conversation file is still in Claude Code's folder for the Project",
       conversationFilesOfProject(result.workingFolder[0]).length > 0,

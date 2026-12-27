@@ -52,7 +52,7 @@ import { liveSessionsAtOnce } from "./sessions-at-once.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
 
-const claudeCodesOwnModel = "ANTHROPIC_MODEL";
+const claudeCodesModelVariable = "ANTHROPIC_MODEL";
 
 const writeJourney = (options: JourneyOptions) =>
   Effect.scoped(liveJourney(agentSdk, allowedWrite, options));
@@ -73,9 +73,9 @@ const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArra
 });
 
 const program = Effect.gen(function* () {
-  process.env[claudeCodesOwnModel] = cheapestModel;
+  process.env[claudeCodesModelVariable] = cheapestModel;
   yield* Console.log(
-    `Live check against the real Claude Code on ${process.env[claudeCodesOwnModel]}…`,
+    `Live check against the real Claude Code on ${process.env[claudeCodesModelVariable]}…`,
   );
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   const titleEntries: Array<Entry> = [];
@@ -127,11 +127,11 @@ const program = Effect.gen(function* () {
     replies: ["approve"],
   });
   const plansLeft = plansWritten();
-  delete process.env[claudeCodesOwnModel];
+  delete process.env[claudeCodesModelVariable];
   const picked = yield* Effect.scoped(
     liveJourney(agentSdk, ["Reply with the single word ok."], { picks }),
   );
-  process.env[claudeCodesOwnModel] = cheapestModel;
+  process.env[claudeCodesModelVariable] = cheapestModel;
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),

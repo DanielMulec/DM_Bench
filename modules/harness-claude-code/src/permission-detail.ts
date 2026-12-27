@@ -49,10 +49,9 @@ const uncappedDetail = (tool: string, input: unknown): string | null => {
 };
 
 /**
- * What the tool call Claude Code asks about will do, from its input, cut short when long: a
- * notebook edit's new cell source, or a command in full. Null for any other tool, an input of
- * another shape, and nothing to show; a file write or edit shows its change to the file
- * instead (`fileChangeOf`). The user sees it before they allow the call.
+ * What the tool call Claude Code asks about will do, from its input, cut short when long; null
+ * for any other tool, an input of another shape, and nothing to show. A file write or edit
+ * shows its change to the file instead (`fileChangeOf`).
  */
 export const permissionDetailOf = (tool: string, input: unknown): string | null => {
   const detail = uncappedDetail(tool, input);

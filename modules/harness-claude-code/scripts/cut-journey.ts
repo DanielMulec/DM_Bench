@@ -177,16 +177,9 @@ const hostProgram = Effect.fnUntraced(function* (
 });
 
 /**
- * Runs the journey of a Turn cut by the Host, against the real Claude Code, for the live check: a
- * Host on a throwaway Data Folder, a Project for an empty scratch folder and a Session on Full
- * access, a first message that Claude Code answers, then a task that runs a tool and writes
- * at length, which is cut early (once Claude Code took the message, while it still thinks) or
- * while its answer streams; cut either by the Host's own stop, with the Host in this process,
- * or by killing the Host's process, the Host program started as the Shell starts it. Then a
- * Host starts again on the same Data Folder, the journey reads the Session as it holds it and
- * sends a next message, which asks what came before, and follows it until its Turn ends. It
- * runs on real time and spends the user's usage. The Host in this process uses the Harness
- * behind `sdk`; the Host program uses the user's installed Claude Code itself.
+ * Runs the journey of a Turn cut by the Host's stop or by killing the Host's process, and of
+ * the Turn after it, against the real Claude Code, for the live check. It runs on real time
+ * and spends the user's usage.
  */
 export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
   sdk: AgentSdk,

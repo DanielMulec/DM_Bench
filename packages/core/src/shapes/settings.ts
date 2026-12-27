@@ -116,8 +116,10 @@ export const BenchSettingsChange = Schema.Struct({
 export type BenchSettingsChange = typeof BenchSettingsChange.Type;
 
 /**
- * A change of what a Session is set to; what it does not name stays as it is. A pick of null
- * puts its Harness Option back on Default.
+ * A change of what a Session is set to; what it does not name stays as it is, unless it names
+ * picks: then each pick no longer declared goes back on Default, and a Permission Mode the
+ * Harness cannot run with the picks becomes the one it falls back to. A pick of null puts its
+ * Harness Option back on Default.
  */
 export const SettingsChange = Schema.Struct({
   permissionMode: Schema.optionalKey(PermissionMode),

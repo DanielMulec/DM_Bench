@@ -3,7 +3,7 @@ import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
-import { HarnessRequest, UserMessage } from "../shapes.ts";
+import { HarnessRequest, SessionChange, UserMessage } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
@@ -18,7 +18,6 @@ import {
   TurnRow,
 } from "./rows.ts";
 
-/** The statements of the Session Records over the Core's database. */
 export const recordStatements = (sql: Database["Service"]) => {
   const itemsOf = SqlSchema.findAll({
     Request: Schema.Struct({
@@ -176,6 +175,18 @@ export const recordStatements = (sql: Database["Service"]) => {
       ? Effect.succeed([])
       : Effect.map(turnsOf({ sessionId, ids }), (rows) => rows.map(toTurn));
 
+  const nextChange = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    itemIds: ReadonlyArray<string>,
+    turnIds: ReadonlyArray<string>,
+  ) {
+    return new SessionChange({
+      number: yield* nextNumber(sessionId),
+      items: yield* savedItems(sessionId, itemIds),
+      turns: yield* savedTurns(sessionId, turnIds),
+    });
+  });
+
   const sessionHere = Effect.fnUntraced(function* (sessionId: SessionId) {
     const found = yield* sql<{ readonly id: string }>`
       SELECT id FROM sessions WHERE id = ${sessionId}`;
@@ -211,9 +222,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     newestConversation,
     openTurn,
     openRequest,
-    nextNumber,
-    savedItems,
-    savedTurns,
+    nextChange,
     sessionHere,
     removeWhole,
   };

@@ -57,8 +57,8 @@ export interface ListedNames {
 }
 
 /**
- * Between the first Turn and the second: waits for the made title, finds it where Claude Code
- * lists its conversations, renames the Session and finds the new name there.
+ * Between the first Turn and the second: finds the made title, and then the Session's rename,
+ * where Claude Code lists its conversations.
  */
 export const renamedBetween =
   (listed: ListedNames) =>

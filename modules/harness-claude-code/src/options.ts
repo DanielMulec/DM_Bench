@@ -25,7 +25,7 @@ const effortLevelsTheAgentSdkTakes: ReadonlyArray<EffortLevel> = [
 const isEffortLevel = (level: string): level is EffortLevel =>
   effortLevelsTheAgentSdkTakes.some((known) => known === level);
 
-const claudeCodesAutoMode: PermissionMode = "approveForMe";
+const modeThatNeedsAutoMode: PermissionMode = "approveForMe";
 
 const thinkingLevelsOf = (model: Model | undefined): ReadonlyArray<EffortLevel> =>
   (model?.supportedEffortLevels ?? []).filter(isEffortLevel);
@@ -69,7 +69,7 @@ export const optionsAnswerOf = (answer: StartUpAnswer): OptionsAnswer => {
               ]),
         ],
         unsupportedModes:
-          model === undefined || model.supportsAutoMode === true ? [] : [claudeCodesAutoMode],
+          model === undefined || model.supportsAutoMode === true ? [] : [modeThatNeedsAutoMode],
       };
     },
   };

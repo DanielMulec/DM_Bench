@@ -226,7 +226,7 @@ export const HostRpcs = RpcGroup.make(
     error: SessionNotFound,
     stream: true,
   }),
-  /** Changes what the Session is set to, from its next Turn on; what is not named stays. */
+  /** Changes what the Session is set to, from its next Turn on, as `SettingsChange` says. */
   Rpc.make("ChangeSessionSettings", {
     payload: { sessionId: SessionId, ...SettingsChange.fields },
     error: SettingsRefused,

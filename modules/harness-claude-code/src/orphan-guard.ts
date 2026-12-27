@@ -36,20 +36,7 @@ const canUnref = (stream: object): stream is { readonly unref: () => void } =>
  * however the Host ended. Measured against Claude Code 2.1.358 on 27 December 2026 (#52): when
  * the process that started Claude Code is killed in the middle of a Turn, Claude Code goes on
  * with the Turn to its end, running its tools unattended, and only then ends; its input ending
- * does not stop it. The Host's own stop interrupts each Turn first and ends Claude Code's
- * processes itself, but a Host that is killed can do neither.
- *
- * So the first Claude Code process the Host starts also starts this guard: a small `sh` process
- * in a process group of its own, which reads, on a pipe whose other end only the Host holds,
- * the process groups of Claude Code's processes as they start (`+<group>`), answering each on
- * its output, and as they end (`-<group>`). A Claude Code process runs nothing before the guard
- * answered for its group: it starts as an `sh` that waits for a line on a pipe of its own, the
- * gate, before it becomes Claude Code, and a gate the guard did not answer for stays shut. When
- * the guard's pipe ends, which the system makes it do when the Host's process is gone, the guard
- * kills every group it still keeps, at once, and ends itself: the Host's records never rely on
- * Claude Code ending cleanly, and a second signal later could reach a group whose number the
- * system gave out again meanwhile. A group that ended is taken back, for the same reason; the
- * system gives no group's number out again while the group lives.
+ * does not stop it.
  */
 export interface OrphanGuard {
   /**

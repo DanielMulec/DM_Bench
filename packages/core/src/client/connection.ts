@@ -20,9 +20,8 @@ export interface HostAddress {
 }
 
 /**
- * Connects to a Host: one WebSocket that carries Effect RPC (ADR 0008), with the connection's
- * version and the Client's access on the connection and on every request. It runs in a
- * browser page as in Node, through the global WebSocket. The connection closes with the scope.
+ * Connects to a Host over one WebSocket that carries Effect RPC (ADR 0008), in a browser page
+ * as in Node. The connection closes with the scope.
  */
 export const connectToHost = Effect.fnUntraced(function* (address: HostAddress) {
   const access = Redacted.value(address.access);

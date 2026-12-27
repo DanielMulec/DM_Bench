@@ -32,12 +32,8 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   /**
-   * `host`: the Host's own id, made once, under which a Client files what it holds of this Host.
-   *
-   * `sessions.changed_at`: when a Session last changed, in milliseconds since 1970.
-   *
-   * The Sessions from before keep the order they were started in, as dates in the first moments
-   * of 1970, before every Session started from now on.
+   * `host`: the Host's own id, under which a Client files what it holds of this Host.
+   * `sessions.changed_at`: in milliseconds since 1970.
    */
   {
     id: 2,
@@ -55,13 +51,9 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   /**
-   * `harness_conversations`: the Harness Conversations of a Session, for each its Harness Adapter and the Harness's own
-   * id of the conversation, which the Harness names after the conversation started.
-   *
-   * `turns`: times in milliseconds since 1970; `end_reason` is null while the Turn runs.
-   *
-   * `session_items`: an id unique within the Session, the Harness's raw id beside it, how it
-   * closed (null while open), its place in the order and its content as JSON.
+   * `harness_conversations.conversation_id`: the Harness's own id of the conversation, which
+   * it names after the conversation started. `turns`: times in milliseconds since 1970.
+   * `session_items.content`: as JSON.
    */
   {
     id: 3,
@@ -106,10 +98,8 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   /**
-   * The position a Harness Conversation is resumed at, in the Harness's own words, and the
-   * Harness Conversation it replaced, which no Harness Conversation does yet.
-   *
-   * The usage totals the Harness reported for a Turn, as JSON; null when it reported none.
+   * `resume_at`: the position a Harness Conversation is resumed at, in the Harness's own words.
+   * `turns.usage`: the usage totals the Harness reported for a Turn, as JSON.
    */
   {
     id: 4,
@@ -123,8 +113,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
   },
   /**
    * The subagent that made a Session Item and that subagent's parent, as ids its Harness
-   * Adapter gave; both null for an item of the main agent or the user, and the parent null for
-   * a subagent the main agent started.
+   * Adapter gave; the parent is null for a subagent the main agent started.
    */
   {
     id: 5,
@@ -135,10 +124,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE session_items ADD COLUMN subagent_parent_id TEXT`;
     }),
   },
-  /**
-   * What stopped a Turn that failed, when its Harness Adapter knew it, as JSON; null for every
-   * other end and while the Turn runs.
-   */
+  /** `stop_reason`: what stopped a Turn that failed, as its Harness Adapter knew it, as JSON. */
   {
     id: 6,
     name: "stop-reasons-of-turns",
@@ -147,11 +133,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN stop_reason TEXT`;
     }),
   },
-  /**
-   * What a Session is set to: its Permission Mode, by DM Bench's own name for it, and whether
-   * Plan is on (1) or off (0). A Session from before is on Full access with Plan off, as a new
-   * one starts.
-   */
+  /** `permission_mode`: by DM Bench's own name for it. */
   {
     id: 7,
     name: "session-settings",
@@ -162,9 +144,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   /**
-   * A Session's picks of Harness Options, filed under the Harness Adapter whose options they
-   * are: for each option with a pick, the Harness's own id of the value picked. An option
-   * without a row is on Default, as every option of a Session from before is.
+   * `value`: the Harness's own id of the value picked. An option without a row is on Default.
    */
   {
     id: 8,
@@ -182,15 +162,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
-  /**
-   * A Session's title, null while it has none; when it was started and its last activity, in
-   * milliseconds since 1970.
-   *
-   * A Session from before was started when its first Turn started, or, without one, when it
-   * last changed; its last activity is when it last changed.
-   *
-   * Its title is its first message, cut short; a Session without a message has none.
-   */
+  /** `started_at` and `last_activity`: in milliseconds since 1970. */
   {
     id: 9,
     name: "session-titles-and-activity",
@@ -219,10 +191,6 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       }
     }),
   },
-  /**
-   * Whether the user set the Session's title (1) or not (0). No Session from before was
-   * renamed.
-   */
   {
     id: 10,
     name: "titles-set-by-the-user",
@@ -231,14 +199,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE sessions ADD COLUMN title_set_by_user INTEGER NOT NULL DEFAULT 0`;
     }),
   },
-  /**
-   * When the user last saw a Session, by the Host's clock in milliseconds since 1970; null
-   * while the user never has.
-   *
-   * A Session from before counts as seen at the migration, so that none shows up as unread: by
-   * the Host's clock, or at its newest Turn's end where that is later, as after the clock was
-   * set back.
-   */
+  /** `last_seen`: by the Host's clock, in milliseconds since 1970. */
   {
     id: 11,
     name: "sessions-last-seen",
@@ -252,10 +213,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
-  /**
-   * The name DM Bench last wrote into a Harness Conversation, or started it with; null while it
-   * wrote none, as into every Harness Conversation from before.
-   */
+  /** `name_written`: the name DM Bench last wrote into the conversation, or started it with. */
   {
     id: 12,
     name: "names-written-into-harness-conversations",
@@ -264,10 +222,6 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE harness_conversations ADD COLUMN name_written TEXT`;
     }),
   },
-  /**
-   * DM Bench's own settings, in their one row: whether notifications are on (1) or off (0).
-   * They are on at first, also on a Data Folder from before.
-   */
   {
     id: 13,
     name: "bench-settings",
@@ -282,10 +236,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`INSERT INTO bench_settings (id, notifications) VALUES (1, 1)`;
     }),
   },
-  /**
-   * A marker for each Session that was deleted: its id and when it was deleted, by the Host's
-   * clock in milliseconds since 1970. What the Session held is gone with it.
-   */
+  /** `deleted_at`: by the Host's clock, in milliseconds since 1970. */
   {
     id: 14,
     name: "deleted-sessions",

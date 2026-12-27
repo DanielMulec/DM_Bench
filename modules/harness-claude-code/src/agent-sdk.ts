@@ -96,9 +96,8 @@ export interface AgentQuery {
 }
 
 /**
- * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it. The tests feed
- * recorded messages and start-up answers in and take the calls at this boundary, so that the
- * rest of the Harness Adapter runs as it does with the real Claude Code.
+ * The Agent SDK for TypeScript as the Claude Code Harness Adapter uses it; a test plays a
+ * recording through it.
  */
 export interface AgentSdk {
   /** Starts Claude Code on a query; closing the scope ends Claude Code. */
@@ -158,12 +157,11 @@ const stderrCharactersKept = 4000;
 const running = (started: ChildProcessWithoutNullStreams) =>
   started.exitCode === null && started.signalCode === null;
 
-const killGroupIfAnyLeft = (pid: number): boolean => {
+const tryKillProcessGroup = (pid: number): void => {
   try {
     process.kill(-pid, "SIGKILL");
-    return true;
   } catch {
-    return false;
+    return;
   }
 };
 
@@ -179,7 +177,9 @@ const claudeProcess = () => {
     started.stderr.on("data", (chunk: Buffer) => {
       stderr = `${stderr}${chunk.toString()}`.slice(-stderrCharactersKept);
     });
-    // The abort of the forwarded signal ends the process; the error it raises says no more (#40).
+    // Node emits `error` on a child aborted through its `signal` option, and throws an `error`
+    // no listener takes (https://nodejs.org/api/child_process.html#event-error,
+    // https://nodejs.org/api/events.html#error-events).
     started.on("error", () => {});
     child = started;
     return started;
@@ -199,7 +199,7 @@ const claudeProcess = () => {
     if (pid === undefined) {
       return;
     }
-    killGroupIfAnyLeft(pid);
+    tryKillProcessGroup(pid);
     orphanGuard().release(pid);
   });
   const awaitEnd = Effect.flatMap(Effect.timeoutOption(ended, processGrace), (done) =>
@@ -217,7 +217,7 @@ type WarningCtor = NonNullable<NodeJS.EmitWarningOptions["ctor"]>;
 
 // Under `bypassPermissions` Claude Code still asks through `canUseTool` for its own ask rules
 // and for AskUserQuestion, as the recordings `full-access-ask.jsonl` and
-// `question-answered.jsonl` show, so the Agent SDK's warning that it is shadowed is wrong (#52).
+// `question-answered.jsonl` show (#45, #46).
 const withoutShadowedWarning = <A>(start: () => A): A => {
   // oxlint-disable-next-line typescript/unbound-method -- kept only to be put back as it was
   const emitWarning = process.emitWarning;
@@ -319,12 +319,9 @@ const promptOfNoMessageOpenUntilScopeCloses = Effect.gen(function* () {
 
 /**
  * The real Agent SDK, on the user's installed Claude Code, as found on the search path that
- * `searchPath` gives when a query starts, never the copy the Agent SDK bundles. The Harness
- * Adapter starts Claude Code's process itself, so that it knows when the process has ended, in
- * a process group of its own, so that what it started ends with it when it has to be killed;
- * the guard of the Host's run watches that group from its start until it is gone, so that it
- * ends also when the Host is killed. Closing a query's scope ends Claude Code within a limited
- * time, also while it starts, and kills whatever it started that outlived it.
+ * `searchPath` gives when a query starts, never the copy the Agent SDK bundles. Closing a
+ * query's scope ends Claude Code within a limited time, also while it starts, and kills
+ * whatever it started that outlived it; what it started ends also when the Host is killed.
  */
 export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => {
   const start = startQuery(searchPath);

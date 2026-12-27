@@ -52,10 +52,6 @@ export const stopOnce = (last: LastTurn) =>
  */
 export const stopForHost = (last: LastTurn) => last.stopForHost(stopOnce(last));
 
-/**
- * Keeps the Session's fiber under its id from its start until it ends, unless a later fiber of
- * the Session took its place meanwhile.
- */
 export const keepWhileRunning = (
   fibers: Map<SessionId, Fiber.Fiber<void>>,
   sessionId: SessionId,

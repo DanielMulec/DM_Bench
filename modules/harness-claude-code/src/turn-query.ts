@@ -94,6 +94,8 @@ const claudeCodeQuery = (
           ...pickedOptions(start.picks),
           canUseTool,
           includePartialMessages: true,
+          // A subagent's text and thinking arrive only with `forwardSubagentText`; its tool calls
+          // and their results arrive without it (#39).
           forwardSubagentText: true,
           /* Claude Code sends the user's message back under the id it was handed in under (#38),
              and streams its thinking summarized, where under the Agent SDK it streams none of
@@ -142,19 +144,13 @@ const claudeCodeQuery = (
   ).pipe(Stream.catch(notStarted));
 
 /**
- * Claude Code's Turn as the Agent SDK runs it: its query, the messages it delivers translated
- * into the reports of the Harness Contract, with the reports of its Harness Requests beside
- * them. A Turn on a Harness Conversation that Claude Code already has resumes it where DM Bench
- * saw it last, so that what came after, such as a cut answer, is left behind; a Turn that
- * starts one gives it the Session's title, so that Claude Code makes no title of its own. When
- * Claude Code refuses to resume the conversation at the place DM Bench kept, as one it never
- * wrote to its file, it took none of the Turn's messages, and the Turn goes on in a new
- * conversation, so that the Session is never stuck on that place; what came before is then
- * left behind with the old one. A stop interrupts the query, so that Claude Code keeps in its
- * conversation that the user stopped it, and the result that follows ends the Turn as
- * interrupted; messages that end without a result after a stop end it as interrupted too.
- * Claude Code's start-up answer of the Turn is reported once, before the reports of the first
- * message after it.
+ * Claude Code's Turn as the Agent SDK runs it: the messages it delivers translated into the
+ * reports of the Harness Contract, with the reports of its Harness Requests beside them. A Turn
+ * resumes its Harness Conversation where DM Bench saw it last, and one that starts a
+ * conversation gives it the Session's title. When Claude Code refuses to resume at that place,
+ * the Turn goes on in a new conversation. After a stop, the Turn ends as interrupted. Claude
+ * Code's start-up answer of the Turn is reported once, before the reports of the first message
+ * after it.
  */
 export const claudeCodeTurn = (
   sdk: AgentSdk,

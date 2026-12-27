@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import { projectFolderName } from "../src/scrubbing.ts";
+import { isUuid } from "../src/uuid.ts";
 import type { AgentSdk } from "../src/host.ts";
 import {
   awaitStartUp,
@@ -48,15 +49,11 @@ export const watchPlans = (): (() => ReadonlyArray<string>) => {
     );
 };
 
-const isConversationUuid = (id: string): boolean =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
-
 /** The file of the Project's own that the journey of a delete writes before the first message. */
 export const projectsOwnFile = "notes-of-the-project.txt";
 
 /**
- * Runs the journey against the Harness behind `sdk`: a Host on a throwaway Data Folder, a
- * Project for an empty scratch folder, a Session and the messages, one Turn each. It runs on
+ * Runs the journey against the Harness behind `sdk`, one Turn for each message. It runs on
  * real time and spends the user's usage.
  */
 export const liveJourney = Effect.fn("liveJourney")(function* (
@@ -81,7 +78,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
   const lostFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-lost-" });
   const loseConversation = (conversationId: string | null) =>
     Effect.gen(function* () {
-      if (conversationId === null || !isConversationUuid(conversationId)) {
+      if (conversationId === null || !isUuid(conversationId)) {
         return yield* new NoConversationNamed({ workingFolder });
       }
       const claudeFolder = process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude");

@@ -12,7 +12,6 @@ import {
   SessionInDatabase,
 } from "./rows.ts";
 
-/** The statements of the list of Projects and Sessions over the Core's database. */
 export const listStatements = (sql: Database["Service"]) => {
   const allProjects = SqlSchema.findAll({
     Request: Schema.Void,

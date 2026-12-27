@@ -101,9 +101,8 @@ export const titleCallOf = ({ options, prompt }: OnceParams): TitleCall => ({
 });
 
 /**
- * The title call that plays a call that asks `asked`: of the recorded calls that asked the
- * same, the one in the same place as this call among them, and the last once they are used
- * up; or why there is none.
+ * The recorded title call that plays a call that asks `asked`, as `recordings/README.md` says,
+ * or why there is none.
  */
 export const titleCallFor = (
   name: string,
@@ -122,15 +121,34 @@ export const titleCallFor = (
     : Effect.succeed(call);
 };
 
+/** How far a playback has come in a recording's time, which never goes back. */
+export interface RecordedTime {
+  /** Moves to `t` without waiting, as at a line the Harness Adapter's own step played. */
+  readonly moveTo: (t: number) => void;
+  /** How long to wait for `t` from where the playback has come; moves to `t`. */
+  readonly waitFor: (t: number) => Duration.Duration;
+}
+
+export const recordedTime = (): RecordedTime => {
+  let played = 0;
+  const moveTo = (t: number) => {
+    played = Math.max(played, t);
+  };
+  return {
+    moveTo,
+    waitFor: (t) => {
+      const wait = Duration.millis(Math.max(0, t - played));
+      moveTo(t);
+      return wait;
+    },
+  };
+};
+
 /** The messages of a recorded title call, each at its time since the call started. */
 export const playedTitleCall = ({ messages }: RecordedTitleCall): Stream.Stream<SDKMessage> => {
-  let played = 0;
+  const time = recordedTime();
   return Stream.fromIterable(messages).pipe(
-    Stream.mapEffect(({ t, titleOut }) => {
-      const wait = Duration.millis(Math.max(0, t - played));
-      played = Math.max(played, t);
-      return Effect.as(Effect.sleep(wait), titleOut);
-    }),
+    Stream.mapEffect(({ t, titleOut }) => Effect.as(Effect.sleep(time.waitFor(t)), titleOut)),
   );
 };
 

@@ -15,17 +15,11 @@ import { claudeProcesses, isClaudeCodeItself, stillRunning } from "./processes.t
 export interface SessionsAtOnceResult {
   /** For each Session, every update its stream delivered while the Host ran, the whole Session first. */
   readonly updates: ReadonlyArray<ReadonlyArray<SessionUpdate>>;
-  /**
-   * The `claude` processes, and those they started, seen while a Turn of every Session ran at
-   * once: the look that found the most Claude Code processes.
-   */
+  /** The `claude` processes, and those they started, when the most ran at once. */
   readonly runningTogether: ReadonlyArray<string>;
   /** How many of those were Claude Code itself. */
   readonly claudeTogether: number;
-  /**
-   * The processes left after the Host stopped: those seen at any look while the Host ran that
-   * still run, wherever they now hang, and any `claude` process still below this one.
-   */
+  /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
 }
 
@@ -53,11 +47,9 @@ const sendInOneOf = Effect.fnUntraced(function* (
 });
 
 /**
- * Runs Turns in several Sessions at once against the Harness behind `sdk`: a Host on a
- * throwaway Data Folder, a Project for an empty scratch folder, one Session in it for each
- * list of messages, and in each Session its messages, one Turn each, all Sessions at once;
- * then the Host stops. It looks at the `claude` processes every 200 milliseconds while the
- * Host runs, and gives up on the run after five minutes.
+ * Runs Turns in several Sessions at once against the Harness behind `sdk`, one Session for
+ * each list of messages, and gives up after five minutes. It runs on real time and spends the
+ * user's usage.
  */
 export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
   sdk: AgentSdk,

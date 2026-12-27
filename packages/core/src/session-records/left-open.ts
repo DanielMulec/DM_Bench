@@ -2,11 +2,9 @@ import { Effect, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { SessionChange } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { RecordStatements } from "./statements.ts";
 
-/** The statements that close what a run of the Host left open in the Session Records. */
 export const leftOpenStatements = (sql: Database["Service"], statements: RecordStatements) => {
   const sessionsLeftOpen = SqlSchema.findAll({
     Request: Schema.Void,
@@ -40,17 +38,11 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
       null,
     );
     yield* statements.writeRow(sessionId, { activityAt: endedAt, title: null });
-    return new SessionChange({
-      number: yield* statements.nextNumber(sessionId),
-      items: yield* statements.savedItems(
-        sessionId,
-        items.map((item) => item.id),
-      ),
-      turns: yield* statements.savedTurns(
-        sessionId,
-        turns.map((turn) => turn.id),
-      ),
-    });
+    return yield* statements.nextChange(
+      sessionId,
+      items.map((item) => item.id),
+      turns.map((turn) => turn.id),
+    );
   });
 
   return { sessionsLeftOpen, sessionRecordTables, closeSession };

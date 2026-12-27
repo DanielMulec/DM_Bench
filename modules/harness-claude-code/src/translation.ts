@@ -6,7 +6,6 @@ import {
   NotSignedIn,
   Permission,
   SessionItemId,
-  ToolCall,
   UsageLimit,
 } from "@dm-bench/core/shapes";
 import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
@@ -48,19 +47,16 @@ interface OpenRequest {
 
 /**
  * Reads Claude Code's messages of one Turn, whose user message has the id `messageId`, into the
- * reports of the Harness Contract: the answer's text, thinking and tool calls, of the main agent
- * and of its subagents, Claude Code's asks whether a tool may run, the user's messages Claude
- * Code took, when the Turn ends, and what stopped a Turn that failed. It passes over every
- * message it has no kind of Session Item for.
+ * reports of the Harness Contract. It passes over every message it has no kind of Session Item
+ * for.
  */
 export class Translation {
   readonly #messageId: string;
-  #conversation = "";
   readonly #toolCalls = new ToolCalls();
   readonly #blocks = new AssistantBlocks(this.#toolCalls);
   readonly #refusedToolCalls = new Set<string>();
   readonly #openRequestsByToolUse = new Map<string, OpenRequest>();
-  readonly #givenUpRequests = new Set<string>();
+  readonly #toolCallsWithGivenUpRequest = new Set<string>();
   #resumed: boolean;
   readonly #answeredBy = new Set<string>();
   #madeUpErrorWords: string | null = null;
@@ -75,6 +71,10 @@ export class Translation {
   constructor(messageId: string, resumed: boolean) {
     this.#messageId = messageId;
     this.#resumed = resumed;
+  }
+
+  get #conversation(): string {
+    return this.#position.conversation ?? "";
   }
 
   /** Notes that the Turn goes on in a new conversation, as one that resumed none. */
@@ -106,7 +106,7 @@ export class Translation {
    * Code may ask about a tool call before its message is read.
    */
   toolCallRead(toolUseId: string): Promise<void> {
-    return this.#toolCalls.read(toolUseId);
+    return this.#toolCalls.awaitRegistration(toolUseId);
   }
 
   /**
@@ -157,7 +157,7 @@ export class Translation {
       this.#refuse(toolUseId);
     }
     if (answer === null) {
-      this.#givenUpRequests.add(toolUseId);
+      this.#toolCallsWithGivenUpRequest.add(toolUseId);
     }
     return this.#requestItem(
       { ...open, request: answeredRequest(open.request, answer) },
@@ -177,13 +177,10 @@ export class Translation {
 
   /**
    * The reports of one message of Claude Code's. Claude Code hands back a copy of each user
-   * message it takes under the id it was handed in under, the Turn's first and each one handed
-   * in while it runs; a message that gives no copy back, as one of blank text, it names as
-   * consumed in its result. A tool's result comes back as a user message too. A message Claude
-   * Code makes up for an error, such as a missing sign-in, is no answer: its words end the Turn,
-   * with the result. Claude Code reports a stopped Turn as an error during its work, and can
-   * give more than one result in a Turn: it goes on after a result to take a message handed in
-   * that it had not taken.
+   * message it takes under the id it was handed in under (#38), and names one that gives no
+   * copy back, as one of blank text, as consumed in its result (#35). A message it makes up for
+   * an error, such as a missing sign-in, is no answer: its words end the Turn. It can give more
+   * than one result in a Turn, as `message-at-finish.jsonl` shows.
    */
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
     switch (message.type) {
@@ -223,7 +220,6 @@ export class Translation {
 
   #system(message: Extract<SDKMessage, { type: "system" }>): ReadonlyArray<HarnessReport> {
     if (message.subtype === "init") {
-      this.#conversation = message.session_id;
       this.#position.named(message.session_id);
     }
     return [];
@@ -241,26 +237,21 @@ export class Translation {
   }
 
   #toolResult(result: ToolResult): ReadonlyArray<HarnessReport> {
-    const open = this.#toolCalls.get(result.toolUseId);
-    if (open === undefined) {
+    const reported = this.#toolCalls.applyResult(result.toolUseId, {
+      result: resultText(result.content),
+      refused: this.#refusedToolCalls.has(result.toolUseId),
+    });
+    if (reported === undefined) {
       return [];
     }
-    const refused = this.#refusedToolCalls.has(result.toolUseId);
-    const call = new ToolCall({
-      tool: open.call.tool,
-      asked: open.call.asked,
-      result: resultText(result.content),
-      refused,
-    });
-    this.#toolCalls.changed(result.toolUseId, { ...open, call });
     const cutShortByStop = result.failed && this.#stopped;
     const closing =
-      this.#givenUpRequests.has(result.toolUseId) || cutShortByStop
+      this.#toolCallsWithGivenUpRequest.has(result.toolUseId) || cutShortByStop
         ? "interrupted"
         : result.failed
           ? "failed"
           : "completed";
-    return [itemReported(open.id, result.toolUseId, open.subagent, call, closing)];
+    return [itemReported(reported.id, result.toolUseId, reported.subagent, reported.call, closing)];
   }
 
   #assistant(message: AssistantMessage): ReadonlyArray<HarnessReport> {

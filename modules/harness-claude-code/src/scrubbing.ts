@@ -75,14 +75,7 @@ const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
 /**
  * A line of a recording as it is written, of a message delivered to a query and of one
  * delivered to a title call alike: without what tells about this Mac's installation or account
- * and not about the scratch folder. It leaves out what lists this Mac's hooks, Skills, Plugins
- * and commands; the account's fields and its usage and limits, apart from a limit that rejects
- * the account, which stops its Turn, of which it keeps the limit and when it resets; of the
- * first message, every field but those that say what the conversation is; and the streamed
- * pieces of a tool call's input, in which a path can be cut in two and so escape the
- * replacement of paths, as the whole input follows in the assistant message.
- * `scripts/record.ts` writes recordings with it, and a test checks every committed recording
- * against it. `recordings/README.md` has the way.
+ * and not about the scratch folder, as `recordings/README.md` lists it.
  */
 export const tidied = (entry: Entry): ReadonlyArray<object> => {
   if ("out" in entry) {
@@ -134,9 +127,7 @@ const leakingPaths = [
 
 /**
  * The paths in the text of a recording that tell about the Mac it was made on, or about an
- * account wherever it was made: a home folder other than the one put in place of this Mac's,
- * also as Claude Code names a folder after it, the system's folders for temporary files, and
- * Claude Code's with the account's number.
+ * account wherever it was made.
  */
 export const leakedPaths = (text: string): ReadonlyArray<string> => [
   ...(homedir() !== someonesHome && homedir().length > 1 && text.includes(homedir())

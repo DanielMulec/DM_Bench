@@ -3,8 +3,8 @@ import { Clock, Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from
 import { Database } from "./database/database.ts";
 import { Projects } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
-import { SessionChange, SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
-import type { SessionItem, SessionItemId, SessionUpdate } from "./shapes.ts";
+import { SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
+import type { SessionChange, SessionItem, SessionItemId, SessionUpdate } from "./shapes.ts";
 import { ItemIdTaken } from "./session-records/changes.ts";
 import type { Changes, ConversationWrite, ItemWrite } from "./session-records/changes.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
@@ -41,9 +41,9 @@ type Published =
 
 /**
  * The Session Records as the Core keeps them in its database (ADRs 0004 and 0028): the Session
- * Items, the Turns and the Harness Conversations of each Session. One save runs at a time, and
- * every save is one change of its Session, numbered one more than the change before it, told
- * to the Clients in the order of the numbers.
+ * Items, the Turns and the Harness Conversations of each Session. Every save is one change of
+ * its Session, numbered one more than the change before it, told to the Clients in the order
+ * of the numbers.
  */
 export class SessionRecords extends Context.Service<
   SessionRecords,
@@ -103,9 +103,10 @@ export class SessionRecords extends Context.Service<
     /**
      * Closes what a run of the Host left open, as one change of each Session it touches: each
      * open Session Item as cancelled, each open Turn as ended because DM Bench stopped. A Turn
-     * ends where its Session last changed, not at this start, so that the time DM Bench was not
-     * running does not count as the Turn's work; but after the user last saw the Session, so
-     * that the user is told of the cut. The Session's row takes that end as its activity.
+     * ends at the latest of its start, its Session's last change and just after the user last
+     * saw the Session, not at this start, so that the time DM Bench was not running does not
+     * count as the Turn's work and the user is told of the cut. The Session's last activity
+     * moves to the latest end, kept later than every Session's last activity so far.
      */
     readonly closeLeftOpen: Effect.Effect<void>;
   }
@@ -211,17 +212,11 @@ export class SessionRecords extends Context.Service<
         yield* Effect.forEach(turns, (turn) => statements.writeTurn(sessionId, turn));
         yield* Effect.forEach(items, (item) => statements.writeItem(sessionId, item));
         const titled = yield* statements.writeRow(sessionId, rowChange);
-        const change = new SessionChange({
-          number: yield* statements.nextNumber(sessionId),
-          items: yield* statements.savedItems(
-            sessionId,
-            items.map((item) => item.id),
-          ),
-          turns: yield* statements.savedTurns(
-            sessionId,
-            turns.map((turn) => turn.id),
-          ),
-        });
+        const change = yield* statements.nextChange(
+          sessionId,
+          items.map((item) => item.id),
+          turns.map((turn) => turn.id),
+        );
         return Option.some<Written>({ change, firstTitle: titled });
       });
 

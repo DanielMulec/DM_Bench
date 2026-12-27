@@ -44,7 +44,7 @@ import {
   sightingNow,
   tellingLimit,
 } from "./window-notifying.ts";
-import type { Asked, Sighting } from "./window-notifying.ts";
+import type { QueuedNotification, Sighting } from "./window-notifying.ts";
 import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
 import type { Failure, WindowState } from "./window-state.ts";
 
@@ -69,9 +69,9 @@ export interface Connected {
  *
  * While notifications are on and the Window is not in front, each update of the list asks
  * for the system notifications it is worth. They are shown one at a time in the order asked,
- * so that a slow Shell never holds up the list, and of those that wait the newest are kept.
- * One that waited until the Window came to the front, or past the run of notifications it was
- * asked for in, is not shown: the sidebar's marks tell. A click on a notification opens the
+ * without holding up the list, and of those that wait the newest are kept. One still waiting
+ * when the Window comes to the front, notifications turn off or the connection is lost is not
+ * shown: the sidebar's marks tell. A click on a notification opens the
  * Session its tag stands for, in its turn among what the user asked for, as the list holds it
  * then; a tag of a Session the list does not hold opens nothing.
  */
@@ -85,10 +85,11 @@ export class WindowClient extends Context.Service<
      */
     readonly inFront: SubscriptionRef.SubscriptionRef<boolean>;
     /**
-     * DM Bench's own settings, as the Host reported them last, or none while it has not; also
-     * while the connection is lost. Notifications count as on only while the Host has reported
-     * them on since the Window last connected, and these settings never show them on before
-     * the Window takes them as on.
+     * DM Bench's own settings, as the Host reported them last, or none while it has not; while
+     * the connection is lost they stay as reported last. Notifications count as on only while
+     * the Host has reported them on since the Window last connected, so none is shown while the
+     * connection is lost, and these settings never show them on before the Window takes them
+     * as on.
      */
     readonly benchSettings: SubscriptionRef.SubscriptionRef<Option.Option<BenchSettings>>;
     /**
@@ -122,9 +123,11 @@ export class WindowClient extends Context.Service<
     /**
      * Opens a Session the list holds in place of the open one, in its turn among what the user
      * asked for, so that a Session still being started does not take the place of one opened
-     * later. It names the Session in the page's address and keeps it in the browser storage,
-     * which always name the Session opened last, also when a later open interrupts this one.
-     * A Session the list no longer holds when its turn comes is not opened.
+     * later. It keeps the Session in the browser storage before it names it in the page's
+     * address, so that an address that cannot be changed does not keep it from being stored; a
+     * storage write that fails is only logged. It finishes both also when a later open
+     * interrupts it, so that of the opens that succeed the one opened last is named. A Session
+     * the list no longer holds when its turn comes is not opened.
      */
     readonly open: (ref: SessionRef) => Effect.Effect<void>;
     /** The connection to the Host, once it is made; a Module reaches the Host through it. */
@@ -175,8 +178,8 @@ export class WindowClient extends Context.Service<
         Effect.forkScoped,
       );
 
-      const notificationsWaiting = yield* Queue.sliding<Asked>(16);
-      const showIfStillDue = ({ notification, run }: Asked) =>
+      const notificationsWaiting = yield* Queue.sliding<QueuedNotification>(16);
+      const showIfStillDue = ({ notification, run }: QueuedNotification) =>
         Effect.flatMap(
           Effect.all([SubscriptionRef.get(inFront), Ref.get(notifying)]),
           ([front, now]) =>

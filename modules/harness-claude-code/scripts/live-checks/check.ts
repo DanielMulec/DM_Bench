@@ -4,8 +4,7 @@ import type { SessionItem } from "@dm-bench/core/shapes";
 import { heldOf } from "../journey-steps.ts";
 import type { JourneyResult } from "../journey-types.ts";
 
-/** A check of the live check: what it checks, and whether it passed. */
-export type Check = readonly [string, boolean];
+export type Check = readonly [description: string, passed: boolean];
 
 const numberOf = (update: JourneyResult["updates"][number]): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
@@ -34,10 +33,13 @@ export const processChecks = (result: JourneyResult): ReadonlyArray<Check> => [
   ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
 ];
 
-export const completedTurn = (result: JourneyResult): Check => {
+export const completedTurn = (
+  result: JourneyResult,
+  description = "the Turn ended as completed",
+): Check => {
   const turns = [...heldOf(result.updates).turns.values()];
   return [
-    "the Turn ended as completed",
+    description,
     turns.length === 1 && turns.every((turn) => turn.end?.reason === "completed"),
   ];
 };
