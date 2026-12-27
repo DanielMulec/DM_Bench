@@ -46,7 +46,6 @@ const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
 // The ratchet of the Spec 3 retro (#52): the files not yet split below the line limit or
 // cleaned of comments, each list emptied by the track that owns it and then removed.
 const overTheLineLimit = [
-  "packages/core/src/sending.ts",
   "modules/harness-*/scripts/journey.ts",
   "modules/harness-*/scripts/live-check.ts",
   "modules/harness-*/src/recordings.ts",
@@ -73,7 +72,6 @@ const commentsNotYetCleanInCore: ReadonlyArray<string> = [
   "packages/core/src/host-identity.ts",
   "packages/core/src/host.ts",
   "packages/core/src/projects.ts",
-  "packages/core/src/sending.ts",
   "packages/core/src/settings.ts",
   "packages/core/src/texts.ts",
   "packages/core/src/titles.ts",
