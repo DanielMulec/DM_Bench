@@ -18,9 +18,9 @@ const shortHash = (text: string): string =>
 
 /**
  * The name and the bundle id of a checkout's Development Copy, a bundle id of its own for each
- * checkout: on a click macOS brings to the front the one app that Launch Services knows by the
- * notification's bundle id, which with one bundle id for every checkout was another
- * checkout's copy (#52).
+ * checkout. On a click macOS hands the notification to the process that showed it, but brings
+ * to the front, or starts, the one app that Launch Services knows by the notification's bundle
+ * id: with one bundle id for every checkout, that was another checkout's copy (#52).
  */
 export const developmentAppIdentity = (
   checkout: string,
@@ -41,11 +41,11 @@ const copyRecipeVersion = 2;
 
 const appFolder = "DM Bench Development Copy.app";
 
-const buildingFolderOfPid = /\.building-(\d+)$/u;
+const buildingFolderNamePattern = /\.building-(\d+)$/u;
 
 const toolLimits = { plutil: 10_000, codesign: 120_000 } as const;
 
-const appBundleOfExecutable = (executable: string): string => dirname(dirname(dirname(executable)));
+const candidateAppBundleOf = (executable: string): string => dirname(dirname(dirname(executable)));
 
 const setPlistString = (plist: string, key: string, value: string): void => {
   execFileSync("plutil", ["-replace", key, "-string", value, plist], {
@@ -55,17 +55,16 @@ const setPlistString = (plist: string, key: string, value: string): void => {
   });
 };
 
-const runsAsSomeoneElse = (killError: unknown): boolean =>
-  killError instanceof Error && "code" in killError && killError.code === "EPERM";
+const isPermissionError = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "EPERM";
 
 /**
  * Returns the executable to start a checkout's Development Copy with: on macOS the one in
  * the Development Copy's own app, made first when needed; elsewhere, or when Electron is no
- * app bundle, Electron's own. The own app is a copy of Electron.app with a name and a bundle
- * id of its own, signed ad hoc over the whole bundle: macOS lets an app notify only under a
- * bundle id that its code signature names and binds, and the electron package's Electron.app
- * is signed by its linker alone, so macOS refuses its every notification (`UNErrorDomain`
- * error 1) without asking (#52).
+ * app bundle, Electron's own. macOS lets an app notify only under a bundle id that its code
+ * signature names and binds, and the electron package's Electron.app is signed by its linker
+ * alone, so macOS refuses its every notification (`UNErrorDomain` error 1) without asking
+ * (#52).
  */
 export const developmentApp = (options: {
   /** The Electron executable as the electron package gives it. */
@@ -79,8 +78,7 @@ export const developmentApp = (options: {
   if (process.platform !== "darwin") {
     return electron;
   }
-  // A copy of a link would change Electron's own app with it (#52).
-  const source = realpathSync(appBundleOfExecutable(electron));
+  const source = realpathSync(candidateAppBundleOf(electron));
   const sourcePlist = join(source, "Contents", "Info.plist");
   if (!source.endsWith(".app") || !existsSync(sourcePlist)) {
     return electron;
@@ -140,17 +138,15 @@ const makeCopy = (options: {
     renameSync(building, kept);
   } catch (error) {
     rmSync(building, { recursive: true, force: true });
-    const anotherStartMovedItInFirst = existsSync(kept);
-    if (!anotherStartMovedItInFirst) {
+    if (!existsSync(kept)) {
       throw error;
     }
   }
 };
 
-// An older copy goes even while it runs, or Launch Services knows two apps by its id (#52).
 const removeOlderCopies = (cache: string, madeFrom: string): void => {
   for (const entry of readdirSync(cache)) {
-    const building = buildingFolderOfPid.exec(entry);
+    const building = buildingFolderNamePattern.exec(entry);
     if (entry === madeFrom || (building && isRunning(Number(building[1])))) {
       continue;
     }
@@ -163,6 +159,6 @@ const isRunning = (pid: number): boolean => {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return runsAsSomeoneElse(error);
+    return isPermissionError(error);
   }
 };

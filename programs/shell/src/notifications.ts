@@ -12,12 +12,15 @@ const newestNotificationsKept = 32;
 /**
  * Shows the system notifications the Window's page asks for, acting on neither their text nor
  * their tag. A click shows the Window, brings it to the front and hands the tag to the page.
- * With the Window hidden, as a hidden Development Copy's, it shows none and logs what it would
- * have shown; where the system does not let the Shell notify, nothing is shown.
+ * Unless `visible`, it shows none and logs what it would have shown; where the system does not
+ * let the Shell notify, nothing is shown.
  */
 export const showNotifications = (options: {
   readonly window: BrowserWindow;
-  /** Whether the Window is shown, as opposed to a hidden Development Copy's. */
+  /**
+   * Whether the Shell was started with its Window shown, unlike a hidden Development Copy;
+   * hiding the Window later does not change it.
+   */
   readonly visible: boolean;
   readonly report: (line: string) => void;
 }): void => {
