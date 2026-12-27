@@ -1,8 +1,3 @@
-/**
- * Every text of the interface, in English, behind the one function `text`, and the way the
- * interface says a date. No component holds a text of its own, so that a second language
- * changes no component.
- */
 import { DateTime } from "effect";
 
 const english = {
@@ -149,7 +144,6 @@ const english = {
   "session.notice.conversationGone":
     "{harness} no longer has the conversation of this Session, so this Session cannot go on. {harness} removes its conversations after the time its setting {setting} names. Start a new Session to go on; this one stays as it is.",
   "session.notice.newSession": "Start a new Session",
-  // The words variant A of the session view's prototype added.
   "frame.mark.waitingForUser.badge": "needs you",
   "frame.dismiss": "Dismiss",
   "session.latest": "Latest",
@@ -174,7 +168,11 @@ const english = {
 
 export type TextKey = keyof typeof english;
 
-/** The interface's text for a key, with each `{name}` in it replaced by its value. */
+/**
+ * The interface's text for a key, in English, with each `{name}` in it replaced by its value.
+ * Every text of the interface comes from here: no component holds a text of its own, so that a
+ * second language changes no component.
+ */
 export const text = (key: TextKey, values: Readonly<Record<string, string>> = {}): string =>
   english[key].replaceAll(/\{(\w+)\}/gu, (whole, name: string) => values[name] ?? whole);
 

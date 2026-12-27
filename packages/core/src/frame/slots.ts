@@ -1,8 +1,3 @@
-/**
- * The Slots of the interface: the named places in the frame that a Module fills. The
- * frame is handed its Modules as one list, the program's registering list, and names no
- * Module itself.
- */
 import type { Atom } from "effect/reactivity";
 import type { ComponentType } from "react";
 
@@ -20,7 +15,7 @@ export interface WindowServices {
   readonly runtime: Atom.AtomRuntime<WindowClient>;
 }
 
-/** What a Module brings to the Window's interface. */
+/** What a Module brings to the Window's interface: what it fills of the frame's Slots. */
 export interface WindowModule {
   readonly id: string;
   /**
@@ -30,7 +25,11 @@ export interface WindowModule {
   readonly mainView?: (window: WindowServices) => ComponentType<MainViewProps>;
 }
 
-/** The view that fills the main area: the first Module's that fills that Slot. */
+/**
+ * The view that fills the main area: the first Module's that fills that Slot. The frame is
+ * handed its Modules as one list, the program's registering list, and names no Module itself
+ * (ADR 0010).
+ */
 export const mainViewOf = (
   modules: ReadonlyArray<WindowModule>,
   window: WindowServices,
