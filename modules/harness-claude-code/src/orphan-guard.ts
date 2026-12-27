@@ -1,23 +1,3 @@
-/**
- * The guard that ends Claude Code's processes once the Host is gone, however the Host ended.
- * Measured against Claude Code 2.1.358 on 27 December 2026: when the process that started
- * Claude Code is killed in the middle of a Turn, Claude Code goes on with the Turn to its end,
- * running its tools unattended, and only then ends; its input ending does not stop it. The
- * Host's own stop interrupts each Turn first and ends Claude Code's processes itself, but a
- * Host that is killed can do neither.
- *
- * So the first Claude Code process the Host starts also starts this guard: a small `sh` process
- * in a process group of its own, which reads, on a pipe whose other end only the Host holds,
- * the process groups of Claude Code's processes as they start (`+<group>`), answering each on
- * its output, and as they end (`-<group>`). A Claude Code process runs nothing before the guard
- * answered for its group: it starts as an `sh` that waits for a line on a pipe of its own, the
- * gate, before it becomes Claude Code, and a gate the guard did not answer for stays shut. When
- * the guard's pipe ends, which the system makes it do when the Host's process is gone, the guard
- * kills every group it still keeps, at once, and ends itself: the Host's records never rely on
- * Claude Code ending cleanly, and a second signal later could reach a group whose number the
- * system gave out again meanwhile. A group that ended is taken back, for the same reason; the
- * system gives no group's number out again while the group lives.
- */
 import { spawn } from "node:child_process";
 import type {
   ChildProcess,
@@ -25,9 +5,6 @@ import type {
   SpawnOptions,
 } from "node:child_process";
 
-// The guard's program, for `sh -c`: it keeps the groups it was told of, answers each on its
-// output, and kills those still kept once its input ends. Only a group written as digits is
-// kept. An answer that can no longer be read, as when the Host is gone, does not end it.
 const guardProgram = `
 trap '' PIPE HUP INT
 groups=''
@@ -49,14 +26,31 @@ done
 for one in $groups; do kill -KILL -"$one" 2>/dev/null; done
 `;
 
-/** How long a guard is given to answer for a group before the group's process is not started. */
-const answerWithin = 5000;
+const answerWithinMillis = 5000;
 
-// A stream that can stop keeping the process alive, as a pipe to a child process is a socket.
 const canUnref = (stream: object): stream is { readonly unref: () => void } =>
   "unref" in stream && typeof stream.unref === "function";
 
-/** The guard of a run of the Host. */
+/**
+ * The guard of a run of the Host, which ends Claude Code's processes once the Host is gone,
+ * however the Host ended. Measured against Claude Code 2.1.358 on 27 December 2026 (#52): when
+ * the process that started Claude Code is killed in the middle of a Turn, Claude Code goes on
+ * with the Turn to its end, running its tools unattended, and only then ends; its input ending
+ * does not stop it. The Host's own stop interrupts each Turn first and ends Claude Code's
+ * processes itself, but a Host that is killed can do neither.
+ *
+ * So the first Claude Code process the Host starts also starts this guard: a small `sh` process
+ * in a process group of its own, which reads, on a pipe whose other end only the Host holds,
+ * the process groups of Claude Code's processes as they start (`+<group>`), answering each on
+ * its output, and as they end (`-<group>`). A Claude Code process runs nothing before the guard
+ * answered for its group: it starts as an `sh` that waits for a line on a pipe of its own, the
+ * gate, before it becomes Claude Code, and a gate the guard did not answer for stays shut. When
+ * the guard's pipe ends, which the system makes it do when the Host's process is gone, the guard
+ * kills every group it still keeps, at once, and ends itself: the Host's records never rely on
+ * Claude Code ending cleanly, and a second signal later could reach a group whose number the
+ * system gave out again meanwhile. A group that ended is taken back, for the same reason; the
+ * system gives no group's number out again while the group lives.
+ */
 export interface OrphanGuard {
   /**
    * Tells the guard of the process group of a Claude Code process that starts; whether the
@@ -82,17 +76,16 @@ export const startOrphanGuard = (): OrphanGuard => {
     stdio: ["pipe", "pipe", "ignore"],
     detached: true,
   });
-  // Those who wait for the guard's answer for a group, by the group.
-  const waiting = new Map<number, Array<(answered: boolean) => void>>();
+  const waitingForAnswer = new Map<number, Array<(answered: boolean) => void>>();
   let gone = false;
   const giveUp = () => {
     gone = true;
-    for (const answers of waiting.values()) {
+    for (const answers of waitingForAnswer.values()) {
       for (const answer of answers) {
         answer(false);
       }
     }
-    waiting.clear();
+    waitingForAnswer.clear();
   };
   guard.on("error", giveUp);
   guard.on("exit", giveUp);
@@ -105,14 +98,13 @@ export const startOrphanGuard = (): OrphanGuard => {
     told = lines.pop() ?? "";
     for (const line of lines) {
       const group = Number(line);
-      for (const answer of waiting.get(group) ?? []) {
+      for (const answer of waitingForAnswer.get(group) ?? []) {
         answer(true);
       }
-      waiting.delete(group);
+      waitingForAnswer.delete(group);
     }
   });
   guard.unref();
-  // The pipes would keep the Host's process alive while they are open.
   for (const stream of [input, guard.stdout]) {
     if (canUnref(stream)) {
       stream.unref();
@@ -129,20 +121,20 @@ export const startOrphanGuard = (): OrphanGuard => {
         resolve(false);
         return;
       }
-      const limit = AbortSignal.timeout(answerWithin);
+      const limit = AbortSignal.timeout(answerWithinMillis);
       const answer = (answered: boolean) => {
         limit.removeEventListener("abort", late);
         resolve(answered);
       };
       const late = () => {
-        waiting.set(
+        waitingForAnswer.set(
           group,
-          (waiting.get(group) ?? []).filter((waits) => waits !== answer),
+          (waitingForAnswer.get(group) ?? []).filter((waits) => waits !== answer),
         );
         resolve(false);
       };
       limit.addEventListener("abort", late, { once: true });
-      waiting.set(group, [...(waiting.get(group) ?? []), answer]);
+      waitingForAnswer.set(group, [...(waitingForAnswer.get(group) ?? []), answer]);
       write(`+${group}`);
     });
   return {
@@ -176,7 +168,6 @@ export const gatedStart = 'IFS= read -r gate <&3 || exit 1; exec 3<&-; exec "$@"
 const hasStreams = (child: ChildProcess): child is ChildProcessWithoutNullStreams =>
   child.stdin !== null && child.stdout !== null && child.stderr !== null;
 
-// The gate's pipe, which the Host writes and ends.
 const isGate = (
   stream: unknown,
 ): stream is { readonly end: (line: string) => void; readonly destroy: () => void } =>
@@ -191,7 +182,8 @@ const isGate = (
  * Starts the command in a process group of its own and opens its gate once the guard answered
  * for the group, so that the command never runs unwatched; a guard that does not answer in
  * time leaves the gate shut, and the process ends without starting the command, which the
- * Host's log tells. What the caller writes to the process's input meanwhile waits for it.
+ * Host's log tells. What the caller writes to the process's input meanwhile waits for it. A
+ * process that did not start is returned as it is, and tells it by its error.
  */
 export const spawnGuarded = (
   command: string,
@@ -210,7 +202,6 @@ export const spawnGuarded = (
     throw new Error("A guarded process started without its pipes.");
   }
   const pid = started.pid;
-  // A process that did not start tells it by its error, which its caller takes.
   if (pid === undefined) {
     return started;
   }
