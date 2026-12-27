@@ -51,12 +51,11 @@ const KeptInSight = ({ kept, sentInto }: { readonly kept: KeptItem; readonly sen
   );
 
 /**
- * A Turn, as Variant A draws it ("answer first"): while it runs, a line that says how long it
- * has worked over a hairline, and its thinking and tool calls as rows as they are saved, a
- * message the user sent into it as a bubble where it was sent; once it has ended, its work
- * folded behind one line that says how long it worked, then the messages sent into it, the
- * questions and plans the user answered, its answer, and, when it did not complete, why. A
- * Turn that did no work has no such line. An open Harness Request is not drawn in the Turn.
+ * A Turn, as Variant A draws it ("answer first"): while it runs, how long it has worked and
+ * its work as it is saved; once it has ended, its work folded behind one line that says how
+ * long it worked, then the messages sent into it and the questions and plans the user
+ * answered, its answer, and, when it did not complete, why. A Turn that did no work has no
+ * such line.
  */
 export const TurnView = ({
   shown,
