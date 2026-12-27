@@ -38,7 +38,12 @@ import type { HarnessAdapter, ResumedConversation, TurnInput } from "./harness-c
 import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
-import type { ConversationWrite, ItemIdTaken, ItemWrite, TurnWrite } from "./session-records.ts";
+import type {
+  ConversationWrite,
+  ItemIdTaken,
+  ItemWrite,
+  TurnWrite,
+} from "./session-records/changes.ts";
 import { Settings } from "./settings.ts";
 import type { Declarations } from "./settings.ts";
 import {

@@ -16,7 +16,12 @@ import type {
   TurnStart,
 } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
-import type { ConversationWrite, ItemIdTaken, ItemWrite, TurnWrite } from "./session-records.ts";
+import type {
+  ConversationWrite,
+  ItemIdTaken,
+  ItemWrite,
+  TurnWrite,
+} from "./session-records/changes.ts";
 import { TurnUsage } from "./shapes.ts";
 import type { SessionId, SessionItemId, StopReason, TurnEndReason } from "./shapes.ts";
 

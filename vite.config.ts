@@ -48,7 +48,6 @@ const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
 const overTheLineLimit = [
   "packages/core/src/client/window.ts",
   "packages/core/src/sending.ts",
-  "packages/core/src/session-records.ts",
   "modules/harness-*/scripts/journey.ts",
   "modules/harness-*/scripts/live-check.ts",
   "modules/harness-*/src/recordings.ts",
@@ -77,7 +76,6 @@ const commentsNotYetCleanInCore: ReadonlyArray<string> = [
   "packages/core/src/host.ts",
   "packages/core/src/projects.ts",
   "packages/core/src/sending.ts",
-  "packages/core/src/session-records.ts",
   "packages/core/src/settings.ts",
   "packages/core/src/texts.ts",
   "packages/core/src/titles.ts",
@@ -277,6 +275,7 @@ export default defineConfig({
           "packages/core/src/projects.ts",
           "packages/core/src/host-identity.ts",
           "packages/core/src/session-records.ts",
+          "packages/core/src/session-records/*.ts",
           "packages/core/src/settings.ts",
           "packages/core/src/bench-settings.ts",
           "packages/core/src/database/*.ts",

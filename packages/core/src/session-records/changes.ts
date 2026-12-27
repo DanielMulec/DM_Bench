@@ -1,0 +1,61 @@
+import { Data } from "effect";
+
+import type { SubagentOfItem } from "../harness-contract.ts";
+import type {
+  ItemClosing,
+  ItemContent,
+  SessionItemId,
+  StopReason,
+  TurnEndReason,
+  TurnId,
+  TurnUsage,
+} from "../shapes.ts";
+
+/** A Session Item as it is to be saved; its place in the order is given at its first save. */
+export interface ItemWrite {
+  readonly id: SessionItemId;
+  readonly rawId: string | null;
+  readonly turnId: TurnId | null;
+  readonly closing: ItemClosing | null;
+  /** The subagent that made it, or null when the main agent or the user did. */
+  readonly subagent: SubagentOfItem | null;
+  readonly content: ItemContent;
+}
+
+/** A Turn as it is to be saved, on the Harness Conversation with the id `conversation`. */
+export interface TurnWrite {
+  readonly id: TurnId;
+  readonly conversation: string;
+  /** Milliseconds since 1970. */
+  readonly startedAt: number;
+  readonly end: {
+    readonly at: number;
+    readonly reason: TurnEndReason;
+    readonly message: string | null;
+    readonly stopReason: StopReason | null;
+  } | null;
+  readonly usage: TurnUsage | null;
+}
+
+/** A Harness Conversation of a Session, by DM Bench's own id for it. */
+export interface ConversationWrite {
+  readonly id: string;
+  readonly harness: string;
+  /** The Harness's own id of the conversation, once the Harness has named it. */
+  readonly conversationId: string | null;
+  /** The position to resume it at, as the Harness last reported it. */
+  readonly resumeAt: string | null;
+}
+
+/** What one save changes. `newItems` must not be in the Session yet. */
+export interface Changes {
+  readonly conversations?: ReadonlyArray<ConversationWrite>;
+  readonly turns?: ReadonlyArray<TurnWrite>;
+  readonly items?: ReadonlyArray<ItemWrite>;
+  readonly newItems?: ReadonlyArray<ItemWrite>;
+}
+
+/** A Session Item that was to be new already is in its Session. */
+export class ItemIdTaken extends Data.TaggedError("ItemIdTaken")<{
+  readonly id: SessionItemId;
+}> {}
