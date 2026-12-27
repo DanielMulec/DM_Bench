@@ -10,15 +10,16 @@
  * in a process group of its own, which reads, on a pipe whose other end only the Host holds,
  * the process groups of Claude Code's processes as they start (`+<group>`) and end
  * (`-<group>`). When the pipe ends, which the system makes it do when the Host's process is
- * gone, the guard tells every group still running to end, kills what is left of them two
- * seconds later and ends itself. A group that ended is taken back, so that the guard never
- * signals a group whose number the system has given to another process since.
+ * gone, the guard kills every group it still keeps, at once, and ends itself: the Host's
+ * records never rely on Claude Code ending cleanly, and a second signal later could reach a
+ * group whose number the system gave out again meanwhile. A group that ended is taken back,
+ * for the same reason; the system gives no group's number out again while the group lives.
  */
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 
-// The guard's program, for `sh -c`: it keeps the groups it was told of, and signals those
-// still kept once its input ends. Only a group written as digits is kept.
+// The guard's program, for `sh -c`: it keeps the groups it was told of, and kills those still
+// kept once its input ends. Only a group written as digits is kept.
 const guardProgram = `
 groups=''
 while IFS= read -r line; do
@@ -33,9 +34,6 @@ while IFS= read -r line; do
       ;;
   esac
 done
-[ -n "$groups" ] || exit 0
-for one in $groups; do kill -TERM -"$one" 2>/dev/null; done
-sleep 2
 for one in $groups; do kill -KILL -"$one" 2>/dev/null; done
 `;
 

@@ -40,8 +40,8 @@ describe("the guard of Claude Code's processes", () => {
     guard.end();
 
     assert.deepStrictEqual(await Promise.all([signalOf(first), signalOf(second)]), [
-      "SIGTERM",
-      "SIGTERM",
+      "SIGKILL",
+      "SIGKILL",
     ]);
   });
 
@@ -54,10 +54,10 @@ describe("the guard of Claude Code's processes", () => {
 
     guard.end();
     const signal = await signalOf(watched);
-    await once(guard.process, "exit");
+    await signalOf(guard.process);
 
     try {
-      assert.strictEqual(signal, "SIGTERM");
+      assert.strictEqual(signal, "SIGKILL");
       assert.isTrue(running(released));
     } finally {
       released.kill("SIGKILL");
@@ -85,6 +85,6 @@ describe("the guard of Claude Code's processes", () => {
 
     host.kill("SIGKILL");
 
-    assert.strictEqual(await signalOf(watched), "SIGTERM");
+    assert.strictEqual(await signalOf(watched), "SIGKILL");
   });
 });

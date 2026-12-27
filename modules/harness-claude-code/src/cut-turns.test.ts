@@ -161,9 +161,10 @@ interface QueryNoted {
 
 /**
  * The Agent SDK, noting each query's conversation and the calls made to it, as the query's
- * end; a query that resumes at `refused` gets Claude Code's refusal to resume there.
+ * end; a query that resumes at `refused` gets an error result before its start with
+ * `words`, by default Claude Code's refusal to resume there.
  */
-const noting = (sdk: AgentSdk, refused?: string) => {
+const noting = (sdk: AgentSdk, refused?: string, words?: string) => {
   const queries: Array<QueryNoted> = [];
   const happened: Array<string> = [];
   const noted: AgentSdk = {
@@ -177,7 +178,7 @@ const noting = (sdk: AgentSdk, refused?: string) => {
         yield* Effect.addFinalizer(() => Effect.sync(() => happened.push("query ended")));
         const running =
           refused !== undefined && resumeSessionAt === refused
-            ? refusing(refused)
+            ? refusing(words ?? `No message found with message.uuid of: ${refused}`)
             : yield* sdk.query(params);
         return {
           ...running,
@@ -191,10 +192,10 @@ const noting = (sdk: AgentSdk, refused?: string) => {
   return { sdk: noted, queries, happened };
 };
 
-// Claude Code's refusal to resume at a place its conversation does not hold, as Claude Code
-// 2.1.358 gave it on 27 December 2026: an error result before its start, with no other
-// message, written here from the result of a recording.
-const refusing = (place: string) => {
+// An error result before Claude Code's start, with no other message, as Claude Code 2.1.358
+// gave its refusal to resume at a place its conversation does not hold on 27 December 2026,
+// written here from the result of a recording.
+const refusing = (words: string) => {
   const template = delivered("failing-turn").find((message) => message.type === "result");
   if (template?.type !== "result" || template.subtype !== "success") {
     throw new Error("failing-turn holds no result to write the refusal from");
@@ -204,7 +205,7 @@ const refusing = (place: string) => {
     ...rest,
     subtype: "error_during_execution" as const,
     is_error: true,
-    errors: [`No message found with message.uuid of: ${place}`],
+    errors: [words],
   };
   return {
     startUpAnswer: Effect.succeedNone,
@@ -419,6 +420,38 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         const message = itemsIn(after).get(messageId);
         assert.deepStrictEqual([message?.turnId, message?.rawId], [turns[1]?.id, messageId]);
         assert.isTrue(Exit.isSuccess(again));
+      }),
+  );
+
+  it.effect(
+    "a failure before Claude Code's start that is not its refusal of the place, even one that names it, ends the Turn as failed in Claude Code's words, and the message goes to no new conversation",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [task = ""] = recordedMessages(plainTextAnswer);
+        const stale = randomUUID();
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(
+              yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
+            );
+            const sessionId = yield* startSession(client, plainTextAnswer);
+            yield* send(client, sessionId, task);
+            yield* playUntil(client, sessionId);
+            return sessionId;
+          }),
+        );
+        setResumeAt(dataFolder, stale);
+        const words = `Could not load the session at ${stale}: the file is locked.`;
+        const watched = noting(replayRecording(plainTextAnswer), stale, words);
+
+        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+        yield* send(client, sessionId, task);
+        const after = yield* playUntil(client, sessionId);
+
+        assert.lengthOf(watched.queries, 1);
+        const failed = [...turnsIn(after).values()][1];
+        assert.deepStrictEqual([failed?.end?.reason, failed?.end?.message], ["failed", words]);
       }),
   );
 

@@ -28,15 +28,17 @@ type ChainMessage = Extract<SDKMessage, { type: "user" | "assistant" }>;
 
 /**
  * Whether the message is Claude Code's refusal to resume its conversation at `place`, which it
- * gives as an error result naming that place, before it starts the session and takes any
- * message (measured: "No message found with message.uuid of: <place>", with no `system/init`
- * before it).
+ * gives as an error result in these words, naming that place, before it starts the session
+ * and takes any message (measured, with no `system/init` before it). Only these words prove
+ * that Claude Code took none of the Turn's messages; any other failure is no refusal.
  */
 export const refusesPlace = (message: SDKMessage, place: string | undefined): boolean =>
   place !== undefined &&
   message.type === "result" &&
-  message.subtype !== "success" &&
-  message.errors.some((error) => error.includes(place));
+  message.subtype === "error_during_execution" &&
+  message.errors.some(
+    (error) => error.trim() === `No message found with message.uuid of: ${place}`,
+  );
 
 /** The place a later Turn of the conversation can resume at, as one Turn settles it. */
 export class ResumePosition {

@@ -183,6 +183,9 @@ const claudeProcess = () => {
   let child: ChildProcessWithoutNullStreams | undefined;
   let stderr = "";
   const start = (options: SpawnOptions) => {
+    // The guard runs before Claude Code does, and is told of its group in the same step as
+    // it starts.
+    const guard = orphanGuard();
     const started = spawn(options.command, options.args, {
       cwd: options.cwd,
       env: options.env,
@@ -196,7 +199,7 @@ const claudeProcess = () => {
     // The abort of the forwarded signal ends the process; the error it raises says no more.
     started.on("error", () => {});
     if (started.pid !== undefined) {
-      orphanGuard().watch(started.pid);
+      guard.watch(started.pid);
     }
     child = started;
     return started;

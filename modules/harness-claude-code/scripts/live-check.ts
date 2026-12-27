@@ -57,6 +57,7 @@ import { agentSdk, smallModel } from "../src/host.ts";
 import { cutChecks, liveCutJourney } from "./cut-journey.ts";
 import type { CutJourneyOptions } from "./cut-journey.ts";
 import { recordingThrough } from "../src/recordings.ts";
+import { projectFolderName } from "../src/scrubbing.ts";
 import type { Entry } from "../src/recordings.ts";
 import {
   cheapestModel,
@@ -570,6 +571,20 @@ const conversationFiles = (conversationId: string): ReadonlyArray<string> => {
     .filter((file) => existsSync(file));
 };
 
+// The files of the conversations Claude Code keeps for the folder, in its folder of the
+// folder's project.
+const conversationFilesFor = (workingFolder: string | undefined): ReadonlyArray<string> => {
+  if (workingFolder === undefined) {
+    return [];
+  }
+  const project = join(
+    process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"),
+    "projects",
+    projectFolderName(workingFolder),
+  );
+  return existsSync(project) ? readdirSync(project).filter((file) => file.endsWith(".jsonl")) : [];
+};
+
 // The name under which Claude Code lists the conversation among those of the folder, as its
 // own list of conversations gives it; undefined while it lists none.
 const listedName = (conversationId: string, folder: string) =>
@@ -757,8 +772,6 @@ const conversationNameChecks = (
 // Session is gone from DM Bench, and Claude Code's conversation file and the Project's own
 // file stay.
 const deleteChecks = (result: JourneyResult): ReadonlyArray<Check> => {
-  const { turns } = heldOf(result.updates);
-  const conversation = [...turns.values()][0]?.conversation.conversationId;
   const deleted = result.deleted;
   return [
     [
@@ -771,9 +784,12 @@ const deleteChecks = (result: JourneyResult): ReadonlyArray<Check> => {
       'the list holds the Session no more, and opening it answers "not found"',
       deleted?.listed === false && deleted.opened === "SessionNotFound",
     ],
+    // The Turn was cut before Claude Code settled a place in its conversation, so DM Bench
+    // never named the conversation; Claude Code keeps it in its folder of the Project all the
+    // same.
     [
-      "the deleted Session's conversation file is still in Claude Code's folder",
-      typeof conversation === "string" && conversationFiles(conversation).length > 0,
+      "the deleted Session's conversation file is still in Claude Code's folder for the Project",
+      conversationFilesFor(result.workingFolder[0]).length > 0,
     ],
     [
       "the file of the Project's own is still in the Project's folder",
