@@ -24,7 +24,8 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
-import { awaitGone, claudeProcesses, heldOf, stillRunning } from "./journey.ts";
+import { heldOf } from "./journey-steps.ts";
+import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 
 /** The file the cut task's tool call appends a line to, once each time it runs. */
 const markerFile = "redo-marker.txt";

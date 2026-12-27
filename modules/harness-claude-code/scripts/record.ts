@@ -40,8 +40,9 @@ import { picksOf } from "../src/options.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
-import { cheapestModel, liveJourney, titlesOf, watchPlans } from "./journey.ts";
-import type { JourneyOptions, RequestReply } from "./journey.ts";
+import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
+import { titlesOf } from "./journey-steps.ts";
+import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
