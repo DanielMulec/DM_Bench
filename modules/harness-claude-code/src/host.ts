@@ -481,8 +481,12 @@ const claudeCodeQuery = (
           includePartialMessages: true,
           // A subagent's text and thinking too, not only its tool calls.
           forwardSubagentText: true,
-          // Claude Code sends the user's message back under the id it was handed in under.
-          extraArgs: { "replay-user-messages": null },
+          // Claude Code sends the user's message back under the id it was handed in under; and
+          // it streams its thinking summarized, where under the Agent SDK it streams none of
+          // the text by default. Only the display is passed: the Agent SDK's `thinking` option
+          // with a display would also pass `--thinking=adaptive` and so turn thinking on over
+          // the user's own setting of it.
+          extraArgs: { "replay-user-messages": null, "thinking-display": "summarized" },
         },
       });
       yield* Deferred.await(stop).pipe(

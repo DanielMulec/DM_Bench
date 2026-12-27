@@ -31,6 +31,7 @@ The tests of the Claude Code Harness Adapter, and the Window's journeys through 
 | `message-not-taken.jsonl`          | the same with `sleep 10`; the second message sent while the tool ran, then the Turn stopped by the user; then a next message, to reply with one word  | a message Claude Code had not taken when the user stopped the Turn: the result after the interrupt names only the first, and the next Turn resumes without it                                   |
 | `message-at-finish.jsonl`          | to write the numbers from one to twenty as words, under Full access; a second message, to reply with one word, sent while the answer streamed         | a message handed in as Claude Code finishes: a result for the first message, then Claude Code takes the second and gives a second result                                                        |
 | `title-call.jsonl`                 | to write a short story about a cat who learns to bake bread, under Full access; the title call for that first message, on the small Model             | a title call's answer, which comes while the Turn's answer streams, and the Turn beside it                                                                                                      |
+| `summarized-thinking.jsonl`        | to think it through step by step and reply with the product of 17 and 23 alone                                                                        | thinking that Claude Code, started with its thinking display set to summarized, streams as summarized text, and the Turn's answer after it                                                      |
 
 ## The form of a recording
 
@@ -135,6 +136,14 @@ pnpm run record title-call --await-title "Write a short story of about two hundr
 ```
 
 Its title call ran in the home folder, which the recording names `/Users/someone`, on Claude Code's small Model, and Claude Code saved no conversation for it. Its result came about 1.4 seconds after the call started, while the Turn's answer streamed, which ended about 4.2 seconds after the Turn started. Claude Code started the call in `auto`, the mode of its own settings, which with no tools asks nothing.
+
+`summarized-thinking.jsonl` was made with:
+
+```sh
+pnpm run record summarized-thinking --mode askForApproval "Think it through step by step: what is 17 times 23? Reply with the number only."
+```
+
+It was made once the Harness Adapter started Claude Code with `--thinking-display summarized`. Without it Claude Code's display under the Agent SDK is `updates`: its stream events carry `thinking_display: "updates"` and thinking deltas with no text, and every thinking block ends empty, as in the recordings made before. Here they carry `thinking_display: "summarized"` and the summary's text in pieces, and the thinking block holds the whole summary. Its title call, which Claude Code starts with its own display, thought on the small Model with no text.
 
 `picked-model.jsonl` picks a Model other than the one `ANTHROPIC_MODEL` names, so that its usage shows the pick: it names Haiku 4.5 beside the Haiku 5.5 Claude Code ran some work of its own on. `not-signed-in.jsonl` was made as `failing-turn.jsonl` was, with Claude Code's own files in a new, empty folder, which was removed afterwards.
 
