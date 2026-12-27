@@ -10,11 +10,10 @@ import { assertFromInterface } from "./safety.ts";
 const newestNotificationsKept = 32;
 
 /**
- * Shows the system notifications the Window's page asks for, through Electron's Notification,
- * acting on neither their text nor their tag. A click shows the Window, brings it to the front
- * and hands the tag to the page. With the Window hidden, as a hidden Development Copy's, it
- * shows none and logs what it would have shown; where the system does not let the Shell
- * notify, nothing is shown.
+ * Shows the system notifications the Window's page asks for, acting on neither their text nor
+ * their tag. A click shows the Window, brings it to the front and hands the tag to the page.
+ * With the Window hidden, as a hidden Development Copy's, it shows none and logs what it would
+ * have shown; where the system does not let the Shell notify, nothing is shown.
  */
 export const showNotifications = (options: {
   readonly window: BrowserWindow;
