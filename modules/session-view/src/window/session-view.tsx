@@ -1,15 +1,3 @@
-/**
- * The session view, variant A of the prototype ("answer first"): one centred column, the
- * user's message as a bubble on the right, each Turn with its work and its answer as plain
- * text, and the message box floating at the bottom, with what the Session is set to, whose
- * place a Harness Request that waits for the user's answer takes. While a Turn runs, the
- * message box sends into it where the Harness takes a message while a Turn runs, but for a
- * command of the Harness, which stays in the message box until the Turn has ended. What the
- * user typed and did not send stays with its Session while another one is open, for the
- * page's life. The list opens at its end and follows it while it grows, until the user
- * scrolls up, and again once the user is back at the end, sends a message, or a Harness
- * Request opens; scrolled away, a button leads back to the end.
- */
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { WindowClient } from "@dm-bench/core/client";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
@@ -74,7 +62,6 @@ const unreachableTexts = {
   NotChanged: "session.notChanged.unreachable",
 } as const;
 
-// The Host's reason for a refusal, in DM Bench's words.
 const refusalText = (failed: FailedRequest): string | undefined => {
   if (failed.why._tag !== "Refused") {
     return undefined;
@@ -101,8 +88,7 @@ const failedRequestText = (failed: FailedRequest): string => {
     : text(unreachableTexts[failed._tag]);
 };
 
-// The failure of what the user asked, or the cause in its own words when it was no failure.
-const failureOf = <E,>(
+const failureOrNotReached = <E,>(
   exit: Exit.Failure<unknown, E>,
 ): E | { readonly _tag: "NotReached"; readonly detail: string } => {
   const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
@@ -111,11 +97,6 @@ const failureOf = <E,>(
     : { _tag: "NotReached", detail: String(exit.cause) };
 };
 
-/**
- * Why the message in the message box is not sent now, or undefined when it is: while a Turn
- * runs, a Harness that takes no message while a Turn runs takes none, and one that does takes
- * no Slash Command.
- */
 const heldBecause = (
   draft: string,
   running: boolean,
@@ -130,12 +111,18 @@ const heldBecause = (
   return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
 };
 
-/** Makes the session view on the Window's runtime, once, when the Window starts. */
+/**
+ * Makes the session view on the Window's runtime, once, when the Window starts: the Session's
+ * messages and Turns in one column over the message box, whose place a Harness Request that
+ * waits for the user's answer takes. While a Turn runs, the message box sends into it where
+ * the Harness takes a message while a Turn runs, but a Slash Command stays in the message box
+ * until the Turn has ended. What the user typed and did not send stays with its Session for
+ * the page's life. The list follows its end again when the user sends a message or a Harness
+ * Request comes up.
+ */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
-  // Starts a new Session in the open Session's Project and opens it, as the Project's control
-  // in the sidebar does; the frame says why when it did not happen.
-  const startSession = Atom.keepAlive(
+  const startSessionInProject = Atom.keepAlive(
     runtime.fn(
       (projectId: ProjectId) =>
         Effect.flatMap(WindowClient, (window) => window.startSession(projectId)),
@@ -150,53 +137,45 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const send = useAtomSet(atoms.send, { mode: "promiseExit" });
     const stopTurn = useAtomSet(atoms.stop, { mode: "promiseExit" });
     const answerRequest = useAtomSet(atoms.answer, { mode: "promiseExit" });
-    const newSession = useAtomSet(startSession);
+    const newSession = useAtomSet(startSessionInProject);
     const actions: NoticeActions = {
       startSession: () => newSession(open.project.ref.projectId),
-      starting: AsyncResult.isWaiting(useAtomValue(startSession)),
+      starting: AsyncResult.isWaiting(useAtomValue(startSessionInProject)),
     };
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
-    // What the user typed stays with its Session, also while a request card takes the
-    // message box's place and while another Session is open.
     const [draft, setDraft] = useAtom(atoms.draft);
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
-    // The request an answer or a stop is on its way for, until the Host has taken it.
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
-    // The changes of what the Session is set to that are on their way; a message is not sent
-    // before they have arrived, so that its Turn starts as the user set the Session.
-    const [settling, setSettling] = useState(0);
+    const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
     const request = waiting[0];
-    // How many messages the user sent from here, and the request shown last: each message
-    // sent and each request that comes up puts the list at its end again, and one that closes
-    // leaves it where the user reads.
-    const [sent, setSent] = useState(0);
-    const [shownRequest, setShownRequest] = useState(request?.id);
-    if (request !== undefined && request.id !== shownRequest) {
-      setShownRequest(request.id);
+    const [messagesSentHere, setMessagesSentHere] = useState(0);
+    const [lastShownRequest, setLastShownRequest] = useState(request?.id);
+    if (request !== undefined && request.id !== lastShownRequest) {
+      setLastShownRequest(request.id);
     }
+
+    const returnToTheMessageBoxUnlessAnotherBegun = (message: string) =>
+      setDraft((current) => (current === "" ? message : current));
 
     const submit = async () => {
       const message = draft;
-      // A message that is not sent now stays in the message box, with the reason beside it.
-      if (
+      const staysInTheMessageBox =
         message.trim().length === 0 ||
         heldBecause(message, running, harness) !== undefined ||
-        settling > 0
-      ) {
+        settingsChangesUnderway > 0;
+      if (staysInTheMessageBox) {
         return;
       }
       setDraft("");
       setFailed(undefined);
-      setSent((count) => count + 1);
+      setMessagesSentHere((count) => count + 1);
       const result = await send(message);
       if (Exit.isFailure(result)) {
-        // A message that was not sent returns to the message box, with the reason, unless
-        // the user has begun another one there.
-        setDraft((current) => (current === "" ? message : current));
-        setFailed({ _tag: "NotSent", why: failureOf(result) });
+        returnToTheMessageBoxUnlessAnotherBegun(message);
+        setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
       }
     };
 
@@ -204,23 +183,24 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       setFailed(undefined);
       const stopped = await stopTurn();
       if (Exit.isFailure(stopped)) {
-        setFailed({ _tag: "NotStopped", why: failureOf(stopped) });
+        setFailed({ _tag: "NotStopped", why: failureOrNotReached(stopped) });
       }
     };
 
     const changeSettings = async (change: SettingsChange) => {
       setFailed(undefined);
-      setSettling((count) => count + 1);
+      setSettingsChangesUnderway((count) => count + 1);
       const changed = await setSettings(change);
-      setSettling((count) => count - 1);
+      setSettingsChangesUnderway((count) => count - 1);
       if (Exit.isFailure(changed)) {
-        setFailed({ _tag: "NotChanged", why: failureOf(changed) });
+        setFailed({ _tag: "NotChanged", why: failureOrNotReached(changed) });
       }
     };
 
-    // The card stays until the Host's record closes the request; meanwhile it takes nothing
-    // more, unless what it sent failed.
-    const busyFor = async (item: SessionItem, work: () => Promise<FailedRequest | undefined>) => {
+    const busyUnlessItFailed = async (
+      item: SessionItem,
+      work: () => Promise<FailedRequest | undefined>,
+    ) => {
       setBusyRequest(item.id);
       setFailed(undefined);
       const failure = await work();
@@ -231,20 +211,22 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
 
     const answer = (item: SessionItem, given: RequestAnswer) =>
-      busyFor(item, async () => {
+      busyUnlessItFailed(item, async () => {
         const answered = await answerRequest({ itemId: item.id, answer: given });
         return Exit.isFailure(answered)
-          ? { _tag: "NotAnswered", why: failureOf(answered) }
+          ? { _tag: "NotAnswered", why: failureOrNotReached(answered) }
           : undefined;
       });
 
     const stopFrom = (item: SessionItem) =>
-      busyFor(item, async () => {
+      busyUnlessItFailed(item, async () => {
         const stopped = await stopTurn();
         return Exit.isFailure(stopped)
-          ? { _tag: "NotStopped", why: failureOf(stopped) }
+          ? { _tag: "NotStopped", why: failureOrNotReached(stopped) }
           : undefined;
       });
+
+    const requestCardShown = request?.content._tag === "HarnessRequest";
 
     const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -260,7 +242,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           className="flex-1"
           contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
           jumpLabel={text("session.latest")}
-          followKey={`${sent} ${shownRequest ?? ""}`}
+          followKey={`${messagesSentHere} ${lastShownRequest ?? ""}`}
         >
           {shownSession(record, pending).map((entry) => (
             <Entry key={entry.id} entry={entry} harness={harness} actions={actions} />
@@ -270,8 +252,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
-            // A card in the message box's place sends nothing of the message box.
-            if (request?.content._tag !== "HarnessRequest") {
+            if (!requestCardShown) {
               void submit();
             }
           }}
@@ -303,7 +284,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               running={running}
               onStop={() => void stop()}
               settings={settings}
-              settling={settling > 0}
+              settling={settingsChangesUnderway > 0}
               onSettings={(change) => void changeSettings(change)}
             />
           )}

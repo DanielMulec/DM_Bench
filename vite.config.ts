@@ -48,7 +48,6 @@ const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
 const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "modules/session-view/src/client/session-atoms.ts",
   "modules/session-view/src/client/shown-session.ts",
-  "modules/session-view/src/window/session-view.tsx",
 ];
 
 export default defineConfig({
