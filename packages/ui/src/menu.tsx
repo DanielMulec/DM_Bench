@@ -5,7 +5,6 @@ import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 import { CheckIcon } from "./icons.ts";
 
-/** shadcn/ui's Dropdown Menu on Base UI's Menu, in Variant A's style. */
 export const Menu = (props: ComponentProps<typeof MenuPrimitive.Root>) => (
   <MenuPrimitive.Root data-slot="menu" {...props} />
 );

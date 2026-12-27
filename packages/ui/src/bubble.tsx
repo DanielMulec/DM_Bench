@@ -15,10 +15,6 @@ const bubbleVariants = cva("group/bubble relative flex w-fit max-w-[85%] min-w-0
   defaultVariants: { variant: "muted" },
 });
 
-/**
- * shadcn/ui's Bubble for AI interfaces in Variant A's style: `muted` fills the body of a
- * message, `outline` draws one that stands apart, such as one that was never taken.
- */
 export const Bubble = ({
   className,
   variant,

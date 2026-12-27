@@ -8,7 +8,6 @@ type SwitchProps = Omit<ComponentProps<typeof SwitchPrimitive.Root>, "className"
   readonly className?: string;
 };
 
-/** shadcn/ui's Switch on Base UI's Switch, in Variant A's style: a setting that is on or off. */
 export const Switch = ({ className, ...props }: SwitchProps) => (
   <SwitchPrimitive.Root
     data-slot="switch"

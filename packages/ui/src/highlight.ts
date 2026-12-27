@@ -15,9 +15,8 @@ const plainLines = (code: string): ReadonlyArray<ReadonlyArray<CodeToken>> =>
   code.split("\n").map((line) => [{ text: line, style: {} }]);
 
 /**
- * The lines of the code, each a list of tokens with their colour, as Variant A gives them:
- * Light+ on a light page and Dark+ on a dark one, each token's colour one CSS `light-dark()`
- * value, so that the code follows the page. One plain token for each line when the language is
+ * The lines of the code, each a list of tokens. A token's colour is a CSS `light-dark()` value,
+ * so it follows the page's `color-scheme`. One plain token for each line when the language is
  * not known or the highlighter cannot colour the code.
  */
 export const codeTokens = (

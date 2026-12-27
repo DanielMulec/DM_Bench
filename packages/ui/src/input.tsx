@@ -2,7 +2,6 @@ import type { ComponentProps } from "react";
 
 import { cn } from "./class-names.ts";
 
-/** shadcn/ui's Input in Variant A's style: a field of one line. */
 export const Input = ({ className, ...props }: ComponentProps<"input">) => (
   <input
     data-slot="input"

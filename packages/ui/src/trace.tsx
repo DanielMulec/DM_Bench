@@ -5,10 +5,6 @@ import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 import { ChevronRightIcon } from "./icons.ts";
 
-/**
- * shadcn/ui's Trace parts for AI interfaces on Base UI's Collapsible, in Variant A's style:
- * the rows of an agent's work, each a line that may open to show more.
- */
 export const Trace = ({ className, ...props }: ComponentProps<"div">) => (
   <div
     data-slot="trace"

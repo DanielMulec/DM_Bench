@@ -3,9 +3,8 @@ import type { ComponentProps } from "react";
 import { cn } from "./class-names.ts";
 
 /**
- * shadcn/ui's Sidebar parts, as Variant A draws its sidebar. A row's mark never moves its
- * text, and a row's action shows in place of the mark on hover, on focus and while its menu is
- * open.
+ * A row's mark never moves its text. A row's action shows in place of the mark on hover, on
+ * focus and while its menu is open; under a coarse pointer, both always show.
  */
 export const Sidebar = ({ className, ...props }: ComponentProps<"nav">) => (
   <nav

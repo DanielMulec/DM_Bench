@@ -6,10 +6,7 @@ import { cn } from "./class-names.ts";
 import { copyText } from "./copy-text.ts";
 import { CheckIcon, CopyIcon } from "./icons.ts";
 
-/**
- * shadcn/ui's Code Block parts for AI interfaces in Variant A's style. Whoever fills it gives
- * the colours of the code and the copy button's words, since this library holds no text.
- */
+/** Whoever fills the block gives the colours of its code and the copy button's words. */
 export const CodeBlock = ({ className, ...props }: ComponentProps<"div">) => (
   <div
     data-slot="code-block"

@@ -15,8 +15,7 @@ const markClass =
 
 /**
  * What every choice of a question is told: the element that names it, and the one that
- * describes it. Each choice is a card the whole width of its question, on Base UI's Radio or
- * Checkbox.
+ * describes it.
  */
 interface ChoiceProps {
   readonly labelledBy: string;

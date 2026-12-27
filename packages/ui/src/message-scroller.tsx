@@ -16,11 +16,9 @@ type ScrollerProps = ComponentProps<"section"> & {
 };
 
 /**
- * shadcn/ui's Message Scroller for AI interfaces, as Variant A has it: a list that follows its
- * end, also as its content grows, while the user is at the end; scrolling up stops that, and
- * scrolling back to the end starts it again. Well away from the end, a button with
- * `jumpLabel` leads back and hands the focus to the list. Changing `followKey` makes it follow
- * its end again. It draws every row it is given.
+ * A list that follows its end, also as its content grows, while the user is at the end. Well
+ * away from the end, a button with `jumpLabel` leads back and hands the focus to the list.
+ * Changing `followKey` makes it follow its end again.
  */
 export const MessageScroller = ({
   className,
@@ -34,7 +32,6 @@ export const MessageScroller = ({
   const content = useRef<HTMLDivElement>(null);
   const followTheEnd = useRef<() => void>(() => {});
   const [away, setAway] = useState(false);
-  const focusTheListBeforeTheButtonHides = () => list.current?.focus({ preventScroll: true });
   // oxlint-disable-next-line dm-bench/no-use-effect -- follows the list's scroll and size in the DOM
   useEffect(() => {
     const scroller = list.current;
@@ -103,7 +100,7 @@ export const MessageScroller = ({
         tabIndex={away ? 0 : -1}
         aria-hidden={!away}
         onClick={() => {
-          focusTheListBeforeTheButtonHides();
+          list.current?.focus({ preventScroll: true });
           followTheEnd.current();
         }}
         className={cn(

@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 
 import { cn } from "./class-names.ts";
 
-/** The ring of Variant A that turns while something works, hidden from screen readers. */
+/** Hidden from screen readers unless the props given set `aria-hidden`. */
 export const Spinner = ({ className, ...props }: ComponentProps<"span">) => (
   <span
     data-slot="spinner"
