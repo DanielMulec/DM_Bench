@@ -234,4 +234,20 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE harness_conversations ADD COLUMN name_written TEXT`;
     }),
   },
+  {
+    id: 13,
+    name: "bench-settings",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // DM Bench's own settings, in their one row: whether notifications are on (1) or off
+      // (0). They are on at first, also on a Data Folder from before.
+      yield* sql`
+        CREATE TABLE bench_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          notifications INTEGER NOT NULL CHECK (notifications IN (0, 1))
+        ) STRICT
+      `;
+      yield* sql`INSERT INTO bench_settings (id, notifications) VALUES (1, 1)`;
+    }),
+  },
 ];

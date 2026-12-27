@@ -2,10 +2,10 @@
  * The Window's state as Effect atoms, which the frame binds to React. The atoms hold no
  * React themselves.
  */
-import { Effect, Layer, Stream, SubscriptionRef } from "effect";
+import { Effect, Layer, Option, Stream, SubscriptionRef } from "effect";
 import { Atom } from "effect/reactivity";
 
-import type { ProjectId } from "../shapes.ts";
+import type { BenchSettings, BenchSettingsChange, ProjectId } from "../shapes.ts";
 import type { SessionRef } from "./held.ts";
 import { BrowserStorage } from "./browser-storage.ts";
 import { Notifier } from "./notifications.ts";
@@ -43,6 +43,23 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
           Effect.map(WindowClient, (window) => SubscriptionRef.changes(window.inFront)),
         ),
         { initialValue: false },
+      ),
+    ),
+    /** DM Bench's own settings, as the Host reported them last, or none while it has not. */
+    benchSettings: Atom.keepAlive(
+      runtime.atom(
+        Stream.unwrap(
+          Effect.map(WindowClient, (window) => SubscriptionRef.changes(window.benchSettings)),
+        ),
+        { initialValue: Option.none<BenchSettings>() },
+      ),
+    ),
+    /** Asks the Host to change DM Bench's own settings; each change runs to its end. */
+    changeBenchSettings: Atom.keepAlive(
+      runtime.fn(
+        (change: BenchSettingsChange) =>
+          Effect.flatMap(WindowClient, (window) => window.changeBenchSettings(change)),
+        { concurrent: true },
       ),
     ),
     pickFolder: Atom.keepAlive(

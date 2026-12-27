@@ -31,6 +31,10 @@ const english = {
   "frame.sessionMenuMark": "⋯",
   "frame.rename": "Rename",
   "frame.renameField": "Title of {session}",
+  "frame.notifications": "Notifications",
+  "frame.notifications.on": "System notifications are on.",
+  "frame.notifications.off":
+    "System notifications are off. The marks in the sidebar still show what happened.",
   "notification.finished": "Finished in {project}.",
   "notification.failed": "Failed in {project}.",
   "notification.waitingForUser": "Waiting for your answer in {project}.",

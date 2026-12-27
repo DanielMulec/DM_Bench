@@ -21,6 +21,7 @@ import { coreMigrations, databaseFileName, startHost } from "./host.ts";
 import type { HostOptions, RunningHost } from "./host.ts";
 import {
   Access,
+  BenchSettings,
   accessHeader,
   accessProtocolPrefix,
   connectionVersion,
@@ -449,10 +450,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 16);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.15`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 16, which knew none of DM Bench's own settings",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.16",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 17);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.16`,
         );
       }),
   );
@@ -1541,6 +1561,109 @@ describe("when the user last saw a Session", () => {
             "a5000000-0000-4000-8000-000000000000": [null, 8500, null],
             "a6000000-0000-4000-8000-000000000000": ["completed", 9000, null],
           },
+        );
+      }),
+  );
+});
+
+// DM Bench's own settings, as the first update of their subscription tells them.
+const benchSettingsOf = (client: HostClient) =>
+  client.OpenBenchSettings().pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+/**
+ * A Client's subscription to DM Bench's own settings, asked for each later update in turn;
+ * it is subscribed once the settings at subscribe have arrived.
+ */
+const followBenchSettings = Effect.fnUntraced(function* (client: HostClient) {
+  const received = yield* Queue.unbounded<BenchSettings>();
+  yield* client.OpenBenchSettings().pipe(
+    Stream.runForEach((update) => Queue.offer(received, update)),
+    Effect.forkScoped,
+  );
+  yield* Queue.take(received);
+  return { next: Queue.take(received) };
+});
+
+describe("DM Bench's own settings", () => {
+  it.effect("has notifications on at first, on a new Data Folder", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder);
+
+      const told = yield* asClient(host, benchSettingsOf);
+
+      assert.deepStrictEqual(told, new BenchSettings({ notifications: true }));
+    }),
+  );
+
+  it.effect("has notifications on at first, on a Data Folder saved by spec 2", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      // Spec 2's DM Bench knew the first eight migrations.
+      yield* sessionSavedBy(dataFolder, 8);
+
+      const told = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
+
+      assert.deepStrictEqual(told, new BenchSettings({ notifications: true }));
+    }),
+  );
+
+  it.effect(
+    "saves notifications switched off, tells every subscribed Client, and has them off after the Host was stopped and started again; switched on again likewise",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const switched = (notifications: boolean) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const host = yield* hostOn(dataFolder);
+              const followers = [
+                yield* followBenchSettings(yield* connected(host)),
+                yield* followBenchSettings(yield* connected(host)),
+              ];
+              const client = yield* connected(host);
+
+              yield* client.ChangeBenchSettings({ notifications });
+
+              return yield* Effect.forEach(followers, (follower) => follower.next);
+            }),
+          );
+
+        const toldOff = yield* switched(false);
+        const afterRestartOff = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
+        const toldOn = yield* switched(true);
+        const afterRestartOn = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
+
+        const off = new BenchSettings({ notifications: false });
+        const on = new BenchSettings({ notifications: true });
+        assert.deepStrictEqual(toldOff, [off, off]);
+        assert.deepStrictEqual(afterRestartOff, off);
+        assert.deepStrictEqual(toldOn, [on, on]);
+        assert.deepStrictEqual(afterRestartOn, on);
+      }),
+  );
+
+  it.effect(
+    "changes nothing, tells nothing and reports no error for the value a setting already has, also asked twice",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const follower = yield* followBenchSettings(yield* connected(host));
+        const client = yield* connected(host);
+
+        const already = yield* Effect.exit(client.ChangeBenchSettings({ notifications: true }));
+        const again = yield* Effect.exit(client.ChangeBenchSettings({ notifications: true }));
+        const naming = yield* Effect.exit(client.ChangeBenchSettings({}));
+        // A change after them, which the follower is told first if they told nothing.
+        yield* client.ChangeBenchSettings({ notifications: false });
+        yield* client.ChangeBenchSettings({ notifications: false });
+        yield* client.ChangeBenchSettings({ notifications: true });
+
+        assert.isTrue(Exit.isSuccess(already));
+        assert.isTrue(Exit.isSuccess(again));
+        assert.isTrue(Exit.isSuccess(naming));
+        assert.deepStrictEqual(
+          [yield* follower.next, yield* follower.next],
+          [new BenchSettings({ notifications: false }), new BenchSettings({ notifications: true })],
         );
       }),
   );

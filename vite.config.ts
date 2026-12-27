@@ -125,6 +125,7 @@ export default defineConfig({
           "packages/core/src/host-identity.ts",
           "packages/core/src/session-records.ts",
           "packages/core/src/settings.ts",
+          "packages/core/src/bench-settings.ts",
           "packages/core/src/database/*.ts",
           "programs/host/src/main.ts",
           "modules/harness-*/scripts/*.ts",

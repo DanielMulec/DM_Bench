@@ -12,6 +12,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
+import { BenchSettingsStore } from "./bench-settings.ts";
 import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
@@ -197,6 +198,7 @@ export const startHost = Effect.fn("startHost")(function* (
       const records = yield* SessionRecords;
       const sending = yield* Sending;
       const settings = yield* Settings;
+      const benchSettings = yield* BenchSettingsStore;
       return HostRpcs.of({
         DescribeHost: () => identity.describe,
         OpenList: () => projects.openList,
@@ -210,6 +212,8 @@ export const startHost = Effect.fn("startHost")(function* (
         ChangeSessionSettings: (change) => sending.changeSettings(change),
         RenameSession: ({ sessionId, title }) => sending.rename(sessionId, title),
         TellSessionSeen: ({ endedTurn, sessionId }) => projects.seen(sessionId, endedTurn),
+        OpenBenchSettings: () => benchSettings.open,
+        ChangeBenchSettings: (change) => benchSettings.change(change),
       });
     }),
   );
@@ -220,7 +224,7 @@ export const startHost = Effect.fn("startHost")(function* (
   );
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
-      Layer.provide([Sending.layer, HostIdentity.layer]),
+      Layer.provide([Sending.layer, HostIdentity.layer, BenchSettingsStore.layer]),
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),

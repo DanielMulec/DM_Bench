@@ -291,10 +291,40 @@ const SessionEntry = ({
 };
 
 /**
+ * The switch for notifications, which shows what the Host reports and nothing before it has:
+ * a click asks the Host for the change, and the switch changes once the Host reports it. It
+ * names its state for a screen reader and on hover.
+ */
+const NotificationsSwitch = ({ atoms }: { readonly atoms: WindowAtoms }) => {
+  const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
+  const change = useAtomSet(atoms.changeBenchSettings);
+  return Option.match(reported, {
+    onNone: () => null,
+    onSome: ({ notifications }) => {
+      const state = text(notifications ? "frame.notifications.on" : "frame.notifications.off");
+      return (
+        <label className="mt-auto flex items-center gap-1.5 px-2 py-1 text-sm">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-description={state}
+            title={state}
+            checked={notifications}
+            onChange={(event) => change({ notifications: event.target.checked })}
+          />
+          {text("frame.notifications")}
+        </label>
+      );
+    },
+  });
+};
+
+/**
  * The sidebar: the control that picks a folder, then the Projects in the order they were
  * added, each by its folder's name with the full path on hover, with the control that starts
  * a new Session in it and its Sessions, the one with the newest activity first, each with its
- * mark and its title on one line. A click on a Session opens it; the open one is marked.
+ * mark and its title on one line, and at its foot the switch for notifications. A click on a
+ * Session opens it; the open one is marked.
  */
 const Sidebar = ({
   atoms,
@@ -358,6 +388,7 @@ const Sidebar = ({
           );
         })}
       </ul>
+      <NotificationsSwitch atoms={atoms} />
     </nav>
   );
 };

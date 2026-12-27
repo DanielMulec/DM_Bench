@@ -5,9 +5,10 @@
  * else the one with the newest activity, opening another Session and keeping it, picking
  * a folder, starting a new Session and renaming one; following whether the Window is
  * visible and in front, and telling the Host that the open Session was seen while it is;
- * and asking for a system notification for what the list reports while the Window is not in
- * front, and opening the Session of a notification the user clicked. Effect code, with no
- * React, so that another interface can use it as it is.
+ * following DM Bench's own settings and changing them; and asking for a system notification
+ * for what the list reports while notifications are on and the Window is not in front, and
+ * opening the Session of a notification the user clicked. Effect code, with no React, so
+ * that another interface can use it as it is.
  */
 import {
   Context,
@@ -24,6 +25,8 @@ import {
 } from "effect";
 
 import type {
+  BenchSettings,
+  BenchSettingsChange,
   HarnessDescription,
   HostId,
   ListUpdate,
@@ -181,6 +184,14 @@ export class WindowClient extends Context.Service<
     readonly state: SubscriptionRef.SubscriptionRef<WindowState>;
     /** Whether the Window is visible and in front, as the Shell tells it. */
     readonly inFront: SubscriptionRef.SubscriptionRef<boolean>;
+    /** DM Bench's own settings, as the Host reported them last, or none while it has not. */
+    readonly benchSettings: SubscriptionRef.SubscriptionRef<Option.Option<BenchSettings>>;
+    /**
+     * Asks the Host to change DM Bench's own settings. They show the change once the Host
+     * reports it; a change that does not reach the Host leaves them as they were, and the
+     * refusal says why.
+     */
+    readonly changeBenchSettings: (change: BenchSettingsChange) => Effect.Effect<void>;
     /** Lets the user pick a folder, and opens a new Session in its Project. */
     readonly pickFolder: Effect.Effect<void>;
     /** Starts a new Session in the Project and opens it. */
@@ -237,6 +248,19 @@ export class WindowClient extends Context.Service<
           ),
         );
 
+      // Notifications count as on only while the Host has reported them on, so that one the
+      // user switched off never shows before the Host has said so.
+      const benchSettings = yield* SubscriptionRef.make<Option.Option<BenchSettings>>(
+        Option.none(),
+      );
+      const notificationsOn = Effect.map(
+        SubscriptionRef.get(benchSettings),
+        Option.exists((settings) => settings.notifications),
+      );
+      // One change of the settings at a time, in the order asked, so that what the frame says
+      // of a change is about the last one answered.
+      const settingsInTurn = yield* Semaphore.make(1);
+
       // A Window whose Shell cannot tell whether it is in front is taken as not in front.
       const inFront = yield* SubscriptionRef.make(false);
       yield* shell.windowInFront.pipe(
@@ -247,12 +271,14 @@ export class WindowClient extends Context.Service<
 
       // The notifications asked for, shown one at a time in the order asked, so that a slow
       // Shell never holds up the list; of those that wait, the newest are kept. One that
-      // waited until the Window came to the front is not shown: the sidebar's marks tell.
+      // waited until the Window came to the front, or until notifications were switched off,
+      // is not shown: the sidebar's marks tell.
       const notifications = yield* Queue.sliding<SystemNotification>(16);
       yield* Stream.fromQueue(notifications).pipe(
         Stream.runForEach((notification) =>
-          Effect.flatMap(SubscriptionRef.get(inFront), (front) =>
-            front ? Effect.void : notifier.show(notification),
+          Effect.flatMap(
+            Effect.all([SubscriptionRef.get(inFront), notificationsOn]),
+            ([front, on]) => (front || !on ? Effect.void : notifier.show(notification)),
           ),
         ),
         Effect.forkScoped,
@@ -262,8 +288,8 @@ export class WindowClient extends Context.Service<
 
       // Each update of the list is applied to what is held. The first one connects the
       // Window and opens the Session it opens at start, of those the address and the browser
-      // storage name. A later one asks for the notifications it is worth while the Window is
-      // not in front.
+      // storage name. A later one asks for the notifications it is worth while notifications
+      // are on and the Window is not in front.
       const told = (
         connected: Connected,
         harness: HarnessDescription | null,
@@ -298,7 +324,11 @@ export class WindowClient extends Context.Service<
           if (Option.isSome(first)) {
             yield* Deferred.succeed(connection, connected);
           }
-          if (Option.isSome(before) && !(yield* SubscriptionRef.get(inFront))) {
+          if (
+            Option.isSome(before) &&
+            !(yield* SubscriptionRef.get(inFront)) &&
+            (yield* notificationsOn)
+          ) {
             const asked = yield* Ref.modify(notified, (was) =>
               notificationsFor(before.value, was, hostId, update),
             );
@@ -313,6 +343,16 @@ export class WindowClient extends Context.Service<
           ...Option.toArray(yield* address.read),
           ...Option.toArray(yield* storage.openSession(hostId)),
         ];
+        // Subscribed anew after a lost connection, which gives the settings again. Settings
+        // that cannot be followed stay as the Host reported them last.
+        yield* client.OpenBenchSettings().pipe(
+          Stream.retry(whileConnectionLost),
+          Stream.runForEach((settings) =>
+            SubscriptionRef.set(benchSettings, Option.some(settings)),
+          ),
+          Effect.ignore({ log: "Warn", message: "DM Bench's own settings cannot be followed" }),
+          Effect.forkScoped,
+        );
         // Subscribed anew after a lost connection, which gives the whole list again.
         yield* client.OpenList().pipe(
           Stream.retry(whileConnectionLost),
@@ -423,6 +463,19 @@ export class WindowClient extends Context.Service<
           }).pipe(Effect.catch(refused)),
         );
 
+      // Not in turn with the rest the user asked for: a change of the settings waits for no
+      // folder picker. A change the Host took ends what the frame said of an earlier one.
+      const changeBenchSettings = (change: BenchSettingsChange) =>
+        settingsInTurn.withPermit(
+          Effect.gen(function* () {
+            const { client } = yield* Deferred.await(connection);
+            yield* client.ChangeBenchSettings(change);
+            yield* SubscriptionRef.update(state, (current) =>
+              current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
+            );
+          }).pipe(Effect.catch(refused)),
+        );
+
       // A click on a notification opens the Session its tag stands for, in its turn among
       // what the user asked for, as the list holds it then; the Shell has brought the Window
       // to the front already. A tag of a Session the list does not hold opens nothing.
@@ -442,6 +495,8 @@ export class WindowClient extends Context.Service<
       return {
         state,
         inFront,
+        benchSettings,
+        changeBenchSettings,
         pickFolder,
         startSession,
         rename,

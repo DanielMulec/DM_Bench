@@ -8,7 +8,7 @@
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { SessionId, SessionItemId } from "@dm-bench/core/shapes";
+import { Allow, SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { DateTime, Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -3152,5 +3152,164 @@ describe("system notifications", () => {
     await expect
       .poll(notificationsAsked)
       .toEqual([await notificationOf(back, ended, "notification.finished", "site")]);
+  });
+});
+
+// The switch for notifications in the sidebar.
+const notificationsSwitchIn = (window: FrameLocator) =>
+  sidebarIn(window).getByRole("switch", { name: text("frame.notifications") });
+
+// Whether the Host has notifications on, as it tells DM Bench's own settings at a subscribe.
+const notificationsAtHost = async (host: RunningHost) => {
+  const head = await askHost(host, (client) => client.OpenBenchSettings().pipe(Stream.runHead));
+  return head._tag === "Some" ? head.value.notifications : undefined;
+};
+
+// Switches notifications as another Client does.
+const switchedByHost = (host: RunningHost, notifications: boolean) =>
+  askHost(host, (client) => client.ChangeBenchSettings({ notifications }));
+
+// Whether the switch shows notifications on, with the words that name its state for a screen
+// reader and on hover.
+const expectSwitchShows = async (window: FrameLocator, on: boolean) => {
+  const said = text(on ? "frame.notifications.on" : "frame.notifications.off");
+  const shown = notificationsSwitchIn(window);
+  if (on) {
+    await expect.element(shown).toBeChecked();
+  } else {
+    await expect.element(shown).not.toBeChecked();
+  }
+  await expect.element(shown).toHaveAccessibleDescription(said);
+  await expect.element(shown).toHaveAttribute("title", said);
+};
+
+describe("the switch for notifications", () => {
+  it("sits at the foot of the sidebar, on at first; it shows what the Host reports, also from another Client, and what was set after a reload and after the Host was stopped and started again", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { all, reload, window } = openWindow();
+
+    await expectSwitchShows(window, true);
+    const sidebar = all(`[aria-label="${text("frame.sidebar")}"]`)[0];
+    expect(sidebar?.lastElementChild?.querySelector("[role=switch]")).not.toBeNull();
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, false);
+    expect(await notificationsAtHost(host)).toBe(false);
+    await switchedByHost(host, true);
+    await expectSwitchShows(window, true);
+    await switchedByHost(host, false);
+    await expectSwitchShows(window, false);
+    await reload();
+    await expectSwitchShows(window, false);
+
+    await commands.stopHost(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    await reload();
+    await expectSwitchShows(window, false);
+    expect(await notificationsAtHost(back)).toBe(false);
+    // The Window follows the Host it reconnected to.
+    await commands.stopHost(back.url);
+    const again = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    await switchedByHost(again, true);
+    await expect.element(notificationsSwitchIn(window), { timeout: 10_000 }).toBeChecked();
+    await expectSwitchShows(window, true);
+  });
+
+  it("while off, asks the Shell's channel for no notification when a Turn ends or a Harness Request opens while the Window is not in front, and the marks still show; switched on again, the next ones are asked for", async () => {
+    const { host, inApp, inSite, window } = await twoSessionsInWindow({
+      recording: permissionAllowed,
+    });
+    const message = await commands.recordedMessage(permissionAllowed);
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, false);
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    setInFront(false);
+
+    const waiting = await playUntilIn(host, () => inSite)(requestWaiting);
+    await expect.element(markOfProject(window, "site", "frame.mark.waitingForUser")).toBeVisible();
+    await askHost(host, (client) =>
+      client.AnswerRequest({
+        sessionId: inSite,
+        itemId: requestsIn(waiting)[0]?.id ?? SessionItemId.make(""),
+        answer: new Allow(),
+      }),
+    );
+    const finished = await playUntilIn(host, () => inSite)(turnEnded);
+    await expect.element(markOfProject(window, "site", "frame.mark.finishedUnread")).toBeVisible();
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, true);
+    await sendIn(window, message);
+    await playUntilIn(host, () => inApp)(requestWaiting);
+    await buttonIn(window, "session.request.allow").click();
+    await playUntilIn(host, () => inApp)(turnEnded);
+
+    // Had the page asked for one while the switch was off, it would stand first.
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([
+        await notificationOf(host, inApp, "notification.waitingForUser", "app"),
+        await notificationOf(host, inApp, "notification.finished", "app"),
+      ]);
+  });
+
+  it("asks for nothing that waited while the Shell was still showing another, once notifications were switched off", async () => {
+    const { all, host, inApp, inSite, window } = await twoSessionsInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    await sendIn(window, message);
+    setInFront(false);
+    const held = Promise.withResolvers<void>();
+    shell.showing = held.promise;
+
+    await playUntilIn(host, () => inSite)(turnEnded);
+    const first = await notificationOf(host, inSite, "notification.finished", "site");
+    await expect.poll(notificationsAsked).toEqual([first]);
+    await playUntilIn(host, () => inApp)(turnEnded);
+    await expect
+      .poll(() => marksOf(all))
+      .toEqual({
+        [inSite]: shownMark("finishedUnread"),
+        [inApp]: shownMark("finishedUnread"),
+      });
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, false);
+    shell.showing = Promise.resolve();
+    held.resolve();
+    // A round trip to the Host, while the page takes the notification that waited.
+    await hostIdOf(host);
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, true);
+    const ended = await turnElsewhere(host, app);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([first, await notificationOf(host, ended, "notification.finished", "app")]);
+  });
+
+  it("a change that does not reach the Host leaves the switch as it was, and the frame says why", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { window } = openWindow();
+    await expectSwitchShows(window, true);
+
+    await commands.stopHost(host.url);
+    await notificationsSwitchIn(window).click();
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+    await expectSwitchShows(window, true);
   });
 });

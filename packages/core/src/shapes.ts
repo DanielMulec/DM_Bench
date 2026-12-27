@@ -23,9 +23,10 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * and last activity, version 14 each Session's state on its row: working, waiting for the user
  * with its oldest open Harness Request, or idle, version 15 renaming a Session, version 16
  * how and when a Session's newest Turn ended and when the user last saw it, on its row, and
- * telling the Host that a Session was seen.
+ * telling the Host that a Session was seen, version 17 DM Bench's own settings, with whether
+ * notifications are on, as a subscription of their own, and changing one.
  */
-export const connectionVersion = 16;
+export const connectionVersion = 17;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -751,6 +752,23 @@ export const ListUpdate = Schema.Union([
 ]);
 export type ListUpdate = typeof ListUpdate.Type;
 
+/**
+ * DM Bench's own settings, which the Host keeps for every Client alike: a device keeps no
+ * copy of its own that could differ (ADR 0005).
+ */
+export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand: unique symbol }>(
+  "BenchSettings",
+)({
+  /** Whether a Client asks for a system notification when a Turn ends or a Harness Request waits. */
+  notifications: Schema.Boolean,
+}) {}
+
+/** A change of DM Bench's own settings; what it does not name stays as it is. */
+export const BenchSettingsChange = Schema.Struct({
+  notifications: Schema.optionalKey(Schema.Boolean),
+});
+export type BenchSettingsChange = typeof BenchSettingsChange.Type;
+
 export class AccessRefused extends Schema.TaggedError<
   AccessRefused,
   { readonly brand: unique symbol }
@@ -938,4 +956,10 @@ export const HostRpcs = RpcGroup.make(
     payload: { sessionId: SessionId, endedTurn: Schema.NullOr(TurnId) },
     error: SessionNotFound,
   }),
+  // DM Bench's own settings, then again after every change of them, to every Client that
+  // subscribed.
+  Rpc.make("OpenBenchSettings", { success: BenchSettings, stream: true }),
+  // Changes DM Bench's own settings; what is not named stays. A value a setting already has
+  // changes nothing and tells nothing. It keeps no Receipt: asking it twice does no harm.
+  Rpc.make("ChangeBenchSettings", { payload: BenchSettingsChange.fields }),
 ).middleware(Access);
