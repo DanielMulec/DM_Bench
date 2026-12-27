@@ -1,8 +1,3 @@
-/**
- * shadcn/ui's Dropdown Menu on Base UI's Menu, in the Base UI style of variant A of the
- * session view's prototype: a trigger that opens a list of entries beside it, plain entries,
- * a destructive one, and a group of entries of which one is picked, under a label.
- */
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { ComponentProps } from "react";
 
@@ -10,6 +5,11 @@ import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 import { CheckIcon } from "./icons.ts";
 
+/**
+ * shadcn/ui's Dropdown Menu on Base UI's Menu, in the Base UI style of variant A of the
+ * session view's prototype: a trigger that opens a list of entries beside it, plain entries,
+ * a destructive one, and a group of entries of which one is picked, under a label.
+ */
 export const Menu = (props: ComponentProps<typeof MenuPrimitive.Root>) => (
   <MenuPrimitive.Root data-slot="menu" {...props} />
 );
