@@ -102,11 +102,17 @@ type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
  */
 const stopGrace = Duration.seconds(10);
 
+/**
+ * How long the Host's stop gives its running Turns to end once it handed them its stop, out of
+ * `stopGrace`: a Harness Adapter ends a stopped Turn within a limited time of its own, and the
+ * rest of `stopGrace` goes to closing what is left.
+ */
+const turnsStopWithin = Duration.seconds(6);
+
 // Hands the Host's stop to the Turn, unless its end is saved already: it ends the Harness's work
 // as the user's stop does, so that the Harness keeps in its conversation that its work was
 // stopped, and the Turn is left to the Host's next start.
-const stopForHost = (last: LastTurn) =>
-  Effect.flatMap(last.hostStopping, (runs) => (runs ? stopOnce(last) : Effect.void));
+const stopForHost = (last: LastTurn) => last.stopForHost(stopOnce(last));
 
 // Keeps the Session's fiber under its id from its start until it ends, unless a later fiber
 // of the Session took its place meanwhile.
@@ -229,8 +235,8 @@ interface LastTurn {
   readonly inputs: Queue.Queue<TurnInput>;
   /** Saves a further message open in the Turn, unless the Turn has ended or waits on a request. */
   readonly saveMessage: StartedTurn["saveMessage"];
-  /** Notes that the Host's stop stops the Turn. */
-  readonly hostStopping: StartedTurn["hostStopping"];
+  /** Hands the Turn the Host's stop, unless its end is saved already. */
+  readonly stopForHost: StartedTurn["stopForHost"];
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
@@ -468,7 +474,7 @@ export class Sending extends Context.Service<
       yield* Effect.addFinalizer(() =>
         Effect.forkDetach(
           Effect.andThen(
-            Effect.timeoutOption(stopTurnsForHost, stopGrace),
+            Effect.timeoutOption(stopTurnsForHost, turnsStopWithin),
             Scope.close(turnsScope, Exit.void),
           ),
         ).pipe(
@@ -637,10 +643,14 @@ export class Sending extends Context.Service<
           return;
         }
         const setTo = yield* settingsFor(message.sessionId);
-        // The Session's Harness Conversation on this Harness is resumed; a Session without
-        // one starts a new one.
+        // The Session's Harness Conversation on this Harness is resumed; a Session without one
+        // the Harness named, as one whose first Turn was cut before the Harness settled a place
+        // in it, starts a new one, so that each Turn names the conversation it ran on.
         const conversation = Option.getOrElse(
-          yield* records.conversationOf(message.sessionId, harness.id),
+          Option.filter(
+            yield* records.conversationOf(message.sessionId, harness.id),
+            (kept) => kept.conversationId !== null,
+          ),
           (): ConversationWrite => ({
             id: randomUUID(),
             harness: harness.id,
@@ -747,7 +757,7 @@ export class Sending extends Context.Service<
           fiber,
           inputs,
           saveMessage: started.saveMessage,
-          hostStopping: started.hostStopping,
+          stopForHost: started.stopForHost,
           answered: new Set(),
           stopping: false,
         });

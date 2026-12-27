@@ -320,6 +320,13 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
           ["hostStopped", "completed"],
         );
         assert.strictEqual(turns[1]?.conversation.conversationId, conversationOf(plainTextAnswer));
+        // The cut Turn keeps a Harness Conversation of its own, which the Harness never named.
+        const reopened = yield* wholeOf(back, sessionId);
+        assert.isNull(reopened.turns[0]?.conversation.conversationId ?? null);
+        assert.notStrictEqual(
+          reopened.turns[0]?.conversation.id,
+          reopened.turns[1]?.conversation.id,
+        );
       }),
   );
 

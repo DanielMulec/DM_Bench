@@ -58,23 +58,35 @@ describe("the guard of Claude Code's processes", () => {
   it("runs nothing of a command whose gate never opens, as when the Host is killed before it opened it", async () => {
     const marker = join(mkdtempSync(join(tmpdir(), "dm-bench-gate-test-")), "ran");
     const gated = spawn("/bin/sh", ["-c", gatedStart, "sh", "/usr/bin/touch", marker], {
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["ignore", "ignore", "ignore", "pipe"],
     });
 
-    gated.stdin.end();
+    gated.stdio[3]?.destroy();
     await signalOf(gated);
 
     assert.deepStrictEqual([gated.exitCode, existsSync(marker)], [1, false]);
   });
 
+  it("starts no command whose group a guard that is gone cannot answer for", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "dm-bench-gate-test-")), "ran");
+    const guard = startOrphanGuard();
+    guard.end();
+    await signalOf(guard.process);
+
+    const started = spawnGuarded("/usr/bin/touch", [marker], {}, guard);
+    await signalOf(started);
+
+    assert.deepStrictEqual([guard.runs(), started.exitCode, existsSync(marker)], [false, 1, false]);
+  });
+
   it("ends every group it watches once its input ends, as when the Host is gone", async () => {
     const guard = startOrphanGuard();
     const [first, second] = [sleeper(), sleeper()];
-    guard.watch(first.pid);
-    guard.watch(second.pid);
+    const answered = await Promise.all([guard.watch(first.pid), guard.watch(second.pid)]);
 
     guard.end();
 
+    assert.deepStrictEqual(answered, [true, true]);
     assert.deepStrictEqual(await Promise.all([signalOf(first), signalOf(second)]), [
       "SIGKILL",
       "SIGKILL",
@@ -84,8 +96,7 @@ describe("the guard of Claude Code's processes", () => {
   it("leaves a group it was told had ended alone, and ends itself", async () => {
     const guard = startOrphanGuard();
     const [released, watched] = [sleeper(), sleeper()];
-    guard.watch(released.pid);
-    guard.watch(watched.pid);
+    await Promise.all([guard.watch(released.pid), guard.watch(watched.pid)]);
     guard.release(released.pid);
 
     guard.end();
@@ -110,10 +121,10 @@ describe("the guard of Claude Code's processes", () => {
         "--input-type=module",
         "-e",
         `import { startOrphanGuard } from ${JSON.stringify(guardFile)};
+         process.stdin.resume();
          const guard = startOrphanGuard();
-         guard.watch(${watched.pid});
-         process.stdout.write("watching\\n");
-         process.stdin.resume();`,
+         await guard.watch(${watched.pid});
+         process.stdout.write("watching\\n");`,
       ],
       { stdio: ["pipe", "pipe", "inherit"] },
     );

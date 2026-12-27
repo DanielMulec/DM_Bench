@@ -449,7 +449,8 @@ export class Projects extends Context.Service<
       // The row and the clock are read under the list's lock, and the date only moves forward,
       // so that of two tellings the later one stands, in whichever order they are saved. A
       // telling of the Session as it was before its newest Turn ended sees nothing of that
-      // end, and changes nothing.
+      // end, and changes nothing; one that names that Turn has seen its end, also an end set at
+      // a time the clock has not reached, as a Turn cut by the Host's stop can be given.
       const seen = Effect.fn("Projects.seen")(function* (
         sessionId: SessionId,
         endedTurn: TurnId | null,
@@ -464,7 +465,7 @@ export class Projects extends Context.Service<
             if (row.value.turn_ended_id !== endedTurn) {
               return;
             }
-            const now = yield* Clock.currentTimeMillis;
+            const now = Math.max(yield* Clock.currentTimeMillis, row.value.turn_ended_at ?? 0);
             yield* Effect.orDie(
               sql`UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
                   WHERE id = ${sessionId}`,

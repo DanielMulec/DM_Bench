@@ -47,12 +47,15 @@ const capped = (detail: string, limit = detailLimit): string => {
   return `${firstHalfAtEnd.test(kept) ? kept.slice(0, -1) : kept}${cutMark}`;
 };
 
+// The most of an edit's side, so that both sides and the line between them fit the limit.
+const sideLimit = Math.floor((detailLimit - 1) / 2);
+
 // An edit's change, each side cut to half the limit, so that a long old text never hides the
 // new one.
 const editDetail = (oldText: string, newText: string): string =>
   [
-    capped(prefixedLines("- ", oldText).join("\n"), detailLimit / 2),
-    capped(prefixedLines("+ ", newText).join("\n"), detailLimit / 2),
+    capped(prefixedLines("- ", oldText).join("\n"), sideLimit),
+    capped(prefixedLines("+ ", newText).join("\n"), sideLimit),
   ]
     .filter((side) => side !== "")
     .join("\n");

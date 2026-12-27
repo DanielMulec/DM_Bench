@@ -118,7 +118,9 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-// Kills the process and waits until it has ended, a limited time only.
+// Kills the process and waits until it has ended, a limited time only; a process that did not
+// end in that time stops the journey, which reads the Data Folder again only once its Host
+// is gone.
 const killed = (child: ChildProcess) =>
   Effect.callback<void>((resume) => {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -129,7 +131,15 @@ const killed = (child: ChildProcess) =>
     child.once("exit", onExit);
     child.kill("SIGKILL");
     return Effect.sync(() => child.off("exit", onExit));
-  }).pipe(Effect.timeoutOption("10 seconds"), Effect.asVoid);
+  }).pipe(
+    Effect.timeoutOption("10 seconds"),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.die(new Error(`The Host program ${child.pid} did not end.`)),
+        onSome: () => Effect.void,
+      }),
+    ),
+  );
 
 // The address the Host program gives out, or its end before it gave one out.
 const addressOf = (child: ChildProcess) =>
@@ -296,7 +306,7 @@ const cutTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
     ],
     [
       "the cut Turn ends where its last activity was saved, within seconds of the cut",
-      endedAt >= millisOf(cutTurn?.startedAt) && endedAt - result.cutAt < 15_000,
+      endedAt >= millisOf(cutTurn?.startedAt) && Math.abs(endedAt - result.cutAt) < 15_000,
     ],
   ];
 };

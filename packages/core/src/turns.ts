@@ -101,15 +101,14 @@ export interface StartedTurn {
    */
   readonly saveMessage: (message: ItemWrite) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /**
-   * Notes that the Host's stop is about to stop the Turn, before it hands the Turn the stop:
-   * the end the Harness reports as interrupted then is no end of the Turn's. What the Harness
-   * reports until then is saved, the place to resume its Harness Conversation at among it, and
-   * the Turn stays open, to be ended as cut at the Host's next start, as a Turn the stop did
-   * not reach in time is. Any other end the Harness reports is the Turn's own. False when the
-   * Turn's end is saved already, as while its Harness Adapter stops what it ran: such a Turn
-   * takes no stop.
+   * Hands the Turn the Host's stop with `handTheStop`, unless the Turn's end is saved already,
+   * as while its Harness Adapter stops what it ran, in one step with that check. The end the
+   * Harness reports as interrupted then is no end of the Turn's: what the Harness reports
+   * until then is saved, the place to resume its Harness Conversation at among it, and the
+   * Turn stays open, to be ended as cut at the Host's next start, as a Turn the stop did not
+   * reach in time is. Any other end the Harness reports is the Turn's own.
    */
-  readonly hostStopping: Effect.Effect<boolean>;
+  readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
 }
 
 /** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
@@ -207,8 +206,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
         // The Host's stop cut the Turn: it stays open, with the usage the Harness reported.
         if (hostStopping && reported.reason === "interrupted") {
           cutByHost = true;
-          if (reported.usage !== null) {
-            turn = { ...turn, usage: combinedUsage(heldEnd?.usage ?? null, reported.usage) };
+          const usage = combinedUsage(heldEnd?.usage ?? null, reported.usage);
+          if (usage !== null) {
+            turn = { ...turn, usage };
             turnChanged = true;
           }
           return saveChanged;
@@ -334,12 +334,17 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
     }
   });
 
-  const noteHostStopping = saving.withPermit(
-    Effect.sync(() => {
-      hostStopping = turn.end === null;
-      return hostStopping;
-    }),
-  );
+  // Under the permit of `saving`, so that no end is saved between the check and the stop.
+  const stopForHost = (handTheStop: Effect.Effect<void>) =>
+    saving.withPermit(
+      Effect.suspend(() => {
+        if (turn.end !== null) {
+          return Effect.void;
+        }
+        hostStopping = true;
+        return handTheStop;
+      }),
+    );
 
-  return { run: runIt, saveMessage, hostStopping: noteHostStopping } satisfies StartedTurn;
+  return { run: runIt, saveMessage, stopForHost } satisfies StartedTurn;
 });
