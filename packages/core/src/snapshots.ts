@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Option, Semaphore } from "effect";
-import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { NoSnapshot } from "./shapes.ts";
 import type { SnapshotOutcome, SnapshotTaken, TurnChanges } from "./shapes.ts";
@@ -9,6 +10,14 @@ import type { SnapshotPlace } from "./snapshots/capture.ts";
 export type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
 
 const snapshotIndexFolder = "snapshot-indexes";
+
+const physicalPathOf = (folder: string): string => {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
+};
 
 const listBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
   changesBetween(folder, before, after).pipe(
@@ -43,15 +52,16 @@ export class Snapshots extends Context.Service<
     Layer.effect(
       Snapshots,
       Effect.sync(() => {
-        const indexFolder = join(dataFolder, snapshotIndexFolder);
+        const indexFolder = join(resolve(dataFolder), snapshotIndexFolder);
         const inOrder = new Map<string, Semaphore.Semaphore>();
         const permitFor = (folder: string) => {
-          const known = inOrder.get(folder);
+          const physical = physicalPathOf(folder);
+          const known = inOrder.get(physical);
           if (known !== undefined) {
             return known;
           }
           const made = Semaphore.makeUnsafe(1);
-          inOrder.set(folder, made);
+          inOrder.set(physical, made);
           return made;
         };
 
@@ -68,6 +78,11 @@ export class Snapshots extends Context.Service<
                   Effect.as(
                     Effect.logWarning("A Snapshot could not be captured.", failed),
                     new NoSnapshot({ reason: failed.missing ? "gitMissing" : "failed" }),
+                  ),
+                IndexFileFailed: (failed) =>
+                  Effect.as(
+                    Effect.logWarning("A Snapshot could not be captured.", failed),
+                    new NoSnapshot({ reason: "failed" }),
                   ),
               }),
             ),

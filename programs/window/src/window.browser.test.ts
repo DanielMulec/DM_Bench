@@ -3833,8 +3833,7 @@ const turnChangingFiles = async (files: Readonly<Record<string, string>>, change
   const host = await startHost();
   const [session] = await startSessions(host, [folder]);
   const sessionId = () => session?.id ?? SessionId.make("");
-  const address = addressOf(await hostIdOf(host), sessionId());
-  const opened = openWindow(address, 900);
+  const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900);
   await expect.element(messageBoxIn(opened.window)).toBeVisible();
   await setAsRecorded(host, sessionId(), opened.window);
   await sendIn(opened.window, await commands.recordedMessage());
@@ -3842,7 +3841,7 @@ const turnChangingFiles = async (files: Readonly<Record<string, string>>, change
   await commands.changeRepository(folder, changes);
   const playUntil = playUntilIn(host, sessionId);
   await playUntil((saved) => (saved.turns[0]?.changes ?? null) !== null);
-  return { ...opened, address, folder, host };
+  return { ...opened, folder, host };
 };
 
 const changesCardIn = (window: FrameLocator, files: string | RegExp) =>
@@ -3891,9 +3890,10 @@ describe("the card of the files a Turn changed", () => {
     // The card follows the answer and the Turn's end in the conversation.
     expect(all("[data-turn]").at(-1)?.lastElementChild?.getAttribute("aria-label")).toBe(head);
 
+    const addressBefore = address();
     await card.getByRole("listitem").first().click();
     expect(fileRowsOf(all, head)).toHaveLength(4);
-    expect(address).toContain("session=");
+    expect(address()).toBe(addressBefore);
     await card
       .getByRole("button", { name: text("session.changes.showMore", { count: "2" }) })
       .click();
@@ -3925,7 +3925,10 @@ describe("the card of the files a Turn changed", () => {
   });
 
   it("shows no card under a Turn that changed nothing", async () => {
-    const { window } = await turnChangingFiles({ "a.txt": "a\n" }, {});
+    const { reload, window } = await turnChangingFiles({ "a.txt": "a\n" }, {});
+
+    // After a reload the page holds the Session as saved, with the Turn's empty list.
+    await reload();
 
     await expect.element(answerIn(window)).toBeVisible();
     expect(changesCardIn(window, /files? changed/u).query()).toBeNull();

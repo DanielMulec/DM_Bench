@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 // The journeys' own `git` names no repository of the program that runs them, as a hook that
 // runs them would, and reads neither the user's nor the system's settings.
@@ -21,7 +21,12 @@ const gitEnvironment = {
 };
 
 const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, { cwd: folder, env: gitEnvironment, encoding: "utf8" });
+  execFileSync("git", args, {
+    cwd: folder,
+    env: gitEnvironment,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
 
 // The repositories this file made; no other folder is changed or removed.
 const made = new Set<string>();
@@ -34,7 +39,29 @@ export interface FileChanges {
   readonly remove?: ReadonlyArray<string>;
 }
 
+// A path a journey names is refused unless it stays inside the repository.
+const inside = (folder: string, path: string): string => {
+  const whole = resolve(folder, path);
+  const gitFolder = join(folder, ".git");
+  if (
+    !whole.startsWith(`${folder}${sep}`) ||
+    whole === gitFolder ||
+    whole.startsWith(`${gitFolder}${sep}`)
+  ) {
+    throw new Error(`${path} is no path inside the repository's work tree.`);
+  }
+  return whole;
+};
+
 const apply = (folder: string, changes: FileChanges) => {
+  const paths = [
+    ...Object.keys(changes.write ?? {}),
+    ...(changes.binary ?? []),
+    ...(changes.remove ?? []),
+  ];
+  for (const path of paths) {
+    inside(folder, path);
+  }
   for (const [path, content] of Object.entries(changes.write ?? {})) {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
     writeFileSync(join(folder, path), content);
@@ -53,6 +80,9 @@ const apply = (folder: string, changes: FileChanges) => {
  * folder of that name inside it when `name` is given, so that its Project has that name.
  */
 const makeRepository = (files: Readonly<Record<string, string>>, name?: string): string => {
+  if (name !== undefined && !/^[\w.-]+$/u.test(name)) {
+    throw new Error(`${name} is no name of one folder.`);
+  }
   const throwaway = mkdtempSync(join(tmpdir(), "dm-bench-window-repository-"));
   const folder = name === undefined ? throwaway : join(throwaway, name);
   mkdirSync(folder, { recursive: true });

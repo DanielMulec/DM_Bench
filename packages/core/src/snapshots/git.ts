@@ -1,12 +1,12 @@
 import { Data, Effect } from "effect";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 
-/** `git` did not run, or ended in failure. */
+/** `git` did not run, ended in failure, or printed what DM Bench cannot read. */
 export class GitFailed extends Data.TaggedError("GitFailed")<{
   readonly args: ReadonlyArray<string>;
   /** Whether no `git` was found on the search path. */
   readonly missing: boolean;
-  /** The exit code, or null when `git` did not run or was ended by a signal. */
+  /** The exit code, or null when `git` did not run, was ended by a signal or by its limit. */
   readonly code: number | null;
   readonly stderr: string;
 }> {}
@@ -32,11 +32,13 @@ const benchIdentity = { name: "DM Bench", email: "dm-bench@localhost" };
 // Git takes these from the environment ahead of the folder it runs in
 // (https://git-scm.com/docs/git#_environment_variables); a Host started inside a hook of
 // another repository would otherwise capture that one.
-const callersOwn = (name: string) => name.startsWith("GIT_");
+const namesARepositoryOfTheCallers = (name: string) => name.startsWith("GIT_");
 
-const environment = (own: Readonly<Record<string, string>>) => ({
+const environment = (index: string | undefined) => ({
   ...Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !callersOwn(name) && name !== "LC_ALL"),
+    Object.entries(process.env).filter(
+      ([name]) => !namesARepositoryOfTheCallers(name) && name !== "LC_ALL",
+    ),
   ),
   LC_ALL: "C",
   GIT_AUTHOR_NAME: benchIdentity.name,
@@ -44,43 +46,93 @@ const environment = (own: Readonly<Record<string, string>>) => ({
   GIT_COMMITTER_NAME: benchIdentity.name,
   GIT_COMMITTER_EMAIL: benchIdentity.email,
   GIT_TERMINAL_PROMPT: "0",
-  ...own,
+  ...(index === undefined ? null : { GIT_INDEX_FILE: index }),
 });
 
 const outputLimit = 64 * 1024 * 1024;
+const runsAtMost = "1 minute";
+
+/** What one `git` run is handed beside its arguments. */
+export interface GitRun {
+  /** The index file it uses in place of the repository's own. */
+  readonly index?: string;
+  /** What it reads on its standard input. */
+  readonly input?: string;
+}
 
 /**
- * Runs `git` in the folder with the arguments and answers what it printed. `index` names the
- * index file it uses in place of the repository's own. An interrupt ends the process.
+ * Runs `git` in the folder with the arguments and answers what it printed. It is ended, with
+ * every process it started, after a minute, when it prints more than 64 MB, or when the caller
+ * is interrupted, and the run ends only once it has.
  */
 export const git = (
   folder: string,
   args: ReadonlyArray<string>,
-  index?: string,
+  run: GitRun = {},
 ): Effect.Effect<string, GitFailed> =>
   Effect.callback<string, GitFailed>((resume) => {
-    const child = execFile(
-      "git",
-      ["-C", folder, ...settings, ...args],
-      {
-        env: environment(index === undefined ? {} : { GIT_INDEX_FILE: index }),
-        maxBuffer: outputLimit,
-        encoding: "utf8",
-      },
-      (error, stdout, stderr) => {
-        if (error === null) {
-          resume(Effect.succeed(stdout));
-          return;
-        }
-        const code = typeof error.code === "number" ? error.code : null;
-        resume(
-          Effect.fail(
-            new GitFailed({ args, missing: error.code === "ENOENT", code, stderr: stderr.trim() }),
-          ),
-        );
-      },
-    );
-    return Effect.sync(() => {
-      child.kill("SIGKILL");
+    const child = spawn("git", ["-C", folder, ...settings, ...args], {
+      env: environment(run.index),
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
     });
-  });
+    const out: Array<Buffer> = [];
+    const err: Array<Buffer> = [];
+    let printed = 0;
+    let ended = false;
+    const endAll = () => {
+      if (!ended && child.pid !== undefined) {
+        ended = true;
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      }
+    };
+    const exited = new Promise<void>((settled) => {
+      child.once("close", () => settled());
+      child.once("error", () => settled());
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      printed += chunk.length;
+      out.push(chunk);
+      if (printed > outputLimit) {
+        endAll();
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.stdin.on("error", () => {});
+    child.stdin.end(run.input ?? "");
+    let answered = false;
+    const answer = (effect: Effect.Effect<string, GitFailed>) => {
+      if (!answered) {
+        answered = true;
+        resume(effect);
+      }
+    };
+    const failed = (missing: boolean, code: number | null) =>
+      Effect.fail(
+        new GitFailed({ args, missing, code, stderr: Buffer.concat(err).toString("utf8").trim() }),
+      );
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      answer(failed(error.code === "ENOENT", null));
+    });
+    child.once("close", (code) => {
+      answer(
+        code === 0 && !ended
+          ? Effect.succeed(Buffer.concat(out).toString("utf8"))
+          : failed(false, ended ? null : code),
+      );
+    });
+    return Effect.promise(() => {
+      endAll();
+      return exited;
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: runsAtMost,
+      orElse: () =>
+        Effect.fail(new GitFailed({ args, missing: false, code: null, stderr: "Ran a minute." })),
+    }),
+  );

@@ -537,6 +537,7 @@ describe("the Window's states, in Light and Dark", () => {
       name: text("session.changes.showMore", { count: "3" }),
     });
     await expect.element(showMore).toBeVisible();
+    await userEvent.unhover(showMore);
     await shoot(opened, "26-changes-card");
     await showMore.click();
     const showLess = opened.window.getByRole("button", { name: text("session.changes.showLess") });

@@ -50,7 +50,12 @@ const testsGitEnvironment = {
 };
 
 const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, { cwd: folder, env: testsGitEnvironment, encoding: "utf8" });
+  execFileSync("git", args, {
+    cwd: folder,
+    env: testsGitEnvironment,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
 
 /** A repository in a throwaway folder, with the files given in its one commit. */
 const repository = (files: Readonly<Record<string, string | Uint8Array>>, commit = true) =>
@@ -407,7 +412,7 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
   );
 
   it.effect(
-    "leaves no index file of its own in the Data Folder, also after a capture that failed, and the Turn runs and records that it failed",
+    "leaves no index file of its own in the Data Folder, also after a capture that failed; the Turn runs, records that it failed, and tries its second Snapshot",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
@@ -415,20 +420,77 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
         writeFileSync(unreadable, "no one may read this\n");
         chmodSync(unreadable, 0o000);
 
-        const { dataFolder, turn } = yield* turnIn(folder, () => {}, { listed: false });
-        chmodSync(unreadable, 0o644);
+        const { dataFolder, turn } = yield* turnIn(folder, () => chmodSync(unreadable, 0o644));
         const taken = yield* turnIn(folder, () => {
           writeFileSync(join(folder, "n.txt"), "new\n");
         });
 
         assert.strictEqual(turn?.end?.reason, "completed");
         assert.deepStrictEqual(turn?.snapshots?.before, new NoSnapshot({ reason: "failed" }));
-        assert.isNull(turn?.snapshots?.after ?? null);
+        assert.strictEqual(turn?.snapshots?.after?._tag, "SnapshotTaken");
         assert.isNull(turn?.changes ?? null);
+        assert.deepStrictEqual(listOf(taken.turn), [["n.txt", "new", 1, 0]]);
         for (const data of [dataFolder, taken.dataFolder]) {
           const indexes = join(data, "snapshot-indexes");
           assert.deepStrictEqual(existsSync(indexes) ? readdirSync(indexes) : [], []);
         }
+      }),
+  );
+
+  it.effect(
+    "a file in the Data Folder where the index files go gives no Snapshot, and the Turn runs as always",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
+        writeFileSync(join(dataFolder, "snapshot-indexes"), "in the way\n");
+
+        const { turn } = yield* turnIn(folder, () => {}, { dataFolder });
+
+        assert.strictEqual(turn?.end?.reason, "completed");
+        assert.deepStrictEqual(turn?.snapshots?.before, new NoSnapshot({ reason: "failed" }));
+        assert.isNull(turn?.changes ?? null);
+      }),
+  );
+
+  it.effect("lists a tracked file the repository's index assumes unchanged", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+      gitIn(folder, "update-index", "--assume-unchanged", "a.txt");
+      const before = repositoryState(folder);
+
+      const { turn } = yield* turnIn(folder, () => {
+        writeFileSync(join(folder, "a.txt"), "one\ntwo\nthree\nfour\n");
+      });
+
+      assert.deepStrictEqual(listOf(turn), [["a.txt", "changed", 1, 0]]);
+      assert.strictEqual(repositoryState(folder).index, before.index);
+    }),
+  );
+
+  it.effect(
+    "a stop sent as the Turn starts, while its first Snapshot is taken, ends it with its list",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
+        const client = yield* connect(yield* hostOn(dataFolder, replayRecording(stoppedTurn)));
+        const sessionId = yield* startSession(client, folder, stoppedTurn);
+        const follower = yield* follow(client, sessionId);
+        const [message = ""] = recordedMessages(stoppedTurn);
+
+        yield* client.SendMessage({
+          sessionId,
+          itemId: SessionItemId.make(randomUUID()),
+          text: message,
+        });
+        yield* client.StopTurn({ sessionId });
+        yield* playUntil(follower, ended);
+        yield* untilAfterSnapshot(follower);
+
+        const turn = lastTurn(follower.updates);
+        assert.strictEqual(turn?.end?.reason, "interrupted");
+        assert.deepStrictEqual(listOf(turn), []);
       }),
   );
 

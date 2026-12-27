@@ -25,7 +25,13 @@ import type {
   TurnWrite,
 } from "./session-records/changes.ts";
 import { TurnSnapshots, TurnUsage } from "./shapes.ts";
-import type { SessionId, SessionItemId, StopReason, TurnEndReason } from "./shapes.ts";
+import type {
+  SessionId,
+  SessionItemId,
+  SnapshotOutcome,
+  StopReason,
+  TurnEndReason,
+} from "./shapes.ts";
 
 const textSaveInterval = Duration.millis(400);
 
@@ -124,6 +130,9 @@ export interface StartedTurn {
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
 }
+
+const secondIsWorthTrying = (before: SnapshotOutcome | undefined): before is SnapshotOutcome =>
+  before !== undefined && (before._tag === "SnapshotTaken" || before.reason === "failed");
 
 /** Starts a Turn: what it holds, from the moment its message is saved, and how it runs. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
@@ -315,21 +324,23 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRun) {
   });
 
   const captureBefore = Effect.flatMap(snapshots.capture(placeOf("before")), (before) =>
-    Effect.sync(() => {
-      turn = { ...turn, snapshots: new TurnSnapshots({ before, after: null }) };
-      turnChanged = true;
-    }),
+    saving.withPermit(
+      Effect.sync(() => {
+        turn = { ...turn, snapshots: new TurnSnapshots({ before, after: null }) };
+        turnChanged = true;
+      }),
+    ),
   );
 
   const captureAfter = Effect.uninterruptible(
     Effect.gen(function* () {
       const before = turn.snapshots?.before;
-      if (before?._tag !== "SnapshotTaken" || turn.end === null || cutByHost) {
+      if (!secondIsWorthTrying(before) || turn.end === null || cutByHost) {
         return;
       }
       const after = yield* snapshots.capture(placeOf("after"));
       const changes =
-        after._tag === "SnapshotTaken"
+        after._tag === "SnapshotTaken" && before._tag === "SnapshotTaken"
           ? Option.getOrNull(
               yield* snapshots.changesBetween(run.start.workingFolder, before, after),
             )

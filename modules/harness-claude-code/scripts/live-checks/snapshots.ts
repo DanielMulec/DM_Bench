@@ -30,7 +30,12 @@ const gitNamingNoOtherRepository = {
 };
 
 const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, { cwd: folder, env: gitNamingNoOtherRepository, encoding: "utf8" });
+  execFileSync("git", args, {
+    cwd: folder,
+    env: gitNamingNoOtherRepository,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
 
 const repositoryStateBesideDmBenchsRefs = (folder: string) => ({
   index: readFileSync(join(folder, ".git", "index")).toString("base64"),

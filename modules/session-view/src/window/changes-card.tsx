@@ -23,7 +23,7 @@ const FileRow = ({ file }: { readonly file: ChangedFile }) => {
   const { folder, name } = pathParts(file.path);
   const mark = markOf(file);
   return (
-    <li className="flex min-h-9 w-full items-center gap-2 px-3.5 text-left text-[13px] max-md:min-h-11">
+    <li className="flex min-h-9 w-full items-center gap-2 px-3.5 text-left text-[13px] hover:bg-muted/50 max-md:min-h-11">
       <span className="min-w-0 truncate">
         <span className="text-muted-foreground">{folder}</span>
         {name}
