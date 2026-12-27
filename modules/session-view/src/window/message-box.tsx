@@ -1,14 +1,3 @@
-/**
- * The message box, as variant A of the session view's prototype draws it: a rounded card that
- * floats at the foot of the column, with the ring of the interface while it has the focus, a
- * field that grows with its text, and under it the Permission Mode and Plan at its start and
- * the Harness Options and a round Send at its end, wrapping onto a second line where the
- * column is narrow. While a Turn runs and nothing is written, Stop takes Send's place; once
- * something is written, it stands beside Send. Send is greyed out while there is nothing to
- * send, or while the message is held, for the reason said above the box. While a Turn runs,
- * what the Session is set to is greyed out, with the reason on hover, and above the box once
- * the user reaches for it.
- */
 import { text } from "@dm-bench/core/texts";
 import type { HarnessDescription, SettingsChange, SettingsOfSession } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
@@ -18,8 +7,6 @@ import type { KeyboardEvent, ReactNode } from "react";
 
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 
-// The words in the empty field: the Harness's name, and while a Turn runs that takes a
-// message, that it takes one.
 const placeholderOf = (harness: HarnessDescription | null, running: boolean): string => {
   if (harness === null) {
     return text("session.messageBox");
@@ -29,11 +16,7 @@ const placeholderOf = (harness: HarnessDescription | null, running: boolean): st
     : text("session.messageBox.placeholder", { harness: harness.name });
 };
 
-/**
- * A group of the controls of what the Session is set to: while they are locked, the reason
- * shows on hover over them, and reaching for one of them says it above the box.
- */
-const SettingsGroup = ({
+const LockableSettingsGroup = ({
   lockedBecause,
   onReach,
   children,
@@ -51,10 +34,6 @@ const SettingsGroup = ({
   </div>
 );
 
-/**
- * Send and Stop: Stop while a Turn runs, in Send's place while nothing is written and beside
- * it once something is.
- */
 const SendOrStop = ({
   empty,
   running,
@@ -63,7 +42,6 @@ const SendOrStop = ({
 }: {
   readonly empty: boolean;
   readonly running: boolean;
-  /** Whether what is written can be sent now. */
   readonly sendable: boolean;
   readonly onStop: () => void;
 }) => (
@@ -96,6 +74,13 @@ const SendOrStop = ({
   </>
 );
 
+/**
+ * The message box of Variant A, with the controls of what the Session is set to. While a Turn
+ * runs, Stop shows, in Send's place while nothing is written. Send is disabled while nothing
+ * is written, while the message is `held`, whose reason shows above the box, and while
+ * `settling`. While a Turn runs, what the Session is set to is locked, with the reason on
+ * hover, and above the box once the user reaches for it.
+ */
 export const MessageBox = ({
   draft,
   harness,
@@ -124,15 +109,13 @@ export const MessageBox = ({
 }) => {
   const empty = draft.trim().length === 0;
   const lockedBecause = running ? text("session.settings.turnRunning") : undefined;
-  // Whether the user reached for a control that the running Turn locks; forgotten once the
-  // Turn has ended.
-  const [reached, setReached] = useState(false);
-  if (reached && !running) {
-    setReached(false);
+  const [reachedLockedControl, setReachedLockedControl] = useState(false);
+  if (reachedLockedControl && !running) {
+    setReachedLockedControl(false);
   }
   const controls =
     settings === undefined ? undefined : { shown: settings, lockedBecause, onChange: onSettings };
-  const said = held ?? (reached ? lockedBecause : undefined);
+  const said = held ?? (reachedLockedControl ? lockedBecause : undefined);
   return (
     <>
       {said === undefined ? null : (
@@ -155,15 +138,21 @@ export const MessageBox = ({
           className="flex min-w-0 flex-wrap items-center gap-0.5 px-2 pb-2"
         >
           {controls === undefined ? null : (
-            <SettingsGroup lockedBecause={lockedBecause} onReach={() => setReached(true)}>
+            <LockableSettingsGroup
+              lockedBecause={lockedBecause}
+              onReach={() => setReachedLockedControl(true)}
+            >
               <ModeControls {...controls} />
-            </SettingsGroup>
+            </LockableSettingsGroup>
           )}
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
             {controls === undefined ? null : (
-              <SettingsGroup lockedBecause={lockedBecause} onReach={() => setReached(true)}>
+              <LockableSettingsGroup
+                lockedBecause={lockedBecause}
+                onReach={() => setReachedLockedControl(true)}
+              >
                 <OptionControls {...controls} />
-              </SettingsGroup>
+              </LockableSettingsGroup>
             )}
             <SendOrStop
               empty={empty}
