@@ -51,9 +51,7 @@ const overTheLineLimit = [
   "modules/harness-*/src/recordings.ts",
   "modules/harness-*/src/translation.ts",
 ];
-const commentsNotYetCleanInCore: ReadonlyArray<string> = [
-  "packages/core/src/database/migrations.ts",
-];
+const commentsNotYetCleanInCore: ReadonlyArray<string> = [];
 const commentsNotYetCleanInHarness: ReadonlyArray<string> = [
   "modules/harness-*/scripts/cut-journey.ts",
   "modules/harness-*/scripts/journey.ts",
