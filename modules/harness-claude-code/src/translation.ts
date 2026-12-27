@@ -30,6 +30,7 @@ import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 import { createHash } from "node:crypto";
 
+import { fileChangeOf } from "./file-change.ts";
 import { permissionDetailOf } from "./permission-detail.ts";
 import { ResumePosition } from "./resume-position.ts";
 
@@ -160,11 +161,12 @@ const userRequestOf = (ask: ToolAsk, toolCall: SessionItemId): Question | PlanAp
 const answeredRequest = (request: AskedRequest, answer: RequestAnswer | null): AskedRequest => {
   switch (request._tag) {
     case "Permission": {
-      const { asked, blockedPath, detail, reason, sentence, tool, toolCall } = request;
+      const { asked, blockedPath, change, detail, reason, sentence, tool, toolCall } = request;
       return new Permission({
         tool,
         asked,
         detail,
+        change,
         toolCall,
         sentence,
         reason,
@@ -480,6 +482,7 @@ export class Translation {
         tool: ask.tool,
         asked,
         detail: permissionDetailOf(ask.tool, ask.input),
+        change: fileChangeOf(ask.tool, ask.input),
         toolCall,
         sentence: presentOrNull(ask.title),
         reason: presentOrNull(ask.decisionReason),

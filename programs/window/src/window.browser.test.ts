@@ -1462,7 +1462,7 @@ const openRequestIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   requestsIn(saved).find((item) => item.closing === null);
 
 describe("questions and plan approvals in the session view", () => {
-  it("shows every question on one card with header, options and descriptions; Send waits for an answer to each, and the question stays with its answers", async () => {
+  it("shows one question at a time with its number, options and descriptions; Next goes on once it has an answer, Send on the last sends one for each, and the question stays with its answers", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: questionAnswered });
     await sendIn(window, await commands.recordedMessage(questionAnswered));
     await messageBoxIn(window).fill("The next thing to do");
@@ -1470,40 +1470,65 @@ describe("questions and plan approvals in the session view", () => {
     await playUntil(requestWaiting);
 
     const card = requestCardIn(window);
+    const questionIn = (question: string) =>
+      card.getByRole("group", { name: question, exact: false });
+    const numbered = (number: string) =>
+      card.getByText(text("session.request.questionNumber", { number, count: "3" }));
     await expect.element(card).toBeVisible();
     expect(messageBoxIn(window).query()).toBeNull();
-    for (const header of ["Drink", "Snacks", "Cup"]) {
-      await expect.element(card.getByText(header, { exact: true })).toBeVisible();
-    }
-    await expect
-      .element(card.getByRole("group", { name: "Which drink would you like?", exact: false }))
-      .toBeVisible();
-    await expect.element(card.getByText("A slice of cake")).toBeVisible();
-    await expect.element(card.getByText(text("session.request.severalAllowed"))).toBeVisible();
-    // A question that allows one option offers it as one choice of a group, one that allows
-    // several as boxes to tick.
-    await expect.element(optionIn(window, "Tea", "radio")).toBeVisible();
-    await expect.element(optionIn(window, "Biscuits", "checkbox")).toBeVisible();
-    const send = buttonIn(window, "session.request.sendAnswers");
-    await expect.element(send).toBeDisabled();
+    await expect.element(numbered("1")).toBeVisible();
+    await expect.element(questionIn("Which drink would you like?")).toBeVisible();
+    await expect.element(card.getByText("A cup of tea")).toBeVisible();
+    // The other questions wait for their turn.
+    expect(questionIn("Which snacks would you like?").query()).toBeNull();
+    expect(buttonIn(window, "session.request.previous").query()).toBeNull();
+    expect(buttonIn(window, "session.request.sendAnswers").query()).toBeNull();
+    const next = buttonIn(window, "session.request.next");
+    // The options of a question that still wants an answer it was asked for.
+    const marked = () => all("[data-slot=choice][data-invalid]").length;
+    // Next without an answer stays on the question, and marks its options.
+    await next.click();
+    await expect.element(numbered("1")).toBeVisible();
+    await expect.poll(marked).toBe(2);
     // Nothing goes on while the request waits, also under Full access.
     expect(turnEnded(await playUntil(requestWaiting))).toBe(false);
 
     await optionIn(window, "Coffee", "radio").click();
+    expect(marked()).toBe(0);
     await optionIn(window, "Tea", "radio").click();
+    await next.click();
+    await expect.element(numbered("2")).toBeVisible();
+    await expect.element(card.getByText("A slice of cake")).toBeVisible();
+    // A question that allows one option offers it as one choice of a group, one that allows
+    // several as boxes to tick.
+    await expect.element(optionIn(window, "Biscuits", "checkbox")).toBeVisible();
     await optionIn(window, "Biscuits", "checkbox").click();
     await optionIn(window, "Fruit", "checkbox").click();
     await optionIn(window, "Cake", "checkbox").click();
     await optionIn(window, "Fruit", "checkbox").click();
+    await next.click();
+
+    await expect.element(numbered("3")).toBeVisible();
+    const send = buttonIn(window, "session.request.sendAnswers");
     await optionIn(window, "Mug", "radio").click();
-    await expect.element(send).toBeEnabled();
     // An own answer takes the place of the option picked.
     await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
     await expect.element(optionIn(window, "Mug", "radio")).not.toBeChecked();
+    // Previous goes back with the answers given kept; words of whitespace alone are no answer.
+    await buttonIn(window, "session.request.previous").click();
+    await expect.element(optionIn(window, "Cake", "checkbox")).toBeChecked();
+    await buttonIn(window, "session.request.previous").click();
+    await expect.element(optionIn(window, "Tea", "radio")).toBeChecked();
     await ownAnswerIn(window, "Which drink would you like?").fill("   ");
-    await expect.element(send).toBeDisabled();
+    await next.click();
+    await expect.element(numbered("1")).toBeVisible();
+    await expect.poll(marked).toBe(2);
     await optionIn(window, "Tea", "radio").click();
-    await expect.element(send).toBeEnabled();
+    await next.click();
+    await next.click();
+    await expect
+      .element(ownAnswerIn(window, "Which cup would you like?"))
+      .toHaveValue("A tall glass");
     await send.click();
     const finished = await playUntil(turnEnded);
 
@@ -1573,8 +1598,10 @@ describe("questions and plan approvals in the session view", () => {
 
     await expect.element(requestCardIn(window)).toBeVisible();
     await optionIn(window, "Tea", "radio").click();
+    await buttonIn(window, "session.request.next").click();
     await optionIn(window, "Biscuits", "checkbox").click();
     await optionIn(window, "Cake", "checkbox").click();
+    await buttonIn(window, "session.request.next").click();
     await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
     await buttonIn(window, "session.request.sendAnswers").click();
     const finished = await playUntil(turnEnded);
@@ -1939,6 +1966,22 @@ const declaredNames = (
   option: "model" | "thinkingLevel",
 ) => told.declared.options.find(({ id }) => id === option)?.values.map(({ name }) => name) ?? [];
 
+// The interface's own words for the thinking levels Harnesses share, by their id.
+const levelWords: Readonly<Record<string, string>> = {
+  low: text("session.thinkingLevel.low"),
+  medium: text("session.thinkingLevel.medium"),
+  high: text("session.thinkingLevel.high"),
+  xhigh: text("session.thinkingLevel.xhigh"),
+  max: text("session.thinkingLevel.max"),
+};
+
+// The names the thinking level's menu shows for the levels the Host declares: the interface's
+// own words for a level Harnesses share, else the Harness's name.
+const shownLevels = (told: Awaited<ReturnType<typeof settingsTold>>) =>
+  told.declared.options
+    .find(({ id }) => id === "thinkingLevel")
+    ?.values.map(({ id, name }) => levelWords[id] ?? name) ?? [];
+
 // The name the Host declares for a value of a Harness Option.
 const nameOf = (
   told: Awaited<ReturnType<typeof settingsTold>>,
@@ -1974,8 +2017,11 @@ describe("the Model and the thinking level in the message box", () => {
     ]);
     expect(await offeredIn(all, thinkingLevelIn(window))).toEqual([
       onDefault,
-      ...declaredNames(told, "thinkingLevel"),
+      ...shownLevels(told),
     ]);
+    // The levels show capitalised, as the Harness names them in lower case.
+    expect(await offeredIn(all, thinkingLevelIn(window))).toContain("High");
+    expect(declaredNames(told, "thinkingLevel")).toContain("high");
     expect(declaredNames(told, "model").length).toBeGreaterThan(1);
   });
 
@@ -1990,8 +2036,7 @@ describe("the Model and the thinking level in the message box", () => {
     await expect.element(permissionModeIn(window)).toBeVisible();
     const sessionId = sessionIdIn(address());
     const told = await untilDeclared(host, sessionId);
-    const levels = told.declared.options.find(({ id }) => id === "thinkingLevel")?.values ?? [];
-    const highest = levels.at(-1)?.name ?? "";
+    const highest = shownLevels(told).at(-1) ?? "";
     // The recording's Model has no thinking levels and does not report that it can run
     // "Approve for me".
     const { picks } = await commands.recordedSettings(pickedModel);
@@ -2021,7 +2066,9 @@ describe("the Model and the thinking level in the message box", () => {
       .element(thinkingLevelIn(window))
       .toHaveAccessibleName(levelPicked(text("session.option.default")));
     expect((await approveForMe())?.disabled).toBe(false);
-    expect(await offeredIn(all, thinkingLevelIn(window))).toHaveLength(levels.length + 1);
+    expect(await offeredIn(all, thinkingLevelIn(window))).toHaveLength(
+      shownLevels(told).length + 1,
+    );
     expect((await settingsOfSession(host, sessionId))?.picks).toEqual({});
   });
 
@@ -2235,7 +2282,7 @@ const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: str
 // The recording of a first message with the answer of its title call, and the title the
 // Harness made in it.
 const titleCall = "title-call";
-const madeTitle = "Cat Learns to Bake Bread";
+const madeTitle = "Cat Who Learned to Bake Bread";
 
 // The open Session's title above the main area.
 const headIn = (window: FrameLocator) =>

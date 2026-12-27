@@ -11,6 +11,8 @@
     "./choice": "./src/choice.tsx",
     "./class-names": "./src/class-names.ts",
     "./code-block": "./src/code-block.tsx",
+    "./diff": "./src/diff.tsx",
+    "./highlight": "./src/highlight.ts",
     "./icons": "./src/icons.ts",
     "./input": "./src/input.tsx",
     "./menu": "./src/menu.tsx",
@@ -23,6 +25,7 @@
   },
   "dependencies": {
     "@base-ui/react": "1.10.0",
+    "@pierre/highlights": "0.7.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.96.0",

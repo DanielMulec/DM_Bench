@@ -3,7 +3,8 @@
  * line that says how long it has worked over a hairline, and its thinking and tool calls as
  * rows as they are saved, a message the user sent into it as a bubble where it was sent;
  * once it has ended, its work folds behind one line that says how long it worked, with the
- * messages sent into it, the questions and plans the user answered and the answer below it.
+ * messages sent into it, the questions and plans the user answered and the answer below it;
+ * a Turn that did no work has no such line.
  * An open Harness Request is not drawn in the Turn. A Turn that did not complete ends with
  * why.
  */
@@ -95,7 +96,8 @@ export const TurnView = ({
   const { end } = shown.turn;
   return (
     <div data-turn={shown.id} data-state="ended" className="flex flex-col pt-1">
-      {shown.work.length === 0 && shown.answer.length === 0 ? null : (
+      {/* A Turn that did no work has no fold: there would be nothing in it. */}
+      {shown.work.length === 0 ? null : (
         <TraceCollapsible>
           <TraceCollapsibleTrigger className="group/worked min-h-9 w-full gap-1.5 rounded-none text-sm aria-expanded:mb-2 aria-expanded:border-b">
             {text("session.workedFor", { duration: duration(workedFor(shown.turn)) })}

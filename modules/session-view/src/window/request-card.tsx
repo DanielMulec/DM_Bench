@@ -1,143 +1,46 @@
 /**
  * A Harness Request that waits for the user's answer, drawn in the place of the message box as
- * variant A of the session view's prototype draws it: a card with a warm border, what the
- * Harness asks with the Harness's own words beside DM Bench's, how many more wait after it,
- * its answers at its foot, and Stop apart from them, since Stop ends the whole Turn where an
- * answer lets the Harness go on. A permission shows what the tool was asked in a block of
- * code, with Allow, and Deny with words; questions show every question with its options; a
- * plan shows itself as Markdown, with Approve, and Keep planning with words.
+ * variant A of the session view's prototype draws it (`request-frame.tsx`). A permission shows
+ * the change its tool call will make to a file as the lines of that change, in their colours,
+ * or else what the tool was asked in a block of code, with Allow, and Deny with words;
+ * questions show one question at a time (`question-card.tsx`); a plan shows itself as
+ * Markdown, with Approve, and Keep planning with words.
  */
 import { text } from "@dm-bench/core/texts";
-import { Allow, Approve, Deny, KeepPlanning, QuestionAnswers } from "@dm-bench/core/shapes";
-import type {
-  HarnessRequest,
-  Permission,
-  PlanApproval,
-  Question,
-  RequestAnswer,
-  SessionItem,
-} from "@dm-bench/core/shapes";
+import { Allow, Approve, Deny, KeepPlanning } from "@dm-bench/core/shapes";
+import type { FileChange, Permission, PlanApproval } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
-import {
-  ClipboardListIcon,
-  HandIcon,
-  MessageCircleQuestionIcon,
-  SquareIcon,
-} from "@dm-bench/ui/icons";
-import { Input } from "@dm-bench/ui/input";
+import { FileDiff } from "@dm-bench/ui/diff";
+import { ClipboardListIcon, HandIcon } from "@dm-bench/ui/icons";
 import { useState } from "react";
-import type { ReactNode } from "react";
 
 import { AnswerText } from "./answer-text.tsx";
-import { answerOf, emptyDraft, QuestionFields } from "./question-card.tsx";
-import type { QuestionDraft } from "./question-card.tsx";
+import { QuestionCard } from "./question-card.tsx";
+import { Frame, Head, WordsField, wordsOf } from "./request-frame.tsx";
+import type { CardProps, RequestCardProps } from "./request-frame.tsx";
 
-export interface RequestCardProps {
-  readonly item: SessionItem;
-  readonly request: HarnessRequest["request"];
-  /** What the subagent that asks was asked to do, or null when the main agent asks. */
-  readonly subagentTask: string | null;
-  /** How many requests wait for the user's answer, this one first. */
-  readonly waiting: number;
-  /** Whether an answer or a stop is on its way, so that the card takes no second one. */
-  readonly busy: boolean;
-  readonly onAnswer: (answer: RequestAnswer) => void;
-  readonly onStop: () => void;
-}
+export type { RequestCardProps } from "./request-frame.tsx";
 
-// Words that say nothing are no words.
-const wordsOf = (words: string): string | null => (words.trim().length === 0 ? null : words);
-
-const WordsField = ({
-  label,
-  words,
-  onWords,
-}: {
-  readonly label: string;
-  readonly words: string;
-  readonly onWords: (words: string) => void;
-}) => (
-  <Input
-    aria-label={label}
-    placeholder={label}
-    value={words}
-    onChange={(event) => onWords(event.target.value)}
-  />
-);
+// How many lines of a change show until the rest is opened.
+const changeLines = 10;
 
 /**
- * What every card has: its head with the subagent that asks and how many wait, what is asked,
- * and its answers beside Stop.
+ * The change the tool call will make to a file: its path and its lines, in their colours, and
+ * that it is made at every place of its old lines, when it is.
  */
-const Frame = ({
-  answers,
-  busy,
-  children,
-  head,
-  item,
-  onStop,
-  subagentTask,
-  waiting,
-}: Omit<RequestCardProps, "request" | "onAnswer"> & {
-  /** The card's head: an icon and what is asked. */
-  readonly head: ReactNode;
-  /** The answers, beside Stop. */
-  readonly answers: ReactNode;
-  readonly children: ReactNode;
-}) => (
-  <section
-    aria-label={text("session.request")}
-    data-request={item.id}
-    {...(item.subagent === null ? null : { "data-subagent": item.subagent.id })}
-    className="flex flex-col gap-3 rounded-2xl border border-waiting/40 bg-card p-4 shadow-lg max-md:p-3"
-  >
-    <div className="flex items-start gap-2.5">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {subagentTask === null ? null : (
-          <p className="text-xs font-medium text-muted-foreground">
-            {text("session.subagent", { task: subagentTask })}
-          </p>
-        )}
-        {head}
-      </div>
-      {waiting > 1 ? (
-        <span className="shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">
-          {text("session.request.position", { position: "1", count: String(waiting) })}
-        </span>
-      ) : null}
-    </div>
-    {/* A long request scrolls, so that its answers and Stop stay in sight. */}
-    <div className="-mx-1 flex max-h-[min(55vh,34rem)] min-h-0 flex-col gap-3 overflow-y-auto px-1 py-0.5">
-      {children}
-    </div>
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="mr-auto text-muted-foreground"
-        disabled={busy}
-        onClick={onStop}
-      >
-        <SquareIcon aria-hidden className="size-3 fill-current" />
-        {text("session.stop")}
-      </Button>
-      {answers}
-    </div>
-  </section>
+const ChangePreview = ({ change }: { readonly change: FileChange }) => (
+  <FileDiff
+    hunks={change.hunks}
+    path={change.path}
+    added={change.added}
+    removed={change.removed}
+    cut={change.cut}
+    note={change.everyOccurrence ? text("session.diff.everyOccurrence") : undefined}
+    lines={changeLines}
+    showAll={(lines) => text("session.diff.showAll", { lines: String(lines) })}
+    showLess={text("session.diff.showLess")}
+  />
 );
-
-// The head of a card: an icon in the warm colour and what is asked.
-const Head = ({ icon, children }: { readonly icon: ReactNode; readonly children: string }) => (
-  <h2 className="flex items-center gap-2 text-sm font-medium">
-    <span aria-hidden className="text-waiting [&>svg]:size-4">
-      {icon}
-    </span>
-    {children}
-  </h2>
-);
-
-type CardProps<R> = Omit<RequestCardProps, "request"> & { readonly request: R };
 
 /**
  * What the tool was asked, in a block of code. A permission that carries what the tool would
@@ -206,63 +109,20 @@ const PermissionCard = ({ request: permission, onAnswer, ...props }: CardProps<P
       {permission.sentence === null ? null : (
         <p className="text-sm text-pretty">{permission.sentence}</p>
       )}
-      <PermissionPreview
-        asked={permission.asked}
-        detail={permission.detail === permission.asked ? null : permission.detail}
-      />
+      {permission.change === null ? (
+        <PermissionPreview
+          asked={permission.asked}
+          detail={permission.detail === permission.asked ? null : permission.detail}
+        />
+      ) : (
+        <ChangePreview change={permission.change} />
+      )}
       {permission.blockedPath === null ? null : (
         <p className="text-[13px] text-muted-foreground">
           {text("session.request.blockedPath", { path: permission.blockedPath })}
         </p>
       )}
       <WordsField label={text("session.request.words")} words={words} onWords={setWords} />
-    </Frame>
-  );
-};
-
-/**
- * The card of a question request: every question it holds, and Send once every question has
- * an answer.
- */
-const QuestionCard = ({ request: question, onAnswer, ...props }: CardProps<Question>) => {
-  const [drafts, setDrafts] = useState<ReadonlyArray<QuestionDraft>>(() =>
-    question.questions.map(() => emptyDraft),
-  );
-  const answers = question.questions.map((asked, index) =>
-    answerOf(asked, drafts[index] ?? emptyDraft),
-  );
-  const givenAnswers = answers.flatMap((answer) => (answer === undefined ? [] : [answer]));
-  return (
-    <Frame
-      {...props}
-      head={
-        <Head icon={<MessageCircleQuestionIcon />}>{text("session.request.answerQuestions")}</Head>
-      }
-      answers={
-        <Button
-          type="button"
-          disabled={props.busy || givenAnswers.length !== question.questions.length}
-          onClick={() => onAnswer(new QuestionAnswers({ answers: givenAnswers }))}
-        >
-          {text("session.request.sendAnswers")}
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-5">
-        {question.questions.map((asked, index) => (
-          <QuestionFields
-            key={asked.text}
-            question={asked}
-            group={`${props.item.id}-${index}`}
-            number={index + 1}
-            count={question.questions.length}
-            draft={drafts[index] ?? emptyDraft}
-            onDraft={(changed) =>
-              setDrafts((all) => all.map((before, at) => (at === index ? changed : before)))
-            }
-          />
-        ))}
-      </div>
     </Frame>
   );
 };

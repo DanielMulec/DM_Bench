@@ -270,7 +270,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void submit();
+            // A card in the message box's place sends nothing of the message box.
+            if (request?.content._tag !== "HarnessRequest") {
+              void submit();
+            }
           }}
         >
           {failed === undefined ? null : (

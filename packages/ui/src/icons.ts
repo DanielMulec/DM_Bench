@@ -19,7 +19,6 @@ export {
   FolderPlusIcon,
   GlobeIcon,
   HandIcon,
-  MessageCircleQuestionIcon,
   PencilIcon,
   PlusIcon,
   SearchIcon,

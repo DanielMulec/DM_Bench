@@ -27,9 +27,9 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * notifications are on, as a subscription of their own, and changing one, version 18
  * deleting a Session, a Session gone from the list, and a Session's own subscription that
  * ends with "not found", version 19 the detail of a permission: what the tool call will do in
- * full.
+ * full, version 20 the change a permission's tool call will make to a file, line by line.
  */
-export const connectionVersion = 19;
+export const connectionVersion = 20;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -305,6 +305,53 @@ export type PlanAnswer = typeof PlanAnswer.Type;
 export const RequestAnswer = Schema.Union([Allow, Deny, Approve, KeepPlanning, QuestionAnswers]);
 export type RequestAnswer = typeof RequestAnswer.Type;
 
+/** One line of a change to a file: kept as it was, added, or removed, with its text. */
+export class ChangedLine extends Schema.Class<ChangedLine, { readonly brand: unique symbol }>(
+  "ChangedLine",
+)({
+  sign: Schema.Literals([" ", "+", "-"]),
+  /** The line's text, without its end of line. */
+  text: Schema.String.check(
+    Schema.makeFilter((line: string) => !line.includes("\n") || "a line holds no end of line"),
+  ),
+}) {}
+
+// A line's number in a file, from 1; 0 before the first line, where a new file starts.
+const LineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+// How many lines.
+const LineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/**
+ * One run of lines of a change to a file, with the number of its first line in the file before
+ * the change and after it; null when the Harness Adapter does not know where in the file the
+ * run is.
+ */
+export class ChangeHunk extends Schema.Class<ChangeHunk, { readonly brand: unique symbol }>(
+  "ChangeHunk",
+)({
+  oldStart: Schema.NullOr(LineNumber),
+  newStart: Schema.NullOr(LineNumber),
+  lines: Schema.Array(ChangedLine),
+}) {}
+
+/**
+ * The change a tool call will make to one file, as runs of lines: the file's path as the tool
+ * call names it, how many lines the whole change adds and removes, whether lines were left off
+ * after the last run, as a long change is cut short, and whether the change is made at every
+ * place in the file where its old lines stand, of which the runs show one.
+ */
+export class FileChange extends Schema.Class<FileChange, { readonly brand: unique symbol }>(
+  "FileChange",
+)({
+  path: Schema.String,
+  hunks: Schema.Array(ChangeHunk),
+  added: LineCount,
+  removed: LineCount,
+  cut: Schema.Boolean,
+  everyOccurrence: Schema.Boolean,
+}) {}
+
 /**
  * A Harness Request's permission variant: the Harness asks whether a tool call may run. It
  * offers Allow and Deny.
@@ -323,6 +370,15 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
      * has none.
      */
     detail: Schema.NullOr(Schema.String).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(null)),
+      Schema.withConstructorDefault(Effect.succeed(null)),
+    ),
+    /**
+     * The change the tool call will make to a file, line by line, cut short when long, when the
+     * tool writes or edits one file; null otherwise. A permission saved before it existed has
+     * none.
+     */
+    change: Schema.NullOr(FileChange).pipe(
       Schema.withDecodingDefaultKey(Effect.succeed(null)),
       Schema.withConstructorDefault(Effect.succeed(null)),
     ),

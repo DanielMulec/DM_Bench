@@ -4737,7 +4737,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
 
         const made = recordedTitleOf(titleCall);
-        assert.strictEqual(made, "Cat Learns to Bake Bread");
+        assert.strictEqual(made, "Cat Who Learned to Bake Bread");
         assert.deepStrictEqual(rowsOf(sessionId, atMessage), [
           { tag: "SessionRowChanged", title: cutShort(message), at: sentAt },
         ]);

@@ -3,13 +3,18 @@
  * draws it: small ghost pills that each open a menu, one for each Harness Option the Harness
  * Adapter declares, with Default first, and one for the Permission Modes, and Plan as a pill
  * that is filled while it is on, each drawn only from what the Harness Adapter declares. Each
- * pill shows what is picked, and the option's name while Default is. While they cannot be
- * changed, they are greyed out with the reason, and so is a Permission Mode the picks cannot
- * run.
+ * pill shows what is picked, a thinking level in the interface's own words, and the option's
+ * name while Default is. While they cannot be changed, they are greyed out with the reason,
+ * and so is a Permission Mode the picks cannot run.
  */
 import { text } from "@dm-bench/core/texts";
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
-import type { HarnessOption, SettingsChange, SettingsOfSession } from "@dm-bench/core/shapes";
+import type {
+  HarnessOption,
+  OptionValue,
+  SettingsChange,
+  SettingsOfSession,
+} from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { ChevronDownIcon, ClipboardListIcon, ShieldIcon } from "@dm-bench/ui/icons";
 import {
@@ -43,6 +48,25 @@ const optionName = (option: HarnessOption): string => {
       return option.name ?? option.id;
   }
 };
+
+// The interface's own words for the thinking levels Harnesses share, by their id.
+const thinkingLevelWords = {
+  low: "session.thinkingLevel.low",
+  medium: "session.thinkingLevel.medium",
+  high: "session.thinkingLevel.high",
+  xhigh: "session.thinkingLevel.xhigh",
+  max: "session.thinkingLevel.max",
+} as const;
+
+const isSharedLevel = (id: string): id is keyof typeof thinkingLevelWords =>
+  Object.hasOwn(thinkingLevelWords, id);
+
+// The name the interface shows for a value of the option: its own words for a thinking level
+// Harnesses share, and the Harness's own name for any other.
+const valueName = (option: HarnessOption, value: OptionValue): string =>
+  option.id === thinkingLevelOption && isSharedLevel(value.id)
+    ? text(thinkingLevelWords[value.id])
+    : value.name;
 
 // The menu names a value of the Harness by its place, so that no id of the Harness's, not
 // even an empty one, can stand for Default, which has a name of its own.
@@ -112,12 +136,12 @@ const OptionPicker = ({
 }) => {
   const name = optionName(option);
   const value = option.values.find(({ id }) => id === picked);
-  const pickedName = value?.name ?? text("session.option.default");
+  const shownName = value === undefined ? undefined : valueName(option, value);
   return (
     <PickerPill
       name={name}
-      picked={pickedName}
-      shown={value?.name ?? text("session.option.defaultOf", { option: name })}
+      picked={shownName ?? text("session.option.default")}
+      shown={shownName ?? text("session.option.defaultOf", { option: name })}
       lockedBecause={lockedBecause}
     >
       <MenuRadioGroup
@@ -132,7 +156,7 @@ const OptionPicker = ({
         </MenuRadioItem>
         {option.values.map((entry, index) => (
           <MenuRadioItem key={placeOf(index)} value={placeOf(index)} closeOnClick>
-            {entry.name}
+            {valueName(option, entry)}
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>

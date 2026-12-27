@@ -518,12 +518,31 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.strictEqual(connectionVersion, 19);
       assert.include(
         close.reason,
         `connection version ${connectionVersion} and the Client offered dm-bench.18`,
       );
     }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 19, which knew no change of a permission to a file",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.19",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 20);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.19`,
+        );
+      }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>
@@ -869,56 +888,59 @@ describe("the Host", () => {
       }),
   );
 
-  it.effect("opens a permission saved before a permission had a detail, with none", () =>
-    Effect.gen(function* () {
-      const dataFolder = yield* throwawayDataFolder;
-      const [, sessionId] = yield* Effect.scoped(
-        Effect.flatMap(hostOn(dataFolder), projectAndTwoSessions),
-      );
-      // A permission as DM Bench saved it at connection version 18.
-      const saved = {
-        _tag: "HarnessRequest",
-        request: {
-          _tag: "Permission",
-          tool: "Write",
-          asked: "/scratch/work/notes.txt",
-          toolCall: "the-write",
-          sentence: null,
-          reason: null,
-          blockedPath: null,
-          answer: { _tag: "Allow" },
-        },
-      };
-      const db = new DatabaseSync(join(dataFolder, databaseFileName));
-      db.prepare(
-        `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
+  it.effect(
+    "opens a permission saved before a permission had a detail or a change, with none",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [, sessionId] = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), projectAndTwoSessions),
+        );
+        // A permission as DM Bench saved it at connection version 18.
+        const saved = {
+          _tag: "HarnessRequest",
+          request: {
+            _tag: "Permission",
+            tool: "Write",
+            asked: "/scratch/work/notes.txt",
+            toolCall: "the-write",
+            sentence: null,
+            reason: null,
+            blockedPath: null,
+            answer: { _tag: "Allow" },
+          },
+        };
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        db.prepare(
+          `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
          VALUES (?, 'a-permission', NULL, 'HarnessRequest', NULL, 'completed', 0, ?)`,
-      ).run(sessionId ?? "", JSON.stringify(saved));
-      db.close();
+        ).run(sessionId ?? "", JSON.stringify(saved));
+        db.close();
 
-      const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
-        client.OpenSession({ sessionId: SessionId.make(sessionId ?? "") }).pipe(Stream.runHead),
-      );
+        const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
+          client.OpenSession({ sessionId: SessionId.make(sessionId ?? "") }).pipe(Stream.runHead),
+        );
 
-      const whole = Option.getOrThrow(opened);
-      assert.deepStrictEqual(
-        whole._tag === "WholeSession" ? whole.items.map((item) => item.content) : [],
-        [
-          new HarnessRequest({
-            request: new Permission({
-              tool: "Write",
-              asked: "/scratch/work/notes.txt",
-              detail: null,
-              toolCall: SessionItemId.make("the-write"),
-              sentence: null,
-              reason: null,
-              blockedPath: null,
-              answer: new Allow({}),
+        const whole = Option.getOrThrow(opened);
+        assert.deepStrictEqual(
+          whole._tag === "WholeSession" ? whole.items.map((item) => item.content) : [],
+          [
+            new HarnessRequest({
+              request: new Permission({
+                tool: "Write",
+                asked: "/scratch/work/notes.txt",
+                detail: null,
+                change: null,
+                toolCall: SessionItemId.make("the-write"),
+                sentence: null,
+                reason: null,
+                blockedPath: null,
+                answer: new Allow({}),
+              }),
             }),
-          }),
-        ],
-      );
-    }),
+          ],
+        );
+      }),
   );
 });
 

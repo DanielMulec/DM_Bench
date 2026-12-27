@@ -16,11 +16,8 @@ import {
   CodeBlockCopyButton,
   CodeBlockLine,
 } from "@dm-bench/ui/code-block";
-import { codeToTokens, isSupportedLanguage } from "@pierre/highlights";
-import darkPlus from "@pierre/highlights/themes/dark-plus";
-import lightPlus from "@pierre/highlights/themes/light-plus";
+import { codeTokens } from "@dm-bench/ui/highlight";
 import { memo } from "react";
-import type { CSSProperties } from "react";
 import Markdown from "react-markdown";
 import type { Components, ExtraProps, Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
@@ -39,9 +36,6 @@ const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
 type Element = NonNullable<ExtraProps["node"]>;
 type ElementContent = Element["children"][number];
 
-// The colours of code, for a light and a dark page.
-const themes = { light: lightPlus, dark: darkPlus };
-
 const textOf = (nodes: ReadonlyArray<ElementContent>): string =>
   nodes
     .map((node) => {
@@ -57,47 +51,6 @@ const languageOf = (code: Element): string | undefined => {
   const classes = code.properties["className"];
   const names = Array.isArray(classes) ? classes.map(String) : [];
   return names.find((name) => name.startsWith("language-"))?.slice("language-".length);
-};
-
-interface Token {
-  readonly text: string;
-  readonly style: CSSProperties;
-}
-
-const plainLines = (code: string): ReadonlyArray<ReadonlyArray<Token>> =>
-  code.split("\n").map((line) => [{ text: line, style: {} }]);
-
-// The lines of the code, each a list of tokens with their colour; one plain token for each
-// line when the language is not known.
-const tokensOf = (
-  code: string,
-  language: string | undefined,
-): ReadonlyArray<ReadonlyArray<Token>> => {
-  if (language === undefined || !isSupportedLanguage(language)) {
-    return plainLines(code);
-  }
-  let tokens: ReturnType<typeof codeToTokens>["tokens"];
-  try {
-    ({ tokens } = codeToTokens(code, {
-      lang: language,
-      themes,
-      defaultColor: "light-dark()",
-      tokenizeMaxLineLength: 20_000,
-    }));
-  } catch {
-    // Code the highlighter cannot colour, or a page that may not run it, shows it plain.
-    return plainLines(code);
-  }
-  return tokens.map((line) =>
-    line.map((token) => ({
-      text: token.content,
-      style: {
-        color: token.htmlStyle?.["color"],
-        fontStyle: token.htmlStyle?.["font-style"],
-        fontWeight: token.htmlStyle?.["font-weight"],
-      },
-    })),
-  );
 };
 
 const FencedCode = ({
@@ -117,7 +70,7 @@ const FencedCode = ({
     </CodeBlockActions>
     <CodeBlockContent>
       <code>
-        {tokensOf(code.endsWith("\n") ? code.slice(0, -1) : code, language).map((line, index) => (
+        {codeTokens(code.endsWith("\n") ? code.slice(0, -1) : code, language).map((line, index) => (
           // Lines have no identity beyond their place.
           <CodeBlockLine key={index}>
             {line.map((token, at) => (

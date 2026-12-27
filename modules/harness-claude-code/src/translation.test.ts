@@ -4,7 +4,7 @@
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
-import { Allow } from "@dm-bench/core/shapes";
+import { Allow, ChangedLine, ChangeHunk, FileChange } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 
 import { detailLimit } from "./permission-detail.ts";
@@ -249,31 +249,34 @@ const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
 };
 
 describe("the detail of a permission Claude Code asks for", () => {
-  it("holds the content a file write puts in the file, also once the user answered", () => {
-    const content = "first line\nsecond line\n";
-
+  it("holds a file write's change to the file, also once the user answered, and no detail", () => {
     const { answered, opened } = permissionAsked({
       tool: "Write",
-      input: { file_path: "/scratch/work/notes.txt", content },
+      input: { file_path: "/scratch/work/notes.txt", content: "first line\nsecond line\n" },
     });
 
+    const change = new FileChange({
+      path: "/scratch/work/notes.txt",
+      hunks: [
+        new ChangeHunk({
+          oldStart: 0,
+          newStart: 1,
+          lines: [
+            new ChangedLine({ sign: "+", text: "first line" }),
+            new ChangedLine({ sign: "+", text: "second line" }),
+          ],
+        }),
+      ],
+      added: 2,
+      removed: 0,
+      cut: false,
+      everyOccurrence: false,
+    });
     assert.strictEqual(opened?.asked, "/scratch/work/notes.txt");
-    assert.strictEqual(opened?.detail, content);
-    assert.strictEqual(answered?.detail, content);
+    assert.isNull(opened?.detail);
+    assert.deepStrictEqual(opened?.change, change);
+    assert.deepStrictEqual(answered?.change, change);
     assert.deepStrictEqual(answered?.answer, new Allow({}));
-  });
-
-  it("holds an edit's change: the old text's lines after a minus, then the new text's after a plus", () => {
-    const { opened } = permissionAsked({
-      tool: "Edit",
-      input: {
-        file_path: "/scratch/work/notes.txt",
-        old_string: "one\ntwo",
-        new_string: "one\n2\nthree",
-      },
-    });
-
-    assert.strictEqual(opened?.detail, "- one\n- two\n+ one\n+ 2\n+ three");
   });
 
   it("holds a notebook edit's new cell source, and nothing for a cell deleted", () => {
@@ -303,39 +306,26 @@ describe("the detail of a permission Claude Code asks for", () => {
     assert.strictEqual(opened?.detail, command);
   });
 
-  it("cuts each side of a long edit at half the limit, so that the new text always shows", () => {
-    const { opened } = permissionAsked({
-      tool: "Edit",
-      input: {
-        file_path: "/scratch/work/notes.txt",
-        old_string: "o".repeat(detailLimit * 2),
-        new_string: "the new text",
-      },
-    });
-
-    assert.isAtMost(opened?.detail?.length ?? Infinity, detailLimit);
-    assert.isTrue(opened?.detail?.endsWith("\n+ the new text"));
-    assert.include(opened?.detail, "\n…\n");
-  });
-
   it("holds nothing for a tool it shows nothing more of, and for an input of another shape", () => {
     const unknown = permissionAsked({ tool: "WebFetch", input: { url: "https://example.com" } });
     const misshapen = permissionAsked({ tool: "Write", input: { file_path: "/a", content: 1 } });
 
     assert.isNull(unknown.opened?.detail);
+    assert.isNull(unknown.opened?.change);
     assert.isNull(misshapen.opened?.detail);
+    assert.isNull(misshapen.opened?.change);
   });
 
   it("cuts a huge detail at its limit with a mark, never inside a character of two code units", () => {
     // An emoji takes two code units; one would straddle the cut.
-    const content = `${"a".repeat(detailLimit - 3)}${"😀".repeat(5000)}`;
+    const command = `${"a".repeat(detailLimit - 3)}${"😀".repeat(5000)}`;
 
-    const { opened } = permissionAsked({ tool: "Write", input: { file_path: "/a", content } });
+    const { opened } = permissionAsked({ tool: "Bash", input: { command } });
 
     const detail = opened?.detail ?? "";
     assert.isAtMost(detail.length, detailLimit);
     assert.isTrue(detail.endsWith("a\n…"));
-    assert.isTrue(content.startsWith(detail.slice(0, -2)));
+    assert.isTrue(command.startsWith(detail.slice(0, -2)));
     assert.isTrue(detail.isWellFormed());
   });
 });

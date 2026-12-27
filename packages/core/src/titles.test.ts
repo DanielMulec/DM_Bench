@@ -51,10 +51,43 @@ describe("a made title", () => {
       }),
   );
 
+  it.effect(
+    "takes off a leading label of up to three words before Title:, and keeps a title that only holds the word",
+    () =>
+      Effect.gen(function* () {
+        const answers = [
+          "Shell command title: Listing directory and git log",
+          "Suggested Title: Listing directory and git log",
+          "My short conversation title : Listing directory and git log",
+          '"Shell command title: Listing directory and git log"',
+          // Four words before the label are a title of their own words.
+          "One two three four title: Listing directory",
+          "Subtitle: Listing directory",
+          "Title fights in boxing",
+        ];
+
+        const titles: Array<string | null> = [];
+        for (const answer of answers) {
+          titles.push(yield* titleFrom(answer));
+        }
+
+        assert.deepStrictEqual(titles, [
+          "Listing directory and git log",
+          "Listing directory and git log",
+          "Listing directory and git log",
+          "Listing directory and git log",
+          "One two three four title: Listing directory",
+          "Subtitle: Listing directory",
+          "Title fights in boxing",
+        ]);
+      }),
+  );
+
   it.effect("makes no title from an answer that is only the label", () =>
     Effect.gen(function* () {
       assert.isNull(yield* titleFrom("Title:"));
       assert.isNull(yield* titleFrom('  title:  ""  '));
+      assert.isNull(yield* titleFrom("Shell command title:"));
     }),
   );
 });
