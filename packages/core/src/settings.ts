@@ -1,14 +1,3 @@
-/**
- * What each Session is set to, as the Core keeps it with the Session in its database: its
- * Permission Mode, whether Plan is on, and its picks of the Harness Options, filed under the
- * Harness Adapter whose options they are. A Client gets it together with what the Harness
- * Adapter declares, as a stream of its own beside the Session Record, told again after each
- * change of either. It is no part of the Session Record and no change of it.
- *
- * What the Harness can be set to is asked of the Harness Adapter once in the Host's run, when
- * a Client first opens a Session's settings, and kept for the run; the answer each Turn brings
- * replaces it. A deleted Session's stream ends with "not found".
- */
 import {
   Context,
   Effect,
@@ -52,11 +41,6 @@ type Published =
   | { readonly _tag: "Answered" }
   | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
-/**
- * The picks without those that the declarations for them no longer offer, and the
- * declarations for what is left. A pick left out can change what is declared, as the Model
- * decides the thinking levels, so it is settled again until nothing more falls out.
- */
 const settledPicks = (
   picks: OptionPicks,
   answer: OptionsAnswer,
@@ -88,17 +72,15 @@ export interface Declarations {
   /**
    * The settings with each pick that is no longer declared back on Default and a Permission
    * Mode the Harness cannot run with the picks left replaced by one it can, with what is
-   * declared for them. With no answer of the Harness kept, they stay as saved.
+   * declared for them. A pick left out can change what is declared, as the Model decides the
+   * thinking levels, so the picks are settled again until nothing more falls out. The
+   * Permission Mode that replaces one is the first of DM Bench's Permission Modes, from the one
+   * that asks the most to the one that asks the least, that is declared and that the Harness
+   * can run; with none such, it stays. With no answer of the Harness kept, they stay as saved.
    */
   readonly settle: (settings: SessionSettings) => SettingsOfSession;
 }
 
-/**
- * The Permission Mode, unless the declarations list it as one the Harness cannot run with the
- * picks: then the first of DM Bench's Permission Modes, which run from the one that asks the
- * most to the one that asks the least, that is declared and that it can run. With none such,
- * the Permission Mode as it is.
- */
 const runnableMode = (mode: PermissionMode, declared: HarnessDeclarations): PermissionMode =>
   declared.unsupportedModes.includes(mode)
     ? (PermissionMode.literals.find(
@@ -108,8 +90,6 @@ const runnableMode = (mode: PermissionMode, declared: HarnessDeclarations): Perm
       ) ?? mode)
     : mode;
 
-// What the Harness Adapter declares of itself, its Permission Modes and Plan, with what the
-// answer kept declares.
 const declarationsOf = (
   fixed: Pick<HarnessDeclarations, "permissionModes" | "plan">,
   kept: Option.Option<OptionsAnswer>,
@@ -139,10 +119,25 @@ const declarationsOf = (
   };
 };
 
+/**
+ * What each Session is set to, as the Core keeps it with the Session in its database: its
+ * Permission Mode, whether Plan is on, and its picks of the Harness Options, filed under the
+ * Harness Adapter whose options they are. A Client gets it together with what the Harness
+ * Adapter declares, as a stream of its own beside the Session Record, told again after each
+ * change of either. It is no part of the Session Record and no change of it.
+ *
+ * What the Harness can be set to is asked of the Harness Adapter once in the Host's run, when a
+ * Client first opens a Session's settings, and kept for the run; the answer each Turn brings
+ * replaces it, and an asked answer that comes after a Turn's is dropped. Saves and answers are
+ * told one at a time, in the order they were kept.
+ */
 export class Settings extends Context.Service<
   Settings,
   {
-    /** What the Session is set to, as saved, if there is such a Session. */
+    /**
+     * What the Session is set to, as saved, if there is such a Session; read in one
+     * transaction, so that a delete never falls between its settings and its picks.
+     */
     readonly of: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionSettings>>;
     /**
      * What is declared with the answer of the Harness kept now; a check and a save that use
@@ -150,19 +145,26 @@ export class Settings extends Context.Service<
      */
     readonly declarations: Effect.Effect<Declarations>;
     /**
-     * Saves what the Session is set to and tells the Clients after the save; a Session that is
-     * gone takes nothing.
+     * Saves what the Session is set to, its picks replaced whole, and tells the Clients after
+     * the save, also when the saver is interrupted; a Session that is gone takes nothing.
      */
     readonly save: (sessionId: SessionId, settings: SessionSettings) => Effect.Effect<void>;
     /**
      * What the Session is set to with what is declared, then again after every change of
-     * either, until `gone` ends it with "not found". Opening it asks the Harness what it can be
-     * set to, once in the Host's run.
+     * either, until `gone` ends it with "not found"; no save falls between the first and the
+     * later ones, and none comes twice. Opening it asks the Harness what it can be set to, once
+     * in the Host's run, without waiting for the answer; the Host's stop ends the asking.
      */
     readonly open: (sessionId: SessionId) => Stream.Stream<SettingsOfSession, SessionNotFound>;
-    /** Ends the streams of a Session that was deleted, once it is gone from the database. */
+    /**
+     * Ends the streams of a Session that was deleted, once it is gone from the database; no
+     * later save for the Session tells anything.
+     */
     readonly gone: (sessionId: SessionId) => Effect.Effect<void>;
-    /** Keeps the answer of the Harness that a Turn brought, in place of the one kept. */
+    /**
+     * Keeps the answer of the Harness that a Turn brought, in place of the one kept, and tells
+     * every Client, also when the keeper is interrupted.
+     */
     readonly answered: (answer: OptionsAnswer) => Effect.Effect<void>;
   }
 >()("dm-bench/core/Settings") {
@@ -172,12 +174,8 @@ export class Settings extends Context.Service<
       const sql = yield* Database;
       const slot = yield* HarnessSlot;
       const published = yield* PubSub.unbounded<Published>();
-      // One save at a time, told to the Clients in the order of the saves; a new answer of
-      // the Harness is told in that order too.
-      const saving = yield* Semaphore.make(1);
-      // The Harness's answer to what it can be set to, kept for the Host's run.
+      const savesInOrder = yield* Semaphore.make(1);
       const kept = yield* Ref.make<Option.Option<OptionsAnswer>>(Option.none());
-      // The asking runs in the Host's scope, so that the Host's stop ends it.
       const asking = yield* FiberSet.make<void>();
       let asked = false;
       const harness = Option.map(slot, ({ id }) => id);
@@ -210,8 +208,6 @@ export class Settings extends Context.Service<
             ),
         });
 
-      // The settings and the picks are read in one transaction, so that a delete never falls
-      // between the two.
       const of = (sessionId: SessionId) =>
         Effect.gen(function* () {
           const row = yield* settingsRow(sessionId);
@@ -230,7 +226,6 @@ export class Settings extends Context.Service<
 
       const declarations = Effect.map(Ref.get(kept), (answer) => declarationsOf(fixed, answer));
 
-      // The picks are replaced whole, under the Harness Adapter whose options they are.
       const writePicks = (sessionId: SessionId, picks: OptionPicks) =>
         Option.match(harness, {
           onNone: () => Effect.void,
@@ -247,10 +242,8 @@ export class Settings extends Context.Service<
             ),
         });
 
-      // A change that is saved is also told, also when the saver is interrupted. A Session
-      // that is gone gets no picks, which would name it.
       const save = (sessionId: SessionId, settings: SessionSettings) =>
-        saving.withPermit(
+        savesInOrder.withPermit(
           sql
             .withTransaction(
               Effect.flatMap(
@@ -275,16 +268,13 @@ export class Settings extends Context.Service<
             ),
         );
 
-      // Told under the permit of the saves, after which no save for the Session tells anything.
       const gone = (sessionId: SessionId) =>
-        saving
+        savesInOrder
           .withPermit(PubSub.publish(published, { _tag: "Gone", sessionId }))
           .pipe(Effect.asVoid);
 
-      // An answer the Harness gave replaces the one kept, and every Client is told, also when
-      // the keeper is interrupted once it has the permit.
       const keep = (answer: OptionsAnswer, over: (kept: Option.Option<OptionsAnswer>) => boolean) =>
-        saving.withPermit(
+        savesInOrder.withPermit(
           Effect.uninterruptible(
             Effect.gen(function* () {
               if (!over(yield* Ref.get(kept))) {
@@ -296,13 +286,10 @@ export class Settings extends Context.Service<
           ),
         );
 
-      // The asking's answer is kept only when no Turn's answer, which is newer, came first.
-      const keepAsked = (answer: OptionsAnswer) => keep(answer, Option.isNone);
+      const keepAskedUnlessTurnAnswered = (answer: OptionsAnswer) => keep(answer, Option.isNone);
 
-      // A Turn's answer replaces whatever is kept.
       const answered = (answer: OptionsAnswer) => keep(answer, () => true);
 
-      // Asks the Harness once in the Host's run, without waiting for its answer.
       const askOnce = Effect.suspend(() => {
         if (asked || Option.isNone(slot)) {
           return Effect.void;
@@ -311,17 +298,15 @@ export class Settings extends Context.Service<
         return FiberSet.run(
           asking,
           Effect.flatMap(slot.value.adapter.askOptions, (answer) =>
-            answer === null ? Effect.void : keepAsked(answer),
+            answer === null ? Effect.void : keepAskedUnlessTurnAnswered(answer),
           ),
         ).pipe(Effect.asVoid);
       });
 
-      // Subscribed and read under the permit of the saves, so that no save falls between the
-      // two and none is told twice.
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const [subscription, first] = yield* saving.withPermit(
+            const [subscription, first] = yield* savesInOrder.withPermit(
               Effect.all([PubSub.subscribe(published), of(sessionId)]),
             );
             if (Option.isNone(first)) {

@@ -1,7 +1,3 @@
-/**
- * The Host half of the Core: starts the Host on a Data Folder and a port and answers the
- * Clients over one WebSocket that carries Effect RPC.
- */
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { Effect, FileSystem, Layer, Option, Redacted, Schema } from "effect";
 import type { Scope } from "effect";
@@ -43,11 +39,10 @@ export type * from "./harness-contract.ts";
 /** What a Module brings to the Host. The Core is handed its Modules as a list at start. */
 export interface HostModule {
   readonly id: string;
-  /** Fills the Slot for a Harness Adapter. */
+  /** Fills the Slot for a Harness Adapter, unless a Module before it in the list does. */
   readonly harnessAdapter?: HarnessAdapter;
 }
 
-/** The Harness Adapter that fills the Slot: the first Module's that fills it. */
 const harnessSlotOf = (modules: ReadonlyArray<HostModule>) =>
   Option.fromUndefinedOr(
     modules.flatMap(({ harnessAdapter, id }) =>
@@ -80,22 +75,21 @@ export class HostStartRefused extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-/** The loopback address: the Host is reachable from its own machine only. */
+// The Host is reachable from its own machine only (ADR 0014).
 const loopback = "127.0.0.1";
 
 /** The name of the Core's one database file in the Data Folder. */
 export const databaseFileName = "dm-bench.sqlite";
 
-// The access travels in a WebSocket subprotocol, which allows these characters.
+// A WebSocket subprotocol allows these characters: https://www.rfc-editor.org/rfc/rfc6455#section-4.1
 const accessPattern = /^[\w-]+$/u;
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
-// The Host keeps no credential in a usable form, only its digest.
 const makeAccessCheck = (access: Redacted.Redacted<string>) => {
-  const expected = digest(Redacted.value(access));
+  const expectedDigest = digest(Redacted.value(access));
   return (presented: string | undefined): boolean =>
-    presented !== undefined && timingSafeEqual(digest(presented), expected);
+    presented !== undefined && timingSafeEqual(digest(presented), expectedDigest);
 };
 
 const offeredProtocols = (header: string | undefined): ReadonlyArray<string> =>
@@ -111,8 +105,9 @@ const offeredAccess = (protocols: ReadonlyArray<string>): string | undefined =>
 
 const isVersionProtocol = (protocol: string): boolean => /^dm-bench\.\d+$/u.test(protocol);
 
-// The Host answers with its own version when the Client offers it, and otherwise with the
-// version the Client offered, so that the Client can be told why it is refused.
+/* The Host answers with a version the Client offered, its own when it can: a Client fails a
+   connection that answers with another (https://www.rfc-editor.org/rfc/rfc6455#section-4.1),
+   before it could read why it is refused. */
 const chooseProtocol = (protocols: Set<string>): string | false =>
   protocols.has(versionProtocol(connectionVersion))
     ? versionProtocol(connectionVersion)
@@ -123,7 +118,7 @@ const refuseVersion = Effect.fnUntraced(function* (
   offered: string,
 ) {
   const socket = yield* request.upgrade;
-  // The connection is made when its reader is taken; only then can the close be sent.
+  // Effect's socket makes the connection when its reader is taken, and only then sends (#36).
   yield* socket.reader;
   const writer = yield* socket.writer;
   yield* writer.write(
@@ -166,7 +161,10 @@ const serveConnection = Effect.fnUntraced(function* (
 });
 
 /**
- * Starts the Host. It runs until the scope closes.
+ * Starts the Host on a Data Folder and a port, which answers the Clients over one WebSocket
+ * that carries Effect RPC (ADR 0008). What the last run left open is closed before a Client
+ * can connect: a cut Turn is not continued, and nothing is read back from the Harness's own
+ * files. It runs until the scope closes.
  */
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
@@ -233,8 +231,6 @@ export const startHost = Effect.fn("startHost")(function* (
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 
-  // What the last run left open is closed before a Client can connect. A cut Turn is not
-  // continued, and nothing is read back from the Harness's own files.
   yield* Effect.flatMap(SessionRecords, (records) => records.closeLeftOpen).pipe(
     Effect.provideContext(services),
   );
@@ -245,8 +241,8 @@ export const startHost = Effect.fn("startHost")(function* (
   const server = yield* NodeHttpServer.make(() => createServer(), {
     host: loopback,
     port: options.port,
-    // Without client tracking, closing the WebSocket server does not wait for the
-    // connections that the server's own shutdown closes after it.
+    /* Without client tracking, closing the WebSocket server does not wait for the
+       connections that the server's own shutdown closes after it (#36). */
     websocket: { handleProtocols: chooseProtocol, clientTracking: false },
   }).pipe(
     Effect.mapError(

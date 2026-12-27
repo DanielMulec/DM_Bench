@@ -1,10 +1,3 @@
-/**
- * The Core's one connection to its database file, behind Effect's interface for SQL.
- *
- * All access to the Core's database goes through this part (ADR 0029). It runs on one
- * connection on the Host's own thread, through Node's built-in `node:sqlite` (ADR 0028).
- * When worker threads come, they come here, and no caller changes.
- */
 import { Effect, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError, Statement } from "effect/sql";
@@ -12,7 +5,7 @@ import type { SqlConnection } from "effect/sql";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 
 const failure = (operation: string, message: string) => (cause: unknown) => {
-  // node:sqlite names the SQLite result code `errcode`; Effect's classifier reads `errno`.
+  // node:sqlite names the SQLite result code `errcode`; Effect's classifier reads `errno` (#36).
   if (cause instanceof Error && "errcode" in cause && !("errno" in cause)) {
     Object.assign(cause, { errno: cause.errcode });
   }
@@ -107,7 +100,9 @@ const makeConnection = (db: DatabaseSync) => {
 };
 
 /**
- * Makes Effect's SQL client on an open database. The database is closed by whoever
+ * Makes Effect's SQL client on an open database: the Core's one connection to its database
+ * file. All access to the Core's database goes through it (ADR 0029), on the Host's own
+ * thread, through Node's built-in `node:sqlite` (ADR 0028). The database is closed by whoever
  * opened it.
  */
 export const makeSqlClient = Effect.fnUntraced(function* (db: DatabaseSync) {

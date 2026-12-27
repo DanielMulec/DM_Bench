@@ -1,7 +1,3 @@
-/**
- * The page's address, which names the open Session, so that a reload shows it again. It
- * names the Session together with the Host it belongs to.
- */
 import { Context, Effect, Layer, Option } from "effect";
 
 import { HostId, SessionId } from "../shapes.ts";
@@ -10,7 +6,6 @@ import type { SessionRef } from "./held.ts";
 const hostParameter = "host";
 const sessionParameter = "session";
 
-/** Reads the open Session from an address's query, such as `?host=…&session=…`. */
 const sessionInAddress = (search: string): Option.Option<SessionRef> => {
   const query = new URLSearchParams(search);
   const hostId = query.get(hostParameter);
@@ -20,7 +15,6 @@ const sessionInAddress = (search: string): Option.Option<SessionRef> => {
     : Option.some({ hostId: HostId.make(hostId), sessionId: SessionId.make(sessionId) });
 };
 
-/** The query of an address that names the open Session, keeping the query's other parts. */
 const addressWithSession = (search: string, open: Option.Option<SessionRef>): string => {
   const query = new URLSearchParams(search);
   query.delete(hostParameter);
@@ -36,6 +30,10 @@ const addressWithSession = (search: string, open: Option.Option<SessionRef>): st
 /** The query of an address that names the Session, such as `?host=…&session=…`. */
 export const addressOf = (ref: SessionRef): string => addressWithSession("", Option.some(ref));
 
+/**
+ * The page's address, which names the open Session together with the Host it belongs to, so
+ * that a reload shows it again.
+ */
 export class PageAddress extends Context.Service<
   PageAddress,
   {

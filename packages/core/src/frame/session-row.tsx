@@ -1,11 +1,3 @@
-/**
- * A Session's row in the sidebar, as variant A of the session view's prototype draws it: its
- * title on one line, left-aligned whatever its mark, which stands at the row's end, and its
- * menu, which shows in the mark's place on hover, on focus and while it is open. Rename puts
- * the title into an edit field that takes the row's place at the row's height; Delete asks
- * first. The row holds no state of the Window: it says what the user asked through its
- * callbacks.
- */
 import {
   AlertDialog,
   AlertDialogContent,
@@ -34,10 +26,9 @@ import type { HeldSession, Mark } from "../client.ts";
 import type { HarnessDescription } from "../shapes.ts";
 import { text } from "../texts.ts";
 
-// A Session without a title is named in the interface's own words.
+/** A Session's title, or for a Session without one, the interface's own words. */
 export const titleOf = (session: HeldSession): string => session.title ?? text("frame.untitled");
 
-// Each mark's text, for a screen reader and on hover.
 const markTexts = {
   waitingForUser: "frame.mark.waitingForUser",
   working: "frame.mark.working",
@@ -45,8 +36,6 @@ const markTexts = {
   finishedUnread: "frame.mark.finishedUnread",
 } as const;
 
-// How each mark looks: a warm pill that asks for the user, a turning ring, a red dot and a
-// blue dot.
 const MarkLook = ({ mark }: { readonly mark: Mark }) => {
   switch (mark) {
     case "waitingForUser":
@@ -60,7 +49,6 @@ const MarkLook = ({ mark }: { readonly mark: Mark }) => {
   }
 };
 
-/** A Session's mark at the row's end, with its text for a screen reader and on hover. */
 const RowMark = ({ id, mark }: { readonly id: string; readonly mark: Mark }) => (
   <SidebarMenuMark>
     <span
@@ -76,24 +64,21 @@ const RowMark = ({ id, mark }: { readonly id: string; readonly mark: Mark }) => 
   </SidebarMenuMark>
 );
 
-// Whether a click asks the browser for something of its own, such as a new window, which
-// the Window leaves to the browser.
 const leavesClickToBrowser = (event: MouseEvent<HTMLAnchorElement>): boolean =>
   event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
-/**
- * The field in a Session's row in which the user edits its title, with the title in it,
- * chosen from its start, at the row's height. Enter asks for the rename; Escape and leaving
- * the field drop the edit.
- */
-const TitleField = ({
-  session,
-  onDone,
-}: {
+interface TitleFieldProps {
   readonly session: HeldSession;
   /** Ends the edit with the title written, or none when it is dropped; whether a key ended it. */
   readonly onDone: (title: Option.Option<string>, byKey: boolean) => void;
-}) => {
+}
+
+const selectFromStart = (input: HTMLInputElement) => {
+  input.setSelectionRange(0, input.value.length, "backward");
+  input.scrollLeft = 0;
+};
+
+const TitleField = ({ session, onDone }: TitleFieldProps) => {
   const field = useRef<HTMLInputElement>(null);
   // oxlint-disable-next-line dm-bench/no-use-effect -- focuses and selects the rename field in the DOM
   useEffect(() => {
@@ -102,11 +87,8 @@ const TitleField = ({
       return;
     }
     input.focus();
-    // Chosen with the caret at its start, so that the field shows the title's beginning.
-    input.setSelectionRange(0, input.value.length, "backward");
-    input.scrollLeft = 0;
+    selectFromStart(input);
   }, []);
-  // A key that picks or drops what an input method composes belongs to the composing.
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) {
       return;
@@ -135,20 +117,7 @@ const TitleField = ({
   );
 };
 
-/**
- * The question before a Session is deleted: it names the Session's title, says that the
- * Session is removed from DM Bench for good and that the Harness's own conversation files
- * stay, by the name its Harness Adapter gives. Cancel has the focus at first, with the ring
- * of the interface whichever way the question opened; Cancel, Escape and a click beside it
- * change nothing.
- */
-const DeleteQuestion = ({
-  session,
-  harness,
-  open,
-  returnTo,
-  onAnswer,
-}: {
+interface DeleteQuestionProps {
   readonly session: HeldSession;
   readonly harness: HarnessDescription | null;
   readonly open: boolean;
@@ -156,7 +125,9 @@ const DeleteQuestion = ({
   readonly returnTo: RefObject<HTMLElement | null>;
   /** Ends the question: whether the user chose Delete. */
   readonly onAnswer: (deleteIt: boolean) => void;
-}) => {
+}
+
+const DeleteQuestion = ({ session, harness, open, returnTo, onAnswer }: DeleteQuestionProps) => {
   const cancel = useRef<HTMLButtonElement>(null);
   return (
     <AlertDialog
@@ -212,9 +183,22 @@ export interface SessionRowProps {
 }
 
 /**
- * A Session's row: its title, which a click opens, its mark and its menu. Rename in the menu
- * and a double click on the row put the title into an edit field in the row; Delete in the
- * menu asks first.
+ * A Session's row in the sidebar, as Variant A of the session view's prototype draws it (#10):
+ * its title on one line, which a click opens, left-aligned whatever its mark, which stands at
+ * the row's end with its text for a screen reader and on hover, and its menu, which shows in
+ * the mark's place on hover, on focus and while it is open. The row holds no state of the
+ * Window: it says what the user asked through its callbacks.
+ *
+ * Rename in the menu and a double click on the row put the title into an edit field that takes
+ * the row's place at the row's height, with the title chosen from its start. Enter asks for
+ * the rename and hands the focus back to the row; Escape drops the edit and does too, and
+ * leaving the field drops it.
+ *
+ * Delete in the menu asks first: the question names the Session's title, says that the Session
+ * is removed from DM Bench for good and that the Harness's own conversation files stay, by the
+ * name its Harness Adapter gives. Cancel has the focus at first, with the ring of the
+ * interface whichever way the question opened; Cancel, Escape and a click beside it change
+ * nothing.
  */
 export const SessionRow = ({
   session,
@@ -227,35 +211,30 @@ export const SessionRow = ({
 }: SessionRowProps) => {
   const [editing, setEditing] = useState(false);
   const [askingToDelete, setAskingToDelete] = useState(false);
-  // A menu closed with Rename or Delete leaves the focus where the choice puts it, in the edit
-  // field or in the question, and does not hand it back to its button: that would end the
-  // edit at once, or take the focus out of the question.
-  const skipMenuFocusReturn = useRef(false);
-  // An edit that Enter or Escape ended hands the focus back to the row.
+  const menuLeavesFocusToChoice = useRef(false);
   const link = useRef<HTMLAnchorElement>(null);
-  const focusBack = useRef(false);
+  const focusRowAfterEdit = useRef(false);
   // oxlint-disable-next-line dm-bench/no-use-effect -- hands the focus back to the row in the DOM
   useEffect(() => {
-    if (!editing && focusBack.current) {
-      focusBack.current = false;
+    if (!editing && focusRowAfterEdit.current) {
+      focusRowAfterEdit.current = false;
       link.current?.focus();
     }
   }, [editing]);
-  // An edit ends once: the field's leaving after Enter or Escape ends nothing more.
-  const ended = useRef(true);
+  const editEnded = useRef(true);
   const markId = useId();
   const title = titleOf(session);
   const mark = Option.getOrUndefined(markOf(session, seenNow));
   const startEdit = () => {
-    ended.current = false;
+    editEnded.current = false;
     setEditing(true);
   };
   const done = (written: Option.Option<string>, byKey: boolean) => {
-    if (ended.current) {
+    if (editEnded.current) {
       return;
     }
-    ended.current = true;
-    focusBack.current = byKey;
+    editEnded.current = true;
+    focusRowAfterEdit.current = byKey;
     setEditing(false);
     if (Option.isSome(written)) {
       onRename(written.value);
@@ -302,7 +281,7 @@ export const SessionRow = ({
       <Menu
         onOpenChange={(opened) => {
           if (opened) {
-            skipMenuFocusReturn.current = false;
+            menuLeavesFocusToChoice.current = false;
           }
         }}
       >
@@ -313,17 +292,16 @@ export const SessionRow = ({
             <Button
               variant="ghost"
               size="icon-xs"
-              // The edit field takes the whole row while it is open.
               className={cn(sidebarMenuActionClass, editing && "hidden")}
             />
           }
         >
           <EllipsisIcon />
         </MenuTrigger>
-        <MenuContent align="end" finalFocus={() => !skipMenuFocusReturn.current}>
+        <MenuContent align="end" finalFocus={() => !menuLeavesFocusToChoice.current}>
           <MenuItem
             onClick={() => {
-              skipMenuFocusReturn.current = true;
+              menuLeavesFocusToChoice.current = true;
               startEdit();
             }}
           >
@@ -333,7 +311,7 @@ export const SessionRow = ({
           <MenuItem
             variant="destructive"
             onClick={() => {
-              skipMenuFocusReturn.current = true;
+              menuLeavesFocusToChoice.current = true;
               setAskingToDelete(true);
             }}
           >

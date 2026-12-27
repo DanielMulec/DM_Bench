@@ -1,14 +1,12 @@
-/**
- * A Session Record as a Client holds it: the whole Session as the Host sent it, with every
- * later saved change applied in the order of its number. A change whose number is not the
- * next one means something was missed, and the Session is opened afresh; so it is when the
- * connection to the Host was lost, once the connection is back.
- */
 import { Stream } from "effect";
 
 import type { SessionChange, SessionItem, SessionUpdate, Turn } from "../shapes.ts";
 import { whileConnectionLost } from "./connection.ts";
 
+/**
+ * A Session Record as a Client holds it: the whole Session as the Host sent it, with every
+ * later saved change applied in the order of its number.
+ */
 export interface HeldRecord {
   /** The number of the newest change applied. */
   readonly newestChange: number;
@@ -28,7 +26,6 @@ const replacedById = <A extends { readonly id: string }>(
   return [...byId.values()];
 };
 
-/** The record with a change applied, or nothing when the change is not the next one. */
 const applyChange = (held: HeldRecord, change: SessionChange): HeldRecord | undefined =>
   change.number === held.newestChange + 1
     ? {

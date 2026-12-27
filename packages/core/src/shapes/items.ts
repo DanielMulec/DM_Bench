@@ -1,0 +1,114 @@
+import { Schema, SchemaTransformation } from "effect";
+import { SessionItemId, TurnId } from "./ids.ts";
+import { HarnessRequest } from "./requests.ts";
+
+/**
+ * How a Session Item closed: as completed or failed, interrupted when its Turn ended before
+ * it finished, or cancelled when DM Bench closed it at its next start.
+ */
+export const ItemClosing = Schema.Literals(["completed", "failed", "interrupted", "cancelled"]);
+export type ItemClosing = typeof ItemClosing.Type;
+
+/** A message the user sent, with the access that sent it. */
+export class UserMessage extends Schema.TaggedClass<
+  UserMessage,
+  { readonly brand: unique symbol }
+>()("UserMessage", {
+  text: Schema.String,
+  sentBy: Schema.String,
+}) {}
+
+/** The text of a Harness's answer, as far as it has arrived. */
+export class AnswerText extends Schema.TaggedClass<AnswerText, { readonly brand: unique symbol }>()(
+  "AnswerText",
+  {
+    text: Schema.String,
+  },
+) {}
+
+/** A Harness's thinking, as far as it has arrived; empty where the Harness shows none of it. */
+export class Thinking extends Schema.TaggedClass<Thinking, { readonly brand: unique symbol }>()(
+  "Thinking",
+  {
+    text: Schema.String,
+  },
+) {}
+
+/** A tool call of a Harness: the tool, what it was asked, and its result once it has one. */
+export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: unique symbol }>()(
+  "ToolCall",
+  {
+    /** The tool's name, as the Harness names it. */
+    tool: Schema.String,
+    /** What the tool was asked, in a few words, such as a command or a file's path. */
+    asked: Schema.String,
+    /** The tool's result, or the reason it was refused, once there is one. */
+    result: Schema.NullOr(Schema.String),
+    /** Whether the call was refused when the Harness asked whether it may run. */
+    refused: Schema.Boolean,
+  },
+) {}
+
+/**
+ * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
+ * kept by the tag of its kind. No view draws it.
+ */
+export class OtherKind extends Schema.TaggedClass<OtherKind, { readonly brand: unique symbol }>()(
+  "OtherKind",
+  {
+    kind: Schema.String,
+  },
+) {}
+
+const knownKinds = [UserMessage, AnswerText, Thinking, ToolCall, HarnessRequest] as const;
+
+const knownTags: ReadonlySet<string> = new Set([
+  ...knownKinds.map((kind) => kind.identifier),
+  OtherKind.identifier,
+]);
+
+const UnknownKind = Schema.Struct({
+  _tag: Schema.String.check(
+    Schema.makeFilter((tag: string) => !knownTags.has(tag) || `${tag} is a known kind`),
+  ),
+}).pipe(
+  Schema.decodeTo(
+    OtherKind,
+    SchemaTransformation.transform({
+      decode: ({ _tag }) => ({ _tag: "OtherKind" as const, kind: _tag }),
+      encode: ({ kind }) => ({ _tag: kind }),
+    }),
+  ),
+);
+
+/** The kinds of Session Item: one list in the Core (ADR 0010). */
+export const ItemContent = Schema.Union([...knownKinds, UnknownKind]);
+export type ItemContent = typeof ItemContent.Type;
+
+/**
+ * The subagent that made a Session Item, and that subagent's parent. A subagent is named by
+ * the id of the Session Item that started it, the tool call of its parent; the parent is the
+ * subagent that made that tool call, or null when the Harness's main agent did.
+ */
+export class ItemSubagent extends Schema.Class<ItemSubagent, { readonly brand: unique symbol }>(
+  "ItemSubagent",
+)({
+  id: SessionItemId,
+  parent: Schema.NullOr(SessionItemId),
+}) {}
+
+export class SessionItem extends Schema.Class<SessionItem, { readonly brand: unique symbol }>(
+  "SessionItem",
+)({
+  id: SessionItemId,
+  /** The Harness's own id for what this Session Item is, when it named one. */
+  rawId: Schema.NullOr(Schema.String),
+  turnId: Schema.NullOr(TurnId),
+  /** How it closed, or null while it is open. */
+  closing: Schema.NullOr(ItemClosing),
+  /** Its place in the order of its Session's items. */
+  position: Schema.Int,
+  /** The subagent that made it, or null when the Harness's main agent or the user did. */
+  subagent: Schema.NullOr(ItemSubagent),
+  content: ItemContent,
+}) {}

@@ -1,0 +1,93 @@
+import { Effect, Schema } from "effect";
+import { TurnId } from "./ids.ts";
+
+/**
+ * Why a Turn ended: the Harness completed it, it failed, it was interrupted, as when the user
+ * stopped it, or DM Bench stopped while it ran and ended it at its next start.
+ */
+export const TurnEndReason = Schema.Literals(["completed", "failed", "interrupted", "hostStopped"]);
+export type TurnEndReason = typeof TurnEndReason.Type;
+
+/** What stopped a Turn: the Harness is not installed, or cannot be found where it is looked for. */
+export class HarnessMissing extends Schema.TaggedClass<
+  HarnessMissing,
+  { readonly brand: unique symbol }
+>()("HarnessMissing", {}) {}
+
+/** What stopped a Turn: the Harness is not signed in. */
+export class NotSignedIn extends Schema.TaggedClass<
+  NotSignedIn,
+  { readonly brand: unique symbol }
+>()("NotSignedIn", {}) {}
+
+/** What stopped a Turn: the account reached a usage limit of the Harness, until it resets. */
+export class UsageLimit extends Schema.TaggedClass<UsageLimit, { readonly brand: unique symbol }>()(
+  "UsageLimit",
+  {
+    /** When the limit resets, as the Harness reported it. */
+    resetsAt: Schema.DateTimeUtcFromMillis,
+  },
+) {}
+
+/** What stopped a Turn: the Harness no longer has the Harness Conversation the Turn resumed. */
+export class ConversationGone extends Schema.TaggedClass<
+  ConversationGone,
+  { readonly brand: unique symbol }
+>()("ConversationGone", {}) {}
+
+/**
+ * What stopped a Turn that failed, when its Harness Adapter knew it: one of the four reasons
+ * the interface has a notice for, each with the way out.
+ */
+export const StopReason = Schema.Union([HarnessMissing, NotSignedIn, UsageLimit, ConversationGone]);
+export type StopReason = typeof StopReason.Type;
+
+export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symbol }>("TurnEnd")({
+  at: Schema.DateTimeUtcFromMillis,
+  reason: TurnEndReason,
+  /** The Harness's own words on why the Turn ended, when it gave any. */
+  message: Schema.NullOr(Schema.String),
+  /** What stopped the Turn, when its Harness Adapter knew it; null for every other end. */
+  stopReason: Schema.NullOr(StopReason).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
+}) {}
+
+/** The Harness Conversation a Turn ran on. */
+export class TurnConversation extends Schema.Class<
+  TurnConversation,
+  { readonly brand: unique symbol }
+>("TurnConversation")({
+  /** DM Bench's own id of the Harness Conversation, the same for every Turn that ran on it. */
+  id: Schema.String,
+  /** The Harness Adapter's id. */
+  harness: Schema.String,
+  /** The Harness's own id of the conversation, once the Harness has named it. */
+  conversationId: Schema.NullOr(Schema.String),
+}) {}
+
+/**
+ * The usage totals a Harness reported for a Turn (ADR 0026): the main agent's tokens, the
+ * names of the Models that worked, and one figure for all other work, such as subagents.
+ */
+export class TurnUsage extends Schema.Class<TurnUsage, { readonly brand: unique symbol }>(
+  "TurnUsage",
+)({
+  inputTokens: Schema.Int,
+  outputTokens: Schema.Int,
+  /** Input tokens read from the Model's cache. */
+  cacheReadTokens: Schema.Int,
+  /** Input tokens written to the Model's cache. */
+  cacheWriteTokens: Schema.Int,
+  models: Schema.Array(Schema.String),
+  /** The tokens of all work beside the main agent's, or null when the Harness did not say. */
+  otherTokens: Schema.NullOr(Schema.Int),
+}) {}
+
+export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>("Turn")({
+  id: TurnId,
+  conversation: TurnConversation,
+  startedAt: Schema.DateTimeUtcFromMillis,
+  /** How the Turn ended, or null while it runs. */
+  end: Schema.NullOr(TurnEnd),
+  /** The usage totals the Harness reported, or null when it reported none. */
+  usage: Schema.NullOr(TurnUsage),
+}) {}

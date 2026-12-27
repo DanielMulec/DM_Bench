@@ -1,0 +1,222 @@
+import { Clock, Effect, Schema } from "effect";
+import { SqlSchema } from "effect/sql";
+
+import type { Database } from "../database/database.ts";
+import { risingLastActivity } from "../projects/rows.ts";
+import { HarnessRequest, UserMessage } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
+import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
+import {
+  ConversationRow,
+  encodeContent,
+  encodeStopReason,
+  encodeUsage,
+  ItemRow,
+  savedKindOf,
+  toItem,
+  toTurn,
+  TurnRow,
+} from "./rows.ts";
+
+/** The statements of the Session Records over the Core's database. */
+export const recordStatements = (sql: Database["Service"]) => {
+  const itemsOf = SqlSchema.findAll({
+    Request: Schema.Struct({
+      sessionId: Schema.String,
+      ids: Schema.NullOr(Schema.Array(Schema.String)),
+    }),
+    Result: ItemRow,
+    execute: ({ ids, sessionId }) =>
+      sql`SELECT id, raw_id, turn_id, closing, position, subagent_id, subagent_parent_id,
+            content FROM session_items
+          WHERE session_id = ${sessionId}
+          ${ids === null ? sql`` : sql`AND id IN ${sql.in(ids)}`}
+          ORDER BY position`,
+  });
+
+  const turnsOf = SqlSchema.findAll({
+    Request: Schema.Struct({
+      sessionId: Schema.String,
+      ids: Schema.NullOr(Schema.Array(Schema.String)),
+    }),
+    Result: TurnRow,
+    execute: ({ ids, sessionId }) =>
+      sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message, t.stop_reason,
+            t.usage,
+            c.id AS conversation, c.harness, c.conversation_id
+          FROM turns t JOIN harness_conversations c ON c.id = t.harness_conversation_id
+          WHERE t.session_id = ${sessionId}
+          ${ids === null ? sql`` : sql`AND t.id IN ${sql.in(ids)}`}
+          ORDER BY t.started_at, t.rowid`,
+  });
+
+  const itemExists = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, id: Schema.String }),
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ id, sessionId }) =>
+      sql`SELECT id FROM session_items WHERE session_id = ${sessionId} AND id = ${id}`,
+  });
+
+  const newestChange = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ newest_change: Schema.Int }),
+    execute: (sessionId) => sql`SELECT newest_change FROM sessions WHERE id = ${sessionId}`,
+  });
+
+  const writeItem = (sessionId: SessionId, item: ItemWrite) =>
+    sql`INSERT INTO session_items
+          (session_id, id, raw_id, kind, turn_id, closing, position, subagent_id,
+            subagent_parent_id, content)
+        VALUES (${sessionId}, ${item.id}, ${item.rawId}, ${savedKindOf(item.content)}, ${item.turnId},
+          ${item.closing},
+          (SELECT COALESCE(MAX(position), -1) + 1 FROM session_items WHERE session_id = ${sessionId}),
+          ${item.subagent?.id ?? null}, ${item.subagent?.parent ?? null},
+          ${encodeContent(item.content)})
+        ON CONFLICT (session_id, id) DO UPDATE SET
+          raw_id = excluded.raw_id, closing = excluded.closing, content = excluded.content`;
+
+  const writeTurn = (sessionId: SessionId, turn: TurnWrite) =>
+    sql`INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at,
+          end_reason, end_message, stop_reason, usage)
+        VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
+          ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
+          ${encodeStopReason(turn.end?.stopReason ?? null)}, ${encodeUsage(turn.usage)})
+        ON CONFLICT (id) DO UPDATE SET
+          harness_conversation_id = excluded.harness_conversation_id,
+          ended_at = excluded.ended_at, end_reason = excluded.end_reason,
+          end_message = excluded.end_message, stop_reason = excluded.stop_reason,
+          usage = excluded.usage`;
+
+  const endsATurn = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    turns: ReadonlyArray<TurnWrite>,
+  ) {
+    const ending = turns.flatMap((turn) => (turn.end === null ? [] : [turn.id]));
+    if (ending.length === 0) {
+      return false;
+    }
+    const endedBefore = yield* sql<{ readonly id: string }>`
+      SELECT id FROM turns WHERE session_id = ${sessionId} AND id IN ${sql.in(ending)}
+        AND end_reason IS NOT NULL`;
+    return endedBefore.length < ending.length;
+  });
+
+  const holdsUserMessage = Effect.fnUntraced(function* (sessionId: SessionId) {
+    const found = yield* sql<{ readonly id: string }>`
+      SELECT id FROM session_items WHERE session_id = ${sessionId}
+        AND kind = ${UserMessage.identifier} LIMIT 1`;
+    return found.length > 0;
+  });
+
+  const writeRow = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    change: { readonly activityAt: number | null; readonly title: string | null },
+  ) {
+    if (change.activityAt !== null) {
+      yield* sql`UPDATE sessions SET last_activity = ${risingLastActivity(sql, change.activityAt)}
+                 WHERE id = ${sessionId}`;
+    }
+    if (change.title === null) {
+      return null;
+    }
+    const titled = yield* sql<{ readonly title: string }>`
+      UPDATE sessions SET title = ${change.title}
+      WHERE id = ${sessionId} AND title IS NULL AND title_set_by_user = 0
+      RETURNING title`;
+    return titled[0]?.title ?? null;
+  });
+
+  const writeConversation = (sessionId: SessionId, conversation: ConversationWrite) =>
+    sql`INSERT INTO harness_conversations (id, session_id, harness, conversation_id, resume_at)
+        VALUES (${conversation.id}, ${sessionId}, ${conversation.harness},
+          ${conversation.conversationId}, ${conversation.resumeAt})
+        ON CONFLICT (id) DO UPDATE SET conversation_id = excluded.conversation_id,
+          resume_at = excluded.resume_at`;
+
+  const newestConversation = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
+    Result: ConversationRow,
+    execute: ({ harness, sessionId }) =>
+      sql`SELECT id, harness, conversation_id, resume_at, name_written
+          FROM harness_conversations
+          WHERE session_id = ${sessionId} AND harness = ${harness}
+          ORDER BY rowid DESC LIMIT 1`,
+  });
+
+  const openTurn = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: (sessionId) =>
+      sql`SELECT id FROM turns WHERE session_id = ${sessionId} AND end_reason IS NULL LIMIT 1`,
+  });
+
+  const openRequest = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: (sessionId) =>
+      sql`SELECT id FROM session_items WHERE session_id = ${sessionId}
+            AND kind = ${HarnessRequest.identifier} AND closing IS NULL LIMIT 1`,
+  });
+
+  const nextNumber = Effect.fnUntraced(function* (sessionId: SessionId) {
+    const now = yield* Clock.currentTimeMillis;
+    yield* sql`UPDATE sessions SET newest_change = newest_change + 1,
+                 changed_at = MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1)
+               WHERE id = ${sessionId}`;
+    return (yield* newestChange(sessionId)).newest_change;
+  });
+
+  const savedItems = (sessionId: SessionId, ids: ReadonlyArray<string>) =>
+    ids.length === 0
+      ? Effect.succeed([])
+      : Effect.map(itemsOf({ sessionId, ids }), (rows) => rows.map(toItem));
+
+  const savedTurns = (sessionId: SessionId, ids: ReadonlyArray<string>) =>
+    ids.length === 0
+      ? Effect.succeed([])
+      : Effect.map(turnsOf({ sessionId, ids }), (rows) => rows.map(toTurn));
+
+  const sessionHere = Effect.fnUntraced(function* (sessionId: SessionId) {
+    const found = yield* sql<{ readonly id: string }>`
+      SELECT id FROM sessions WHERE id = ${sessionId}`;
+    return found.length > 0;
+  });
+
+  const removeWhole = Effect.fnUntraced(function* (sessionId: SessionId) {
+    yield* sql`DELETE FROM session_items WHERE session_id = ${sessionId}`;
+    yield* sql`DELETE FROM turns WHERE session_id = ${sessionId}`;
+    yield* sql`DELETE FROM harness_conversations WHERE session_id = ${sessionId}`;
+    yield* sql`DELETE FROM harness_option_picks WHERE session_id = ${sessionId}`;
+    const removed = yield* sql<{ readonly id: string }>`
+      DELETE FROM sessions WHERE id = ${sessionId} RETURNING id`;
+    if (removed.length === 0) {
+      return false;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    yield* sql`INSERT INTO deleted_sessions (id, deleted_at) VALUES (${sessionId}, ${now})
+               ON CONFLICT (id) DO NOTHING`;
+    return true;
+  });
+
+  return {
+    itemsOf,
+    turnsOf,
+    itemExists,
+    writeItem,
+    writeTurn,
+    endsATurn,
+    holdsUserMessage,
+    writeRow,
+    writeConversation,
+    newestConversation,
+    openTurn,
+    openRequest,
+    nextNumber,
+    savedItems,
+    savedTurns,
+    sessionHere,
+    removeWhole,
+  };
+};
+
+export type RecordStatements = ReturnType<typeof recordStatements>;

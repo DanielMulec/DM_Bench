@@ -1,7 +1,3 @@
-/**
- * Opens the Core's one database file in the Data Folder, with the settings it needs, and
- * brings its format up to date from the one numbered list of migrations.
- */
 import { Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql";
@@ -10,7 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 
 import { makeSqlClient } from "./sqlite.ts";
 
-/** One step of the data's format. Its id is its place in the numbered list. */
+/**
+ * One step of the data's format. Its id is its place in the numbered list. A step that fails
+ * is undone together with its record.
+ */
 export interface Migration {
   readonly id: number;
   readonly name: string;
@@ -75,7 +74,6 @@ const readRecordedMigrations = (db: DatabaseSync): ReadonlyArray<RecordedMigrati
     .filter(isRecordedMigration);
 };
 
-// Runs before anything is written, so that a refused start changes nothing.
 const checkKnown = (
   file: string,
   recorded: ReadonlyArray<RecordedMigration>,
@@ -100,7 +98,7 @@ const configure = (file: string, db: DatabaseSync, isNew: boolean) =>
   Effect.try({
     try: () => {
       if (isNew) {
-        // Has to be chosen before the first table exists.
+        // https://www.sqlite.org/pragma.html#pragma_auto_vacuum: set before the first table exists.
         db.exec("PRAGMA auto_vacuum = INCREMENTAL");
       }
       db.exec("PRAGMA journal_mode = WAL");
@@ -132,7 +130,6 @@ const migrate = Effect.fnUntraced(function* (
     .toSorted((a, b) => a.id - b.id);
   for (const migration of pending) {
     const appliedAt = DateTime.formatIso(yield* DateTime.now);
-    // A step that fails is undone with its record.
     yield* sql.withTransaction(
       Effect.andThen(
         migration.up,
@@ -143,16 +140,22 @@ const migrate = Effect.fnUntraced(function* (
   }
 });
 
+/**
+ * The Core's one database file in the Data Folder, opened with the settings it needs, its
+ * format brought up to date from the one numbered list of migrations.
+ */
 export class Database extends Context.Service<Database, SqlClient.SqlClient>()(
   "dm-bench/core/database/Database",
 ) {
-  /** Opens the database file, refusing a format this DM Bench does not know. */
+  /**
+   * Opens the database file, refusing a format this DM Bench does not know. A refused start
+   * writes nothing: the format is read on a read-only connection first, so not even the
+   * checkpoint that closing a writing connection can make is written.
+   */
   static readonly layer = (file: string, migrations: ReadonlyArray<Migration>) =>
     Layer.effect(
       Database,
       Effect.gen(function* () {
-        // The format is read on a read-only connection first: a refused start writes
-        // nothing, not even the checkpoint that closing a writing connection can make.
         const { isNew, recorded } = existsSync(file)
           ? yield* readOnly(file)
           : { isNew: true, recorded: [] };

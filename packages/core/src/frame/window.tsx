@@ -1,10 +1,3 @@
-/**
- * The frame of the interface, as variant A of the session view's prototype draws it: the
- * empty state, the sidebar with the Projects and their Sessions, and the main area with the
- * open Session's title above the Slot for a Module's view. Why the Host or the Shell refused
- * something shows over the frame, which it never moves, until it is dismissed or the next
- * request succeeds.
- */
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
 import { FolderIcon, FolderPlusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
@@ -54,7 +47,6 @@ interface FrameProps {
   readonly MainView: ComponentType<MainViewProps> | undefined;
 }
 
-// The interface's words for each reason the Host refuses a rename.
 const renameRefusalTexts = {
   titleEmpty: "problem.renameRefused.titleEmpty",
   sessionNotFound: "problem.renameRefused.sessionNotFound",
@@ -77,10 +69,6 @@ const problemText = (problem: Problem): string => {
   }
 };
 
-/**
- * Why the Host or the Shell refused what the user asked, in a layer over the frame at its
- * top, so that nothing under it moves when it comes or goes; dismissed by its button.
- */
 const Refusal = ({ state }: { readonly state: WindowState }) => {
   const [dismissed, setDismissed] = useState<Problem | undefined>(undefined);
   if (state._tag !== "Connected" || Option.isNone(state.refusal)) {
@@ -108,10 +96,6 @@ const Refusal = ({ state }: { readonly state: WindowState }) => {
   );
 };
 
-/**
- * The control that picks a folder, which waits while a folder is being opened: a button with
- * words in the empty state, an icon button in the sidebar's head.
- */
 const PickFolder = ({
   atoms,
   busy = false,
@@ -160,11 +144,6 @@ const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
   </main>
 );
 
-/**
- * The switch for notifications at the sidebar's foot, which shows what the Host reports and
- * nothing before it has: a click asks the Host for the change, and the switch changes once
- * the Host reports it. It names its state for a screen reader and on hover.
- */
 const NotificationsSwitch = ({ atoms }: { readonly atoms: WindowAtoms }) => {
   const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
   const change = useAtomSet(atoms.changeBenchSettings);
@@ -191,20 +170,7 @@ const NotificationsSwitch = ({ atoms }: { readonly atoms: WindowAtoms }) => {
   });
 };
 
-/**
- * The sidebar: DM Bench's name with the control that picks a folder, then the Projects in the
- * order they were added, each by its folder's name with the full path on hover and the
- * control that starts a new Session in it, with its Sessions under it, the one with the
- * newest activity first, and at its foot the switch for notifications. A click on a Session
- * opens it; the open one is marked.
- */
-const Sidebar = ({
-  atoms,
-  projects,
-  harness,
-  open,
-  seen,
-}: {
+interface SidebarProps {
   readonly atoms: WindowAtoms;
   readonly projects: ReadonlyArray<ListedProject>;
   /** The Harness that sending a message reaches, whose files a delete leaves alone. */
@@ -212,7 +178,9 @@ const Sidebar = ({
   readonly open: Option.Option<SessionRef>;
   /** The Session the user sees now, if the Window is in front with one open. */
   readonly seen: Option.Option<SessionRef>;
-}) => {
+}
+
+const Sidebar = ({ atoms, projects, harness, open, seen }: SidebarProps) => {
   const startSession = useAtomSet(atoms.startSession);
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
   const openRow = useAtomSet(atoms.open);
@@ -274,7 +242,6 @@ const Sidebar = ({
   );
 };
 
-/** The main area with the open Session: its title and its Project's folder name above the view. */
 const SessionFrame = ({
   MainView,
   open,
@@ -297,7 +264,6 @@ const SessionFrame = ({
       </h2>
     </header>
     <main aria-label={text("frame.mainArea")} className="min-h-0 flex-1">
-      {/* A Session that is opened is opened afresh: the view of the one left ends with it. */}
       {MainView === undefined ? null : (
         <MainView key={sessionKey(open.session.ref)} open={open} harness={harness} />
       )}
@@ -305,7 +271,6 @@ const SessionFrame = ({
   </>
 );
 
-/** The main area with Projects and no open Session. */
 const NoSessionOpen = () => (
   <main
     aria-label={text("frame.mainArea")}
@@ -367,7 +332,12 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
 
 /**
  * Shows the Window's interface in a page's root element, with the Modules of the program's
- * registering list. The Window connects to the Host the Shell's channel names.
+ * registering list, as Variant A of the session view's prototype draws it (#10): the empty
+ * state, the sidebar with the Projects in the order they were added and their Sessions, the one
+ * with the newest activity first, and the main area with the open Session's title above the
+ * Slot for a Module's view. Why the Host or the Shell refused something shows over the frame,
+ * which it never moves, until it is dismissed or the next request succeeds. The Window connects
+ * to the Host the Shell's channel names.
  */
 export const mountWindow = (root: Element, modules: ReadonlyArray<WindowModule>): void => {
   const atoms = makeWindowAtoms(windowInPage);

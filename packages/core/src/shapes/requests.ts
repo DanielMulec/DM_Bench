@@ -1,0 +1,174 @@
+import { Effect, Schema } from "effect";
+import { SessionItemId } from "./ids.ts";
+import { PermissionAnswer, PlanAnswer, QuestionAnswers } from "./answers.ts";
+import type { RequestAnswer } from "./answers.ts";
+
+/** One line of a change to a file: kept as it was, added, or removed, with its text. */
+export class ChangedLine extends Schema.Class<ChangedLine, { readonly brand: unique symbol }>(
+  "ChangedLine",
+)({
+  sign: Schema.Literals([" ", "+", "-"]),
+  /** The line's text, without its end of line. */
+  text: Schema.String.check(
+    Schema.makeFilter((line: string) => !line.includes("\n") || "a line holds no end of line"),
+  ),
+}) {}
+
+const LineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const LineCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/**
+ * One run of lines of a change to a file, with the number of its first line in the file before
+ * the change and after it, counted from 1, where 0 stands before the first line, as a new file
+ * starts; null when the Harness Adapter does not know where in the file the run is.
+ */
+export class ChangeHunk extends Schema.Class<ChangeHunk, { readonly brand: unique symbol }>(
+  "ChangeHunk",
+)({
+  oldStart: Schema.NullOr(LineNumber),
+  newStart: Schema.NullOr(LineNumber),
+  lines: Schema.Array(ChangedLine),
+}) {}
+
+/**
+ * The change a tool call will make to one file, as runs of lines: the file's path as the tool
+ * call names it, how many lines the whole change adds and removes, whether lines were left off
+ * after the last run, as a long change is cut short, and whether the change is made at every
+ * place in the file where its old lines stand, of which the runs show one.
+ */
+export class FileChange extends Schema.Class<FileChange, { readonly brand: unique symbol }>(
+  "FileChange",
+)({
+  path: Schema.String,
+  hunks: Schema.Array(ChangeHunk),
+  added: LineCount,
+  removed: LineCount,
+  cut: Schema.Boolean,
+  everyOccurrence: Schema.Boolean,
+}) {}
+
+/**
+ * A Harness Request's permission variant: the Harness asks whether a tool call may run. It
+ * offers Allow and Deny.
+ */
+export class Permission extends Schema.TaggedClass<Permission, { readonly brand: unique symbol }>()(
+  "Permission",
+  {
+    /** The tool's name, as the Harness names it. */
+    tool: Schema.String,
+    /** What the tool was asked, in a few words, as on its tool call. */
+    asked: Schema.String,
+    /**
+     * What the tool call will do, as the Harness gave it, such as the content a file write puts
+     * in the file or a command in full, cut short with a mark when it is long; null when the
+     * Harness Adapter has nothing to show for the tool. A permission saved before it existed
+     * has none.
+     */
+    detail: Schema.NullOr(Schema.String).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(null)),
+      Schema.withConstructorDefault(Effect.succeed(null)),
+    ),
+    /**
+     * The change the tool call will make to a file, line by line, cut short when long, when the
+     * tool writes or edits one file; null otherwise. A permission saved before it existed has
+     * none.
+     */
+    change: Schema.NullOr(FileChange).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(null)),
+      Schema.withConstructorDefault(Effect.succeed(null)),
+    ),
+    /** The Session Item of the tool call the request is about. */
+    toolCall: SessionItemId,
+    /** The Harness's own sentence for what it asks, when it gives one. */
+    sentence: Schema.NullOr(Schema.String),
+    /** The Harness's own reason for asking, when it gives one. */
+    reason: Schema.NullOr(Schema.String),
+    /** The path that made the Harness ask, when it names one. */
+    blockedPath: Schema.NullOr(Schema.String),
+    /** The user's answer, once given. */
+    answer: Schema.NullOr(PermissionAnswer),
+  },
+) {}
+
+/** One option of a question: what the user picks it by, and what it means. */
+export class QuestionOption extends Schema.Class<QuestionOption, { readonly brand: unique symbol }>(
+  "QuestionOption",
+)({
+  label: Schema.String,
+  description: Schema.String,
+}) {}
+
+/** One question of a question request, in the Harness's own words. */
+export class AskedQuestion extends Schema.Class<AskedQuestion, { readonly brand: unique symbol }>(
+  "AskedQuestion",
+)({
+  /** The question itself. */
+  text: Schema.String,
+  /** A short header for it. */
+  header: Schema.String,
+  options: Schema.Array(QuestionOption),
+  /** Whether several options may be picked. */
+  multiSelect: Schema.Boolean,
+}) {}
+
+/**
+ * A Harness Request's question variant: the Harness asks the user one or more questions. It
+ * offers one answer for every question: one option, several where the question allows them,
+ * or the user's own text.
+ */
+export class Question extends Schema.TaggedClass<Question, { readonly brand: unique symbol }>()(
+  "Question",
+  {
+    questions: Schema.Array(AskedQuestion),
+    /** The Session Item of the Harness's tool call that asks. */
+    toolCall: SessionItemId,
+    /** The user's answers, once given. */
+    answer: Schema.NullOr(QuestionAnswers),
+  },
+) {}
+
+/**
+ * A Harness Request's plan approval variant: the Harness presents a plan before it changes
+ * anything. It offers Approve and Keep planning.
+ */
+export class PlanApproval extends Schema.TaggedClass<
+  PlanApproval,
+  { readonly brand: unique symbol }
+>()("PlanApproval", {
+  /** The plan, in Markdown; empty when the Harness presented none. */
+  plan: Schema.String,
+  /** The Session Item of the Harness's tool call that presents the plan. */
+  toolCall: SessionItemId,
+  /** The user's answer, once given. */
+  answer: Schema.NullOr(PlanAnswer),
+}) {}
+
+/**
+ * Something the Harness waits on until the user answers it. It is open while the Harness
+ * waits, completed with the answer recorded in it, interrupted when its Turn ended first, and
+ * cancelled when DM Bench closed it at its next start.
+ */
+export class HarnessRequest extends Schema.TaggedClass<
+  HarnessRequest,
+  { readonly brand: unique symbol }
+>()("HarnessRequest", {
+  /** What the Harness asks, by variant. */
+  request: Schema.Union([Permission, Question, PlanApproval]),
+}) {}
+
+/**
+ * Whether the variant of a Harness Request takes an answer of that kind: a permission Allow
+ * and Deny, a question its answers, a plan approval Approve and Keep planning. Whether the
+ * answers fit a question's questions is checked beside it.
+ */
+export const takesKindOf = (request: HarnessRequest["request"], answer: RequestAnswer): boolean => {
+  switch (request._tag) {
+    case "Permission":
+      return Schema.is(PermissionAnswer)(answer);
+    case "Question":
+      return Schema.is(QuestionAnswers)(answer);
+    case "PlanApproval":
+      return Schema.is(PlanAnswer)(answer);
+  }
+};

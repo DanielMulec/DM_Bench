@@ -1,0 +1,128 @@
+import { Effect, Option, Queue } from "effect";
+
+import { Deny, KeepPlanning, takesKindOf } from "../shapes.ts";
+import type {
+  AnswerRefused,
+  AskedQuestion,
+  HarnessRequest,
+  QuestionAnswer,
+  RequestAnswer,
+  SessionId,
+  SessionItem,
+  SessionItemId,
+} from "../shapes.ts";
+import { refuseAnswer } from "./refusals.ts";
+import type { LastTurn } from "./running-turns.ts";
+import { sessionHere } from "./state.ts";
+import type { SendingState } from "./state.ts";
+
+/** The user's answer to a Harness Request of a Session. */
+export interface Answer {
+  readonly sessionId: SessionId;
+  /** The Session Item of the request. */
+  readonly itemId: SessionItemId;
+  readonly answer: RequestAnswer;
+}
+
+const notTheAnswer = (answer: RequestAnswer) =>
+  `The Harness Request does not offer the answer ${answer._tag}.`;
+
+const whyNotAnswering = (question: AskedQuestion, answer: QuestionAnswer): string | undefined => {
+  if (answer._tag === "OwnAnswer") {
+    return answer.text.trim().length === 0
+      ? `The own answer to "${question.header}" is empty.`
+      : undefined;
+  }
+  const offered = new Set(question.options.map((option) => option.label));
+  const picked = new Set(answer.labels);
+  if (picked.size === 0 || picked.size !== answer.labels.length) {
+    return `The answer to "${question.header}" picks no option, or one twice.`;
+  }
+  if (picked.size > 1 && !question.multiSelect) {
+    return `The question "${question.header}" takes one option only.`;
+  }
+  return answer.labels.every((label) => offered.has(label))
+    ? undefined
+    : `The answer to "${question.header}" picks an option the question does not offer.`;
+};
+
+const whyNotOffered = ({ request }: HarnessRequest, answer: RequestAnswer): string | undefined => {
+  if (!takesKindOf(request, answer)) {
+    return notTheAnswer(answer);
+  }
+  if (request._tag !== "Question" || answer._tag !== "QuestionAnswers") {
+    return undefined;
+  }
+  const { questions } = request;
+  if (answer.answers.length !== questions.length) {
+    return `The Harness Request holds ${questions.length} questions and the answer answers ${answer.answers.length}.`;
+  }
+  return questions
+    .map((question, index) => {
+      const given = answer.answers[index];
+      return given === undefined ? undefined : whyNotAnswering(question, given);
+    })
+    .find((reason) => reason !== undefined);
+};
+
+const withoutEmptyWords = (words: string | null): string | null =>
+  words !== null && words.trim().length === 0 ? null : words;
+
+const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
+  switch (answer._tag) {
+    case "Deny":
+      return new Deny({ words: withoutEmptyWords(answer.words) });
+    case "KeepPlanning":
+      return new KeepPlanning({ words: withoutEmptyWords(answer.words) });
+    default:
+      return answer;
+  }
+};
+
+const waitingTurn = (
+  item: SessionItem | undefined,
+  last: LastTurn | undefined,
+  answer: RequestAnswer,
+): Effect.Effect<LastTurn, AnswerRefused> => {
+  if (item?.content._tag !== "HarnessRequest") {
+    return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
+  }
+  if (item.closing !== null || last?.answered.has(item.id) === true) {
+    return refuseAnswer(
+      "requestNotOpen",
+      "The Harness Request is no longer open, so it takes no answer.",
+    );
+  }
+  const notOfferedBecause = whyNotOffered(item.content, answer);
+  if (notOfferedBecause !== undefined) {
+    return refuseAnswer("answerNotOffered", notOfferedBecause);
+  }
+  return last === undefined || last.id !== item.turnId || last.stopping
+    ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
+    : Effect.succeed(last);
+};
+
+/**
+ * Hands the answer to the Turn that waits on the Harness Request, with words that say nothing
+ * taken as no words. Run under the permit of `taking`.
+ */
+export const takeAnswer = Effect.fnUntraced(function* (
+  state: SendingState,
+  { answer, itemId, sessionId }: Answer,
+) {
+  if (Option.isNone(yield* sessionHere(state, sessionId))) {
+    return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
+  }
+  const found = yield* state.records.item(sessionId, itemId);
+  const turn = yield* waitingTurn(
+    Option.getOrUndefined(found),
+    state.lastTurns.get(sessionId),
+    answer,
+  );
+  turn.answered.add(itemId);
+  yield* Queue.offer(turn.inputs, {
+    _tag: "AnswerRequest",
+    request: itemId,
+    answer: tidiedAnswer(answer),
+  });
+});
