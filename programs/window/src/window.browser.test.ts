@@ -166,15 +166,23 @@ afterEach(async () => {
   await commands.endHosts();
 });
 
-// Opens the Window's page in a frame of the test's page, at the address given.
-const openWindow = (address = "", height = 600) => {
+// Opens the Window's page in a frame of the test's page, at the address given: in place of
+// the one open, or beside it, as a second window of the same Host, which shares its browser
+// storage. A page loaded beside follows the Shell in place of the first one until that loads
+// again.
+const openWindow = (address = "", height = 600, { beside = false } = {}) => {
   const frame = document.createElement("iframe");
+  const testid = beside ? "window-beside" : "window";
   frame.src = `${windowPagePath}${address}`;
-  frame.dataset["testid"] = "window";
+  frame.dataset["testid"] = testid;
   frame.style.width = "100%";
   frame.style.height = `${height}px`;
-  document.body.replaceChildren(frame);
-  const window = page.frameLocator(page.getByTestId("window"));
+  if (beside) {
+    document.body.append(frame);
+  } else {
+    document.body.replaceChildren(frame);
+  }
+  const window = page.frameLocator(page.getByTestId(testid));
   return {
     window,
     /** The query of the page's address. */
@@ -2360,18 +2368,27 @@ describe("the Window at start", () => {
 
     const { address, reload, window } = openWindow(named);
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    // A second window of the same Host opens the other Session, which its storage keeps then.
+    const beside = openWindow("", 600, { beside: true });
+    await expect.element(openProjectIn(beside.window)).toHaveTextContent("app");
+    await switchTo(beside.window, "site");
     await reload();
 
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
     expect(address()).toBe(named);
   });
 
-  it("passes over a Session its browser storage names that the list does not hold and opens the one with the newest activity; with no Session at all, none is open", async () => {
+  it("passes over a Session its address or its browser storage names that the list does not hold, and opens the next in their order; with no Session at all, none is open", async () => {
     const host = await startHost();
-    await startSessions(host, [app]);
+    const [older] = await startSessionsInTurn(host, [app, site]);
     const hostId = await hostIdOf(host);
     const first = openWindow();
-    await expect.element(openProjectIn(first.window)).toHaveTextContent("app");
+    await expect.element(openProjectIn(first.window)).toHaveTextContent("site");
+    await switchTo(first.window, "app");
+    // An address that names a Session the list does not hold.
+    const unknown = openWindow(addressOf(hostId, "a-session-of-no-list"));
+    await expect.element(openProjectIn(unknown.window)).toHaveTextContent("app");
+    expect(unknown.address()).toBe(addressOf(hostId, older?.id ?? ""));
     await commands.stopHost(host.url);
     // A Host of the same id whose Data Folder holds other Sessions.
     const other = await startHost();

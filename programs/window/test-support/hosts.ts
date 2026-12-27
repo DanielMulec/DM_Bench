@@ -57,10 +57,17 @@ const running = new Map<string, Started>();
 // The Data Folders this file made; no other folder is used or removed.
 const throwaway = new Set<string>();
 
+// Refuses a Data Folder that this file did not make.
+const refuseOtherFolder = (dataFolder: string): void => {
+  if (!throwaway.has(dataFolder)) {
+    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
+  }
+};
+
 /** Starts a Host on a new throwaway Data Folder, or again on one this file made. */
 const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
-  if (options.dataFolder !== undefined && !throwaway.has(options.dataFolder)) {
-    throw new Error(`${options.dataFolder} is no throwaway Data Folder of these tests.`);
+  if (options.dataFolder !== undefined) {
+    refuseOtherFolder(options.dataFolder);
   }
   const dataFolder = options.dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
   throwaway.add(dataFolder);
@@ -132,9 +139,7 @@ const endHosts = async (): Promise<void> => {
  * as a newer DM Bench would save one, while no Host runs on that Data Folder.
  */
 const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
-  if (!throwaway.has(dataFolder)) {
-    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
-  }
+  refuseOtherFolder(dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
     db.prepare(
@@ -156,9 +161,7 @@ const copyDataFolder = async (
   dataFolder: string,
   hostId?: string,
 ): Promise<{ readonly dataFolder: string; readonly hostId: string }> => {
-  if (!throwaway.has(dataFolder)) {
-    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
-  }
+  refuseOtherFolder(dataFolder);
   if ([...running.values()].some((started) => started.dataFolder === dataFolder)) {
     throw new Error(`A Host still runs on ${dataFolder}.`);
   }

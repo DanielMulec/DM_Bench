@@ -216,10 +216,25 @@ export class WindowClient extends Context.Service<
       // Each change of the open Session together with naming it in the address and keeping it
       // in the browser storage, so that both always name the Session opened last.
       const opening = yield* Semaphore.make(1);
-      const named = (open: Option.Option<SessionRef>) =>
+      // Kept first, so that an address that cannot be changed never stops the keeping.
+      const nameAndKeep = (open: Option.Option<SessionRef>) =>
         Effect.andThen(
-          address.show(open),
           Option.match(open, { onNone: () => Effect.void, onSome: storage.keepOpen }),
+          address.show(open),
+        );
+      // A change of the state, and naming and keeping the Session it opened, if it opened one,
+      // as one step under the permit, which no interruption splits: a click that a later one
+      // interrupts never leaves the address and the storage behind the state.
+      const changeOpen = <A>(
+        change: Effect.Effect<A>,
+        opened: (result: A) => Option.Option<Option.Option<SessionRef>>,
+      ) =>
+        opening.withPermit(
+          Effect.uninterruptible(
+            Effect.tap(change, (result) =>
+              Option.match(opened(result), { onNone: () => Effect.void, onSome: nameAndKeep }),
+            ),
+          ),
         );
 
       // A Window whose Shell cannot tell whether it is in front is taken as not in front.
@@ -279,11 +294,7 @@ export class WindowClient extends Context.Service<
               ];
             },
           );
-          const [first, before] = yield* opening.withPermit(
-            Effect.tap(changed, ([opened]) =>
-              Option.isSome(opened) ? named(opened.value) : Effect.void,
-            ),
-          );
+          const [first, before] = yield* changeOpen(changed, ([opened]) => opened);
           if (Option.isSome(first)) {
             yield* Deferred.succeed(connection, connected);
           }
@@ -341,23 +352,21 @@ export class WindowClient extends Context.Service<
       // Opens the Session, holding with it what `hold` adds to what is held, and names it in
       // the address and keeps it in the browser storage once it is open.
       const show = (ref: SessionRef, hold: (held: Held) => Held = (held) => held) =>
-        opening.withPermit(
-          Effect.flatMap(
-            SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] =>
-              current._tag === "Connected"
-                ? [
-                    true,
-                    {
-                      ...current,
-                      held: hold(current.held),
-                      open: Option.some(ref),
-                      refusal: Option.none(),
-                    },
-                  ]
-                : [false, current],
-            ),
-            (shown) => (shown ? named(Option.some(ref)) : Effect.void),
+        changeOpen(
+          SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] =>
+            current._tag === "Connected"
+              ? [
+                  true,
+                  {
+                    ...current,
+                    held: hold(current.held),
+                    open: Option.some(ref),
+                    refusal: Option.none(),
+                  },
+                ]
+              : [false, current],
           ),
+          (shown) => (shown ? Option.some(Option.some(ref)) : Option.none()),
         );
 
       // A Session the Host started is shown at once, also before the list has told it.
