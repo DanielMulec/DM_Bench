@@ -5529,6 +5529,33 @@ const failingNames = (
   return { sdk: failingSdk, writes };
 };
 
+/**
+ * An Agent SDK whose first name write waits for `gate` before it passes on, and completes
+ * `started` as it begins; later writes pass on at once.
+ */
+const namingWhenTold = (
+  sdk: AgentSdk,
+  gate: Deferred.Deferred<void>,
+  started: Deferred.Deferred<void>,
+): AgentSdk => {
+  let tried = 0;
+  return {
+    startUp: sdk.startUp,
+    query: sdk.query,
+    queryOnce: sdk.queryOnce,
+    renameSession: (params) =>
+      Effect.suspend(() => {
+        tried += 1;
+        return tried > 1
+          ? sdk.renameSession(params)
+          : Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.andThen(sdk.renameSession(params)),
+            );
+      }),
+  };
+};
+
 const secondTurn = "second-turn";
 const [firstOfTwo = "", secondOfTwo = ""] = recordedMessages(secondTurn);
 
@@ -5640,6 +5667,41 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
           ),
         );
         assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
+      }),
+  );
+
+  it.effect(
+    "renames made while a name write is on its way are written once it has ended, as one write of the newest title",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: namingWhenTold(playback, gate, started),
+          }),
+        );
+        const { sessionId } = yield* firstOfTwoTurns(client);
+        const { conversation } = recordedOf(secondTurn);
+
+        yield* client.RenameSession({ sessionId, title: "Title A" });
+        yield* Deferred.await(started);
+        yield* client.RenameSession({ sessionId, title: "Title B" });
+        yield* client.RenameSession({ sessionId, title: "Title C" });
+        const whileWriting = [...playback.names];
+        yield* Deferred.succeed(gate, undefined);
+        const named = yield* playback.namesUpTo(3);
+        yield* TestClock.adjust("1 second");
+
+        assert.deepStrictEqual(whileWriting, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(named, [
+          startedWith(conversation, cutShort(firstOfTwo)),
+          written(conversation, "Title A"),
+          written(conversation, "Title C"),
+        ]);
+        assert.deepStrictEqual(playback.names, named);
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Title C");
       }),
   );
 
