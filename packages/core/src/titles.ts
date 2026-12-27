@@ -108,13 +108,18 @@ const withoutOuterQuotes = (line: string): string => {
   return match !== null && pairs[open] === close && !closesInside(inner, close) ? inner : line;
 };
 
+// The label a Model may put before a title despite the instruction, in any case, with the
+// whitespace after it.
+const titleLabel = /^title:\s*/iu;
+
 /**
- * A title call's answer as a title: its first line that is not empty, one pair of outer
- * quotes taken off, its whitespace collapsed, cut at 200 characters; null when nothing is left.
+ * A title call's answer as a title: its first line that is not empty, a leading `Title:` label
+ * and then one pair of outer quotes taken off, its whitespace collapsed, cut at 200 characters;
+ * null when nothing is left.
  */
 const cleanedTitle = (answer: string): string | null => {
   const line = answer.split(/\r?\n/u).find((candidate) => candidate.trim() !== "") ?? "";
-  return fittedTitle(withoutOuterQuotes(line.trim()));
+  return fittedTitle(withoutOuterQuotes(line.trim().replace(titleLabel, "")));
 };
 
 const emptyAnswer: TitleNotMade = {
