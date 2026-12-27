@@ -1,8 +1,3 @@
-/**
- * shadcn/ui's Bubble parts for AI interfaces, in the Base UI style of variant A of the session
- * view's prototype: the rounded body of a message, filled, or drawn as an outline for one that
- * stands apart, such as one that was never taken.
- */
 import { cva } from "class-variance-authority";
 import type { VariantProps } from "class-variance-authority";
 import type { ComponentProps } from "react";
@@ -20,6 +15,10 @@ const bubbleVariants = cva("group/bubble relative flex w-fit max-w-[85%] min-w-0
   defaultVariants: { variant: "muted" },
 });
 
+/**
+ * shadcn/ui's Bubble for AI interfaces in Variant A's style: `muted` fills the body of a
+ * message, `outline` draws one that stands apart, such as one that was never taken.
+ */
 export const Bubble = ({
   className,
   variant,

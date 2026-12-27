@@ -1,11 +1,3 @@
-/**
- * The changes to one file, as variant A of the session view's prototype draws them: each line
- * with its number, a sign in the colour of an added or a removed line, and a tint of that
- * colour behind it, its code coloured by the file's language; a mark between two runs of
- * lines, and after the last when lines were left off. A long change shows its first lines and
- * opens the rest on demand. The words of its button come from whoever draws it, since this
- * library holds no text.
- */
 import { memo, useMemo, useState } from "react";
 
 import { Button } from "./button.tsx";
@@ -29,29 +21,23 @@ export interface DiffHunk {
   readonly lines: ReadonlyArray<DiffLine>;
 }
 
-// The signs as they show: a true minus for a removed line.
 const shownSign = { " ": " ", "+": "+", "-": "−" } as const;
 
-// The mark between two runs of lines, and after the last when lines were left off.
-const gap = "⋯";
+const gapMark = "⋯";
 
-// Whether the run's lines show their numbers.
 const isNumbered = (hunk: DiffHunk | undefined): boolean =>
   hunk !== undefined && hunk.oldStart !== null && hunk.newStart !== null;
 
-// The mark stands under the lines' text, past the column of their numbers when they show.
 const Gap = ({ numbered }: { readonly numbered: boolean }) => (
   <div
     data-slot="diff-gap"
     className={cn("my-1 text-muted-foreground/50 select-none", numbered ? "pl-13" : "pl-4")}
   >
-    {gap}
+    {gapMark}
   </div>
 );
 
-// The number of each line of the run: a removed line's in the file before the change, any
-// other's in the file after it.
-const numbersOf = (hunk: DiffHunk): ReadonlyArray<number> => {
+const lineNumbersOf = (hunk: DiffHunk): ReadonlyArray<number> => {
   const numbers: Array<number> = [];
   let before = hunk.oldStart ?? 0;
   let after = hunk.newStart ?? 0;
@@ -67,9 +53,10 @@ const numbersOf = (hunk: DiffHunk): ReadonlyArray<number> => {
   return numbers;
 };
 
-// How many lines of each run show, when `shown` lines of the change show: none of a run
-// past them.
-const limitsOf = (hunks: ReadonlyArray<DiffHunk>, shown: number): ReadonlyArray<number> => {
+const shownLinesOfEachHunk = (
+  hunks: ReadonlyArray<DiffHunk>,
+  shown: number,
+): ReadonlyArray<number> => {
   const limits: Array<number> = [];
   let left = shown;
   for (const hunk of hunks) {
@@ -79,24 +66,21 @@ const limitsOf = (hunks: ReadonlyArray<DiffHunk>, shown: number): ReadonlyArray<
   return limits;
 };
 
-/**
- * The colours of each line of the run, each side coloured as the code it is part of: a removed
- * line among the lines before the change, any other among the lines after it.
- */
-const rowTokens = (
+const tokensOfSide = (hunk: DiffHunk, side: "before" | "after", language: string | undefined) =>
+  codeTokens(
+    hunk.lines
+      .filter((line) => line.sign !== (side === "before" ? "+" : "-"))
+      .map((line) => line.text)
+      .join("\n"),
+    language,
+  );
+
+const lineTokensColouredBySide = (
   hunk: DiffHunk,
   language: string | undefined,
 ): ReadonlyArray<ReadonlyArray<CodeToken> | undefined> => {
-  const sideOf = (dropped: DiffLine["sign"]) =>
-    codeTokens(
-      hunk.lines
-        .filter((line) => line.sign !== dropped)
-        .map((line) => line.text)
-        .join("\n"),
-      language,
-    );
-  const before = sideOf("+");
-  const after = sideOf("-");
+  const before = tokensOfSide(hunk, "before", language);
+  const after = tokensOfSide(hunk, "after", language);
   let old = 0;
   let next = 0;
   return hunk.lines.map((line) => {
@@ -117,13 +101,12 @@ const HunkLines = memo(function HunkLines({
   readonly language: string | undefined;
   readonly limit: number;
 }) {
-  const colours = useMemo(() => rowTokens(hunk, language), [hunk, language]);
+  const colours = useMemo(() => lineTokensColouredBySide(hunk, language), [hunk, language]);
   const numbered = isNumbered(hunk);
-  const numbers = numbersOf(hunk);
+  const numbers = lineNumbersOf(hunk);
   return hunk.lines.slice(0, limit).map((line, index) => {
     const number = numbers[index];
     return (
-      // Lines have no identity beyond their place.
       <div
         key={index}
         data-slot="diff-line"
@@ -162,9 +145,11 @@ const HunkLines = memo(function HunkLines({
 });
 
 /**
- * The lines of a change to the file at `path`. `lines` limits how many show until the button
- * that `showAll` names, given the count of all lines, opens the rest, and `showLess` closes
- * them again; `cut` marks lines left off after the last run.
+ * The lines of a change to the file at `path`, as Variant A draws them, the code coloured by
+ * the file's language. `lines` limits how many show, when that leaves more than four off,
+ * until the button that `showAll` names, given the count of all lines, opens the rest, and
+ * `showLess` closes them again; `cut` marks lines left off after the last run. The words come
+ * from whoever draws it, since this library holds no text.
  */
 export const Diff = memo(function Diff({
   hunks,
@@ -187,7 +172,7 @@ export const Diff = memo(function Diff({
   const total = hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
   const shortened = !all && total > lines + 4;
   const language = languageOfPath(path);
-  const limits = limitsOf(hunks, shortened ? lines : Infinity);
+  const limits = shownLinesOfEachHunk(hunks, shortened ? lines : Infinity);
   return (
     <div data-slot="diff" className={cn("min-w-0", className)}>
       <div className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
@@ -198,7 +183,6 @@ export const Diff = memo(function Diff({
               return null;
             }
             return (
-              // A run of lines has no identity beyond its place.
               <div key={index}>
                 {index > 0 ? <Gap numbered={isNumbered(hunk)} /> : null}
                 <HunkLines hunk={hunk} language={language} limit={limit} />
@@ -223,7 +207,6 @@ export const Diff = memo(function Diff({
   );
 });
 
-/** How many lines a change adds, and removes when it removes any, in their colours. */
 const LineCounts = ({
   added,
   removed,

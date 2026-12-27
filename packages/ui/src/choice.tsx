@@ -1,10 +1,3 @@
-/**
- * The choices of a question as cards the whole width of the question, on Base UI's Radio and
- * Checkbox, in the Base UI style of variant A of the session view's prototype: a card with a
- * round or square mark at its start and the choice's words beside it, bordered on hover and
- * filled once picked, with the ring of the interface on focus, and the colour of an error
- * while its question still wants an answer it was asked for. One of a group, or several.
- */
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
@@ -20,7 +13,11 @@ const cardClass =
 const markClass =
   "mt-0.5 flex size-4 shrink-0 items-center justify-center border border-input outline-none data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground dark:bg-input/30 dark:data-checked:bg-primary";
 
-/** What every choice is told: the element that names it, and the one that describes it. */
+/**
+ * What every choice of a question is told: the element that names it, and the one that
+ * describes it. Each choice is a card the whole width of its question, on Base UI's Radio or
+ * Checkbox.
+ */
 interface ChoiceProps {
   readonly labelledBy: string;
   readonly describedBy?: string | undefined;
@@ -42,7 +39,6 @@ export const ChoiceRadioGroup = ({
   />
 );
 
-// The card around a choice's mark and words; a click anywhere on it picks the choice.
 const ChoiceCard = ({
   mark,
   invalid,

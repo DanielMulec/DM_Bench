@@ -1,9 +1,3 @@
-/**
- * What every card of a Harness Request has, as variant A of the session view's prototype draws
- * it: a card with a warm border, the subagent that asks and how many more wait after it at
- * its head, what is asked, which scrolls when long, and its answers at its foot, with Stop
- * apart from them, since Stop ends the whole Turn where an answer lets the Harness go on.
- */
 import { text } from "@dm-bench/core/texts";
 import type { HarnessRequest, RequestAnswer, SessionItem } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
@@ -65,9 +59,10 @@ export const Head = ({
 );
 
 /**
- * The card: its head with the subagent that asks and how many wait, what is asked, and its
- * answers beside Stop. A card without a head of its own, and with nothing else to show there,
- * starts with what is asked.
+ * The card of a Harness Request, as Variant A draws it: the subagent that asks and how many
+ * more wait, what is asked, which scrolls when long so that the answers and Stop stay in
+ * sight, and the answers, with Stop apart from them. A card without a `head`, a subagent that
+ * asks or more requests waiting starts with what is asked.
  */
 export const Frame = ({
   answers,
@@ -111,7 +106,6 @@ export const Frame = ({
         ) : null}
       </div>
     )}
-    {/* A long request scrolls, so that its answers and Stop stay in sight. */}
     <div className="-mx-1 flex max-h-[min(55vh,34rem)] min-h-0 flex-col gap-3 overflow-y-auto px-1 py-0.5">
       {children}
     </div>

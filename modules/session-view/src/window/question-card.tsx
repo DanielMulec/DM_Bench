@@ -1,10 +1,3 @@
-/**
- * The card of a question request, as variant A of the session view's prototype draws it: one
- * question at a time, numbered among several, its text, its options as cards the whole width
- * of the question, each with its description, one to pick or several to tick, and a field for the user's own answer in place of an option. Previous
- * and Next page through several questions, Next once the question shown has an answer, and
- * the last one sends the answers, once every question has one.
- */
 import { text } from "@dm-bench/core/texts";
 import { OwnAnswer, PickedOptions, QuestionAnswers } from "@dm-bench/core/shapes";
 import type { AskedQuestion, Question, QuestionAnswer } from "@dm-bench/core/shapes";
@@ -24,11 +17,10 @@ interface QuestionDraft {
 
 const emptyDraft: QuestionDraft = { picked: [], own: "" };
 
-/**
- * The answer to one question, once it has one: the user's own words when there are any, else
- * the options picked, in the order the question offers them.
- */
-const answerOf = (question: AskedQuestion, draft: QuestionDraft): QuestionAnswer | undefined => {
+const answerOfDraft = (
+  question: AskedQuestion,
+  draft: QuestionDraft,
+): QuestionAnswer | undefined => {
   if (draft.own.trim().length > 0) {
     return new OwnAnswer({ text: draft.own });
   }
@@ -38,9 +30,11 @@ const answerOf = (question: AskedQuestion, draft: QuestionDraft): QuestionAnswer
   return labels.length === 0 ? undefined : new PickedOptions({ labels });
 };
 
-// Picking an option: one only, unless the question allows several, where a second click takes
-// it back. Own words give way to it.
-const picking = (question: AskedQuestion, draft: QuestionDraft, label: string): QuestionDraft => {
+const draftAfterPicking = (
+  question: AskedQuestion,
+  draft: QuestionDraft,
+  label: string,
+): QuestionDraft => {
   if (!question.multiSelect) {
     return { picked: [label], own: "" };
   }
@@ -52,7 +46,6 @@ const picking = (question: AskedQuestion, draft: QuestionDraft, label: string): 
   };
 };
 
-// An option's words on its card: its label, and its description under it.
 const OptionWords = ({
   id,
   label,
@@ -74,17 +67,7 @@ const OptionWords = ({
   </>
 );
 
-/** One question: its number among several, its text, its options, and an own answer. */
-const QuestionFields = ({
-  draft,
-  group,
-  invalid,
-  number,
-  count,
-  onDraft,
-  onEnter,
-  question,
-}: {
+interface QuestionFieldsProps {
   readonly question: AskedQuestion;
   /** The name of the question's options as one group, unique in the page. */
   readonly group: string;
@@ -97,10 +80,20 @@ const QuestionFields = ({
   readonly onDraft: (draft: QuestionDraft) => void;
   /** Goes on, as Enter in the field of the own answer does. */
   readonly onEnter: () => void;
-}) => {
+}
+
+const QuestionFields = ({
+  draft,
+  group,
+  invalid,
+  number,
+  count,
+  onDraft,
+  onEnter,
+  question,
+}: QuestionFieldsProps) => {
   const ownGiven = draft.own.trim().length > 0;
-  // Each option's card, whichever kind of choice it is: the ids of its words, and its words.
-  const cards = question.options.map((option, index) => {
+  const optionCards = question.options.map((option, index) => {
     const id = `${group}-${index}`;
     return {
       option,
@@ -124,14 +117,14 @@ const QuestionFields = ({
       </legend>
       {question.multiSelect ? (
         <div className="grid min-w-0 gap-1.5">
-          {cards.map(({ option, labelledBy, describedBy, words }) => (
+          {optionCards.map(({ option, labelledBy, describedBy, words }) => (
             <ChoiceCheckbox
               key={option.label}
               labelledBy={labelledBy}
               describedBy={describedBy}
               invalid={invalid}
               checked={!ownGiven && draft.picked.includes(option.label)}
-              onCheckedChange={() => onDraft(picking(question, draft, option.label))}
+              onCheckedChange={() => onDraft(draftAfterPicking(question, draft, option.label))}
             >
               {words}
             </ChoiceCheckbox>
@@ -140,9 +133,9 @@ const QuestionFields = ({
       ) : (
         <ChoiceRadioGroup
           value={ownGiven ? null : (draft.picked[0] ?? null)}
-          onValueChange={(label) => onDraft(picking(question, draft, String(label)))}
+          onValueChange={(label) => onDraft(draftAfterPicking(question, draft, String(label)))}
         >
-          {cards.map(({ option, labelledBy, describedBy, words }) => (
+          {optionCards.map(({ option, labelledBy, describedBy, words }) => (
             <ChoiceRadio
               key={option.label}
               value={option.label}
@@ -162,7 +155,6 @@ const QuestionFields = ({
         aria-invalid={invalid || undefined}
         onChange={(event) => onDraft({ picked: [], own: event.target.value })}
         onKeyDown={(event) => {
-          // Enter goes on, and never sends the message box's form around the card.
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             onEnter();
@@ -174,21 +166,20 @@ const QuestionFields = ({
 };
 
 /**
- * The card of a question request: the question at the step the user is on, Previous back to
- * the one before it beside Stop, Next on to the one after it, and on the last step Send. Next
- * and Send go on once the question shown has an answer, and mark it while it has none; Send
- * sends once every question has one.
+ * The card of a question request, one question at a time, its options one to pick or several
+ * to tick, or the user's own answer in their place. Previous goes back beside Stop, Next goes
+ * on, and on the last step Send. Next and Send go on once the question shown has an answer,
+ * and mark it while it has none; Send sends once every question has one.
  */
 export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProps<Question>) => {
   const [drafts, setDrafts] = useState<ReadonlyArray<QuestionDraft>>(() =>
     question.questions.map(() => emptyDraft),
   );
   const [step, setStep] = useState(0);
-  // The step whose question was asked to go on without an answer.
-  const [wanting, setWanting] = useState<number | null>(null);
+  const [stepWantingAnswer, setStepWantingAnswer] = useState<number | null>(null);
   const count = question.questions.length;
   const answers = question.questions.map((asked, index) =>
-    answerOf(asked, drafts[index] ?? emptyDraft),
+    answerOfDraft(asked, drafts[index] ?? emptyDraft),
   );
   const givenAnswers = answers.flatMap((answer) => (answer === undefined ? [] : [answer]));
   const asked = question.questions[step];
@@ -198,7 +189,7 @@ export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProp
     if (answers[step] === undefined || (last && unanswered !== -1)) {
       const at = answers[step] === undefined ? step : unanswered;
       setStep(at);
-      setWanting(at);
+      setStepWantingAnswer(at);
     } else if (!last) {
       setStep(step + 1);
     } else if (!props.busy) {
@@ -229,7 +220,7 @@ export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProp
           number={step + 1}
           count={count}
           draft={drafts[step] ?? emptyDraft}
-          invalid={wanting === step && answers[step] === undefined}
+          invalid={stepWantingAnswer === step && answers[step] === undefined}
           onDraft={(changed) =>
             setDrafts((all) => all.map((before, at) => (at === step ? changed : before)))
           }

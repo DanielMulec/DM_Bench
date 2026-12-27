@@ -43,54 +43,6 @@ const switchedOff = (rules: ReadonlyArray<string>): Rules =>
 // product's code covers.
 const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
 
-// The ratchet of the Spec 3 retro (#52): the files whose comments are not yet clean, emptied
-// by the track that owns them and then removed.
-const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
-  "modules/session-view/src/client/session-atoms.ts",
-  "modules/session-view/src/client/shown-session.ts",
-  "modules/session-view/src/window.ts",
-  "modules/session-view/src/window/answer-text.tsx",
-  "modules/session-view/src/window/bubble.tsx",
-  "modules/session-view/src/window/decision.tsx",
-  "modules/session-view/src/window/duration.ts",
-  "modules/session-view/src/window/item-data.ts",
-  "modules/session-view/src/window/message-box.tsx",
-  "modules/session-view/src/window/question-card.tsx",
-  "modules/session-view/src/window/request-card.tsx",
-  "modules/session-view/src/window/request-frame.tsx",
-  "modules/session-view/src/window/session-view.tsx",
-  "modules/session-view/src/window/settings-controls.tsx",
-  "modules/session-view/src/window/turn-end.tsx",
-  "modules/session-view/src/window/turn.tsx",
-  "modules/session-view/src/window/work-rows.tsx",
-  "packages/ui/src/alert-dialog.tsx",
-  "packages/ui/src/badge.tsx",
-  "packages/ui/src/bubble.tsx",
-  "packages/ui/src/button.tsx",
-  "packages/ui/src/choice.tsx",
-  "packages/ui/src/class-names.ts",
-  "packages/ui/src/code-block.tsx",
-  "packages/ui/src/copy-text.ts",
-  "packages/ui/src/diff.tsx",
-  "packages/ui/src/highlight.ts",
-  "packages/ui/src/input.tsx",
-  "packages/ui/src/menu.tsx",
-  "packages/ui/src/message-scroller.tsx",
-  "packages/ui/src/message.tsx",
-  "packages/ui/src/sidebar.tsx",
-  "packages/ui/src/spinner.tsx",
-  "packages/ui/src/switch.tsx",
-  "packages/ui/src/trace.tsx",
-  "programs/shell/src/development-app.ts",
-  "programs/shell/src/development-copy.ts",
-  "programs/shell/src/host-process.ts",
-  "programs/shell/src/interface.ts",
-  "programs/shell/src/main.ts",
-  "programs/shell/src/notifications.ts",
-  "programs/shell/src/preload.ts",
-  "programs/shell/src/safety.ts",
-];
-
 export default defineConfig({
   staged: {
     "*": "effect-tsgo vp fmt --no-error-on-unmatched-pattern",
@@ -181,14 +133,6 @@ export default defineConfig({
         files: ["packages/ui/**"],
         rules: switchedOff(["dm-bench/no-raw-form-controls", "dm-bench/token-colours-only"]),
       },
-      ...(commentsNotYetCleanElsewhere.length > 0
-        ? [
-            {
-              files: [...commentsNotYetCleanElsewhere],
-              rules: switchedOff(["dm-bench/restricted-comments"]),
-            },
-          ]
-        : []),
       {
         // No test waits on real time, as a trial: in the test files and their support files.
         files: testFiles,

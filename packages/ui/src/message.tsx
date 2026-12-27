@@ -1,10 +1,8 @@
-/**
- * shadcn/ui's Message parts for AI interfaces, on Tailwind.
- */
 import type { ComponentProps } from "react";
 
 import { cn } from "./class-names.ts";
 
+/** shadcn/ui's Message parts for AI interfaces, on Tailwind. */
 export const Message = ({
   className,
   align = "start",

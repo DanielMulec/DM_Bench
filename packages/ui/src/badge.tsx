@@ -1,7 +1,3 @@
-/**
- * shadcn/ui's Badge, in the Base UI style of variant A of the session view's prototype: a
- * small label in a pill, muted, or warm for something that waits for the user.
- */
 import { cva } from "class-variance-authority";
 import type { VariantProps } from "class-variance-authority";
 import type { ComponentProps } from "react";
@@ -21,6 +17,10 @@ const badgeVariants = cva(
   },
 );
 
+/**
+ * shadcn/ui's Badge in Variant A's style: `secondary` for a muted label, `attention` for
+ * something that waits for the user.
+ */
 export const Badge = ({
   className,
   variant,

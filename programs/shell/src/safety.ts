@@ -1,8 +1,3 @@
-/**
- * The safety settings of the Window, all in this one file and none left to Electron's
- * default: what the Window's page can reach on the Host machine is the bundled interface,
- * the connection to its Host, and the Shell's channel, and nothing else.
- */
 import { app, shell } from "electron";
 import type {
   BrowserWindow,
@@ -21,7 +16,6 @@ const interfacePath = "/index.html";
 /** The address of the Window's interface. */
 export const interfaceUrl = `${interfaceScheme}://${interfaceHost}${interfacePath}`;
 
-/** Whether an address is the Window's interface, with any query or fragment. */
 const isInterface = (address: string): boolean => {
   if (!URL.canParse(address)) {
     return false;
@@ -54,7 +48,10 @@ export const interfaceSchemeSettings: CustomScheme = {
   },
 };
 
-/** The settings of the Window's page. */
+/**
+ * The settings of the Window's page, none left to Electron's default: the page reaches the
+ * bundled interface, the connection to its Host, and the Shell's channel, and nothing else.
+ */
 export const windowPreferences = (preload: string): WebPreferences => ({
   contextIsolation: true,
   sandbox: true,
@@ -64,7 +61,6 @@ export const windowPreferences = (preload: string): WebPreferences => ({
   webSecurity: true,
   allowRunningInsecureContent: false,
   webviewTag: false,
-  // The preload offers the Shell's channel and nothing else.
   preload,
   experimentalFeatures: false,
   enableWebSQL: false,
@@ -135,22 +131,18 @@ export const assertFromInterface = (event: IpcMainInvokeEvent, window: BrowserWi
   }
 };
 
-// Only web addresses are handed to the user's browser; no file, script or app address.
-const openInBrowser = (address: string) => {
+const openWebAddressInBrowser = (address: string) => {
   if (URL.canParse(address) && ["http:", "https:"].includes(new URL(address).protocol)) {
     void shell.openExternal(address);
   }
 };
 
-// Navigating away from the interface is refused, in the page and in any frame; a link that
-// leads away opens in the user's browser. A new window is refused the same way. The page
-// cannot keep itself open when the Window closes.
 const keepToInterface = (contents: WebContents) => {
   contents.on("will-frame-navigate", (event) => {
     if (!isInterface(event.url)) {
       event.preventDefault();
       if (event.isMainFrame) {
-        openInBrowser(event.url);
+        openWebAddressInBrowser(event.url);
       }
     }
   });
@@ -166,7 +158,7 @@ const keepToInterface = (contents: WebContents) => {
     event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
-    openInBrowser(url);
+    openWebAddressInBrowser(url);
     return { action: "deny" };
   });
 };

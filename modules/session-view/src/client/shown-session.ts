@@ -1,9 +1,3 @@
-/**
- * What the session view shows of a Session, worked out from the Session Record as the Host
- * saved it and the messages still on their way: the user's messages, and each Turn with its
- * work and its answer, a message sent into a running Turn among its work, where it was sent.
- * A Session Item of a kind this Client does not know is left out.
- */
 import type { HeldRecord } from "@dm-bench/core/client";
 import type { SessionItem, SessionItemId, Turn, TurnId } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
@@ -39,6 +33,10 @@ export interface ShownTurn {
   readonly id: string;
   /** The Turn as saved; undefined until its first save has arrived. */
   readonly turn: Turn | undefined;
+  /**
+   * The main agent's rows of the Turn's work; a subagent's rows stand under the tool call that
+   * started it, or among the main agent's when that tool call is not in the Turn.
+   */
   readonly work: ReadonlyArray<WorkRow>;
   /**
    * Once the Turn has ended, what stays in sight when its work folds, in the order it
@@ -46,6 +44,10 @@ export interface ShownTurn {
    * user answered.
    */
   readonly kept: ReadonlyArray<KeptItem>;
+  /**
+   * Once the Turn has ended, the main agent's text at its end; a subagent's work after it does
+   * not end the answer.
+   */
   readonly answer: ReadonlyArray<SessionItem>;
 }
 
@@ -82,21 +84,17 @@ export const workedFor = (turn: Turn): number =>
 
 const isKnown = (item: SessionItem): boolean => item.content._tag !== "OtherKind";
 
-// The rows of the work done by the subagent `subagent`, or by the main agent when it is null,
-// each tool call with the rows of the subagent it started.
-const rowsOf = (
+const workRowsOf = (
   subagent: string | null,
   bySubagent: ReadonlyMap<string | null, ReadonlyArray<SessionItem>>,
   permissions: ReadonlyMap<string, SessionItem>,
 ): ReadonlyArray<WorkRow> =>
   (bySubagent.get(subagent) ?? []).map((item) => ({
     item,
-    subagent: bySubagent.has(item.id) ? rowsOf(item.id, bySubagent, permissions) : [],
+    subagent: bySubagent.has(item.id) ? workRowsOf(item.id, bySubagent, permissions) : [],
     permission: permissions.get(item.id) ?? null,
   }));
 
-// The items of the work done by each subagent, by its id, and by the main agent under null.
-// A subagent whose starting tool call is not among them is shown with the main agent's work.
 const groupedBySubagent = (work: ReadonlyArray<SessionItem>) => {
   const ids = new Set<string>(work.map((item) => item.id));
   const grouped = new Map<string | null, Array<SessionItem>>();
@@ -107,8 +105,6 @@ const groupedBySubagent = (work: ReadonlyArray<SessionItem>) => {
   return grouped;
 };
 
-// The answer of a Turn that has ended: the main agent's text at its end. A subagent's work
-// that came after it does not end the answer; it stays with the work.
 const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem> => {
   const answer: Array<SessionItem> = [];
   for (const item of items.toReversed()) {
@@ -128,8 +124,6 @@ export const isDecision = (item: SessionItem): boolean =>
   item.content.request._tag !== "Permission" &&
   item.content.request.answer !== null;
 
-// The tool calls with which the Harness asked a question or presented a plan, which their
-// requests show in their place.
 const askingToolCalls = (items: ReadonlyArray<SessionItem>): ReadonlySet<string> =>
   new Set(
     items.flatMap((item) =>
@@ -139,7 +133,6 @@ const askingToolCalls = (items: ReadonlyArray<SessionItem>): ReadonlySet<string>
     ),
   );
 
-// The permissions the Harness asked for tool calls among the items, by the tool call's id.
 const permissionsOf = (items: ReadonlyArray<SessionItem>): ReadonlyMap<string, SessionItem> => {
   const calls = new Set<string>(items.map((item) => item.id));
   return new Map(
@@ -168,12 +161,12 @@ const shownTurn = (
     ? shown.filter((item) => item.content._tag === "UserMessage" || isDecision(item))
     : [];
   const work = shown.filter((item) => !answer.includes(item) && !stays.includes(item));
-  const kept = stays.map((item) => ({ item, subagentTask: taskIn(items, item) }));
+  const kept = stays.map((item) => ({ item, subagentTask: subagentTaskIn(items, item) }));
   return {
     _tag: "Turn",
     id,
     turn,
-    work: rowsOf(null, groupedBySubagent(work), permissions),
+    work: workRowsOf(null, groupedBySubagent(work), permissions),
     kept,
     answer,
   };
@@ -188,39 +181,42 @@ export const waitingRequests = (record: HeldRecord | undefined): ReadonlyArray<S
     (item) => item.content._tag === "HarnessRequest" && item.closing === null,
   );
 
-// What the subagent that made a Session Item was asked to do, as the items tell it, or null
-// for the main agent.
-const taskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): string | null => {
+const subagentTaskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): string | null => {
   const started = items.find((other) => other.id === item.subagent?.id);
   return started?.content._tag === "ToolCall" ? started.content.asked : null;
 };
 
 /** What the subagent that made a Session Item was asked to do, or null for the main agent. */
 export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>
-  taskIn(record?.items ?? [], item);
+  subagentTaskIn(record?.items ?? [], item);
 
-/** What the session view shows, in the order it happened, the messages on their way last. */
+/**
+ * What the session view shows of a Session, in the order it happened, the messages still on
+ * their way last: the user's messages, and each Turn with its work and its answer, a message
+ * sent into a running Turn among its work, where it was sent. A Session Item of a kind this
+ * Client does not know is left out.
+ */
 export const shownSession = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
 ): ReadonlyArray<ShownEntry> => {
   const saved = (record?.items ?? []).filter(isKnown);
   const turns = new Map((record?.turns ?? []).map((turn) => [turn.id, turn]));
-  // The user's messages, each Turn right after the message that started it, or where its
-  // first item is, and the items each Turn holds, a message sent into it among them.
-  const entries: Array<ShownMessage | { readonly _tag: "Turn"; readonly id: TurnId }> = [];
+  const messagesAndTurnsInOrder: Array<
+    ShownMessage | { readonly _tag: "Turn"; readonly id: TurnId }
+  > = [];
   const turnItems = new Map<TurnId, Array<SessionItem>>();
   const startTurn = (id: TurnId) => {
     if (!turnItems.has(id)) {
       turnItems.set(id, []);
-      entries.push({ _tag: "Turn", id });
+      messagesAndTurnsInOrder.push({ _tag: "Turn", id });
     }
   };
   for (const item of saved) {
     const sentInto =
       item.content._tag === "UserMessage" && item.turnId !== null && turnItems.has(item.turnId);
     if (item.content._tag === "UserMessage" && !sentInto) {
-      entries.push({
+      messagesAndTurnsInOrder.push({
         _tag: "Message",
         id: item.id,
         text: item.content.text,
@@ -237,7 +233,7 @@ export const shownSession = (
   }
   const savedIds = new Set<string>(saved.map((item) => item.id));
   return [
-    ...entries.map((entry) =>
+    ...messagesAndTurnsInOrder.map((entry) =>
       entry._tag === "Turn"
         ? shownTurn(entry.id, turns.get(entry.id), turnItems.get(entry.id) ?? [])
         : entry,

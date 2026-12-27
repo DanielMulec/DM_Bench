@@ -1,11 +1,8 @@
-/**
- * The ring of variant A of the session view's prototype that turns while something works,
- * in the colour of working.
- */
 import type { ComponentProps } from "react";
 
 import { cn } from "./class-names.ts";
 
+/** The ring of Variant A that turns while something works, hidden from screen readers. */
 export const Spinner = ({ className, ...props }: ComponentProps<"span">) => (
   <span
     data-slot="spinner"

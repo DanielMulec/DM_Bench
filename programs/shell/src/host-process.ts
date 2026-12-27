@@ -1,11 +1,3 @@
-/**
- * The Host as a process of its own, started by the Shell on the Node that Electron contains.
- *
- * The Shell hands it the Window's access in its environment, which the Host removes at
- * once, and keeps a pipe on its standard input. Closing that pipe tells the Host to stop;
- * the system closes it too when the Shell's process is gone, however it ended, so a Host
- * that a Shell started never outlives it.
- */
 import { spawn } from "node:child_process";
 import { stderr, stdout } from "node:process";
 
@@ -27,14 +19,16 @@ export interface HostStart {
   readonly access: string;
 }
 
-// How long a Host that was told to stop gets to end by itself, stopping its Harnesses
-// first, before the Shell ends its process.
-const stopBoundMilliseconds = 30_000;
+const hostStopGraceMilliseconds = 30_000;
 
-// The line in which the Host gives out its address, read only once it is whole.
-const addressLine = /listening on (ws:\/\/\S+)\r?\n/u;
+const wholeAddressLine = /listening on (ws:\/\/\S+)\r?\n/u;
 
-/** Starts the Host. */
+/**
+ * Starts the Host as a process of its own on the Node that Electron contains (ADR 0007), with
+ * the Window's access in its environment. A Host that a Shell started never outlives it: the
+ * Host stops when its standard input closes, which the system does too when the Shell's
+ * process is gone, however it ended.
+ */
 export const startHostProcess = (start: HostStart): HostProcess => {
   const child = spawn(
     process.execPath,
@@ -42,8 +36,7 @@ export const startHostProcess = (start: HostStart): HostProcess => {
     {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", DM_BENCH_HOST_ACCESS: start.access },
       stdio: ["pipe", "pipe", "pipe"],
-      // A process group of its own: a Ctrl+C in the terminal reaches the Shell, which
-      // stops the Host, and not the Host directly.
+      // A Ctrl+C in the terminal reaches its foreground process group only (#41).
       detached: true,
     },
   );
@@ -52,23 +45,20 @@ export const startHostProcess = (start: HostStart): HostProcess => {
     child.once("error", () => settle(null));
   });
 
-  // What the Host reports goes on to the Shell's own output; until it gives out its
-  // address, it is also read for that.
   const address = new Promise<string>((resolve, reject) => {
-    let reported: string | null = "";
+    let readUntilAddress: string | null = "";
     child.stdout.on("data", (chunk: Buffer) => {
       stdout.write(chunk);
-      if (reported === null) {
+      if (readUntilAddress === null) {
         return;
       }
-      reported += chunk.toString();
-      const url = addressLine.exec(reported)?.[1];
+      readUntilAddress += chunk.toString();
+      const url = wholeAddressLine.exec(readUntilAddress)?.[1];
       if (url !== undefined) {
-        reported = null;
+        readUntilAddress = null;
         resolve(url);
       }
     });
-    // Once the address was given out, this changes nothing.
     void ended.then((code) => {
       reject(new Error(`The Host ended with ${code} before it gave out its address.`));
     });
@@ -79,7 +69,7 @@ export const startHostProcess = (start: HostStart): HostProcess => {
 
   const stop = async () => {
     child.stdin.end();
-    AbortSignal.timeout(stopBoundMilliseconds).addEventListener("abort", () => {
+    AbortSignal.timeout(hostStopGraceMilliseconds).addEventListener("abort", () => {
       child.kill("SIGKILL");
     });
     await ended;

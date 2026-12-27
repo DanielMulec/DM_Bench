@@ -1,11 +1,3 @@
-/**
- * A Harness Request that waits for the user's answer, drawn in the place of the message box as
- * variant A of the session view's prototype draws it (`request-frame.tsx`). A permission shows
- * the change its tool call will make to a file as the lines of that change, in their colours,
- * or else what the tool was asked in a block of code, with Allow, and Deny with words;
- * questions show one question at a time (`question-card.tsx`); a plan shows itself as
- * Markdown, with Approve, and Keep planning with words.
- */
 import { text } from "@dm-bench/core/texts";
 import { Allow, Approve, Deny, KeepPlanning } from "@dm-bench/core/shapes";
 import type { FileChange, Permission, PlanApproval } from "@dm-bench/core/shapes";
@@ -21,13 +13,8 @@ import type { CardProps, RequestCardProps } from "./request-frame.tsx";
 
 export type { RequestCardProps } from "./request-frame.tsx";
 
-// How many lines of a change show until the rest is opened.
-const changeLines = 10;
+const changeLinesShownFolded = 10;
 
-/**
- * The change the tool call will make to a file: its path and its lines, in their colours, and
- * that it is made at every place of its old lines, when it is.
- */
 const ChangePreview = ({ change }: { readonly change: FileChange }) => (
   <FileDiff
     hunks={change.hunks}
@@ -36,17 +23,12 @@ const ChangePreview = ({ change }: { readonly change: FileChange }) => (
     removed={change.removed}
     cut={change.cut}
     note={change.everyOccurrence ? text("session.diff.everyOccurrence") : undefined}
-    lines={changeLines}
+    lines={changeLinesShownFolded}
     showAll={(lines) => text("session.diff.showAll", { lines: String(lines) })}
     showLess={text("session.diff.showLess")}
   />
 );
 
-/**
- * What the tool was asked, in a block of code. A permission that carries what the tool would
- * write or run as its detail shows that in the block, under what it was asked; a detail that
- * says no more than what was asked, as a command, is shown once.
- */
 const PermissionPreview = ({
   asked,
   detail,
@@ -66,7 +48,6 @@ const PermissionPreview = ({
   </div>
 );
 
-/** The card of a permission: the tool and what it was asked, Allow, Deny with words, Stop. */
 const PermissionCard = ({ request: permission, onAnswer, ...props }: CardProps<Permission>) => {
   const [words, setWords] = useState("");
   return (
@@ -127,7 +108,6 @@ const PermissionCard = ({ request: permission, onAnswer, ...props }: CardProps<P
   );
 };
 
-/** The card of a plan approval: the plan drawn as Markdown, Approve, Keep planning with words. */
 const PlanCard = ({ request: approval, onAnswer, ...props }: CardProps<PlanApproval>) => {
   const [words, setWords] = useState("");
   return (
@@ -167,7 +147,11 @@ const PlanCard = ({ request: approval, onAnswer, ...props }: CardProps<PlanAppro
   );
 };
 
-/** The card of the Harness Request, by its variant. */
+/**
+ * The card of a Harness Request that waits for the user's answer, by its variant: a
+ * permission with Allow, and Deny with words; questions one at a time; a plan with Approve,
+ * and Keep planning with words.
+ */
 export const RequestCard = ({ request, ...props }: RequestCardProps) => {
   switch (request._tag) {
     case "Permission":

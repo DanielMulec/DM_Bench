@@ -1,9 +1,3 @@
-/**
- * shadcn/ui's Code Block parts for AI interfaces, in the Base UI style of variant A of the
- * session view's prototype: a framed block of code, one element for each line, with a copy
- * button in its corner that shows on hover and focus, or always. The colours of the code come
- * from whoever fills it; the button's words too, since this library holds no text.
- */
 import { useEffect, useState } from "react";
 import type { ComponentProps } from "react";
 
@@ -12,6 +6,10 @@ import { cn } from "./class-names.ts";
 import { copyText } from "./copy-text.ts";
 import { CheckIcon, CopyIcon } from "./icons.ts";
 
+/**
+ * shadcn/ui's Code Block parts for AI interfaces in Variant A's style. Whoever fills it gives
+ * the colours of the code and the copy button's words, since this library holds no text.
+ */
 export const CodeBlock = ({ className, ...props }: ComponentProps<"div">) => (
   <div
     data-slot="code-block"
@@ -55,8 +53,7 @@ export const CodeBlockActions = ({
   />
 );
 
-// How long the button shows that it copied.
-const copiedFor = 2000;
+const checkMarkShownMs = 2000;
 
 /** Copies the text, and shows a check mark for a moment once it has. */
 export const CodeBlockCopyButton = ({
@@ -76,7 +73,7 @@ export const CodeBlockCopyButton = ({
     if (!copied) {
       return undefined;
     }
-    const timeout = setTimeout(() => setCopied(false), copiedFor);
+    const timeout = setTimeout(() => setCopied(false), checkMarkShownMs);
     return () => clearTimeout(timeout);
   }, [copied]);
   return (

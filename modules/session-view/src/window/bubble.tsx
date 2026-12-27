@@ -1,9 +1,3 @@
-/**
- * A message of the user's, as a bubble on the right: one that started a Turn, or one sent
- * into a running Turn, which stands where it was sent with a line under it that says so.
- * Until the Host's copy takes its place under the same id, it is shown as sending; a message
- * the Harness never took is drawn apart, as an outline, and says so.
- */
 import { text } from "@dm-bench/core/texts";
 import type { ItemClosing } from "@dm-bench/core/shapes";
 import { Bubble as BubbleShape, BubbleContent } from "@dm-bench/ui/bubble";
@@ -22,6 +16,11 @@ type BubbleState = "sending" | "saved" | "notTaken";
 export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
   closing === "interrupted" ? "notTaken" : "saved";
 
+/**
+ * A message of the user's, as a bubble on the right, shown by its `state` as sending, saved,
+ * or never taken by the Harness, which it says; `sentInto` is the line under a message sent
+ * into a running Turn.
+ */
 export const Bubble = ({
   id,
   state,

@@ -1,12 +1,3 @@
-/**
- * The text of an answer, drawn from its Markdown in the typeset of variant A of the session
- * view's prototype: headings, lists, quotes, tables, links, code in a chip, and blocks of code
- * coloured by their language, each with a copy button. A single line break stays a line
- * break, as the Harness's own terminal shows it. While the text is still arriving, Markdown
- * that has only half arrived is drawn as if it were closed, and only the block still arriving
- * is drawn again when more text arrives. HTML in the text passes an allow-list cleaner, and no
- * raw HTML is inserted.
- */
 import { text as uiText } from "@dm-bench/core/texts";
 import { cn } from "@dm-bench/ui/class-names";
 import {
@@ -28,9 +19,8 @@ import remarkParse from "remark-parse";
 import remend from "remend";
 import { unified } from "unified";
 
-// HTML is parsed and then cleaned by GitHub's allow-list: no script, no style, no event
-// handler, no frame.
-const rehypePlugins: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, defaultSchema]];
+const githubsAllowList = defaultSchema;
+const rehypePlugins: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, githubsAllowList]];
 const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkBreaks];
 
 type Element = NonNullable<ExtraProps["node"]>;
@@ -46,8 +36,7 @@ const textOf = (nodes: ReadonlyArray<ElementContent>): string =>
     })
     .join("");
 
-// The language a fenced block of code names, as `language-…` on its code element.
-const languageOf = (code: Element): string | undefined => {
+const languageOfFencedCode = (code: Element): string | undefined => {
   const classes = code.properties["className"];
   const names = Array.isArray(classes) ? classes.map(String) : [];
   return names.find((name) => name.startsWith("language-"))?.slice("language-".length);
@@ -71,7 +60,6 @@ const FencedCode = ({
     <CodeBlockContent>
       <code>
         {codeTokens(code.endsWith("\n") ? code.slice(0, -1) : code, language).map((line, index) => (
-          // Lines have no identity beyond their place.
           <CodeBlockLine key={index}>
             {line.map((token, at) => (
               <span key={at} style={token.style}>
@@ -86,19 +74,16 @@ const FencedCode = ({
 );
 
 const components: Components = {
-  // A link opens outside the Window.
   a: ({ children, href }) => (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
     </a>
   ),
-  // A wide table scrolls on its own, and the text beside it stays in the column.
   table: ({ children }) => (
     <div className="typeset-scroll">
       <table>{children}</table>
     </div>
   ),
-  // A fenced block of code, coloured by the language it names.
   pre: ({ children, node }) => {
     const code = node?.children.find(
       (child): child is Element => child.type === "element" && child.tagName === "code",
@@ -106,20 +91,13 @@ const components: Components = {
     return code === undefined ? (
       <pre>{children}</pre>
     ) : (
-      <FencedCode code={textOf(code.children)} language={languageOf(code)} />
+      <FencedCode code={textOf(code.children)} language={languageOfFencedCode(code)} />
     );
   },
 };
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
-/**
- * The Markdown of each block of the text, in order, to be drawn on its own: a finished block
- * keeps the same Markdown while more arrives after it. The last block, while more is still to
- * come, is drawn as if its half-arrived Markdown were closed. A link's target defined in
- * another block comes with every block; footnotes need the whole text, so a text that has
- * them is one block.
- */
 const blocksOf = (text: string, arriving: boolean): ReadonlyArray<string> => {
   const children = parser.parse(text).children;
   if (children.some((block) => block.type === "footnoteDefinition")) {
@@ -142,8 +120,7 @@ const blocksOf = (text: string, arriving: boolean): ReadonlyArray<string> => {
   });
 };
 
-// One block, drawn again only when its own Markdown changes.
-const Block = memo(function Block({ markdown }: { readonly markdown: string }) {
+const MarkdownBlock = memo(function MarkdownBlock({ markdown }: { readonly markdown: string }) {
   return (
     <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
       {markdown}
@@ -151,6 +128,14 @@ const Block = memo(function Block({ markdown }: { readonly markdown: string }) {
   );
 });
 
+/**
+ * The text of an answer, drawn from its Markdown in the typeset of Variant A, each block of
+ * code coloured by its language and with a copy button. A single line break stays a line
+ * break, as the Harness's own terminal shows it. HTML in the text passes an allow-list
+ * cleaner, and no raw HTML is inserted. While the text is `arriving`, Markdown that has only
+ * half arrived is drawn as if it were closed, and only the block still arriving is drawn
+ * again as more arrives.
+ */
 export const AnswerText = ({
   text,
   arriving,
@@ -174,8 +159,7 @@ export const AnswerText = ({
       )}
     >
       {blocks.map((markdown, index) => (
-        // A block is the block at its place in the text.
-        <Block key={index} markdown={markdown} />
+        <MarkdownBlock key={index} markdown={markdown} />
       ))}
     </div>
   );

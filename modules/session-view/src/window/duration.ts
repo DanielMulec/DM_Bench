@@ -1,8 +1,8 @@
+import { text } from "@dm-bench/core/texts";
+
 /**
  * A span of time as the interface says it, in whole seconds, minutes and hours.
  */
-import { text } from "@dm-bench/core/texts";
-
 export const duration = (millis: number): string => {
   const seconds = Math.max(0, Math.round(millis / 1000));
   if (seconds < 60) {
