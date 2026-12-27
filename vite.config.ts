@@ -52,9 +52,7 @@ const overTheLineLimit = [
   "modules/harness-*/src/translation.ts",
 ];
 const commentsNotYetCleanInCore: ReadonlyArray<string> = [
-  "packages/core/src/client/notifications.ts",
   "packages/core/src/client/window-atoms.ts",
-  "packages/core/src/database/database.ts",
   "packages/core/src/database/migrations.ts",
   "packages/core/src/frame/session-row.tsx",
   "packages/core/src/frame/window.tsx",
