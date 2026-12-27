@@ -210,9 +210,12 @@ const firstText = (value: unknown): string | undefined => {
   return undefined;
 };
 
-/** What a tool was asked, in a few words: the field of its input that tells most. */
+/**
+ * What a tool was asked, in a few words: the field of its input that tells most; nothing for an
+ * input with no entries, as EnterPlanMode's.
+ */
 const askedOf = (input: unknown): string => {
-  if (typeof input !== "object" || input === null) {
+  if (typeof input !== "object" || input === null || Object.keys(input).length === 0) {
     return "";
   }
   const fields = new Map<string, unknown>(Object.entries(input));
@@ -584,11 +587,14 @@ export class Translation {
       refused,
     });
     this.#toolCalls.set(result.toolUseId, { ...open, call });
-    const closing = this.#withdrawn.has(result.toolUseId)
-      ? "interrupted"
-      : result.failed
-        ? "failed"
-        : "completed";
+    // Claude Code answers a tool call that a stop cut short with an error result: it did not
+    // finish, and did not fail.
+    const closing =
+      this.#withdrawn.has(result.toolUseId) || (result.failed && this.#stopped)
+        ? "interrupted"
+        : result.failed
+          ? "failed"
+          : "completed";
     return [this.#item(open.id, result.toolUseId, open.subagent, call, closing)];
   }
 

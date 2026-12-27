@@ -34,6 +34,30 @@ const translated = (messages: ReadonlyArray<SDKMessage>, resumed: boolean) => {
   return messages.flatMap((message) => translation.read(message));
 };
 
+// The tool calls among the reports, as each was reported last, by tool.
+const toolCallsIn = (reports: ReadonlyArray<HarnessReport>) =>
+  new Map(
+    reports.flatMap((report) =>
+      report._tag === "ItemReported" && report.content._tag === "ToolCall"
+        ? [[report.content.tool, report] as const]
+        : [],
+    ),
+  );
+
+// What the EnterPlanMode call among the reports was asked, as reported last.
+const enterPlanModeAsked = (reports: ReadonlyArray<HarnessReport>) => {
+  const call = toolCallsIn(reports).get("EnterPlanMode");
+  return call?._tag === "ItemReported" && call.content._tag === "ToolCall"
+    ? call.content.asked
+    : undefined;
+};
+
+// Whether a message holds a tool's result.
+const holdsToolResult = (message: SDKMessage) =>
+  message.type === "user" &&
+  typeof message.message.content !== "string" &&
+  message.message.content.some((block) => block.type === "tool_result");
+
 describe("the translation of Claude Code's messages", () => {
   it("leaves a resumed Turn's other work unknown when Claude Code gives only figures that carry earlier Turns", () => {
     const messages = queryOf("second-turn", "last").map((message) => {
@@ -168,6 +192,47 @@ describe("the translation of Claude Code's messages", () => {
     );
     // Taken before the end of the work that took it.
     assert.isBelow(taken[1]?.[1] ?? Infinity, ends[1] ?? -1);
+  });
+
+  it("closes a tool call whose error result comes after the user's stop as interrupted, and one with no stop before it as failed", () => {
+    // Claude Code answered the Bash call the stop cut short with an error result.
+    const messages = queryOf("message-not-taken", "first");
+    const toolResultAt = messages.findIndex(holdsToolResult);
+    const stoppedTranslation = new Translation("a-message", false);
+
+    const stopped = messages.flatMap((message, place) => {
+      if (place === toolResultAt) {
+        stoppedTranslation.stopped();
+      }
+      return stoppedTranslation.read(message);
+    });
+    const unstopped = translated(messages, false);
+
+    assert.isAbove(toolResultAt, 0);
+    assert.strictEqual(toolCallsIn(stopped).get("Bash")?.closing, "interrupted");
+    assert.strictEqual(toolCallsIn(unstopped).get("Bash")?.closing, "failed");
+  });
+
+  it("tells nothing of what a tool was asked when its input has no entries, and its input as written when no entry holds text", () => {
+    const messages = delivered("plan-without-plan");
+    const withCount = messages.map((message): SDKMessage =>
+      message.type === "assistant"
+        ? {
+            ...message,
+            message: {
+              ...message.message,
+              content: message.message.content.map((block) =>
+                block.type === "tool_use" && block.name === "EnterPlanMode"
+                  ? { ...block, input: { count: 3 } }
+                  : block,
+              ),
+            },
+          }
+        : message,
+    );
+
+    assert.strictEqual(enterPlanModeAsked(translated(messages, false)), "");
+    assert.strictEqual(enterPlanModeAsked(translated(withCount, false)), '{"count":3}');
   });
 });
 
