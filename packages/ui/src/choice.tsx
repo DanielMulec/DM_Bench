@@ -15,10 +15,8 @@ const markClass =
 
 /**
  * What every choice of a question is told: the element that names it, and the one that
- * describes it. A choice is a card the whole width of its question, on Base UI's Radio or
- * Checkbox, in the style of Variant A: a round or square mark at its start and its words
- * beside it, filled once picked, in the colour of an error while its question still wants an
- * answer it was asked for.
+ * describes it. Each choice is a card the whole width of its question, on Base UI's Radio or
+ * Checkbox.
  */
 interface ChoiceProps {
   readonly labelledBy: string;
