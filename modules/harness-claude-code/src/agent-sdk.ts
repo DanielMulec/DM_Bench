@@ -215,13 +215,9 @@ const canUseToolShadowed = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
 /** The function a warning's stack trace starts above, as `process.emitWarning` takes it. */
 type WarningCtor = NonNullable<NodeJS.EmitWarningOptions["ctor"]>;
 
-/**
- * Runs `start` without the Agent SDK's warning that `canUseTool` is shadowed, which it gives
- * synchronously as a query starts; every other warning goes out. The warning is wrong for DM
- * Bench: under `bypassPermissions` Claude Code still asks through `canUseTool` for its own ask
- * rules and for AskUserQuestion (the recordings `full-access-ask.jsonl` and
- * `question-answered.jsonl`), so `canUseTool` stays (#52).
- */
+// Under `bypassPermissions` Claude Code still asks through `canUseTool` for its own ask rules
+// and for AskUserQuestion, as the recordings `full-access-ask.jsonl` and
+// `question-answered.jsonl` show, so the Agent SDK's warning that it is shadowed is wrong (#52).
 const withoutShadowedWarning = <A>(start: () => A): A => {
   // oxlint-disable-next-line typescript/unbound-method -- kept only to be put back as it was
   const emitWarning = process.emitWarning;

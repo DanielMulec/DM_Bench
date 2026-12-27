@@ -1,7 +1,4 @@
-/**
- * The icons of the interface, from Lucide, as variant A of the session view's prototype draws
- * them: one list, so that the frame and every Module draw the same icon for the same thing.
- */
+/** The icons of the interface, from Lucide, as Variant A of the session view's prototype draws them (#10). */
 export {
   ArrowDownIcon,
   ArrowUpIcon,

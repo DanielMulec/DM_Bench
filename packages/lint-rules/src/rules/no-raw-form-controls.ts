@@ -13,28 +13,35 @@ const writtenText = (value: ESTree.Node | null): string | undefined => {
   return undefined;
 };
 
-const isRawChoice = (element: ESTree.JSXOpeningElement): boolean => {
-  const typeAttribute = element.attributes.find(
-    (attribute) =>
-      attribute.type === "JSXAttribute" &&
-      attribute.name.type === "JSXIdentifier" &&
-      attribute.name.name === "type",
-  );
-  if (typeAttribute?.type !== "JSXAttribute" || typeAttribute.value === null) {
-    return false;
-  }
+const typeWrittenIn = (attribute: ESTree.JSXAttribute): string | undefined => {
   const value =
-    typeAttribute.value.type === "JSXExpressionContainer"
-      ? typeAttribute.value.expression
-      : typeAttribute.value;
-  const type = writtenText(value);
+    attribute.value?.type === "JSXExpressionContainer"
+      ? attribute.value.expression
+      : attribute.value;
+  return writtenText(value)?.toLowerCase();
+};
+
+const isTypeAttribute = (attribute: ESTree.JSXAttributeItem): attribute is ESTree.JSXAttribute =>
+  attribute.type === "JSXAttribute" &&
+  attribute.name.type === "JSXIdentifier" &&
+  attribute.name.name === "type";
+
+const mayBeAChoice = (element: ESTree.JSXOpeningElement): boolean => {
+  let type: string | undefined = "text";
+  for (const attribute of element.attributes) {
+    if (attribute.type === "JSXSpreadAttribute") {
+      type = undefined;
+    } else if (isTypeAttribute(attribute)) {
+      type = typeWrittenIn(attribute);
+    }
+  }
   return type === undefined || choiceTypes.has(type);
 };
 
 /**
  * A control of the Window comes from `@dm-bench/ui`, in Variant A's look (#10): outside
- * `packages/ui` no raw `<select>`, checkbox or radio is drawn, nor an `<input>` whose `type`
- * is not written out and so may be one.
+ * `packages/ui` no raw `<select>`, checkbox or radio is drawn, nor an `<input>` whose type is
+ * not written out, through a value or a spread, and so may be one.
  */
 export const noRawFormControls = defineRule({
   meta: {
@@ -46,7 +53,7 @@ export const noRawFormControls = defineRule({
       if (node.name.type !== "JSXIdentifier") {
         return;
       }
-      const raw = node.name.name === "select" || (node.name.name === "input" && isRawChoice(node));
+      const raw = node.name.name === "select" || (node.name.name === "input" && mayBeAChoice(node));
       if (raw) {
         context.report({
           node,

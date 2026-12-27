@@ -4,7 +4,13 @@
 // Harness Adapter's folder starts with `harness-`), programs/ holds the program packages
 // with their registering lists, and the Shell.
 
+// oxlint-disable-next-line typescript/no-require-imports -- dependency-cruiser loads its configuration as CommonJS
+const { builtinModules } = require("node:module");
+
 const electron = String.raw`^electron$|(^|/)node_modules/electron/`;
+
+// Node's own modules, as dependency-cruiser names them: `fs`, `node:fs`, `node:sqlite`.
+const nodeModules = `^(node:)?(${builtinModules.join("|")})$`;
 
 // React and every package that binds to it, such as react-dom, @effect/atom-react and
 // @base-ui/react, by a package name that holds the word.
@@ -18,9 +24,6 @@ const clientState = String.raw`^(packages/core|modules/[^/]+)/src/client(\.ts$|/
 // interface library, a Module's state and window halves, and the Window's program.
 const windowCode = String.raw`^(packages/core/src/(client|frame)(\.tsx?$|/)|packages/ui/|modules/[^/]+/src/(client|window)(\.tsx?$|/)|programs/window/src/)`;
 const testFile = String.raw`\.test\.tsx?$`;
-
-// What the Core's Client half shares with its Host half.
-const sharedWithHost = String.raw`^packages/core/src/(shapes\.ts$|shapes/|texts\.ts$)`;
 
 // The code that runs in the Host: the Host program, the Core's Host half and a Harness
 // Adapter.
@@ -102,24 +105,19 @@ module.exports = {
     {
       name: "window-code-reaches-no-host-code",
       comment:
-        "The code of the Window's page reaches none of the Host's code, also through another file: of the Core only its Client half, its frame, the shapes and the texts, no Harness Adapter, no other program and nothing of Node's runtime (ADRs 0005 and 0009).",
+        "The code of the Window's page reaches none of the Host's code, also through another file: of the Core only its Client half, its frame, the shapes and the texts, no Harness Adapter, no other program and nothing of Node's runtime, which a browser does not have (ADRs 0005 and 0009).",
       severity: "error",
       from: { path: windowCode, pathNot: testFile },
       to: {
-        path: String.raw`^packages/core/src/(?!(client|frame)(\.tsx?$|/)|shapes\.ts$|shapes/|texts\.ts$)|^modules/harness-|^programs/(host|shell)/|(^|/)node_modules/@effect/platform-node`,
+        path: [
+          String.raw`^packages/core/src/(?!(client|frame)(\.tsx?$|/)|shapes\.ts$|shapes/|texts\.ts$)`,
+          "^modules/harness-",
+          "^programs/(host|shell)/",
+          "(^|/)node_modules/@effect/platform-node",
+          nodeModules,
+        ],
         reachable: true,
       },
-    },
-    {
-      name: "window-code-imports-no-node",
-      comment:
-        "The code of the Window's page, and the shapes and texts it shares with the Host, import none of Node's built-in modules: a browser has none.",
-      severity: "error",
-      from: {
-        path: `${windowCode}|${sharedWithHost}`,
-        pathNot: testFile,
-      },
-      to: { dependencyTypes: ["core"] },
     },
     {
       name: "host-code-reaches-no-react",

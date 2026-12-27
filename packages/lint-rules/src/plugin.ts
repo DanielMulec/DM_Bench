@@ -10,7 +10,6 @@ import { requireSuppressionReason } from "./rules/require-suppression-reason.ts"
 import { restrictedComments } from "./rules/restricted-comments.ts";
 import { tokenColoursOnly } from "./rules/token-colours-only.ts";
 
-/** The lint rules of DM Bench's own, as an oxlint plugin named `dm-bench`; `vite.config.ts` turns each on where it applies. */
 export default definePlugin({
   meta: { name: "dm-bench" },
   rules: {

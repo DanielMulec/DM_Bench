@@ -1,7 +1,4 @@
-/**
- * The Client half of the Core: the connection to a Host and the Client's state, in Effect
- * and with no React, so that every interface uses them as they are.
- */
+/** The Client half of the Core, in Effect and with no React, for every interface (ADRs 0009 and 0012). */
 export { connectToHost } from "./client/connection.ts";
 export type { HostClient } from "./client/connection.ts";
 export { folderNameOf, listedProjects, sessionKey } from "./client/held.ts";

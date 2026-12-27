@@ -75,11 +75,11 @@ const program = Effect.gen(function* () {
   Effect.tapError((error) => Console.error(error.message)),
 );
 
-const stoppedBySignal = 130;
-const cleanWhenStoppedBySignal = (code: number) => (code === stoppedBySignal ? 0 : code);
+const interruptedExitCode = 130;
+const cleanWhenInterrupted = (code: number) => (code === interruptedExitCode ? 0 : code);
 
 NodeRuntime.runMain(program, {
   disableErrorReporting: true,
   teardown: (exit, onExit) =>
-    Runtime.defaultTeardown(exit, (code) => onExit(cleanWhenStoppedBySignal(code))),
+    Runtime.defaultTeardown(exit, (code) => onExit(cleanWhenInterrupted(code))),
 });

@@ -1,9 +1,4 @@
-/**
- * The screenshot check of `docs/agents/interface.md`: `pnpm shots` plays recordings through
- * real Hosts into the Window's page and saves each state below in Light and in Dark, at the
- * prototype's 1440 × 900, into `.shots/` at the checkout's root, to be laid beside Variant A's
- * `a-wide-*.png`. It checks nothing itself and is no part of `pnpm check`.
- */
+/** The states of `pnpm shots`, for the screenshot check of `docs/agents/interface.md`; it compares no pixels. */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
@@ -221,6 +216,15 @@ const answerEach = async (
 const requestCard = (opened: OpenedWindow) =>
   opened.window.getByRole("region", { name: text("session.request") });
 
+const markIn = (opened: OpenedWindow, mark: Parameters<typeof text>[0]) =>
+  opened.window.getByRole("navigation").getByRole("img", { name: text(mark) });
+
+const noRequestCardIn = (opened: OpenedWindow) =>
+  expect.poll(() => requestCard(opened).query()).toBeNull();
+
+const workedLineIn = (opened: OpenedWindow) =>
+  opened.window.getByRole("button", { name: /^Worked for/u });
+
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
     await startHost();
@@ -265,7 +269,10 @@ describe("the Window's states, in Light and Dark", () => {
     const quiet = await startSession(again, recipes, recording);
     await rename(again, quiet, "Print layout for A5 cards");
     const opened = openWindow(await addressOf(again, open));
-    await expect.element(opened.window.getByRole("navigation")).toBeVisible();
+    await expect.element(markIn(opened, "frame.mark.waitingForUser")).toBeVisible();
+    await expect.element(markIn(opened, "frame.mark.working")).toBeVisible();
+    await expect.element(markIn(opened, "frame.mark.failed")).toBeVisible();
+    await expect.poll(() => markIn(opened, "frame.mark.finishedUnread").all().length).toBe(2);
     await shoot(opened, "02-sidebar-marks");
   });
 
@@ -315,7 +322,13 @@ describe("the Window's states, in Light and Dark", () => {
           (item) => item.content._tag === "HarnessRequest" && item.closing === null,
         ).length > 1,
     );
-    await expect.element(requestCard(opened)).toBeVisible();
+    await expect
+      .element(
+        requestCard(opened).getByText(
+          text("session.request.position", { position: "1", count: "2" }),
+        ),
+      )
+      .toBeVisible();
     await shoot(opened, "07-permissions-waiting");
   });
 
@@ -339,6 +352,8 @@ describe("the Window's states, in Light and Dark", () => {
       .fill("A tall glass");
     await card.getByRole("button", { name: text("session.request.sendAnswers") }).click();
     await playUntil(host, id, turnEnded);
+    await noRequestCardIn(opened);
+    await expect.element(workedLineIn(opened)).toBeVisible();
     await shoot(opened, "10-question-answered");
   });
 
@@ -352,6 +367,8 @@ describe("the Window's states, in Light and Dark", () => {
       .getByRole("button", { name: text("session.request.approve"), exact: true })
       .click();
     await answerEach(host, id, new Allow({}), turnEnded);
+    await noRequestCardIn(opened);
+    await expect.element(workedLineIn(opened)).toBeVisible();
     await shoot(opened, "12-plan-approved");
   });
 
@@ -371,9 +388,11 @@ describe("the Window's states, in Light and Dark", () => {
     await sendTo(host, id, first);
     await playUntil(host, id, toolCallRunning);
     await sendTo(host, id, second);
+    await expect.element(opened.window.getByText(second)).toBeVisible();
     await shoot(opened, "14-message-into-running-turn");
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
     await playUntil(host, id, turnEnded);
+    await expect.element(opened.window.getByText(text("session.turn.stopped"))).toBeVisible();
     await shoot(opened, "15-stopped-message-not-taken");
   });
 
@@ -384,6 +403,7 @@ describe("the Window's states, in Light and Dark", () => {
     await playUntil(host, id, toolCallRunning);
     await sendTo(host, id, second);
     await playUntil(host, id, turnEnded);
+    await expect.element(workedLineIn(opened)).toBeVisible();
     await shoot(opened, "16-message-taken");
   });
 
@@ -396,7 +416,11 @@ describe("the Window's states, in Light and Dark", () => {
     await box.fill("");
     await sendTo(host, id, first);
     await playUntil(host, id, toolCallRunning);
+    await expect
+      .element(opened.window.getByRole("button", { name: text("session.stop") }))
+      .toBeVisible();
     await box.fill("Then also reply with second");
+    await opened.window.getByRole("switch", { name: text("session.plan") }).click({ force: true });
     await shoot(opened, "18-message-box-running");
   });
 
@@ -440,14 +464,37 @@ describe("the Window's states, in Light and Dark", () => {
     const { host, id, opened } = await oneSession("plain-text-answer", "Teas of the world", 520);
     await sendTo(host, id, await commands.recordedMessage("plain-text-answer"));
     await playUntil(host, id, turnEnded);
-    const list = opened
-      .doc()
-      ?.querySelector<HTMLElement>(`[aria-label="${text("session.items")}"]`);
-    if (list !== null && list !== undefined) {
-      list.scrollTop = 0;
-      list.dispatchEvent(new Event("scroll"));
+    const list = () =>
+      opened.doc()?.querySelector<HTMLElement>(`[aria-label="${text("session.items")}"]`);
+    await expect
+      .poll(() => {
+        const shown = list();
+        return shown === null || shown === undefined ? 0 : shown.scrollHeight - shown.clientHeight;
+      })
+      .toBeGreaterThan(100);
+    const scroller = list();
+    if (scroller !== null && scroller !== undefined) {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
     }
     await expect.element(opened.window.getByRole("button", { name: /Latest/u })).toBeVisible();
     await shoot(opened, "24-latest");
+  });
+
+  it("a narrow Window while a Turn runs", async () => {
+    const recording = "message-into-turn";
+    const host = await startHost({ recording });
+    const id = await startSession(host, app, recording);
+    const opened = openWindow(await addressOf(host, id), 700, 640);
+    await expect
+      .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
+      .toBeVisible();
+    const [first = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await playUntil(host, id, toolCallRunning);
+    await expect
+      .element(opened.window.getByRole("button", { name: text("session.stop") }))
+      .toBeVisible();
+    await shoot(opened, "25-narrow");
   });
 });

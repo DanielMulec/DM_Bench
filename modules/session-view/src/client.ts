@@ -1,7 +1,4 @@
-/**
- * The session view's state half: what it holds of the open Session, in Effect atoms and
- * with no React, so that another interface uses it as it is.
- */
+/** The session view's state half, in Effect atoms and with no React, for every interface (ADRs 0009 and 0012). */
 export { makeSessionAtoms, turnRunning } from "./client/session-atoms.ts";
 export type {
   ConnectionFailure,

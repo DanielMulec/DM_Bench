@@ -2,10 +2,7 @@ import type { ItemReported, SubagentOfItem } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import { createHash } from "node:crypto";
 
-/**
- * The id of a Session Item: computed from the Harness Conversation and what Claude Code names
- * for it, so that the same report always lands on the same Session Item (ADR 0023).
- */
+// The same report of the Harness always lands on the same Session Item (ADR 0023).
 const itemId = (...parts: ReadonlyArray<string>): SessionItemId =>
   SessionItemId.make(createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 32));
 

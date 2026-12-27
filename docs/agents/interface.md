@@ -11,9 +11,9 @@ Variant A, "answer first", of the session view prototype is the design. Daniel c
 
 The Window's visual design follows Variant A with no deviation. Where building it as Variant A draws it meets a genuine technical conflict, tell Daniel before diverging, and add the deviation he approves to this list with its date:
 
-- A Folder+ icon, not `+`, adds a Project in the sidebar.
-- Stop sits on a Harness Request's card (point 3 of #10's resolution).
-- Rewound Turns are hidden, not dimmed, as [Which decisions on driving a Harness and on the Session Record that follow neither app are kept](https://github.com/DanielMulec/DM_Bench/issues/28) changed it.
+- 25 December 2026: Stop sits on a Harness Request's card, point 3 of the resolution of [What the session view looks like](https://github.com/DanielMulec/DM_Bench/issues/10).
+- 25 December 2026: rewound Turns are hidden, not dimmed, as [Which decisions on driving a Harness and on the Session Record that follow neither app are kept](https://github.com/DanielMulec/DM_Bench/issues/28) changed it.
+- 27 December 2026: a Folder+ icon, not `+`, adds a Project in the sidebar.
 
 A part Variant A does not draw is built from `@dm-bench/ui`'s parts in its tokens, and Daniel sees it before its ticket is done.
 
@@ -21,8 +21,8 @@ A part Variant A does not draw is built from `@dm-bench/ui`'s parts in its token
 
 Before reporting done on a change to what the Window draws:
 
-1. Run `pnpm shots`. It plays recordings through real Hosts into the Window's page and saves each state it knows in Light and in Dark, at 1440 × 900, into `.shots/`.
-2. Open every shot the change touches next to its `a-wide-*.png`, in both schemes, and fix each difference.
+1. Run `pnpm shots`. It plays recordings through real Hosts into the Window's page and saves each state it knows in Light and in Dark, at 1440 × 900 apart from a short and a narrow Window, into `.shots/`.
+2. Open every shot the change touches, in both schemes, next to the `a-wide-*.png` that draws the same state, or for a state Variant A does not draw, next to the one that draws its parts (the sidebar, the message box, a card, a Turn). Fix each difference.
 3. A state the change adds to the Window gets its own shot in `programs/window/shots/shots.browser.test.ts`.
 
 Your report names the shots you compared.
