@@ -19,7 +19,8 @@
  * stopped once that message is saved when `--then-stop` is given, on the cheapest Model, with
  * `--await-title` the Host kept until Claude Code made the title for the first message, and
  * writes what the Harness Adapter
- * handed to the Agent SDK and what the Agent SDK delivered, the title call's too, to
+ * handed to the Agent SDK and what the Agent SDK delivered, the title call's too, with the
+ * title a new conversation was started with and each name written into one, to
  * `recordings/<name>.jsonl`,
  * without what tells about this Mac's installation or account. It names the plan files Claude
  * Code wrote into its own folder of plans meanwhile, to be removed. `recordings/README.md`

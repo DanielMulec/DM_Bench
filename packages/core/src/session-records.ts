@@ -83,6 +83,16 @@ export interface ConversationWrite {
   readonly resumeAt: string | null;
 }
 
+/** A Session's Harness Conversation with the name DM Bench last wrote into it. */
+export interface ConversationName {
+  /** DM Bench's own id of the conversation. */
+  readonly id: string;
+  /** The Harness's own id of the conversation, once the Harness has named it. */
+  readonly conversationId: string | null;
+  /** The name last written into it, or it was started with; null while there is none. */
+  readonly nameWritten: string | null;
+}
+
 /** What one save changes. `newItems` must not be in the Session yet. */
 export interface Changes {
   readonly conversations?: ReadonlyArray<ConversationWrite>;
@@ -197,6 +207,20 @@ export class SessionRecords extends Context.Service<
       sessionId: SessionId,
       harness: string,
     ) => Effect.Effect<Option.Option<ConversationWrite>>;
+    /**
+     * The Session's newest Harness Conversation on that Harness, with the name last written
+     * into it, if it has one.
+     */
+    readonly conversationNameOf: (
+      sessionId: SessionId,
+      harness: string,
+    ) => Effect.Effect<Option.Option<ConversationName>>;
+    /**
+     * Keeps the name written into the Harness Conversation with DM Bench's id `conversation`,
+     * or that a Turn started it with, null for none. It is no change of the Session Record,
+     * and no Client is told.
+     */
+    readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
     /** Whether a Turn of the Session has not ended. */
     readonly hasOpenTurn: (sessionId: SessionId) => Effect.Effect<boolean>;
     /** Whether a Harness Request of the Session is open. */
@@ -371,6 +395,37 @@ export class SessionRecords extends Context.Service<
               resumeAt: row.resume_at,
             })),
           ),
+          Effect.orDie,
+        );
+
+      const newestName = SqlSchema.findOneOption({
+        Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
+        Result: Schema.Struct({
+          id: Schema.String,
+          conversation_id: Schema.NullOr(Schema.String),
+          name_written: Schema.NullOr(Schema.String),
+        }),
+        execute: ({ harness, sessionId }) =>
+          sql`SELECT id, conversation_id, name_written FROM harness_conversations
+              WHERE session_id = ${sessionId} AND harness = ${harness}
+              ORDER BY rowid DESC LIMIT 1`,
+      });
+
+      const conversationNameOf = (sessionId: SessionId, harness: string) =>
+        newestName({ sessionId, harness }).pipe(
+          Effect.map(
+            Option.map((row): ConversationName => ({
+              id: row.id,
+              conversationId: row.conversation_id,
+              nameWritten: row.name_written,
+            })),
+          ),
+          Effect.orDie,
+        );
+
+      const keepNameWritten = (conversation: string, name: string | null) =>
+        sql`UPDATE harness_conversations SET name_written = ${name} WHERE id = ${conversation}`.pipe(
+          Effect.asVoid,
           Effect.orDie,
         );
 
@@ -569,6 +624,8 @@ export class SessionRecords extends Context.Service<
         save,
         open,
         conversationOf,
+        conversationNameOf,
+        keepNameWritten,
         hasOpenTurn,
         hasOpenRequest,
         item,

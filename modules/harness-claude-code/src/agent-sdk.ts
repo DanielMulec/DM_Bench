@@ -3,11 +3,13 @@
  * starts Claude Code with a prompt, and on the query it started, Claude Code's start-up
  * answer, the messages Claude Code delivers and the calls the Harness Adapter makes to it
  * while it runs; one call that takes Claude Code's start-up answer without a message; and one
- * call that starts Claude Code on one prompt that it answers once, as `claude -p` does. The
- * tests feed recorded messages and start-up answers in and take the calls at this boundary,
- * so that the rest of the Harness Adapter runs as it does with the real Claude Code.
+ * call that starts Claude Code on one prompt that it answers once, as `claude -p` does; and
+ * one call that writes a name into one of Claude Code's conversations, with no process of
+ * Claude Code's. The tests feed recorded messages and start-up answers in and take the calls
+ * at this boundary, so that the rest of the Harness Adapter runs as it does with the real
+ * Claude Code.
  */
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { query, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Options,
   SDKMessage,
@@ -46,6 +48,16 @@ export interface QueryParams {
 export interface OnceParams {
   readonly prompt: string;
   readonly options: QueryOptions;
+}
+
+/** A name to write into one of Claude Code's conversations. */
+interface RenameParams {
+  /** Claude Code's id of the conversation. */
+  readonly sessionId: string;
+  /** The name, which Claude Code shows where it lists its conversations. */
+  readonly title: string;
+  /** The folder the conversation worked in, in whose project Claude Code keeps it. */
+  readonly dir: string;
 }
 
 /**
@@ -115,6 +127,12 @@ export interface AgentSdk {
     AgentSdkFailed | ClaudeMissing,
     Scope.Scope
   >;
+  /**
+   * Writes a name into one of Claude Code's conversations, as Claude Code's own `/rename`
+   * names it: the Agent SDK appends the title to the conversation's file, with no process of
+   * Claude Code's. It fails when Claude Code keeps no such conversation for the folder.
+   */
+  readonly renameSession: (params: RenameParams) => Effect.Effect<void, AgentSdkFailed>;
 }
 
 const failed = (cause: unknown) =>
@@ -298,6 +316,11 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
   return {
     query: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery),
     queryOnce: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery.messages),
+    renameSession: ({ dir, sessionId, title }) =>
+      Effect.tryPromise({
+        try: () => renameSession(sessionId, title, { dir }),
+        catch: failed,
+      }),
     startUp: Effect.scoped(
       Effect.gen(function* () {
         const { awaitStartUp } = yield* start({ prompt: yield* silentPrompt, options: {} });

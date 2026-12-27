@@ -7,7 +7,8 @@
  * A recording is a JSON Lines file in `recordings/`: `{"about": …}` first, then
  * `{"t": …, "startUp": …}` with Claude Code's start-up answer when it was asked for one without
  * a message, then for each query, one Turn, `{"query": …}` with the conversation it resumed,
- * the mode Claude Code was started in and the Model and effort level it was handed, one
+ * the mode Claude Code was started in, the Model and effort level it was handed and the title
+ * it gave a new conversation, one
  * `{"t": …, "startUp": …}` with the query's own start-up answer, one `{"t": …, "in": …}` for
  * each message handed in, one `{"t": …, "out": …}` for each message delivered, one
  * `{"t": …, "ask": …, "answer": …}` for each time Claude Code asked whether a tool may run,
@@ -18,7 +19,8 @@
  * without its `answered` line was answered at once, or never when its answer is null. Beside
  * the queries, for each title call, `{"titleCall": …}` with what the Harness Adapter asked,
  * and one `{"t": …, "titleOut": …}` for each message Claude Code delivered to it, `t` in
- * milliseconds since the call started; its lines can come among a query's.
+ * milliseconds since the call started; its lines can come among a query's. Between the
+ * queries, `{"named": …}` for each name the Harness Adapter wrote into a conversation.
  * `recordings/README.md` says how a recording is made.
  */
 import type {
@@ -44,8 +46,9 @@ export const recordingsFolder = join(import.meta.dirname, "../recordings");
 
 /**
  * The conversation a query resumed, and where, the mode Claude Code was started in, with
- * whether bypassing its permissions was permitted, and the Model and effort level it was
- * handed, each only when it was handed one, as the Harness Adapter handed them in.
+ * whether bypassing its permissions was permitted, the Model and effort level it was handed,
+ * and the title it gave a new conversation, each of the last three only when it was handed
+ * one, as the Harness Adapter handed them in.
  */
 const QueryStart = Schema.Struct({
   resume: Schema.NullOr(Schema.String),
@@ -54,8 +57,13 @@ const QueryStart = Schema.Struct({
   allowDangerouslySkipPermissions: Schema.Boolean,
   model: Schema.optionalKey(Schema.String),
   effort: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
 });
 type QueryStart = typeof QueryStart.Type;
+
+/** A name the Harness Adapter wrote into a conversation: Claude Code's id of it, and the name. */
+const Named = Schema.Struct({ conversation: Schema.String, name: Schema.String });
+type Named = typeof Named.Type;
 
 /**
  * A call the Harness Adapter makes to Claude Code while a query runs: the interrupt of the
@@ -104,6 +112,7 @@ const Line = Schema.Union([
   Schema.Struct({ t: Schema.Finite, startUp: StartUpAnswer }),
   Schema.Struct({ titleCall: TitleCall }),
   Schema.Struct({ t: Schema.Finite, titleOut: Schema.Unknown }),
+  Schema.Struct({ named: Named }),
 ]);
 type Line = typeof Line.Type;
 
@@ -158,11 +167,13 @@ interface Ask {
  * the answer it was given, where that answer was given, by the id of the tool call, or a call
  * the Harness Adapter made to Claude Code. A start-up answer before the first query is the one
  * Claude Code gave without a message, timed from when it was asked. Apart from these, the
- * start of a title call, and a message delivered to the title call started last.
+ * start of a title call, a message delivered to the title call started last, and a name
+ * written into a conversation.
  */
 export type Entry =
   | { readonly query: QueryStart }
   | { readonly titleCall: TitleCall }
+  | { readonly named: Named }
   | { readonly t: number; readonly titleOut: SDKMessage }
   | { readonly t: number; readonly startUp: StartUpAnswer }
   | { readonly t: number; readonly in: SDKUserMessage }
@@ -199,6 +210,9 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
   }
   if ("titleCall" in line) {
     return [{ titleCall: line.titleCall }];
+  }
+  if ("named" in line) {
+    return [{ named: line.named }];
   }
   if ("titleOut" in line && isMessage(line.titleOut)) {
     return [{ t: line.t, titleOut: line.titleOut }];
@@ -283,7 +297,10 @@ type TitleEntry = Extract<
   { readonly titleCall: TitleCall } | { readonly titleOut: unknown }
 >;
 
-type Played = Exclude<Entry, { readonly query: QueryStart } | TitleEntry>;
+// The lines beside the queries: a title call's, and a name written into a conversation.
+type Aside = TitleEntry | Extract<Entry, { readonly named: Named }>;
+
+type Played = Exclude<Entry, { readonly query: QueryStart } | Aside>;
 
 type StartUpEntry = Extract<Entry, { readonly startUp: StartUpAnswer }>;
 
@@ -307,6 +324,8 @@ interface Recorded {
 
 const isTitleEntry = (entry: Entry): entry is TitleEntry =>
   "titleCall" in entry || "titleOut" in entry;
+
+const isAside = (entry: Entry): entry is Aside => isTitleEntry(entry) || "named" in entry;
 
 // The title calls of a recording, each with the messages delivered to it, which follow its
 // start among the other lines. A message before the first start belongs to no call, and the
@@ -336,7 +355,7 @@ const titleCallsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedTitl
 // holds one, and the queries of a recording, each with the lines that follow its start. Any
 // other line before the first start belongs to no query, and the recording is refused whole.
 const recordedOf = (all: ReadonlyArray<Entry>): Recorded => {
-  const entries = all.filter((entry) => !isTitleEntry(entry));
+  const entries = all.filter((entry) => !isAside(entry));
   const [first, ...rest] = entries;
   const asked = first !== undefined && "startUp" in first ? first : undefined;
   const queries = (asked === undefined ? entries : rest).reduce<
@@ -347,7 +366,7 @@ const recordedOf = (all: ReadonlyArray<Entry>): Recorded => {
       return found;
     }
     const last = found.at(-1);
-    if (last === undefined || isTitleEntry(entry)) {
+    if (last === undefined || isAside(entry)) {
       throw new Error(
         `A recording's line comes before its first query line: ${JSON.stringify(entry)}`,
       );
@@ -417,6 +436,38 @@ const startOf = (options: {
   ...(options.effort === undefined ? null : { effort: String(options.effort) }),
 });
 
+// What a query is played by: its start without the title it gave a new conversation, which
+// the playback notes and does not match on.
+const playedBy = ({ title: _title, ...start }: QueryStart): string => JSON.stringify(start);
+
+// Claude Code's id of the conversation a recorded query ran on, as its first message names it.
+const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
+  entries.flatMap((entry) =>
+    "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
+      ? [entry.out.session_id]
+      : [],
+  )[0] ?? null;
+
+/**
+ * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it:
+ * Claude Code's id of the conversation, as the recording names it, or null when the recorded
+ * query names none; the name; and whether a new conversation was started with it or it was
+ * written into one later.
+ */
+interface NameNoted {
+  readonly conversation: string | null;
+  readonly name: string;
+  readonly how: "startedWith" | "written";
+}
+
+/** An Agent SDK that plays a recording, and the names it noted, in their order. */
+export interface Playback extends AgentSdk {
+  /** The names noted so far. */
+  readonly names: ReadonlyArray<NameNoted>;
+  /** The names noted, once at least `count` of them are. */
+  readonly namesUpTo: (count: number) => Effect.Effect<ReadonlyArray<NameNoted>>;
+}
+
 /**
  * What a Session is set to for the recording's first query to play: the settings under which
  * the Harness Adapter starts Claude Code in the mode the recording was made in, handing it the
@@ -466,12 +517,54 @@ export const recordedSettings = (name: string): SessionSettings => {
  * at its time, and fails when it holds none. A title call plays a recorded title call that
  * asked the same, each message at its time, and fails when the recording holds none, as a
  * Claude Code that gives no title.
+ * It notes, in `names`, the title a query that starts a new conversation gives it, which a
+ * query that resumes one does not take, as Claude Code keeps the resumed one's own; and each
+ * name written into a conversation of a query played so far, under the folder that query ran
+ * in. Writing one into any other fails in Claude Code's words, as for a conversation it does
+ * not keep. A test reads the names from here and never from Claude Code's files.
  */
-export const replayRecording = (name: string): AgentSdk => {
+export const replayRecording = (name: string): Playback => {
   const { asked, queries, titleCalls } = recordedOf(readRecording(name));
   // How many title calls asked the same so far, by what they asked.
   const titleCallsMade = new Map<string, number>();
+  const names: Array<NameNoted> = [];
+  // Those who wait for a number of names, each told once the names reach it.
+  const waiting = new Set<() => void>();
+  const note = (noted: NameNoted) => {
+    names.push(noted);
+    for (const wake of waiting) {
+      wake();
+    }
+  };
+  const namesUpTo = (count: number) =>
+    Effect.callback<ReadonlyArray<NameNoted>>((resume) => {
+      const wake = () => {
+        if (names.length >= count) {
+          waiting.delete(wake);
+          resume(Effect.succeed([...names]));
+        }
+      };
+      waiting.add(wake);
+      wake();
+      return Effect.sync(() => waiting.delete(wake));
+    });
+  // The conversations of the queries played so far, each with the folder it ran in.
+  const conversations = new Map<string, string | undefined>();
   return {
+    names,
+    namesUpTo,
+    renameSession: ({ dir, sessionId, title }) =>
+      Effect.suspend(() => {
+        if (!conversations.has(sessionId) || conversations.get(sessionId) !== dir) {
+          return Effect.fail(
+            new AgentSdkFailed({
+              message: `Session ${sessionId} not found in project directory for ${dir}`,
+            }),
+          );
+        }
+        note({ conversation: sessionId, name: title, how: "written" });
+        return Effect.void;
+      }),
     queryOnce: (params: OnceParams) =>
       Effect.suspend(() => {
         const titleCall = titleCallOf(params);
@@ -489,12 +582,19 @@ export const replayRecording = (name: string): AgentSdk => {
     query: Effect.fnUntraced(function* ({ options, prompt }: QueryParams) {
       const start = startOf(options);
       const entries = queries.find(
-        (recorded) => JSON.stringify(recorded.start) === JSON.stringify(start),
+        (recorded) => playedBy(recorded.start) === playedBy(start),
       )?.entries;
       if (entries === undefined) {
         return yield* new AgentSdkFailed({
           message: `The recording ${name} has no query that resumes ${JSON.stringify(start)}.`,
         });
+      }
+      const conversation = conversationOf(entries);
+      if (conversation !== null) {
+        conversations.set(conversation, options.cwd);
+      }
+      if (options.resume === undefined && options.title !== undefined) {
+        note({ conversation, name: options.title, how: "startedWith" });
       }
       const calls = yield* Queue.unbounded<Call>();
       // The calls the Harness Adapter made, as it made them, and how many the recording took.
@@ -678,6 +778,13 @@ export const replayRecording = (name: string): AgentSdk => {
  * a recording, each at its time on Effect's clock.
  */
 export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk => ({
+  renameSession: (params) =>
+    Effect.andThen(
+      Effect.sync(() => {
+        entries.push({ named: { conversation: params.sessionId, name: params.title } });
+      }),
+      sdk.renameSession(params),
+    ),
   queryOnce: Effect.fnUntraced(function* (params: OnceParams) {
     const clock = yield* Clock.Clock;
     const started = clock.currentTimeMillisUnsafe();
@@ -702,7 +809,10 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
     const clock = yield* Clock.Clock;
     const started = clock.currentTimeMillisUnsafe();
     const since = () => clock.currentTimeMillisUnsafe() - started;
-    entries.push({ query: startOf(params.options) });
+    const { title } = params.options;
+    entries.push({
+      query: { ...startOf(params.options), ...(title === undefined ? null : { title }) },
+    });
     let startUpWritten = false;
     async function* prompt() {
       for await (const message of params.prompt) {

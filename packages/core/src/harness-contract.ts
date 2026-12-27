@@ -39,6 +39,12 @@ export interface TurnStart {
   /** The Harness Conversation to resume, or null to start a new one. */
   readonly resume: ResumedConversation | null;
   /**
+   * The Session's title as the Turn starts, or null while it has none. A Harness Conversation
+   * that the Turn starts takes it as its name, so that the Harness makes none of its own; a
+   * Turn that resumes one leaves its name as it is.
+   */
+  readonly title: string | null;
+  /**
    * The Session's Permission Mode. The Host takes a change of it only to a mode the Harness
    * Adapter declares; a new Session is on Full access.
    */
@@ -218,6 +224,25 @@ export interface TitleNotMade {
   readonly message: string;
 }
 
+/** What naming an existing Harness Conversation is handed. */
+export interface ConversationNaming {
+  /** The Harness's own id of the conversation, as it reported it. */
+  readonly conversationId: string;
+  /** The folder the conversation's Turns worked in. */
+  readonly workingFolder: string;
+  /** The name the conversation is to have, the Session's title. */
+  readonly name: string;
+}
+
+/**
+ * The Harness Conversation was not named. The words are for the log, the Harness's own where
+ * it gave any, else its Harness Adapter's.
+ */
+export interface ConversationNotNamed {
+  readonly _tag: "ConversationNotNamed";
+  readonly message: string;
+}
+
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
@@ -268,4 +293,14 @@ export interface HarnessAdapter {
    * cut short.
    */
   readonly makeTitle?: (asked: TitleAsked) => Effect.Effect<string, TitleNotMade>;
+  /**
+   * Writes a name into an existing Harness Conversation, where the Harness lists its
+   * conversations. DM Bench calls it only while no Turn runs in the Session, so that no
+   * process of the Harness has the conversation open. It is bounded in time: the Host gives it
+   * up at its limit. A Harness Adapter without it is a Harness whose conversations cannot be
+   * named, and DM Bench writes nothing into them.
+   */
+  readonly nameConversation?: (
+    naming: ConversationNaming,
+  ) => Effect.Effect<void, ConversationNotNamed>;
 }

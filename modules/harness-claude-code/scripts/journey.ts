@@ -7,9 +7,10 @@
  * the Turn before has ended and followed until its Turn ends, the first Turn stopped by the
  * user while its answer streams if asked, a message sent into the first Turn while it runs if
  * asked, then that Turn stopped if asked, the Harness Conversation's own file moved away
- * before the second Turn if asked, each Harness Request answered as told, one reply after the
- * other; then, after the title Claude Code makes for the first message if asked, the Host
- * stops, or it is stopped while the last answer streams. It notes every row of the Session the
+ * before the second Turn if asked, what is asked done between the first Turn and the second,
+ * each Harness Request answered as told, one reply after the other; then, after the title
+ * Claude Code makes for the first message if asked, the Host stops, or it is stopped while the
+ * last answer streams. It notes every row of the Session the
  * list of Projects and Sessions told. It runs on real time and spends the user's usage.
  */
 import { connectToHost } from "@dm-bench/core/client";
@@ -184,6 +185,21 @@ const answerFor = (
   }
 };
 
+/** What the journey hands what it does between the first Turn and the second. */
+export interface BetweenTurns {
+  readonly client: HostClient;
+  readonly sessionId: SessionId;
+  /** The Harness's own id of the first Turn's Harness Conversation, once it named one. */
+  readonly conversationId: string | null;
+  /** The scratch folder, the Project's folder. */
+  readonly workingFolder: string;
+  /**
+   * Waits until the list told the Session a second title after the first message's, or the
+   * time for it is up; the titles it told so far, each once, in their order.
+   */
+  readonly awaitTitle: Effect.Effect<ReadonlyArray<string>>;
+}
+
 export interface JourneyOptions {
   /** The Permission Mode the Session is set to before its first message; its own when not named. */
   readonly permissionMode?: PermissionMode;
@@ -236,6 +252,8 @@ export interface JourneyOptions {
    * removed it, so that the next Turns resume a conversation that is gone.
    */
   readonly loseConversation?: boolean;
+  /** Done once the first Turn has ended, before the second message is sent. */
+  readonly betweenTurns?: (between: BetweenTurns) => Effect.Effect<void>;
   /**
    * Stops the Host once the answer to the last message streams, and then starts a Host again
    * on the same Data Folder to read the Session as it holds it.
@@ -375,6 +393,7 @@ const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: S
     while (titlesOf(rows).length < 2 && (yield* Clock.currentTimeMillis) < until) {
       yield* Effect.sleep("200 millis");
     }
+    return titlesOf(rows);
   });
   return { rows, awaitTitle };
 });
@@ -422,6 +441,7 @@ const sendEach = Effect.fnUntraced(function* (
     conversationId: string | null,
   ) => Effect.Effect<void, NoConversationNamed | PlatformError.PlatformError>,
   inWorkingFolder: () => ReadonlyArray<string>,
+  betweenTurns: (conversationId: string | null) => Effect.Effect<void>,
 ) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -445,9 +465,12 @@ const sendEach = Effect.fnUntraced(function* (
     return reply;
   };
   for (const [index, text] of messages.entries()) {
-    if (index === 1 && options.loseConversation === true) {
+    if (index === 1) {
       const [first] = heldOf(updates).turns.values();
-      yield* loseConversation(first?.conversation.conversationId ?? null);
+      yield* betweenTurns(first?.conversation.conversationId ?? null);
+      if (options.loseConversation === true) {
+        yield* loseConversation(first?.conversation.conversationId ?? null);
+      }
     }
     const messageId = SessionItemId.make(randomUUID());
     messageIds.push(messageId);
@@ -586,8 +609,23 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
         ...(options.plan === undefined ? null : { plan: options.plan }),
         ...(options.picks === undefined ? null : { picks: options.picks }),
       });
-      const sent = yield* sendEach(client, session.id, messages, options, loseConversation, () =>
-        readdirSync(workingFolder),
+      const sent = yield* sendEach(
+        client,
+        session.id,
+        messages,
+        options,
+        loseConversation,
+        () => readdirSync(workingFolder),
+        (conversationId) =>
+          options.betweenTurns === undefined
+            ? Effect.void
+            : options.betweenTurns({
+                client,
+                sessionId: session.id,
+                conversationId,
+                workingFolder,
+                awaitTitle: rows.awaitTitle(),
+              }),
       );
       if (options.awaitTitle === true) {
         yield* rows.awaitTitle();

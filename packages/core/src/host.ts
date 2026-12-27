@@ -36,6 +36,7 @@ import {
 
 export { coreMigrations } from "./database/migrations.ts";
 export { titleInstruction } from "./titles.ts";
+export { nameLimit } from "./conversation-names.ts";
 export type * from "./harness-contract.ts";
 
 /** What a Module brings to the Host. The Core is handed its Modules as a list at start. */
@@ -207,7 +208,7 @@ export const startHost = Effect.fn("startHost")(function* (
         AnswerRequest: (answer) => sending.answer(answer),
         OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
         ChangeSessionSettings: (change) => sending.changeSettings(change),
-        RenameSession: ({ sessionId, title }) => projects.rename(sessionId, title),
+        RenameSession: ({ sessionId, title }) => sending.rename(sessionId, title),
         TellSessionSeen: ({ endedTurn, sessionId }) => projects.seen(sessionId, endedTurn),
       });
     }),

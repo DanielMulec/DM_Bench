@@ -8,7 +8,10 @@
  * owed is kept for it. The message that gives a Session its first title also starts the one
  * title call that replaces it, beside the Turn.
  * What a Session is set to is changed here too, so that a change and a Turn's start never
- * cross.
+ * cross, and so is when the Session's title is written into its Harness Conversation: a Turn
+ * that starts one hands it the title, and the Session's newest one is named while no Turn runs
+ * in the Session, right after the title changed or else once the running Turn has ended and
+ * its Harness Adapter has stopped what it ran; the Session's next Turn waits for that write.
  */
 import {
   Clock,
@@ -27,6 +30,7 @@ import {
 } from "effect";
 import { randomUUID } from "node:crypto";
 
+import { writeName } from "./conversation-names.ts";
 import type { HarnessAdapter, ResumedConversation, TurnInput } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
@@ -48,6 +52,7 @@ import {
 } from "./shapes.ts";
 import type {
   AnswerRefusal,
+  RenameRefused,
   AskedQuestion,
   HarnessDeclarations,
   HarnessRequest,
@@ -322,6 +327,12 @@ export class Sending extends Context.Service<
      * runs in the Session and for a value the Harness Adapter does not declare.
      */
     readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
+    /**
+     * Renames the Session as `Projects.rename` does, and writes the new title into its newest
+     * Harness Conversation at once when no Turn runs in it; else once the running Turn has
+     * ended.
+     */
+    readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
   }
 >()("dm-bench/core/Sending") {
   static readonly layer = Layer.effect(
@@ -347,10 +358,50 @@ export class Sending extends Context.Service<
       // stopped what it ran; and its inputs, where an input that arrives while the Turn
       // starts waits for it.
       const lastTurns = new Map<SessionId, LastTurn>();
+      // The name writes on their way, by Session, from the moment they start: the Session's
+      // next Turn waits for its write, so that no Harness process has the conversation open
+      // while it is named.
+      const namings = new Map<SessionId, Fiber.Fiber<void>>();
       // One message at a time is checked and saved, so that two cannot start two Turns; a
       // stop or an answer waits for a message before it, so that it reaches the Turn that
-      // message started.
+      // message started. Whether a Turn runs in a Session, before a name write, is read under
+      // it too.
       const taking = yield* Semaphore.make(1);
+
+      // Starts writing the Session's title into its newest Harness Conversation, unless a Turn
+      // runs in the Session, whose end does it, or the Harness Adapter cannot name one; after
+      // the write on its way, if there is one. Under the permit of `taking`.
+      const nameWhenQuiet = (sessionId: SessionId) =>
+        Effect.suspend(() => {
+          const nameConversation = Option.getOrUndefined(slot)?.adapter.nameConversation;
+          if (Option.isNone(slot) || nameConversation === undefined || lastTurns.has(sessionId)) {
+            return Effect.void;
+          }
+          const before = namings.get(sessionId);
+          const write = writeName({
+            nameConversation,
+            projects,
+            records,
+            harness: slot.value.id,
+            sessionId,
+          });
+          return FiberSet.run(
+            running,
+            before === undefined ? write : Effect.andThen(Fiber.await(before), write),
+          ).pipe(
+            Effect.tap((fiber) =>
+              Effect.sync(() => {
+                namings.set(sessionId, fiber);
+                fiber.addObserver(() => {
+                  if (namings.get(sessionId) === fiber) {
+                    namings.delete(sessionId);
+                  }
+                });
+              }),
+            ),
+            Effect.asVoid,
+          );
+        });
 
       // The Harness and the Session's folder, and whether a Turn is open in the Session,
       // unless the message is refused.
@@ -445,7 +496,7 @@ export class Sending extends Context.Service<
                   ? Effect.void
                   : Effect.flatMap(projects.replaceTitle(sessionId, from, made), (replaced) =>
                       replaced
-                        ? Effect.void
+                        ? taking.withPermit(nameWhenQuiet(sessionId))
                         : Effect.logInfo("The made title was dropped: the title had changed."),
                     ),
             }),
@@ -492,7 +543,18 @@ export class Sending extends Context.Service<
           })
           .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
         const sessionId = message.sessionId;
-        const before = lastTurns.get(sessionId)?.fiber;
+        // The title the Session has once its message is saved, which a Harness Conversation
+        // that the Turn starts takes as its name.
+        const resume = resumeOf(conversation);
+        const title = Option.match(yield* projects.session(sessionId), {
+          onNone: () => null,
+          onSome: (found) => found.title,
+        });
+        if (resume === null) {
+          yield* records.keepNameWritten(conversation.id, title);
+        }
+        // A Turn waits for the Session's Turn before it, or else for a name write on its way.
+        const before = lastTurns.get(sessionId)?.fiber ?? namings.get(sessionId);
         const inputs = yield* Queue.unbounded<TurnInput>();
         // An approved plan is carried out in the Session's Permission Mode: once the Harness
         // reports a plan approved, Plan is off. A plan that arrived with Plan off leaves it off.
@@ -514,7 +576,8 @@ export class Sending extends Context.Service<
           start: {
             workingFolder: folder,
             message: { id: message.itemId, text: message.text },
-            resume: resumeOf(conversation),
+            resume,
+            title,
             permissionMode: setTo.permissionMode,
             plan: setTo.plan,
             picks: setTo.picks,
@@ -526,9 +589,23 @@ export class Sending extends Context.Service<
           message: userMessage,
           planApproved,
         }).pipe(Effect.provideService(SessionRecords, records));
+        // Once the Turn has ended and its Harness Adapter has stopped what it ran, the Session's
+        // title is written into its Harness Conversation, unless a later Turn is there.
+        const afterTurn = taking.withPermit(
+          Effect.suspend(() => {
+            if (lastTurns.get(sessionId)?.id !== turn.id) {
+              return Effect.void;
+            }
+            lastTurns.delete(sessionId);
+            return nameWhenQuiet(sessionId);
+          }),
+        );
         const fiber = yield* FiberSet.run(
           running,
-          before === undefined ? started.run : Effect.andThen(Fiber.await(before), started.run),
+          Effect.andThen(
+            before === undefined ? started.run : Effect.andThen(Fiber.await(before), started.run),
+            afterTurn,
+          ),
         );
         lastTurns.set(sessionId, {
           id: turn.id,
@@ -616,7 +693,16 @@ export class Sending extends Context.Service<
       // save.
       const changeSettings = (change: ChangeOfSession) => taking.withPermit(takeSettings(change));
 
-      return Sending.of({ send, stop, answer, changeSettings });
+      // The rename and the write that follows it, also when the Client goes away meanwhile.
+      const rename = (sessionId: SessionId, written: string) =>
+        Effect.uninterruptible(
+          Effect.andThen(
+            projects.rename(sessionId, written),
+            taking.withPermit(nameWhenQuiet(sessionId)),
+          ),
+        );
+
+      return Sending.of({ send, stop, answer, changeSettings, rename });
     }),
   );
 }

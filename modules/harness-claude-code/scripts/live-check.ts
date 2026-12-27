@@ -20,7 +20,11 @@
  * Code remembered only its own Session's first message, and that no Claude Code process is
  * left after the Host stopped. It checks that Claude Code made a title for a Session's first
  * message, on its small Model, in a title call of its own that saved no conversation, while
- * the first answer was still being written, and says what the call cost in time and usage.
+ * the first answer was still being written, and says what the call cost in time and usage. It
+ * checks that the Session's first Turn started its Harness Conversation with the first message
+ * cut short, that Claude Code lists the conversation under the made title once that Turn has
+ * ended, and under the new name after the Session was renamed, and that the next message in
+ * the Session goes on in the same conversation and is answered.
  * Each run but that of two Sessions first
  * takes Claude Code's start-up answer, and it checks that the answer
  * came and that its process ended after it. After each run it checks that no Claude Code process
@@ -31,8 +35,9 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
+import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Console, Data, DateTime, Effect } from "effect";
+import { Clock, Console, Data, DateTime, Effect } from "effect";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +53,12 @@ import {
   titlesOf,
   watchPlans,
 } from "./journey.ts";
-import type { JourneyOptions, JourneyResult, SessionsAtOnceResult } from "./journey.ts";
+import type {
+  BetweenTurns,
+  JourneyOptions,
+  JourneyResult,
+  SessionsAtOnceResult,
+} from "./journey.ts";
 
 class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
 
@@ -72,9 +82,14 @@ const longTask = [
   "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
 ];
 
-// A first message whose answer streams for a while, beside which Claude Code makes its title.
+// A first message whose answer streams for a while, beside which Claude Code makes its title,
+// and a next message that asks about it, sent once the Session was renamed.
 const titledTask =
   "Write a short story of about three hundred words about a cat who learns to bake bread.";
+const afterTheRename = "What was the story you wrote about? Reply in one short sentence.";
+
+// The name the Session is given between its first Turn and its second.
+const renamedTo = "The baking cat, as named in DM Bench";
 
 // A task the user stops while its answer streams, and a message after it that asks Claude
 // Code whether it knows it was stopped.
@@ -540,6 +555,54 @@ const conversationFiles = (conversationId: string): ReadonlyArray<string> => {
     .filter((file) => existsSync(file));
 };
 
+// The name under which Claude Code lists the conversation among those of the folder, as its
+// own list of conversations gives it; undefined while it lists none.
+const listedName = (conversationId: string, folder: string) =>
+  Effect.promise(() => listSessions({ dir: folder })).pipe(
+    Effect.map((listed) => listed.find((info) => info.sessionId === conversationId)?.summary),
+  );
+
+// Waits until Claude Code lists the conversation under the name, or half a minute is up; the
+// name it lists then.
+const awaitListed = Effect.fnUntraced(function* (
+  conversationId: string,
+  folder: string,
+  name: string | undefined,
+) {
+  const until = (yield* Clock.currentTimeMillis) + 30_000;
+  let listed = yield* listedName(conversationId, folder);
+  while (listed !== name && (yield* Clock.currentTimeMillis) < until) {
+    yield* Effect.sleep("500 millis");
+    listed = yield* listedName(conversationId, folder);
+  }
+  return listed;
+});
+
+/**
+ * What Claude Code listed the first Turn's conversation under, between the Session's first
+ * Turn and its second: once the made title came, and after the rename.
+ */
+interface ListedNames {
+  made?: string | undefined;
+  afterMade?: string | undefined;
+  afterRename?: string | undefined;
+}
+
+// Between the first Turn and the second: waits for the made title, finds it where Claude Code
+// lists its conversations, renames the Session and finds the new name there.
+const renamedBetween =
+  (listed: ListedNames) =>
+  ({ awaitTitle, client, conversationId, sessionId, workingFolder }: BetweenTurns) =>
+    Effect.gen(function* () {
+      listed.made = (yield* awaitTitle)[1];
+      if (conversationId === null) {
+        return;
+      }
+      listed.afterMade = yield* awaitListed(conversationId, workingFolder, listed.made);
+      yield* client.RenameSession({ sessionId, title: renamedTo });
+      listed.afterRename = yield* awaitListed(conversationId, workingFolder, renamedTo);
+    }).pipe(Effect.catch((error) => Effect.logWarning("The rename was refused.", error)));
+
 // What Claude Code delivered to the title calls of a journey, and what each was asked.
 const titleCallsIn = (entries: ReadonlyArray<Entry>) => ({
   asked: entries.flatMap((entry) => ("titleCall" in entry ? [entry.titleCall] : [])),
@@ -571,7 +634,7 @@ const titleChecks = (
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Check> => {
   const { asked, delivered } = titleCallsIn(entries);
-  const [cutShort, made] = titlesOf(result.rowsTold);
+  const [cutShort, made, renamed] = titlesOf(result.rowsTold);
   const results = delivered.flatMap((message) => (message.type === "result" ? [message] : []));
   const models = results.flatMap((message) => Object.keys(message.modelUsage));
   const conversations = [
@@ -596,12 +659,13 @@ const titleChecks = (
         ),
     ],
     [
-      "the list told the first message cut short, then a title Claude Code made in its place",
+      "the list told the first message cut short, then a title Claude Code made in its place, then the new name",
       cutShort !== undefined &&
         made !== undefined &&
         made.trim().length > 0 &&
         made.length <= 200 &&
-        titlesOf(result.rowsTold).length === 2,
+        renamed === renamedTo &&
+        titlesOf(result.rowsTold).length === 3,
     ],
     [
       "the made title came while the first answer was still being written",
@@ -614,6 +678,62 @@ const titleChecks = (
     [
       "Claude Code saved no conversation of the title call",
       conversations.length > 0 && conversations.every((id) => conversationFiles(id).length === 0),
+    ],
+  ];
+};
+
+// The title in Claude Code's own conversation: the first Turn starts the conversation with
+// the first message cut short; Claude Code lists the conversation under the made title once
+// that Turn has ended, and under the new name after the rename; DM Bench wrote each once; and
+// the next message goes on in the same conversation and is answered.
+const conversationNameChecks = (
+  result: JourneyResult,
+  entries: ReadonlyArray<Entry>,
+  listed: ListedNames,
+): ReadonlyArray<Check> => {
+  const [cutShort, made] = titlesOf(result.rowsTold);
+  const queries = entries.flatMap((entry) => ("query" in entry ? [entry.query] : []));
+  const { items, turns } = heldOf(result.updates);
+  const [first, second] = [...turns.values()];
+  const conversation = first?.conversation.conversationId;
+  const written = entries.flatMap((entry) => ("named" in entry ? [entry.named] : []));
+  const nextAnswer = [...items.values()]
+    .flatMap((item) =>
+      item.turnId === second?.id && item.content._tag === "AnswerText" ? [textOf(item)] : [],
+    )
+    .join("\n")
+    .toLowerCase();
+  return [
+    [
+      "the first Turn started its Harness Conversation with the first message cut short, and the second gave it no title",
+      queries.length === 2 &&
+        queries[0]?.resume === null &&
+        queries[0].title === cutShort &&
+        queries[1]?.resume === conversation &&
+        queries[1]?.title === undefined,
+    ],
+    [
+      "Claude Code lists the conversation under the made title once the first Turn has ended",
+      made !== undefined && listed.made === made && listed.afterMade === made,
+    ],
+    [
+      "Claude Code lists the conversation under the new name after the rename",
+      listed.afterRename === renamedTo,
+    ],
+    [
+      "DM Bench wrote each name once into that conversation: the made title, then the new name",
+      JSON.stringify(written) ===
+        JSON.stringify([
+          { conversation, name: made },
+          { conversation, name: renamedTo },
+        ]),
+    ],
+    [
+      "the next message ran on the same Harness Conversation, ended as completed and was answered",
+      typeof conversation === "string" &&
+        second?.conversation.conversationId === conversation &&
+        second.end?.reason === "completed" &&
+        (nextAnswer.includes("cat") || nextAnswer.includes("bread")),
     ],
   ];
 };
@@ -650,8 +770,11 @@ const program = Effect.gen(function* () {
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   // Through the recorder, which notes the title call; the first answer streams for a while.
   const titleEntries: Array<Entry> = [];
+  const listed: ListedNames = {};
   const titled = yield* Effect.scoped(
-    liveJourney(recordingThrough(agentSdk, titleEntries), [titledTask], { awaitTitle: true }),
+    liveJourney(recordingThrough(agentSdk, titleEntries), [titledTask, afterTheRename], {
+      betweenTurns: renamedBetween(listed),
+    }),
   );
   const stopped = yield* Effect.scoped(
     liveJourney(agentSdk, longTask, { stopHostDuringLastTurn: true }),
@@ -722,6 +845,10 @@ const program = Effect.gen(function* () {
       ...titleChecks(titled, titleEntries),
       ...processChecks(titled),
     ])),
+    ...(yield* report(
+      "The title in Claude Code's own conversation:",
+      conversationNameChecks(titled, titleEntries, listed),
+    )),
   ];
   yield* titleCost(titled, titleEntries);
   for (const plan of plansLeft) {

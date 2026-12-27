@@ -224,4 +224,14 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  {
+    id: 12,
+    name: "names-written-into-harness-conversations",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // The name DM Bench last wrote into a Harness Conversation, or started it with; null
+      // while it wrote none, as into every Harness Conversation from before.
+      yield* sql`ALTER TABLE harness_conversations ADD COLUMN name_written TEXT`;
+    }),
+  },
 ];

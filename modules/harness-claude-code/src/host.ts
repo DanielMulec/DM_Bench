@@ -5,6 +5,8 @@
  */
 import type { CanUseTool, PermissionResult, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  ConversationNaming,
+  ConversationNotNamed,
   HarnessAdapter,
   HarnessReport,
   HostModule,
@@ -362,10 +364,13 @@ const interruptedTurn: HarnessReport = {
 };
 
 // A Turn on a Harness Conversation that Claude Code already has resumes it where DM Bench saw
-// it last, so that what came after, such as a cut answer, is left behind.
+// it last, so that what came after, such as a cut answer, is left behind. A Turn that starts
+// one gives it the Session's title, so that Claude Code makes no title of its own.
 const resumeOptions = (start: TurnStart) =>
   start.resume === null
-    ? null
+    ? start.title === null
+      ? null
+      : { title: start.title }
     : {
         resume: start.resume.conversationId,
         ...(start.resume.resumeAt === null ? null : { resumeSessionAt: start.resume.resumeAt }),
@@ -635,6 +640,25 @@ const makeTitle =
       }),
     );
 
+// Names one of Claude Code's conversations through the Agent SDK's own function for it, which
+// appends the name to the conversation's file as Claude Code's own `/rename` does; no process
+// of Claude Code's runs for it.
+const nameConversation =
+  (sdk: AgentSdk) =>
+  (naming: ConversationNaming): Effect.Effect<void, ConversationNotNamed> =>
+    sdk
+      .renameSession({
+        sessionId: naming.conversationId,
+        title: naming.name,
+        dir: naming.workingFolder,
+      })
+      .pipe(
+        Effect.mapError((error): ConversationNotNamed => ({
+          _tag: "ConversationNotNamed",
+          message: error.message,
+        })),
+      );
+
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
   readonly sdk?: AgentSdk;
@@ -656,6 +680,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
     askOptions: askOptions(sdk),
     runTurn: runTurn(sdk),
     makeTitle: makeTitle(sdk),
+    nameConversation: nameConversation(sdk),
   };
   return { id: "claude-code", harnessAdapter };
 };

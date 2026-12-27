@@ -149,10 +149,17 @@ export class Projects extends Context.Service<
     readonly openList: Stream.Stream<ListUpdate>;
     readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
     readonly startSession: (projectId: ProjectId) => Effect.Effect<SessionRow, ProjectNotFound>;
-    /** A Session with the folder of its Project, if there is such a Session. */
-    readonly session: (
-      sessionId: SessionId,
-    ) => Effect.Effect<Option.Option<{ readonly session: Session; readonly folder: string }>>;
+    /**
+     * A Session with the folder of its Project and its title, null while it has none, if there
+     * is such a Session.
+     */
+    readonly session: (sessionId: SessionId) => Effect.Effect<
+      Option.Option<{
+        readonly session: Session;
+        readonly folder: string;
+        readonly title: string | null;
+      }>
+    >;
     /**
      * Runs a save of the Session under the list's lock, to its end, and tells the list the
      * Session's row after the save when the save changed it.
@@ -228,9 +235,13 @@ export class Projects extends Context.Service<
       });
       const sessionWithFolder = SqlSchema.findOneOption({
         Request: SessionId,
-        Result: Schema.Struct({ ...SessionInDatabase.fields, folder: Schema.String }),
+        Result: Schema.Struct({
+          ...SessionInDatabase.fields,
+          folder: Schema.String,
+          title: Schema.NullOr(Schema.String),
+        }),
         execute: (id) =>
-          sql`SELECT s.id, s.project_id, s.newest_change, s.changed_at, p.folder
+          sql`SELECT s.id, s.project_id, s.newest_change, s.changed_at, s.title, p.folder
               FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
       });
 
@@ -327,7 +338,11 @@ export class Projects extends Context.Service<
       const session = (sessionId: SessionId) =>
         sessionWithFolder(sessionId).pipe(
           Effect.map(
-            Option.map((record) => ({ session: toSession(record), folder: record.folder })),
+            Option.map((record) => ({
+              session: toSession(record),
+              folder: record.folder,
+              title: record.title,
+            })),
           ),
           Effect.orDie,
         );
