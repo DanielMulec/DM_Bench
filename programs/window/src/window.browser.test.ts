@@ -2549,7 +2549,9 @@ describe("renaming a Session", () => {
     await titleFieldIn(window, "Tea notes").fill("Tea notes, kept");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Tea notes, kept");
-    expect(window.getByRole("alert").query()).toBeNull();
+    // The list can tell the Host's new title before the Window has its rename's answer, which
+    // is what ends the alert.
+    await expect.poll(() => window.getByRole("alert").query()).toBeNull();
   });
 
   it("leaves a key that an input method takes while it composes to the composing, and saves with the Enter after it", async () => {
