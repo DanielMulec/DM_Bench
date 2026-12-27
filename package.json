@@ -8,7 +8,8 @@
     "check:unused": "knip",
     "dev": "node programs/shell/src/development-copy.ts",
     "prepare": "effect-tsgo vp config --no-agent && playwright install --only-shell chromium",
-    "test": "effect-tsgo vp test run && node --test .pi/extensions/*/*.test.ts"
+    "test": "effect-tsgo vp test run && node --test .pi/extensions/*/*.test.ts",
+    "shots": "effect-tsgo vp test run --config programs/window/vite.shots.config.ts"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",

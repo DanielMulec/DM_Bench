@@ -15,3 +15,6 @@ dist/
 
 # A Development Copy's Data Folder, inside its checkout
 /.dmbench/
+
+# The screenshots of `pnpm shots`, compared against Variant A by hand
+/.shots/

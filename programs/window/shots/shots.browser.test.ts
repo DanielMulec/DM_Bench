@@ -1,0 +1,453 @@
+/**
+ * The screenshot check of `docs/agents/interface.md`: `pnpm shots` plays recordings through
+ * real Hosts into the Window's page and saves each state below in Light and in Dark, at the
+ * prototype's 1440 × 900, into `.shots/` at the checkout's root, to be laid beside Variant A's
+ * `a-wide-*.png`. It checks nothing itself and is no part of `pnpm check`.
+ */
+import { connectToHost, shellChannelName } from "@dm-bench/core/client";
+import type { HostClient, ShellChannel } from "@dm-bench/core/client";
+import { text } from "@dm-bench/core/texts";
+import { Allow, Deny, SessionItemId } from "@dm-bench/core/shapes";
+import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
+import { Effect, Redacted, Stream } from "effect";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { commands, page, userEvent } from "vite-plus/test/browser";
+
+import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
+import { installShellName, windowPagePath } from "../test-support/page-names.ts";
+
+declare module "vite-plus/test/browser" {
+  interface BrowserCommands {
+    startHost: (options?: HostOptions) => Promise<RunningHost>;
+    advanceClock: (url: string, millis: number) => Promise<void>;
+    stopHost: (url: string) => Promise<void>;
+    endHosts: () => Promise<void>;
+    recordedMessage: (recording?: string) => Promise<string>;
+    recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
+    recordedSettings: (recording?: string) => Promise<{
+      readonly permissionMode: PermissionMode;
+      readonly plan: boolean;
+      readonly picks: OptionPicks;
+    }>;
+    colourScheme: (scheme: "light" | "dark") => Promise<void>;
+  }
+}
+
+const shotsFolder = "../../../.shots";
+const schemes = ["light", "dark"] as const;
+const app = "/Users/someone/code/dm-bench";
+const site = "/Users/someone/code/weather-station";
+const recipes = "/Users/someone/code/recipe-box";
+
+const shell: { host: RunningHost | undefined } = { host: undefined };
+const standIn: ShellChannel = {
+  hostAddress: async () => {
+    if (shell.host === undefined) {
+      throw new Error("No Host is running.");
+    }
+    return { url: shell.host.url, access: shell.host.access };
+  },
+  pickFolder: async () => null,
+  followWindowInFront: (listener) => {
+    listener(false);
+    return () => {};
+  },
+  showNotification: async () => {},
+  followNotificationClicks: () => () => {},
+};
+Reflect.set(globalThis, installShellName, (child: Window) => {
+  Reflect.set(child, shellChannelName, standIn);
+});
+
+afterEach(async () => {
+  document.body.replaceChildren();
+  shell.host = undefined;
+  localStorage.clear();
+  await commands.endHosts();
+});
+
+const startHost = async (options?: HostOptions) => {
+  // oxlint-disable-next-line effecttsgo/global-date -- the page counts a running Turn on the device's clock, so the Host's starts a minute before it
+  shell.host = await commands.startHost({ clockAt: Date.now() - 60_000, ...options });
+  return shell.host;
+};
+
+const openWindow = (address = "", height = 900, width = 1440) => {
+  const frame = document.createElement("iframe");
+  frame.src = `${windowPagePath}${address}`;
+  frame.dataset["testid"] = "window";
+  frame.style.width = `${width}px`;
+  frame.style.height = `${height}px`;
+  frame.style.border = "0";
+  document.body.style.margin = "0";
+  document.body.replaceChildren(frame);
+  return {
+    window: page.frameLocator(page.getByTestId("window")),
+    doc: () => frame.contentDocument,
+  };
+};
+
+type OpenedWindow = ReturnType<typeof openWindow>;
+
+const nextFrame = (view: Window) =>
+  new Promise<void>((resolve) => {
+    view.requestAnimationFrame(() => resolve());
+  });
+
+const settled = async (doc: Document | null) => {
+  const view = doc?.defaultView;
+  if (doc === null || view === null || view === undefined) {
+    return;
+  }
+  await doc.fonts.ready;
+  await nextFrame(view);
+  const ending = doc
+    .getAnimations()
+    .filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
+  await Promise.all(ending.map((animation) => animation.finished.catch(() => undefined)));
+  await nextFrame(view);
+};
+
+const shoot = async ({ doc }: OpenedWindow, name: string) => {
+  for (const scheme of schemes) {
+    await commands.colourScheme(scheme);
+    await settled(doc());
+    await page.getByTestId("window").screenshot({ path: `${shotsFolder}/${name}-${scheme}.png` });
+  }
+};
+
+const askHost = <A, E>(host: RunningHost, ask: (client: HostClient) => Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.flatMap(connectToHost({ url: host.url, access: Redacted.make(host.access) }), ask),
+    ),
+  );
+
+const savedSession = async (host: RunningHost, sessionId: SessionId) => {
+  const head = await askHost(host, (client) =>
+    client.OpenSession({ sessionId }).pipe(Stream.runHead),
+  );
+  return head._tag === "Some" && head.value._tag === "WholeSession" ? head.value : undefined;
+};
+
+type Saved = NonNullable<Awaited<ReturnType<typeof savedSession>>>;
+
+const playUntil = async (
+  host: RunningHost,
+  sessionId: SessionId,
+  done: (saved: Saved) => boolean,
+) => {
+  for (let step = 0; step < 3000; step += 1) {
+    const saved = await savedSession(host, sessionId);
+    if (saved !== undefined && done(saved)) {
+      return saved;
+    }
+    await commands.advanceClock(host.url, 100);
+  }
+  throw new Error("The recording never reached the state.");
+};
+
+const turnEnded = (saved: Saved) =>
+  saved.turns.length > 0 && saved.turns.every((turn) => turn.end !== null);
+const openRequestOf = (saved: Saved) =>
+  saved.items.find((item) => item.content._tag === "HarnessRequest" && item.closing === null);
+const requestWaiting = (saved: Saved) => openRequestOf(saved) !== undefined;
+const toolCallRunning = (saved: Saved) =>
+  saved.items.some((item) => item.content._tag === "ToolCall" && item.closing === null);
+
+const startSession = async (host: RunningHost, folder: string, recording: string) => {
+  const session = await askHost(host, (client) =>
+    Effect.flatMap(client.ProjectForFolder({ folder }), (project) =>
+      client.StartSession({ projectId: project.id }),
+    ),
+  );
+  const settings = await commands.recordedSettings(recording);
+  await askHost(host, (client) =>
+    client.ChangeSessionSettings({
+      sessionId: session.id,
+      permissionMode: settings.permissionMode,
+      plan: settings.plan,
+    }),
+  );
+  return session.id;
+};
+
+const sendTo = (host: RunningHost, sessionId: SessionId, message: string) =>
+  askHost(host, (client) =>
+    client.SendMessage({
+      sessionId,
+      itemId: SessionItemId.make(crypto.randomUUID()),
+      text: message,
+    }),
+  );
+
+const rename = (host: RunningHost, sessionId: SessionId, title: string) =>
+  askHost(host, (client) => client.RenameSession({ sessionId, title }));
+
+const addressOf = async (host: RunningHost, sessionId: SessionId) => {
+  const { id } = await askHost(host, (client) => client.DescribeHost());
+  return `?${new URLSearchParams({ host: id, session: sessionId }).toString()}`;
+};
+
+const oneSession = async (recording: string, title: string, height = 900) => {
+  const host = await startHost({ recording });
+  const id = await startSession(host, app, recording);
+  await rename(host, id, title);
+  const opened = openWindow(await addressOf(host, id), height);
+  await expect
+    .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
+    .toBeVisible();
+  return { host, id, opened, window: opened.window };
+};
+
+const answerEach = async (
+  host: RunningHost,
+  id: SessionId,
+  answer: Allow | Deny,
+  done: (saved: Saved) => boolean,
+) => {
+  for (;;) {
+    const saved = await playUntil(host, id, (now) => done(now) || requestWaiting(now));
+    const request = openRequestOf(saved);
+    if (done(saved) || request === undefined) {
+      return saved;
+    }
+    await askHost(host, (client) =>
+      client.AnswerRequest({ sessionId: id, itemId: request.id, answer }),
+    );
+  }
+};
+
+const requestCard = (opened: OpenedWindow) =>
+  opened.window.getByRole("region", { name: text("session.request") });
+
+describe("the Window's states, in Light and Dark", () => {
+  it("the empty state", async () => {
+    await startHost();
+    const opened = openWindow();
+    await expect.element(opened.window.getByText(text("frame.emptyState.title"))).toBeVisible();
+    await shoot(opened, "01-empty");
+  });
+
+  it("the sidebar with every mark", async () => {
+    const recording = "permission-allowed";
+    const host = await startHost({ recording });
+    const message = await commands.recordedMessage(recording);
+    const open = await startSession(host, app, recording);
+    await rename(host, open, "Tests for the scripts and a docs site");
+    await sendTo(host, open, message);
+    await answerEach(host, open, new Allow({}), turnEnded);
+    const unread = await startSession(host, app, recording);
+    await rename(host, unread, "Rename Thread to Session everywhere");
+    await sendTo(host, unread, message);
+    await answerEach(host, unread, new Allow({}), turnEnded);
+    const cut = await startSession(host, site, recording);
+    await rename(host, cut, "Move the sensor readings to SQLite");
+    await sendTo(host, cut, message);
+    await playUntil(host, cut, (saved) =>
+      saved.items.some((item) => item.content._tag === "Thinking"),
+    );
+    await commands.stopHost(host.url);
+    const again = await startHost({
+      recording,
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    const waiting = await startSession(again, site, recording);
+    await rename(again, waiting, "Night mode for the display");
+    await sendTo(again, waiting, message);
+    await playUntil(again, waiting, requestWaiting);
+    const working = await startSession(again, recipes, recording);
+    await rename(again, working, "Import recipes from the old app");
+    await sendTo(again, working, message);
+    await commands.advanceClock(again.url, 300);
+    const quiet = await startSession(again, recipes, recording);
+    await rename(again, quiet, "Print layout for A5 cards");
+    const opened = openWindow(await addressOf(again, open));
+    await expect.element(opened.window.getByRole("navigation")).toBeVisible();
+    await shoot(opened, "02-sidebar-marks");
+  });
+
+  it("a finished Turn with a Markdown answer", async () => {
+    const { host, id, opened } = await oneSession("plain-text-answer", "Teas of the world");
+    await sendTo(host, id, await commands.recordedMessage("plain-text-answer"));
+    await playUntil(host, id, turnEnded);
+    await expect.element(opened.window.getByRole("heading", { name: "Teas" })).toBeVisible();
+    await shoot(opened, "03-answer-markdown");
+  });
+
+  it("a finished Turn with its work open", async () => {
+    const { host, id, opened } = await oneSession("tool-calls", "Write, read and list files");
+    await sendTo(host, id, await commands.recordedMessage("tool-calls"));
+    await answerEach(host, id, new Deny({ words: null }), turnEnded);
+    await opened.window.getByRole("button", { name: /^Worked for/u }).click();
+    await opened.window.getByRole("button", { name: /Bash\s*ls -a/u }).click();
+    await shoot(opened, "04-work-open");
+  });
+
+  it("a running Turn with a subagent", async () => {
+    const { host, id, opened } = await oneSession("subagent", "Count the files with a subagent");
+    await sendTo(host, id, await commands.recordedMessage("subagent"));
+    await playUntil(host, id, (saved) =>
+      saved.items.some((item) => item.subagent !== null && item.content._tag === "ToolCall"),
+    );
+    await expect.element(opened.window.getByRole("region", { name: /Subagent/u })).toBeVisible();
+    await shoot(opened, "05-running-subagent");
+  });
+
+  it("a permission with the change it makes", async () => {
+    const { host, id, opened } = await oneSession("permission-allowed", "Write the notes file");
+    await sendTo(host, id, await commands.recordedMessage("permission-allowed"));
+    await playUntil(host, id, requestWaiting);
+    await expect.element(requestCard(opened)).toBeVisible();
+    await shoot(opened, "06-permission");
+  });
+
+  it("two permissions waiting", async () => {
+    const { host, id, opened } = await oneSession("subagent-requests", "Two subagents at once");
+    await sendTo(host, id, await commands.recordedMessage("subagent-requests"));
+    await playUntil(
+      host,
+      id,
+      (saved) =>
+        saved.items.filter(
+          (item) => item.content._tag === "HarnessRequest" && item.closing === null,
+        ).length > 1,
+    );
+    await expect.element(requestCard(opened)).toBeVisible();
+    await shoot(opened, "07-permissions-waiting");
+  });
+
+  it("a question, page by page, and its answers", async () => {
+    const { host, id, opened } = await oneSession("question-answered", "Pick a drink and a cup");
+    await sendTo(host, id, await commands.recordedMessage("question-answered"));
+    await playUntil(host, id, requestWaiting);
+    const card = requestCard(opened);
+    const next = card.getByRole("button", { name: text("session.request.next") });
+    await card.getByRole("radio", { name: "Tea" }).click();
+    await shoot(opened, "08-question-first");
+    await next.click();
+    await card.getByRole("checkbox", { name: "Biscuits" }).click();
+    await card.getByRole("checkbox", { name: "Cake" }).click();
+    await shoot(opened, "09-question-second");
+    await next.click();
+    await card
+      .getByRole("textbox", {
+        name: text("session.request.ownAnswer", { question: "Which cup would you like?" }),
+      })
+      .fill("A tall glass");
+    await card.getByRole("button", { name: text("session.request.sendAnswers") }).click();
+    await playUntil(host, id, turnEnded);
+    await shoot(opened, "10-question-answered");
+  });
+
+  it("a plan to approve, and approved", async () => {
+    const { host, id, opened } = await oneSession("plan-approved-accept-edits", "Plan the notes");
+    await sendTo(host, id, await commands.recordedMessage("plan-approved-accept-edits"));
+    await playUntil(host, id, requestWaiting);
+    await expect.element(requestCard(opened)).toBeVisible();
+    await shoot(opened, "11-plan");
+    await opened.window
+      .getByRole("button", { name: text("session.request.approve"), exact: true })
+      .click();
+    await answerEach(host, id, new Allow({}), turnEnded);
+    await shoot(opened, "12-plan-approved");
+  });
+
+  it("a failed Turn's notice", async () => {
+    const { host, id, opened } = await oneSession("failing-turn", "A Turn that fails");
+    await sendTo(host, id, await commands.recordedMessage("failing-turn"));
+    await playUntil(host, id, turnEnded);
+    await expect
+      .element(opened.window.getByText("Not logged in · Please run /login", { exact: true }))
+      .toBeVisible();
+    await shoot(opened, "13-notice-failed");
+  });
+
+  it("a message sent into a running Turn, then the Turn stopped", async () => {
+    const { host, id, opened } = await oneSession("message-not-taken", "Stop with a message");
+    const [first = "", second = ""] = await commands.recordedMessages("message-not-taken");
+    await sendTo(host, id, first);
+    await playUntil(host, id, toolCallRunning);
+    await sendTo(host, id, second);
+    await shoot(opened, "14-message-into-running-turn");
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, turnEnded);
+    await shoot(opened, "15-stopped-message-not-taken");
+  });
+
+  it("a message the running Turn took", async () => {
+    const { host, id, opened } = await oneSession("message-into-turn", "Two messages, one Turn");
+    const [first = "", second = ""] = await commands.recordedMessages("message-into-turn");
+    await sendTo(host, id, first);
+    await playUntil(host, id, toolCallRunning);
+    await sendTo(host, id, second);
+    await playUntil(host, id, turnEnded);
+    await shoot(opened, "16-message-taken");
+  });
+
+  it("the message box, written in and while a Turn runs", async () => {
+    const { host, id, opened } = await oneSession("message-into-turn", "Two messages, one Turn");
+    const [first = ""] = await commands.recordedMessages("message-into-turn");
+    const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
+    await box.fill("Also check the README for typos");
+    await shoot(opened, "17-message-box");
+    await box.fill("");
+    await sendTo(host, id, first);
+    await playUntil(host, id, toolCallRunning);
+    await box.fill("Then also reply with second");
+    await shoot(opened, "18-message-box-running");
+  });
+
+  it("the Model menu", async () => {
+    const { host, id, opened } = await oneSession("picked-model", "Pick a Model");
+    for (let step = 0; step < 600; step += 1) {
+      const told = await askHost(host, (client) =>
+        client.OpenSessionSettings({ sessionId: id }).pipe(Stream.runHead),
+      );
+      if (told._tag === "Some" && told.value.declared.options.length > 0) {
+        break;
+      }
+      await commands.advanceClock(host.url, 100);
+    }
+    await opened.window.getByRole("button", { name: /^Model: /u }).click();
+    await shoot(opened, "19-model-menu");
+  });
+
+  it("a row's menu and the delete question", async () => {
+    const { opened } = await oneSession("plain-text-answer", "Shopping list groups the week");
+    await opened.window
+      .getByRole("navigation")
+      .getByRole("button", { name: /^More for/u })
+      .click();
+    await shoot(opened, "20-row-menu");
+    await opened.window.getByRole("menuitem", { name: text("frame.delete") }).click();
+    await expect.element(opened.window.getByRole("alertdialog")).toBeVisible();
+    await shoot(opened, "21-delete-question");
+  });
+
+  it("the rename field, and a refused rename", async () => {
+    const { opened } = await oneSession("plain-text-answer", "Scale ingredients to any servings");
+    await opened.window.getByRole("navigation").getByRole("link").dblClick();
+    await shoot(opened, "22-rename");
+    await userEvent.keyboard("{Control>}a{/Control}{Meta>}a{/Meta}{Backspace}{Enter}");
+    await expect.element(opened.window.getByRole("alert")).toBeVisible();
+    await shoot(opened, "23-rename-refused");
+  });
+
+  it("scrolled up, with Latest", async () => {
+    const { host, id, opened } = await oneSession("plain-text-answer", "Teas of the world", 520);
+    await sendTo(host, id, await commands.recordedMessage("plain-text-answer"));
+    await playUntil(host, id, turnEnded);
+    const list = opened
+      .doc()
+      ?.querySelector<HTMLElement>(`[aria-label="${text("session.items")}"]`);
+    if (list !== null && list !== undefined) {
+      list.scrollTop = 0;
+      list.dispatchEvent(new Event("scroll"));
+    }
+    await expect.element(opened.window.getByRole("button", { name: /Latest/u })).toBeVisible();
+    await shoot(opened, "24-latest");
+  });
+});

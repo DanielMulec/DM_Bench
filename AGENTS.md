@@ -15,7 +15,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 ## Working in the code
 
 - **A new Git worktree:** run `pnpm install` in it before any work. It fetches the pinned Node and installs the Git hooks, and without it Git runs no hook there.
-- **Before reporting done:** run `pnpm check` and see it pass.
+- **Before reporting done:** run `pnpm check` and see it pass; after a change to what the Window draws, also the screenshot check in `docs/agents/interface.md`.
+- **The Window's look:** Variant A of the session view prototype is the design; read `docs/agents/interface.md` before planning or building anything the Window draws.
 - **Hooks:** every commit runs the pre-commit hook. When it fails, fix what it reports and commit again; never skip a hook (`--no-verify`, `VP_GIT_HOOKS=0`).
 - **Commit messages:** a commit's message names its ticket as `#<number>`, or holds a line `No ticket: <why>`.
 - **Closing words:** `Fixes` or `Closes` before a number in a commit's message closes that issue when the commit reaches `main`; write them only for a ticket the commit finishes.
@@ -25,7 +26,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Subagents
 
-- **Building DM Bench:** the `worker` agent, which `.pi/settings.json` pins to `anthropic/claude-opus-5-5`, with thinking chosen by the task's complexity up to `xhigh`.
+- **Building DM Bench:** the `worker` agent, with thinking chosen by the task's complexity up to `xhigh`.
 - **Research, probes and experiments:** the `research-worker`, `scout` and `researcher` agents, on `anthropic/claude-sonnet-5-5` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-5` at up to `high` when Sonnet at `xhigh` falls short. Change model for a problem the model causes.
 - **Claude children run on Sonnet 5.5 or Opus 5.5:** also where a skill names another Claude model, and on the `claude-code` adapter, which needs `claude-sonnet-5-5` or `claude-opus-5-5` named on the launch. `subagents.modelScope` in `.pi/settings.json` rejects a launch on any model outside its list.
 - **Briefs:** read `docs/agents/briefs.md` before writing a child's brief or picking its thinking level. When a Claude child stops early, asks too much, adds what nobody asked for, skips its checks or is refused, `docs/agents/claude-fixes.md` has the text Anthropic tested for that model.
@@ -39,6 +40,6 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 `references/` is the gitignored, local-only home for material we keep needing: shallow clones of public code (the apps T3 Code and Orca, the harnesses' own repos and SDKs) and dated copies of vendor pages under `references/snapshots/<date>/`. `ls references/` lists it, and `.ignore` keeps it searchable: `ffgrep`, `fffind` and `rg` cover it, so give a search for DM Bench's own files `exclude: 'references/'` when reference hits crowd the result. Move anything worth keeping from a scratch folder here: macOS empties `/tmp`. Read one when a decision turns on how it solves a problem or what a harness accepts, and write the solution fresh for DM Bench (ADR 0001). They exist only in the main checkout, so from a worktree reach them through the main checkout's path.
 
-## Session start and ticket close
+## Session start
 
 - **A new Pi session for Daniel:** `scripts/new-session.sh <tab label>` opens a Herdr tab in this repo with Pi on the project's model and connects Telegram.

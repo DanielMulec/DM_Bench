@@ -1,6 +1,6 @@
 # Coding standards
 
-Judgement calls for review. Anything mechanical belongs in a lint rule, an import rule or a test in `pnpm check`.
+Judgement calls for review. Anything mechanical belongs in a lint rule, an import rule, a type or a test in `pnpm check`, not in prose.
 
 ## Lifecycle
 
@@ -13,11 +13,16 @@ Judgement calls for review. Anything mechanical belongs in a lint rule, an impor
 
 - A check and the change it allows read one state, under the lock or permit that orders the changes; a check made earlier (at the Host, before a Harness Request opens, before a Turn ends) is made again there. A test covers each interleaving that can happen, through the real connection and Harness Adapter.
 - A change writes only the fields it names, onto the state read under that lock.
+- A journey waits for every state it checks (`expect.poll`, `expect.element`) and confirms the state it set up before the step under test.
 
 ## Whose words
 
 - Text the interface shows comes from `texts`; a detail the Host or a Harness reported is shown as that detail, beside DM Bench's own words.
 - A field that carries a Harness's words holds that Harness's text or nothing; DM Bench's own diagnosis goes to the log.
+
+## Comments
+
+- A comment says only what code cannot: an outside fact with its source. A comment that defends DM Bench's own workaround is a finding whatever it cites: fix the code, or make the constraint a lint rule, an import rule or a type. A citation makes a comment legal, not needed.
 
 ## Edges
 
