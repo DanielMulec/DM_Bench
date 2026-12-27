@@ -69,7 +69,7 @@ export default defineConfig({
       // No component holds a text of its own: every text comes from the one function.
       "react/jsx-no-literals": ["error", { noStrings: true, ignoreProps: true }],
       "dm-bench/no-own-text-attribute": "error",
-      // No code outside a Harness Adapter's package names a Harness (ADRs 0003 and 0010).
+      // No code outside a Harness Adapter's package names a Harness (ADRs 0003 and 0031).
       "dm-bench/no-harness-name": "error",
       // Every comment that switches off a rule says why.
       "dm-bench/require-suppression-reason": "error",

@@ -13,4 +13,4 @@ The Core's database is written by one writer on a worker thread, and reads marke
 - The number of reader threads, and whether moving the write-ahead log into the database file gets a thread of its own as in both apps, are left to the spec of the vertical slice that builds the threads.
 - Until then the Core's database runs on one connection on the Host's own thread, behind the same part of DM Bench, so that no caller changes when the threads come. Daniel decided on 26 December 2026 that spec 7, the one for long Sessions, builds the threads only if a pause is measured (the resolution of [What the first vertical slice contains and how it is cut into thin steps](https://github.com/DanielMulec/DM_Bench/issues/11)). If none is measured, the one connection stays, and this ADR is the design for the day a pause is.
 - It keeps the thread that answers the Clients free. It does not make every answer quick: a write still waits for the disk on the writer (a reviewer's inference).
-- A Module's database file is run through the same part (ADR 0030).
+- A Module's tables are in the Core's database and are reached through the same part (ADR 0032).

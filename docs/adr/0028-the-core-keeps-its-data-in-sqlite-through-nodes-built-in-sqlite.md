@@ -14,4 +14,4 @@ None of these was put to Daniel as an option of its own; the question put to him
 - Node marks `node:sqlite` a release candidate from version 24.15.0 on (`references/snapshots/2026-12-25/host-data-node-sqlite/node-v24-sqlite.md:7-18`, read). The Electron chosen for DM Bench contains Node 24.24.0 (from the resolution of [The technology stack](https://github.com/DanielMulec/DM_Bench/issues/8), not re-checked).
 - That the Core has one database file, its mode and its settings for safety, the check of the data's format and what is saved in one step are points 3, 5, 6 and 10 of the resolution of [Where the Host keeps its data](https://github.com/DanielMulec/DM_Bench/issues/20).
 - On which threads the database work runs is ADR 0029.
-- A Module's data is not in the Core's database: ADR 0030.
+- A Module other than a Harness Adapter keeps its tables in this database: ADR 0032.

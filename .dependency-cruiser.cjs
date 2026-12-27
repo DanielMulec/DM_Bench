@@ -33,10 +33,17 @@ const hostCode = String.raw`^(programs/host/src/|packages/core/src/host\.ts$|mod
 module.exports = {
   forbidden: [
     {
-      name: "module-imports-no-module",
-      comment: "A Module never imports another Module (ADR 0010).",
+      name: "no-module-imports-harness-adapter",
+      comment: "No Module imports a Harness Adapter (ADR 0031).",
       severity: "error",
       from: { path: "^modules/([^/]+)/" },
+      to: { path: "^modules/harness-", pathNot: "^modules/$1/" },
+    },
+    {
+      name: "harness-adapter-imports-no-module",
+      comment: "A Harness Adapter imports no other Module (ADR 0031).",
+      severity: "error",
+      from: { path: "^modules/(harness-[^/]+)/" },
       to: { path: "^modules/", pathNot: "^modules/$1/" },
     },
     {
@@ -49,7 +56,7 @@ module.exports = {
     {
       name: "only-registering-lists-import-modules",
       comment:
-        "A Module is imported only by the one list that registers the Modules of a program, or by the list that registers the Modules of the program's test Hosts.",
+        "A Module is imported only by the one list that registers the Modules of a program, by the list that registers the Modules of the program's test Hosts, or by another Module other than a Harness Adapter (ADR 0031).",
       severity: "error",
       from: { pathNot: String.raw`^programs/[^/]+/(src|test-support)/modules\.ts$|^modules/` },
       to: { path: "^modules/" },

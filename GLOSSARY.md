@@ -37,7 +37,7 @@ The part of DM Bench that every **Module** stands on: **Projects**, **Sessions**
 _Avoid_: Kernel, base, platform
 
 **Module**:
-A part that DM Bench ships itself on top of the **Core**, such as the session view, a Kanban board or a **Harness Adapter**. A Module never uses another Module, so changing one or switching it off leaves every other Module working.
+A part that DM Bench ships itself on top of the **Core**, such as the session view, a Kanban board or a **Harness Adapter**. A Module may use another Module, except a **Harness Adapter**: it uses no Module and no Module uses it. A Module that fails or is switched off leaves the rest of DM Bench working.
 _Avoid_: Feature, component, extension
 
 **Plugin**:

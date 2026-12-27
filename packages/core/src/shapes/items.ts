@@ -81,7 +81,7 @@ const UnknownKind = Schema.Struct({
   ),
 );
 
-/** The kinds of Session Item: one list in the Core (ADR 0010). */
+/** The kinds of Session Item: one list in the Core (ADR 0031). */
 export const ItemContent = Schema.Union([...knownKinds, UnknownKind]);
 export type ItemContent = typeof ItemContent.Type;
 

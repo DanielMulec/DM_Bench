@@ -10,4 +10,4 @@ The Client has one state library, Effect's atoms, bound to React by `@effect/ato
 ## Consequences
 
 - Atoms are documented more thinly than Zustand.
-- The state code holds no React, so the Phone App reuses it (ADR 0009). Each Module holds its own atoms in its state half (ADR 0010).
+- The state code holds no React, so the Phone App reuses it (ADR 0009). Each Module holds its own atoms in its state half (ADR 0031).

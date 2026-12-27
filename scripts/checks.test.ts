@@ -74,6 +74,15 @@ const plant = (copy: string, files: Record<string, string>) => {
   }
 };
 
+// Lets the Module `from` reach the Module `to` by its name.
+const linkModule = (copy: string, from: string, to: string) => {
+  mkdirSync(join(copy, `modules/${from}/node_modules/@dm-bench`), { recursive: true });
+  symlinkSync(
+    join(copy, `modules/${to}`),
+    join(copy, `modules/${from}/node_modules/@dm-bench/${to}`),
+  );
+};
+
 // Two Modules, alpha and beta, where alpha can reach beta by its name.
 const twoModules = (copy: string) => {
   plant(copy, {
@@ -90,8 +99,23 @@ const twoModules = (copy: string) => {
     }),
     "modules/beta/src/index.ts": 'export const beta = "beta";\n',
   });
-  mkdirSync(join(copy, "modules/alpha/node_modules/@dm-bench"), { recursive: true });
-  symlinkSync(join(copy, "modules/beta"), join(copy, "modules/alpha/node_modules/@dm-bench/beta"));
+  linkModule(copy, "alpha", "beta");
+};
+
+// A Harness Adapter, harness-probe, beside the Modules alpha and beta, where alpha and the
+// Harness Adapter can reach each other by their names.
+const harnessAdapterBesideModules = (copy: string) => {
+  twoModules(copy);
+  plant(copy, {
+    "modules/harness-probe/package.json": JSON.stringify({
+      name: "@dm-bench/harness-probe",
+      type: "module",
+      exports: { "./index": "./src/index.ts" },
+    }),
+    "modules/harness-probe/src/index.ts": 'export const probe = "probe";\n',
+  });
+  linkModule(copy, "alpha", "harness-probe");
+  linkModule(copy, "harness-probe", "alpha");
 };
 
 // A program package whose registering list can reach the Module alpha by its name.
@@ -135,7 +159,7 @@ describe("the import check", { timeout: 60_000 }, () => {
     expect(status).toBe(0);
   });
 
-  it("fails an import from one Module into another", () => {
+  it("passes an import from one Module into another through its listed entry points", () => {
     const copy = copyOfWorkingTree();
     twoModules(copy);
     plant(copy, {
@@ -145,7 +169,78 @@ describe("the import check", { timeout: 60_000 }, () => {
 
     const { output, status } = importCheck(copy);
 
-    expect(output).toContain("module-imports-no-module");
+    expect(output).toContain("no import rule broken");
+    expect(status).toBe(0);
+  });
+
+  it("fails an import from one Module into another past its listed entry points, by name and by path", () => {
+    const secret = { "modules/beta/src/secret.ts": 'export const secret = "secret";\n' };
+    const byName = copyOfWorkingTree();
+    twoModules(byName);
+    plant(byName, {
+      ...secret,
+      "modules/alpha/src/index.ts":
+        'export { secret as alpha } from "@dm-bench/beta/src/secret.ts";\n',
+    });
+    const byPath = copyOfWorkingTree();
+    twoModules(byPath);
+    plant(byPath, {
+      ...secret,
+      "modules/alpha/src/index.ts": 'export { secret as alpha } from "../../beta/src/secret.ts";\n',
+    });
+
+    for (const copy of [byName, byPath]) {
+      const { output, status } = importCheck(copy);
+
+      expect(output).toContain("no-import-past-entry-points: modules/alpha/src/index.ts");
+      expect(status).not.toBe(0);
+    }
+  });
+
+  it("fails an import cycle between two Modules through their listed entry points", () => {
+    const copy = copyOfWorkingTree();
+    twoModules(copy);
+    linkModule(copy, "beta", "alpha");
+    plant(copy, {
+      "modules/alpha/src/index.ts":
+        'import { beta } from "@dm-bench/beta/index";\nexport const alpha = () => beta();\n',
+      "modules/beta/src/index.ts":
+        'import { alpha } from "@dm-bench/alpha/index";\nexport const beta = () => alpha();\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("no-cycle");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an import of a Harness Adapter into a Module", () => {
+    const copy = copyOfWorkingTree();
+    harnessAdapterBesideModules(copy);
+    plant(copy, {
+      "modules/alpha/src/index.ts":
+        'export { probe as alpha } from "@dm-bench/harness-probe/index";\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain("no-module-imports-harness-adapter: modules/alpha/src/index.ts");
+    expect(status).not.toBe(0);
+  });
+
+  it("fails an import of a Module into a Harness Adapter", () => {
+    const copy = copyOfWorkingTree();
+    harnessAdapterBesideModules(copy);
+    plant(copy, {
+      "modules/harness-probe/src/index.ts":
+        'export { alpha as probe } from "@dm-bench/alpha/index";\n',
+    });
+
+    const { output, status } = importCheck(copy);
+
+    expect(output).toContain(
+      "harness-adapter-imports-no-module: modules/harness-probe/src/index.ts",
+    );
     expect(status).not.toBe(0);
   });
 
@@ -843,11 +938,11 @@ describe("the lint", { timeout: 60_000 }, () => {
       viteIgnore: 'export const load = () => import(/* @vite-ignore */ String("./count.ts"));\n',
       pure: "export const frozen = /* #__PURE__ */ Object.freeze({});\n",
       url: "// The Harness writes it first: https://example.com/notes\nexport const count = 1;\n",
-      adr: "/* As ADRs 0003 and 0010 decide. */\nexport const count = 1;\n",
+      adr: "/* As ADRs 0003 and 0031 decide. */\nexport const count = 1;\n",
       issue: "// Found in #52.\nexport const count = 1;\n",
       citedLineRun: "export const count = 1;\n// Counts up,\n// as #52 found.\n",
       citedHeader:
-        "/** The planted module (ADR 0010). */\nconst count = 1;\nexport const counted = count;\n",
+        "/** The planted module (ADR 0031). */\nconst count = 1;\nexport const counted = count;\n",
       exported: "/** Counts. */\nexport const count = 1;\n",
       exportedMember:
         "export interface Counter {\n  /** How far. */\n  readonly count: number;\n}\n",
