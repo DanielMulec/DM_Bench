@@ -63,7 +63,6 @@ const commentsNotYetCleanElsewhere: ReadonlyArray<string> = [
   "modules/session-view/src/window/turn-end.tsx",
   "modules/session-view/src/window/turn.tsx",
   "modules/session-view/src/window/work-rows.tsx",
-  "packages/ui/src/choice.tsx",
   "packages/ui/src/code-block.tsx",
   "packages/ui/src/copy-text.ts",
   "packages/ui/src/diff.tsx",
