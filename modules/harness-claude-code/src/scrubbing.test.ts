@@ -26,6 +26,29 @@ const decodeAbout = Schema.decodeUnknownSync(
   ),
 );
 
+// The kinds of Claude Code's messages (type, or type/subtype) a committed recording holds, each
+// one looked at for what it tells about the Mac or the account. A new kind is added here once
+// `tidied` in scrubbing.ts leaves out of it what is not about the conversation.
+const lookedAtKinds = new Set([
+  "assistant",
+  "command_lifecycle",
+  "rate_limit_event",
+  "result/error_during_execution",
+  "result/success",
+  "stream_event",
+  "system/init",
+  "system/status",
+  "system/task_notification",
+  "system/task_progress",
+  "system/task_started",
+  "system/task_updated",
+  "system/thinking_tokens",
+  "user",
+]);
+
+const kindOf = (message: SDKMessage): string =>
+  "subtype" in message ? `${message.type}/${String(message.subtype)}` : message.type;
+
 const recordings = readdirSync(recordingsFolder)
   .filter((file) => file.endsWith(".jsonl"))
   .map((file) => file.slice(0, -".jsonl".length));
@@ -40,6 +63,16 @@ describe("the committed recordings", () => {
       for (const entry of readRecording(name)) {
         assert.deepStrictEqual(tidied(entry), [entry]);
       }
+    });
+
+    it(`${name} holds only kinds of messages whose scrubbing was looked at`, () => {
+      const kinds = readRecording(name).flatMap((entry) =>
+        "out" in entry ? [kindOf(entry.out)] : [],
+      );
+      assert.deepStrictEqual(
+        kinds.filter((kind) => !lookedAtKinds.has(kind)),
+        [],
+      );
     });
 
     it(`${name} was made from the real Claude Code, or says that it was written by hand`, () => {

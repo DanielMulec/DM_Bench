@@ -354,6 +354,9 @@ const reportsOn = (output: string, file: string) =>
 // Where a planted comment that switches something off goes.
 const switchOffFile = (name: string) => `packages/core/src/switch-off-${name}.ts`;
 
+// Where a planted function atom goes.
+const fnAtomFile = (name: string) => `packages/core/src/${name}.ts`;
+
 // Plants each file in one copy of this working tree and lints it once.
 const lintPlanted = (files: Record<string, string>) => {
   const copy = copyOfWorkingTree();
@@ -646,6 +649,44 @@ describe("the lint", { timeout: 60_000 }, () => {
       expect(reportsOn(output, file), file).toBe("");
     }
     expect(status, output).toBe(0);
+  });
+
+  it("fails a function atom that does not say whether its calls may overlap, and passes one that does", () => {
+    const declared = [
+      "type Fn = (...args: ReadonlyArray<unknown>) => unknown;",
+      "declare const runtime: { fn: Fn & (() => Fn) };",
+      "declare const sessionRuntime: { fn: Fn };",
+      "declare const Atom: { fn: Fn };",
+      "declare const Effect: { fn: (name: string) => Fn };",
+    ].join("\n");
+    const fails = {
+      "fn-runtime": "export const send = runtime.fn(() => 1);",
+      "fn-named-runtime": "export const send = sessionRuntime.fn(() => 1);",
+      "fn-atom": "export const send = Atom.fn(() => 1);",
+      "fn-curried": "export const send = runtime.fn()(() => 1);",
+      "fn-other-option": "export const send = runtime.fn(() => 1, { initialValue: 0 });",
+    };
+    const passes = {
+      "fn-concurrent": "export const send = runtime.fn(() => 1, { concurrent: true });",
+      "fn-not-concurrent": "export const send = Atom.fn(() => 1, { concurrent: false });",
+      "fn-curried-concurrent": "export const send = runtime.fn()(() => 1, { concurrent: true });",
+      "fn-effect": 'export const send = Effect.fn("send")(() => 1);',
+    };
+    const { output } = lintPlanted(
+      Object.fromEntries(
+        Object.entries({ ...fails, ...passes }).map(([name, code]) => [
+          fnAtomFile(name),
+          `${declared}\n${code}\n`,
+        ]),
+      ),
+    );
+
+    for (const name of Object.keys(fails)) {
+      expect(reportsOn(output, fnAtomFile(name)), name).toContain("explicit-fn-concurrency");
+    }
+    for (const name of Object.keys(passes)) {
+      expect(reportsOn(output, fnAtomFile(name)), name).not.toContain("explicit-fn-concurrency");
+    }
   });
 
   it("passes this working tree", () => {

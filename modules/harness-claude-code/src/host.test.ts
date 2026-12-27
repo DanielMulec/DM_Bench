@@ -1,7 +1,8 @@
 /**
  * The Claude Code Harness Adapter behind the Host's connection: a real Host on a throwaway
  * Data Folder, asked as a Client asks, with a recording of the real Claude Code played where
- * the Agent SDK would deliver its messages. Time passes on the test clock only.
+ * the Agent SDK would deliver its messages. Time passes on the test clock only, apart from the
+ * connection's own pings and time limits.
  */
 import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
@@ -148,7 +149,9 @@ const withoutCapabilities = (module: HostModule): HostModule =>
     ? module
     : { ...module, harnessAdapter: { ...module.harnessAdapter, capabilities: [] } };
 
-const connect = (host: RunningHost) => connectToHost({ url: host.url, access });
+// The connection's pings and its time limits run on real time, as they do in the Window, so
+// that moving the test clock on does not time the connection out.
+const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
@@ -2807,18 +2810,6 @@ const valuesOf = (settings: SettingsOfSession, id: string) =>
   optionOf(settings, id)?.values.map((value) => value.id);
 
 /**
- * Moves the clock on in steps of a second, with a request to the Host after each, so that the
- * connection's pings are answered on the way, as they are when time passes.
- */
-const passTime = Effect.fnUntraced(function* (client: HostClient, duration: Duration.Input) {
-  const millis = Duration.toMillis(Duration.fromInputUnsafe(duration));
-  for (let passed = 0; passed < millis; passed += 1000) {
-    yield* TestClock.adjust(Math.min(1000, millis - passed));
-    yield* client.DescribeHost();
-  }
-});
-
-/**
  * A Client that follows the Session's settings: what it was told last, and the clock moved
  * in steps of 100 ms, with a request to the Host after each, until what it was told holds,
  * for at most a minute.
@@ -3362,9 +3353,9 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         );
         const sessionId = yield* newSession(client);
         const settings = yield* followSettings(client, sessionId);
-        yield* passTime(client, Duration.subtract(startUpLimit, Duration.millis(1)));
+        yield* TestClock.adjust(Duration.subtract(startUpLimit, Duration.millis(1)));
         const beforeTheLimit = { ...silent.processes };
-        yield* passTime(client, Duration.millis(1));
+        yield* TestClock.adjust("1 millis");
         const opened = yield* settingsOf(client, sessionId);
 
         assert.deepStrictEqual(beforeTheLimit, { started: 1, ended: 0 });

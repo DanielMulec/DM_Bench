@@ -69,6 +69,9 @@ export default defineConfig({
       "dm-bench/no-harness-name": "error",
       // Every comment that switches off a rule says why.
       "dm-bench/require-suppression-reason": "error",
+      // A function atom says whether its calls may overlap, since a new call by default
+      // interrupts a request still on its way.
+      "dm-bench/explicit-fn-concurrency": "error",
       // Cognitive complexity from the plugin, whose own cyclomatic count is set out of reach:
       // it counts every `case`. Cyclomatic complexity from oxlint's rule, where the
       // "modified" variant counts a whole `switch` once.

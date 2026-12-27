@@ -128,12 +128,15 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  // Stops the Session's running Turn; when none runs, the Host does nothing.
+  // Stops the Session's running Turn; when none runs, the Host does nothing. A second stop
+  // does not cut off the first one on its way.
   const stop = Atom.keepAlive(
-    runtime.fn(() =>
-      Effect.flatMap(connection, ({ client }) =>
-        client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(connectionFailureOf)),
-      ),
+    runtime.fn(
+      () =>
+        Effect.flatMap(connection, ({ client }) =>
+          client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(connectionFailureOf)),
+        ),
+      { concurrent: true },
     ),
   );
   // Answers a Harness Request of the Session, named by its Session Item.

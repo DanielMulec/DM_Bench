@@ -204,7 +204,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
   // Starts a new Session in the open Session's Project and opens it, as the frame's control
   // does; the frame says why when it did not happen.
   const startSession = Atom.keepAlive(
-    runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession)),
+    runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession), {
+      concurrent: false,
+    }),
   );
 
   const SessionView = ({ open, harness }: MainViewProps) => {

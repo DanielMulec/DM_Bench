@@ -42,9 +42,11 @@ const throwawayDataFolder = Effect.gen(function* () {
 const hostOn = (dataFolder: string, options: Partial<HostOptions> = {}) =>
   startHost({ dataFolder, port: 0, access, modules: [], ...options });
 
-// A Client that connects, does its work and disconnects.
+// A Client that connects, does its work and disconnects. The connection's pings and its time
+// limits run on real time, as they do in the Window, so that moving the test clock on does
+// not time the connection out.
 const asClient = <A, E>(host: RunningHost, use: (client: HostClient) => Effect.Effect<A, E>) =>
-  Effect.scoped(Effect.flatMap(connectToHost({ url: host.url, access }), use));
+  Effect.scoped(Effect.flatMap(TestClock.withLive(connectToHost({ url: host.url, access })), use));
 
 // A Client that opens the connection with valid access, offering the given versions, and
 // then sends its requests with the access it is given.
@@ -520,7 +522,6 @@ describe("the Host", () => {
             return { project, sameInstant };
           }),
         );
-        // No Client is connected while the clock moves on, so that no connection times out.
         yield* TestClock.adjust("1 hour");
         const { later, listed } = yield* asClient(host, (client) =>
           Effect.gen(function* () {

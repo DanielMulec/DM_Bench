@@ -29,10 +29,14 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
       ),
     ),
     pickFolder: Atom.keepAlive(
-      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.pickFolder)),
+      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.pickFolder), {
+        concurrent: false,
+      }),
     ),
     startSession: Atom.keepAlive(
-      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession)),
+      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession), {
+        concurrent: false,
+      }),
     ),
   };
 };
