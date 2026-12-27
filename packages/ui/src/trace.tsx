@@ -1,8 +1,3 @@
-/**
- * shadcn/ui's Trace parts for AI interfaces, on Base UI's Collapsible, in the Base UI style of
- * variant A of the session view's prototype: the rows of an agent's work, each a line with an
- * icon that may open to show more, behind a rule at its left.
- */
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { ComponentProps } from "react";
 
@@ -10,6 +5,11 @@ import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 import { ChevronRightIcon } from "./icons.ts";
 
+/**
+ * shadcn/ui's Trace parts for AI interfaces, on Base UI's Collapsible, in the Base UI style of
+ * variant A of the session view's prototype: the rows of an agent's work, each a line with an
+ * icon that may open to show more, behind a rule at its left.
+ */
 export const Trace = ({ className, ...props }: ComponentProps<"div">) => (
   <div
     data-slot="trace"
