@@ -340,7 +340,8 @@ export class SessionRecords extends Context.Service<
         }
         const titled = yield* sql<{ readonly title: string }>`
           UPDATE sessions SET title = ${change.title}
-          WHERE id = ${sessionId} AND title IS NULL RETURNING title`;
+          WHERE id = ${sessionId} AND title IS NULL AND title_set_by_user = 0
+          RETURNING title`;
         return titled[0]?.title ?? null;
       });
 

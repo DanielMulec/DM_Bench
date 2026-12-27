@@ -21,9 +21,9 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * refusal of a Slash Command while a Turn runs, version 13 the list of Projects and Sessions
  * as a subscription of its own, in place of the one-time listing, with each Session's title
  * and last activity, version 14 each Session's state on its row: working, waiting for the user
- * with its oldest open Harness Request, or idle.
+ * with its oldest open Harness Request, or idle, version 15 renaming a Session.
  */
-export const connectionVersion = 14;
+export const connectionVersion = 15;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -829,6 +829,17 @@ export class SettingsRefused extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+/** Why a rename was not taken: the title is empty once its whitespace is collapsed, or there is no such Session. */
+const RenameRefusal = Schema.Literals(["titleEmpty", "sessionNotFound"]);
+
+export class RenameRefused extends Schema.TaggedError<
+  RenameRefused,
+  { readonly brand: unique symbol }
+>()("RenameRefused", {
+  reason: RenameRefusal,
+  message: Schema.String,
+}) {}
+
 export class ProjectNotFound extends Schema.TaggedError<
   ProjectNotFound,
   { readonly brand: unique symbol }
@@ -892,5 +903,12 @@ export const HostRpcs = RpcGroup.make(
   Rpc.make("ChangeSessionSettings", {
     payload: { sessionId: SessionId, ...SettingsChange.fields },
     error: SettingsRefused,
+  }),
+  // Gives the Session the title the user set, with its whitespace collapsed and cut at 200
+  // characters, also while a Turn runs; no title the Host makes replaces it. The list tells
+  // the row. No Receipt is kept.
+  Rpc.make("RenameSession", {
+    payload: { sessionId: SessionId, title: Schema.String },
+    error: RenameRefused,
   }),
 ).middleware(Access);

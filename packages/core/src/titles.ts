@@ -1,7 +1,8 @@
 /**
  * A Session's title, its name: never a Session Item. A Session without a message has none;
  * its first message, cut short, gives it one, and a moment later a title call replaces that
- * with a short title the Harness makes from the first message alone, once.
+ * with a short title the Harness makes from the first message alone, once. A title the user
+ * set stays: neither replaces it.
  */
 import { Duration, Effect, Option, Schedule } from "effect";
 
@@ -13,7 +14,7 @@ const firstTitleLength = 50;
 /** How many characters of the first message a title call is handed. */
 const titleMessageLength = 4000;
 
-/** How many characters a made title keeps. */
+/** How many characters a made title and a title the user set keep. */
 const madeTitleLength = 200;
 
 /** How many times a title call is tried. */
@@ -67,6 +68,15 @@ export const firstTitle = (message: string): string | null => {
   }
   const kept = cut(text, firstTitleLength);
   return kept.cut ? `${kept.text.trimEnd()}…` : text;
+};
+
+/**
+ * The title the user set for a Session: what the user wrote with its whitespace collapsed,
+ * cut at 200 characters; null when nothing is left, which no Session takes as its title.
+ */
+export const userTitle = (written: string): string | null => {
+  const title = cutTo(collapsed(written), madeTitleLength).trim();
+  return title === "" ? null : title;
 };
 
 // The outer quotes of the kinds a Model puts around a title, each opening one with its

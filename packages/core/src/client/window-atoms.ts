@@ -43,6 +43,14 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
         { concurrent: false },
       ),
     ),
+    /** Asks the Host to rename a Session; each rename runs to its end. */
+    rename: Atom.keepAlive(
+      runtime.fn(
+        ({ ref, title }: { readonly ref: SessionRef; readonly title: string }) =>
+          Effect.flatMap(WindowClient, (window) => window.rename(ref, title)),
+        { concurrent: true },
+      ),
+    ),
     /** Opens a Session of the list in place of the open one; a later click wins. */
     open: Atom.keepAlive(
       runtime.fn((ref: SessionRef) => Effect.flatMap(WindowClient, (window) => window.open(ref)), {

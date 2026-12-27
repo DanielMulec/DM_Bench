@@ -31,6 +31,7 @@ import {
   ProjectId,
   ProjectNotFound,
   ProjectWithSessions,
+  RenameRefused,
   Session,
   SessionId,
   SessionItemId,
@@ -40,6 +41,7 @@ import {
   WholeList,
 } from "./shapes.ts";
 import type { ListChange, ListUpdate } from "./shapes.ts";
+import { userTitle } from "./titles.ts";
 
 const ProjectInDatabase = Schema.Struct({ id: ProjectId, folder: Schema.String });
 const SessionInDatabase = Schema.Struct({
@@ -125,14 +127,21 @@ export class Projects extends Context.Service<
       save: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E>;
     /**
-     * Gives the Session the title `to` when it still has the title `from`, and tells the list
-     * its row; whether it did. A Session whose title changed meanwhile keeps it.
+     * Gives the Session the title `to` when it still has the title `from` and the user has
+     * not set one, and tells the list its row; whether it did. A Session whose title changed
+     * meanwhile keeps it.
      */
     readonly replaceTitle: (
       sessionId: SessionId,
       from: string,
       to: string,
     ) => Effect.Effect<boolean>;
+    /**
+     * Gives the Session the title the user wrote, with its whitespace collapsed and cut at
+     * 200 characters, marked as set by the user, and tells the list its row. An empty title
+     * and a Session the Host does not have are refused, and the title stays as it was.
+     */
+    readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
@@ -296,27 +305,61 @@ export class Projects extends Context.Service<
             ),
         ).pipe(Effect.map(({ saved }) => saved));
 
+      // The Session's row as a change of the list, when the save wrote it.
+      const rowChanged = (sessionId: SessionId, written: ReadonlyArray<unknown>) =>
+        written.length === 0
+          ? Effect.succeed([])
+          : rowById(sessionId).pipe(
+              Effect.map(
+                Option.match({
+                  onNone: () => [],
+                  onSome: (row) => [new SessionRowChanged({ row: toRow(row) })],
+                }),
+              ),
+              Effect.orDie,
+            );
+
       // The title is compared and written under the list's lock, where every other change of
-      // the row is saved, and only the title is written.
+      // the row is saved, a rename too, and only the title is written.
       const replaceTitle = (sessionId: SessionId, from: string, to: string) =>
         saving(
           Effect.orDie(
             sql<{ readonly id: string }>`UPDATE sessions SET title = ${to}
-              WHERE id = ${sessionId} AND title = ${from} RETURNING id`,
+              WHERE id = ${sessionId} AND title = ${from} AND title_set_by_user = 0
+              RETURNING id`,
           ),
-          (replaced) =>
-            replaced.length === 0
-              ? Effect.succeed([])
-              : rowById(sessionId).pipe(
-                  Effect.map(
-                    Option.match({
-                      onNone: () => [],
-                      onSome: (row) => [new SessionRowChanged({ row: toRow(row) })],
-                    }),
-                  ),
-                  Effect.orDie,
-                ),
+          (replaced) => rowChanged(sessionId, replaced),
         ).pipe(Effect.map((replaced) => replaced.length > 0));
+
+      // Written under the list's lock, so that a title call's answer that arrives after it is
+      // dropped, and one that arrived before it is replaced. The list is told the row also
+      // when the title stays the same, as the user's rename to the title it had.
+      const rename = Effect.fn("Projects.rename")(function* (
+        sessionId: SessionId,
+        written: string,
+      ) {
+        const title = userTitle(written);
+        if (title === null) {
+          return yield* new RenameRefused({
+            reason: "titleEmpty",
+            message: "A Session's title cannot be empty.",
+          });
+        }
+        const renamed = yield* saving(
+          Effect.orDie(
+            sql<{ readonly id: string }>`UPDATE sessions
+              SET title = ${title}, title_set_by_user = 1
+              WHERE id = ${sessionId} RETURNING id`,
+          ),
+          (written) => rowChanged(sessionId, written),
+        );
+        if (renamed.length === 0) {
+          return yield* new RenameRefused({
+            reason: "sessionNotFound",
+            message: "The Host has no such Session.",
+          });
+        }
+      });
 
       return Projects.of({
         openList,
@@ -325,6 +368,7 @@ export class Projects extends Context.Service<
         session,
         savingSession,
         replaceTitle,
+        rename,
       });
     }),
   );

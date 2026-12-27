@@ -196,4 +196,14 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       }
     }),
   },
+  {
+    id: 10,
+    name: "titles-set-by-the-user",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // Whether the user set the Session's title (1) or not (0). No Session from before was
+      // renamed.
+      yield* sql`ALTER TABLE sessions ADD COLUMN title_set_by_user INTEGER NOT NULL DEFAULT 0`;
+    }),
+  },
 ];

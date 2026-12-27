@@ -29,6 +29,8 @@ import {
   ProjectWithSessions,
   SessionId,
   SessionItemId,
+  SessionRow,
+  SessionRowChanged,
   SessionSettings,
   SessionStarted,
   SettingsOfSession,
@@ -408,12 +410,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 14);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.13`,
         );
       }),
+  );
+
+  it.effect("refuses a Client of connection version 14, which could not rename a Session", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder);
+
+      const close = yield* closeOfBareSocket(host.url, [
+        "dm-bench.14",
+        `${accessProtocolPrefix}${Redacted.value(access)}`,
+      ]);
+
+      assert.strictEqual(close.code, 4001);
+      assert.strictEqual(connectionVersion, 15);
+      assert.include(
+        close.reason,
+        `connection version ${connectionVersion} and the Client offered dm-bench.14`,
+      );
+    }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>
@@ -1128,6 +1147,162 @@ describe("the list of Projects and Sessions", () => {
             ["a4000000-0000-4000-8000-000000000000", null, 3000],
           ],
         );
+      }),
+  );
+});
+
+// The title of each Session in the complete list, by its id.
+const titlesIn = (projects: ReadonlyArray<ProjectWithSessions>) =>
+  Object.fromEntries(
+    projects.flatMap(({ sessions }) => sessions.map((row) => [row.id, row.title] as const)),
+  );
+
+const renamedRow = (id: string) => (update: ListUpdate) =>
+  update._tag === "SessionRowChanged" && update.row.id === id;
+
+describe("renaming a Session", () => {
+  it.effect(
+    "saves the new title with its whitespace collapsed, every subscribed Client gets the row with it, and it is there after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { renamed, told } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn(dataFolder);
+            const client = yield* connected(host);
+            const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+            const session = yield* client.StartSession({ projectId: project.id });
+            yield* TestClock.adjust("1 minute");
+            const other = yield* client.StartSession({ projectId: project.id });
+            const followers = [
+              yield* followList(yield* connected(host)),
+              yield* followList(yield* connected(host)),
+            ];
+
+            yield* client.RenameSession({
+              sessionId: session.id,
+              title: "  The \n lighthouse\t lens  ",
+            });
+
+            const told = [];
+            for (const follower of followers) {
+              told.push(yield* follower.until(renamedRow(session.id)));
+            }
+            return { renamed: { session, other }, told };
+          }),
+        );
+        const listed = yield* asClient(yield* hostOn(dataFolder), wholeList);
+
+        const row = new SessionRowChanged({
+          row: new SessionRow({
+            id: renamed.session.id,
+            projectId: renamed.session.projectId,
+            title: "The lighthouse lens",
+            state: renamed.session.state,
+            openRequest: renamed.session.openRequest,
+            lastActivity: renamed.session.lastActivity,
+          }),
+        });
+        for (const updates of told) {
+          assert.deepStrictEqual(updates.slice(1), [row]);
+        }
+        assert.deepStrictEqual(titlesIn(listed), {
+          [renamed.session.id]: "The lighthouse lens",
+          [renamed.other.id]: null,
+        });
+        // A rename is no activity: the Session keeps its place.
+        assert.deepStrictEqual(
+          listed[0]?.sessions.map((entry) => entry.id),
+          [renamed.other.id, renamed.session.id],
+        );
+      }),
+  );
+
+  it.effect("cuts a title longer than 200 characters at 200, never inside a character", () =>
+    Effect.gen(function* () {
+      const client = yield* connected(yield* hostOn(yield* throwawayDataFolder));
+      const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+      const plain = yield* client.StartSession({ projectId: project.id });
+      const emoji = yield* client.StartSession({ projectId: project.id });
+
+      yield* client.RenameSession({ sessionId: plain.id, title: "a".repeat(250) });
+      yield* client.RenameSession({ sessionId: emoji.id, title: `${"b".repeat(199)}🍞🍞` });
+
+      assert.deepStrictEqual(titlesIn(yield* wholeList(client)), {
+        [plain.id]: "a".repeat(200),
+        [emoji.id]: `${"b".repeat(199)}🍞`,
+      });
+    }),
+  );
+
+  it.effect(
+    "refuses an empty title and a Session it does not have, with the reason, and the title stays as it was",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connected(yield* hostOn(yield* throwawayDataFolder));
+        const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const session = yield* client.StartSession({ projectId: project.id });
+        yield* client.RenameSession({ sessionId: session.id, title: "Named" });
+        const follower = yield* followList(client);
+
+        const refused = yield* Effect.forEach(
+          [
+            { sessionId: session.id, title: "" },
+            { sessionId: session.id, title: " \n\t " },
+            { sessionId: SessionId.make(randomUUID()), title: "Somewhere else" },
+          ],
+          (rename) => Effect.flip(client.RenameSession(rename)),
+        );
+        const fence = yield* client.ProjectForFolder({ folder: "/Users/someone/code/fence" });
+        const told = yield* follower.until(
+          (update) => update._tag === "ProjectAdded" && update.project.id === fence.id,
+        );
+
+        assert.deepStrictEqual(
+          refused.map((error) =>
+            error._tag === "RenameRefused" ? [error.reason, error.message] : [error._tag],
+          ),
+          [
+            ["titleEmpty", "A Session's title cannot be empty."],
+            ["titleEmpty", "A Session's title cannot be empty."],
+            ["sessionNotFound", "The Host has no such Session."],
+          ],
+        );
+        assert.deepStrictEqual(
+          told.slice(1).map((update) => update._tag),
+          ["ProjectAdded"],
+        );
+        assert.deepStrictEqual(titlesIn(yield* wholeList(client)), { [session.id]: "Named" });
+      }),
+  );
+
+  it.effect(
+    "keeps no Receipt: the same rename asked again is carried out again, after another one",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connected(yield* hostOn(yield* throwawayDataFolder));
+        const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const session = yield* client.StartSession({ projectId: project.id });
+        const follower = yield* followList(client);
+
+        yield* client.RenameSession({ sessionId: session.id, title: "First" });
+        yield* client.RenameSession({ sessionId: session.id, title: "Second" });
+        yield* client.RenameSession({ sessionId: session.id, title: "First" });
+        const told = yield* follower.until(
+          (update) => update._tag === "SessionRowChanged" && update.row.title === "First",
+        );
+        const again = yield* follower.until(
+          (update) => update._tag === "SessionRowChanged" && update.row.title === "First",
+        );
+
+        assert.deepStrictEqual(
+          again
+            .slice(1)
+            .map((update) => (update._tag === "SessionRowChanged" ? update.row.title : null)),
+          ["First", "Second", "First"],
+        );
+        assert.strictEqual(told.length, 2);
+        assert.deepStrictEqual(titlesIn(yield* wholeList(client)), { [session.id]: "First" });
       }),
   );
 });

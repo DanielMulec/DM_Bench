@@ -5,10 +5,11 @@
  */
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@dm-bench/ui/menu";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode } from "react";
-import type { ComponentType, MouseEvent } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
+import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 
 import {
@@ -126,6 +127,123 @@ const leavesClickToBrowser = (event: MouseEvent<HTMLAnchorElement>): boolean =>
   event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
 /**
+ * The field in a Session's row in which the user edits its title, with the title in it,
+ * chosen. Enter asks the Host to rename the Session; Escape and leaving the field drop the
+ * edit. The row shows the new title once the Host reports it.
+ */
+const TitleField = ({
+  session,
+  onDone,
+}: {
+  readonly session: HeldSession;
+  readonly onDone: (title: Option.Option<string>) => void;
+}) => {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onDone(Option.some(event.currentTarget.value));
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onDone(Option.none());
+    }
+  };
+  return (
+    <input
+      ref={field}
+      aria-label={text("frame.renameField", { session: titleOf(session) })}
+      defaultValue={session.title ?? ""}
+      placeholder={text("frame.untitled")}
+      onKeyDown={keyDown}
+      onBlur={() => onDone(Option.none())}
+      className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    />
+  );
+};
+
+/**
+ * A Session's row: its mark and its title on one line, which a click opens, and its menu.
+ * Rename in the menu and a double click on the row put the title into an edit field in the
+ * row.
+ */
+const SessionEntry = ({
+  atoms,
+  session,
+  isOpen,
+}: {
+  readonly atoms: WindowAtoms;
+  readonly session: HeldSession;
+  readonly isOpen: boolean;
+}) => {
+  const openSession = useAtomSet(atoms.open);
+  const rename = useAtomSet(atoms.rename);
+  const [editing, setEditing] = useState(false);
+  // A menu closed with Rename leaves the focus in the edit field, and does not hand it back
+  // to its button, which would end the edit at once.
+  const choseRename = useRef(false);
+  const title = titleOf(session);
+  const done = (written: Option.Option<string>) => {
+    choseRename.current = false;
+    setEditing(false);
+    if (Option.isSome(written)) {
+      rename({ ref: session.ref, title: written.value });
+    }
+  };
+  return (
+    <li className="flex items-center gap-1">
+      {editing ? (
+        <TitleField session={session} onDone={done} />
+      ) : (
+        <a
+          href={addressOf(session.ref)}
+          data-session={session.ref.sessionId}
+          aria-current={isOpen ? "page" : undefined}
+          onClick={(event) => {
+            if (!leavesClickToBrowser(event)) {
+              event.preventDefault();
+              openSession(session.ref);
+            }
+          }}
+          onDoubleClick={(event) => {
+            if (!leavesClickToBrowser(event)) {
+              setEditing(true);
+            }
+          }}
+          className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-sm ${
+            isOpen ? "bg-muted font-medium" : "hover:bg-muted"
+          }`}
+        >
+          <RowMark session={session} />
+          <span className="truncate">{title}</span>
+        </a>
+      )}
+      <Menu>
+        <MenuTrigger
+          aria-label={text("frame.sessionMenu", { session: title })}
+          title={text("frame.sessionMenu", { session: title })}
+        >
+          {text("frame.sessionMenuMark")}
+        </MenuTrigger>
+        <MenuContent finalFocus={() => !choseRename.current}>
+          <MenuItem
+            onClick={() => {
+              choseRename.current = true;
+              setEditing(true);
+            }}
+          >
+            {text("frame.rename")}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    </li>
+  );
+};
+
+/**
  * The sidebar: the control that picks a folder, then the Projects in the order they were
  * added, each by its folder's name with the full path on hover, with the control that starts
  * a new Session in it and its Sessions, the one with the newest activity first, each with its
@@ -142,7 +260,6 @@ const Sidebar = ({
 }) => {
   const startSession = useAtomSet(atoms.startSession);
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
-  const openSession = useAtomSet(atoms.open);
   const openKey = Option.getOrUndefined(Option.map(open, sessionKey));
   return (
     <nav
@@ -176,30 +293,14 @@ const Sidebar = ({
                 </Button>
               </div>
               <ul aria-label={name} className="flex flex-col">
-                {sessions.map((session) => {
-                  const isOpen = sessionKey(session.ref) === openKey;
-                  return (
-                    <li key={session.ref.sessionId}>
-                      <a
-                        href={addressOf(session.ref)}
-                        data-session={session.ref.sessionId}
-                        aria-current={isOpen ? "page" : undefined}
-                        onClick={(event) => {
-                          if (!leavesClickToBrowser(event)) {
-                            event.preventDefault();
-                            openSession(session.ref);
-                          }
-                        }}
-                        className={`flex items-center gap-2 rounded-md px-2 py-1 text-sm ${
-                          isOpen ? "bg-muted font-medium" : "hover:bg-muted"
-                        }`}
-                      >
-                        <RowMark session={session} />
-                        <span className="truncate">{titleOf(session)}</span>
-                      </a>
-                    </li>
-                  );
-                })}
+                {sessions.map((session) => (
+                  <SessionEntry
+                    key={session.ref.sessionId}
+                    atoms={atoms}
+                    session={session}
+                    isOpen={sessionKey(session.ref) === openKey}
+                  />
+                ))}
               </ul>
             </li>
           );

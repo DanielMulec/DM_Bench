@@ -2363,3 +2363,132 @@ describe("several Sessions at once", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("What I keep for app");
   });
 });
+
+// Renames a Session as another Client does, and waits until the Window's row shows it.
+const renamedByHost = async (
+  host: RunningHost,
+  all: (selector: string) => ReadonlyArray<Element>,
+  sessionId: SessionId,
+  title: string,
+) => {
+  await askHost(host, (client) => client.RenameSession({ sessionId, title }));
+  await expect.poll(() => rowIn(all, sessionId)?.title).toBe(title);
+};
+
+// The row's link of a Session by its title in the sidebar.
+const rowNamed = (window: FrameLocator, title: string) =>
+  sidebarIn(window).getByRole("link", { name: title, exact: true });
+
+// The edit field for a Session's title in its row.
+const titleFieldIn = (window: FrameLocator, title: string) =>
+  sidebarIn(window).getByRole("textbox", { name: text("frame.renameField", { session: title }) });
+
+// Chooses Rename in the menu of the Session's row.
+const renameInMenu = async (window: FrameLocator, title: string) => {
+  await sidebarIn(window)
+    .getByRole("button", { name: text("frame.sessionMenu", { session: title }) })
+    .click();
+  await window.getByRole("menuitem", { name: text("frame.rename") }).click();
+};
+
+// The title the Host holds for the Session.
+const titleAtHost = async (host: RunningHost, sessionId: SessionId) =>
+  (await listOf(host)).flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
+    ?.title;
+
+describe("renaming a Session", () => {
+  it("Rename in the row's menu puts the title into an edit field in the row; Enter saves the name, and the sidebar and the head show it once the Host reports it", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+
+    await renameInMenu(window, "Tea notes");
+
+    const field = titleFieldIn(window, "Tea notes");
+    await expect.element(field).toHaveFocus();
+    await expect.element(field).toHaveValue("Tea notes");
+    await userEvent.keyboard("Lighthouse   lens{Enter}");
+    await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Lighthouse lens");
+    await expect.element(headIn(window)).toHaveTextContent("Lighthouse lens");
+    expect(field.query()).toBeNull();
+    expect(await titleAtHost(host, sessionId())).toBe("Lighthouse lens");
+    expect(window.getByRole("alert").query()).toBeNull();
+  });
+
+  it("a double click on the row puts the title into an edit field; Escape and leaving the field drop the edit and keep the old title", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+
+    await rowNamed(window, "Tea notes").dblClick();
+    await expect.element(titleFieldIn(window, "Tea notes")).toHaveFocus();
+    await userEvent.keyboard("Dropped by Escape{Escape}");
+    await expect.element(rowNamed(window, "Tea notes")).toBeVisible();
+    expect(titleFieldIn(window, "Tea notes").query()).toBeNull();
+
+    await rowNamed(window, "Tea notes").dblClick();
+    await expect.element(titleFieldIn(window, "Tea notes")).toHaveFocus();
+    await userEvent.keyboard("Dropped by leaving");
+    await messageBoxIn(window).click();
+
+    await expect.element(rowNamed(window, "Tea notes")).toBeVisible();
+    expect(titleFieldIn(window, "Tea notes").query()).toBeNull();
+    await expect.element(headIn(window)).toHaveTextContent("Tea notes");
+    expect(await titleAtHost(host, sessionId())).toBe("Tea notes");
+  });
+
+  it("refuses an empty name: the old title stays and the frame says why", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+
+    await rowNamed(window, "Tea notes").dblClick();
+    await titleFieldIn(window, "Tea notes").fill("   ");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(
+        text("problem.hostRefused", { detail: "A Session's title cannot be empty." }),
+      );
+    expect(rowIn(all, sessionId())?.title).toBe("Tea notes");
+    await expect.element(headIn(window)).toHaveTextContent("Tea notes");
+    expect(await titleAtHost(host, sessionId())).toBe("Tea notes");
+  });
+
+  it("a rename that does not reach the Host leaves the row as it was, and the frame says why", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+
+    await commands.stopHost(host.url);
+    await rowNamed(window, "Tea notes").dblClick();
+    await titleFieldIn(window, "Tea notes").fill("Never arrives");
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+    expect(rowIn(all, sessionId())?.title).toBe("Tea notes");
+    await expect.element(headIn(window)).toHaveTextContent("Tea notes");
+  });
+
+  it("renames a Session while its Turn runs, and the answer goes on streaming to its end", async () => {
+    const { all, playUntil, sessionId, shownAnswer, window } = await sessionInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await playUntil(answerArriving);
+    await expect.poll(shownAnswer).not.toBeNull();
+
+    await renameInMenu(window, cutShort(message));
+    await titleFieldIn(window, cutShort(message)).fill("Renamed while working");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Renamed while working");
+    await expect.element(headIn(window)).toHaveTextContent("Renamed while working");
+    const midway = shownAnswer();
+    const finished = await playUntil(turnEnded);
+    await expect.poll(shownAnswer).not.toBe(midway);
+    await expect
+      .poll(() => shownText(shownAnswer()))
+      .toBe(visibleText(textOfAnswer(finished.items)));
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    expect(rowIn(all, sessionId())?.title).toBe("Renamed while working");
+  });
+});

@@ -6,7 +6,7 @@
  */
 import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
-import { databaseFileName, startHost, titleInstruction } from "@dm-bench/core/host";
+import { coreMigrations, databaseFileName, startHost, titleInstruction } from "@dm-bench/core/host";
 import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
@@ -4909,6 +4909,173 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
 
         assert.isUndefined(before);
         assert.isTrue(Exit.isSuccess(stopped));
+      }),
+  );
+});
+
+// The title the user wrote for each rename in these tests.
+const ourName = "Our own name for it";
+
+describe("renaming a Session with the Claude Code Harness Adapter", () => {
+  it.effect(
+    "a rename while a Turn runs is taken: the row arrives with the new title and still working, the answer goes on streaming, and the Turn's end keeps the name",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+        yield* list.allSoFar;
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        const atRename = yield* list.allSoFar;
+        const steps = yield* playToTheEnd(client, sessionId, follower);
+        const atEnd = yield* list.allSoFar;
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(
+          rowsOf(sessionId, atRename).map(({ title }) => title),
+          [ourName],
+        );
+        assert.deepStrictEqual(statesOf(sessionId, atRename), [["working", null]]);
+        assert.isTrue(streamingAnswer(steps));
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(
+          textOf(whole.items.find((item) => item.content._tag === "AnswerText")),
+          recorded.answer,
+        );
+        assert.deepStrictEqual(
+          rowsOf(sessionId, atEnd).map(({ title }) => title),
+          [ourName],
+        );
+        assert.deepStrictEqual(statesOf(sessionId, atEnd), [["idle", null]]);
+      }),
+  );
+
+  it.effect(
+    "a rename while the title call is on its way wins: the call's answer that arrives after it is dropped, also for a rename to the title the call started from",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: gatedTitleCalls(replayRecording(titleCall), gate),
+          }),
+        );
+        const list = yield* followList(client);
+        const { message } = recordedOf(titleCall);
+        const sessions = [];
+        for (const name of [ourName, cutShort(message)]) {
+          const sessionId = yield* startSession(client, titleCall);
+          const follower = yield* follow(client, sessionId);
+          yield* send(client, sessionId, message);
+          yield* playToTheEnd(client, sessionId, follower);
+          yield* client.RenameSession({ sessionId, title: name });
+          sessions.push({ sessionId, name });
+        }
+        yield* list.allSoFar;
+
+        yield* Deferred.succeed(gate, undefined);
+        yield* TestClock.adjust("1 minute");
+        const afterAnswers = yield* list.allSoFar;
+
+        for (const { name, sessionId } of sessions) {
+          assert.deepStrictEqual(rowsOf(sessionId, afterAnswers), []);
+          assert.strictEqual(yield* listedTitle(client, sessionId), name);
+        }
+      }),
+  );
+
+  it.effect(
+    "a rename that arrives after the title call's answer stands, also after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { madeFirst, sessionId } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(yield* hostOn(dataFolder, { recording: titleCall }));
+            const sessionId = yield* startSession(client, titleCall);
+            const follower = yield* follow(client, sessionId);
+            yield* send(client, sessionId, recordedOf(titleCall).message);
+            yield* TestClock.adjust("2500 millis");
+            const madeFirst = yield* listedTitle(client, sessionId);
+
+            yield* client.RenameSession({ sessionId, title: ourName });
+            yield* playToTheEnd(client, sessionId, follower);
+            yield* TestClock.adjust("1 minute");
+            return { madeFirst, sessionId };
+          }),
+        );
+        const client = yield* connect(yield* hostOn(dataFolder, { recording: titleCall }));
+
+        assert.strictEqual(madeFirst, recordedTitleOf(titleCall));
+        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
+      }),
+  );
+
+  it.effect(
+    "a Session renamed before its first message keeps its name when the message arrives, and no title call changes it",
+    () =>
+      Effect.gen(function* () {
+        const noting = notingTitleCalls(replayRecording(titleCall));
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting));
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client, titleCall);
+        const follower = yield* follow(client, sessionId);
+        yield* client.RenameSession({ sessionId, title: ourName });
+        yield* list.allSoFar;
+
+        yield* send(client, sessionId, recordedOf(titleCall).message);
+        yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust("1 minute");
+        const rows = rowsOf(sessionId, yield* list.allSoFar);
+
+        assert.isAtLeast(rows.length, 2);
+        assert.deepStrictEqual(
+          rows.map(({ title }) => title),
+          rows.map(() => ourName),
+        );
+        assert.deepStrictEqual(noting.asked, []);
+        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
+      }),
+  );
+
+  it.effect(
+    "a Session saved before titles could be set by the user counts as not renamed: its first message gives it its title, and the title call's answer replaces it",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const adapter = claudeCodeAdapter({ sdk: replayRecording(titleCall) });
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const older = yield* startHost({
+              dataFolder,
+              port: 0,
+              access,
+              modules: [adapter],
+              migrations: coreMigrations.slice(0, 9),
+            });
+            const client = yield* connect(older);
+            const project = yield* client.ProjectForFolder({ folder });
+            return (yield* client.StartSession({ projectId: project.id })).id;
+          }),
+        );
+        const client = yield* connect(yield* hostOn(dataFolder, { recording: titleCall }));
+        const { permissionMode, plan } = recordedSettings(titleCall);
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode, plan });
+        const follower = yield* follow(client, sessionId);
+        const { message } = recordedOf(titleCall);
+
+        yield* send(client, sessionId, message);
+        const atMessage = yield* listedTitle(client, sessionId);
+        yield* TestClock.adjust("2500 millis");
+        const made = yield* listedTitle(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
+
+        assert.strictEqual(atMessage, cutShort(message));
+        assert.strictEqual(made, recordedTitleOf(titleCall));
       }),
   );
 });
