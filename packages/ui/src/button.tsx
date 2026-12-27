@@ -42,7 +42,6 @@ const buttonVariants = cva(
 export type ButtonProps = Omit<ButtonPrimitive.Props, "className"> &
   VariantProps<typeof buttonVariants> & { readonly className?: string };
 
-/** shadcn/ui's Button on Base UI, in Variant A's style. */
 export const Button = ({ className, variant, size, ...props }: ButtonProps) => (
   <ButtonPrimitive
     data-slot="button"

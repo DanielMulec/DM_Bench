@@ -147,11 +147,6 @@ const PlanCard = ({ request: approval, onAnswer, ...props }: CardProps<PlanAppro
   );
 };
 
-/**
- * The card of a Harness Request that waits for the user's answer, by its variant: a
- * permission with Allow, and Deny with words; questions one at a time; a plan with Approve,
- * and Keep planning with words.
- */
 export const RequestCard = ({ request, ...props }: RequestCardProps) => {
   switch (request._tag) {
     case "Permission":

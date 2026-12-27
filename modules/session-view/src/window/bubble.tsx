@@ -17,9 +17,8 @@ export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
   closing === "interrupted" ? "notTaken" : "saved";
 
 /**
- * A message of the user's, as a bubble on the right, shown by its `state` as sending, saved,
- * or never taken by the Harness, which it says; `sentInto` is the line under a message sent
- * into a running Turn.
+ * A message of the user's, shown by its `state` as sending, saved, or never taken by the
+ * Harness; one never taken says so in place of `sentInto`.
  */
 export const Bubble = ({
   id,

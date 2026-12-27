@@ -53,10 +53,7 @@ const lineNumbersOf = (hunk: DiffHunk): ReadonlyArray<number> => {
   return numbers;
 };
 
-const shownLinesOfEachHunk = (
-  hunks: ReadonlyArray<DiffHunk>,
-  shown: number,
-): ReadonlyArray<number> => {
+const lineBudgetByHunk = (hunks: ReadonlyArray<DiffHunk>, shown: number): ReadonlyArray<number> => {
   const limits: Array<number> = [];
   let left = shown;
   for (const hunk of hunks) {
@@ -145,11 +142,10 @@ const HunkLines = memo(function HunkLines({
 });
 
 /**
- * The lines of a change to the file at `path`, as Variant A draws them, the code coloured by
- * the file's language. `lines` limits how many show, when that leaves more than four off,
- * until the button that `showAll` names, given the count of all lines, opens the rest, and
- * `showLess` closes them again; `cut` marks lines left off after the last run. The words come
- * from whoever draws it, since this library holds no text.
+ * The lines of a change to the file at `path`, the code coloured by the file's language.
+ * `lines` shortens a change well over that long to that many lines, under a button that opens
+ * the rest: `showAll` gives its words from the count of all lines, `showLess` its words while
+ * open. `cut` marks lines left off after the last run.
  */
 export const Diff = memo(function Diff({
   hunks,
@@ -172,7 +168,7 @@ export const Diff = memo(function Diff({
   const total = hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
   const shortened = !all && total > lines + 4;
   const language = languageOfPath(path);
-  const limits = shownLinesOfEachHunk(hunks, shortened ? lines : Infinity);
+  const limits = lineBudgetByHunk(hunks, shortened ? lines : Infinity);
   return (
     <div data-slot="diff" className={cn("min-w-0", className)}>
       <div className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">

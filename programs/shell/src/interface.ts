@@ -16,7 +16,7 @@ const contentTypes: Readonly<Record<string, string>> = {
 
 /**
  * Serves the build of the Window's interface under the interface's scheme: the files of the
- * build folder and nothing outside it, each answer with the content security policy.
+ * build folder and nothing outside it, each file with the content security policy.
  */
 export const serveInterface = (buildFolder: string, policy: string): void => {
   const root = normalize(buildFolder + sep);

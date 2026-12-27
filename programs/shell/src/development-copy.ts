@@ -35,7 +35,7 @@ const executable = developmentApp({
 const ownerOnly = 0o700;
 mkdirSync(dataFolder, { recursive: true, mode: ownerOnly });
 const args = [shellFolder, `--data-folder=${dataFolder}`, ...(values.visible ? ["--visible"] : [])];
-// Electron ends at once on a second Ctrl+C, so only this command passes one on (#41).
+// Electron ends at once on a second SIGINT (#41).
 const shell = spawn(executable, args, { stdio: "inherit", detached: true });
 shell.once("spawn", () => {
   stdout.write(

@@ -111,15 +111,7 @@ const heldBecause = (
   return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
 };
 
-/**
- * Makes the session view on the Window's runtime, once, when the Window starts: the Session's
- * messages and Turns in one column over the message box, whose place a Harness Request that
- * waits for the user's answer takes. While a Turn runs, the message box sends into it where
- * the Harness takes a message while a Turn runs, but a Slash Command stays in the message box
- * until the Turn has ended. What the user typed and did not send stays with its Session for
- * the page's life. The list follows its end again when the user sends a message or a Harness
- * Request comes up.
- */
+/** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
   const startSessionInProject = Atom.keepAlive(
@@ -151,13 +143,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
     const request = waiting[0];
-    const [messagesSentHere, setMessagesSentHere] = useState(0);
+    const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
     if (request !== undefined && request.id !== lastShownRequest) {
       setLastShownRequest(request.id);
     }
 
-    const returnToTheMessageBoxUnlessAnotherBegun = (message: string) =>
+    const restoreDraftIfEmpty = (message: string) =>
       setDraft((current) => (current === "" ? message : current));
 
     const submit = async () => {
@@ -171,10 +163,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       setDraft("");
       setFailed(undefined);
-      setMessagesSentHere((count) => count + 1);
+      setSendAttempts((count) => count + 1);
       const result = await send(message);
       if (Exit.isFailure(result)) {
-        returnToTheMessageBoxUnlessAnotherBegun(message);
+        restoreDraftIfEmpty(message);
         setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
       }
     };
@@ -226,7 +218,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           : undefined;
       });
 
-    const requestCardShown = request?.content._tag === "HarnessRequest";
+    const requestOnTheCard =
+      request?.content._tag === "HarnessRequest"
+        ? { item: request, asked: request.content.request }
+        : undefined;
 
     const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -242,7 +237,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           className="flex-1"
           contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
           jumpLabel={text("session.latest")}
-          followKey={`${messagesSentHere} ${lastShownRequest ?? ""}`}
+          followKey={`${sendAttempts} ${lastShownRequest ?? ""}`}
         >
           {shownSession(record, pending).map((entry) => (
             <Entry key={entry.id} entry={entry} harness={harness} actions={actions} />
@@ -252,7 +247,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!requestCardShown) {
+            if (requestOnTheCard === undefined) {
               void submit();
             }
           }}
@@ -263,16 +258,20 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               {failedRequestText(failed)}
             </p>
           )}
-          {request?.content._tag === "HarnessRequest" ? (
+          {requestOnTheCard !== undefined ? (
             <RequestCard
-              key={request.id}
-              item={request}
-              request={request.content.request}
-              subagentTask={request.subagent === null ? null : subagentTask(record, request)}
+              key={requestOnTheCard.item.id}
+              item={requestOnTheCard.item}
+              request={requestOnTheCard.asked}
+              subagentTask={
+                requestOnTheCard.item.subagent === null
+                  ? null
+                  : subagentTask(record, requestOnTheCard.item)
+              }
               waiting={waiting.length}
-              busy={busyRequest === request.id}
-              onAnswer={(given) => void answer(request, given)}
-              onStop={() => void stopFrom(request)}
+              busy={busyRequest === requestOnTheCard.item.id}
+              onAnswer={(given) => void answer(requestOnTheCard.item, given)}
+              onStop={() => void stopFrom(requestOnTheCard.item)}
             />
           ) : (
             <MessageBox

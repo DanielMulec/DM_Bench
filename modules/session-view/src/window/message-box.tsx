@@ -75,11 +75,11 @@ const SendOrStop = ({
 );
 
 /**
- * The message box of Variant A, with the controls of what the Session is set to. While a Turn
- * runs, Stop shows, in Send's place while nothing is written. Send is disabled while nothing
- * is written, while the message is `held`, whose reason shows above the box, and while
+ * The message box, with the controls of what the Session is set to. While a Turn runs, Stop
+ * shows. Send is disabled while nothing is written, while the message is `held` and while
  * `settling`. While a Turn runs, what the Session is set to is locked, with the reason on
- * hover, and above the box once the user reaches for it.
+ * hover. Above the box shows why the message is `held`, or else, once the user reaches for a
+ * locked control, why it is locked.
  */
 export const MessageBox = ({
   draft,

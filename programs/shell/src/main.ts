@@ -41,7 +41,8 @@ const debuggingPortFile = join(dataFolder, "debugging-port");
 // Chromium writes the debugging port it opened into its browser storage (#41).
 const chromiumPortFile = join(dataFolder, "window", "DevToolsActivePort");
 
-// First, so that Electron writes nothing outside the Data Folder (#41).
+// The single instance lock is per `userData` folder:
+// https://www.electronjs.org/docs/latest/api/app#apprequestsingleinstancelockadditionaldata
 app.setPath("userData", join(dataFolder, "window"));
 const theOnlyShellOnThisDataFolder = app.requestSingleInstanceLock();
 if (!theOnlyShellOnThisDataFolder) {

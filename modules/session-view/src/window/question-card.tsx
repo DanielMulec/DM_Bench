@@ -166,17 +166,15 @@ const QuestionFields = ({
 };
 
 /**
- * The card of a question request, one question at a time, its options one to pick or several
- * to tick, or the user's own answer in their place. Previous goes back beside Stop, Next goes
- * on, and on the last step Send. Next and Send go on once the question shown has an answer,
- * and mark it while it has none; Send sends once every question has one.
+ * The card of a question request, one question at a time. It answers only once every question
+ * has an answer; going on while a question has none shows that question and marks it.
  */
 export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProps<Question>) => {
   const [drafts, setDrafts] = useState<ReadonlyArray<QuestionDraft>>(() =>
     question.questions.map(() => emptyDraft),
   );
   const [step, setStep] = useState(0);
-  const [stepWantingAnswer, setStepWantingAnswer] = useState<number | null>(null);
+  const [stepMarkedUnanswered, setStepMarkedUnanswered] = useState<number | null>(null);
   const count = question.questions.length;
   const answers = question.questions.map((asked, index) =>
     answerOfDraft(asked, drafts[index] ?? emptyDraft),
@@ -189,7 +187,7 @@ export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProp
     if (answers[step] === undefined || (last && unanswered !== -1)) {
       const at = answers[step] === undefined ? step : unanswered;
       setStep(at);
-      setStepWantingAnswer(at);
+      setStepMarkedUnanswered(at);
     } else if (!last) {
       setStep(step + 1);
     } else if (!props.busy) {
@@ -220,7 +218,7 @@ export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProp
           number={step + 1}
           count={count}
           draft={drafts[step] ?? emptyDraft}
-          invalid={stepWantingAnswer === step && answers[step] === undefined}
+          invalid={stepMarkedUnanswered === step && answers[step] === undefined}
           onDraft={(changed) =>
             setDrafts((all) => all.map((before, at) => (at === step ? changed : before)))
           }

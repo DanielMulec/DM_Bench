@@ -349,13 +349,7 @@ export const SentInto = ({
     </Bubble>
   ) : null;
 
-/**
- * The rows of a Turn's work, as Variant A draws them: each a line that may open to show more,
- * with a word on how it stands where that is not plain. A tool call the Harness asked
- * permission for shows how the permission stands. A subagent's rows stand under the tool call
- * that started it, marked as its own; the text between steps is drawn as Markdown, and a
- * message the user sent into the Turn as a bubble where it was sent.
- */
+/** The rows of a Turn's work; a row's `subagent` rows are drawn under it, marked as the subagent's. */
 export const WorkRows = ({
   rows,
   sentInto,

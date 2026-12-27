@@ -48,10 +48,7 @@ export const interfaceSchemeSettings: CustomScheme = {
   },
 };
 
-/**
- * The settings of the Window's page, none left to Electron's default: the page reaches the
- * bundled interface, the connection to its Host, and the Shell's channel, and nothing else.
- */
+/** The settings of the Window's page, none left to Electron's default. */
 export const windowPreferences = (preload: string): WebPreferences => ({
   contextIsolation: true,
   sandbox: true,

@@ -21,11 +21,8 @@ import { SwitchPill } from "@dm-bench/ui/switch";
 import type { ReactNode } from "react";
 
 /**
- * What the Session is set to, as the message box's controls show it, each drawn only from
- * what the Harness Adapter declares: a menu for each Harness Option, with Default first, one
- * for the Permission Modes, and Plan. A thinking level that Harnesses share shows in the
- * interface's own words. While `lockedBecause` holds a reason, the controls are disabled with
- * it, and so is a Permission Mode that the picks cannot run.
+ * What the controls of what the Session is set to are given. They draw only what the Harness
+ * Adapter declares, and are disabled with `lockedBecause` while it holds a reason.
  */
 export interface SettingsControlsProps {
   readonly shown: SettingsOfSession;
@@ -45,7 +42,7 @@ const optionName = (option: HarnessOption): string => {
   }
 };
 
-const sharedThinkingLevelWords = {
+const sharedThinkingLevelTextKeys = {
   low: "session.thinkingLevel.low",
   medium: "session.thinkingLevel.medium",
   high: "session.thinkingLevel.high",
@@ -53,12 +50,12 @@ const sharedThinkingLevelWords = {
   max: "session.thinkingLevel.max",
 } as const;
 
-const isSharedLevel = (id: string): id is keyof typeof sharedThinkingLevelWords =>
-  Object.hasOwn(sharedThinkingLevelWords, id);
+const isSharedLevel = (id: string): id is keyof typeof sharedThinkingLevelTextKeys =>
+  Object.hasOwn(sharedThinkingLevelTextKeys, id);
 
 const valueName = (option: HarnessOption, value: OptionValue): string =>
   option.id === thinkingLevelOption && isSharedLevel(value.id)
-    ? text(sharedThinkingLevelWords[value.id])
+    ? text(sharedThinkingLevelTextKeys[value.id])
     : value.name;
 
 const defaultMenuValue = "default";
@@ -72,7 +69,6 @@ interface PickerPillProps {
   readonly shown: string;
   readonly icon?: ReactNode;
   readonly lockedBecause: string | undefined;
-  /** The menu's entries. */
   readonly children: ReactNode;
 }
 

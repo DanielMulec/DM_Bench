@@ -4,11 +4,8 @@ import type { IpcRendererEvent } from "electron";
 
 import { channelMessages } from "./channel-names.ts";
 
-/*
- * A sandboxed preload can load no file of its own, so it is bundled into one script, and the
- * Core's channel is named here by type only:
- * https://www.electronjs.org/docs/latest/tutorial/sandbox
- */
+// A sandboxed preload can require only Electron's modules and a few of Node's:
+// https://www.electronjs.org/docs/latest/tutorial/sandbox
 const name: typeof shellChannelName = "dmBenchShell";
 
 let lastToldInFront: { readonly told: unknown } | undefined;

@@ -17,10 +17,6 @@ const badgeVariants = cva(
   },
 );
 
-/**
- * shadcn/ui's Badge in Variant A's style: `secondary` for a muted label, `attention` for
- * something that waits for the user.
- */
 export const Badge = ({
   className,
   variant,
