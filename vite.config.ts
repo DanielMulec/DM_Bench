@@ -53,7 +53,6 @@ const overTheLineLimit = [
 ];
 const commentsNotYetCleanInCore: ReadonlyArray<string> = [
   "packages/core/src/database/migrations.ts",
-  "packages/core/src/frame/session-row.tsx",
   "packages/core/src/host.ts",
   "packages/core/src/settings.ts",
   "packages/core/src/titles.ts",
