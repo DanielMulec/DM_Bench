@@ -50,7 +50,6 @@ const overTheLineLimit = [
   "packages/core/src/sending.ts",
   "packages/core/src/session-records.ts",
   "packages/core/src/shapes.ts",
-  "modules/harness-*/scripts/live-check.ts",
 ];
 const commentsNotYetCleanInCore: ReadonlyArray<string> = [
   "packages/core/src/bench-settings.ts",
@@ -84,7 +83,6 @@ const commentsNotYetCleanInCore: ReadonlyArray<string> = [
 ];
 const commentsNotYetCleanInHarness: ReadonlyArray<string> = [
   "modules/harness-*/scripts/cut-journey.ts",
-  "modules/harness-*/scripts/live-check.ts",
   "modules/harness-*/scripts/record.ts",
   "modules/harness-*/src/agent-sdk.ts",
   "modules/harness-*/src/file-change.ts",
