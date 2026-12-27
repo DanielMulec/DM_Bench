@@ -9,6 +9,7 @@ import type {
   SessionItem,
   SessionItemId,
   SessionUpdate,
+  Todo,
   Turn,
   TurnId,
 } from "./shapes.ts";
@@ -102,6 +103,14 @@ export class SessionRecords extends Context.Service<
     readonly hasOpenTurn: (sessionId: SessionId) => Effect.Effect<boolean>;
     /** Whether a Harness Request of the Session is open. */
     readonly hasOpenRequest: (sessionId: SessionId) => Effect.Effect<boolean>;
+    /**
+     * The todos of the Session's newest todo list of the main agent in a Turn on the Harness
+     * Conversation with DM Bench's id `conversation`, as saved, or none while it has none.
+     */
+    readonly todoListOf: (
+      sessionId: SessionId,
+      conversation: string,
+    ) => Effect.Effect<ReadonlyArray<Todo>>;
     /** The Session Item with that id, as saved, if the Session holds one. */
     readonly item: (
       sessionId: SessionId,
@@ -184,6 +193,14 @@ export class SessionRecords extends Context.Service<
 
       const hasOpenRequest = (sessionId: SessionId) =>
         statements.openRequest(sessionId).pipe(Effect.map(Option.isSome), Effect.orDie);
+
+      const todoListOf = (sessionId: SessionId, conversation: string) =>
+        statements
+          .newestTodoList({ sessionId, conversation })
+          .pipe(
+            Effect.map(Option.match({ onNone: () => [], onSome: ({ content }) => content.todos })),
+            Effect.orDie,
+          );
 
       const item = (sessionId: SessionId, id: SessionItemId) =>
         statements.itemsOf({ sessionId, ids: [id] }).pipe(
@@ -333,6 +350,7 @@ export class SessionRecords extends Context.Service<
         keepNameWritten,
         hasOpenTurn,
         hasOpenRequest,
+        todoListOf,
         item,
         turn,
         closeLeftOpen,

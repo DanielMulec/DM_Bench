@@ -85,7 +85,10 @@ export const TaskRow = ({
     data-state={item.closing ?? "running"}
     className="my-1.5 overflow-hidden rounded-xl border"
   >
-    <TraceCollapsibleTrigger className="flex min-h-12 w-full max-w-none gap-3 rounded-none px-3.5 py-2 text-foreground hover:bg-muted/40 hover:text-foreground">
+    <TraceCollapsibleTrigger
+      quietChevron
+      className="flex min-h-12 w-full max-w-none gap-3 rounded-none px-3.5 py-2 text-foreground hover:bg-muted/40 hover:text-foreground"
+    >
       <KindIcon kind={task.kind} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{task.title}</span>

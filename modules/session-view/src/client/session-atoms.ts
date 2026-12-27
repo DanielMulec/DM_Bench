@@ -174,6 +174,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     ),
   );
   const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
+  const todoListOpen = Atom.keepAlive(Atom.make(false));
   const changeLines = Atom.family((turnId: TurnId) =>
     runtime.atom(
       Effect.flatMap(connection, ({ client }) =>
@@ -191,6 +192,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     settings,
     changeSettings,
     panel,
+    todoListOpen,
     changeLines,
   };
 };
@@ -199,8 +201,9 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
  * The atoms of one open Session. `record` and `settings` are followed while the Session is
  * shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
  * this page, also once the Host saved it; `send` takes a message off it only when
- * `SendMessage` fails or is cut off. `panel` says where the diff panel stands, for the page's
- * life; `changeLines` asks the Host for a Turn's lines while the panel shows them.
+ * `SendMessage` fails or is cut off. `panel` says where the diff panel stands, and
+ * `todoListOpen` whether the docked todo list is opened, both for the page's life;
+ * `changeLines` asks the Host for a Turn's lines while the panel shows them.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

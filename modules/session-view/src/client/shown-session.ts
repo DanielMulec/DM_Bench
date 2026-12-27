@@ -1,5 +1,5 @@
 import type { HeldRecord } from "@dm-bench/core/client";
-import type { SessionItem, SessionItemId, Turn, TurnId } from "@dm-bench/core/shapes";
+import type { SessionItem, SessionItemId, Todo, Turn, TurnId } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 
 /** A message the user sent, shown at once under the id the Client made for it. */
@@ -14,6 +14,11 @@ export interface PendingMessage {
  * permission, which is no row of its own: the tool call's row shows how it stands.
  */
 export interface WorkRow {
+  /**
+   * What the row is drawn under: its Session Item's id, or for updates of the todo list that
+   * follow each other, the first one's, so that the row stays as it is when the next arrives.
+   */
+  readonly key: string;
   readonly item: SessionItem;
   readonly subagent: ReadonlyArray<WorkRow>;
   /** The permission the Harness asked for this tool call, or null when it asked none. */
@@ -35,7 +40,8 @@ export interface ShownTurn {
   readonly turn: Turn | undefined;
   /**
    * The main agent's rows of the Turn's work; a subagent's rows stand under the tool call that
-   * started it when that call has a work row, and among the main agent's otherwise.
+   * started it when that call has a work row, and among the main agent's otherwise. Updates of
+   * the todo list that follow each other with nothing between them are one row, the last.
    */
   readonly work: ReadonlyArray<WorkRow>;
   /**
@@ -94,10 +100,12 @@ const workRowsOf = (
   subagent: string | null,
   bySubagent: ReadonlyMap<string | null, ReadonlyArray<SessionItem>>,
   permissions: ReadonlyMap<string, SessionItem>,
+  keys: ReadonlyMap<string, string>,
 ): ReadonlyArray<WorkRow> =>
   (bySubagent.get(subagent) ?? []).map((item) => ({
+    key: keys.get(item.id) ?? item.id,
     item,
-    subagent: bySubagent.has(item.id) ? workRowsOf(item.id, bySubagent, permissions) : [],
+    subagent: bySubagent.has(item.id) ? workRowsOf(item.id, bySubagent, permissions, keys) : [],
     permission: permissions.get(item.id) ?? null,
   }));
 
@@ -174,6 +182,24 @@ const withTasksInThePlaceOfTheirToolCalls = (
   return items.flatMap((item) => (placed.has(item) ? [] : [byCall.get(item.id) ?? item]));
 };
 
+const isTodoList = (item: SessionItem | undefined): boolean => item?.content._tag === "TodoList";
+
+const firstOfEachRunOfTodoListsByLast = (
+  items: ReadonlyArray<SessionItem>,
+): ReadonlyMap<string, string> => {
+  const firstByLast = new Map<string, string>();
+  items.forEach((item, place) => {
+    if (isTodoList(item) && !isTodoList(items[place + 1])) {
+      let first = place;
+      while (isTodoList(items[first - 1])) {
+        first -= 1;
+      }
+      firstByLast.set(item.id, items[first]?.id ?? item.id);
+    }
+  });
+  return firstByLast;
+};
+
 const shownTurn = (
   id: TurnId,
   turn: Turn | undefined,
@@ -184,9 +210,11 @@ const shownTurn = (
   const asking = askingToolCalls(items);
   const permissions = permissionsOf(items);
   const onTheirCalls = new Set<SessionItem>(permissions.values());
-  const shown = withTasksInThePlaceOfTheirToolCalls(
+  const steps = withTasksInThePlaceOfTheirToolCalls(
     items.filter((item) => !asking.has(item.id) && !onTheirCalls.has(item)),
   );
+  const runs = firstOfEachRunOfTodoListsByLast(steps);
+  const shown = steps.filter((item) => !isTodoList(item) || runs.has(item.id));
   const answer = ended ? answerOf(shown) : [];
   const stays = ended
     ? shown.filter(
@@ -200,7 +228,7 @@ const shownTurn = (
     _tag: "Turn",
     id,
     turn,
-    work: workRowsOf(null, groupedBySubagent(work), permissions),
+    work: workRowsOf(null, groupedBySubagent(work), permissions, runs),
     kept,
     answer,
     openedBy: opener === null ? null : (all.find((item) => item.id === opener) ?? null),
@@ -219,6 +247,14 @@ export const waitingRequests = (record: HeldRecord | undefined): ReadonlyArray<S
 const subagentTaskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): string | null => {
   const started = items.find((other) => other.id === item.subagent?.id);
   return started?.content._tag === "ToolCall" ? started.content.asked : null;
+};
+
+/** The Session's todo list: its newest todo list of the main agent, or none while it has none. */
+export const todoListOf = (record: HeldRecord | undefined): ReadonlyArray<Todo> => {
+  const newest = (record?.items ?? []).findLast(
+    (item) => item.content._tag === "TodoList" && item.subagent === null,
+  );
+  return newest?.content._tag === "TodoList" ? newest.content.todos : [];
 };
 
 /** What the subagent that made a Session Item was asked to do, or null for the main agent. */

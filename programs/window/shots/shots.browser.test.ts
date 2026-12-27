@@ -316,6 +316,11 @@ const pythonTest = [
   "        self.addCleanup(patcher.stop)",
 ].join("\n");
 
+const newestList = (saved: Saved) =>
+  saved.items
+    .flatMap((item) => (item.content._tag === "TodoList" ? [item.content.todos] : []))
+    .at(-1) ?? [];
+
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
     await startHost();
@@ -862,5 +867,71 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(stopped.window.getByText(text("session.task.stopped"))).toBeVisible();
     await expect.element(stopped.window.getByText(/went on by itself\. Worked for/u)).toBeVisible();
     await shoot(stopped, "45-background-command-stopped-harness-went-on");
+  });
+
+  it("the todo list docked above the message box, folded and open, and its row in the Turn's work", async () => {
+    const recording = "todo-list-tasks";
+    const { host, id, opened } = await oneSession(
+      recording,
+      "Tests for the scripts and a docs site",
+    );
+    const [first = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await playUntil(host, id, (saved) => newestList(saved).length === 3);
+    const dock = opened.window.getByRole("region", { name: text("session.todoList") });
+    const line = dock.getByRole("button");
+    await expect.element(line).toHaveTextContent(`${text("session.todo.open")}Write a.txt0 of 3`);
+    await userEvent.unhover(line);
+    await shoot(opened, "49-todo-list-folded-open-todo");
+    await playUntil(host, id, (saved) =>
+      newestList(saved).some((todo) => todo.status === "inProgress"),
+    );
+    await expect
+      .element(line)
+      .toHaveTextContent(`${text("session.todo.inProgress")}Write a.txt0 of 3`);
+    await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    await userEvent.unhover(line);
+    await shoot(opened, "46-todo-list-folded");
+    await playUntil(
+      host,
+      id,
+      (saved) =>
+        newestList(saved).some((todo) => todo.status === "done") &&
+        newestList(saved).some((todo) => todo.status === "inProgress"),
+    );
+    await line.click();
+    await expect.element(line).toHaveAttribute("aria-expanded", "true");
+    await expect.element(dock.getByText(text("session.todo.done"))).toBeInTheDocument();
+    await expect
+      .poll(() => opened.doc()?.querySelector("[data-todo-dock] ul [data-slot=spinner]"))
+      .not.toBeNull();
+    await userEvent.unhover(line);
+    await shoot(opened, "47-todo-list-open");
+    await line.click();
+    await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    await playUntil(host, id, turnEnded);
+    await expect
+      .element(line)
+      .toHaveTextContent(`${text("session.todo.inProgress")}Write b.txt1 of 3`);
+    await workedLineIn(opened).click();
+    const rows = opened.window.getByRole("button", { name: text("session.todoList.updated") });
+    await rows.last().click();
+    await expect.element(rows.last()).toHaveAttribute("aria-expanded", "true");
+    await userEvent.unhover(rows.last());
+    await shoot(opened, "48-todo-list-updated");
+  });
+
+  it("the todo list opened while it is long, scrolling", async () => {
+    const recording = "todo-list-long";
+    const { host, id, opened } = await oneSession(recording, "Twelve steps");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, turnEnded);
+    const dock = opened.window.getByRole("region", { name: text("session.todoList") });
+    const line = dock.getByRole("button");
+    await line.click();
+    await expect.element(line).toHaveTextContent(`${text("session.todoList")}0 of 12`);
+    await expect.element(dock.getByText("Step 12", { exact: true })).toBeInTheDocument();
+    await userEvent.unhover(line);
+    await shoot(opened, "50-todo-list-open-long");
   });
 });

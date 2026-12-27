@@ -3,7 +3,7 @@ import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
-import { HarnessRequest, SessionChange, UserMessage } from "../shapes.ts";
+import { HarnessRequest, SessionChange, TodoList, UserMessage } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
@@ -163,6 +163,16 @@ export const recordStatements = (sql: Database["Service"]) => {
             AND kind = ${HarnessRequest.identifier} AND closing IS NULL LIMIT 1`,
   });
 
+  const newestTodoList = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, conversation: Schema.String }),
+    Result: Schema.Struct({ content: Schema.fromJsonString(TodoList) }),
+    execute: ({ conversation, sessionId }) =>
+      sql`SELECT i.content FROM session_items i JOIN turns t ON t.id = i.turn_id
+          WHERE i.session_id = ${sessionId} AND i.kind = ${TodoList.identifier}
+            AND i.subagent_id IS NULL AND t.harness_conversation_id = ${conversation}
+          ORDER BY i.position DESC LIMIT 1`,
+  });
+
   const nextNumber = Effect.fnUntraced(function* (sessionId: SessionId) {
     const now = yield* Clock.currentTimeMillis;
     yield* sql`UPDATE sessions SET newest_change = newest_change + 1,
@@ -228,6 +238,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     newestConversation,
     openTurn,
     openRequest,
+    newestTodoList,
     nextChange,
     sessionHere,
     removeWhole,

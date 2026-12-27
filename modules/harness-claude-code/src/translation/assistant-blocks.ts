@@ -4,6 +4,7 @@ import { AnswerText, Thinking } from "@dm-bench/core/shapes";
 
 import { askedOf } from "./asked-requests.ts";
 import { blockItemId, itemReported, toolItemId } from "./items.ts";
+import type { TodoTracking } from "./todo-list.ts";
 import type { ToolCalls } from "./tool-calls.ts";
 
 export type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
@@ -15,13 +16,15 @@ const blockKey = (message: string, block: number): string => `${message}/${block
 /** The blocks of Claude Code's answers in one Turn, as Session Items. */
 export class AssistantBlocks {
   readonly #toolCalls: ToolCalls;
+  readonly #todos: TodoTracking;
   #streamingMessage = "";
   // Claude Code delivers one complete message for each block, in the order of the blocks (#38).
   readonly #blocksDeliveredByMessage = new Map<string, number>();
   readonly #streamingBlocks = new Map<string, AnswerText | Thinking>();
 
-  constructor(toolCalls: ToolCalls) {
+  constructor(toolCalls: ToolCalls, todos: TodoTracking) {
     this.#toolCalls = toolCalls;
+    this.#todos = todos;
   }
 
   /** The reports of a streamed event of the main agent, in the conversation `conversation`. */
@@ -116,7 +119,11 @@ export class AssistantBlocks {
           asked: askedOf(block.input),
           subagent,
         });
-        return [itemReported(reported.id, block.id, subagent, reported.call, null)];
+        const todoListCall =
+          subagent === null && this.#todos.called(block.id, block.name, block.input);
+        return todoListCall
+          ? []
+          : [itemReported(reported.id, block.id, subagent, reported.call, null)];
       }
       default:
         return [];

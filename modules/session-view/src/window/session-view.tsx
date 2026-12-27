@@ -21,6 +21,7 @@ import {
   makeSessionAtoms,
   shownSession,
   subagentTask,
+  todoListOf,
   turnRunning,
   waitingRequests,
 } from "../client.ts";
@@ -36,6 +37,7 @@ import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { SessionColumns } from "./session-columns.tsx";
+import { TodoDock } from "./todo-dock.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
 
@@ -148,6 +150,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
     const [draft, setDraft] = useAtom(atoms.draft);
     const [panelAt, setPanelAt] = useAtom(atoms.panel);
+    const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
@@ -234,6 +237,15 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         ? { item: request, asked: request.content.request }
         : undefined;
 
+    const docked = (
+      <TodoDock
+        todos={todoListOf(record)}
+        active={running}
+        open={todoListOpen}
+        onOpen={setTodoListOpen}
+      />
+    );
+
     const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault();
@@ -284,22 +296,26 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             </p>
           )}
           {requestOnTheCard !== undefined ? (
-            <RequestCard
-              key={requestOnTheCard.item.id}
-              item={requestOnTheCard.item}
-              request={requestOnTheCard.asked}
-              subagentTask={
-                requestOnTheCard.item.subagent === null
-                  ? null
-                  : subagentTask(record, requestOnTheCard.item)
-              }
-              waiting={waiting.length}
-              busy={busyRequest === requestOnTheCard.item.id}
-              onAnswer={(given) => void answer(requestOnTheCard.item, given)}
-              onStop={() => void stopFrom(requestOnTheCard.item)}
-            />
+            <div className="flex flex-col">
+              {docked}
+              <RequestCard
+                key={requestOnTheCard.item.id}
+                item={requestOnTheCard.item}
+                request={requestOnTheCard.asked}
+                subagentTask={
+                  requestOnTheCard.item.subagent === null
+                    ? null
+                    : subagentTask(record, requestOnTheCard.item)
+                }
+                waiting={waiting.length}
+                busy={busyRequest === requestOnTheCard.item.id}
+                onAnswer={(given) => void answer(requestOnTheCard.item, given)}
+                onStop={() => void stopFrom(requestOnTheCard.item)}
+              />
+            </div>
           ) : (
             <MessageBox
+              docked={docked}
               harness={harness}
               draft={draft}
               held={heldBecause(draft, running, harness)}

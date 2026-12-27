@@ -67,23 +67,33 @@ export const TraceCollapsible = ({
   />
 );
 
-/** The line that opens and closes, with a chevron at its end that turns as it opens. */
+/**
+ * The line that opens and closes, with a chevron at its end that turns as it opens: in the
+ * line's colour, or smaller and fainter with `quietChevron`, as on the line a Turn's work folds
+ * behind.
+ */
 export const TraceCollapsibleTrigger = ({
   className,
   children,
+  quietChevron = false,
   ...props
-}: Styled<ComponentProps<typeof Collapsible.Trigger>>) => (
+}: Styled<ComponentProps<typeof Collapsible.Trigger>> & { readonly quietChevron?: boolean }) => (
   <Collapsible.Trigger
     data-slot="trace-collapsible-trigger"
     className={cn(
-      "group/trace-trigger flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md text-left text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+      "group/trace-trigger flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md text-left text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 has-[[data-status=error]]:text-destructive",
       className,
     )}
     {...props}
   >
     {children}
-    <TraceIcon className="opacity-60 transition-transform group-aria-expanded/trace-trigger:rotate-90">
-      <ChevronRightIcon className="size-3.5" />
+    <TraceIcon
+      className={cn(
+        "transition-transform group-aria-expanded/trace-trigger:rotate-90",
+        quietChevron && "opacity-60",
+      )}
+    >
+      <ChevronRightIcon className={quietChevron ? "size-3.5" : undefined} />
     </TraceIcon>
   </Collapsible.Trigger>
 );
@@ -100,7 +110,7 @@ export const TraceCollapsibleContent = ({
   >
     <div
       className={cn(
-        "mt-1.5 mb-1 ml-[calc(--spacing(2)-1px)] flex min-w-0 flex-col gap-1.5 border-l pr-1 pl-4 text-sm leading-relaxed wrap-break-word text-muted-foreground",
+        "mt-2 mb-1 ml-[calc(--spacing(2)-1px)] flex min-w-0 flex-col gap-1.5 border-l pr-1 pl-4 text-sm leading-relaxed wrap-break-word text-muted-foreground",
         className,
       )}
     >

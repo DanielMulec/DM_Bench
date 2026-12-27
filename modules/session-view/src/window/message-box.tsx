@@ -79,9 +79,10 @@ const SendOrStop = ({
  * shows. Send is disabled while nothing is written, while the message is `held` and while
  * `settling`. While a Turn runs, what the Session is set to is locked, with the reason on
  * hover. Above the box shows why the message is `held`, or else, once the user reaches for a
- * locked control, why it is locked.
+ * locked control, why it is locked, and below that what is `docked` onto the box.
  */
 export const MessageBox = ({
+  docked,
   draft,
   harness,
   held,
@@ -93,6 +94,8 @@ export const MessageBox = ({
   settings,
   settling,
 }: {
+  /** What stands right atop the box, such as the Session's todo list. */
+  readonly docked: ReactNode;
   readonly draft: string;
   readonly harness: HarnessDescription | null;
   /** Why the message is not sent now, when it is not. */
@@ -123,43 +126,46 @@ export const MessageBox = ({
           {said}
         </p>
       )}
-      <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
-        <textarea
-          aria-label={text("session.messageBox")}
-          placeholder={placeholderOf(harness, running)}
-          rows={1}
-          value={draft}
-          onChange={(event) => onDraft(event.target.value)}
-          onKeyDown={onKeyDown}
-          className="field-sizing-content block max-h-[30dvh] min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/80"
-        />
-        <div
-          {...(controls === undefined ? null : { "data-session-settings": "" })}
-          className="flex min-w-0 flex-wrap items-center gap-0.5 px-2 pb-2"
-        >
-          {controls === undefined ? null : (
-            <LockableSettingsGroup
-              lockedBecause={lockedBecause}
-              onReach={() => setReachedLockedControl(true)}
-            >
-              <ModeControls {...controls} />
-            </LockableSettingsGroup>
-          )}
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
+      <div className="flex flex-col">
+        {docked}
+        <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
+          <textarea
+            aria-label={text("session.messageBox")}
+            placeholder={placeholderOf(harness, running)}
+            rows={1}
+            value={draft}
+            onChange={(event) => onDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+            className="field-sizing-content block max-h-[30dvh] min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/80"
+          />
+          <div
+            {...(controls === undefined ? null : { "data-session-settings": "" })}
+            className="flex min-w-0 flex-wrap items-center gap-0.5 px-2 pb-2"
+          >
             {controls === undefined ? null : (
               <LockableSettingsGroup
                 lockedBecause={lockedBecause}
                 onReach={() => setReachedLockedControl(true)}
               >
-                <OptionControls {...controls} />
+                <ModeControls {...controls} />
               </LockableSettingsGroup>
             )}
-            <SendOrStop
-              empty={empty}
-              running={running}
-              sendable={!empty && held === undefined && !settling}
-              onStop={onStop}
-            />
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
+              {controls === undefined ? null : (
+                <LockableSettingsGroup
+                  lockedBecause={lockedBecause}
+                  onReach={() => setReachedLockedControl(true)}
+                >
+                  <OptionControls {...controls} />
+                </LockableSettingsGroup>
+              )}
+              <SendOrStop
+                empty={empty}
+                running={running}
+                sendable={!empty && held === undefined && !settling}
+                onStop={onStop}
+              />
+            </div>
           </div>
         </div>
       </div>

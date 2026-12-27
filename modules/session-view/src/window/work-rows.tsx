@@ -32,6 +32,7 @@ import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { DecisionView } from "./decision.tsx";
 import { itemData } from "./item-data.ts";
 import { TaskRow } from "./task-row.tsx";
+import { TodoListRow } from "./todo-list-row.tsx";
 
 /** The text of an answer, or of the work between steps, a subagent's muted. */
 export const AnswerTextItem = ({
@@ -333,6 +334,8 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
       return <SentInto item={item} caption={sentInto} />;
     case "BackgroundTask":
       return <TaskRow item={item} task={item.content} />;
+    case "TodoList":
+      return <TodoListRow item={item} list={item.content} />;
     case "OtherKind":
       return null;
   }
@@ -363,7 +366,7 @@ export const WorkRows = ({
 }) => (
   <Trace className="gap-1">
     {rows.map((row) => (
-      <Row key={row.item.id} row={row} sentInto={sentInto} />
+      <Row key={row.key} row={row} sentInto={sentInto} />
     ))}
   </Trace>
 );

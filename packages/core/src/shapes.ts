@@ -51,6 +51,9 @@ export {
   ToolCall,
   BackgroundTaskKind,
   BackgroundTask,
+  TodoStatus,
+  Todo,
+  TodoList,
   OtherKind,
   ItemContent,
   ItemSubagent,
@@ -162,9 +165,10 @@ export {
  * full, version 20 the change a permission's tool call will make to a file, line by line,
  * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes, version 22
  * the lines of a Turn's changes, version 23 the Background Task, the Capability for it, and a
- * Turn the Harness started by itself with the Background Task that opened it.
+ * Turn the Harness started by itself with the Background Task that opened it, version 24 the
+ * todo list as a kind of Session Item.
  */
-export const connectionVersion = 23;
+export const connectionVersion = 24;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

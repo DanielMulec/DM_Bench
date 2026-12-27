@@ -77,6 +77,30 @@ export class BackgroundTask extends Schema.TaggedClass<
   ranForMillis: Schema.NullOr(Schema.Finite),
 }) {}
 
+/** Whether a todo is open, in progress or done. */
+export const TodoStatus = Schema.Literals(["open", "inProgress", "done"]);
+export type TodoStatus = typeof TodoStatus.Type;
+
+/** One todo of a Harness's todo list. */
+export class Todo extends Schema.Class<Todo, { readonly brand: unique symbol }>("Todo")({
+  /** The Harness Adapter's own text for the todo, which no other code reads. */
+  id: Schema.String,
+  /** The todo, in the Harness's words. */
+  text: Schema.String,
+  status: TodoStatus,
+}) {}
+
+/**
+ * The todo list of the Harness's main agent as it stands after a change, whole, in the
+ * Harness's order. The Session's todo list is the newest such Session Item.
+ */
+export class TodoList extends Schema.TaggedClass<TodoList, { readonly brand: unique symbol }>()(
+  "TodoList",
+  {
+    todos: Schema.Array(Todo),
+  },
+) {}
+
 /**
  * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
  * kept by the tag of its kind. No view draws it.
@@ -95,6 +119,7 @@ const knownKinds = [
   ToolCall,
   HarnessRequest,
   BackgroundTask,
+  TodoList,
 ] as const;
 
 const knownTags: ReadonlySet<string> = new Set([

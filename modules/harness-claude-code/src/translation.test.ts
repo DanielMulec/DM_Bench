@@ -4,11 +4,12 @@
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
-import { Allow, ChangedLine, ChangeHunk, FileChange } from "@dm-bench/core/shapes";
+import { Allow, ChangedLine, ChangeHunk, FileChange, Todo } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 
 import { detailLimit } from "./permission-detail.ts";
 import { readRecording } from "./recordings.ts";
+import { isMessage } from "./replay/format.ts";
 import { Translation } from "./translation.ts";
 import type { ToolAsk } from "./translation.ts";
 
@@ -30,7 +31,7 @@ const turnEnd = (reports: ReadonlyArray<HarnessReport>) =>
   reports.find((report) => report._tag === "TurnEnded");
 
 const translated = (messages: ReadonlyArray<SDKMessage>, resumed: boolean) => {
-  const translation = new Translation("a-message", resumed);
+  const translation = new Translation("a-message", resumed, []);
   return messages.flatMap((message) => translation.read(message));
 };
 
@@ -175,7 +176,7 @@ describe("the translation of Claude Code's messages", () => {
       message.type === "user" && "isReplay" in message && message.isReplay ? [message] : [],
     );
     const [first, handed] = replays;
-    const translation = new Translation(first?.uuid ?? "", false);
+    const translation = new Translation(first?.uuid ?? "", false, []);
     translation.handedIn(handed?.uuid ?? "");
 
     const reports = all
@@ -198,7 +199,7 @@ describe("the translation of Claude Code's messages", () => {
     // Claude Code answered the Bash call the stop cut short with an error result.
     const messages = queryOf("message-not-taken", "first");
     const toolResultAt = messages.findIndex(holdsToolResult);
-    const stoppedTranslation = new Translation("a-message", false);
+    const stoppedTranslation = new Translation("a-message", false, []);
 
     const stopped = messages.flatMap((message, place) => {
       if (place === toolResultAt) {
@@ -238,7 +239,7 @@ describe("the translation of Claude Code's messages", () => {
 
 // The permission Claude Code's ask opens, and the same once the user allowed it.
 const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
-  const translation = new Translation("a-message", false);
+  const translation = new Translation("a-message", false, []);
   const { request } = translation.requestOpened({ ...ask, toolUseID: "a-tool-call" });
   const closed = translation.requestClosed("a-tool-call", new Allow({}));
   const answered = closed?.content._tag === "HarnessRequest" ? closed.content.request : undefined;
@@ -262,7 +263,7 @@ describe("the Turns along a held stream in the translation of Claude Code's mess
   );
 
   it("starts a Turn of Claude Code's own after the end of a stopped Turn whose message sent into it Claude Code never took", () => {
-    const translation = new Translation("a-message", false);
+    const translation = new Translation("a-message", false, []);
     const read = (messages: ReadonlyArray<SDKMessage>) =>
       messages.flatMap((message) => translation.read(message));
     read(recorded.slice(0, firstResult));
@@ -286,7 +287,7 @@ describe("the Turns along a held stream in the translation of Claude Code's mess
   });
 
   it("names no opener for a Turn of Claude Code's own when no task ended since the Turn before began", () => {
-    const translation = new Translation("a-message", false);
+    const translation = new Translation("a-message", false, []);
     const read = (messages: ReadonlyArray<SDKMessage>) =>
       messages.flatMap((message) => translation.read(message));
     read(recorded.slice(0, taskEnd));
@@ -379,5 +380,131 @@ describe("the detail of a permission Claude Code asks for", () => {
     assert.isTrue(detail.endsWith("a\n…"));
     assert.isTrue(command.startsWith(detail.slice(0, -2)));
     assert.isTrue(detail.isWellFormed());
+  });
+});
+
+// The todo lists among the reports, in their order, as the text and status of each todo.
+const todoListsIn = (reports: ReadonlyArray<HarnessReport>) =>
+  reports.flatMap((report) =>
+    report._tag === "ItemReported" && report.content._tag === "TodoList"
+      ? [report.content.todos.map((todo) => `${todo.id} ${todo.text} ${todo.status}`)]
+      : [],
+  );
+
+const todoToolCallsIn = (reports: ReadonlyArray<HarnessReport>) =>
+  [...toolCallsIn(reports).keys()].filter((tool) => tool.startsWith("Task") && tool !== "TaskStop");
+
+const translatedWithTodos = (
+  messages: ReadonlyArray<SDKMessage>,
+  resumed: boolean,
+  todoList: ReadonlyArray<Todo>,
+) => {
+  const translation = new Translation("a-message", resumed, todoList);
+  return messages.flatMap((message) => translation.read(message));
+};
+
+// The message with the result of the tool call `toolUseId`, as Claude Code delivers it.
+const resultOf = (messages: ReadonlyArray<SDKMessage>, toolUseId: string) =>
+  messages.find(
+    (message) =>
+      message.type === "user" &&
+      typeof message.message.content !== "string" &&
+      message.message.content.some(
+        (block) => block.type === "tool_result" && block.tool_use_id === toolUseId,
+      ),
+  );
+
+// The ids of the calls of a tool in the messages, in their order.
+const callsOf = (messages: ReadonlyArray<SDKMessage>, tool: string) =>
+  messages.flatMap((message) =>
+    message.type === "assistant"
+      ? message.message.content.flatMap((block) =>
+          block.type === "tool_use" && block.name === tool ? [block.id] : [],
+        )
+      : [],
+  );
+
+// The message with each `text` in its JSON form replaced by `by`.
+const rewritten = (message: SDKMessage, text: string, by: string): SDKMessage => {
+  const parsed: unknown = JSON.parse(JSON.stringify(message).replaceAll(text, by));
+  return isMessage(parsed) ? parsed : assert.fail("The rewritten message is no message.");
+};
+
+const handed = [
+  new Todo({ id: "task 1", text: "Write a.txt", status: "done" }),
+  new Todo({ id: "task 2", text: "Write b.txt", status: "inProgress" }),
+  new Todo({ id: "task 3", text: "Write c.txt", status: "open" }),
+];
+
+describe("the translation of Claude Code's todo list", () => {
+  it("reads what TaskUpdate did from its result, so that a call whose input names the todo under a key Claude Code repairs still updates and deletes it", () => {
+    // Claude Code maps `id` to `taskId` before it runs the call, and streams the input as the
+    // Model wrote it (https://code.claude.com/docs/en/agent-sdk/todo-tracking).
+    const messages = queryOf("todo-list-tasks", "last").map((message) =>
+      message.type === "assistant" ? rewritten(message, '"taskId":', '"id":') : message,
+    );
+
+    const reports = translatedWithTodos(messages, true, handed);
+
+    assert.deepStrictEqual(todoListsIn(reports), [
+      ["task 1 Write a.txt done", "task 2 Write b.txt inProgress"],
+      ["task 1 Write a.txt done", "task 2 Write b.txt done"],
+    ]);
+    assert.deepStrictEqual(todoToolCallsIn(reports), []);
+  });
+
+  it("starts from the list it was handed, and from no list once the Turn goes on in a new conversation, as Claude Code keeps the list with its conversation", () => {
+    const messages = queryOf("todo-list-tasks", "first");
+    const kept = new Translation("a-message", true, [handed[2] ?? handed[0]!]);
+    const afresh = new Translation("a-message", true, handed);
+    afresh.startsAfresh();
+
+    const fromKept = todoListsIn(messages.flatMap((message) => kept.read(message)));
+    const fromNone = todoListsIn(messages.flatMap((message) => afresh.read(message)));
+
+    assert.deepStrictEqual(fromKept[0], ["task 3 Write c.txt open", "task 1 Write a.txt open"]);
+    assert.deepStrictEqual(fromNone[0], ["task 1 Write a.txt open"]);
+  });
+
+  it("keeps the list TodoWrite wrote apart from the one of the tools that change one todo, so that a Turn whose Claude Code uses the other starts that one", () => {
+    const written = [
+      new Todo({ id: "place 0", text: "Written first", status: "done" }),
+      new Todo({ id: "place 1", text: "Written second", status: "open" }),
+    ];
+
+    const reports = translatedWithTodos(queryOf("todo-list-tasks", "first"), true, written);
+
+    assert.deepStrictEqual(todoListsIn(reports)[0], ["task 1 Write a.txt open"]);
+  });
+
+  it("changes nothing for a todo tool call that failed or whose result comes twice, and reports no tool call for either", () => {
+    const messages = queryOf("todo-list-tasks", "first");
+    const [firstCreate = ""] = callsOf(messages, "TaskCreate");
+    const [toInProgress = ""] = callsOf(messages, "TaskUpdate");
+    const again = resultOf(messages, toInProgress);
+    const failedCreate = resultOf(messages, firstCreate);
+    const withFailedCreate = messages.map((message) =>
+      message === failedCreate
+        ? rewritten(message, '"type":"tool_result"', '"type":"tool_result","is_error":true')
+        : message,
+    );
+    const resultAt = withFailedCreate.findIndex((message) => message.type === "result");
+
+    const reports = translatedWithTodos(
+      [
+        ...withFailedCreate.slice(0, resultAt),
+        ...(again === undefined ? [] : [again]),
+        ...withFailedCreate.slice(resultAt),
+      ],
+      false,
+      [],
+    );
+
+    assert.deepStrictEqual(todoListsIn(reports), [
+      ["task 2 Write b.txt open"],
+      ["task 2 Write b.txt open", "task 3 Write c.txt open"],
+      ["task 2 Write b.txt inProgress", "task 3 Write c.txt open"],
+    ]);
+    assert.deepStrictEqual(todoToolCallsIn(reports), []);
   });
 });

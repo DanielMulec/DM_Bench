@@ -15,6 +15,9 @@ export const blockItemId = (conversation: string, message: string, block: number
 export const toolItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("tool", conversation, toolUseId);
 
+export const todoListItemId = (conversation: string, toolUseId: string): SessionItemId =>
+  itemId("todo", conversation, toolUseId);
+
 export const requestItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("request", conversation, toolUseId);
 

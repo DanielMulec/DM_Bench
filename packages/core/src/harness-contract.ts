@@ -15,6 +15,7 @@ import type {
   RequestAnswer,
   SessionItemId,
   StopReason,
+  Todo,
   TurnEndReason,
   TurnUsage,
 } from "./shapes.ts";
@@ -58,6 +59,15 @@ export interface TurnStart {
    * they are while it has not.
    */
   readonly picks: OptionPicks;
+  /**
+   * The Session's todo list on the Harness Conversation the Turn runs on: the newest the Harness
+   * Adapter reported for the main agent in a Turn on it, empty while it reported none, as on a
+   * new conversation. A Harness can report a change to one todo, named by the id its Harness
+   * Adapter gave it, without the rest, also in a process started after a restart: the Harness
+   * Adapter reports the whole list after each change of it as a `TodoList` Session Item, and a
+   * todo the Harness reports as deleted leaves it.
+   */
+  readonly todoList: ReadonlyArray<Todo>;
 }
 
 /** The Harness Options a Harness Adapter declares for a Session's picks. */
@@ -116,10 +126,14 @@ interface SendMessage {
  * open after the end of the Turn before (`StreamHeld`); DM Bench saved it as the message of
  * the next Turn, under the id its Client made. The Harness starts that Turn on the stream, in
  * the same Harness Conversation and with the same picks of the Harness Options as the Turn
- * that opened the stream, and with the Session's title, Permission Mode and Plan as they are
- * now; it reports the message taken once it took it, and the Turn's end as for any Turn.
+ * that opened the stream, and with the Session's title, Permission Mode, Plan and todo list as
+ * they are now; it reports the message taken once it took it, and the Turn's end as for any
+ * Turn.
  */
-interface StartTurn extends Pick<TurnStart, "message" | "title" | "permissionMode" | "plan"> {
+interface StartTurn extends Pick<
+  TurnStart,
+  "message" | "title" | "permissionMode" | "plan" | "todoList"
+> {
   readonly _tag: "StartTurn";
 }
 

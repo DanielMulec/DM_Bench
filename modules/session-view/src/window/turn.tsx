@@ -98,7 +98,10 @@ export const TurnView = ({
         )
       ) : (
         <TraceCollapsible>
-          <TraceCollapsibleTrigger className="group/worked min-h-9 w-full gap-1.5 rounded-none text-sm aria-expanded:mb-2 aria-expanded:border-b">
+          <TraceCollapsibleTrigger
+            quietChevron
+            className="group/worked min-h-9 w-full gap-1.5 rounded-none text-sm aria-expanded:mb-2 aria-expanded:border-b"
+          >
             {summary}
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent keepMounted className="mt-0 ml-0 border-l-0 pr-0 pl-0">

@@ -234,6 +234,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     title,
     permissionMode: setTo.permissionMode,
     plan: setTo.plan,
+    todoList: yield* records.todoListOf(sessionId, conversation.id),
   };
   if (onOpen === undefined) {
     if (open?.held === true) {

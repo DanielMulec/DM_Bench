@@ -10,7 +10,13 @@ import { recordingThrough } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { cutChecks, liveCutJourney } from "./cut-journey.ts";
 import type { CutJourneyOptions } from "./cut-journey.ts";
-import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
+import {
+  cheapestModel,
+  liveJourney,
+  tellWhatToRemove,
+  watchPlans,
+  watchTaskLists,
+} from "./journey.ts";
 import type { JourneyOptions } from "./journey-types.ts";
 import { backgroundChecks, backgroundCommand } from "./live-checks/background.ts";
 import { processChecks } from "./live-checks/check.ts";
@@ -30,6 +36,7 @@ import {
 } from "./live-checks/sessions.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
 import { liveSnapshotJourney, snapshotChecks } from "./live-checks/snapshots.ts";
+import { conversationsOf, liveTodoJourney, todoListChecks } from "./live-checks/todo-list.ts";
 import {
   afterTheRename,
   conversationNameChecks,
@@ -129,6 +136,10 @@ const program = Effect.gen(function* () {
     ]),
   );
   const snapshotted = yield* Effect.scoped(liveSnapshotJourney(agentSdk));
+  const taskListsWritten = watchTaskLists();
+  const todosSwitchedOn = yield* Effect.scoped(liveTodoJourney(agentSdk, true));
+  const todosWithoutTheSwitch = yield* Effect.scoped(liveTodoJourney(agentSdk, false));
+  const taskListsLeft = taskListsWritten(conversationsOf([todosSwitchedOn, todosWithoutTheSwitch]));
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
@@ -189,11 +200,17 @@ const program = Effect.gen(function* () {
       "A Turn whose shell command writes a file in a Git repository:",
       snapshotChecks(snapshotted),
     )),
+    ...(yield* report(
+      "A todo list, with the Host's own environment switching Claude Code's todo tools on:",
+      todoListChecks(todosSwitchedOn),
+    )),
+    ...(yield* report(
+      "The same task with the Host's environment as it is, which DM Bench adds no switch to:",
+      todoListChecks(todosWithoutTheSwitch),
+    )),
   ];
   yield* titleCost(titled, titleEntries);
-  for (const plan of plansLeft) {
-    yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
-  }
+  yield* tellWhatToRemove({ plans: plansLeft, taskLists: taskListsLeft });
   for (const left of stoppedTurn.leftAfterTurnStop) {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);
   }
@@ -215,6 +232,8 @@ const program = Effect.gen(function* () {
     ...deleted.leftAfterStop,
     ...cutTurns.flatMap(({ result }) => result.leftAtTheEnd),
     ...thought.leftAfterStop,
+    ...todosSwitchedOn.leftAfterStop,
+    ...todosWithoutTheSwitch.leftAfterStop,
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

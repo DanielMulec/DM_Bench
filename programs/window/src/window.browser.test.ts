@@ -4313,3 +4313,187 @@ describe("a command in the background", () => {
       ]);
   });
 });
+
+// The recordings of a todo list: kept with the tools that change one todo, unfinished at the
+// end of its first Turn and done at the end of its second; and kept with the tool that writes
+// the whole list.
+const todoListTasks = "todo-list-tasks";
+const todoListWhole = "todo-list-whole";
+// The recording of a list of twelve todos, which the opened dock scrolls.
+const todoListLong = "todo-list-long";
+
+const dockIn = (window: FrameLocator) =>
+  window.getByRole("region", { name: text("session.todoList") });
+
+const dockLineIn = (window: FrameLocator) => dockIn(window).getByRole("button");
+
+/** The newest todo list as the Host saved it, as the text and status of each todo. */
+const newestTodos = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  saved.items
+    .flatMap((item) => (item.content._tag === "TodoList" ? [item.content.todos] : []))
+    .at(-1)
+    ?.map((todo) => `${todo.text} ${todo.status}`) ?? [];
+
+/** Each todo the page draws inside `selector`, as its status and its text. */
+const todosDrawnIn = (all: (selector: string) => ReadonlyArray<Element>, selector: string) =>
+  all(`${selector} [data-todo-status]`).map(
+    (todo) => `${todo.getAttribute("data-todo-status")} ${todo.lastElementChild?.textContent}`,
+  );
+
+/** What the folded line says of a todo in progress: its mark's word, its text and the count. */
+const inProgress = (todo: string, count: string) =>
+  `${text("session.todo.inProgress")}${todo}${count}`;
+
+const dockMarks = (all: (selector: string) => ReadonlyArray<Element>) => ({
+  spinner: all("[data-todo-dock] > button [data-slot=spinner]").length,
+  dot: all("[data-todo-dock] > button .lucide-circle-dot").length,
+});
+
+describe("the todo list in the session view", () => {
+  it("docks the list above the message box as one line that follows the Turn: the current todo and how many are done change as the recording plays, with a spinner while the Turn runs and a dot once it has ended", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: todoListTasks });
+    await expect.poll(() => dockIn(window).query()).toBeNull();
+    const [first = ""] = await commands.recordedMessages(todoListTasks);
+    await sendIn(window, first);
+
+    await playUntil((saved) => newestTodos(saved).includes("Write a.txt inProgress"));
+
+    await expect.element(dockLineIn(window)).toHaveTextContent(inProgress("Write a.txt", "0 of 3"));
+    await expect.element(dockLineIn(window)).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => dockMarks(all)).toEqual({ spinner: 1, dot: 0 });
+
+    await playUntil(turnEnded);
+
+    await expect.element(dockLineIn(window)).toHaveTextContent(inProgress("Write b.txt", "1 of 3"));
+    await expect.poll(() => dockMarks(all)).toEqual({ spinner: 0, dot: 1 });
+    // The dock stands right atop the message box.
+    await expect
+      .poll(() =>
+        all("[data-todo-dock]")[0]?.nextElementSibling?.contains(all("textarea")[0] ?? null),
+      )
+      .toBe(true);
+  });
+
+  it("opens to Todo list and every todo, the done, the current and the open ones told apart, and folds again", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: todoListTasks });
+    const [first = ""] = await commands.recordedMessages(todoListTasks);
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+
+    await dockLineIn(window).click();
+
+    await expect.element(dockLineIn(window)).toHaveAttribute("aria-expanded", "true");
+    await expect.element(dockLineIn(window)).toHaveTextContent(`${text("session.todoList")}1 of 3`);
+    await expect
+      .poll(() => todosDrawnIn(all, "[data-todo-dock]"))
+      .toEqual(["done Write a.txt", "inProgress Write b.txt", "open Write c.txt"]);
+    await expect.element(dockIn(window).getByText(text("session.todo.done"))).toBeInTheDocument();
+    await expect
+      .element(dockIn(window).getByText(text("session.todo.inProgress")))
+      .toBeInTheDocument();
+    await expect.element(dockIn(window).getByText(text("session.todo.open"))).toBeInTheDocument();
+
+    await dockLineIn(window).click();
+
+    await expect.element(dockLineIn(window)).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => todosDrawnIn(all, "[data-todo-dock]")).toEqual([]);
+  });
+
+  it("scrolls the opened list when it is long", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: todoListLong });
+    await sendIn(window, await commands.recordedMessage(todoListLong));
+    await playUntil(turnEnded);
+
+    await dockLineIn(window).click();
+
+    await expect.poll(() => todosDrawnIn(all, "[data-todo-dock]").length).toBe(12);
+    const list = all("[data-todo-dock] ul")[0];
+    expect(list === undefined ? 0 : list.scrollHeight - list.clientHeight).toBeGreaterThan(0);
+    expect(list === undefined ? "" : getComputedStyle(list).overflowY).toBe("auto");
+  });
+
+  it("keeps an unfinished list after its Turn and after a reload, and the line goes once every todo is done", async () => {
+    const { playUntil, reload, window } = await sessionInWindow({ recording: todoListTasks });
+    const [first = "", second = ""] = await commands.recordedMessages(todoListTasks);
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+    await expect.element(dockLineIn(window)).toHaveTextContent(inProgress("Write b.txt", "1 of 3"));
+
+    await reload();
+
+    await expect.element(dockLineIn(window)).toHaveTextContent(inProgress("Write b.txt", "1 of 3"));
+    await expect.element(dockLineIn(window)).toHaveAttribute("aria-expanded", "false");
+
+    await sendIn(window, second);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    await expect.poll(() => dockIn(window).query()).toBeNull();
+  });
+
+  it("shows Updated the todo list in the Turn's work, one row for updates in a row, which opens to the list as it stood", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: todoListTasks });
+    const [first = ""] = await commands.recordedMessages(todoListTasks);
+    await sendIn(window, first);
+    const finished = await playUntil(turnEnded);
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+
+    const rows = window.getByRole("button", { name: text("session.todoList.updated") });
+    await expect.poll(() => rows.elements().length).toBe(2);
+    expect(finished.items.filter((item) => item.content._tag === "TodoList")).toHaveLength(6);
+
+    await rows.first().click();
+    await expect
+      .poll(() => todosDrawnIn(all, "[data-kind=TodoList]"))
+      .toEqual(["inProgress Write a.txt", "open Write b.txt", "open Write c.txt"]);
+    await rows.last().click();
+    await expect
+      .poll(() => todosDrawnIn(all, "[data-kind=TodoList]"))
+      .toEqual([
+        "inProgress Write a.txt",
+        "open Write b.txt",
+        "open Write c.txt",
+        "done Write a.txt",
+        "inProgress Write b.txt",
+        "open Write c.txt",
+      ]);
+  });
+
+  it("keeps an opened row of updates in a row open as the next update joins it, now showing that one", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: todoListTasks });
+    const [first = ""] = await commands.recordedMessages(todoListTasks);
+    await sendIn(window, first);
+    await playUntil((saved) => newestTodos(saved).length === 3);
+    const row = window.getByRole("button", { name: text("session.todoList.updated") });
+    await expect.element(row).toBeVisible();
+    await row.click();
+    await expect
+      .poll(() => todosDrawnIn(all, "[data-kind=TodoList]"))
+      .toEqual(["open Write a.txt", "open Write b.txt", "open Write c.txt"]);
+
+    await playUntil((saved) => newestTodos(saved).includes("Write a.txt inProgress"));
+
+    await expect.element(row).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .poll(() => todosDrawnIn(all, "[data-kind=TodoList]"))
+      .toEqual(["inProgress Write a.txt", "open Write b.txt", "open Write c.txt"]);
+  });
+
+  it("follows a list the Harness writes whole and goes once every todo is done; a Session without a todo list docks none", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: todoListWhole });
+    await sendIn(window, await commands.recordedMessage(todoListWhole));
+
+    await playUntil((saved) => newestTodos(saved).includes("Write b.txt inProgress"));
+    await expect.element(dockLineIn(window)).toHaveTextContent(inProgress("Write b.txt", "1 of 3"));
+    const finished = await playUntil(turnEnded);
+
+    await expect.poll(() => dockIn(window).query()).toBeNull();
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+    await expect.poll(() => all("[data-kind=TodoList]").length).toBe(4);
+
+    const plain = await sessionInWindow();
+    await sendIn(plain.window, await commands.recordedMessage());
+    await plain.playUntil(turnEnded);
+    await expect.element(answerIn(plain.window)).toBeVisible();
+    await expect.poll(() => dockIn(plain.window).query()).toBeNull();
+  });
+});

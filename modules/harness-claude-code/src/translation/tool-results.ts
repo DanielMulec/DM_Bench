@@ -28,22 +28,26 @@ export interface ToolResult {
   readonly toolUseId: string;
   readonly content: unknown;
   readonly failed: boolean;
+  /** The tool's structured output, where Claude Code gave it, as a todo tool's carries its id. */
+  readonly output: unknown;
 }
 
-/** The tool results Claude Code delivers in a user message. */
+/**
+ * The tool results Claude Code delivers in a user message. Claude Code gives a tool's
+ * structured output on the user message that carries its result, in `tool_use_result` (#63),
+ * so it is read
+ * only where the message carries one result.
+ */
 export const toolResultsOf = (message: UserMessage): ReadonlyArray<ToolResult> => {
   const { content } = message.message;
-  return typeof content === "string"
-    ? []
-    : content.flatMap((block) =>
-        block.type === "tool_result"
-          ? [
-              {
-                toolUseId: block.tool_use_id,
-                content: block.content,
-                failed: block.is_error === true,
-              },
-            ]
-          : [],
-      );
+  if (typeof content === "string") {
+    return [];
+  }
+  const results = content.flatMap((block) => (block.type === "tool_result" ? [block] : []));
+  return results.map((block) => ({
+    toolUseId: block.tool_use_id,
+    content: block.content,
+    failed: block.is_error === true,
+    output: results.length === 1 ? message.tool_use_result : undefined,
+  }));
 };

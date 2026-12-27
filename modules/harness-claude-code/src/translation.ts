@@ -1,7 +1,13 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported } from "@dm-bench/core/host";
-import { ConversationGone, NotSignedIn, SessionItemId, UsageLimit } from "@dm-bench/core/shapes";
-import type { RequestAnswer, StopReason } from "@dm-bench/core/shapes";
+import {
+  ConversationGone,
+  NotSignedIn,
+  SessionItemId,
+  TodoList,
+  UsageLimit,
+} from "@dm-bench/core/shapes";
+import type { RequestAnswer, StopReason, Todo } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 
 import { ResumePosition } from "./resume-position.ts";
@@ -9,8 +15,9 @@ import type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
 import { AssistantBlocks } from "./translation/assistant-blocks.ts";
 import type { AssistantMessage } from "./translation/assistant-blocks.ts";
 import { BackgroundTasks, isTaskMessage } from "./translation/background-tasks.ts";
-import { itemReported } from "./translation/items.ts";
+import { itemReported, todoListItemId } from "./translation/items.ts";
 import { OpenRequests } from "./translation/open-requests.ts";
+import { TodoTracking } from "./translation/todo-list.ts";
 import { ToolCalls } from "./translation/tool-calls.ts";
 import { resultText, toolResultsOf } from "./translation/tool-results.ts";
 import type { ToolResult, UserMessage } from "./translation/tool-results.ts";
@@ -46,7 +53,8 @@ const opensATurn = (message: SDKMessage): boolean =>
 export class Translation {
   readonly #messageId: string;
   readonly #toolCalls = new ToolCalls();
-  readonly #blocks = new AssistantBlocks(this.#toolCalls);
+  readonly #todos: TodoTracking;
+  readonly #blocks: AssistantBlocks;
   readonly #tasks = new BackgroundTasks(this.#toolCalls);
   #turn: RunningTurn | null = "user";
   #turnsBegun = 1;
@@ -61,19 +69,29 @@ export class Translation {
   #resultsGiven = 0;
   readonly #position = new ResumePosition();
 
-  /** `resumed` tells whether the Turn resumed a Harness Conversation. */
-  constructor(messageId: string, resumed: boolean) {
+  /**
+   * `resumed` tells whether the Turn resumed a Harness Conversation, and `todoList` is the todo
+   * list the Turn was handed.
+   */
+  constructor(messageId: string, resumed: boolean, todoList: ReadonlyArray<Todo>) {
     this.#messageId = messageId;
     this.#resumed = resumed;
+    this.#todos = new TodoTracking(todoList);
+    this.#blocks = new AssistantBlocks(this.#toolCalls, this.#todos);
   }
 
   get #conversation(): string {
     return this.#position.conversation ?? "";
   }
 
-  /** Notes that the Turn goes on in a new conversation, as one that resumed none. */
+  /**
+   * Notes that the Turn goes on in a new conversation, as one that resumed none, with no todo
+   * list: Claude Code keeps the list of the tools that change one todo with its conversation
+   * (#63).
+   */
   startsAfresh(): void {
     this.#resumed = false;
+    this.#todos.startsAfresh();
   }
 
   /**
@@ -272,6 +290,20 @@ export class Translation {
   }
 
   #toolResult(result: ToolResult): ReadonlyArray<HarnessReport> {
+    if (this.#todos.carries(result.toolUseId)) {
+      const todos = this.#todos.resulted(result.toolUseId, result.output, result.failed);
+      return todos === undefined
+        ? []
+        : [
+            itemReported(
+              todoListItemId(this.#conversation, result.toolUseId),
+              result.toolUseId,
+              null,
+              new TodoList({ todos }),
+              "completed",
+            ),
+          ];
+    }
     const reported = this.#toolCalls.applyResult(result.toolUseId, {
       result: resultText(result.content),
       refused: this.#requests.refused(result.toolUseId),

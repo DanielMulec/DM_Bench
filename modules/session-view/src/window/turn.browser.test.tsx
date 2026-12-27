@@ -90,7 +90,7 @@ const draw = (
         _tag: "Turn",
         id: turn.id,
         turn,
-        work: work.map((item) => ({ item, subagent: [], permission: null })),
+        work: work.map((item) => ({ key: item.id, item, subagent: [], permission: null })),
         kept: [],
         answer,
         openedBy: null,

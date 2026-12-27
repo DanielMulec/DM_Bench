@@ -17,7 +17,7 @@ import type { HostClient } from "./client/connection.ts";
 import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
 import { startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
-import { AnswerText, SessionItemId } from "./shapes.ts";
+import { AnswerText, SessionItemId, Todo, TodoList } from "./shapes.ts";
 import type { SessionId, WholeSession } from "./shapes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -31,6 +31,10 @@ const lastOnTheStream = "And that is all.";
 const goodbye = "Goodbye.";
 const keepWorking = "Keep working.";
 const crash = "Crash.";
+// The message whose Turn reports a todo list, of one todo named after it, and the one whose Turn
+// goes on in another Harness Conversation.
+const planning = "Plan this.";
+const afresh = "Start afresh.";
 
 const taken = (message: TurnStart["message"]): HarnessReport => ({
   _tag: "MessageTaken",
@@ -60,10 +64,32 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
     content: new AnswerText({ text: message.text }),
     closing: "completed",
   },
-  { _tag: "ResumePositionMoved", conversationId: "the-conversation", position: randomUUID() },
+  ...(message.text === planning
+    ? [
+        {
+          _tag: "ItemReported" as const,
+          id: SessionItemId.make(randomUUID()),
+          rawId: null,
+          subagent: null,
+          content: new TodoList({
+            todos: [new Todo({ id: "0", text: message.text, status: "inProgress" })],
+          }),
+          closing: "completed" as const,
+        },
+      ]
+    : []),
+  {
+    _tag: "ResumePositionMoved",
+    conversationId: message.text === afresh ? "another-conversation" : "the-conversation",
+    position: randomUUID(),
+  },
   { _tag: "StreamHeld", held: message.text !== lastOnTheStream },
   completed,
 ];
+
+/** The todos a Turn's start handed the Harness Adapter, as the stand-in notes them. */
+const todosHanded = (todoList: TurnStart["todoList"]): string =>
+  todoList.length === 0 ? "" : ` with ${todoList.map((todo) => todo.text).join(", ")}`;
 
 /** What the stand-in does with a message: its reports, and whether it ends its stream after. */
 const stepOf = (
@@ -100,7 +126,7 @@ const holdingHarness = () => {
   const afterTheStart = (input: StreamInput) => {
     noted.push(
       input._tag === "StartTurn"
-        ? `StartTurn ${input.message.text} ${input.permissionMode} ${String(input.title)}`
+        ? `StartTurn ${input.message.text} ${input.permissionMode} ${String(input.title)}${todosHanded(input.todoList)}`
         : input._tag,
     );
     switch (input._tag) {
@@ -114,7 +140,7 @@ const holdingHarness = () => {
   };
   const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
-      noted.push(`opened by ${start.message.text}`);
+      noted.push(`opened by ${start.message.text}${todosHanded(start.todoList)}`);
       folder = start.workingFolder;
       return Stream.make(worked(start.message)).pipe(
         Stream.concat(inputs.pipe(Stream.map(afterTheStart))),
@@ -290,6 +316,54 @@ describe("a Harness's stream that outlives its Turn", () => {
           ],
         );
         assert.deepStrictEqual(harness.noted.slice(3), ["opened by Once more."]);
+      }),
+  );
+
+  it.effect(
+    "the Session's todo list is handed to the next Turn, also on a held stream, and to a stream opened after it",
+    () =>
+      Effect.gen(function* () {
+        const harness = holdingHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+
+        yield* send(client, sessionId, planning);
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, lastOnTheStream);
+        yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => harness.noted.includes("ended"));
+        yield* send(client, sessionId, "Once more.");
+        yield* untilEnded(client, sessionId, 3);
+
+        assert.deepStrictEqual(harness.noted, [
+          "opened by Plan this.",
+          "StartTurn And that is all. fullAccess Plan this. with Plan this.",
+          "ended",
+          "opened by Once more. with Plan this.",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "a Turn is handed the todo list of the Harness Conversation it runs on, none once it goes on in another",
+    () =>
+      Effect.gen(function* () {
+        const harness = holdingHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+
+        yield* send(client, sessionId, planning);
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, afresh);
+        yield* untilEnded(client, sessionId, 2);
+        yield* send(client, sessionId, lastOnTheStream);
+        yield* untilEnded(client, sessionId, 3);
+
+        assert.deepStrictEqual(harness.noted.slice(0, 3), [
+          "opened by Plan this.",
+          "StartTurn Start afresh. fullAccess Plan this. with Plan this.",
+          "StartTurn And that is all. fullAccess Plan this.",
+        ]);
       }),
   );
 

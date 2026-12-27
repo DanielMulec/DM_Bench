@@ -12,7 +12,13 @@ import { picksOf } from "../src/options.ts";
 import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
-import { cheapestModel, liveJourney, watchPlans } from "./journey.ts";
+import {
+  cheapestModel,
+  liveJourney,
+  tellWhatToRemove,
+  watchPlans,
+  watchTaskLists,
+} from "./journey.ts";
 import { titlesOf } from "./journey-steps.ts";
 import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 
@@ -161,6 +167,19 @@ const aboutTheRun = (run: {
     : null),
 });
 
+const todoToolSwitchesSetOnlyInTheRecordersOwnEnvironment = [
+  "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+  "CLAUDE_CODE_ENABLE_TASKS",
+] as const;
+
+const environmentOfTheRun = () => {
+  const set = todoToolSwitchesSetOnlyInTheRecordersOwnEnvironment.flatMap((name) => {
+    const value = process.env[name];
+    return value === undefined ? [] : [[name, value] as const];
+  });
+  return set.length === 0 ? null : { environment: Object.fromEntries(set) };
+};
+
 const program = Effect.gen(function* () {
   const {
     answerAfter,
@@ -186,6 +205,7 @@ const program = Effect.gen(function* () {
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];
   const plansWritten = watchPlans();
+  const taskListsWritten = watchTaskLists();
   const result = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, entries), messages, {
       ...(permissionMode === undefined ? null : { permissionMode }),
@@ -203,6 +223,15 @@ const program = Effect.gen(function* () {
     }),
   );
   const plansLeft = plansWritten();
+  const taskListsLeft = taskListsWritten(
+    new Set(
+      entries.flatMap((entry) =>
+        "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
+          ? [entry.out.session_id]
+          : [],
+      ),
+    ),
+  );
   const titleCame = titlesOf(result.rowsTold).length >= 2;
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
@@ -217,6 +246,7 @@ const program = Effect.gen(function* () {
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
     ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, titleCame, awaitBackground }),
+    ...environmentOfTheRun(),
     ...(answers.length === 0
       ? null
       : { requests: answers, ...(words === undefined ? null : { words }) }),
@@ -233,9 +263,7 @@ const program = Effect.gen(function* () {
   const file = join(recordingsFolder, `${name}.jsonl`);
   writeFileSync(file, `${lines.join("\n")}\n`);
   yield* Console.log(`Wrote ${lines.length} lines to ${file}.`);
-  for (const plan of plansLeft) {
-    yield* Console.log(`Plan mode left this plan file; remove it: ${plan}`);
-  }
+  yield* tellWhatToRemove({ plans: plansLeft, taskLists: taskListsLeft });
   if (awaitTitle && !titleCame) {
     yield* Console.log("No title came for the first message: the recording holds no made title.");
   }

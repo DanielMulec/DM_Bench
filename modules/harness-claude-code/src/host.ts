@@ -87,7 +87,7 @@ const runTurn =
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
       const { end, handIn, read } = promptOf(start.message);
-      const translation = new Translation(start.message.id, start.resume !== null);
+      const translation = new Translation(start.message.id, start.resume !== null, start.todoList);
       const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
