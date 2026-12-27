@@ -148,11 +148,9 @@ const PlanCard = ({ request: approval, onAnswer, ...props }: CardProps<PlanAppro
 };
 
 /**
- * The card of a Harness Request that waits for the user's answer, drawn in the place of the
- * message box, by its variant: a permission shows the change its tool call will make to a file
- * as the lines of that change, in their colours, or else what the tool was asked in a block of
- * code, with Allow, and Deny with words; questions show one question at a time; a plan shows
- * itself as Markdown, with Approve, and Keep planning with words.
+ * The card of a Harness Request that waits for the user's answer, by its variant: a
+ * permission with Allow, and Deny with words; questions one at a time; a plan with Approve,
+ * and Keep planning with words.
  */
 export const RequestCard = ({ request, ...props }: RequestCardProps) => {
   switch (request._tag) {
