@@ -16,6 +16,7 @@ import {
   Layer,
   Option,
   Queue,
+  Ref,
   Semaphore,
   Stream,
   SubscriptionRef,
@@ -45,10 +46,10 @@ import {
   sessionKey,
 } from "./held.ts";
 import type { Held, HeldProject, HeldSession, SessionRef } from "./held.ts";
-import { Notifier, notificationsFor, sessionTagged } from "./notifications.ts";
+import { noRequestsNotified, Notifier, notificationsFor, sessionTagged } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
-import type { ShownNotification } from "./shell.ts";
+import type { SystemNotification } from "./shell.ts";
 
 /**
  * Why the Window cannot reach its Host, or why what the user asked for did not happen. The
@@ -206,12 +207,19 @@ export class WindowClient extends Context.Service<
       );
 
       // The notifications asked for, shown one at a time in the order asked, so that a slow
-      // Shell never holds up the list; of those that wait, the newest are kept.
-      const notifications = yield* Queue.sliding<ShownNotification>(16);
+      // Shell never holds up the list; of those that wait, the newest are kept. One that
+      // waited until the Window came to the front is not shown: the sidebar's marks tell.
+      const notifications = yield* Queue.sliding<SystemNotification>(16);
       yield* Stream.fromQueue(notifications).pipe(
-        Stream.runForEach(notifier.show),
+        Stream.runForEach((notification) =>
+          Effect.flatMap(SubscriptionRef.get(inFront), (front) =>
+            front ? Effect.void : notifier.show(notification),
+          ),
+        ),
         Effect.forkScoped,
       );
+      // Read and changed only by the list's one fiber, in the order of its updates.
+      const notified = yield* Ref.make(noRequestsNotified);
 
       // Each update of the list is applied to what is held. The first one connects the
       // Window and opens the Session the address names, if the list holds it, or else the one
@@ -225,17 +233,17 @@ export class WindowClient extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const { hostId } = connected;
-          const [first, worth] = yield* SubscriptionRef.modify(
+          const [first, before] = yield* SubscriptionRef.modify(
             state,
             (
               current,
             ): readonly [
-              readonly [Option.Option<Option.Option<SessionRef>>, ReadonlyArray<ShownNotification>],
+              readonly [Option.Option<Option.Option<SessionRef>>, Option.Option<Held>],
               WindowState,
             ] => {
               if (current._tag === "Connected") {
                 return [
-                  [Option.none(), notificationsFor(current.held, hostId, update)],
+                  [Option.none(), Option.some(current.held)],
                   { ...current, held: heldWith(current.held, hostId, update) },
                 ];
               }
@@ -248,7 +256,7 @@ export class WindowClient extends Context.Service<
                 ),
               );
               return [
-                [Option.some(open), []],
+                [Option.some(open), Option.none()],
                 { _tag: "Connected", hostId, harness, held, open, refusal: Option.none() },
               ];
             },
@@ -257,8 +265,11 @@ export class WindowClient extends Context.Service<
             yield* address.show(first.value);
             yield* Deferred.succeed(connection, connected);
           }
-          if (worth.length > 0 && !(yield* SubscriptionRef.get(inFront))) {
-            yield* Queue.offerAll(notifications, worth);
+          if (Option.isSome(before) && !(yield* SubscriptionRef.get(inFront))) {
+            const asked = yield* Ref.modify(notified, (was) =>
+              notificationsFor(before.value, was, hostId, update),
+            );
+            yield* Queue.offerAll(notifications, asked);
           }
         });
 
@@ -377,16 +388,18 @@ export class WindowClient extends Context.Service<
         );
 
       // A click on a notification opens the Session its tag stands for, in its turn among
-      // what the user asked for; the Shell has brought the Window to the front already. A tag
-      // of a Session the list no longer holds opens nothing.
+      // what the user asked for, as the list holds it then; the Shell has brought the Window
+      // to the front already. A tag of a Session the list does not hold opens nothing.
       const clicked = (tag: string) =>
-        Effect.flatMap(SubscriptionRef.get(state), (current) =>
-          current._tag === "Connected"
-            ? Option.match(sessionTagged(current.held, tag), {
-                onNone: () => Effect.void,
-                onSome: (ref) => oneAtATime.withPermit(show(ref)),
-              })
-            : Effect.void,
+        oneAtATime.withPermit(
+          Effect.flatMap(SubscriptionRef.get(state), (current) =>
+            current._tag === "Connected"
+              ? Option.match(sessionTagged(current.held, tag), {
+                  onNone: () => Effect.void,
+                  onSome: (ref) => show(ref),
+                })
+              : Effect.void,
+          ),
         );
       yield* notifier.clicks.pipe(Stream.runForEach(clicked), Effect.forkScoped);
 

@@ -6,7 +6,7 @@
  * the test says, notes each system notification the page asks for and clicks one.
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
-import type { HostClient, ShellChannel } from "@dm-bench/core/client";
+import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
@@ -48,13 +48,6 @@ const permissionDenied = "permission-denied";
 const permissionStopped = "permission-stopped";
 const subagentRequests = "subagent-requests";
 
-/** A system notification as the page asked the Shell's channel for it. */
-interface AskedNotification {
-  readonly title: string;
-  readonly body: string;
-  readonly tag: string;
-}
-
 // The stand-in for the Shell's channel. The Window is in front unless a test says otherwise.
 const shell: {
   host: RunningHost | undefined;
@@ -64,9 +57,11 @@ const shell: {
   /** The page's listeners to whether the Window is in front. */
   following: Set<(inFront: unknown) => void>;
   /** Each system notification the page asked for, in the order asked. */
-  notifications: Array<AskedNotification>;
+  notifications: Array<SystemNotification>;
   /** The page's listeners to clicks on a notification. */
   clicking: Set<(tag: unknown) => void>;
+  /** What the Shell waits on before it answers that it showed a notification. */
+  showing: Promise<void>;
 } = {
   host: undefined,
   picks: [],
@@ -75,6 +70,7 @@ const shell: {
   following: new Set(),
   notifications: [],
   clicking: new Set(),
+  showing: Promise.resolve(),
 };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
@@ -89,7 +85,7 @@ const setInFront = (inFront: boolean) => {
  * Clicks a notification the page asked for, as the Shell hands the click on: it brings the
  * Window to the front first, then tells the page the notification's tag.
  */
-const clickNotification = (notification: AskedNotification) => {
+const clickNotification = (notification: SystemNotification) => {
   setInFront(true);
   for (const listener of shell.clicking) {
     listener(notification.tag);
@@ -118,6 +114,7 @@ const standIn: ShellChannel = {
   },
   showNotification: async (notification) => {
     shell.notifications.push(notification);
+    await shell.showing;
   },
   followNotificationClicks: (listener) => {
     shell.clicking.add(listener);
@@ -147,6 +144,7 @@ afterEach(async () => {
   shell.following.clear();
   shell.notifications = [];
   shell.clicking.clear();
+  shell.showing = Promise.resolve();
   await commands.endHosts();
 });
 
@@ -2928,6 +2926,42 @@ describe("system notifications", () => {
       .toEqual([await notificationOf(host, ended, "notification.finished", "site")]);
   });
 
+  it("asks for nothing that waited while the Shell was still showing another, once the Window has come to the front", async () => {
+    const { all, host, inApp, inSite, window } = await twoSessionsInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await switchTo(window, "app");
+    await sendIn(window, message);
+    setInFront(false);
+    const held = Promise.withResolvers<void>();
+    shell.showing = held.promise;
+
+    await playUntilIn(host, () => inSite)(turnEnded);
+    const first = await notificationOf(host, inSite, "notification.finished", "site");
+    await expect.poll(notificationsAsked).toEqual([first]);
+    await playUntilIn(host, () => inApp)(turnEnded);
+    await expect
+      .poll(() => marksOf(all))
+      .toEqual({
+        [inSite]: shownMark("finishedUnread"),
+        [inApp]: shownMark("finishedUnread"),
+      });
+    setInFront(true);
+    // The page has taken that the Window is in front once it tells the Host that it saw the
+    // open Session; then the Shell answers, and the page takes the waiting notification while
+    // a round trip to the Host goes on.
+    await expect.poll(() => seenAfterEnd(host, inApp)).toBe(true);
+    shell.showing = Promise.resolve();
+    held.resolve();
+    await hostIdOf(host);
+    setInFront(false);
+    const ended = await turnElsewhere(host, app);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([first, await notificationOf(host, ended, "notification.finished", "app")]);
+  });
+
   it("asks for nothing for a Turn the user stopped", async () => {
     const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: stoppedTurn,
@@ -2981,8 +3015,8 @@ describe("system notifications", () => {
         [endedMeanwhile]: shownMark("finishedUnread"),
         [ended]: shownMark("finishedUnread"),
       });
-    expect(notificationsAsked()).toEqual([
-      await notificationOf(back, ended, "notification.finished", "site"),
-    ]);
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([await notificationOf(back, ended, "notification.finished", "site")]);
   });
 });

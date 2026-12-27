@@ -22,7 +22,7 @@ export interface ShellChannel {
    */
   readonly followWindowInFront: (listener: (inFront: unknown) => void) => () => void;
   /** Shows a system notification, with the tag that a click on it hands back. */
-  readonly showNotification: (notification: ShownNotification) => Promise<void>;
+  readonly showNotification: (notification: SystemNotification) => Promise<void>;
   /**
    * Follows the clicks on the system notifications the page asked for: the listener is told
    * each clicked notification's tag, once the Shell has shown the Window and brought it to
@@ -32,16 +32,16 @@ export interface ShellChannel {
 }
 
 /** A system notification as the Client asks the Shell for it. */
-export const ShownNotification = Schema.Struct({
+export const SystemNotification = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
   /** What a click on the notification hands back to the Client. */
   tag: Schema.String,
 });
-export type ShownNotification = typeof ShownNotification.Type;
+export type SystemNotification = typeof SystemNotification.Type;
 
 /** Whether a told value is a system notification as the Client asks for one. */
-export const isShownNotification = Schema.is(ShownNotification);
+export const isSystemNotification = Schema.is(SystemNotification);
 
 /** The name under which the Shell offers its channel on the page's global object. */
 export const shellChannelName = "dmBenchShell";
@@ -90,7 +90,7 @@ export class Shell extends Context.Service<
      */
     readonly windowInFront: Stream.Stream<boolean, ShellFailed | NoShellChannel>;
     readonly showNotification: (
-      notification: ShownNotification,
+      notification: SystemNotification,
     ) => Effect.Effect<void, ShellFailed | NoShellChannel>;
     /**
      * The tag of each notification the user clicked, once the Window is in front. A told

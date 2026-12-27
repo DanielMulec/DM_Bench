@@ -6,8 +6,8 @@
  * hidden Development Copy, shows none: it writes what it would have shown to its log. When
  * the system does not let the Shell notify, nothing is shown.
  */
-import { isShownNotification } from "@dm-bench/core/client";
-import type { ShownNotification } from "@dm-bench/core/client";
+import { isSystemNotification } from "@dm-bench/core/client";
+import type { SystemNotification } from "@dm-bench/core/client";
 import { app, ipcMain, Notification } from "electron";
 import type { BrowserWindow } from "electron";
 
@@ -15,8 +15,8 @@ import { channelMessages } from "./channel-names.ts";
 import { assertFromInterface } from "./safety.ts";
 
 /**
- * How many shown notifications the Shell keeps hold of, the newest; Electron tells no click
- * on one it no longer holds.
+ * How many shown notifications the Shell keeps hold of, the newest. Electron tells no click
+ * on one it no longer holds, so an older one is taken off the screen and the system's list.
  */
 const keptNotifications = 32;
 
@@ -44,7 +44,7 @@ export const showNotifications = (options: {
     window.webContents.send(channelMessages.notificationClicked, tag);
   };
 
-  const show = ({ body, tag, title }: ShownNotification) => {
+  const show = ({ body, tag, title }: SystemNotification) => {
     if (!visible) {
       report(
         `would show a notification, and shows none with the Window hidden: ${JSON.stringify({ title, body, tag })}.`,
@@ -58,12 +58,13 @@ export const showNotifications = (options: {
     kept.add(notification);
     for (const old of [...kept].slice(0, Math.max(0, kept.size - keptNotifications))) {
       letGo(old);
+      old.close();
     }
+    // Kept after it closes, too: a closed notification can still wait in the system's list.
     notification.on("click", () => {
       letGo(notification);
       clicked(tag);
     });
-    notification.on("close", () => letGo(notification));
     notification.on("failed", (_event, error) => {
       letGo(notification);
       report(`a notification was not shown: ${error}`);
@@ -73,7 +74,7 @@ export const showNotifications = (options: {
 
   ipcMain.handle(channelMessages.showNotification, (event, told: unknown) => {
     assertFromInterface(event, window);
-    if (!isShownNotification(told)) {
+    if (!isSystemNotification(told)) {
       throw new Error("The page asked for a notification of the wrong form.");
     }
     show(told);
