@@ -14,8 +14,11 @@ The Window's visual design follows Variant A with no deviation. Where building i
 - 25 December 2026: Stop sits on a Harness Request's card, point 3 of the resolution of [What the session view looks like](https://github.com/DanielMulec/DM_Bench/issues/10).
 - 25 December 2026: rewound Turns are hidden, not dimmed, as [Which decisions on driving a Harness and on the Session Record that follow neither app are kept](https://github.com/DanielMulec/DM_Bench/issues/28) changed it.
 - 27 December 2026: a Folder+ icon, not `+`, adds a Project in the sidebar.
+- 28 December 2026: the diff panel colours its lines with `@dm-bench/ui`'s one syntax highlighting palette, the same as code in an answer and on a permission card.
 
-A part Variant A does not draw is built from `@dm-bench/ui`'s parts in its tokens, and Daniel sees it before its ticket is done.
+A part Variant A does not draw is built from `@dm-bench/ui`'s parts in its tokens, and Daniel sees it before its ticket is done. The parts he approved, each with its date:
+
+- 28 December 2026: the soft message of `ErrorBoundary`, for a fault in the sidebar, the main area or the diff panel: centred, an alert icon, a title, a note on what still works, and "Retry", with "Close" beside it in the diff panel. Variant A draws no fault state. From ["Show changes" opens the diff panel, and a fault is caught where it shows](https://github.com/DanielMulec/DM_Bench/issues/70).
 
 ## The screenshot check
 
