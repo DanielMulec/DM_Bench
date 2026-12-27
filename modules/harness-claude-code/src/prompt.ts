@@ -1,9 +1,7 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TurnStart } from "@dm-bench/core/host";
-import type { UUID } from "node:crypto";
 
-const isUuid = (id: string): id is UUID =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id);
+import { isUuid } from "./uuid.ts";
 
 const userMessageOf = (message: TurnStart["message"]): SDKUserMessage => ({
   type: "user",

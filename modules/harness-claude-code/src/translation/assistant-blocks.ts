@@ -1,10 +1,10 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, SubagentOfItem } from "@dm-bench/core/host";
-import { AnswerText, Thinking, ToolCall } from "@dm-bench/core/shapes";
+import { AnswerText, Thinking } from "@dm-bench/core/shapes";
 
 import { askedOf } from "./asked-requests.ts";
 import { blockItemId, itemReported, toolItemId } from "./items.ts";
-import type { OpenToolCall, ToolCalls } from "./tool-calls.ts";
+import type { ToolCalls } from "./tool-calls.ts";
 
 export type AssistantMessage = Extract<SDKMessage, { type: "assistant" }>;
 type AssistantBlock = AssistantMessage["message"]["content"][number];
@@ -12,11 +12,7 @@ type StreamEvent = Extract<SDKMessage, { type: "stream_event" }>["event"];
 
 const blockKey = (message: string, block: number): string => `${message}/${block}`;
 
-/**
- * The blocks of Claude Code's answers in one Turn, as Session Items: each text or thinking
- * block of the main agent while it streams, and every block, of the main agent and of its
- * subagents, once its message is delivered.
- */
+/** The blocks of Claude Code's answers in one Turn, as Session Items. */
 export class AssistantBlocks {
   readonly #toolCalls: ToolCalls;
   #streamingMessage = "";
@@ -109,23 +105,18 @@ export class AssistantBlocks {
           block.type === "text"
             ? new AnswerText({ text: block.text })
             : new Thinking({ text: block.type === "thinking" ? block.thinking : "" });
-        const cutShortByStop = message.aborted === true;
-        const closing = cutShortByStop ? "interrupted" : "completed";
+        const wasTruncated = message.aborted === true;
+        const closing = wasTruncated ? "interrupted" : "completed";
         return [itemReported(id, message.uuid, subagent, content, closing)];
       }
       case "tool_use": {
-        const open: OpenToolCall = {
+        const reported = this.#toolCalls.register(block.id, {
           id: toolItemId(conversation, block.id),
-          call: new ToolCall({
-            tool: block.name,
-            asked: askedOf(block.input),
-            result: null,
-            refused: false,
-          }),
+          tool: block.name,
+          asked: askedOf(block.input),
           subagent,
-        };
-        this.#toolCalls.opened(block.id, open);
-        return [itemReported(open.id, block.id, subagent, open.call, null)];
+        });
+        return [itemReported(reported.id, block.id, subagent, reported.call, null)];
       }
       default:
         return [];

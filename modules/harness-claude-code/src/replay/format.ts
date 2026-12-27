@@ -10,8 +10,8 @@ import { join } from "node:path";
 
 import { StartUpAnswer } from "../agent-sdk.ts";
 import { settableModes } from "../modes.ts";
+import { isUuid } from "../uuid.ts";
 
-/** The folder that holds the recordings. */
 export const recordingsFolder = join(import.meta.dirname, "../../recordings");
 
 const QueryStart = Schema.Struct({
@@ -23,35 +23,23 @@ const QueryStart = Schema.Struct({
   effort: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
 });
-/**
- * The conversation a query resumed, and where, the mode Claude Code was started in, with
- * whether bypassing its permissions was permitted, the Model and effort level it was handed,
- * and the title it gave a new conversation, each of the last three only when it was handed
- * one, as the Harness Adapter handed them in.
- */
+/** The start of a recorded query, as the Harness Adapter handed it in. */
 export type QueryStart = typeof QueryStart.Type;
 
 const Named = Schema.Struct({
   conversation: Schema.String.check(
-    Schema.makeFilter(
-      (id: string) =>
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(id) ||
-        "Claude Code names a conversation by a UUID",
-    ),
+    Schema.makeFilter((id: string) => isUuid(id) || "Claude Code names a conversation by a UUID"),
   ),
   name: Schema.String,
 });
-/** A name the Harness Adapter wrote into a conversation: Claude Code's id of it, and the name. */
+/** A name the Harness Adapter wrote into a conversation. */
 export type Named = typeof Named.Type;
 
 const Call = Schema.Union([
   Schema.Literal("interrupt"),
   Schema.Struct({ setPermissionMode: Schema.Literals(settableModes) }),
 ]);
-/**
- * A call the Harness Adapter makes to Claude Code while a query runs: the interrupt of the
- * user's stop, or setting the mode Claude Code goes on in.
- */
+/** A call the Harness Adapter makes to Claude Code while a query runs. */
 export type Call = typeof Call.Type;
 
 const TitleCall = Schema.Struct({
@@ -62,9 +50,8 @@ const TitleCall = Schema.Struct({
   persistSession: Schema.Boolean,
 });
 /**
- * What the Harness Adapter asked a title call: the prompt, the system prompt, the Model, the
- * tools it gave Claude Code and whether Claude Code was to save the conversation, each as it
- * handed them in; null where it handed none or a preset.
+ * What the Harness Adapter asked a title call, as it handed it in; null where it handed none
+ * or a preset.
  */
 export type TitleCall = typeof TitleCall.Type;
 
@@ -125,7 +112,7 @@ const isAnswer = (value: unknown): value is PermissionResult | null =>
 
 /**
  * What Claude Code asked when it asked whether a tool may run, with what a request shows of
- * it: Claude Code's own sentence, its reason and the path that made it ask, when it gave them.
+ * it.
  */
 export interface Ask {
   readonly tool: string;
@@ -138,15 +125,7 @@ export interface Ask {
   readonly blockedPath?: string;
 }
 
-/**
- * One line of a recording: the start of a query, or, at its time, Claude Code's start-up
- * answer, a message handed in, a message delivered, what Claude Code asked about a tool with
- * the answer it was given, where that answer was given, by the id of the tool call, or a call
- * the Harness Adapter made to Claude Code. A start-up answer before the first query is the one
- * Claude Code gave without a message, timed from when it was asked. Apart from these, the
- * start of a title call, a message delivered to the title call started last, and a name
- * written into a conversation.
- */
+/** One line of a recording, as `recordings/README.md` gives its form. */
 export type Entry =
   | { readonly query: QueryStart }
   | { readonly titleCall: TitleCall }
@@ -230,7 +209,7 @@ export const readRecording = (name: string): ReadonlyArray<Entry> =>
     .filter((line) => line.trim().length > 0)
     .flatMap((line) => entryOf(decodeLine(line)));
 
-/** The messages the recording with that name was handed, one for each Turn, in their order. */
+/** The text messages the recording with that name was handed, in their order. */
 export const recordedMessages = (name: string): ReadonlyArray<string> =>
   readRecording(name).flatMap((entry) =>
     "in" in entry && typeof entry.in.message.content === "string" ? [entry.in.message.content] : [],

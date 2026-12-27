@@ -7,11 +7,21 @@ export const allowedWrite = [
   "Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok.",
 ];
 
-export const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
-  const { items, turns } = heldOf(result.updates);
-  const writes = [...items.values()].filter(
-    (item) => item.content._tag === "ToolCall" && item.content.tool === "Write",
+const requestsOf = (result: JourneyResult) =>
+  [...heldOf(result.updates).items.values()].filter(
+    (item) => item.content._tag === "HarnessRequest",
   );
+
+const writesOf = (result: JourneyResult) =>
+  [...heldOf(result.updates).items.values()].flatMap((item) =>
+    item.content._tag === "ToolCall" && item.content.tool === "Write"
+      ? [{ item, call: item.content }]
+      : [],
+  );
+
+export const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
+  const { items } = heldOf(result.updates);
+  const writes = writesOf(result);
   const requests = [...items.values()].flatMap((item) =>
     item.content._tag === "HarnessRequest" ? [{ item, request: item.content.request }] : [],
   );
@@ -35,40 +45,19 @@ export const allowingChecks = (result: JourneyResult): ReadonlyArray<Check> => {
         ({ item, request }) =>
           item.closing === "completed" &&
           request.answer?._tag === "Allow" &&
-          writes.some((write) => write.id === request.toolCall),
+          writes.some(({ item: write }) => write.id === request.toolCall),
       ),
     ],
     [
       "the Write tool call ran and closed as completed",
       writes.length > 0 &&
-        writes.every(
-          (item) =>
-            item.closing === "completed" &&
-            item.content._tag === "ToolCall" &&
-            !item.content.refused,
-        ),
+        writes.every(({ call, item }) => item.closing === "completed" && !call.refused),
     ],
     ["the file was written into the working folder", result.inWorkingFolder.includes("notes.txt")],
-    [
-      "the Turn went on and ended as completed",
-      [...turns.values()].length === 1 &&
-        [...turns.values()].every((turn) => turn.end?.reason === "completed"),
-    ],
+    completedTurn(result, "the Turn went on and ended as completed"),
     ...processChecks(result),
   ];
 };
-
-const requestsOf = (result: JourneyResult) =>
-  [...heldOf(result.updates).items.values()].filter(
-    (item) => item.content._tag === "HarnessRequest",
-  );
-
-const writesOf = (result: JourneyResult) =>
-  [...heldOf(result.updates).items.values()].flatMap((item) =>
-    item.content._tag === "ToolCall" && item.content.tool === "Write"
-      ? [{ item, call: item.content }]
-      : [],
-  );
 
 export const unaskedChecks = (result: JourneyResult): ReadonlyArray<Check> => [
   ...streamChecks(result),

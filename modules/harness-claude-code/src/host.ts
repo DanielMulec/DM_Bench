@@ -152,10 +152,10 @@ const runTurn =
     });
 
 /**
- * How long Claude Code is given to set the mode an approved plan goes on in, the mode of the
- * Session's Permission Mode, before the plan is allowed. After it, or when Claude Code refuses,
- * the plan is allowed all the same, and Claude Code goes on in the mode it leaves its plan mode
- * for, which asks at least as much as the Session's.
+ * How long Claude Code is given to set the mode of the Session's Permission Mode before an
+ * approved plan is allowed; after it, or when Claude Code refuses, the plan is allowed all the
+ * same, and Claude Code goes on in the mode it leaves its plan mode for, which asks at least
+ * as much as the Session's (#46).
  */
 export const modeChangeLimit = Duration.seconds(5);
 
@@ -204,10 +204,6 @@ const TitleResult = Schema.Struct({
   result: Schema.optionalKey(Schema.String),
   errors: Schema.optionalKey(Schema.Array(Schema.String)),
 });
-/**
- * What the Harness Adapter reads of the result Claude Code gives a title call, checked where it
- * enters: whether it succeeded, its text, and its errors.
- */
 type TitleResult = typeof TitleResult.Type;
 
 const decodeTitleResult = Schema.decodeUnknownEffect(TitleResult);

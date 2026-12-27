@@ -6,13 +6,11 @@ import { createHash } from "node:crypto";
 const itemId = (...parts: ReadonlyArray<string>): SessionItemId =>
   SessionItemId.make(createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 32));
 
-/**
- * A text or thinking block's Session Item: by the message and the block's place in it. The
- * first part is "text" for every block, as it was before thinking had Session Items (#39), so
- * that the ids already saved stay the ones computed now (ADR 0023).
- */
+const blockNamespaceFromBeforeThinking = "text";
+
+/** A text or thinking block's Session Item: by the message and the block's place in it. */
 export const blockItemId = (conversation: string, message: string, block: number): SessionItemId =>
-  itemId("text", conversation, message, String(block));
+  itemId(blockNamespaceFromBeforeThinking, conversation, message, String(block));
 
 export const toolItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("tool", conversation, toolUseId);

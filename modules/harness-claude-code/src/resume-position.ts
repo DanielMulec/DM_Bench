@@ -28,8 +28,8 @@ export const refusesPlace = (message: unknown, place: string | undefined): boole
 
 /**
  * The place a later Turn of the conversation can resume at, as one Turn settles it: only at a
- * place Claude Code has settled in the conversation's own file. Measured against Claude Code
- * 2.1.358 on 27 December 2026 (#52):
+ * place Claude Code has settled in the conversation's own file; a Turn that settles none
+ * leaves the place before it. Measured against Claude Code 2.1.358 on 27 December 2026 (#52):
  *
  * - Claude Code writes an assistant message to that file only once the Model's whole message
  *   has arrived. A message it delivered while the answer still streamed, such as a finished
@@ -39,18 +39,15 @@ export const refusesPlace = (message: unknown, place: string | undefined): boole
  *   message unanswered at the end of the file, and a resume there hands it to the Model again
  *   together with the next message, which then redoes the cut work.
  * - By the time it gives a result, it has written every message it delivered before it.
- *
- * So a place settles only at a result: the last message of the main conversation Claude Code
- * delivered before it, unless that is a user's message Claude Code did not answer, as at a
- * failure before any answer. After the user's stop, Claude Code notes in the conversation that
- * the user interrupted it before its result, and that note settles. A Turn that settles no
- * place leaves the place before it, so that what the Turn did stays behind in Claude Code's
- * conversation and nothing of it is done again. The place is reported with its conversation,
- * so that a Session whose first Turn settled none starts a new conversation.
  */
 export class ResumePosition {
   #conversation: string | null = null;
   #last: { readonly uuid: string; readonly usersMessage: boolean } | null = null;
+
+  /** Claude Code's id of the conversation, as it named it last at its start; null before. */
+  get conversation(): string | null {
+    return this.#conversation;
+  }
 
   /** Notes the conversation Claude Code names at its start. */
   named(conversationId: string): void {

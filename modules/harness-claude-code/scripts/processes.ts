@@ -36,10 +36,7 @@ const described = (row: ProcessRow) => `${row.pid} ${row.command}`;
 
 const runsClaudeCodeItself = (command: string): boolean => /(^|\/)claude(\s|$)/u.test(command);
 
-/**
- * The `claude` processes that descend from this process, with every process they started,
- * as `ps` lists them.
- */
+/** The `claude` processes that descend from this process, with every process they started. */
 export const claudeProcesses = (): ReadonlyArray<string> => {
   const rows = processes();
   const ours = withDescendants(rows, new Set([String(process.pid)]));

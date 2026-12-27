@@ -71,12 +71,7 @@ export const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
   turns: new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn])),
 });
 
-/**
- * Opens the Session's settings, which asks Claude Code for its start-up answer, and waits
- * until the answer declared Harness Options or the Harness Adapter's limit for it, with some
- * room, is up; what the settings told then, and the `claude` processes still running a while
- * after it.
- */
+/** Opens the Session's settings and waits for Claude Code's start-up answer, a limited time. */
 export const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
   yield* client.OpenSessionSettings({ sessionId }).pipe(
@@ -104,10 +99,7 @@ export const titlesOf = (rows: ReadonlyArray<SessionRow>): ReadonlyArray<string>
 
 const titleWithin = Duration.seconds(60);
 
-/**
- * Follows the list of Projects and Sessions; the rows of the Session it told so far, and a
- * wait until it told the Session a second title, or the time for it is up.
- */
+/** Follows the list's rows of the Session, and a wait for its second title. */
 export const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const rows: Array<SessionRow> = [];
   yield* client.OpenList().pipe(
@@ -139,10 +131,7 @@ export const followRows = Effect.fnUntraced(function* (client: HostClient, sessi
   return { rows, awaitTitle };
 });
 
-/**
- * Deletes the Session; the `claude` processes seen as it was asked and those left when the
- * Host answered, and then whether the list holds the Session and what opening it answers.
- */
+/** Deletes the Session, with what the live check sees of the delete. */
 export const deleteNow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const runningAtDelete = claudeProcesses();
   yield* client.DeleteSession({ sessionId });
@@ -189,11 +178,7 @@ const replyTo = (
       );
 };
 
-/**
- * Sends each message in the Session once the Turn before has ended, and follows the Session
- * until the last Turn ended, or with `cutLastTurn` until its answer streams. With
- * `stopFirstTurn`, it stops the first Turn once its answer streams.
- */
+/** Sends each message in the Session once the Turn before has ended. */
 export const sendEach = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,

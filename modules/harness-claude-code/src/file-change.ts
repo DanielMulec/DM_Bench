@@ -169,14 +169,8 @@ const decodeEdit = Schema.decodeUnknownOption(
 
 /**
  * The change the tool call Claude Code asks about will make to a file, from its input, cut
- * short when long: a file write's content, or an edit's change, made at every place its old
- * text stands when it replaces all of them. Null for any other tool and an input of another
- * shape. The user sees it before they allow the call, and no file is read before then, so an
- * edit's place in its file is not known and its lines carry no numbers: its old text's lines
- * are removed and its new text's added, with the lines both share kept, the removed before the
- * added where they meet. A change too long to hold whole drops the lines it keeps and shows its
- * removed lines, then its added ones, each side cut to half the limit, with how many lines the
- * whole change adds and removes.
+ * short when long; null for any other tool and an input of another shape. No file is read
+ * before the user allows the call, so an edit's lines carry no numbers.
  */
 export const fileChangeOf = (tool: string, input: unknown): FileChange | null => {
   switch (tool) {

@@ -19,8 +19,8 @@ const withdrawnMessage = "The request was withdrawn before the user answered.";
 
 /**
  * The Harness Requests of a Turn that wait for the user's answer, by the id of their Session
- * Item, each with the answers it offers. A request whose wait Claude Code gave up takes no
- * answer, and after the user's stop or the Turn's end none does.
+ * Item. A request whose wait Claude Code gave up takes no answer, and after the user's stop or
+ * the Turn's end none does.
  */
 export class WaitingRequests {
   readonly #waiting = new Map<
@@ -145,11 +145,9 @@ const resultOf = (
 
 /**
  * The one place that answers what Claude Code asks about: each ask about a tool is a Harness
- * Request that waits for the user's answer, reported as it opens and as it closes. It opens
- * once Claude Code's message with the tool call has been read, which tells the request's
- * Harness Conversation and subagent. An Allow runs the tool with the input Claude Code gave, and
- * an approved plan too, once Claude Code was set to the Session's Permission Mode; the answers
- * to a question go back with the question's own input, under the text of each question.
+ * Request that waits for the user's answer, reported as it opens and as it closes. An Allow
+ * and an approved plan run the tool with the input Claude Code gave; the answers to a question
+ * go back with the question's own input, under the text of each question.
  */
 export const answerRequests =
   (
