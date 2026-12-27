@@ -33,6 +33,9 @@ const addressWithSession = (search: string, open: Option.Option<SessionRef>): st
   return text === "" ? "" : `?${text}`;
 };
 
+/** The query of an address that names the Session, such as `?host=…&session=…`. */
+export const addressOf = (ref: SessionRef): string => addressWithSession("", Option.some(ref));
+
 export class PageAddress extends Context.Service<
   PageAddress,
   {

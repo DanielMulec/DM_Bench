@@ -1,21 +1,38 @@
 /**
  * The Window's state and what the frame of the interface does with it: connecting to the
- * Host the Shell names, opening the Session the page's address names or the one that
- * changed last, picking a folder and starting a new Session. Effect code, with no React,
- * so that another interface can use it as it is.
+ * Host the Shell names, following its list of Projects and Sessions, opening the Session the
+ * page's address names or the one with the newest activity, opening another Session, picking
+ * a folder and starting a new Session. Effect code, with no React, so that another interface
+ * can use it as it is.
  */
-import { Context, Deferred, Effect, Layer, Option, Semaphore, SubscriptionRef } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 
-import type { HarnessDescription, HostId, ProjectId, Session } from "../shapes.ts";
-import { connectToHost } from "./connection.ts";
+import type {
+  HarnessDescription,
+  HostId,
+  ListUpdate,
+  Project,
+  ProjectId,
+  SessionRow,
+} from "../shapes.ts";
+import { connectToHost, whileConnectionLost } from "./connection.ts";
 import type { HostClient } from "./connection.ts";
 import {
   heldProject,
   heldProjectOf,
   heldSession,
   heldSessionOf,
-  holdListing,
-  holdSession,
+  heldWith,
+  holdAnswered,
   latestSession,
   nothingHeld,
 } from "./held.ts";
@@ -103,8 +120,13 @@ export class WindowClient extends Context.Service<
     readonly state: SubscriptionRef.SubscriptionRef<WindowState>;
     /** Lets the user pick a folder, and opens a new Session in its Project. */
     readonly pickFolder: Effect.Effect<void>;
-    /** Starts another Session in the open Session's Project and opens it. */
-    readonly startSession: Effect.Effect<void>;
+    /** Starts a new Session in the Project and opens it. */
+    readonly startSession: (projectId: ProjectId) => Effect.Effect<void>;
+    /**
+     * Opens a Session the list holds in place of the open one, and names it in the page's
+     * address.
+     */
+    readonly open: (ref: SessionRef) => Effect.Effect<void>;
     /** The connection to the Host, once it is made; a Module reaches the Host through it. */
     readonly connection: Effect.Effect<Connected>;
   }
@@ -118,24 +140,55 @@ export class WindowClient extends Context.Service<
       // One thing the user asked for at a time, in the order asked.
       const oneAtATime = yield* Semaphore.make(1);
 
+      // Each update of the list is applied to what is held. The first one connects the
+      // Window and opens the Session the address names, if the list holds it, or else the one
+      // with the newest activity.
+      const told = (
+        connected: Connected,
+        harness: HarnessDescription | null,
+        named: Option.Option<SessionRef>,
+        update: ListUpdate,
+      ) =>
+        Effect.gen(function* () {
+          const { hostId } = connected;
+          const first = yield* SubscriptionRef.modify(
+            state,
+            (current): readonly [Option.Option<Option.Option<SessionRef>>, WindowState] => {
+              if (current._tag === "Connected") {
+                return [
+                  Option.none(),
+                  { ...current, held: heldWith(current.held, hostId, update) },
+                ];
+              }
+              const held = heldWith(nothingHeld, hostId, update);
+              const open = Option.filter(named, (ref) =>
+                Option.isSome(heldSession(held, ref)),
+              ).pipe(
+                Option.orElse(() =>
+                  Option.map(latestSession(held, hostId), (session) => session.ref),
+                ),
+              );
+              return [
+                Option.some(open),
+                { _tag: "Connected", hostId, harness, held, open, refusal: Option.none() },
+              ];
+            },
+          );
+          if (Option.isSome(first)) {
+            yield* address.show(first.value);
+            yield* Deferred.succeed(connection, connected);
+          }
+        });
+
       const connect = Effect.gen(function* () {
         const client = yield* connectToHost(yield* shell.hostAddress);
         const { harness, id: hostId } = yield* client.DescribeHost();
-        const holding = holdListing(nothingHeld, hostId, yield* client.ListProjects());
         const named = yield* address.read;
-        const open = Option.filter(named, (ref) => Option.isSome(heldSession(holding, ref))).pipe(
-          Option.orElse(() => Option.map(latestSession(holding, hostId), (session) => session.ref)),
+        // Subscribed anew after a lost connection, which gives the whole list again.
+        yield* client.OpenList().pipe(
+          Stream.retry(whileConnectionLost),
+          Stream.runForEach((update) => told({ client, hostId }, harness, named, update)),
         );
-        yield* SubscriptionRef.set(state, {
-          _tag: "Connected",
-          hostId,
-          harness,
-          held: holding,
-          open,
-          refusal: Option.none(),
-        });
-        yield* address.show(open);
-        yield* Deferred.succeed(connection, { client, hostId });
       }).pipe(
         Effect.catch((error) =>
           SubscriptionRef.set(state, { _tag: "Unreachable", problem: problemOf(error) }),
@@ -143,26 +196,30 @@ export class WindowClient extends Context.Service<
       );
       yield* Effect.forkScoped(connect);
 
-      const opened = (
-        hostId: HostId,
-        project: { readonly id: ProjectId; readonly folder: string },
-        session: Session,
-      ) => {
-        const heldProjectEntry = heldProjectOf(hostId, project);
-        const heldSessionEntry = heldSessionOf(hostId, session);
-        return Effect.andThen(
+      // Opens the Session, holding with it what `hold` adds to what is held.
+      const show = (ref: SessionRef, hold: (held: Held) => Held = (held) => held) =>
+        Effect.andThen(
           SubscriptionRef.update(state, (current) =>
             current._tag === "Connected"
               ? {
                   ...current,
-                  held: holdSession(current.held, heldProjectEntry, heldSessionEntry),
-                  open: Option.some(heldSessionEntry.ref),
+                  held: hold(current.held),
+                  open: Option.some(ref),
                   refusal: Option.none(),
                 }
               : current,
           ),
-          address.show(Option.some(heldSessionEntry.ref)),
+          address.show(Option.some(ref)),
         );
+
+      // A Session the Host started is shown at once, also before the list has told it.
+      const opened = (hostId: HostId, row: SessionRow, project?: Project) => {
+        const session = heldSessionOf(hostId, row);
+        const answered = {
+          session,
+          ...(project === undefined ? null : { project: heldProjectOf(hostId, project) }),
+        };
+        return show(session.ref, (held) => holdAnswered(held, answered));
       };
 
       const refused = (failure: Failure) =>
@@ -183,25 +240,26 @@ export class WindowClient extends Context.Service<
           }
           const { client, hostId } = yield* Deferred.await(connection);
           const project = yield* client.ProjectForFolder({ folder: folder.value });
-          const session = yield* client.StartSession({ projectId: project.id });
-          yield* opened(hostId, project, session);
+          const row = yield* client.StartSession({ projectId: project.id });
+          yield* opened(hostId, row, project);
         }),
       );
 
-      const startSession = asked(
-        Effect.gen(function* () {
-          const { client, hostId } = yield* Deferred.await(connection);
-          const open = openSession(yield* SubscriptionRef.get(state));
-          if (Option.isNone(open)) {
-            return;
-          }
-          const projectId = open.value.project.ref.projectId;
-          const session = yield* client.StartSession({ projectId });
-          yield* opened(hostId, { id: projectId, folder: open.value.project.folder }, session);
-        }),
-      );
+      const startSession = (projectId: ProjectId) =>
+        asked(
+          Effect.gen(function* () {
+            const { client, hostId } = yield* Deferred.await(connection);
+            yield* opened(hostId, yield* client.StartSession({ projectId }));
+          }),
+        );
 
-      return { state, pickFolder, startSession, connection: Deferred.await(connection) };
+      return {
+        state,
+        pickFolder,
+        startSession,
+        open: (ref) => show(ref),
+        connection: Deferred.await(connection),
+      };
     }),
   );
 }

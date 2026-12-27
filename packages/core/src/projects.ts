@@ -1,7 +1,21 @@
 /**
- * The Projects and their Sessions, as the Core keeps them in its database.
+ * The Projects and their Sessions, as the Core keeps them in its database, and the list of
+ * them that Clients subscribe to. Every save that changes the list runs under the list's one
+ * lock and tells the list after it, so that a subscribe, which reads the whole list under the
+ * same lock, misses no change and gets none twice.
  */
-import { Clock, Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect";
 import { SqlSchema } from "effect/sql";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
@@ -10,94 +24,164 @@ import { Database } from "./database/database.ts";
 import {
   FolderRefused,
   Project,
+  ProjectAdded,
   ProjectId,
   ProjectNotFound,
   ProjectWithSessions,
   Session,
   SessionId,
+  SessionRow,
+  SessionRowChanged,
+  SessionStarted,
+  WholeList,
 } from "./shapes.ts";
+import type { ListChange, ListUpdate } from "./shapes.ts";
 
-const ProjectRow = Schema.Struct({ id: ProjectId, folder: Schema.String });
-const SessionRow = Schema.Struct({
+const ProjectRecord = Schema.Struct({ id: ProjectId, folder: Schema.String });
+const SessionRecord = Schema.Struct({
   id: SessionId,
   project_id: ProjectId,
   newest_change: Schema.Int,
   changed_at: Schema.Int,
 });
+const RowRecord = Schema.Struct({
+  id: SessionId,
+  project_id: ProjectId,
+  title: Schema.NullOr(Schema.String),
+  last_activity: Schema.Int,
+});
+type RowRecord = typeof RowRecord.Type;
 
-const toSession = (row: typeof SessionRow.Type) =>
+const toSession = (record: typeof SessionRecord.Type) =>
   new Session({
-    id: row.id,
-    projectId: row.project_id,
-    newestChange: row.newest_change,
-    changedAt: DateTime.makeUnsafe(row.changed_at),
+    id: record.id,
+    projectId: record.project_id,
+    newestChange: record.newest_change,
+    changedAt: DateTime.makeUnsafe(record.changed_at),
   });
 
-const sessionColumns = "id, project_id, newest_change, changed_at";
+const toRow = (record: RowRecord) =>
+  new SessionRow({
+    id: record.id,
+    projectId: record.project_id,
+    title: record.title,
+    lastActivity: DateTime.makeUnsafe(record.last_activity),
+  });
+
+const sameRow = (before: Option.Option<RowRecord>, after: RowRecord): boolean =>
+  Option.isSome(before) &&
+  before.value.title === after.title &&
+  before.value.last_activity === after.last_activity;
+
+const rowColumns = "id, project_id, title, last_activity";
 
 export class Projects extends Context.Service<
   Projects,
   {
-    readonly list: Effect.Effect<ReadonlyArray<ProjectWithSessions>>;
+    /** The complete list of Projects and Sessions, then every later change in the order saved. */
+    readonly openList: Stream.Stream<ListUpdate>;
     readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
-    readonly startSession: (projectId: ProjectId) => Effect.Effect<Session, ProjectNotFound>;
+    readonly startSession: (projectId: ProjectId) => Effect.Effect<SessionRow, ProjectNotFound>;
     /** A Session with the folder of its Project, if there is such a Session. */
     readonly session: (
       sessionId: SessionId,
     ) => Effect.Effect<Option.Option<{ readonly session: Session; readonly folder: string }>>;
+    /**
+     * Runs a save of the Session under the list's lock, to its end, and tells the list the
+     * Session's row after the save when the save changed it.
+     */
+    readonly savingSession: <A, E>(
+      sessionId: SessionId,
+      save: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
     Projects,
     Effect.gen(function* () {
       const sql = yield* Database;
+      const told = yield* PubSub.unbounded<ListChange>();
+      // One change of the list at a time, told in the order saved; the whole list is read
+      // under it too.
+      const listLock = yield* Semaphore.make(1);
 
       const allProjects = SqlSchema.findAll({
         Request: Schema.Void,
-        Result: ProjectRow,
+        Result: ProjectRecord,
         execute: () => sql`SELECT id, folder FROM projects ORDER BY rowid`,
       });
-      const allSessions = SqlSchema.findAll({
+      const allRows = SqlSchema.findAll({
         Request: Schema.Void,
-        Result: SessionRow,
-        execute: () => sql`SELECT ${sql.literal(sessionColumns)} FROM sessions ORDER BY rowid`,
+        Result: RowRecord,
+        execute: () =>
+          sql`SELECT ${sql.literal(rowColumns)} FROM sessions
+              ORDER BY last_activity DESC, rowid DESC`,
+      });
+      const rowById = SqlSchema.findOneOption({
+        Request: SessionId,
+        Result: RowRecord,
+        execute: (id) => sql`SELECT ${sql.literal(rowColumns)} FROM sessions WHERE id = ${id}`,
       });
       const projectByFolder = SqlSchema.findOne({
         Request: Schema.String,
-        Result: ProjectRow,
+        Result: ProjectRecord,
         execute: (folder) => sql`SELECT id, folder FROM projects WHERE folder = ${folder}`,
       });
       const projectById = SqlSchema.findOneOption({
         Request: ProjectId,
-        Result: ProjectRow,
+        Result: ProjectRecord,
         execute: (id) => sql`SELECT id, folder FROM projects WHERE id = ${id}`,
-      });
-      const sessionById = SqlSchema.findOne({
-        Request: SessionId,
-        Result: SessionRow,
-        execute: (id) => sql`SELECT ${sql.literal(sessionColumns)} FROM sessions WHERE id = ${id}`,
       });
       const sessionWithFolder = SqlSchema.findOneOption({
         Request: SessionId,
-        Result: Schema.Struct({ ...SessionRow.fields, folder: Schema.String }),
+        Result: Schema.Struct({ ...SessionRecord.fields, folder: Schema.String }),
         execute: (id) =>
           sql`SELECT s.id, s.project_id, s.newest_change, s.changed_at, p.folder
               FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
       });
 
-      const list = Effect.gen(function* () {
-        const projects = yield* allProjects();
-        const sessions = yield* allSessions();
-        return projects.map(
-          (project) =>
-            new ProjectWithSessions({
-              project: new Project(project),
-              sessions: sessions
-                .filter((session) => session.project_id === project.id)
-                .map(toSession),
-            }),
+      // Runs a save under the list's lock, to its end, and tells the list what the save
+      // changed of it, after the save.
+      const saving = <A, E>(
+        save: Effect.Effect<A, E>,
+        changesOf: (saved: A) => Effect.Effect<ReadonlyArray<ListChange>>,
+      ): Effect.Effect<A, E> =>
+        listLock.withPermit(
+          Effect.uninterruptible(
+            Effect.tap(save, (saved) =>
+              Effect.flatMap(changesOf(saved), (changes) => PubSub.publishAll(told, changes)),
+            ),
+          ),
         );
+
+      const wholeList = Effect.gen(function* () {
+        const projects = yield* allProjects();
+        const rows = yield* allRows();
+        return new WholeList({
+          projects: projects.map(
+            (project) =>
+              new ProjectWithSessions({
+                project: new Project(project),
+                sessions: rows.filter((row) => row.project_id === project.id).map(toRow),
+              }),
+          ),
+        });
       }).pipe(Effect.orDie);
+
+      // Subscribed and read under the list's lock, so that every change told later is newer
+      // than the whole list.
+      const openList: Stream.Stream<ListUpdate> = Stream.unwrap(
+        listLock.withPermit(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(told);
+            const whole = yield* wholeList;
+            return Stream.concat(
+              Stream.succeed<ListUpdate>(whole),
+              Stream.fromSubscription(subscription),
+            );
+          }),
+        ),
+      );
 
       const forFolder = Effect.fn("Projects.forFolder")(function* (folder: string) {
         if (!isAbsolute(folder)) {
@@ -108,17 +192,18 @@ export class Projects extends Context.Service<
         }
         const normalised = resolve(folder);
         const id = ProjectId.make(randomUUID());
-        return yield* sql
-          .withTransaction(
-            Effect.andThen(
-              sql`INSERT INTO projects (id, folder) VALUES (${id}, ${normalised}) ON CONFLICT (folder) DO NOTHING`,
-              projectByFolder(normalised),
-            ),
-          )
-          .pipe(
-            Effect.map((row) => new Project(row)),
-            Effect.orDie,
-          );
+        const add = sql.withTransaction(
+          Effect.gen(function* () {
+            const added = yield* sql<{ readonly id: string }>`
+              INSERT INTO projects (id, folder) VALUES (${id}, ${normalised})
+              ON CONFLICT (folder) DO NOTHING RETURNING id`;
+            return { project: new Project(yield* projectByFolder(normalised)), added };
+          }),
+        );
+        const { project } = yield* saving(Effect.orDie(add), ({ added, project }) =>
+          Effect.succeed(added.length > 0 ? [new ProjectAdded({ project })] : []),
+        );
+        return project;
       });
 
       const startSession = Effect.fn("Projects.startSession")(function* (projectId: ProjectId) {
@@ -128,27 +213,47 @@ export class Projects extends Context.Service<
         }
         const id = SessionId.make(randomUUID());
         const now = yield* Clock.currentTimeMillis;
-        // A new Session's date is the Host's clock, or one millisecond after the latest date
-        // when that is not earlier, so that the dates keep rising.
-        return yield* sql
-          .withTransaction(
-            Effect.andThen(
-              sql`INSERT INTO sessions (id, project_id, changed_at)
-                  VALUES (${id}, ${projectId},
-                    MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1))`,
-              sessionById(id),
-            ),
-          )
-          .pipe(Effect.map(toSession), Effect.orDie);
+        // A new Session's dates are the Host's clock, or one millisecond after the latest
+        // date when that is not earlier, so that the dates keep rising.
+        const start = sql.withTransaction(
+          Effect.andThen(
+            sql`INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity)
+                VALUES (${id}, ${projectId},
+                  MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1),
+                  ${now},
+                  MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1))`,
+            Effect.map(rowById(id), Option.getOrThrow),
+          ),
+        );
+        return yield* saving(Effect.orDie(Effect.map(start, toRow)), (row) =>
+          Effect.succeed([new SessionStarted({ row })]),
+        );
       });
 
       const session = (sessionId: SessionId) =>
         sessionWithFolder(sessionId).pipe(
-          Effect.map(Option.map((row) => ({ session: toSession(row), folder: row.folder }))),
+          Effect.map(
+            Option.map((record) => ({ session: toSession(record), folder: record.folder })),
+          ),
           Effect.orDie,
         );
 
-      return Projects.of({ list, forFolder, startSession, session });
+      const savingSession = <A, E>(sessionId: SessionId, save: Effect.Effect<A, E>) =>
+        listLock.withPermit(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              const before = yield* Effect.orDie(rowById(sessionId));
+              const saved = yield* save;
+              const after = yield* Effect.orDie(rowById(sessionId));
+              if (Option.isSome(after) && !sameRow(before, after.value)) {
+                yield* PubSub.publish(told, new SessionRowChanged({ row: toRow(after.value) }));
+              }
+              return saved;
+            }),
+          ),
+        );
+
+      return Projects.of({ openList, forFolder, startSession, session, savingSession });
     }),
   );
 }

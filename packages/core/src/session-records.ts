@@ -1,7 +1,9 @@
 /**
  * The Session Records as the Core keeps them in its database: the Session Items, the Turns
  * and the Harness Conversations of each Session. Every save is one change of its Session,
- * numbered one more than the change before it, and Clients are told after the save.
+ * numbered one more than the change before it, and Clients are told after the save. A save
+ * also keeps the Session's row in the list of Projects and Sessions: a user's message and the
+ * end of a Turn move its last activity, and its first message gives it its title.
  */
 import {
   Clock,
@@ -21,6 +23,7 @@ import { SqlSchema } from "effect/sql";
 import { Database } from "./database/database.ts";
 import type { SubagentOfItem } from "./harness-contract.ts";
 import { Projects } from "./projects.ts";
+import { firstTitle } from "./titles.ts";
 import {
   HarnessRequest,
   ItemClosing,
@@ -272,6 +275,49 @@ export class SessionRecords extends Context.Service<
               end_reason = excluded.end_reason, end_message = excluded.end_message,
               stop_reason = excluded.stop_reason, usage = excluded.usage`;
 
+      // Of the Turns to be saved, whether one ends that had not ended before.
+      const endsATurn = Effect.fnUntraced(function* (
+        sessionId: SessionId,
+        turns: ReadonlyArray<TurnWrite>,
+      ) {
+        const ending = turns.flatMap((turn) => (turn.end === null ? [] : [turn.id]));
+        if (ending.length === 0) {
+          return false;
+        }
+        const endedBefore = yield* sql<{ readonly id: string }>`
+          SELECT id FROM turns WHERE session_id = ${sessionId} AND id IN ${sql.in(ending)}
+            AND end_reason IS NOT NULL`;
+        return endedBefore.length < ending.length;
+      });
+
+      // The Session's last activity is now, or one millisecond after the latest when that is
+      // not earlier, so that the dates keep rising as a new Session's do.
+      const moveActivity = Effect.fnUntraced(function* (sessionId: SessionId) {
+        const now = yield* Clock.currentTimeMillis;
+        yield* sql`UPDATE sessions SET last_activity =
+                     MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1)
+                   WHERE id = ${sessionId}`;
+      });
+
+      // A user's message and a Turn's end move the Session's last activity; its first message
+      // gives a Session without a title its title. Streamed text moves neither.
+      const keepRow = Effect.fnUntraced(function* (
+        sessionId: SessionId,
+        newItems: ReadonlyArray<ItemWrite>,
+        turnEnds: boolean,
+      ) {
+        const messages = newItems.flatMap((item) =>
+          item.content._tag === "UserMessage" ? [item.content.text] : [],
+        );
+        if (messages.length > 0 || turnEnds) {
+          yield* moveActivity(sessionId);
+        }
+        const title = messages[0] === undefined ? null : firstTitle(messages[0]);
+        if (title !== null) {
+          yield* sql`UPDATE sessions SET title = COALESCE(title, ${title}) WHERE id = ${sessionId}`;
+        }
+      });
+
       const writeConversation = (sessionId: SessionId, conversation: ConversationWrite) =>
         sql`INSERT INTO harness_conversations (id, session_id, harness, conversation_id, resume_at)
             VALUES (${conversation.id}, ${sessionId}, ${conversation.harness},
@@ -363,11 +409,13 @@ export class SessionRecords extends Context.Service<
         yield* refuseTaken(sessionId, newItems);
         const items = [...newItems, ...(changes.items ?? [])];
         const turns = changes.turns ?? [];
+        const turnEnds = yield* endsATurn(sessionId, turns);
         yield* Effect.forEach(changes.conversations ?? [], (conversation) =>
           writeConversation(sessionId, conversation),
         );
         yield* Effect.forEach(turns, (turn) => writeTurn(sessionId, turn));
         yield* Effect.forEach(items, (item) => writeItem(sessionId, item));
+        yield* keepRow(sessionId, newItems, turnEnds);
         return new SessionChange({
           number: yield* nextNumber(sessionId),
           items: yield* savedItems(
@@ -381,13 +429,16 @@ export class SessionRecords extends Context.Service<
         });
       });
 
-      // A change that is saved is also told, also when the saver is interrupted.
+      // A change that is saved is also told, also when the saver is interrupted: to the
+      // Session's subscriptions, and to the list when it changed the Session's row.
       const save = (sessionId: SessionId, changes: Changes) =>
         saving.withPermit(
-          sql.withTransaction(write(sessionId, changes)).pipe(
-            Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
-            Effect.tap((change) => PubSub.publish(published, { sessionId, change })),
-            Effect.uninterruptible,
+          projects.savingSession(
+            sessionId,
+            sql.withTransaction(write(sessionId, changes)).pipe(
+              Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
+              Effect.tap((change) => PubSub.publish(published, { sessionId, change })),
+            ),
           ),
         );
 
@@ -442,6 +493,7 @@ export class SessionRecords extends Context.Service<
           UPDATE turns SET ended_at = ${now}, end_reason = 'hostStopped', end_message = NULL,
             stop_reason = NULL
           WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id`;
+        yield* keepRow(sessionId, [], turns.length > 0);
         return new SessionChange({
           number: yield* nextNumber(sessionId),
           items: yield* savedItems(
@@ -471,9 +523,11 @@ export class SessionRecords extends Context.Service<
         for (const { session_id } of yield* sessionsLeftOpen()) {
           const sessionId = SessionId.make(session_id);
           yield* saving.withPermit(
-            sql.withTransaction(closeSession(sessionId)).pipe(
-              Effect.tap((change) => PubSub.publish(published, { sessionId, change })),
-              Effect.uninterruptible,
+            projects.savingSession(
+              sessionId,
+              sql
+                .withTransaction(closeSession(sessionId))
+                .pipe(Effect.tap((change) => PubSub.publish(published, { sessionId, change }))),
             ),
           );
         }

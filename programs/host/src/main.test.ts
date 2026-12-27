@@ -1,7 +1,8 @@
 import { connectToHost } from "@dm-bench/core/client";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Data, Effect, FileSystem, Redacted } from "effect";
+import { WholeList } from "@dm-bench/core/shapes";
+import { Data, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -72,10 +73,10 @@ describe("the Host program", () => {
 
         // The Client stays connected while the Host is told to stop.
         const client = yield* connectToHost({ url, access: Redacted.make(access) });
-        const listed = yield* client.ListProjects();
+        const listed = yield* client.OpenList().pipe(Stream.runHead);
         const exitCode = yield* stop;
 
-        assert.deepStrictEqual(listed, []);
+        assert.deepStrictEqual(listed, Option.some(new WholeList({ projects: [] })));
         assert.isTrue(url.startsWith("ws://127.0.0.1:"));
         assert.isTrue(existsSync(join(home, ".dmbench", "dm-bench.sqlite")));
         assert.strictEqual(exitCode, 0);
@@ -90,7 +91,7 @@ describe("the Host program", () => {
         const { endInput, url } = yield* startProgram(home, ["--stop-when-input-ends"]);
 
         const client = yield* connectToHost({ url, access: Redacted.make(access) });
-        yield* client.ListProjects();
+        yield* client.OpenList().pipe(Stream.runHead);
         const exitCode = yield* endInput;
 
         assert.strictEqual(exitCode, 0);

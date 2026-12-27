@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Exit, FileSystem, Layer, Option, Redacted, Stream } from "effect";
+import { DateTime, Effect, Exit, FileSystem, Layer, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
@@ -25,12 +25,17 @@ import {
   HarnessDeclarations,
   HostRpcs,
   OtherKind,
+  ProjectAdded,
+  ProjectWithSessions,
   SessionId,
   SessionItemId,
   SessionSettings,
+  SessionStarted,
   SettingsOfSession,
   versionProtocol,
+  WholeList,
 } from "./shapes.ts";
+import type { ListUpdate } from "./shapes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -126,6 +131,16 @@ const tablesIn = (dataFolder: string) => {
   }
 };
 
+// The complete list, as the first update of a subscribe to it tells it.
+const wholeList = (client: HostClient) =>
+  client.OpenList().pipe(
+    Stream.runHead,
+    Effect.map((head) => {
+      const whole = Option.getOrThrow(head);
+      return whole._tag === "WholeList" ? whole.projects : assert.fail(`first came ${whole._tag}`);
+    }),
+  );
+
 const projectAndTwoSessions = (host: RunningHost) =>
   asClient(host, (client) =>
     Effect.gen(function* () {
@@ -173,10 +188,10 @@ describe("the Host", () => {
           ),
         );
         const restarted = yield* hostOn(dataFolder);
-        const listed = yield* asClient(restarted, (client) => client.ListProjects());
+        const listed = yield* asClient(restarted, wholeList);
 
         assert.strictEqual(session.projectId, project.id);
-        assert.strictEqual(session.newestChange, 0);
+        assert.isNull(session.title);
         assert.deepStrictEqual(
           listed.map(({ project, sessions }) => ({ project, sessions })),
           [{ project, sessions: [session] }],
@@ -191,7 +206,7 @@ describe("the Host", () => {
       const exit = yield* Effect.scoped(
         Effect.flatMap(
           connectToHost({ url: host.url, access: Redacted.make("not-the-access") }),
-          (client) => Effect.exit(client.ListProjects()),
+          (client) => Effect.exit(client.DescribeHost()),
         ),
       );
 
@@ -209,8 +224,8 @@ describe("the Host", () => {
           const refusing = yield* clientSendingAccess(host, "not-the-access");
           const accepting = yield* clientSendingAccess(host, Redacted.value(access));
           return [
-            yield* Effect.flip(refusing.ListProjects()),
-            yield* accepting.ListProjects(),
+            yield* Effect.flip(refusing.DescribeHost()),
+            yield* wholeList(accepting),
           ] as const;
         }),
       );
@@ -355,10 +370,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 12);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.11`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 12, which listed the Projects once and knew no list to subscribe to",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.12",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 13);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.12`,
         );
       }),
   );
@@ -373,7 +407,7 @@ describe("the Host", () => {
             "dm-bench.999",
             versionProtocol(connectionVersion),
           ]),
-          (client) => client.ListProjects(),
+          wholeList,
         ),
       );
 
@@ -407,7 +441,7 @@ describe("the Host", () => {
     Effect.gen(function* () {
       const host = yield* hostOn(yield* throwawayDataFolder, { modules: [] });
 
-      assert.deepStrictEqual(yield* asClient(host, (client) => client.ListProjects()), []);
+      assert.deepStrictEqual(yield* asClient(host, wholeList), []);
     }),
   );
 
@@ -429,7 +463,7 @@ describe("the Host", () => {
       assert.include(refused.message, `migration ${newerMigrations.length} "a-later-step"`);
       assert.isTrue(readFileSync(join(dataFolder, databaseFileName)).equals(before));
       const newer = yield* hostOn(dataFolder, { migrations: newerMigrations });
-      const listed = yield* asClient(newer, (client) => client.ListProjects());
+      const listed = yield* asClient(newer, wholeList);
       assert.deepStrictEqual(
         listed.map((entry) => entry.project),
         [project],
@@ -506,7 +540,7 @@ describe("the Host", () => {
   );
 
   it.effect(
-    "dates a new Session by its Host's clock and keeps the dates rising, also within one millisecond",
+    "dates a new Session's last activity by its Host's clock and keeps the dates rising, also within one millisecond",
     () =>
       Effect.gen(function* () {
         const host = yield* hostOn(yield* throwawayDataFolder);
@@ -526,18 +560,19 @@ describe("the Host", () => {
         const { later, listed } = yield* asClient(host, (client) =>
           Effect.gen(function* () {
             const later = yield* client.StartSession({ projectId: project.id });
-            return { later, listed: yield* client.ListProjects() };
+            return { later, listed: yield* wholeList(client) };
           }),
         );
-        const started = [...sameInstant, later].map((session) => session.changedAt);
+        const started = [...sameInstant, later];
 
         assert.deepStrictEqual(
-          started.map((date) => DateTime.toEpochMillis(date)),
+          started.map((session) => DateTime.toEpochMillis(session.lastActivity)),
           [0, 1, 2, 3_600_000],
         );
+        // The list holds each Project's Sessions with the newest activity first.
         assert.deepStrictEqual(
-          listed.flatMap((entry) => entry.sessions.map((session) => session.changedAt)),
-          started,
+          listed.flatMap((entry) => entry.sessions),
+          started.toReversed(),
         );
       }),
   );
@@ -569,13 +604,12 @@ describe("the Host", () => {
         }
         db.close();
 
-        const listed = yield* asClient(yield* hostOn(dataFolder), (client) =>
-          client.ListProjects(),
-        );
+        const listed = yield* asClient(yield* hostOn(dataFolder), wholeList);
         const byDate: ReadonlyArray<string> = listed
           .flatMap((entry) => entry.sessions)
           .toSorted(
-            (a, b) => DateTime.toEpochMillis(a.changedAt) - DateTime.toEpochMillis(b.changedAt),
+            (a, b) =>
+              DateTime.toEpochMillis(a.lastActivity) - DateTime.toEpochMillis(b.lastActivity),
           )
           .map((session) => session.id);
 
@@ -701,6 +735,31 @@ describe("the Host", () => {
   );
 });
 
+/**
+ * A Session as a DM Bench of the first `migrations` steps saved it, in a Project for `app`
+ * that such a DM Bench made: its id.
+ */
+const sessionSavedBy = (dataFolder: string, migrations: number) =>
+  Effect.gen(function* () {
+    const project = yield* Effect.scoped(
+      Effect.flatMap(
+        hostOn(dataFolder, { migrations: coreMigrations.slice(0, migrations) }),
+        (host) =>
+          asClient(host, (client) =>
+            client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
+          ),
+      ),
+    );
+    const sessionId = "a1000000-0000-4000-8000-000000000000";
+    const db = new DatabaseSync(join(dataFolder, databaseFileName));
+    db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, ?, 1)").run(
+      sessionId,
+      project.id,
+    );
+    db.close();
+    return sessionId;
+  });
+
 // What the Session is set to, as the first update of its own stream tells it.
 const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
@@ -811,15 +870,10 @@ describe("what a Session is set to", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const [, older] = yield* Effect.scoped(
-          Effect.flatMap(
-            hostOn(dataFolder, { migrations: coreMigrations.slice(0, 6) }),
-            projectAndTwoSessions,
-          ),
-        );
+        const older = yield* sessionSavedBy(dataFolder, 6);
 
         const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
-          settingsOf(client, SessionId.make(older ?? "")),
+          settingsOf(client, SessionId.make(older)),
         );
 
         assert.deepStrictEqual(
@@ -834,19 +888,215 @@ describe("what a Session is set to", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const [, older] = yield* Effect.scoped(
-          Effect.flatMap(
-            hostOn(dataFolder, { migrations: coreMigrations.slice(0, 7) }),
-            projectAndTwoSessions,
-          ),
-        );
+        const older = yield* sessionSavedBy(dataFolder, 7);
 
         const opened = yield* asClient(yield* hostOn(dataFolder), (client) =>
-          settingsOf(client, SessionId.make(older ?? "")),
+          settingsOf(client, SessionId.make(older)),
         );
 
         assert.deepStrictEqual(opened.settings.picks, {});
         assert.include(tablesIn(dataFolder), "harness_option_picks");
+      }),
+  );
+});
+
+// A Client that stays connected for the rest of the test.
+const connected = (host: RunningHost) =>
+  TestClock.withLive(connectToHost({ url: host.url, access }));
+
+/**
+ * A Client's subscription to the list, asked for what it received up to an update; it is
+ * subscribed once its complete list has arrived.
+ */
+const followList = Effect.fnUntraced(function* (client: HostClient) {
+  const received = yield* Queue.unbounded<ListUpdate>();
+  yield* client.OpenList().pipe(
+    Stream.runForEach((update) => Queue.offer(received, update)),
+    Effect.forkScoped,
+  );
+  const taken: Array<ListUpdate> = [];
+  const until = (done: (update: ListUpdate) => boolean) =>
+    Effect.gen(function* () {
+      for (;;) {
+        const update = yield* Queue.take(received);
+        taken.push(update);
+        if (done(update)) {
+          return [...taken];
+        }
+      }
+    });
+  yield* until((update) => update._tag === "WholeList");
+  return { until };
+});
+
+const startedRow = (id: string) => (update: ListUpdate) =>
+  update._tag === "SessionStarted" && update.row.id === id;
+
+describe("the list of Projects and Sessions", () => {
+  it.effect(
+    "gives the complete list first: every Project in the order added, each with its Sessions' rows, the newest activity first, and a Project without Sessions",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connected(yield* hostOn(yield* throwawayDataFolder));
+        const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const site = yield* client.ProjectForFolder({ folder: "/Users/someone/code/site" });
+        const empty = yield* client.ProjectForFolder({ folder: "/Users/someone/code/empty" });
+        const older = yield* client.StartSession({ projectId: app.id });
+        yield* TestClock.adjust("1 minute");
+        const ofSite = yield* client.StartSession({ projectId: site.id });
+        yield* TestClock.adjust("1 minute");
+        const newer = yield* client.StartSession({ projectId: app.id });
+
+        const listed = yield* wholeList(client);
+
+        assert.deepStrictEqual(listed, [
+          new ProjectWithSessions({ project: app, sessions: [newer, older] }),
+          new ProjectWithSessions({ project: site, sessions: [ofSite] }),
+          new ProjectWithSessions({ project: empty, sessions: [] }),
+        ]);
+        assert.deepStrictEqual(
+          [older, ofSite, newer].map((row) => [
+            row.title,
+            DateTime.toEpochMillis(row.lastActivity),
+          ]),
+          [
+            [null, 0],
+            [null, 60_000],
+            [null, 120_000],
+          ],
+        );
+      }),
+  );
+
+  it.effect(
+    "tells every subscribed Client a Project made for a folder and a Session started, in the order they were saved, and no second Project for a folder that is one",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const followers = [
+          yield* followList(yield* connected(host)),
+          yield* followList(yield* connected(host)),
+        ];
+        const client = yield* connected(host);
+
+        const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const inApp = yield* client.StartSession({ projectId: app.id });
+        const site = yield* client.ProjectForFolder({ folder: "/Users/someone/code/site" });
+        const appAgain = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app/" });
+        const inSite = yield* client.StartSession({ projectId: site.id });
+
+        assert.deepStrictEqual(appAgain, app);
+        for (const follower of followers) {
+          assert.deepStrictEqual(yield* follower.until(startedRow(inSite.id)), [
+            new WholeList({ projects: [] }),
+            new ProjectAdded({ project: app }),
+            new SessionStarted({ row: inApp }),
+            new ProjectAdded({ project: site }),
+            new SessionStarted({ row: inSite }),
+          ]);
+        }
+      }),
+  );
+
+  it.effect(
+    "gives the whole list again at a new subscribe after a lost connection, with what changed meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const before = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connected(yield* hostOn(dataFolder));
+            const follower = yield* followList(client);
+            const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+            const first = yield* client.StartSession({ projectId: app.id });
+            yield* follower.until(startedRow(first.id));
+            return { app, first };
+          }),
+        );
+        const back = yield* hostOn(dataFolder);
+        const second = yield* asClient(back, (client) =>
+          client.StartSession({ projectId: before.app.id }),
+        );
+
+        const again = yield* asClient(back, wholeList);
+
+        assert.deepStrictEqual(again, [
+          new ProjectWithSessions({ project: before.app, sessions: [second, before.first] }),
+        ]);
+      }),
+  );
+
+  it.effect(
+    "opens a Data Folder saved before Sessions had titles: each Session's first message, cut short, is its title, a Session without a message has none, and its last activity is when it last changed",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const app = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder, { migrations: coreMigrations.slice(0, 8) }), (host) =>
+            asClient(host, (client) =>
+              client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
+            ),
+          ),
+        );
+        // Three Sessions as a DM Bench of migration 8 saved them: with two messages, with one
+        // short message, and with none.
+        const saved = [
+          {
+            id: "a1000000-0000-4000-8000-000000000000",
+            changedAt: 5000,
+            messages: [
+              "Please   explain\n\tthe tea ceremony of Japan step by step, with its history and its tools.",
+              "And now in one sentence.",
+            ],
+          },
+          { id: "a2000000-0000-4000-8000-000000000000", changedAt: 9000, messages: [] },
+          {
+            id: "a3000000-0000-4000-8000-000000000000",
+            changedAt: 7000,
+            messages: ["Hello there"],
+          },
+        ];
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        for (const session of saved) {
+          db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, ?, ?)").run(
+            session.id,
+            app.id,
+            session.changedAt,
+          );
+          for (const [position, message] of session.messages.entries()) {
+            db.prepare(
+              `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
+               VALUES (?, ?, NULL, 'UserMessage', NULL, 'completed', ?, ?)`,
+            ).run(
+              session.id,
+              randomUUID(),
+              position,
+              JSON.stringify({ _tag: "UserMessage", text: message, sentBy: "window" }),
+            );
+          }
+        }
+        db.close();
+
+        const listed = yield* asClient(yield* hostOn(dataFolder), wholeList);
+
+        assert.deepStrictEqual(
+          listed.flatMap((entry) =>
+            entry.sessions.map((row) => [
+              row.id,
+              row.title,
+              DateTime.toEpochMillis(row.lastActivity),
+            ]),
+          ),
+          [
+            ["a2000000-0000-4000-8000-000000000000", null, 9000],
+            ["a3000000-0000-4000-8000-000000000000", "Hello there", 7000],
+            [
+              "a1000000-0000-4000-8000-000000000000",
+              "Please explain the tea ceremony of Japan step by s…",
+              5000,
+            ],
+          ],
+        );
       }),
   );
 });

@@ -14,6 +14,7 @@ import { text } from "@dm-bench/core/texts";
 import { Button } from "@dm-bench/ui/button";
 import { MessageScroller } from "@dm-bench/ui/message-scroller";
 import type {
+  ProjectId,
   RequestAnswer,
   SessionItem,
   SessionItemId,
@@ -201,12 +202,14 @@ const MessageBox = ({
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
-  // Starts a new Session in the open Session's Project and opens it, as the frame's control
-  // does; the frame says why when it did not happen.
+  // Starts a new Session in the open Session's Project and opens it, as the Project's control
+  // in the sidebar does; the frame says why when it did not happen.
   const startSession = Atom.keepAlive(
-    runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession), {
-      concurrent: false,
-    }),
+    runtime.fn(
+      (projectId: ProjectId) =>
+        Effect.flatMap(WindowClient, (window) => window.startSession(projectId)),
+      { concurrent: false },
+    ),
   );
 
   const SessionView = ({ open, harness }: MainViewProps) => {
@@ -218,7 +221,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const answerRequest = useAtomSet(atoms.answer, { mode: "promiseExit" });
     const newSession = useAtomSet(startSession);
     const actions: NoticeActions = {
-      startSession: () => newSession(),
+      startSession: () => newSession(open.project.ref.projectId),
       starting: AsyncResult.isWaiting(useAtomValue(startSession)),
     };
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);

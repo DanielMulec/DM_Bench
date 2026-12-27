@@ -179,6 +179,9 @@ export default defineConfig({
             // One time zone on every computer, so that a time of day the Window shows is the
             // same on every run; one without summer time, and far from UTC.
             provider: playwright({ contextOptions: { timezoneId: "Asia/Tokyo" } }),
+            // As wide as the Shell opens the Window, so that the sidebar and the main area
+            // stand side by side as they do there.
+            viewport: { width: 1100, height: 800 },
             instances: [{ browser: "chromium" }],
             commands: hostCommands,
           },

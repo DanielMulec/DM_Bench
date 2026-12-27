@@ -5,6 +5,8 @@
 import { Effect, Layer, Stream, SubscriptionRef } from "effect";
 import { Atom } from "effect/reactivity";
 
+import type { ProjectId } from "../shapes.ts";
+import type { SessionRef } from "./held.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
 import { connecting, WindowClient } from "./window.ts";
@@ -33,8 +35,17 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
         concurrent: false,
       }),
     ),
+    /** Starts a new Session in the Project and opens it. */
     startSession: Atom.keepAlive(
-      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.startSession), {
+      runtime.fn(
+        (projectId: ProjectId) =>
+          Effect.flatMap(WindowClient, (window) => window.startSession(projectId)),
+        { concurrent: false },
+      ),
+    ),
+    /** Opens a Session of the list in place of the open one; a later click wins. */
+    open: Atom.keepAlive(
+      runtime.fn((ref: SessionRef) => Effect.flatMap(WindowClient, (window) => window.open(ref)), {
         concurrent: false,
       }),
     ),

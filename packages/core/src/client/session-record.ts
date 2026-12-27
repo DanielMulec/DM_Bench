@@ -4,9 +4,10 @@
  * next one means something was missed, and the Session is opened afresh; so it is when the
  * connection to the Host was lost, once the connection is back.
  */
-import { Duration, Schedule, Stream } from "effect";
+import { Stream } from "effect";
 
 import type { SessionChange, SessionItem, SessionUpdate, Turn } from "../shapes.ts";
+import { whileConnectionLost } from "./connection.ts";
 
 export interface HeldRecord {
   /** The number of the newest change applied. */
@@ -41,23 +42,6 @@ type Step = { readonly _tag: "Held"; readonly held: HeldRecord } | { readonly _t
 
 const missed: Step = { _tag: "Missed" };
 
-/** How often a Client tries to open a Session again while its connection is lost. */
-const reopenInterval = Duration.millis(250);
-
-// The connection's own failure: the Host could not be reached, or the connection was lost.
-// A defect of the protocol, such as an answer that cannot be read, is no such failure.
-const isConnectionLost = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
-  "_tag" in error &&
-  error._tag === "RpcClientError" &&
-  "reason" in error &&
-  typeof error.reason === "object" &&
-  error.reason !== null &&
-  "_tag" in error.reason &&
-  typeof error.reason._tag === "string" &&
-  error.reason._tag.startsWith("Socket");
-
 /**
  * Follows a Session through `open`, which opens it on the Host: the record after the whole
  * Session and after each change. When a change is missed, the Session is opened afresh, and
@@ -66,12 +50,7 @@ const isConnectionLost = (error: unknown): boolean =>
  */
 export const followSession = <E, R>(
   open: Stream.Stream<SessionUpdate, E, R>,
-): Stream.Stream<HeldRecord, E, R> =>
-  appliedInOrder(open).pipe(
-    Stream.retry(
-      Schedule.spaced(reopenInterval).pipe(Schedule.while(({ input }) => isConnectionLost(input))),
-    ),
-  );
+): Stream.Stream<HeldRecord, E, R> => appliedInOrder(open).pipe(Stream.retry(whileConnectionLost));
 
 const appliedInOrder = <E, R>(
   open: Stream.Stream<SessionUpdate, E, R>,

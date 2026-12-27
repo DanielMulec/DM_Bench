@@ -18,9 +18,11 @@ import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
  * variants and their answers, version 11 the Harness Options: what the Harness Adapter
  * declares of them, the Session's picks, the Permission Modes the picks cannot run, and
  * picking, version 12 the Harness's Capabilities, a message sent into a running Turn, and the
- * refusal of a Slash Command while a Turn runs.
+ * refusal of a Slash Command while a Turn runs, version 13 the list of Projects and Sessions
+ * as a subscription of its own, in place of the one-time listing, with each Session's title
+ * and last activity.
  */
-export const connectionVersion = 12;
+export const connectionVersion = 13;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -632,13 +634,83 @@ export class HostDescription extends Schema.Class<
   harness: Schema.NullOr(HarnessDescription),
 }) {}
 
+/**
+ * A Session's row in the list of Projects and Sessions: light, and drawn without any Session
+ * Item.
+ */
+export class SessionRow extends Schema.Class<SessionRow, { readonly brand: unique symbol }>(
+  "SessionRow",
+)({
+  id: SessionId,
+  projectId: ProjectId,
+  /**
+   * The Session's title, its name, or null while it has none, as before its first message;
+   * the interface has its own words for a Session without one.
+   */
+  title: Schema.NullOr(Schema.String),
+  /**
+   * The latest of when the Session was started, when the user last sent a message in it and
+   * when its newest Turn ended, by the Host's clock. The Host keeps these dates rising, so
+   * that of two Sessions the one with the later activity always has the later date.
+   */
+  lastActivity: Schema.DateTimeUtcFromMillis,
+}) {}
+
+/** A Project with the rows of its Sessions, the one with the newest activity first. */
 export class ProjectWithSessions extends Schema.Class<
   ProjectWithSessions,
   { readonly brand: unique symbol }
 >("ProjectWithSessions")({
   project: Project,
-  sessions: Schema.Array(Session),
+  sessions: Schema.Array(SessionRow),
 }) {}
+
+/** The complete list of Projects and Sessions, every Project in the order it was added. */
+export class WholeList extends Schema.TaggedClass<WholeList, { readonly brand: unique symbol }>()(
+  "WholeList",
+  {
+    projects: Schema.Array(ProjectWithSessions),
+  },
+) {}
+
+/** A change of the list: a Project was made for a folder. */
+export class ProjectAdded extends Schema.TaggedClass<
+  ProjectAdded,
+  { readonly brand: unique symbol }
+>()("ProjectAdded", {
+  project: Project,
+}) {}
+
+/** A change of the list: a Session was started, with its first row. */
+export class SessionStarted extends Schema.TaggedClass<
+  SessionStarted,
+  { readonly brand: unique symbol }
+>()("SessionStarted", {
+  row: SessionRow,
+}) {}
+
+/** A change of the list: a Session's row changed, sent as the whole row. */
+export class SessionRowChanged extends Schema.TaggedClass<
+  SessionRowChanged,
+  { readonly brand: unique symbol }
+>()("SessionRowChanged", {
+  row: SessionRow,
+}) {}
+
+/** A change of the list of Projects and Sessions, in the order it was saved. */
+export type ListChange = ProjectAdded | SessionStarted | SessionRowChanged;
+
+/**
+ * What subscribing to the list streams: the complete list first, which replaces what the
+ * Client held, then every later change in the order it was saved.
+ */
+export const ListUpdate = Schema.Union([
+  WholeList,
+  ProjectAdded,
+  SessionStarted,
+  SessionRowChanged,
+]);
+export type ListUpdate = typeof ListUpdate.Type;
 
 export class AccessRefused extends Schema.TaggedError<
   AccessRefused,
@@ -751,7 +823,9 @@ export class Access extends RpcMiddleware.Service<Access>()("dm-bench/core/Acces
 
 export const HostRpcs = RpcGroup.make(
   Rpc.make("DescribeHost", { success: HostDescription }),
-  Rpc.make("ListProjects", { success: Schema.Array(ProjectWithSessions) }),
+  // The complete list of Projects and Sessions, then every later change of it in the order it
+  // was saved. It is not continued from a number: a Client subscribes anew and gets it whole.
+  Rpc.make("OpenList", { success: ListUpdate, stream: true }),
   // The Project for a folder named by its absolute path on the Host machine, made if the
   // folder is no Project yet. A relative path is refused.
   Rpc.make("ProjectForFolder", {
@@ -761,7 +835,7 @@ export const HostRpcs = RpcGroup.make(
   }),
   Rpc.make("StartSession", {
     payload: { projectId: ProjectId },
-    success: Session,
+    success: SessionRow,
     error: ProjectNotFound,
   }),
   // The whole Session as saved, then every later saved change in order.

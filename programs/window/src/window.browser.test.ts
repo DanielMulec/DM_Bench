@@ -173,10 +173,17 @@ const askHost = <A, E>(host: RunningHost, ask: (client: HostClient) => Effect.Ef
     ),
   );
 
+// The complete list, as the Host tells it at a subscribe.
+const listOf = async (host: RunningHost) => {
+  const head = await askHost(host, (client) => client.OpenList().pipe(Stream.runHead));
+  return head._tag === "Some" && head.value._tag === "WholeList" ? head.value.projects : [];
+};
+
+// Each Project's folder with the ids of its Sessions, the oldest activity first.
 const sessionsOf = async (host: RunningHost) =>
-  (await askHost(host, (client) => client.ListProjects())).map(({ project, sessions }) => ({
+  (await listOf(host)).map(({ project, sessions }) => ({
     folder: project.folder,
-    sessions: sessions.map((session) => session.id),
+    sessions: sessions.map((session) => session.id).toReversed(),
   }));
 
 const hostIdOf = async (host: RunningHost) =>
@@ -197,11 +204,20 @@ const addressOf = (hostId: string, sessionId: string) =>
 const app = "/Users/someone/code/app";
 const site = "/Users/someone/code/site";
 
+// Picks a folder with the control of the empty state, or, once there is a Project, of the
+// sidebar.
 const pickFolderIn = (window: FrameLocator) =>
   window.getByRole("button", { name: text("frame.pickFolder") }).click();
 
 const openProjectIn = (window: FrameLocator) =>
   window.getByRole("heading", { name: text("frame.openProject") });
+
+const sidebarIn = (window: FrameLocator) =>
+  window.getByRole("navigation", { name: text("frame.sidebar") });
+
+// The control in the sidebar that starts a new Session in the Project of that folder's name.
+const newSessionIn = (window: FrameLocator, project: string) =>
+  sidebarIn(window).getByRole("button", { name: text("frame.newSessionIn", { project }) });
 
 describe("the Window", () => {
   it("shows the empty state with one offer, picking a folder, when the Host has no Project", async () => {
@@ -295,7 +311,7 @@ describe("the Window", () => {
     expect(await sessionsOf(host)).toEqual([]);
   });
 
-  it("starts another Session in the open Project with the control for a new Session, and opens it", async () => {
+  it("starts another Session in the open Project with the Project's control for a new Session, and opens it", async () => {
     const host = await startHost();
     const { address, window } = openWindow();
     shell.picks = [app];
@@ -303,7 +319,7 @@ describe("the Window", () => {
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
     const first = address();
 
-    await window.getByRole("button", { name: text("frame.newSession") }).click();
+    await newSessionIn(window, "app").click();
 
     await expect.poll(address).not.toBe(first);
     const projects = await sessionsOf(host);
@@ -421,22 +437,41 @@ const sessionInWindow = async (options?: HostOptions, height?: number) => {
   const sessionId = () => sessionIdIn(opened.address());
   // With no Harness, or one that is missing, no recording plays.
   if (options?.recording !== null && options?.harnessMissing !== true) {
-    const settings = await commands.recordedSettings(options?.recording);
-    // A pick is taken once the Harness has said what it can be set to.
-    if (Object.keys(settings.picks).length > 0) {
-      await untilDeclared(host, sessionId());
-    }
-    await askHost(host, (client) =>
-      client.ChangeSessionSettings({ sessionId: sessionId(), ...settings }),
-    );
-    await expect.element(permissionModeIn(opened.window)).toHaveValue(settings.permissionMode);
+    await setAsRecorded(host, sessionId(), opened.window, options?.recording);
   }
-  /** Moves the Host's clock in steps of 100 ms until `done` holds of the Session as saved. */
-  const playUntil = async (
-    done: (saved: NonNullable<Awaited<ReturnType<typeof savedSession>>>) => boolean,
-    onStep: (
-      saved: NonNullable<Awaited<ReturnType<typeof savedSession>>>,
-    ) => Promise<void> = async () => {},
+  return { host, ...opened, sessionId, playUntil: playUntilIn(host, sessionId) };
+};
+
+type SavedSession = NonNullable<Awaited<ReturnType<typeof savedSession>>>;
+
+/**
+ * Sets a Session to the mode the recording was made in, as another Client sets it, so that
+ * the recording plays, and waits until the Window shows it so.
+ */
+const setAsRecorded = async (
+  host: RunningHost,
+  sessionId: SessionId,
+  window: FrameLocator,
+  recording?: string,
+) => {
+  const settings = await commands.recordedSettings(recording);
+  // A pick is taken once the Harness has said what it can be set to.
+  if (Object.keys(settings.picks).length > 0) {
+    await untilDeclared(host, sessionId);
+  }
+  await askHost(host, (client) => client.ChangeSessionSettings({ sessionId, ...settings }));
+  await expect.element(permissionModeIn(window)).toHaveValue(settings.permissionMode);
+};
+
+/**
+ * Moves the Host's clock in steps of 100 ms until `done` holds of the Session as saved, and
+ * after each step hands the Session as saved to `onStep`.
+ */
+const playUntilIn =
+  (host: RunningHost, sessionId: () => SessionId) =>
+  async (
+    done: (saved: SavedSession) => boolean,
+    onStep: (saved: SavedSession) => Promise<void> = async () => {},
   ) => {
     for (;;) {
       const saved = await savedSession(host, sessionId());
@@ -450,8 +485,6 @@ const sessionInWindow = async (options?: HostOptions, height?: number) => {
       }
     }
   };
-  return { host, ...opened, sessionId, playUntil };
-};
 
 // What the Session is set to, with what is declared, as the Host tells it now.
 const settingsTold = async (host: RunningHost, sessionId: SessionId) => {
@@ -1587,7 +1620,7 @@ describe("the Permission Mode and Plan in the message box", () => {
     await expect.element(permissionModeIn(window)).toHaveValue("acceptEdits");
     await expect.element(planSwitchIn(window)).toBeChecked();
 
-    await window.getByRole("button", { name: text("frame.newSession") }).click();
+    await newSessionIn(window, "app").click();
     await expect.poll(() => sessionIdIn(address())).not.toBe(picked);
     await expect.element(permissionModeIn(window)).toHaveValue("fullAccess");
     await expect.element(planSwitchIn(window)).not.toBeChecked();
@@ -1923,5 +1956,193 @@ describe("a message sent into a running Turn", () => {
     await expect
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(2);
+  });
+});
+
+/**
+ * The Projects the sidebar shows, in its order: each by its folder's name, with the full path
+ * on hover, and the ids of its Sessions in their order.
+ */
+const sidebarOf = (all: (selector: string) => ReadonlyArray<Element>) =>
+  all("[data-project]").map((project) => {
+    const label = project.querySelector("span");
+    return {
+      name: label?.textContent,
+      path: label?.getAttribute("title"),
+      sessions: [...project.querySelectorAll<HTMLElement>("[data-session]")].map(
+        (row) => row.dataset["session"],
+      ),
+    };
+  });
+
+// A Session's row in the sidebar: its title and whether it is marked as open.
+const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: string) => {
+  const row = all(`[data-session="${sessionId}"]`)[0];
+  return row === undefined
+    ? undefined
+    : { title: row.textContent, open: row.getAttribute("aria-current") === "page" };
+};
+
+// The open Session's title above the main area.
+const headIn = (window: FrameLocator) => window.getByRole("heading", { level: 1 });
+
+// The first message cut short, as a title: its whitespace collapsed, cut to 50 characters
+// with an ellipsis.
+const cutShort = (message: string) => {
+  const collapsed = message.replaceAll(/\s+/gu, " ").trim();
+  return collapsed.length <= 50 ? collapsed : `${collapsed.slice(0, 50).trimEnd()}…`;
+};
+
+describe("the sidebar", () => {
+  it("shows the Projects by their folders' names with the full path on hover, each with its Sessions, the newest activity first, and the order holds still while an answer streams", async () => {
+    const host = await startHost();
+    const [inApp, inSite, newer] = await startSessions(host, [app, site, app]);
+    const { all, shownAnswer, window } = openWindow(
+      addressOf(await hostIdOf(host), inApp?.id ?? ""),
+    );
+    await setAsRecorded(host, inApp?.id ?? SessionId.make(""), window);
+
+    await expect
+      .poll(() => sidebarOf(all))
+      .toEqual([
+        { name: "app", path: app, sessions: [newer?.id, inApp?.id] },
+        { name: "site", path: site, sessions: [inSite?.id] },
+      ]);
+    await sendIn(window, await commands.recordedMessage());
+
+    // The message is the newest activity of its Project.
+    await expect.poll(() => sidebarOf(all)[0]?.sessions).toEqual([inApp?.id, newer?.id]);
+    const orders: Array<ReadonlyArray<string | undefined>> = [];
+    await playUntilIn(host, () => inApp?.id ?? SessionId.make(""))(turnEnded, async (saved) => {
+      if (answerArriving(saved)) {
+        await expect.poll(shownAnswer).not.toBeNull();
+        orders.push(sidebarOf(all).flatMap((project) => project.sessions));
+      }
+    });
+    expect(orders.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(orders.map((order) => order.join()))).toEqual(
+      new Set([[inApp?.id, newer?.id, inSite?.id].join()]),
+    );
+  });
+
+  it("opens a Session with a click, with its whole Session Record, marks it as the open one, and shows it again after a reload", async () => {
+    const { address, all, items, playUntil, reload, sessionId, window } = await sessionInWindow();
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+    await playUntil(turnEnded);
+    await expect.element(answerIn(window)).toBeVisible();
+    const answered = sessionId();
+    const before = items();
+    await newSessionIn(window, "app").click();
+    await expect.poll(() => sessionIdIn(address())).not.toBe(answered);
+    const other = sessionIdIn(address());
+    await expect.poll(items).toEqual([]);
+
+    await sidebarIn(window)
+      .getByRole("link", { name: cutShort(message) })
+      .click();
+
+    await expect.element(answerIn(window)).toBeVisible();
+    await expect.poll(items).toEqual(before);
+    expect(sessionIdIn(address())).toBe(answered);
+    expect(rowIn(all, answered)?.open).toBe(true);
+    expect(rowIn(all, other)?.open).toBe(false);
+    await reload();
+    await expect.element(answerIn(window)).toBeVisible();
+    await expect.poll(() => rowIn(all, answered)?.open).toBe(true);
+    expect(sessionIdIn(address())).toBe(answered);
+    expect(items()).toEqual(before);
+  });
+
+  it("starts a new Session with its Project's control, opens it and shows it at once as New Session; after its first message the row and the head show the message cut short", async () => {
+    const { address, all, host, window } = await sessionInWindow();
+    const first = sessionIdIn(address());
+
+    await newSessionIn(window, "app").click();
+
+    await expect.poll(() => sessionIdIn(address())).not.toBe(first);
+    const started = sessionIdIn(address());
+    expect(rowIn(all, started)).toEqual({ title: text("frame.untitled"), open: true });
+    await expect.element(headIn(window)).toHaveTextContent(text("frame.untitled"));
+    expect(sidebarOf(all)[0]?.sessions).toEqual([started, first]);
+    await setAsRecorded(host, started, window);
+    const message = await commands.recordedMessage();
+    await sendIn(window, message);
+
+    await expect.poll(() => rowIn(all, started)?.title).toBe(cutShort(message));
+    await expect.element(headIn(window)).toHaveTextContent(cutShort(message));
+    const [project] = await listOf(host);
+    expect(project?.sessions.find((row) => row.id === started)?.title).toBe(cutShort(message));
+    expect(rowIn(all, first)?.title).toBe(text("frame.untitled"));
+  });
+
+  it("adds a picked folder's Project and its new Session without a reload, and gives a folder that is already a Project a new Session and no second Project", async () => {
+    await startHost();
+    const { address, all, window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+    await expect.poll(() => sidebarOf(all).length).toBe(1);
+
+    shell.picks = [site];
+    await sidebarIn(window)
+      .getByRole("button", { name: text("frame.pickFolder") })
+      .click();
+
+    await expect
+      .poll(() => sidebarOf(all).map(({ name, sessions }) => [name, sessions.length]))
+      .toEqual([
+        ["app", 1],
+        ["site", 1],
+      ]);
+    expect(rowIn(all, sessionIdIn(address()))?.open).toBe(true);
+    expect(sidebarOf(all)[1]?.sessions).toEqual([sessionIdIn(address())]);
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    shell.picks = [app];
+    await pickFolderIn(window);
+    await expect
+      .poll(() => sidebarOf(all).map(({ name, sessions }) => [name, sessions.length]))
+      .toEqual([
+        ["app", 2],
+        ["site", 1],
+      ]);
+    expect(sidebarOf(all)[0]?.sessions[0]).toBe(sessionIdIn(address()));
+    expect(rowIn(all, sessionIdIn(address()))?.open).toBe(true);
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+  });
+
+  it("says in the main area that a Session can be picked or started when a Project has none open, shows a Session another Client starts without a reload, and the list as the Host holds it once a lost connection is back", async () => {
+    const host = await startHost();
+    const project = await askHost(host, (client) => client.ProjectForFolder({ folder: app }));
+    const { all, window } = openWindow();
+
+    await expect.element(window.getByText(text("frame.noSessionOpen"))).toBeVisible();
+    expect(sidebarOf(all)).toEqual([{ name: "app", path: app, sessions: [] }]);
+    const started = await askHost(host, (client) => client.StartSession({ projectId: project.id }));
+    await expect.poll(() => sidebarOf(all)[0]?.sessions).toEqual([started.id]);
+    expect(rowIn(all, started.id)).toEqual({ title: text("frame.untitled"), open: false });
+    await expect.element(window.getByText(text("frame.noSessionOpen"))).toBeVisible();
+
+    await commands.stopHost(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    const meanwhile = await askHost(back, (client) =>
+      client.StartSession({ projectId: project.id }),
+    );
+
+    await expect
+      .poll(() => sidebarOf(all)[0]?.sessions, { timeout: 10_000 })
+      .toEqual([meanwhile.id, started.id]);
+  });
+
+  it("shows the empty state of a first start, with no sidebar, when the Host has no Project", async () => {
+    await startHost();
+
+    const { window } = openWindow();
+
+    await expect.element(window.getByText(text("frame.emptyState.title"))).toBeVisible();
+    expect(sidebarIn(window).query()).toBeNull();
   });
 });

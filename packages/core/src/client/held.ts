@@ -1,10 +1,11 @@
 /**
  * What a Client holds about Projects and Sessions, filed under the Host it came from: the
- * Host's id together with the item's id (ADR 0018).
+ * Host's id together with the item's id (ADR 0018). It is the list of Projects and Sessions
+ * as the Host tells it: whole at every subscribe, then changed by each change of the list.
  */
 import { DateTime, Option } from "effect";
 
-import type { HostId, ProjectId, ProjectWithSessions, Session, SessionId } from "../shapes.ts";
+import type { HostId, ListUpdate, ProjectId, SessionId, SessionRow } from "../shapes.ts";
 
 export interface ProjectRef {
   readonly hostId: HostId;
@@ -21,13 +22,17 @@ export interface HeldProject {
   readonly folder: string;
 }
 
+/** A Session's row as the Client holds it. */
 export interface HeldSession {
   readonly ref: SessionRef;
   readonly project: ProjectRef;
-  readonly changedAt: DateTime.Utc;
+  /** The Session's title, or null while it has none. */
+  readonly title: string | null;
+  readonly lastActivity: DateTime.Utc;
 }
 
 export interface Held {
+  /** The Projects, in the order they were added. */
   readonly projects: ReadonlyMap<string, HeldProject>;
   readonly sessions: ReadonlyMap<string, HeldSession>;
 }
@@ -51,40 +56,76 @@ export const heldProjectOf = (
   project: { readonly id: ProjectId; readonly folder: string },
 ): HeldProject => ({ ref: { hostId, projectId: project.id }, folder: project.folder });
 
-/** A Session as a Host reported it, filed under that Host. */
-export const heldSessionOf = (hostId: HostId, session: Session): HeldSession => ({
-  ref: { hostId, sessionId: session.id },
-  project: { hostId, projectId: session.projectId },
-  changedAt: session.changedAt,
+/** A Session's row as a Host reported it, filed under that Host. */
+export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => ({
+  ref: { hostId, sessionId: row.id },
+  project: { hostId, projectId: row.projectId },
+  title: row.title,
+  lastActivity: row.lastActivity,
 });
 
-/** Replaces what is held of one Host with what that Host listed, leaving other Hosts' items. */
-export const holdListing = (
-  held: Held,
-  hostId: HostId,
-  listing: ReadonlyArray<ProjectWithSessions>,
-): Held => {
-  const projects = listing.map(({ project }) => heldProjectOf(hostId, project));
-  const sessions = listing.flatMap(({ sessions }) =>
-    sessions.map((session) => heldSessionOf(hostId, session)),
-  );
-  return {
-    projects: new Map([
-      ...withoutHost(held.projects, hostId),
-      ...projects.map((project) => [projectKey(project.ref), project] as const),
-    ]),
-    sessions: new Map([
-      ...withoutHost(held.sessions, hostId),
-      ...sessions.map((session) => [sessionKey(session.ref), session] as const),
-    ]),
-  };
-};
-
-/** Adds or replaces one Project and one of its Sessions. */
-export const holdSession = (held: Held, project: HeldProject, session: HeldSession): Held => ({
+/** Holds a Project; one already held keeps its place. */
+const holdProject = (held: Held, project: HeldProject): Held => ({
+  ...held,
   projects: new Map([...held.projects, [projectKey(project.ref), project]]),
+});
+
+/** Holds a Session's row, in place of the one held before. */
+const holdRow = (held: Held, session: HeldSession): Held => ({
+  ...held,
   sessions: new Map([...held.sessions, [sessionKey(session.ref), session]]),
 });
+
+/**
+ * What is held with an update of a Host's list applied: the complete list replaces what was
+ * held of that Host, and leaves other Hosts' items; a change adds or replaces its item.
+ */
+export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held => {
+  switch (update._tag) {
+    case "WholeList":
+      return {
+        projects: new Map([
+          ...withoutHost(held.projects, hostId),
+          ...update.projects.map(({ project }) => {
+            const entry = heldProjectOf(hostId, project);
+            return [projectKey(entry.ref), entry] as const;
+          }),
+        ]),
+        sessions: new Map([
+          ...withoutHost(held.sessions, hostId),
+          ...update.projects.flatMap(({ sessions }) =>
+            sessions.map((row) => {
+              const entry = heldSessionOf(hostId, row);
+              return [sessionKey(entry.ref), entry] as const;
+            }),
+          ),
+        ]),
+      };
+    case "ProjectAdded":
+      return holdProject(held, heldProjectOf(hostId, update.project));
+    case "SessionStarted":
+    case "SessionRowChanged":
+      return holdRow(held, heldSessionOf(hostId, update.row));
+  }
+};
+
+/**
+ * Holds a Session, and the Project, that the Host answered with, unless the list has already
+ * told them, so that the list's own, maybe later, row is never replaced by an older one.
+ */
+export const holdAnswered = (
+  held: Held,
+  answered: { readonly session: HeldSession; readonly project?: HeldProject },
+): Held => {
+  const { project, session } = answered;
+  const withProject =
+    project === undefined || held.projects.has(projectKey(project.ref))
+      ? held
+      : holdProject(held, project);
+  return withProject.sessions.has(sessionKey(session.ref))
+    ? withProject
+    : holdRow(withProject, session);
+};
 
 export const heldSession = (held: Held, ref: SessionRef): Option.Option<HeldSession> =>
   Option.fromUndefinedOr(held.sessions.get(sessionKey(ref)));
@@ -92,14 +133,37 @@ export const heldSession = (held: Held, ref: SessionRef): Option.Option<HeldSess
 export const heldProject = (held: Held, ref: ProjectRef): Option.Option<HeldProject> =>
   Option.fromUndefinedOr(held.projects.get(projectKey(ref)));
 
-/** The Session of one Host that changed last, if that Host has any. */
+const newestFirst = (a: HeldSession, b: HeldSession): number =>
+  DateTime.toEpochMillis(b.lastActivity) - DateTime.toEpochMillis(a.lastActivity);
+
+/** The Session of one Host with the newest activity, if that Host has any. */
 export const latestSession = (held: Held, hostId: HostId): Option.Option<HeldSession> =>
-  [...held.sessions.values()]
-    .filter((session) => session.ref.hostId === hostId)
-    .reduce<Option.Option<HeldSession>>(
-      (latest, session) =>
-        Option.isSome(latest) && DateTime.isGreaterThan(latest.value.changedAt, session.changedAt)
-          ? latest
-          : Option.some(session),
-      Option.none(),
-    );
+  Option.fromUndefinedOr(
+    [...held.sessions.values()]
+      .filter((session) => session.ref.hostId === hostId)
+      .toSorted(newestFirst)[0],
+  );
+
+/** A Project with its Sessions, as the sidebar lists them. */
+export interface ListedProject {
+  readonly project: HeldProject;
+  /** The Project's Sessions, the one with the newest activity first. */
+  readonly sessions: ReadonlyArray<HeldSession>;
+}
+
+/** One Host's Projects in the order they were added, each with its Sessions, newest first. */
+export const listedProjects = (held: Held, hostId: HostId): ReadonlyArray<ListedProject> => {
+  const sessions = [...held.sessions.values()].toSorted(newestFirst);
+  return [...held.projects.values()].flatMap((project) =>
+    project.ref.hostId === hostId
+      ? [
+          {
+            project,
+            sessions: sessions.filter(
+              (session) => projectKey(session.project) === projectKey(project.ref),
+            ),
+          },
+        ]
+      : [],
+  );
+};

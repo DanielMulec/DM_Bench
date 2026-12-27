@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { randomUUID } from "node:crypto";
 
+import { firstTitle } from "../titles.ts";
 import type { Migration } from "./database.ts";
 
 export const coreMigrations: ReadonlyArray<Migration> = [
@@ -160,6 +161,39 @@ export const coreMigrations: ReadonlyArray<Migration> = [
           PRIMARY KEY (session_id, harness, option)
         ) STRICT
       `;
+    }),
+  },
+  {
+    id: 9,
+    name: "session-titles-and-activity",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // A Session's title, null while it has none; when it was started and its last activity,
+      // in milliseconds since 1970.
+      yield* sql`ALTER TABLE sessions ADD COLUMN title TEXT`;
+      yield* sql`ALTER TABLE sessions ADD COLUMN started_at INTEGER NOT NULL DEFAULT 0`;
+      yield* sql`ALTER TABLE sessions ADD COLUMN last_activity INTEGER NOT NULL DEFAULT 0`;
+      // A Session from before was started when its first Turn started, or, without one, when
+      // it last changed; its last activity is when it last changed.
+      yield* sql`
+        UPDATE sessions SET last_activity = changed_at,
+          started_at = COALESCE(
+            (SELECT MIN(t.started_at) FROM turns t WHERE t.session_id = sessions.id),
+            changed_at)
+      `;
+      // Its title is its first message, cut short; a Session without a message has none.
+      const firsts = yield* sql<{ readonly id: string; readonly message: string | null }>`
+        SELECT s.id, (SELECT json_extract(i.content, '$.text') FROM session_items i
+          WHERE i.session_id = s.id AND i.kind = 'UserMessage' ORDER BY i.position LIMIT 1)
+          AS message
+        FROM sessions s
+      `;
+      for (const { id, message } of firsts) {
+        const title = typeof message === "string" ? firstTitle(message) : null;
+        if (title !== null) {
+          yield* sql`UPDATE sessions SET title = ${title} WHERE id = ${id}`;
+        }
+      }
     }),
   },
 ];

@@ -34,7 +34,13 @@ import {
   UsageLimit,
   UserMessage,
 } from "@dm-bench/core/shapes";
-import type { RequestAnswer, SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
+import type {
+  ListUpdate,
+  RequestAnswer,
+  SessionId,
+  SessionItem,
+  SessionUpdate,
+} from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -3719,6 +3725,140 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
 
         assert.strictEqual(whole.turns[0]?.end?.reason, "hostStopped");
         assert.strictEqual(whole.items.find((item) => item.id === secondId)?.closing, "cancelled");
+      }),
+  );
+});
+
+/**
+ * A Client's subscription to the list of Projects and Sessions, asked for what it received up
+ * to an update; it is subscribed once its complete list has arrived.
+ */
+const followList = Effect.fnUntraced(function* (client: HostClient) {
+  const received = yield* Queue.unbounded<ListUpdate>();
+  yield* client.OpenList().pipe(
+    Stream.runForEach((update) => Queue.offer(received, update)),
+    Effect.forkScoped,
+  );
+  const until = (done: (update: ListUpdate) => boolean) =>
+    Effect.gen(function* () {
+      const taken: Array<ListUpdate> = [];
+      for (;;) {
+        const update = yield* Queue.take(received);
+        taken.push(update);
+        if (done(update)) {
+          return taken;
+        }
+      }
+    });
+  yield* until((update) => update._tag === "WholeList");
+  /**
+   * What arrived from now on up to a Project made for a folder of its own, which every
+   * change saved before it arrives ahead of.
+   */
+  const allSoFar = Effect.gen(function* () {
+    const fence = yield* client.ProjectForFolder({
+      folder: `/Users/someone/fence/${randomUUID()}`,
+    });
+    const taken = yield* until(
+      (update) => update._tag === "ProjectAdded" && update.project.id === fence.id,
+    );
+    return taken.slice(0, -1);
+  });
+  return { until, allSoFar };
+});
+
+// The rows of the Session that the list's changes carry, in their order.
+const rowsOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
+  updates.flatMap((update) =>
+    (update._tag === "SessionStarted" || update._tag === "SessionRowChanged") &&
+    update.row.id === sessionId
+      ? [
+          {
+            tag: update._tag,
+            title: update.row.title,
+            at: DateTime.toEpochMillis(update.row.lastActivity),
+          },
+        ]
+      : [],
+  );
+
+// The first message cut short, as a title: its whitespace collapsed, cut to 50 characters
+// with an ellipsis.
+const cutShort = (message: string) => {
+  const collapsed = message.replaceAll(/\s+/gu, " ").trim();
+  return collapsed.length <= 50 ? collapsed : `${collapsed.slice(0, 50).trimEnd()}…`;
+};
+
+describe("the list of Projects and Sessions with the Claude Code Harness Adapter", () => {
+  it.effect(
+    "a Session's first message gives it its title, cut short, with the message's save, and moves its last activity; nothing is told while the answer streams, and the Turn's end moves it again",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const list = yield* followList(client);
+        yield* TestClock.adjust("1 second");
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        const started = yield* list.allSoFar;
+        yield* TestClock.adjust("1 second");
+
+        yield* send(client, sessionId);
+        const atMessage = yield* list.allSoFar;
+        const steps = yield* playToTheEnd(client, sessionId, follower);
+        const atEnd = yield* list.allSoFar;
+        const whole = yield* wholeOf(client, sessionId);
+
+        const title = cutShort(recorded.message);
+        const end = whole.turns[0]?.end;
+        assert.isAbove(recorded.message.length, 50);
+        assert.strictEqual(title.length, 51);
+        assert.deepStrictEqual(rowsOf(sessionId, started), [
+          { tag: "SessionStarted", title: null, at: 1000 },
+        ]);
+        assert.deepStrictEqual(rowsOf(sessionId, atMessage), [
+          { tag: "SessionRowChanged", title, at: 2000 },
+        ]);
+        assert.isTrue(streamingAnswer(steps));
+        // Of everything the list was told from the message to the Turn's end, only the end.
+        const endedAt = end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at);
+        assert.strictEqual(atEnd.length, 1);
+        assert.deepStrictEqual(rowsOf(sessionId, atEnd), [
+          { tag: "SessionRowChanged", title, at: endedAt },
+        ]);
+        assert.isAbove(endedAt, 2000);
+      }),
+  );
+
+  it.effect(
+    "a message sent into a running Turn moves the last activity and leaves the title as the first message gave it",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: messageIntoTurn }),
+        );
+        const list = yield* followList(client);
+        const [first = ""] = recordedMessages(messageIntoTurn);
+
+        const { follower, sessionId } = yield* sentIntoTurn(client, messageIntoTurn, toolRunning);
+        const sentAt = yield* Clock.currentTimeMillis;
+        const untilSecond = yield* list.allSoFar;
+        yield* playToTheEnd(client, sessionId, follower);
+        const atEnd = yield* list.allSoFar;
+
+        const rows = rowsOf(sessionId, [...untilSecond, ...atEnd]);
+        assert.deepStrictEqual(
+          rows.map(({ tag, title }) => [tag, title]),
+          [
+            ["SessionStarted", null],
+            ["SessionRowChanged", cutShort(first)],
+            ["SessionRowChanged", cutShort(first)],
+            ["SessionRowChanged", cutShort(first)],
+          ],
+        );
+        const [, atFirst, atSecond, atTurnEnd] = rows.map(({ at }) => at);
+        assert.isAbove(atSecond ?? 0, atFirst ?? 0);
+        assert.strictEqual(atSecond, sentAt);
+        assert.isAbove(atTurnEnd ?? 0, atSecond ?? 0);
       }),
   );
 });

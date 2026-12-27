@@ -197,7 +197,7 @@ export const startHost = Effect.fn("startHost")(function* (
       const settings = yield* Settings;
       return HostRpcs.of({
         DescribeHost: () => identity.describe,
-        ListProjects: () => projects.list,
+        OpenList: () => projects.openList,
         ProjectForFolder: ({ folder }) => projects.forFolder(folder),
         StartSession: ({ projectId }) => projects.startSession(projectId),
         OpenSession: ({ sessionId }) => records.open(sessionId),
