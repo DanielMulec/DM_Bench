@@ -1,8 +1,3 @@
-/**
- * shadcn/ui's Button on Base UI, in the Base UI style of variant A of the session view's
- * prototype: a primary, an outline, a secondary, a ghost, a destructive and a link look, in
- * text sizes and in square icon sizes.
- */
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva } from "class-variance-authority";
 import type { VariantProps } from "class-variance-authority";
@@ -47,6 +42,11 @@ const buttonVariants = cva(
 export type ButtonProps = Omit<ButtonPrimitive.Props, "className"> &
   VariantProps<typeof buttonVariants> & { readonly className?: string };
 
+/**
+ * shadcn/ui's Button on Base UI, in the Base UI style of variant A of the session view's
+ * prototype: a primary, an outline, a secondary, a ghost, a destructive and a link look, in
+ * text sizes and in square icon sizes.
+ */
 export const Button = ({ className, variant, size, ...props }: ButtonProps) => (
   <ButtonPrimitive
     data-slot="button"
