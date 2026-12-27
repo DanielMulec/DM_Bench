@@ -256,16 +256,12 @@ export interface JourneyOptions {
   /** Done once the first Turn has ended, before the second message is sent. */
   readonly betweenTurns?: (between: BetweenTurns) => Effect.Effect<void>;
   /**
-   * Stops the Host once the answer to the last message streams, and then starts a Host again
-   * on the same Data Folder to read the Session as it holds it.
+   * What cuts the last Turn once its answer streams, if anything: `stopHost` stops the Host
+   * and then starts a Host again on the same Data Folder to read the Session as it holds it;
+   * `delete` writes a file of the Project's own into the scratch folder before the first
+   * message, deletes the Session, and reads what the Host holds of it before the Host stops.
    */
-  readonly stopHostDuringLastTurn?: boolean;
-  /**
-   * Writes a file of the Project's own into the scratch folder before the first message, and
-   * deletes the Session once the answer to the last message streams, then reads what the
-   * Host holds of it before the Host stops.
-   */
-  readonly deleteDuringLastTurn?: boolean;
+  readonly cutLastTurn?: "stopHost" | "delete";
   /**
    * Once the last Turn has ended, waits for the title Claude Code makes for the first message
    * before the Host stops: until the list tells the Session a second title after the first
@@ -302,7 +298,7 @@ export interface JourneyResult {
    * still run, wherever they now hang, and any `claude` process still below this one.
    */
   readonly leftAfterStop: ReadonlyArray<string>;
-  /** With `stopHostDuringLastTurn`, the Session as the Host started again holds it. */
+  /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
   /** What the Session was set to once its last Turn had ended; none once it was deleted. */
   readonly settingsAfter: SessionSettings | undefined;
@@ -317,7 +313,7 @@ export interface JourneyResult {
   readonly inWorkingFolder: ReadonlyArray<string>;
   /** What the scratch folder held as each reply was given, in the order of the replies. */
   readonly inWorkingFolderAtReplies: ReadonlyArray<ReadonlyArray<string>>;
-  /** With `deleteDuringLastTurn`, what was seen of the delete. */
+  /** With `cutLastTurn: "delete"`, what was seen of the delete. */
   readonly deleted: DeleteSeen | undefined;
 }
 
@@ -327,8 +323,11 @@ interface DeleteSeen {
   readonly runningAtDelete: ReadonlyArray<string>;
   /** Of those, the ones that still ran once the Host answered the delete. */
   readonly leftAtAnswer: ReadonlyArray<string>;
-  /** Whether the list, at a subscribe after the delete, still held the Session. */
-  readonly listed: boolean;
+  /**
+   * Whether the list, at a subscribe after the delete, still held the Session; undefined when
+   * it did not begin with the whole list.
+   */
+  readonly listed: boolean | undefined;
   /** What opening the Session answered after the delete: its error's tag, or that it opened. */
   readonly opened: string;
 }
@@ -434,10 +433,11 @@ const deleteNow = Effect.fnUntraced(function* (client: HostClient, sessionId: Se
   yield* client.DeleteSession({ sessionId });
   const leftAtAnswer = stillRunning(runningAtDelete);
   const whole = yield* client.OpenList().pipe(Stream.runHead);
+  // Undefined when the list did not begin with the whole list, which tells nothing.
   const listed =
-    Option.isSome(whole) &&
-    whole.value._tag === "WholeList" &&
-    whole.value.projects.some(({ sessions }) => sessions.some((row) => row.id === sessionId));
+    Option.isSome(whole) && whole.value._tag === "WholeList"
+      ? whole.value.projects.some(({ sessions }) => sessions.some((row) => row.id === sessionId))
+      : undefined;
   const opened = yield* client
     .OpenSession({ sessionId })
     .pipe(
@@ -478,7 +478,7 @@ const replyTo = (
 
 /**
  * Sends each message in the Session once the Turn before has ended, and follows the Session
- * until the last Turn ended, or with `stopHostDuringLastTurn` until its answer streams. With
+ * until the last Turn ended, or with `cutLastTurn` until its answer streams. With
  * `stopFirstTurn`, it stops the first Turn once its answer streams.
  */
 const sendEach = Effect.fnUntraced(function* (
@@ -529,8 +529,7 @@ const sendEach = Effect.fnUntraced(function* (
     const sendInto = index === 0 ? options.sendWhileRunning : undefined;
     const stopAfterSending = sendInto?.thenStop === true;
     // The last Turn is cut once its answer streams, by the Host's stop or by a delete.
-    const cutWhileStreaming =
-      last && (options.stopHostDuringLastTurn === true || options.deleteDuringLastTurn === true);
+    const cutWhileStreaming = last && options.cutLastTurn !== undefined;
     let stopped = false;
     const answered = new Set<SessionItemId>();
     // Answers each Harness Request that is open, once, with the next reply.
@@ -623,7 +622,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       JSON.stringify({ permissions: { ask: options.askRules } }),
     );
   }
-  if (options.deleteDuringLastTurn === true) {
+  if (options.cutLastTurn === "delete") {
     writeFileSync(join(workingFolder, projectsOwnFile), "The Project's own notes.\n");
   }
   const access = Redacted.make(randomBytes(24).toString("base64url"));
@@ -685,7 +684,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
         yield* rows.awaitTitle();
       }
       const deleted =
-        options.deleteDuringLastTurn === true ? yield* deleteNow(client, session.id) : undefined;
+        options.cutLastTurn === "delete" ? yield* deleteNow(client, session.id) : undefined;
       // A deleted Session has no settings left to read.
       const settingsAfter =
         deleted === undefined
@@ -707,7 +706,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
     ...new Set([...stillRunning(sent.runningDuringTurn), ...claudeProcesses()]),
   ];
   const afterRestart =
-    options.stopHostDuringLastTurn === true
+    options.cutLastTurn === "stopHost"
       ? yield* Effect.scoped(
           Effect.gen(function* () {
             const host = yield* hostOn;

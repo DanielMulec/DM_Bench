@@ -326,8 +326,20 @@ export class Projects extends Context.Service<
         return project;
       });
 
+      // A new random id that no deleted Session had: the id of a deleted Session is never used
+      // again.
+      const freshSessionId = Effect.gen(function* () {
+        for (;;) {
+          const id = SessionId.make(randomUUID());
+          const marked = yield* sql<{ readonly id: string }>`
+            SELECT id FROM deleted_sessions WHERE id = ${id}`;
+          if (marked.length === 0) {
+            return id;
+          }
+        }
+      });
+
       const startSession = Effect.fn("Projects.startSession")(function* (projectId: ProjectId) {
-        const id = SessionId.make(randomUUID());
         const now = yield* Clock.currentTimeMillis;
         // The Project is looked for under the list's lock, where the Session is saved. A new
         // Session's dates are the Host's clock, or one millisecond after the latest date when
@@ -337,13 +349,14 @@ export class Projects extends Context.Service<
             return yield* new ProjectNotFound({ projectId });
           }
           const insert = sql.withTransaction(
-            Effect.andThen(
-              sql`INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity)
+            Effect.gen(function* () {
+              const id = yield* freshSessionId;
+              yield* sql`INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity)
                   VALUES (${id}, ${projectId},
                     MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1),
-                    ${now}, ${risingLastActivity(sql, now)})`,
-              Effect.map(rowById(id), Option.getOrThrow),
-            ),
+                    ${now}, ${risingLastActivity(sql, now)})`;
+              return Option.getOrThrow(yield* rowById(id));
+            }),
           );
           return toRow(yield* Effect.orDie(insert));
         });

@@ -193,6 +193,8 @@ export class Settings extends Context.Service<
             ),
         });
 
+      // The settings and the picks are read in one transaction, so that a delete never falls
+      // between the two.
       const of = (sessionId: SessionId) =>
         Effect.gen(function* () {
           const row = yield* settingsRow(sessionId);
@@ -207,7 +209,7 @@ export class Settings extends Context.Service<
               picks,
             }),
           );
-        }).pipe(Effect.orDie);
+        }).pipe(sql.withTransaction, Effect.orDie);
 
       const declarations = Effect.map(Ref.get(kept), (answer) => declarationsOf(fixed, answer));
 

@@ -453,22 +453,19 @@ export class WindowClient extends Context.Service<
       );
 
       // Opens the Session, holding with it what `hold` adds to what is held, and names it in
-      // the address and keeps it in the browser storage once it is open.
+      // the address and keeps it in the browser storage once it is open. A Session that is not
+      // held then, as one the list told gone while the open waited its turn, is not opened.
       const show = (ref: SessionRef, hold: (held: Held) => Held = (held) => held) =>
         changeOpen(
-          SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] =>
-            current._tag === "Connected"
-              ? [
-                  true,
-                  {
-                    ...current,
-                    held: hold(current.held),
-                    open: Option.some(ref),
-                    refusal: Option.none(),
-                  },
-                ]
-              : [false, current],
-          ),
+          SubscriptionRef.modify(state, (current): readonly [boolean, WindowState] => {
+            if (current._tag !== "Connected") {
+              return [false, current];
+            }
+            const held = hold(current.held);
+            return Option.isSome(heldSession(held, ref))
+              ? [true, { ...current, held, open: Option.some(ref), refusal: Option.none() }]
+              : [false, { ...current, held }];
+          }),
           (shown) => (shown ? Option.some(Option.some(ref)) : Option.none()),
         );
 

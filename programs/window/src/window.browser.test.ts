@@ -68,6 +68,10 @@ const shell: {
   showing: Promise<void>;
   /** Whether the page's browser storage can be neither read nor written. */
   storageBreaks: boolean;
+  /** What the folder picker waits on before it answers. */
+  picking: Promise<void>;
+  /** How many times the page asked the folder picker. */
+  pickerAsked: number;
 } = {
   host: undefined,
   picks: [],
@@ -78,6 +82,8 @@ const shell: {
   clicking: new Set(),
   showing: Promise.resolve(),
   storageBreaks: false,
+  picking: Promise.resolve(),
+  pickerAsked: 0,
 };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
@@ -107,6 +113,8 @@ const standIn: ShellChannel = {
     return { url: shell.host.url, access: shell.host.access };
   },
   pickFolder: async () => {
+    shell.pickerAsked += 1;
+    await shell.picking;
     if (shell.pickerBreaks) {
       throw new Error("The picker broke.");
     }
@@ -163,6 +171,8 @@ afterEach(async () => {
   shell.storageBreaks = false;
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
+  shell.picking = Promise.resolve();
+  shell.pickerAsked = 0;
   await commands.endHosts();
 });
 
@@ -2768,14 +2778,17 @@ const hostHolds = async (host: RunningHost, sessionId: string) =>
 
 /**
  * Moves the Host's clock in steps of 100 ms until the sidebar shows the Session's row no
- * more, as when its delete waits for its Turn to stop.
+ * more, as when its delete waits for its Turn to stop, for at most a minute on the clock.
  */
 const untilRowGone = async (
   host: RunningHost,
   all: (selector: string) => ReadonlyArray<Element>,
   sessionId: string,
 ) => {
-  while (rowIn(all, sessionId) !== undefined) {
+  for (let step = 0; rowIn(all, sessionId) !== undefined; step += 1) {
+    if (step === 600) {
+      throw new Error(`The row of ${sessionId} was still there after a minute on the clock.`);
+    }
     await commands.advanceClock(host.url, 100);
     await askHost(host, (client) => client.DescribeHost());
   }
@@ -2914,6 +2927,42 @@ describe("deleting a Session", () => {
     expect(window.getByRole("alert").query()).toBeNull();
     expect(window.getByRole("alertdialog").query()).toBeNull();
     expect(shell.notifications).toEqual([]);
+  });
+
+  it("does not open a Session that another Client deleted while the click on it waited its turn behind the folder picker", async () => {
+    const { address, all, host, sessionId, window } = await sessionInWindow();
+    const kept = sessionId();
+    const [project] = await listOf(host);
+    if (project === undefined) {
+      throw new Error("The Host has no Project for app.");
+    }
+    const doomed = await askHost(host, (client) =>
+      client.StartSession({ projectId: project.project.id }),
+    );
+    await renamedByHost(host, all, doomed.id, "Soon deleted");
+    await renamedByHost(host, all, kept, "Kept open");
+    const picker = Promise.withResolvers<void>();
+    shell.picking = picker.promise;
+    await pickFolderIn(window);
+    await expect
+      .element(sidebarIn(window).getByRole("button", { name: text("frame.pickFolder") }))
+      .toBeDisabled();
+
+    await rowNamed(window, "Soon deleted").click();
+    await askHost(host, (client) => client.DeleteSession({ sessionId: doomed.id }));
+    await expect.poll(() => rowIn(all, doomed.id)).toBeUndefined();
+    picker.resolve();
+
+    // A second pick, which waits its turn behind the click, tells when the click was taken.
+    const pickButton = sidebarIn(window).getByRole("button", { name: text("frame.pickFolder") });
+    await expect.element(pickButton).toBeEnabled();
+    const askedBefore = shell.pickerAsked;
+    await pickButton.click();
+    await expect.poll(() => shell.pickerAsked).toBe(askedBefore + 1);
+    await expect.element(pickButton).toBeEnabled();
+    expect(sessionIdIn(address())).toBe(kept);
+    await expect.element(headIn(window)).toHaveTextContent("Kept open");
+    expect(rowIn(all, kept)?.open).toBe(true);
   });
 
   it("a delete that does not reach the Host leaves the row as it was, and the frame says why", async () => {

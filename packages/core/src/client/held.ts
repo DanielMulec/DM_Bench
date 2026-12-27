@@ -57,9 +57,19 @@ export interface Held {
    */
   readonly answered: ReadonlyMap<string, HeldProject>;
   readonly sessions: ReadonlyMap<string, HeldSession>;
+  /**
+   * The Sessions the list told gone, which an answer of the Host from before, as to a
+   * Session's start, never brings back.
+   */
+  readonly gone: ReadonlySet<string>;
 }
 
-export const nothingHeld: Held = { projects: new Map(), answered: new Map(), sessions: new Map() };
+export const nothingHeld: Held = {
+  projects: new Map(),
+  answered: new Map(),
+  sessions: new Map(),
+  gone: new Set(),
+};
 
 const filedUnder = (hostId: HostId, id: string): string => `${hostId}/${id}`;
 
@@ -124,6 +134,7 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
       return {
         projects,
         answered: stillAnswered(held.answered, projects),
+        gone: held.gone,
         sessions: new Map([
           ...withoutHost(held.sessions, hostId),
           ...update.projects.flatMap(({ sessions }) =>
@@ -145,14 +156,19 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
       return holdRow(held, heldSessionOf(hostId, update.row));
     case "SessionGone": {
       const gone = sessionKey({ hostId, sessionId: update.sessionId });
-      return { ...held, sessions: new Map([...held.sessions].filter(([key]) => key !== gone)) };
+      return {
+        ...held,
+        sessions: new Map([...held.sessions].filter(([key]) => key !== gone)),
+        gone: new Set([...held.gone, gone]),
+      };
     }
   }
 };
 
 /**
  * Holds a Session, and the Project, that the Host answered with, unless the list has already
- * told them, so that the list's own, maybe later, row is never replaced by an older one. Such
+ * told them, or told the Session gone, so that the list's own, maybe later, row is never
+ * replaced by an older one. Such
  * a Project waits apart until the list tells it, so that it never takes the place of a
  * Project the Host added before it.
  */
@@ -167,7 +183,8 @@ export const holdAnswered = (
     held.answered.has(projectKey(project.ref))
       ? held
       : { ...held, answered: new Map([...held.answered, [projectKey(project.ref), project]]) };
-  return withProject.sessions.has(sessionKey(session.ref))
+  return withProject.sessions.has(sessionKey(session.ref)) ||
+    withProject.gone.has(sessionKey(session.ref))
     ? withProject
     : holdRow(withProject, session);
 };
@@ -181,21 +198,20 @@ export const heldProject = (held: Held, ref: ProjectRef): Option.Option<HeldProj
 const newestFirst = (a: HeldSession, b: HeldSession): number =>
   DateTime.toEpochMillis(b.lastActivity) - DateTime.toEpochMillis(a.lastActivity);
 
+// Of the Sessions held that `counts`, the one with the newest activity.
+const newestOf = (
+  held: Held,
+  counts: (session: HeldSession) => boolean,
+): Option.Option<HeldSession> =>
+  Option.fromUndefinedOr([...held.sessions.values()].filter(counts).toSorted(newestFirst)[0]);
+
 /** The Session of one Host with the newest activity, if that Host has any. */
 export const latestSession = (held: Held, hostId: HostId): Option.Option<HeldSession> =>
-  Option.fromUndefinedOr(
-    [...held.sessions.values()]
-      .filter((session) => session.ref.hostId === hostId)
-      .toSorted(newestFirst)[0],
-  );
+  newestOf(held, (session) => session.ref.hostId === hostId);
 
 /** The Session of the Project with the newest activity, if the Project has any. */
 const latestSessionIn = (held: Held, project: ProjectRef): Option.Option<HeldSession> =>
-  Option.fromUndefinedOr(
-    [...held.sessions.values()]
-      .filter((session) => projectKey(session.project) === projectKey(project))
-      .toSorted(newestFirst)[0],
-  );
+  newestOf(held, (session) => projectKey(session.project) === projectKey(project));
 
 /**
  * The Session that is open once the list changed what is held: the one open before, unless

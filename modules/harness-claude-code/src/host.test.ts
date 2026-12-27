@@ -5787,18 +5787,28 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
 
 /**
  * Moves the clock in steps of 100 milliseconds, each after a round trip to the Host, until
- * the fiber is done; how long that took on the clock.
+ * the fiber is done, for at most a minute on the clock; how long that took.
  */
 const untilDone = Effect.fnUntraced(function* (
   client: HostClient,
   fiber: Fiber.Fiber<unknown, unknown>,
 ) {
   const started = yield* Clock.currentTimeMillis;
-  while (fiber.pollUnsafe() === undefined) {
+  for (let step = 0; fiber.pollUnsafe() === undefined; step += 1) {
+    if (step === 600) {
+      return assert.fail("The fiber was not done within a minute on the clock.");
+    }
     yield* TestClock.adjust("100 millis");
     yield* client.DescribeHost();
   }
   return (yield* Clock.currentTimeMillis) - started;
+});
+
+/** Makes round trips to the Host, with the clock standing still, until `done` holds. */
+const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
+  while (!done()) {
+    yield* client.DescribeHost();
+  }
 });
 
 // The tables of the Core's database that hold a Session's rows, with the column naming it.
@@ -5848,12 +5858,12 @@ const listChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>)
 const listHolds = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
-    Effect.map(
-      (head) =>
-        Option.isSome(head) &&
-        head.value._tag === "WholeList" &&
-        head.value.projects.some(({ sessions }) => sessions.some((row) => row.id === sessionId)),
-    ),
+    Effect.map((head) => {
+      const whole = Option.getOrThrow(head);
+      return whole._tag === "WholeList"
+        ? whole.projects.some(({ sessions }) => sessions.some((row) => row.id === sessionId))
+        : assert.fail(`The list began with ${whole._tag}.`);
+    }),
   );
 
 // What a request came to: done, or the tag of its failure with its reason, if it has one.
@@ -6161,9 +6171,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
         // The delete has begun once it told Claude Code to stop; the clock stands still so far.
-        while (!watched.happened.includes("interrupt")) {
-          yield* client.DescribeHost();
-        }
+        yield* untilSeen(client, () => watched.happened.includes("interrupt"));
         yield* TestClock.adjust("9999 millis");
         yield* client.DescribeHost();
         const before = deleting.pollUnsafe();
@@ -6179,6 +6187,107 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         assert.deepStrictEqual(endedThen, ["stopped"]);
         assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
         assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "a Turn a message started while the Turn before it still stopped its Claude Code never starts Claude Code once the delete, waiting a limited time for both, has removed the Session",
+    () =>
+      Effect.gen(function* () {
+        // The first Turn's Claude Code ends only once the gate opens, after the delete.
+        const firstEnds = yield* Deferred.make<void>();
+        const watched = watchedSdk(endingWhenTold(replayRecording(secondTurn), firstEnds));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
+        );
+        const { sessionId } = yield* firstOfTwoTurns(client);
+        // The second Turn is saved and waits for the first to have stopped its Claude Code.
+        yield* send(client, sessionId, secondOfTwo);
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDone(client, deleting);
+        const queriesAtTheAnswer = watched.ended.length;
+        yield* Deferred.succeed(firstEnds, undefined);
+        yield* TestClock.adjust("1 minute");
+        yield* client.DescribeHost();
+
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
+        assert.strictEqual(queriesAtTheAnswer, 1);
+        assert.deepStrictEqual(watched.ended, ["stopped"]);
+        assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "a delete goes on to its end when its Client goes away after it began, and a second delete while the first waits for the Turn to stop waits for it; the list tells the Session gone once",
+    () =>
+      Effect.gen(function* () {
+        const watched = watchedSdk(deafToStop(replayRecording(plainTextAnswer)));
+        const host = yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk });
+        const client = yield* connect(host);
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        // The first delete's Client goes away once the delete told Claude Code to stop.
+        const going = yield* Scope.make();
+        const leaving = yield* connect(host).pipe(Scope.provide(going));
+        const first = yield* Effect.forkChild(leaving.DeleteSession({ sessionId }));
+        yield* untilSeen(client, () => watched.happened.includes("interrupt"));
+        yield* Scope.close(going, Exit.void);
+        const second = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* TestClock.adjust("1 second");
+        yield* client.DescribeHost();
+        const secondThen = second.pollUnsafe();
+        const heldThen = yield* listHolds(client, sessionId);
+        yield* untilDone(client, second);
+        yield* TestClock.adjust("1 minute");
+        const told = yield* list.allSoFar;
+
+        assert.isTrue(Exit.isFailure(yield* Fiber.await(first)));
+        assert.isUndefined(secondThen);
+        assert.isTrue(heldThen);
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(second)));
+        assert.deepStrictEqual(watched.happened, ["interrupt", "query ended"]);
+        assert.deepStrictEqual(
+          listChangesOf(sessionId, told).filter((change) => change === "SessionGone"),
+          ["SessionGone"],
+        );
+        assert.isFalse(yield* listHolds(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "the Host's stop while a delete waits for the Turn to stop ends the delete within the Host's limit; the Session is not deleted, and at the next start its Turn is cut",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const toldToStop = yield* Deferred.make<void>();
+        const watched = watchedSdk(neverStopping(replayRecording(plainTextAnswer), toldToStop));
+        const run = yield* Scope.make();
+        const client = yield* connect(
+          yield* hostOn(dataFolder, { sdk: watched.sdk }).pipe(Scope.provide(run)),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilSeen(client, () => watched.happened.includes("interrupt"));
+
+        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+        yield* Deferred.await(toldToStop);
+        yield* TestClock.adjust("10 seconds");
+        const stopped = yield* Fiber.await(stopping);
+        const deleted = yield* Fiber.await(deleting);
+        const back = yield* connect(yield* hostOn(dataFolder));
+
+        assert.isTrue(Exit.isSuccess(stopped));
+        assert.isTrue(Exit.isFailure(deleted));
+        assert.isTrue(yield* listHolds(back, sessionId));
+        assert.strictEqual((yield* wholeOf(back, sessionId)).turns[0]?.end?.reason, "hostStopped");
       }),
   );
 });

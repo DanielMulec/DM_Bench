@@ -229,14 +229,14 @@ interface LastTurn {
   stopping: boolean;
 }
 
-// Hands the user's stop to the Turn, once: from then on it takes no answer and no message.
+// Hands the user's stop to the Turn, once, in one step: from then on it takes no answer and
+// no message.
 const stopOnce = (last: LastTurn) =>
-  Effect.suspend(() => {
-    if (last.stopping) {
-      return Effect.void;
+  Effect.sync(() => {
+    if (!last.stopping) {
+      last.stopping = true;
+      Queue.offerUnsafe(last.inputs, { _tag: "StopTurn" });
     }
-    last.stopping = true;
-    return Queue.offer(last.inputs, { _tag: "StopTurn" }).pipe(Effect.asVoid);
   });
 
 /** What a delete waits for, of what the Session runs as it begins. */
@@ -249,7 +249,9 @@ interface RunningForSession {
   readonly naming: Fiber.Fiber<void> | undefined;
 }
 
-const endOf = ({ naming, titleCall, turn }: RunningForSession): Effect.Effect<void> =>
+// Ends the title call, and waits for it, for the Turn to end with what its Harness Adapter ran
+// and for the name write.
+const endRunning = ({ naming, titleCall, turn }: RunningForSession): Effect.Effect<void> =>
   Effect.all(
     [
       ...(turn === undefined ? [] : [Fiber.await(turn.fiber)]),
@@ -382,11 +384,14 @@ export class Sending extends Context.Service<
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
-     * Deletes the Session: from its start on, the Session takes no message and is answered
-     * as one the Host does not have; its running Turn is stopped, its title call ended, and
-     * once they and its name write are done, or the Host's limit for them is up, it is removed
-     * as `SessionRecords.remove` does. It runs to its end, also when its Client goes away. A
-     * second delete waits for the first; a Session the Host does not have is left alone.
+     * Deletes the Session: from its start on, a message, an answer and a change of what it is
+     * set to are refused as for a Session the Host does not have, and no Turn and no name write
+     * of it starts; its running Turn is stopped, its title call ended, and once they and its
+     * name write are done, or the Host's limit for them is up, it is removed as
+     * `SessionRecords.remove` does. A rename and a telling that it was seen, which change its
+     * row alone, still reach it until it is removed. It runs to its end, also when its Client
+     * goes away. A second delete waits for the first; a Session the Host does not have is left
+     * alone.
      */
     readonly delete: (sessionId: SessionId) => Effect.Effect<void>;
   }
@@ -682,10 +687,16 @@ export class Sending extends Context.Service<
             return nameWhenQuiet(sessionId);
           }),
         );
+        // A Turn that waited for the one before it starts its Harness only while the Session is
+        // still here, as read under the permit where a delete begins: a delete that began
+        // meanwhile leaves it nothing to run, also once it has removed the Session.
+        const runIfHere = Effect.flatMap(taking.withPermit(sessionHere(sessionId)), (here) =>
+          Option.isSome(here) ? started.run : Effect.void,
+        );
         const fiber = yield* FiberSet.run(
           running,
           Effect.andThen(
-            before === undefined ? started.run : Effect.andThen(Fiber.await(before), started.run),
+            before === undefined ? started.run : Effect.andThen(Fiber.await(before), runIfHere),
             afterTurn,
           ),
         );
@@ -788,7 +799,7 @@ export class Sending extends Context.Service<
       // the Session then; nothing that a Turn reports later is saved for it.
       const removeOnceStopped = (sessionId: SessionId, runningThen: RunningForSession) =>
         Effect.gen(function* () {
-          const stopped = yield* Effect.timeoutOption(endOf(runningThen), stopGrace);
+          const stopped = yield* Effect.timeoutOption(endRunning(runningThen), stopGrace);
           if (Option.isNone(stopped)) {
             yield* Effect.logWarning(
               "The deleted Session's Harness Adapter did not stop what it ran in time; the Session is removed all the same.",

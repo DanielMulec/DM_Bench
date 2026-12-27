@@ -812,7 +812,7 @@ const program = Effect.gen(function* () {
     }),
   );
   const stopped = yield* Effect.scoped(
-    liveJourney(agentSdk, longTask, { stopHostDuringLastTurn: true }),
+    liveJourney(agentSdk, longTask, { cutLastTurn: "stopHost" }),
   );
   const stoppedTurn = yield* Effect.scoped(
     liveJourney(agentSdk, stoppedTask, { stopFirstTurn: true }),
@@ -839,9 +839,7 @@ const program = Effect.gen(function* () {
     }),
   );
   const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
-  const deleted = yield* Effect.scoped(
-    liveJourney(agentSdk, longTask, { deleteDuringLastTurn: true }),
-  );
+  const deleted = yield* Effect.scoped(liveJourney(agentSdk, longTask, { cutLastTurn: "delete" }));
   const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
