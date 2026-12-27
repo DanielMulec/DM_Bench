@@ -53,7 +53,6 @@ const overTheLineLimit = [
 ];
 const commentsNotYetCleanInCore: ReadonlyArray<string> = [
   "packages/core/src/database/migrations.ts",
-  "packages/core/src/turns.ts",
 ];
 const commentsNotYetCleanInHarness: ReadonlyArray<string> = [
   "modules/harness-*/scripts/cut-journey.ts",
