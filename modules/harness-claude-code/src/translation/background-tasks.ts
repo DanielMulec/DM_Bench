@@ -340,7 +340,7 @@ export class BackgroundTasks {
     this.#waitWhenQuiet();
   }
 
-  /** Ends the wait numbered `wait` at its time, unless it has ended, and every notice owed. */
+  /** While the wait numbered `wait` is still the current one, ends it and every notice owed. */
   waitOver(wait: number): ReadonlyArray<HarnessReport> {
     if (this.#waiting === wait) {
       this.#waiting = null;

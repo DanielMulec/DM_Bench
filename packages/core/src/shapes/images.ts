@@ -16,12 +16,13 @@ export const isImageId = Schema.is(ImageId);
 export const ImageType = Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export type ImageType = typeof ImageType.Type;
 
-/** An image the Host stored, with its type as its bytes tell it and its size in bytes. */
 export class StoredImage extends Schema.Class<StoredImage, { readonly brand: unique symbol }>(
   "StoredImage",
 )({
   id: ImageId,
+  /** As its bytes tell it. */
   type: ImageType,
+  /** In bytes. */
   size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 }) {}
 

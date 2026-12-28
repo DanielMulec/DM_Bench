@@ -10,16 +10,15 @@ import { HarnessRequest } from "./requests.ts";
 export const ItemClosing = Schema.Literals(["completed", "failed", "interrupted", "cancelled"]);
 export type ItemClosing = typeof ItemClosing.Type;
 
-/**
- * A message the user sent, with the access that sent it. Its text is empty for a message of
- * images alone, and its images are in the order they were attached.
- */
 export class UserMessage extends Schema.TaggedClass<
   UserMessage,
   { readonly brand: unique symbol }
 >()("UserMessage", {
+  /** Empty for a message of images alone. */
   text: Schema.String,
+  /** The access that sent it. */
   sentBy: Schema.String,
+  /** In the order they were attached. */
   images: Schema.Array(StoredImage).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
     Schema.withConstructorDefault(Effect.succeed([])),
@@ -114,14 +113,15 @@ export class TodoList extends Schema.TaggedClass<TodoList, { readonly brand: uni
 
 /**
  * The Harness compacted its conversation: it replaced what came before with a summary of its own.
- * The tokens it held before and after are null where the Harness does not say them.
  */
 export class Compaction extends Schema.TaggedClass<Compaction, { readonly brand: unique symbol }>()(
   "Compaction",
   {
     /** Whether the user's command compacted it, or the Harness did by itself. */
     by: Schema.Literals(["user", "harness"]),
+    /** Null where the Harness does not say it. */
     tokensBefore: Schema.NullOr(Schema.Int),
+    /** Null where the Harness does not say it. */
     tokensAfter: Schema.NullOr(Schema.Int),
   },
 ) {}

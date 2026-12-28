@@ -134,7 +134,8 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
   );
   const foldersRunIn = new Map<string, Set<string | undefined>>();
   const titlesKept = new Map<string, string>();
-  // A query resumes at the id a user's message was handed in under (`slash-rename.jsonl`, #72).
+  // Where a recorded query resumed at a handed-in message, the playback resumes it at the id the
+  // test handed that message in under (`slash-rename.jsonl`, #72).
   const handedInAs = new Map<string, string>();
   const asPlayed = (start: QueryStart): QueryStart =>
     start.resumeSessionAt === null

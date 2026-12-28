@@ -11,8 +11,7 @@ const inProgressOrElseFirstOpen = (todos: ReadonlyArray<Todo>): Todo | undefined
 
 /**
  * The Session's todo list, docked above the message box while a todo of it is not done, folded
- * at first to the current todo and how many are done. `active` tells whether a Turn runs in the
- * Session, and `under` whether it stands under another line of the dock.
+ * at first to the current todo and how many are done.
  */
 export const TodoDock = ({
   todos,
@@ -22,9 +21,11 @@ export const TodoDock = ({
   under,
 }: {
   readonly todos: ReadonlyArray<Todo>;
+  /** Whether a Turn runs in the Session. */
   readonly active: boolean;
   readonly open: boolean;
   readonly onOpen: (open: boolean) => void;
+  /** Whether it stands under another line of the dock. */
   readonly under: boolean;
 }) => {
   const current = inProgressOrElseFirstOpen(todos);

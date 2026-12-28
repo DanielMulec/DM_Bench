@@ -10,8 +10,8 @@ const pause = Duration.toMillis(Duration.minutes(5));
 export interface TimeoutStreaks {
   /**
    * Whether a first Snapshot may be tried in the folder at `now`, counting it as tried if so: not
-   * while two or more in a row timed out, the last of them or the last let through less than 5
-   * minutes ago. Once the pause is over, one is let through, and the others wait 5 minutes more.
+   * while two or more in a row timed out, the last of them or the last let through under 5 minutes
+   * ago. Past the pause, one is let through, and the rest wait 5 minutes more unless it finishes.
    */
   readonly mayTry: (folder: string, now: number) => boolean;
   readonly timedOut: (folder: string, now: number) => void;

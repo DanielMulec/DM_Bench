@@ -35,14 +35,16 @@ export interface MessageImage {
   readonly bytes: Uint8Array;
 }
 
-/**
- * The user's message that starts a Turn, under the id of the Session Item its Client made. Its
- * text is empty for a message of images alone; its images, none without the Capability for
- * images, are in the order attached, and the Harness is handed them as they are, before the text.
- */
+/** The user's message that starts a Turn. */
 export interface TurnMessage {
+  /** The id of its Session Item, which its Client made. */
   readonly id: SessionItemId;
+  /** Empty for a message of images alone. */
   readonly text: string;
+  /**
+   * In the order attached, none without the Capability for images; the Harness is handed them as
+   * they are, before the text.
+   */
   readonly images: ReadonlyArray<MessageImage>;
 }
 
@@ -114,8 +116,8 @@ interface StopTurn {
 
 /**
  * The user answered an open Harness Request that offers that answer: of the running Turn, or of a
- * Background Task's subagent, which a stop of the Turn leaves open. The Harness goes on as it says,
- * an approved plan in the Turn's Permission Mode and out of plan mode, and reports it closed.
+ * Background Task's subagent, which a stop of the Turn leaves open. The Harness goes on as it says
+ * (a plan in the Turn's Permission Mode, out of plan mode) and reports it closed with the answer.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";
@@ -135,8 +137,8 @@ interface SendMessage {
 
 /**
  * The user sent a message while no Turn runs on a held stream (`StreamHeld`). The Harness starts
- * the next Turn on it, on the Harness Conversation and picks of the Turn that opened the stream,
- * with the rest of the Session's settings as they are now, set before it is handed the message.
+ * the next Turn on the Harness Conversation and picks the stream opened with, set first to the
+ * Session's other settings as they are now, and reports the message taken once it took it.
  */
 interface StartTurn extends Pick<
   TurnStart,
@@ -279,9 +281,9 @@ interface TurnOpenedBy {
 }
 
 /**
- * The Harness named its conversation, in its words, as a rename command the user sent told it.
+ * The Harness named its conversation, in its words, as the user's rename Slash Command told it.
  * DM Bench takes it as the Session's title set by the user and as the name last written into that
- * Harness Conversation. It is reported only for a rename command the user sent.
+ * Harness Conversation. It is reported only for a rename Slash Command the user sent.
  */
 interface ConversationNamed {
   readonly _tag: "ConversationNamed";
@@ -300,9 +302,9 @@ export type TurnReport =
 export type DeclarationReport = HarnessAnswered | SlashCommandsChanged;
 
 /**
- * What a Harness reports along the stream a Turn's start opens. A Background Task, and what its
- * subagent reports, belongs to the Turn that runs when it is first reported, also after its end;
- * the stream's end closes them as cancelled, apart from the Host's stop, which leaves them open.
+ * What a Harness reports along the stream a Turn's start opens. A Background Task is reported while
+ * open or as it closes; it and its subagent's reports (by `toolCall`) belong to the Turn it was
+ * first reported in, also after its end. The stream's end, not the Host's stop, cancels it.
  */
 export type HarnessReport =
   | TurnReport

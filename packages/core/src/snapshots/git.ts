@@ -32,9 +32,8 @@ export const recordsOf = (
     : Effect.fail(unreadable(args, printed));
 };
 
-// Every setting here keeps a capture to objects and DM Bench's own ref: no hook (`update-ref` runs
-// `reference-transaction`, https://git-scm.com/docs/githooks#_reference_transaction), no reflog,
-// no split index or file system monitor, no signed commit and no automatic cleanup.
+// A capture writes objects and DM Bench's own ref alone; `update-ref` runs the
+// `reference-transaction` hook (https://git-scm.com/docs/githooks#_reference_transaction).
 const settings = [
   "core.hooksPath=/dev/null",
   "core.quotepath=false",

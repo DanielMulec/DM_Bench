@@ -34,7 +34,7 @@ const userMessageOf = (message: TurnMessage): SDKUserMessage => ({
 /**
  * The prompt Claude Code reads in a Turn, open until the Turn ends. Until `claudeCodeStarted`,
  * each `read` starts at the Turn's message, for a query started again after a refusal; after it,
- * no message is kept. Claude Code takes a message's id only as a UUID, as a Client makes it (#48).
+ * a message once read is let go. Claude Code takes an id only as a UUID, as Clients make it (#48).
  */
 export const promptOf = (first: TurnMessage) => {
   const handed: Array<SDKUserMessage | undefined> = [userMessageOf(first)];

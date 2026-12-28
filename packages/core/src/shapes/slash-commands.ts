@@ -15,17 +15,19 @@ const textOfAtMost = (characters: number) =>
   Schema.String.check(Schema.isMaxCodePoints(characters));
 
 /**
- * A Slash Command a Harness takes in a Working Folder, as its Harness Adapter declares it, named
- * without the slash, its texts in the Harness's words and empty where it gives none. One of a
- * project or a plugin is the user's `origin`; its other names run the same command.
+ * A Slash Command a Harness takes in a Working Folder, as its Harness Adapter declares it; its
+ * texts are in the Harness's words, and empty where it gives none.
  */
 export class SlashCommand extends Schema.Class<SlashCommand, { readonly brand: unique symbol }>(
   "SlashCommand",
 )({
+  /** Without the slash. */
   name: textOfAtMost(slashCommandLimits.name),
   description: textOfAtMost(slashCommandLimits.description),
   argumentHint: textOfAtMost(slashCommandLimits.argumentHint),
+  /** Each runs the same command. */
   otherNames: Schema.Array(textOfAtMost(slashCommandLimits.name)),
+  /** `user` for one of a project or a plugin. */
   origin: Schema.Literals(["harness", "user"]),
 }) {}
 

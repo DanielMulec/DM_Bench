@@ -77,9 +77,9 @@ export class Snapshots extends Context.Service<
   Snapshots,
   {
     /**
-     * Captures the Working Folder now, or tells why there is no Snapshot; none once `wanted`,
-     * asked under the folder's permit, no longer holds. It ends at most a minute after it is asked;
-     * a first Snapshot not done in 5 seconds goes on in the background, and the Turn has none.
+     * Captures the Working Folder now, or tells why there is no Snapshot; none once `wanted`, asked
+     * under the folder's permit, no longer holds. It ends within a minute of being asked, its waits
+     * included; a first one not done in 5 seconds goes on without a ref, and the Turn has none.
      */
     readonly capture: (
       place: SnapshotPlace,

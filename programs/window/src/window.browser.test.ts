@@ -186,8 +186,11 @@ const startHost = async (options?: HostOptions) => {
 };
 
 afterEach(async () => {
-  const refused = shell.refused.splice(0);
+  const styleElements = [...document.querySelectorAll("iframe")].flatMap((frame) => [
+    ...(frame.contentDocument?.querySelectorAll("style") ?? []),
+  ]);
   document.body.replaceChildren();
+  const refused = shell.refused.splice(0);
   shell.host = undefined;
   shell.picks = [];
   shell.pickerBreaks = false;
@@ -203,8 +206,11 @@ afterEach(async () => {
   shell.pickerAsked = 0;
   shell.throwing = [];
   await commands.endHosts();
-  // The journeys serve the page under the Shell's style policy, which Base UI broke (#63).
-  expect(refused).toEqual([]);
+  // The journeys serve the page under the Shell's style policy (#63).
+  expect({ refused, styleElements: styleElements.length }).toEqual({
+    refused: [],
+    styleElements: 0,
+  });
 });
 
 // Opens the Window's page in a frame of the test's page, at the address given: in place of

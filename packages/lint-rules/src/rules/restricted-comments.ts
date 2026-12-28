@@ -127,22 +127,20 @@ const longest = 3;
 
 const isBare = (line: string | undefined): boolean => line?.trim().replace(/^\*$/u, "") === "";
 
+const lineBreak = /\r\n|[\n\r\u2028\u2029]/u;
+
 const blockLines = (comment: Comment): number => {
-  const lines = comment.value.split("\n");
+  const lines = comment.value.split(lineBreak);
   const opener = lines.length > 1 && isBare(lines[0]) ? 1 : 0;
   const closer = lines.length > 1 && isBare(lines.at(-1)) ? 1 : 0;
   return lines.length - opener - closer;
 };
 
 const tooLong = (comment: Comment, run: ReadonlyArray<Comment>): boolean => {
-  if (comment.type === "Shebang" || directive.test(comment.value)) {
-    return false;
-  }
   if (comment.type === "Block") {
     return blockLines(comment) > longest;
   }
-  const prose = run.filter((line) => !directive.test(line.value));
-  return prose.length > longest && comment === prose[longest];
+  return comment.type === "Line" && comment === run[longest];
 };
 
 /**

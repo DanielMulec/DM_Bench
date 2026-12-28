@@ -4,7 +4,7 @@ import { Option, Schema } from "effect";
 
 import type { ResultMessage } from "./usage.ts";
 
-// Claude Code's own rename command, under its two names (`slash-commands.jsonl`, #72).
+// Claude Code's own `/rename` Slash Command, under its two names (`slash-commands.jsonl`, #72).
 const renameCommand = /^\/(?:rename|name)(?:\s|$)/u;
 
 // Claude Code announces the conversation's title as each of its processes starts, and again as

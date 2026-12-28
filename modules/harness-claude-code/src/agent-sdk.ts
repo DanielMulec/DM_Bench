@@ -72,7 +72,7 @@ export type ClaudeCodeCommand = typeof ClaudeCodeCommand.Type;
 
 /**
  * What the Harness Adapter reads of Claude Code's start-up answer; its effort levels are a Model's
- * thinking levels. A recording made before DM Bench read `commands` lacks them.
+ * thinking levels, and `commands` is absent from a recording that holds none.
  */
 export const StartUpAnswer = Schema.Struct({
   models: Schema.Array(

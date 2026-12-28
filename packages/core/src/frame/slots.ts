@@ -12,8 +12,8 @@ export interface MainViewProps {
   readonly head: ReactNode;
 }
 
-/** What the Window offers a Module when it starts. */
 export interface WindowServices {
+  /** The Window's runtime, on which the Module makes its atoms as it starts. */
   readonly runtime: Atom.AtomRuntime<WindowClient>;
 }
 

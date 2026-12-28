@@ -57,9 +57,9 @@ import type { SendingState } from "./sending/state.ts";
 const clientMadeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 /**
- * Sending a message: the Host saves it under the id its Client made and hands it to a Turn on the
- * Session's open stream, or to the running Turn directly, with no queue. What a Session is set to,
- * its name write and its delete change here too, so that none of them crosses a message.
+ * Sending a message: the Host saves it under the id its Client made and hands it to a new Turn, on
+ * the Session's open stream where that takes one, or to the running Turn, with no queue. What a
+ * Session is set to, its name write and its delete change here too, so none crosses a message.
  */
 export class Sending extends Context.Service<
   Sending,
@@ -87,9 +87,9 @@ export class Sending extends Context.Service<
     readonly stopAllTasks: (sessionId: SessionId) => Effect.Effect<void>;
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
     /**
-     * Changes what the Session is set to from its next Turn on; refused while a Turn runs and for
-     * an undeclared value. A change of the picks puts each pick left undeclared on Default, and a
-     * Permission Mode the Harness cannot run with them on the fallback the Client is shown.
+     * Changes what the Session is set to from its next Turn on; refused while a Turn runs, for an
+     * undeclared value, and for new picks while a Background Task is open. New picks put each one
+     * left undeclared on Default; any other change leaves the picks as saved.
      */
     readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
     /**
@@ -100,8 +100,8 @@ export class Sending extends Context.Service<
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
      * Deletes the Session: from its start, its messages, answers and changes are refused; once its
-     * Turn, stream, title call and name write end or reach the Host's limit, it is removed with its
-     * Snapshot refs and the files only it names. It runs to its end unless the Host's stop ends it.
+     * Turn, stream, title call and name write end or reach the Host's limit, it is removed, then
+     * its Snapshot refs and the files only it names where it can. The Host's stop alone cuts it.
      */
     readonly delete: (sessionId: SessionId) => Effect.Effect<void>;
   }

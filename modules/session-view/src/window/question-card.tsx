@@ -9,7 +9,6 @@ import { useState } from "react";
 import { Frame } from "./request-frame.tsx";
 import type { CardProps } from "./request-frame.tsx";
 
-/** What the user has given a question so far. */
 interface QuestionDraft {
   readonly picked: ReadonlyArray<string>;
   readonly own: string;

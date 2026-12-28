@@ -101,8 +101,8 @@ export const isImagesPath = (pathname: string): boolean =>
 
 /**
  * Answers `POST /images`, which stores the body and answers its id, type and size, and `GET
- * /images/<id>`; each is refused without valid access before anything is read or written, and a
- * path, as written, that is not an id the Host made is refused as no such image.
+ * /images/<id>`; each is refused without valid access in `accessHeader` before anything is read or
+ * written, a preflight needs none, and a path that is not an id the Host made is no such image.
  */
 export const answerImages = (
   request: HttpServerRequest.HttpServerRequest,

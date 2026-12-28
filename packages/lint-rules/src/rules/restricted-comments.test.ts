@@ -37,7 +37,28 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
       },
       { name: "a run of 3 cited `//` lines", code: lineRun(3) },
       {
-        name: "a run of 3 cited `//` lines and a directive",
+        name: "a run of 2 cited `//` lines and a directive",
+        code: lines(
+          "export const stop = () => {",
+          "  // Line 1 (#52).",
+          "  // Line 2.",
+          "  // oxlint-disable-next-line eslint/no-debugger -- the planted pause",
+          "  debugger;",
+          "};",
+        ),
+      },
+      {
+        name: "a JSDoc of 3 lines apart by carriage returns",
+        code: jsDoc(3).replaceAll("\n", "\r\n"),
+      },
+      {
+        name: "two runs of 3 `//` lines apart",
+        code: lines(lineRun(3), "", lineRun(3).replace("count", "other")),
+      },
+    ],
+    invalid: [
+      {
+        name: "a run of 3 cited `//` lines and a directive, which counts",
         code: lines(
           "export const stop = () => {",
           "  // Line 1 (#52).",
@@ -47,13 +68,28 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
           "  debugger;",
           "};",
         ),
+        errors: [{ message: tooLong, line: 5 }],
       },
       {
-        name: "two runs of 3 `//` lines apart",
-        code: lines(lineRun(3), "", lineRun(3).replace("count", "other")),
+        name: "a block of 4 lines that starts with a directive",
+        code: lines(
+          "/* oxlint-disable eslint/no-debugger -- the planted pause,",
+          "   Line 2.",
+          "   Line 3.",
+          "   Line 4. */",
+          "export const n = 1;",
+        ),
+        errors: [tooLong],
       },
-    ],
-    invalid: [
+      ...[
+        ["a lone carriage return", "\r"],
+        ["a line separator", "\u2028"],
+        ["a paragraph separator", "\u2029"],
+      ].map(([name, lineBreak = ""]) => ({
+        name: `a JSDoc of 4 lines apart by ${name}`,
+        code: jsDoc(4).replaceAll("\n", lineBreak),
+        errors: [tooLong],
+      })),
       {
         name: "a JSDoc of 4 lines between its opener and closer",
         code: jsDoc(4),

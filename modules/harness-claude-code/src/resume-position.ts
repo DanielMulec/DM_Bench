@@ -14,8 +14,8 @@ const decodeStartFailure = Schema.decodeUnknownOption(
 
 /**
  * Whether the message is Claude Code's refusal to resume its conversation at `place`: an error
- * result in these words, before any `system/init` (measured). Only these words prove that Claude
- * Code took none of the Turn's messages.
+ * result in these words, before any `system/init`, as Claude Code 2.1.358 gave it (#52). It is
+ * the one refusal DM Bench takes as proof that Claude Code took none of the Turn's messages.
  */
 export const refusesPlace = (message: unknown, place: string | undefined): boolean =>
   place !== undefined &&

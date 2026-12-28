@@ -131,8 +131,15 @@ const endHosts = async (): Promise<void> => {
   endRepositories();
 };
 
-const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
+const refuseOtherOrRunningFolder = (dataFolder: string): void => {
   refuseOtherFolder(dataFolder);
+  if ([...running.values()].some((started) => started.dataFolder === dataFolder)) {
+    throw new Error(`A Host still runs on ${dataFolder}.`);
+  }
+};
+
+const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
+  refuseOtherOrRunningFolder(dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
     db.prepare(
@@ -152,7 +159,7 @@ const settleBackgroundTasks = (
   endLine: string,
   forgetOpeners: boolean,
 ): void => {
-  refuseOtherFolder(dataFolder);
+  refuseOtherOrRunningFolder(dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
     db.prepare(
@@ -174,10 +181,7 @@ const copyDataFolder = async (
   dataFolder: string,
   hostId?: string,
 ): Promise<{ readonly dataFolder: string; readonly hostId: string }> => {
-  refuseOtherFolder(dataFolder);
-  if ([...running.values()].some((started) => started.dataFolder === dataFolder)) {
-    throw new Error(`A Host still runs on ${dataFolder}.`);
-  }
+  refuseOtherOrRunningFolder(dataFolder);
   const copy = await mkdtemp(join(tmpdir(), "dm-bench-window-test-"));
   throwaway.add(copy);
   await cp(dataFolder, copy, { recursive: true });

@@ -249,8 +249,8 @@ export interface StreamRun {
 
 /**
  * Runs the stream, saving what the Harness Adapter reports into the Turn that runs on it, and what
- * a Background Task reports into the Turn holding it; streamed text is saved every 400 milliseconds
- * in which it changed (ADR 0022). It ends when no Turn runs on it and it is not held, or is ending.
+ * a Background Task reports into the Turn holding it, before it is published (ADR 0022). It ends
+ * once no Turn runs on it and it is not held or is ending, or once the Host cut its Turn.
  */
 export const runStream = (
   stream: StreamState,

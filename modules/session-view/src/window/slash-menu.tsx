@@ -152,7 +152,7 @@ export interface SlashMenu {
 /**
  * The menu of the Slash Commands the Harness declares. Enter or Tab on the active row, or a
  * click on a row, writes `/name ` in place of the typed word and sends nothing; while no row is
- * active, as when only descriptions match, Enter sends the message as typed.
+ * active, as when only descriptions match, Enter is left to the message box.
  */
 export const useSlashMenu = ({
   commands,

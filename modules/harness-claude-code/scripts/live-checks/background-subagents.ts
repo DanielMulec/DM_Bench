@@ -108,7 +108,6 @@ export const backgroundSubagentChecks = (result: JourneyResult): ReadonlyArray<C
   ...reportedBack(result),
 ];
 
-/** What the workflow run did, for the report. */
 export const workflowRunSeen = (result: JourneyResult) => {
   const { items, turns } = heldOf(result.updates);
   const task = taskOf(items);

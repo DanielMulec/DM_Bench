@@ -30,19 +30,18 @@ export class ChangeHunk extends Schema.Class<ChangeHunk, { readonly brand: uniqu
   lines: Schema.Array(ChangedLine),
 }) {}
 
-/**
- * The change a tool call will make to one file, as runs of lines, its path as the tool call names
- * it. `cut`: lines were left off after the last run; `everyOccurrence`: the change is made at
- * every place in the file where its old lines stand, of which the runs show one.
- */
+/** The change a tool call will make to one file, as runs of lines. */
 export class FileChange extends Schema.Class<FileChange, { readonly brand: unique symbol }>(
   "FileChange",
 )({
+  /** As the tool call names it. */
   path: Schema.String,
   hunks: Schema.Array(ChangeHunk),
   added: LineCount,
   removed: LineCount,
+  /** Lines were left off after the last run. */
   cut: Schema.Boolean,
+  /** The change is made wherever its old lines stand in the file, of which the runs show one. */
   everyOccurrence: Schema.Boolean,
 }) {}
 

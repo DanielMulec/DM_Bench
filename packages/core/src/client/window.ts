@@ -100,9 +100,9 @@ export class WindowClient extends Context.Service<
      */
     readonly delete: (ref: SessionRef) => Effect.Effect<void>;
     /**
-     * Opens a Session the list holds, in its turn among what the user asked for, so that a
-     * Session still being started does not take the place of one opened later. Of the opens
-     * that succeed, the one opened last is named in the browser storage and the page's address.
+     * Opens a Session the list holds, in its turn among what the user asked for, so that one still
+     * being started does not take the place of one opened later. Of the opens that succeed, the
+     * last is named in the page's address and, where it can be written, the browser storage.
      */
     readonly open: (ref: SessionRef) => Effect.Effect<void>;
     /** The connection to the Host, once it is made; a Module reaches the Host through it. */

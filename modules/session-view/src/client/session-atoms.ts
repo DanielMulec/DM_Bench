@@ -295,8 +295,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 };
 
 /**
- * The atoms of one open Session. `pending` keeps every message `send` was given on this page,
- * also once the Host saved it, and puts one back into an empty box only when it failed to send.
+ * The atoms of one open Session. `pending` holds each message `send` sent from this page, also once
+ * the Host saved it; `send` takes off it one that failed, and puts it back into an empty box.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

@@ -39,8 +39,8 @@ const effectNativeRules = [
 const switchedOff = (rules: ReadonlyArray<string>): Rules =>
   Object.fromEntries(rules.map((rule) => [rule, "off" as const]));
 
-const tests = ["**/*.test.ts", "**/*.test.tsx"];
-const testFiles = [...tests, "**/test-support/**"];
+const testFiles = ["**/*.test.ts", "**/*.test.tsx"];
+const testAndSupportFiles = [...testFiles, "**/test-support/**"];
 
 export default defineConfig({
   staged: {
@@ -107,7 +107,7 @@ export default defineConfig({
         rules: switchedOff(["dm-bench/no-harness-name"]),
       },
       {
-        files: tests,
+        files: testFiles,
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },
       {
@@ -118,7 +118,7 @@ export default defineConfig({
       {
         // The rules on the product's code leave out the tests, which plant what the rules fail
         // on, and the guardrails' own configuration, which keeps the reason for each rule.
-        files: [...testFiles, "**/vite.config.ts", "scripts/fixtures/**"],
+        files: [...testAndSupportFiles, "**/vite.config.ts", "scripts/fixtures/**"],
         rules: switchedOff([
           "eslint/max-lines",
           "dm-bench/no-use-effect",
@@ -128,7 +128,7 @@ export default defineConfig({
       },
       {
         // The files that support the tests plant nothing, so they keep the rule on comments.
-        files: [...tests, "**/vite.config.ts", "scripts/fixtures/**"],
+        files: [...testFiles, "**/vite.config.ts", "scripts/fixtures/**"],
         rules: switchedOff(["dm-bench/restricted-comments"]),
       },
       {
@@ -138,7 +138,7 @@ export default defineConfig({
       },
       {
         // No test waits on real time, as a trial: in the test files and their support files.
-        files: testFiles,
+        files: testAndSupportFiles,
         rules: { "dm-bench/no-real-time-wait-in-tests": "error" },
       },
       {

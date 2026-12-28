@@ -326,9 +326,9 @@ export const HostRpcs = RpcGroup.make(
     stream: true,
   }),
   /**
-   * The list of a Turn's changes as saved, with the lines of each file it holds, worked out
-   * from the Turn's two Snapshots each time it is asked. A file's lines are cut at 2,000 lines
-   * or 100,000 characters; past 5 MB for the whole answer, the files after come without lines.
+   * The list of a Turn's changes with each file's lines, worked out from its two Snapshots when
+   * asked: a binary file has none, a file's are cut at 2,000 lines or 100,000 characters, and past
+   * 5 MB in all the rest come without; with the Snapshots gone the changes are unavailable.
    */
   Rpc.make("ChangesOfTurn", {
     payload: { sessionId: SessionId, turnId: TurnId },

@@ -64,15 +64,15 @@ const isMissing = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 // Git reuses the file dates a copy of the index holds and rechecks an entry as new as the index
-// file (https://git-scm.com/docs/racy-git); the copy is dated a second before its source, as T3
-// Code dates its own (`references/t3code/apps/server/src/vcs/GitVcsDriver.ts:1891-1892`).
+// file (https://git-scm.com/docs/racy-git); the copy is dated the whole second before its
+// source's time, as T3 Code dates its own (`references/t3code/apps/server/src/vcs/GitVcsDriver.ts:1891-1892`).
 const startFromRepositoryIndex = (repositoryIndex: string, index: string) =>
   onIndexFile(index, async () => {
     try {
       const { mtimeMs } = await stat(repositoryIndex);
       await copyFile(repositoryIndex, index);
-      const second = Math.floor((mtimeMs - 1) / 1000);
-      await utimes(index, second, second);
+      const wholeSecondBefore = Math.floor((mtimeMs - 1) / 1000);
+      await utimes(index, wholeSecondBefore, wholeSecondBefore);
     } catch (error) {
       if (!isMissing(error)) {
         throw error;
@@ -137,9 +137,9 @@ const dropConflictsLeft = Effect.fnUntraced(function* (top: string, run: GitRun)
 });
 
 /**
- * Captures the Working Folder as a commit of every file Git tracks or does not ignore under it, a
- * nested repository by its commit and a filtered file as the index holds it. It writes only Git
- * objects, runs no filter, and removes its index file in `indexFolder` at its end, also on failure.
+ * Captures the Working Folder as a commit of every file Git tracks or does not ignore under it, in
+ * no conflict, a nested repository by its commit and a filtered file as the index holds it. It
+ * writes only objects, runs no filter, and removes its index file at its end, also on failure.
  */
 export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
   Effect.scoped(
