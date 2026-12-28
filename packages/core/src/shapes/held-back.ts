@@ -1,11 +1,9 @@
+import { slashCommandNameOf } from "./harness-description.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 
 const alwaysHeldBack: ReadonlySet<string> = new Set(["clear"]);
 
 const heldBackUnlessTheUsers: ReadonlySet<string> = new Set(["new", "reset"]);
-
-const firstWord = (message: string): string | undefined =>
-  /^\/([^\s/]+)(?:\s|$)/u.exec(message.trimStart())?.[1]?.toLowerCase();
 
 const isTheUsersOwn = (name: string, declared: ReadonlyArray<SlashCommand>): boolean =>
   declared.some(
@@ -29,7 +27,7 @@ export const heldBackCommandOf = (
   message: string,
   declared: ReadonlyArray<SlashCommand>,
 ): string | null => {
-  const name = firstWord(message);
+  const name = slashCommandNameOf(message)?.toLowerCase();
   return name !== undefined && isHeldBack(name, declared) ? name : null;
 };
 

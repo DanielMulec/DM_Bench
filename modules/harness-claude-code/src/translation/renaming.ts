@@ -18,7 +18,8 @@ const decodeCommandBegun = Schema.decodeUnknownOption(
   }),
 );
 
-const decodeTitleAnnounced = Schema.decodeUnknownOption(
+/** Claude Code's message that announces the conversation's title, with the title. */
+export const decodeTitleAnnounced = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literal("system"),
     subtype: Schema.Literal("session_title_changed"),
@@ -27,7 +28,11 @@ const decodeTitleAnnounced = Schema.decodeUnknownOption(
 );
 
 const decodeRenameResult = Schema.decodeUnknownOption(
-  Schema.Struct({ subtype: Schema.Literal("success"), local_command: Schema.Literal("rename") }),
+  Schema.Struct({
+    subtype: Schema.Literal("success"),
+    is_error: Schema.Literal(false),
+    local_command: Schema.Literal("rename"),
+  }),
 );
 
 /** What the end of a rename command's Turn comes to. */

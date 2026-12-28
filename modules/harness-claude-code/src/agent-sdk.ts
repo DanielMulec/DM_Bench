@@ -39,16 +39,6 @@ export interface OnceParams {
   readonly options: QueryOptions;
 }
 
-/** A name to write into one of Claude Code's conversations. */
-interface RenameParams {
-  /** Claude Code's id of the conversation. */
-  readonly sessionId: string;
-  /** The name, which Claude Code shows where it lists its conversations. */
-  readonly title: string;
-  /** The folder the conversation worked in, in whose project Claude Code keeps it. */
-  readonly dir: string;
-}
-
 /** One of Claude Code's conversations, in the folder it worked in. */
 interface ConversationParams {
   /** Claude Code's id of the conversation. */
@@ -56,6 +46,16 @@ interface ConversationParams {
   /** The folder the conversation worked in, in whose project Claude Code keeps it. */
   readonly dir: string;
 }
+
+/** A name to write into one of Claude Code's conversations. */
+interface RenameParams extends ConversationParams {
+  /** The name, which Claude Code shows where it lists its conversations. */
+  readonly title: string;
+}
+
+const decodeTitleKept = Schema.decodeUnknownOption(
+  Schema.Struct({ customTitle: Schema.optional(Schema.String) }),
+);
 
 /**
  * A command Claude Code takes as `/name` at the start of a message, as its start-up answer and
@@ -380,7 +380,14 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
       Effect.tryPromise({
         try: () => getSessionInfo(sessionId, { dir }),
         catch: failed,
-      }).pipe(Effect.map((info) => info?.customTitle ?? null)),
+      }).pipe(
+        Effect.map((info) =>
+          Option.match(decodeTitleKept(info), {
+            onNone: () => null,
+            onSome: ({ customTitle }) => customTitle ?? null,
+          }),
+        ),
+      ),
     startUp: (workingFolder) =>
       Effect.scoped(
         Effect.gen(function* () {

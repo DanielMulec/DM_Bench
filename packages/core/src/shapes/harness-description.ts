@@ -10,12 +10,19 @@ export const Capability = Schema.Literals(["messageWhileTurnRuns", "backgroundTa
 export type Capability = typeof Capability.Type;
 
 /**
- * Whether a message starts with a Slash Command: its first word is a `/` followed by
- * a name with no further slash, such as `/compact`, where a path such as `/Users/someone/file`
- * is an ordinary message. Such a message is not sent into a running Turn.
+ * The name of the Slash Command a message starts with, without its slash: its first word is a
+ * `/` followed by a name with no further slash, such as `/compact`, where a path such as
+ * `/Users/someone/file` is an ordinary message; undefined for a message that starts with none.
+ */
+export const slashCommandNameOf = (message: string): string | undefined =>
+  /^\/([^\s/]+)(?:\s|$)/u.exec(message.trimStart())?.[1];
+
+/**
+ * Whether a message starts with a Slash Command (`slashCommandNameOf`). Such a message is not
+ * sent into a running Turn.
  */
 export const startsWithSlashCommand = (message: string): boolean =>
-  /^\/[^\s/]+(?:\s|$)/u.test(message.trimStart());
+  slashCommandNameOf(message) !== undefined;
 
 /**
  * The Harness the Host drives, as its Harness Adapter describes it for the interface: its

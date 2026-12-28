@@ -291,7 +291,11 @@ describe("the commands DM Bench holds back", () => {
         const refusals = [];
         for (const text of ["/new", "/reset", "/clear"]) {
           refusals.push(yield* refusalOf(client, sessionId, text));
-          yield* untilEnded(client, sessionId, harness.noted.length);
+          yield* untilEnded(
+            client,
+            sessionId,
+            refusals.filter((refusal) => refusal === null).length,
+          );
         }
 
         assert.deepStrictEqual(refusals, [null, null, "commandHeldBack"]);

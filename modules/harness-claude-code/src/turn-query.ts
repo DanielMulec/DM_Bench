@@ -9,7 +9,7 @@ import { modeOptions, ReportedMode } from "./modes.ts";
 import { harnessAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
 import { changedSlashCommands } from "./slash-commands.ts";
-import type { Translation } from "./translation.ts";
+import type { TitleToRead, Translation } from "./translation.ts";
 
 const decodeModeReport = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -85,14 +85,16 @@ const titleReadLimit = Duration.seconds(5);
 const withTitleRead = (
   sdk: AgentSdk,
   start: TurnStart,
-  conversation: string | null,
+  toRead: TitleToRead | null,
   reports: ReadonlyArray<HarnessReport>,
 ): Stream.Stream<HarnessReport> => {
-  if (conversation === null) {
+  if (toRead === null) {
     return Stream.fromIterable(reports);
   }
-  const named = sdk.readTitle({ sessionId: conversation, dir: start.workingFolder }).pipe(
+  const stopped = Effect.promise(() => toRead.stopped);
+  const named = sdk.readTitle({ sessionId: toRead.conversation, dir: start.workingFolder }).pipe(
     Effect.timeoutOption(titleReadLimit),
+    Effect.raceFirst(Effect.as(stopped, Option.none())),
     Effect.map((title): ReadonlyArray<HarnessReport> =>
       Option.match(Option.flatMap(title, Option.fromNullishOr), {
         onNone: () => [],

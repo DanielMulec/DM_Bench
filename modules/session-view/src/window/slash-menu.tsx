@@ -116,16 +116,20 @@ export interface SlashMenu {
  * with `/` and its first word is still being typed. Typing narrows it; arrow up and down move
  * through it and wrap around; Enter, Tab or a click writes `/name ` in place of the word and
  * sends nothing; Escape closes it until the word changes. With no command matching it says so,
- * and Enter is the message box's again, which sends the message as typed.
+ * unless it is `quietWithoutMatch`, and Enter is the message box's again, which sends the
+ * message as typed.
  */
 export const useSlashMenu = ({
   commands,
   draft,
   onDraft,
+  quietWithoutMatch,
 }: {
   readonly commands: ReadonlyArray<SlashCommand>;
   readonly draft: string;
   readonly onDraft: (draft: string) => void;
+  /** Whether the menu stays closed while no command matches, as beside another notice. */
+  readonly quietWithoutMatch: boolean;
 }): SlashMenu => {
   const id = useId();
   const [closedAt, setClosedAt] = useState<string | undefined>(undefined);
@@ -134,10 +138,10 @@ export const useSlashMenu = ({
     setClosedAt(undefined);
   }
   const typed = commands.length === 0 || closedAt === draft ? undefined : typedName(draft);
-  if (typed === undefined) {
+  const listed = typed === undefined ? [] : matching(commands, typed);
+  if (typed === undefined || (quietWithoutMatch && listed.length === 0)) {
     return { menu: null, field: { "aria-autocomplete": "list" }, onKeyDown: () => false };
   }
-  const listed = matching(commands, typed);
   const active = pointed.typed === typed && pointed.place < listed.length ? pointed.place : 0;
   const point = (place: number) => setPointed({ typed, place });
   const pick = (command: SlashCommand) => onDraft(`${slashed(command.name)} `);

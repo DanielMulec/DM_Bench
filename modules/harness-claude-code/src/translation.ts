@@ -44,6 +44,25 @@ const decodeTaskNotice = Schema.decodeUnknownOption(
   }),
 );
 
+const decodeCompaction = Schema.decodeUnknownOption(
+  Schema.Struct({
+    compact_metadata: Schema.Struct({
+      trigger: Schema.Literals(["manual", "auto"]),
+      pre_tokens: Schema.Int,
+      post_tokens: Schema.optional(Schema.Int),
+    }),
+  }),
+);
+
+/**
+ * A conversation whose title is to be read, and what settles once the user stops the Turn
+ * meanwhile, which gives the read up.
+ */
+export interface TitleToRead {
+  readonly conversation: string;
+  readonly stopped: Promise<void>;
+}
+
 /** The kind of Turn that runs on the stream: one the user started, or one Claude Code did. */
 type RunningTurn = "user" | "harness";
 
@@ -79,7 +98,8 @@ export class Translation {
   #resultsGiven = 0;
   readonly #position = new ResumePosition();
   readonly #renaming = new Renaming();
-  #titleToRead: string | null = null;
+  #titleToRead: TitleToRead | null = null;
+  #stopAsked = Promise.withResolvers<void>();
 
   /**
    * `resumed` tells whether the Turn resumed a Harness Conversation, `todoList` is the todo list
@@ -118,6 +138,8 @@ export class Translation {
    */
   stopped(): number | null {
     this.#stopped = true;
+    this.#stopAsked.resolve();
+    this.#stopAsked = Promise.withResolvers<void>();
     return this.#turn === null ? null : this.#turnsBegun;
   }
 
@@ -173,10 +195,10 @@ export class Translation {
    * The conversation whose title is to be read, once, as when Claude Code ran the user's rename
    * command and announced no title for it; null when none is.
    */
-  takeTitleToRead(): string | null {
-    const conversation = this.#titleToRead;
+  takeTitleToRead(): TitleToRead | null {
+    const toRead = this.#titleToRead;
     this.#titleToRead = null;
-    return conversation;
+    return toRead;
   }
 
   /** The number of the Turn begun last on the stream. */
@@ -337,24 +359,32 @@ export class Translation {
     if (message.subtype === "init") {
       this.#position.named(message.session_id);
     }
-    return message.subtype === "compact_boundary" ? [this.#compacted(message)] : [];
+    return message.subtype === "compact_boundary" ? this.#compacted(message) : [];
   }
 
-  #compacted(message: CompactBoundary): HarnessReport {
-    const { post_tokens: after, pre_tokens: before, trigger } = message.compact_metadata;
-    const compaction = new Compaction({
-      by: trigger === "manual" ? "user" : "harness",
-      tokensBefore: Number.isInteger(before) ? before : null,
-      tokensAfter: after !== undefined && Number.isInteger(after) ? after : null,
+  #compacted(message: CompactBoundary): ReadonlyArray<HarnessReport> {
+    return Option.match(decodeCompaction(message), {
+      onNone: () => [],
+      onSome: ({ compact_metadata: { post_tokens: after, pre_tokens: before, trigger } }) => [
+        itemReported(
+          compactionItemId(this.#conversation, message.uuid),
+          message.uuid,
+          null,
+          new Compaction({
+            by: trigger === "manual" ? "user" : "harness",
+            tokensBefore: before,
+            tokensAfter: after ?? null,
+          }),
+          "completed",
+        ),
+      ],
     });
-    const id = compactionItemId(this.#conversation, message.uuid);
-    return itemReported(id, message.uuid, null, compaction, "completed");
   }
 
   #renamed(message: ResultMessage): ReadonlyArray<HarnessReport> {
     const ended = this.#renaming.ended(message);
-    if (ended._tag === "ReadTitle") {
-      this.#titleToRead = this.#conversation;
+    if (ended._tag === "ReadTitle" && !this.#stopped) {
+      this.#titleToRead = { conversation: this.#conversation, stopped: this.#stopAsked.promise };
     }
     return ended._tag === "Named" ? [ended.report] : [];
   }

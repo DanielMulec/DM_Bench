@@ -2489,26 +2489,47 @@ describe("the commands DM Bench holds back", () => {
     await expect.element(sendButtonIn(window)).toBeEnabled();
   });
 
-  it("leaves /clear, /new and /reset out of the menu, and lists a /new of the user's own", async () => {
-    const held = await sessionWithSlashCommands();
-    await messageBoxIn(held.window).fill("/");
-    await expect.poll(() => menuRowsIn(held.all).names).toContain("/compact");
-    const names = menuRowsIn(held.all).names;
-    expect(names).not.toContain("/clear");
-    expect(names).not.toContain("/new");
-    expect(names).not.toContain("/reset");
-    await messageBoxIn(held.window).fill("/new");
-    await expect.element(heldBackNoticeIn(held.window, "new")).toBeVisible();
+  it("leaves /clear, /new and /reset out of the menu, lists a /new of the user's own, and still lists the commands that begin with a held-back name", async () => {
+    const withoutOwn = await sessionInWindow({
+      recording: slashCommands,
+      usersOwnCommands: ["new-feature"],
+    });
+    await untilDeclared(withoutOwn.host, withoutOwn.sessionId());
+    const namesWithout = () => menuRowsIn(withoutOwn.all).names;
+    await messageBoxIn(withoutOwn.window).fill("/");
 
-    const opened = await sessionInWindow({ recording: slashCommands, usersOwnCommands: ["new"] });
-    await untilDeclared(opened.host, opened.sessionId());
-    await messageBoxIn(opened.window).fill("/");
-    await expect.poll(() => menuRowsIn(opened.all).names).toContain("/new");
-    expect(menuRowsIn(opened.all).names).not.toContain("/clear");
-    expect(menuRowsIn(opened.all).names).not.toContain("/reset");
-    await messageBoxIn(opened.window).fill("/new");
-    await expect.element(heldBackNoticeIn(opened.window, "new")).not.toBeInTheDocument();
-    await expect.element(sendButtonIn(opened.window)).toBeEnabled();
+    await expect
+      .poll(() => {
+        const names = namesWithout();
+        return {
+          listsOwn: names.includes("/new-feature") && names.includes("/compact"),
+          heldBack: names.filter((name) => ["/clear", "/new", "/reset"].includes(name)),
+        };
+      })
+      .toEqual({ listsOwn: true, heldBack: [] });
+    await messageBoxIn(withoutOwn.window).fill("/new");
+    // /init has "new" in its description.
+    await expect.poll(() => namesWithout().slice(0, 1)).toEqual(["/new-feature"]);
+    expect(heldBackNoticeIn(withoutOwn.window, "new").query()).not.toBeNull();
+    await messageBoxIn(withoutOwn.window).fill("/reset");
+    await expect.element(heldBackNoticeIn(withoutOwn.window, "reset")).toBeVisible();
+    await expect.element(slashMenuIn(withoutOwn.window)).not.toBeInTheDocument();
+
+    const withOwn = await sessionInWindow({ recording: slashCommands, usersOwnCommands: ["new"] });
+    await untilDeclared(withOwn.host, withOwn.sessionId());
+    await messageBoxIn(withOwn.window).fill("/");
+    await expect
+      .poll(() => {
+        const names = menuRowsIn(withOwn.all).names;
+        return {
+          listsOwn: names.includes("/new"),
+          heldBack: names.filter((name) => ["/clear", "/reset"].includes(name)),
+        };
+      })
+      .toEqual({ listsOwn: true, heldBack: [] });
+    await messageBoxIn(withOwn.window).fill("/new");
+    await expect.element(sendButtonIn(withOwn.window)).toBeEnabled();
+    expect(heldBackNoticeIn(withOwn.window, "new").query()).toBeNull();
   });
 });
 
@@ -2521,6 +2542,7 @@ describe("the Harness's own commands in the session view", () => {
     await sendIn(window, first);
     await playUntil(turnEnded);
     await expect.poll(() => rowIn(all, sessionId())?.title).toBe(cutShort(first));
+    await expect.element(headIn(window)).toHaveTextContent(cutShort(first));
 
     await sendIn(window, rename);
     await playUntil((saved) => allTurnsEnded(saved) && saved.turns.length === 2);

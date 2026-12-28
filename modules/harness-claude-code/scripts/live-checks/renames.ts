@@ -1,5 +1,5 @@
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
-import { Console, Effect } from "effect";
+import { Console, Effect, Option } from "effect";
 
 import { heldOf } from "../held.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
@@ -34,7 +34,11 @@ const listedName = (result: JourneyResult) => {
   return conversation === null || folder === undefined
     ? Effect.undefined
     : Effect.promise(() => listSessions({ dir: folder })).pipe(
-        Effect.map((listed) => listed.find((info) => info.sessionId === conversation)?.summary),
+        Effect.timeoutOption("30 seconds"),
+        Effect.map(
+          (listed) =>
+            Option.getOrUndefined(listed)?.find((info) => info.sessionId === conversation)?.summary,
+        ),
       );
 };
 

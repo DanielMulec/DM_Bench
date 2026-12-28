@@ -139,8 +139,8 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
 });
 
 // The name the Harness gave its conversation for the user's rename command is the Session's
-// title as the user's and the name last written into that conversation, so nothing is written
-// back (#72).
+// title as the user's, and, in the Harness's words, the name last written into that
+// conversation, so nothing is written back (#72).
 const takeName = (state: SendingState, stream: StreamState, sessionId: SessionId, name: string) =>
   Effect.uninterruptible(
     Effect.suspend(() => {
@@ -150,7 +150,7 @@ const takeName = (state: SendingState, stream: StreamState, sessionId: SessionId
       }
       const conversation = stream.turn.started.conversation().id;
       return state.projects.rename(sessionId, title).pipe(
-        Effect.andThen(state.records.keepNameWritten(conversation, title)),
+        Effect.andThen(state.records.keepNameWritten(conversation, name)),
         Effect.catchTag("RenameRefused", (refused) =>
           Effect.logInfo("The name the Harness gave was not taken.", refused.message),
         ),
@@ -175,9 +175,11 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     beside: (capture) => FiberSet.run(running, capture),
     harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
     declared: (report) =>
-      report._tag === "HarnessAnswered"
-        ? state.settings.answered(folder, report.answer)
-        : state.settings.slashCommandsChanged(folder, report.slashCommands),
+      taking.withPermit(
+        report._tag === "HarnessAnswered"
+          ? state.settings.answered(folder, report.answer)
+          : state.settings.slashCommandsChanged(folder, report.slashCommands),
+      ),
     named: (name) => takeName(state, stream, sessionId, name),
     hostStops: () => state.hostStops,
   });

@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Duration, Effect, Option, Schema, Stream } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 
 import { SessionSettings } from "@dm-bench/core/shapes";
 
@@ -7,6 +7,7 @@ import { AgentSdkFailed } from "../agent-sdk.ts";
 import type { OnceParams, StartUpAnswer } from "../agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "../modes.ts";
 import { picksOf } from "../options.ts";
+import { decodeTitleAnnounced } from "../translation/renaming.ts";
 import { readRecording } from "./format.ts";
 import type { Entry, Named, QueryStart, TitleCall } from "./format.ts";
 
@@ -204,16 +205,10 @@ export const recordedSettings = (name: string): SessionSettings => {
   return found;
 };
 
-// Claude Code keeps the title it announces in the conversation's file (`slash-rename.jsonl`, #72).
-const decodeTitleAnnounced = Schema.decodeUnknownOption(
-  Schema.Struct({
-    type: Schema.Literal("system"),
-    subtype: Schema.Literal("session_title_changed"),
-    title: Schema.String,
-  }),
-);
-
-/** The titles Claude Code announced in a query's lines, in their order. */
+/**
+ * The titles Claude Code announced in a query's lines, in their order, which it keeps in the
+ * conversation's file (`slash-rename.jsonl`).
+ */
 export const titlesAnnounced = (entries: ReadonlyArray<Played>): ReadonlyArray<string> =>
   entries.flatMap((entry) =>
     "out" in entry

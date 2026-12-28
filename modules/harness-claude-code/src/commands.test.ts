@@ -13,7 +13,7 @@ import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
@@ -197,6 +197,92 @@ describe("Claude Code's /rename", () => {
   );
 });
 
+/** The query's lines with each result marked as an error, as Claude Code marks a failed command. */
+const resultsAsErrors = (lines: ReadonlyArray<Played>) =>
+  lines.map((entry): Played =>
+    "out" in entry && entry.out.type === "result"
+      ? { ...entry, out: { ...entry.out, is_error: true } }
+      : entry,
+  );
+
+/** The query's lines with each compaction Claude Code reports made by itself, not by a command. */
+const compactedByItself = (lines: ReadonlyArray<Played>) =>
+  lines.map((entry): Played =>
+    "out" in entry && entry.out.type === "system" && entry.out.subtype === "compact_boundary"
+      ? {
+          ...entry,
+          out: {
+            ...entry.out,
+            compact_metadata: { ...entry.out.compact_metadata, trigger: "auto" as const },
+          },
+        }
+      : entry,
+  );
+
+describe("the read of the conversation's title for /rename", () => {
+  it.effect("is not made where Claude Code's result marks the command as failed", () =>
+    Effect.gen(function* () {
+      const { titles } = yield* played("slash-rename", {
+        edit: (lines, query) =>
+          query === 1 ? resultsAsErrors(lines.filter((entry) => !isTitleAnnounced(entry))) : lines,
+      });
+
+      assert.deepStrictEqual(titles.slice(0, 2), [
+        "Reply with the single word ok.",
+        "Reply with the single word ok.",
+      ]);
+    }),
+  );
+
+  it.effect(
+    "is given up when the user stops the Turn while it waits, which then ends at once, and names nothing",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const sdk = replayRecording("slash-rename", {
+          edit: (lines, query) =>
+            query === 1 ? lines.filter((entry) => !isTitleAnnounced(entry)) : lines,
+        });
+        const client = yield* connectedOn({
+          ...sdk,
+          readTitle: () => Effect.andThen(Deferred.succeed(reading, undefined), Effect.never),
+        });
+        const sessionId = yield* startSession(client);
+        const [first = "", rename = ""] = recordedMessages("slash-rename");
+        yield* client.SendMessage({
+          sessionId,
+          itemId: SessionItemId.make(randomUUID()),
+          text: first,
+        });
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.SendMessage({
+          sessionId,
+          itemId: SessionItemId.make(randomUUID()),
+          text: rename,
+        });
+        for (let step = 0; !(yield* Deferred.isDone(reading)); step += 1) {
+          assert.isBelow(step, 600, "The title was never read.");
+          yield* TestClock.adjust("100 millis");
+        }
+
+        yield* client.StopTurn({ sessionId });
+        let whole = yield* wholeOf(client, sessionId);
+        for (
+          let step = 0;
+          whole.turns[1]?.end === null || whole.turns[1]?.end === undefined;
+          step += 1
+        ) {
+          assert.isBelow(step, 10, "The Turn did not end within a second of the stop.");
+          yield* TestClock.adjust("100 millis");
+          whole = yield* wholeOf(client, sessionId);
+        }
+
+        assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Reply with the single word ok.");
+      }),
+  );
+});
+
 describe("what a command prints", () => {
   it.effect(
     "is the Turn's answer in Claude Code's words, and the stand-in Model name it comes under is no Model of the Turn",
@@ -263,5 +349,16 @@ describe("Claude Code's /compact", () => {
         assert.deepStrictEqual(answersOf(whole, 2), ["ok"]);
         assert.strictEqual(new Set(whole.turns.map((turn) => turn.conversation.id)).size, 1);
       }),
+  );
+
+  it.effect("is saved as Claude Code's own where it compacted by itself", () =>
+    Effect.gen(function* () {
+      const { whole } = yield* played("slash-compact", {
+        edit: (lines, query) => (query === 1 ? compactedByItself(lines) : lines),
+      });
+      const content = whole.items.find((item) => item.content._tag === "Compaction")?.content;
+
+      assert.strictEqual(content?._tag === "Compaction" ? content.by : undefined, "harness");
+    }),
   );
 });

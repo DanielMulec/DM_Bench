@@ -11,6 +11,7 @@ import type { HarnessAdapter } from "./harness-contract.ts";
 import type { Projects } from "./projects.ts";
 import type { SessionRecords } from "./session-records.ts";
 import type { SessionId } from "./shapes.ts";
+import { fittedTitle } from "./titles.ts";
 
 /** How long a name write is given before it is given up. */
 export const nameLimit = Duration.seconds(5);
@@ -28,7 +29,7 @@ export interface NameWrite {
 /**
  * Writes the Session's title into its newest Harness Conversation on the Harness, when the
  * Harness has reported its id of that conversation and the title differs from the name last
- * written into it, and keeps the name once it is written. A Session without a title, or
+ * written into it, as a title fits that name, and keeps the name once it is written. A Session without a title, or
  * without such a conversation, has nothing to name. A write that fails, or gives no answer
  * within its limit, goes to the log, and the name last written stays as it was; the Session's
  * title is not touched. Giving a write up ends the wait for it, and what the Harness Adapter
@@ -44,7 +45,8 @@ export const writeName = Effect.fnUntraced(function* (write: NameWrite) {
     title === null ||
     Option.isNone(conversation) ||
     conversation.value.conversationId === null ||
-    conversation.value.nameWritten === title
+    (conversation.value.nameWritten !== null &&
+      fittedTitle(conversation.value.nameWritten) === title)
   ) {
     return;
   }
