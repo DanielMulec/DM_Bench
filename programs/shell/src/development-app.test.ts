@@ -61,9 +61,8 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
   let cache = "";
   const checkout = "/Users/someone/Projekte/DM_Bench-wt-test";
 
-  // A small stand-in for Electron.app as the electron package downloads it: its own bundle
-  // id, an executable that someone else signed, and a symbolic link inside, as its
-  // frameworks have.
+  // A stand-in for Electron.app as the electron package downloads it, with an executable
+  // someone else signed and a symbolic link inside, as its frameworks have.
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "dm-bench-development-app-test-"));
     source = join(folder, "Electron.app");
@@ -108,7 +107,6 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     const verified = spawnSync("codesign", ["--verify", "--deep", "--strict", bundle]);
     expect(verified.status).toBe(0);
     expect(readlinkSync(join(bundle, "Contents", "Resources", "Current"))).toBe("A");
-    // The source stays as the electron package left it.
     expect(plistValue(join(source, "Contents", "Info.plist"), "CFBundleIdentifier")).toBe(
       "com.github.Electron",
     );

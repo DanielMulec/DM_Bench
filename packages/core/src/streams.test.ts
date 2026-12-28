@@ -1,8 +1,3 @@
-/**
- * A Harness's stream that outlives its Turn, behind the Host's connection: a real Host on a
- * throwaway Data Folder, asked as a Client asks, with a stand-in Harness Adapter that holds its
- * stream open after a Turn's end, as no Harness Adapter DM Bench ships does yet.
- */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Option, Redacted, Scope, Stream } from "effect";
@@ -22,17 +17,10 @@ import type { SessionId, WholeSession } from "./shapes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
-// The messages on which the stand-in does other than answer and hold its stream: after the
-// answer to the first it no longer holds it; after the answer to the second it ends it; the
-// third it takes and works on until it is stopped, when it ends the Turn as completed, as a
-// Harness whose result was on its way; and as it is handed the fourth as a next Turn, it ends
-// its stream without starting it.
 const lastOnTheStream = "And that is all.";
 const goodbye = "Goodbye.";
 const keepWorking = "Keep working.";
 const crash = "Crash.";
-// The message whose Turn reports a todo list, of one todo named after it, and the one whose Turn
-// goes on in another Harness Conversation.
 const planning = "Plan this.";
 const afresh = "Start afresh.";
 
@@ -50,10 +38,6 @@ const completed: HarnessReport = {
   usage: null,
 };
 
-/**
- * What the stand-in reports of a Turn: the message taken, an answer in its words, the place its
- * conversation moved to, whether it holds its stream, and the Turn's end.
- */
 const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> => [
   taken(message),
   {
@@ -87,11 +71,9 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
   completed,
 ];
 
-/** The todos a Turn's start handed the Harness Adapter, as the stand-in notes them. */
 const todosHanded = (todoList: TurnStart["todoList"]): string =>
   todoList.length === 0 ? "" : ` with ${todoList.map((todo) => todo.text).join(", ")}`;
 
-/** What the stand-in does with a message: its reports, and whether it ends its stream after. */
 const stepOf = (
   message: TurnStart["message"],
 ): { readonly reports: ReadonlyArray<HarnessReport>; readonly ends: boolean } => {
@@ -105,15 +87,8 @@ const stepOf = (
   }
 };
 
-// A message that has the stand-in write a file of that name into the Working Folder as it takes
-// the message, as a Turn that changes a file.
 const writing = "Write ";
 
-/**
- * A Harness Adapter whose stream answers each Turn's message with the same words and holds the
- * stream open after each Turn's end, apart from the messages above. It notes each stream it
- * opened, the inputs each took, each stream's end, and each name written into its conversation.
- */
 const holdingHarness = () => {
   const noted: Array<string> = [];
   let folder = "";
@@ -188,7 +163,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
-/** Asks the Host for the Session until it holds that many Turns and all of them have ended. */
 const untilEnded = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -203,7 +177,6 @@ const untilEnded = Effect.fnUntraced(function* (
   return assert.fail(`The Session did not hold ${turns} ended Turns.`);
 });
 
-/** Makes round trips to the Host until `done` holds. */
 const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
   for (let asked = 0; !done(); asked += 1) {
     if (asked === 1000) {
@@ -231,7 +204,6 @@ const gitIn = (folder: string, ...args: ReadonlyArray<string>) =>
     },
   });
 
-/** A repository in a throwaway folder, with one commit that holds one file. */
 const repository = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const folder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-streams-repository-" });
@@ -242,7 +214,6 @@ const repository = Effect.gen(function* () {
   return folder;
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-/** Asks the Host for the Session until its Turn at `place` has its list of changes. */
 const untilChanges = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,

@@ -1,9 +1,3 @@
-/**
- * The cards of a Harness Request as they are drawn, in real Chromium: a permission's change to
- * a file as the lines of that change in their colours, what else a tool would run in a block
- * of code, under what it was asked, once, and questions one at a time, with Previous, Next,
- * and Send once every question has an answer.
- */
 import {
   AskedQuestion,
   ChangedLine,
@@ -36,7 +30,6 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-// A permission about the tool call, asking `asked`, with its detail and its change to a file.
 const permissionOf = (
   tool: string,
   asked: string,
@@ -83,7 +76,6 @@ const draw = (request: HarnessRequest["request"], onAnswer = (_: RequestAnswer) 
   return container;
 };
 
-// What the card shows of what the tool was asked: the line above the block, and the block.
 const previewOf = (container: HTMLElement) => {
   const block = container.querySelector("pre");
   return {
@@ -95,8 +87,7 @@ const previewOf = (container: HTMLElement) => {
 const line = (sign: ChangedLine["sign"], lineText: string) =>
   new ChangedLine({ sign, text: lineText });
 
-// The lines of a drawn change: each line's number, sign and text, and the colour of its tint,
-// by its class, since a component test loads no style sheet.
+// A line's tint is read from its class, since a component test loads no style sheet.
 const diffLinesOf = (container: HTMLElement) =>
   [...container.querySelectorAll<HTMLElement>("[data-slot=diff-line]")].map((row) => ({
     cells: [...row.children].map((cell) => cell.textContent),
@@ -129,7 +120,6 @@ describe("a permission's card", () => {
     ]);
     const head = container.querySelector("[data-slot=file-diff] > div");
     expect(head?.textContent).toBe("/work/app.py+1−1");
-    // The Python code is coloured by its language.
     const keyword = [
       ...container.querySelectorAll<HTMLElement>("[data-slot=diff-line] span span"),
     ].find((token) => token.textContent === "def");
@@ -221,7 +211,6 @@ const questionOf = (questions: ReadonlyArray<AskedQuestion>) =>
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 
-// Which of two questions the card shows.
 const numbered = (number: string) => text("session.request.questionNumber", { number, count: "2" });
 
 const ownAnswer = (question: string) =>
@@ -244,7 +233,6 @@ describe("a question request's card", () => {
     expect(container.textContent).not.toContain("Which sizes?");
     expect(container.textContent).not.toContain(text("session.request.previous"));
     expect(container.textContent).not.toContain(text("session.request.sendAnswers"));
-    // Next without an answer stays, and marks the question's options.
     await userEvent.click(button(text("session.request.next")));
     expect(container.textContent).toContain("Which colour?");
     await expect.poll(marked).toBe(2);
@@ -261,7 +249,6 @@ describe("a question request's card", () => {
     expect(given).toEqual([]);
     await userEvent.click(button(text("session.request.previous")));
     await expect.element(page.getByText(numbered("1"))).toBeVisible();
-    // The answer given stays with its question.
     await expect.element(page.getByRole("radio", { name: "Blue" })).toBeChecked();
     await userEvent.click(button(text("session.request.next")));
 

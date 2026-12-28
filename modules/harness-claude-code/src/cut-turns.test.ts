@@ -1,11 +1,3 @@
-/**
- * A Turn cut by the Host's stop, and the next message in its Session, through a real Host on a
- * throwaway Data Folder with the Claude Code Harness Adapter and recordings of the real Claude
- * Code: the Host's stop interrupts Claude Code as the user's stop does, a later Turn resumes
- * Claude Code's conversation only at a place a result settled, so that it neither redoes the
- * cut work nor resumes at a place Claude Code never wrote, a Turn whose resume Claude Code
- * refuses goes on in a new conversation, and a cut Turn ends where its last activity was saved.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { databaseFileName, startHost } from "@dm-bench/core/host";
@@ -73,10 +65,6 @@ const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
 const turnsIn = (updates: ReadonlyArray<SessionUpdate>) =>
   new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn]));
 
-/**
- * Follows the Session, moving the clock in steps of 100 milliseconds until every Turn has
- * ended or `until` holds for what it received.
- */
 const playUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -148,22 +136,15 @@ const conversationOf = (name: string) =>
     message.type === "system" && message.subtype === "init" ? [message.session_id] : [],
   )[0];
 
-// Where each recorded query resumed.
 const resumedAt = (name: string): ReadonlyArray<string | null> =>
   readRecording(name).flatMap((entry) => ("query" in entry ? [entry.query.resumeSessionAt] : []));
 
-/** What each query the Harness Adapter started was told of its conversation, in their order. */
 interface QueryNoted {
   readonly resume: string | undefined;
   readonly resumeSessionAt: string | undefined;
   readonly title: string | undefined;
 }
 
-/**
- * The Agent SDK, noting each query's conversation and the calls made to it, as the query's
- * end; a query that resumes at `refused` gets an error result before its start with
- * `words`, by default Claude Code's refusal to resume there.
- */
 const noting = (sdk: AgentSdk, refused?: string, words?: string) => {
   const queries: Array<QueryNoted> = [];
   const happened: Array<string> = [];
@@ -322,7 +303,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
           ["hostStopped", "completed"],
         );
         assert.strictEqual(turns[1]?.conversation.conversationId, conversationOf(plainTextAnswer));
-        // The cut Turn keeps a Harness Conversation of its own, which the Harness never named.
         const reopened = yield* wholeOf(back, sessionId);
         assert.isNull(reopened.turns[0]?.conversation.conversationId ?? null);
         assert.notStrictEqual(
@@ -419,8 +399,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         assert.isString(afresh?.title);
         const [before, cut] = [...turnsIn(after).values()];
         assert.deepStrictEqual([before?.end?.reason, cut?.end?.reason], ["completed", "completed"]);
-        // Each Turn names the Harness Conversation it ran on, also once the Session is opened
-        // again.
         for (const turns of [[before, cut], reopened.turns.slice(0, 2)]) {
           assert.deepStrictEqual(
             turns.map((turn) => turn?.conversation.conversationId),
@@ -431,7 +409,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         // Claude Code took the message in the new conversation and sent its copy back.
         const message = itemsIn(after).get(messageId);
         assert.deepStrictEqual([message?.turnId, message?.rawId], [cut?.id, messageId]);
-        // The next message resumes the new conversation where its Turn settled.
         assert.strictEqual(later?.resume, conversationOf(plainTextAnswer));
         assert.isString(later?.resumeSessionAt);
         assert.notStrictEqual(later?.resumeSessionAt, stale);

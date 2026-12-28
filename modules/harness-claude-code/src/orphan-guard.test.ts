@@ -33,7 +33,6 @@ const signalOf = (process: ChildProcess): Promise<NodeJS.Signals | null> =>
 
 const running = (process: ChildProcess) => process.exitCode === null && process.signalCode === null;
 
-// What the process writes to its output until it ends.
 const outputOf = (process: ChildProcess): Promise<string> =>
   new Promise((resolve) => {
     let output = "";

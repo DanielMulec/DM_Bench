@@ -14,8 +14,6 @@ import type { SessionState, TurnEndReason } from "../shapes.ts";
 import { heldSessionOf } from "./held.ts";
 import { markOf } from "./marks.ts";
 
-// A Session's row as the Host tells it: its state, how and when its newest Turn that ended
-// ended, and when the user last saw it.
 const sessionWith = (facts: {
   readonly state?: SessionState;
   readonly ended?: readonly [TurnEndReason, number];

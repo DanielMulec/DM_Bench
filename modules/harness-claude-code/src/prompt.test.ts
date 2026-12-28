@@ -1,4 +1,3 @@
-/** The prompt Claude Code reads in a Turn, with a message's images, on its own. */
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import { describe, expect, it } from "vite-plus/test";

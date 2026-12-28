@@ -1,8 +1,3 @@
-/**
- * A made title: a title call's answer, cleaned, through a title call that answers with a
- * given text. Time passes on the test clock only. And how a message begins, as the pick of a
- * Turn shows it.
- */
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";

@@ -1,8 +1,3 @@
-/**
- * The change a permission's file write or edit shows, line by line, from the input of the ask
- * alone: the lines an edit leaves as they were kept, and a long change cut short so that the
- * new text still shows, with the counts of the whole change.
- */
 import { ChangedLine, ChangeHunk } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 

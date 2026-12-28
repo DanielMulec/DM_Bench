@@ -1,10 +1,3 @@
-/**
- * A message with images behind the Host's connection: a real Host on a throwaway Data Folder,
- * with recordings of the real Claude Code shown an image with a question and an image alone,
- * played where the Agent SDK would deliver its messages, and the images stored over HTTP as the
- * Window stores them. Time passes on the test clock only, apart from the connection's own pings
- * and time limits.
- */
 import { connectToHost, hostImagesOf } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { databaseFileName, startHost } from "@dm-bench/core/host";
@@ -42,7 +35,6 @@ const throwawayFolder = Effect.gen(function* () {
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-/** A Host whose Claude Code plays the recording, with every entry the Harness Adapter handed and got. */
 const hostPlaying = Effect.fnUntraced(function* (recording: string) {
   const dataFolder = yield* throwawayFolder;
   const entries: Array<Entry> = [];
@@ -64,7 +56,6 @@ const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: Sessi
   return received;
 });
 
-/** Each Session Item as saved last, once the Session's Turn has ended. */
 const playUntilEnded = Effect.fnUntraced(function* (received: Queue.Queue<SessionUpdate>) {
   const updates: Array<SessionUpdate> = [];
   const ended = () => updates.some((update) => update.turns.some((turn) => turn.end !== null));
@@ -79,7 +70,6 @@ const playUntilEnded = Effect.fnUntraced(function* (received: Queue.Queue<Sessio
   ].toSorted((a, b) => a.position - b.position);
 });
 
-/** Plays the recording's first message, with its images stored over HTTP first. */
 const playFirstMessage = Effect.fnUntraced(function* (recording: string) {
   const { dataFolder, entries, host } = yield* hostPlaying(recording);
   const client = yield* connect(host);

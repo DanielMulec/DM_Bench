@@ -1,10 +1,7 @@
 /**
- * Claude Code's todo list behind the Host's connection: a real Host on a throwaway Data Folder,
- * with a recording of the real Claude Code, once in each of its two encodings of the list,
- * played where the Agent SDK would deliver its messages; and a `claude` of the test's own,
- * started by the real Agent SDK, for what the Harness Adapter hands Claude Code's environment.
- * Time passes on the test clock only, apart from the connection's own pings and time limits
- * and the test's own `claude`.
+ * A recording of the real Claude Code in each of its two encodings of the todo list, and a
+ * `claude` of the test's own, started by the real Agent SDK, for what the Harness Adapter hands
+ * Claude Code's environment.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
@@ -45,7 +42,6 @@ const hostOn = (dataFolder: string, sdk: AgentSdk) =>
 // that moving the test clock on does not time the connection out.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-/** A Client that follows a Session, and the updates it received so far. */
 const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -74,7 +70,6 @@ const playUntilTurnsEnded = Effect.fnUntraced(function* (follower: Follower, tur
   }
 });
 
-/** Each Session Item as it was saved last, in the order of the Session. */
 const itemsOf = (updates: ReadonlyArray<SessionUpdate>): ReadonlyArray<SessionItem> =>
   [
     ...new Map(
@@ -82,7 +77,6 @@ const itemsOf = (updates: ReadonlyArray<SessionUpdate>): ReadonlyArray<SessionIt
     ).values(),
   ].toSorted((a, b) => a.position - b.position);
 
-/** Each todo list saved, in its order, as the text and status of each of its todos. */
 const listsOf = (items: ReadonlyArray<SessionItem>) =>
   items.flatMap((item) =>
     item.content._tag === "TodoList"
@@ -110,7 +104,6 @@ const startSession = Effect.fnUntraced(function* (client: HostClient, recording:
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
 
-/** The recording's first Turn, played to its end in a new Session. */
 const firstTurnOf = Effect.fnUntraced(function* (client: HostClient, recording: string) {
   const sessionId = yield* startSession(client, recording);
   const follower = yield* follow(client, sessionId);
@@ -136,7 +129,6 @@ const givesResultOf = (message: SDKMessage, calls: ReadonlySet<string>): boolean
     (block) => block.type === "tool_result" && calls.has(block.tool_use_id),
   );
 
-/** The recording's messages, with its TodoWrite calls and their results as a subagent's. */
 const todoCallsAsASubagents = () => {
   const todoCalls = new Set<string>();
   return (message: SDKMessage): SDKMessage => {
@@ -356,7 +348,6 @@ describe("Claude Code's todo list, with the Claude Code Harness Adapter", () => 
   );
 });
 
-/** A `claude` of the test's own, which writes the value of the todo tools' switch and ends. */
 const folderWithClaudeTellingItsSwitch = Effect.gen(function* () {
   const claudeFolder = yield* throwawayFolder("dm-bench-todo-claude-");
   const told = join(claudeFolder, "switch");
@@ -368,7 +359,6 @@ const folderWithClaudeTellingItsSwitch = Effect.gen(function* () {
   return { claudeFolder, told };
 });
 
-/** What Claude Code's process was given for the switch when the Host ran with `hostsOwn`. */
 const switchClaudeCodeGets = (hostsOwn: string | undefined) =>
   Effect.scoped(
     Effect.gen(function* () {

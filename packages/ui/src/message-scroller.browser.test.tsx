@@ -1,7 +1,3 @@
-/**
- * The Message Scroller as it is drawn, in real Chromium: where it stands as its content grows,
- * the button that leads back to the end, and following again when asked to.
- */
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -21,8 +17,7 @@ const latest = "Latest";
 const listName = "Rows";
 const rowText = (index: number) => `Row ${index}`;
 
-// The list with that many rows of 40 px, 200 px high unless told otherwise; the library's own
-// styles are not loaded here, so the list's height and scrolling are set on it directly.
+// The library's own styles are not loaded here, so the list's height and scrolling are set on it.
 const render = (rows: number, followKey = 0, height = 200) => {
   root?.render(
     <MessageScroller
@@ -51,7 +46,6 @@ const draw = (rows: number) => {
 const listIn = (container: HTMLElement) =>
   container.querySelector<HTMLElement>("[data-slot=message-scroller]");
 
-// How far the list stands from its end, once it is drawn and scrolls.
 const fromTheEnd = (container: HTMLElement) => {
   const list = listIn(container);
   return list === null || list.scrollHeight <= list.clientHeight
@@ -67,7 +61,6 @@ const scrollTo = (container: HTMLElement, top: number) => {
   }
 };
 
-// The button that leads back, while it shows.
 const jumpIn = () => page.getByRole("button", { name: latest });
 
 describe("the Message Scroller", () => {

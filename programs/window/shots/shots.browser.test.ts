@@ -1,4 +1,4 @@
-/** The states of `pnpm shots`, for the screenshot check of `docs/agents/interface.md`; it compares no pixels. */
+/** The states of `pnpm shots`, for the check of `docs/agents/interface.md`; it compares no pixels. */
 import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
@@ -1750,7 +1750,6 @@ const drawnPicture = async (width: number, height: number, accent: string): Prom
   return base64Of(canvas);
 };
 
-/** The PNG of what a canvas holds, in base64. */
 const base64Of = async (canvas: HTMLCanvasElement): Promise<string> => {
   const blob = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob(resolve, "image/png");
@@ -1783,7 +1782,6 @@ const drawnCircle = async (width: number, height: number): Promise<string> => {
 const bytesOf = (base64: string) =>
   Uint8Array.from(atob(base64), (character) => character.codePointAt(0) ?? 0);
 
-/** Picks the files in the system's file picker that `+` opens, as the user does. */
 const pickFiles = (
   { doc }: OpenedWindow,
   files: ReadonlyArray<{ readonly name: string; readonly base64: string }>,
@@ -1798,7 +1796,6 @@ const pickFiles = (
   picker.dispatchEvent(new Event("change", { bubbles: true }));
 };
 
-/** Pastes the files into the message box, as the system's paste of a screenshot does. */
 const pasteFiles = ({ doc }: OpenedWindow, files: ReadonlyArray<FileHanded>) => {
   doc()
     ?.querySelector(`textarea[aria-label="${text("session.messageBox")}"]`)
@@ -1811,7 +1808,6 @@ const pasteFiles = ({ doc }: OpenedWindow, files: ReadonlyArray<FileHanded>) => 
     );
 };
 
-/** Drops the files onto the Session's items in the main area, as a drag from the Finder does. */
 const dropFiles = ({ doc }: OpenedWindow, files: ReadonlyArray<FileHanded>) => {
   const data = dataCarrying(files);
   const target = doc()?.querySelector(`[aria-label="${text("session.items")}"]`);

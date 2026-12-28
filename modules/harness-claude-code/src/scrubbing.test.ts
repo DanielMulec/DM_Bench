@@ -27,9 +27,9 @@ const decodeAbout = Schema.decodeUnknownSync(
   ),
 );
 
-// The kinds of Claude Code's messages (type, or type/subtype) a committed recording holds, to a
-// query or to a title call, each one looked at for what it tells about the Mac or the account. A new kind is added here once
-// `tidied` in scrubbing.ts leaves out of it what is not about the conversation.
+// The kinds of Claude Code's messages a committed recording holds, to a query or to a title
+// call, each one looked at for what it tells about the Mac or the account. A new kind is added
+// here once `tidied` in scrubbing.ts leaves out of it what is not about the conversation.
 const lookedAtKinds = new Set([
   "assistant",
   "command_lifecycle",
@@ -82,8 +82,6 @@ const aboutOf = (name: string) =>
   decodeAbout(readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8").split("\n")[0] ?? "")
     .about;
 
-// The commands the scratch folder's own files gave Claude Code, as the recording's `about`
-// names them.
 const foldersOwnCommandsOf = (name: string): ReadonlySet<string> =>
   new Set(aboutOf(name).foldersOwnCommands ?? []);
 
@@ -100,7 +98,6 @@ const decodeRawStartUp = Schema.decodeUnknownSync(
 
 const isArrayOf = Schema.is(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)));
 
-// The start-up answers of a recording as its file holds them, before the playback reads them.
 const rawStartUpsOf = (name: string) =>
   readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8")
     .split("\n")
@@ -232,7 +229,6 @@ describe("the check of a recording's paths", () => {
   });
 });
 
-// A report of the account's limits, as Claude Code delivers it.
 const limit = (
   info: Extract<SDKMessage, { type: "rate_limit_event" }>["rate_limit_info"],
 ): SDKMessage => ({

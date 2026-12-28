@@ -1,8 +1,3 @@
-/**
- * The end of a Turn as it is drawn, in real Chromium: a Turn that failed for a reason the
- * interface has no notice for, one whose notice has no Harness to word it, and the fold of a
- * Turn's work, which a Turn that did no work has none of.
- */
 import {
   AnswerText,
   HarnessDescription,
@@ -39,7 +34,6 @@ const harness = new HarnessDescription({
   conversationRetentionSetting: "keepDays",
 });
 
-// A Turn that failed, with the Harness's words, and what stopped it.
 const failedTurn = (words: string | null, stopReason: StopReason | null) =>
   new Turn({
     id: TurnId.make("a-turn"),
@@ -58,7 +52,6 @@ const failedTurn = (words: string | null, stopReason: StopReason | null) =>
     usage: null,
   });
 
-// A Session Item of the Turn, at its place.
 const itemOf = (id: string, position: number, content: SessionItem["content"]) =>
   new SessionItem({
     id: SessionItemId.make(id),
@@ -103,7 +96,6 @@ const draw = (
   return container;
 };
 
-// The paragraphs of the Turn's end, as drawn.
 const endOf = (container: HTMLElement) =>
   [...container.querySelectorAll("[data-turn-end] p")].map((part) => part.textContent);
 

@@ -18,8 +18,6 @@ const throwawayHome = Effect.gen(function* () {
 
 class HostExited extends Data.TaggedError("HostExited")<{ readonly message: string }> {}
 
-// Starts the Host program as its own process, with a pipe for its standard input, ended
-// when the scope closes, and waits for the address it reports.
 const startProgram = Effect.fnUntraced(function* (
   home: string,
   switches: ReadonlyArray<string> = [],
@@ -72,7 +70,6 @@ describe("the Host program", () => {
         const home = yield* throwawayHome;
         const { stop, url } = yield* startProgram(home);
 
-        // The Client stays connected, subscribed to the list, while the Host is told to stop.
         const client = yield* connectToHost({ url, access: Redacted.make(access) });
         const first = yield* Deferred.make<ListUpdate>();
         yield* client.OpenList().pipe(

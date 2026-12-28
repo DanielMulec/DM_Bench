@@ -16,7 +16,6 @@ import type { ToolAsk } from "./translation.ts";
 const delivered = (name: string): ReadonlyArray<SDKMessage> =>
   readRecording(name).flatMap((entry) => ("out" in entry ? [entry.out] : []));
 
-// The messages of one query of a recording: its first or its last.
 const queryOf = (name: string, which: "first" | "last"): ReadonlyArray<SDKMessage> => {
   const all = delivered(name);
   const inits = all.flatMap((message, index) =>
@@ -35,7 +34,6 @@ const translated = (messages: ReadonlyArray<SDKMessage>, resumed: boolean) => {
   return messages.flatMap((message) => translation.read(message));
 };
 
-// The tool calls among the reports, as each was reported last, by tool.
 const toolCallsIn = (reports: ReadonlyArray<HarnessReport>) =>
   new Map(
     reports.flatMap((report) =>
@@ -45,7 +43,6 @@ const toolCallsIn = (reports: ReadonlyArray<HarnessReport>) =>
     ),
   );
 
-// What the EnterPlanMode call among the reports was asked, as reported last.
 const enterPlanModeAsked = (reports: ReadonlyArray<HarnessReport>) => {
   const call = toolCallsIn(reports).get("EnterPlanMode");
   return call?._tag === "ItemReported" && call.content._tag === "ToolCall"
@@ -53,7 +50,6 @@ const enterPlanModeAsked = (reports: ReadonlyArray<HarnessReport>) => {
     : undefined;
 };
 
-// Whether a message holds a tool's result.
 const holdsToolResult = (message: SDKMessage) =>
   message.type === "user" &&
   typeof message.message.content !== "string" &&
@@ -237,7 +233,6 @@ describe("the translation of Claude Code's messages", () => {
   });
 });
 
-// The permission Claude Code's ask opens, and the same once the user allowed it.
 const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
   const translation = new Translation("a-message", false, [], () => 0);
   const { request } = translation.requestOpened({ ...ask, toolUseID: "a-tool-call" });
@@ -383,7 +378,6 @@ describe("the detail of a permission Claude Code asks for", () => {
   });
 });
 
-// The todo lists among the reports, in their order, as the text and status of each todo.
 const todoListsIn = (reports: ReadonlyArray<HarnessReport>) =>
   reports.flatMap((report) =>
     report._tag === "ItemReported" && report.content._tag === "TodoList"
@@ -403,7 +397,6 @@ const translatedWithTodos = (
   return messages.flatMap((message) => translation.read(message));
 };
 
-// The message with the result of the tool call `toolUseId`, as Claude Code delivers it.
 const resultOf = (messages: ReadonlyArray<SDKMessage>, toolUseId: string) =>
   messages.find(
     (message) =>
@@ -414,7 +407,6 @@ const resultOf = (messages: ReadonlyArray<SDKMessage>, toolUseId: string) =>
       ),
   );
 
-// The ids of the calls of a tool in the messages, in their order.
 const callsOf = (messages: ReadonlyArray<SDKMessage>, tool: string) =>
   messages.flatMap((message) =>
     message.type === "assistant"
@@ -424,7 +416,6 @@ const callsOf = (messages: ReadonlyArray<SDKMessage>, tool: string) =>
       : [],
   );
 
-// The message with each `text` in its JSON form replaced by `by`.
 const rewritten = (message: SDKMessage, text: string, by: string): SDKMessage => {
   const parsed: unknown = JSON.parse(JSON.stringify(message).replaceAll(text, by));
   return isMessage(parsed) ? parsed : assert.fail("The rewritten message is no message.");

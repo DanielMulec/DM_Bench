@@ -1,9 +1,6 @@
 /**
- * Background Tasks behind the Host's connection: a real Host on a throwaway Data Folder, asked as
- * a Client asks, with a stand-in Harness Adapter that starts a command in the background, holds
- * its stream while the command runs, and starts a Turn by itself when the test ends the command.
- * The Claude Code Harness Adapter's own tests play the same with a recording of the real Claude
- * Code; this stand-in covers what that recording holds no lines for.
+ * The Claude Code Harness Adapter's own tests play Background Tasks with a recording of the real
+ * Claude Code; this stand-in covers what that recording holds no lines for.
  */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
@@ -32,14 +29,11 @@ import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
 
-// The message on which the stand-in starts a command in the background.
 const startsACommand = "Start a command in the background.";
 // The message of a next Turn that the stand-in takes only after a Turn of its own, which it had
 // begun as the message was handed over.
 const overtaken = "Take this after your own Turn.";
-// The message on which the stand-in starts two commands in the background.
 const startsTwoCommands = "Start two commands in the background.";
-// The message of a next Turn that the stand-in answers and does not end until it is stopped.
 const runsUntilStopped = "Keep going until I stop you.";
 
 const completed: HarnessReport = {
@@ -89,7 +83,6 @@ const taken = (message: Pick<TurnStart["message"], "id">): HarnessReport => ({
   rawId: null,
 });
 
-/** What the test has the stand-in's command do: end, or end the stream with the command running. */
 type Control = "commandEnds" | "streamEnds";
 
 interface Step {
@@ -102,15 +95,6 @@ const answered = (message: TurnStart["message"]): Step => ({
   ends: false,
 });
 
-/**
- * A Harness Adapter that, on `startsACommand`, reports a command in the background and holds its
- * stream, and on `startsTwoCommands` two; it answers every other message with its own words, and
- * a next Turn's `runsUntilStopped` without ending it. When the test ends the command, it
- * closes the task and starts a Turn by itself, which runs until it is stopped or a message sent
- * into it is answered; after that Turn it no longer holds the stream. A task it is told to stop
- * closes as interrupted, and once none is open it no longer holds the stream. It notes the
- * inputs, and the Permission Mode of each Turn it starts.
- */
 const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<Capability>) {
   const noted: Array<string> = [];
   const startedIn: Array<string> = [];
@@ -270,7 +254,6 @@ const rowOf = (client: HostClient, sessionId: SessionId) =>
       : undefined,
   );
 
-/** Asks the Host for the Session until `done` holds for it. */
 const until = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,

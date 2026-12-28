@@ -1,10 +1,3 @@
-/**
- * A background command that outlives its Turn, through a real Host on a throwaway Data Folder
- * with the Claude Code Harness Adapter and a recording of the real Claude Code: the query stays
- * open while Claude Code's set of live tasks is not empty, a message sent meanwhile starts a Turn
- * on it, the command's end closes its Background Task and Claude Code's own Turn for its notice
- * is saved without a user message, and the process ends after the wait for that Turn.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -98,10 +91,7 @@ const heldOf = (updates: ReadonlyArray<SessionUpdate>): Held => ({
   turns: [...new Map(updates.flatMap((u) => u.turns).map((turn) => [turn.id, turn])).values()],
 });
 
-/**
- * Follows the Session, moving the clock in steps of 100 milliseconds until `until` holds for
- * what it holds of the Session, at most a minute of the clock.
- */
+/** At most a minute of the clock: 600 steps of 100 milliseconds. */
 const playUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -133,10 +123,6 @@ const playUntil = Effect.fnUntraced(function* (
 const present = <A>(value: A | undefined): A =>
   value === undefined ? assert.fail("What the test reads is not there.") : value;
 
-/**
- * Makes round trips to the Host until the playback has seen `ended` of its queries ended, at
- * most a thousand; how many it started and ended then.
- */
 const queriesOnceEnded = Effect.fnUntraced(function* (
   client: HostClient,
   playback: Playback,
@@ -177,16 +163,14 @@ const isTaskEnd = (line: Played) =>
     line.out.subtype === "task_notification" ||
     isLiveSet(line, true));
 
-/** The recording up to the command's end, with Claude Code's own Turn for its notice held back. */
 const withoutTheNoticeTurn: PlaybackOptions = {
   edit: (lines) => lines.slice(0, lines.findIndex((line) => isLiveSet(line, true)) + 1),
   waitsAtItsEnd: true,
 };
 
 /**
- * The recording with the command ending sooner, right after the first Turn's result and before
- * the second message, and with no Turn of Claude Code's own for its notice, as when the user's
- * message overtook it.
+ * Leaves out Claude Code's own Turn for the command's notice, as when the user's message
+ * overtook it.
  */
 const endingBeforeTheSecondMessage: PlaybackOptions = {
   edit: (lines) => {
@@ -200,11 +184,6 @@ const endingBeforeTheSecondMessage: PlaybackOptions = {
   waitsAtItsEnd: true,
 };
 
-/**
- * The recording with Claude Code giving no result for the second message's Turn once it was
- * interrupted, as one that does not answer the stop: its Turn's lines after its start are left
- * out, and the command ends later as recorded.
- */
 const stoppedWithoutAResult: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, place) => ("in" in line ? [place] : []))[1] ?? 0;
@@ -611,10 +590,6 @@ const firstTurnOfTheStops = Effect.fnUntraced(function* (client: HostClient, ses
   return yield* playUntil(client, sessionId, turnsEnded(1));
 });
 
-/**
- * Plays it on through the second Turn, run under Full access once the Session was set to it, and
- * the third, stopped by the user as it begins; both tasks run on.
- */
 const turnsOfTheStops = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* firstTurnOfTheStops(client, sessionId);
   yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
@@ -626,11 +601,7 @@ const turnsOfTheStops = Effect.fnUntraced(function* (client: HostClient, session
   return yield* playUntil(client, sessionId, turnsEnded(3));
 });
 
-/**
- * The Agent SDK of a recording whose Claude Code refuses the mode it is set to, once the gate
- * opens, and which notes each message handed in as it is handed in, before the recording takes
- * it.
- */
+/** Notes each message handed in as it is handed in, before the recording takes it. */
 const refusingTheMode = (sdk: AgentSdk) => {
   const handedIn: Array<unknown> = [];
   const gate = Deferred.makeUnsafe<void>();
@@ -671,10 +642,6 @@ const refusingTheMode = (sdk: AgentSdk) => {
   return { sdk: noted, handedIn, refuse: Deferred.succeed(gate, undefined) };
 };
 
-/**
- * The Agent SDK of a recording whose Claude Code holds its answer to the first stop of a task
- * until the gate opens, and which notes each stop of a task as it is called.
- */
 const holdingTheFirstStop = (sdk: AgentSdk) => {
   const called: Array<string> = [];
   const gate = Deferred.makeUnsafe<void>();

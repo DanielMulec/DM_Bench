@@ -1,11 +1,6 @@
 /**
- * The Slash Commands Claude Code takes in a Working Folder, behind the Host's connection: a real
- * Host on a throwaway Data Folder with the Claude Code Harness Adapter and a recording of the
- * real Claude Code in a scratch folder with a command of its own, played where the Agent SDK
- * would deliver its messages. What the Harness declares is asked per folder, without a message,
- * replaced by a Turn's start and by Claude Code's message that its commands changed, and cut to
- * its limits where it enters. Time passes on the test clock only, apart from the connection's
- * own pings and time limits.
+ * A recording of the real Claude Code in a scratch folder with a command of its own, played
+ * where the Agent SDK would deliver its messages.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
@@ -70,8 +65,7 @@ const long = (letter: string, length: number) => letter.repeat(length);
 const cutAt = (words: string, characters: number) =>
   Array.from(words).slice(0, characters).join("");
 
-// A Slash Command as a Client is told it, from a command Claude Code listed: some of Claude
-// Code's own descriptions and hints are longer than they are let in.
+// Some of Claude Code's own descriptions and hints are longer than they are let in.
 const declaredOf = (command: ClaudeCodeCommand) =>
   new SlashCommand({
     name: command.name,
@@ -91,11 +85,6 @@ const startSession = (client: HostClient, inFolder = folder) =>
     return id;
   });
 
-/**
- * A Client that follows the Session's settings: what it was told last once the clock moved in
- * steps of 100 ms, with a request to the Host after each, until what it was told holds, for at
- * most a minute, or for a whole minute.
- */
 const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
   const all: Array<SettingsOfSession> = [];
@@ -139,7 +128,6 @@ const send = (client: HostClient, sessionId: SessionId, text: string) =>
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-/** What the Session holds once `turns` of its Turns have ended, the clock moved in steps of 100 ms. */
 const playUntilTheTurnEnded = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -174,11 +162,6 @@ const playUntilTheTurnEnded = Effect.fnUntraced(function* (
   return [...items.values()];
 }, Effect.scoped);
 
-/**
- * The Agent SDK of the recording, which counts the start-up answers asked of it without a
- * message, by the folder each was asked in, and gives `answerIn` its answer for a folder where
- * it names one.
- */
 const askedPerFolder = (
   options: PlaybackOptions & {
     readonly answerIn?: (workingFolder: string) => StartUpAnswer | undefined;
@@ -201,7 +184,6 @@ const askedPerFolder = (
   return { sdk: counting, asked };
 };
 
-// A command of the folder's own, and a query whose start-up answer lists only it.
 const ownOf = (name: string): ClaudeCodeCommand => ({
   name,
   description: "A command of the folder's own (project)",
@@ -521,7 +503,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
         yield* playUntilTheTurnEnded(client, first, 3);
         yield* playUntilTheTurnEnded(client, second, 3);
 
-        // What the folder was told to hold, each time it changed.
         const lists = settings.all
           .map((told) => namesOf(told).join())
           .filter((names, place, told) => names !== told[place - 1]);

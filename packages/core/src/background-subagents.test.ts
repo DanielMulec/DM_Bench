@@ -1,7 +1,4 @@
 /**
- * A subagent in the background behind the Host's connection: a real Host on a throwaway Data
- * Folder, asked as a Client asks, with a stand-in Harness Adapter whose subagent goes on working
- * after the Turn that started it and reports when the test says, also while a later Turn runs.
  * The Claude Code Harness Adapter's own tests play a recording of the real Claude Code; this
  * stand-in covers what those recordings hold no lines for.
  */
@@ -102,15 +99,8 @@ const taken = (message: TurnStart["message"]): HarnessReport => ({
   rawId: null,
 });
 
-/** What the test has the stand-in's subagent do. */
 type Control = "works" | "asks" | "ends";
 
-/**
- * A Harness Adapter that, on `startsASubagent`, reports a subagent in the background, holds its
- * stream and ends the Turn; a next Turn's `keepsGoing` it answers and does not end until it is
- * stopped. The subagent starts a Write, asks for it and ends as the test says; an answer to its
- * request closes the request and the Write.
- */
 const harnessWithASubagent = Effect.fnUntraced(function* () {
   const noted: Array<string> = [];
   const control = yield* Queue.unbounded<Control>();
@@ -201,7 +191,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
-/** Asks the Host for the Session until `done` holds for it. */
 const until = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -222,7 +211,6 @@ const itemOf = (whole: WholeSession, id: SessionItemId) =>
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
 
-/** A Session whose first Turn started the subagent and ended, and whose second Turn runs. */
 const withASecondTurnRunning = Effect.fnUntraced(function* (
   harness: Effect.Success<ReturnType<typeof harnessWithASubagent>>,
 ) {

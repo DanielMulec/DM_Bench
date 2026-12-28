@@ -1,9 +1,3 @@
-/**
- * Images behind the Host's port: a real Host on a throwaway Data Folder, asked over HTTP as the
- * Window's page asks and as a Client asks over the connection, with a stand-in Harness Adapter
- * that notes the message each Turn starts with and every title call. Time passes on the test
- * clock only, apart from the connection's own pings and time limits.
- */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, Effect, Exit, Fiber, FileSystem, Option, Redacted, Stream } from "effect";
@@ -53,9 +47,7 @@ const answeredAndEnded: ReadonlyArray<HarnessReport> = [
 ];
 
 /**
- * A stand-in Harness Adapter that answers each Turn and notes its message, each message sent into
- * a Turn and each title call. Where it takes a message while a Turn runs, a Turn of images alone
- * works until it takes one.
+ * Where it takes a message while a Turn runs, a Turn of images alone works until it takes one.
  */
 const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]) => {
   const started: Array<TurnStart["message"]> = [];
@@ -119,7 +111,6 @@ const imagesOf = (host: RunningHost, withAccess = access) =>
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-/** What a bare HTTP request to the Host's port was answered with. */
 interface Answer {
   readonly status: number;
   readonly headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>;
@@ -172,7 +163,6 @@ const listedIn = (dataFolder: string) => {
   }
 };
 
-/** A Session Item's content as the Host saved it in its database, as JSON. */
 const savedContentOf = (dataFolder: string, id: string): string => {
   const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
   try {
@@ -195,7 +185,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
-/** Asks the Host for the Session until its Turns have all ended. */
 const untilEnded = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   for (let asked = 0; asked < 1000; asked += 1) {
     const whole: WholeSession = yield* wholeOf(client, sessionId);
@@ -231,7 +220,6 @@ const send = (
 const ids = (images: ReadonlyArray<StoredImage>): ReadonlyArray<ImageId> =>
   images.map(({ id }) => id);
 
-/** Why the Host refused a message, by its reason, or the tag of another failure. */
 const refusalOf = <A, E extends { readonly _tag: string }>(exit: Exit.Exit<A, E>) => {
   const error = Exit.isFailure(exit)
     ? exit.cause.reasons.flatMap((reason) => (reason._tag === "Fail" ? [reason.error] : []))[0]
@@ -763,10 +751,7 @@ describe("the images of a message, checked again on their bytes as it is sent", 
 
 const listedIds = (dataFolder: string) => listedIn(dataFolder).map((row) => String(row["id"]));
 
-/**
- * Asks the Host for the image until it answers that it has none and no longer lists it: its
- * listing goes after its file.
- */
+// The image's listing goes after its file.
 const untilRemoved = Effect.fnUntraced(function* (
   host: RunningHost,
   dataFolder: string,

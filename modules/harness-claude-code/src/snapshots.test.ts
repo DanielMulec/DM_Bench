@@ -1,10 +1,6 @@
 /**
- * The Snapshots of a Turn's Working Folder and the list of its changes, behind the Host's
- * connection: a real Host on a throwaway Data Folder, the real `git` on a repository in a
- * throwaway folder, and a recording of the real Claude Code played where the Agent SDK would
- * deliver its messages. The test writes, edits and deletes the files itself while the Turn is
- * held where its message reaches the Agent SDK; time passes on the test clock only, apart from
- * the connection's own pings and time limits and the `git` the Host runs.
+ * Time passes on the test clock only, apart from the connection's pings and time limits and
+ * the `git` the Host runs.
  */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
@@ -86,7 +82,6 @@ const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
     timeout: 30_000,
   });
 
-/** A repository in a throwaway folder, with the files given in its one commit. */
 const repository = (files: Readonly<Record<string, string | Uint8Array>>, commit = true) =>
   Effect.gen(function* () {
     const folder = yield* throwawayFolder("dm-bench-snapshot-repository-");
@@ -118,9 +113,8 @@ const benchRefs = (folder: string) =>
     .filter((line) => line.length > 0);
 
 /**
- * Makes round trips to the Host, with the clock standing, until the repository holds at least
- * `count` of DM Bench's refs, or none for 0, so that a capture the real `git` runs is done
- * before the test moves the clock past a first Snapshot's limit; at most a hundred thousand.
+ * With the clock standing, so that a capture the real `git` runs is done before the test moves
+ * the clock past a first Snapshot's limit.
  */
 const untilRefsAre = Effect.fnUntraced(function* (
   client: HostClient,
@@ -137,10 +131,6 @@ const untilRefsAre = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * The recording's Agent SDK, which holds each Turn where its message reaches it until the
- * test lets it go on.
- */
 const heldSdk = Effect.fnUntraced(function* (sdk: AgentSdk) {
   const handed = yield* Deferred.make<void>();
   const goOn = yield* Deferred.make<void>();
@@ -154,7 +144,6 @@ const heldSdk = Effect.fnUntraced(function* (sdk: AgentSdk) {
   };
   return {
     sdk: held,
-    /** Waits until the message reached the Agent SDK, changes the files, and lets it go on. */
     changing: (change: () => void) =>
       Effect.gen(function* () {
         yield* Deferred.await(handed);
@@ -174,7 +163,6 @@ const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: h
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-/** A Client that follows a Session, and the updates it received so far. */
 const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -217,7 +205,6 @@ const streaming = (updates: ReadonlyArray<SessionUpdate>) =>
     update.items.some((item) => item.content._tag === "AnswerText" && item.closing === null),
   );
 
-/** Takes the updates that come until the last Turn has both its Snapshots. */
 const untilAfterSnapshot = Effect.fnUntraced(function* (follower: Follower) {
   while ((lastTurn(follower.updates)?.snapshots?.after ?? null) === null) {
     yield* follower.next;
@@ -236,12 +223,6 @@ const startSession = Effect.fnUntraced(function* (
   return id;
 });
 
-/**
- * A Turn of the recording in a Session of the folder, which changes the files with `change`
- * once its message reached the Agent SDK, played to its end, and on until its list arrives
- * when `listed` says so. With `stop`, the Turn is stopped as the user does once its answer
- * streams.
- */
 const turnIn = Effect.fnUntraced(function* (
   folder: string,
   change: () => void,
@@ -655,7 +636,6 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
   );
 });
 
-/** Each file of an answer with its runs of lines, each line as its sign and its text. */
 const linesIn = (answer: TurnChangeLines) =>
   answer.files.map((file) => ({
     path: file.path,
@@ -928,10 +908,7 @@ const keepLogged = Logger.make(({ message }) => {
   logged.push(parts.map(String).join(" "));
 });
 
-/**
- * Runs `use` with a `git` first on the search path, written into a throwaway folder from
- * `script`, a shell script that has `$realGit` and `$folder`, the folder it is in.
- */
+/** `script` has `$realGit` and `$folder`, the folder its `git` is in. */
 const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const wrapper = yield* throwawayFolder("dm-bench-snapshot-git-");
@@ -969,10 +946,6 @@ const gateIn = (wrapper: string) =>
     };
   });
 
-/**
- * A Turn of the recording in a new Session of the folder, its first Snapshot waited for with
- * the clock standing, played until its list is saved; its id.
- */
 const snapshottedTurnIn = Effect.fnUntraced(function* (client: HostClient, folder: string) {
   const sessionId = yield* startSession(client, folder, plainTextAnswer);
   const follower = yield* follow(client, sessionId);
@@ -985,10 +958,6 @@ const snapshottedTurnIn = Effect.fnUntraced(function* (client: HostClient, folde
   return lastTurn(follower.updates)?.id;
 });
 
-/**
- * A Session in a new repository whose Turn changed `b.txt` and was cut by the Host's stop while
- * its answer streamed, with the Data Folder its Host ran on.
- */
 const cutTurn = Effect.gen(function* () {
   const folder = yield* repository(committed);
   const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
@@ -1012,7 +981,6 @@ const cutTurn = Effect.gen(function* () {
 // A `git` that never returns, as on a repository too large for its machine.
 const hangingGit = `exec sleep 600`;
 
-/** The recording's Agent SDK, which notes the clock's time each time a query starts. */
 const noteQueryStarts = (sdk: AgentSdk) => {
   const startedAt: Array<number> = [];
   const noted: AgentSdk = {
@@ -1026,7 +994,6 @@ const noteQueryStarts = (sdk: AgentSdk) => {
   return { sdk: noted, startedAt };
 };
 
-/** A Turn of the recording in a new Session of the folder, played until it ended. */
 const endedTurnIn = Effect.fnUntraced(function* (
   client: HostClient,
   folder: string,
@@ -1043,7 +1010,6 @@ const endedTurnIn = Effect.fnUntraced(function* (
 const reasonOf = (turn: Turn | undefined) =>
   turn?.snapshots?.before._tag === "NoSnapshot" ? turn.snapshots.before.reason : null;
 
-/** DM Bench's Snapshot commits in the repository's object store, by the Turn each names. */
 const snapshotCommitsOf = (folder: string) =>
   gitIn(folder, "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)")
     .split("\n")
@@ -1140,7 +1106,6 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // This `git` holds the first `add` until the test lets it go on.
         const holdingGit = [
           `case " $* " in *" add "*)`,
           `  if [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi;;`,
@@ -1194,7 +1159,6 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // This `git` holds the first `update-ref` once it wrote the ref, until the test lets it go.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  "$realGit" "$@" || exit $?`,
@@ -1241,7 +1205,7 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // This `git` holds the second `update-ref`, the first Turn's second Snapshot's.
+        // The second `update-ref` is the first Turn's second Snapshot's.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
@@ -1511,7 +1475,6 @@ describe("the Snapshots of a Turn at the edges", () => {
   );
 });
 
-/** Sends the recording's message at `place` into the Session and waits for its first Snapshot. */
 const sendWaitingForSnapshot = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -1525,7 +1488,6 @@ const sendWaitingForSnapshot = Effect.fnUntraced(function* (
 
 const backgroundCommand = "background-command-finished";
 
-/** Each Turn of the light list: its number, how its message begins or what it came after, and its totals. */
 const listedTurnsOf = (listed: ChangedTurns) =>
   listed.turns.map((turn) => [
     turn.number,
@@ -1535,7 +1497,6 @@ const listedTurnsOf = (listed: ChangedTurns) =>
     turn.removed,
   ]);
 
-/** A Client that follows a Session's Turns that changed files, and what it received so far. */
 const followChangedTurns = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<ChangedTurns>();
   yield* client.OpenChangedTurns({ sessionId }).pipe(
@@ -1545,7 +1506,6 @@ const followChangedTurns = Effect.fnUntraced(function* (client: HostClient, sess
   return received;
 });
 
-/** A next Turn of the recording in the Session, which changes the files with `change` once its first Snapshot is there. */
 const nextTurnChanging = Effect.fnUntraced(function* (
   client: HostClient,
   follower: Follower,
@@ -1636,8 +1596,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // This `git` holds the second `commit-tree`, the second Snapshot's, and notes each ref
-        // it is asked to write.
+        // The second `commit-tree` is the second Snapshot's.
         const holdingGit = [
           `case " $* " in *" update-ref "*) echo "$*" >> "$folder/refs-written";; esac`,
           `case " $* " in *" commit-tree "*)`,
@@ -1691,7 +1650,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
     () =>
       Effect.gen(function* () {
         const { dataFolder, folder, sessionId } = yield* cutTurn;
-        // This `git` holds the first `update-ref`, the second Snapshot's, before it runs.
+        // The first `update-ref` is the second Snapshot's.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  if [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi;;`,

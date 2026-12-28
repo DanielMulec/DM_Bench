@@ -1,10 +1,3 @@
-/**
- * Session Items of the Claude Code Harness Adapter behind the Host's connection: thinking, a
- * tool call that a stop cut short, and a tool call asked nothing. A real Host on a throwaway
- * Data Folder, asked as a Client asks, with a recording of the real Claude Code played where
- * the Agent SDK would deliver its messages. Time passes on the test clock only, apart from the
- * connection's own pings and time limits.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -48,14 +41,12 @@ const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: h
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-// The number of the Session's newest saved change, as the Host has it now.
 const newestNumber = (client: HostClient, sessionId: SessionId) =>
   client.OpenSession({ sessionId }).pipe(
     Stream.runHead,
     Effect.map((head) => (head._tag === "Some" ? numberOf(head.value) : -1)),
   );
 
-/** A Client that follows a Session and is asked for what it received up to a number. */
 const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -75,26 +66,19 @@ const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: Sessi
 
 type Follower = Effect.Success<ReturnType<typeof follow>>;
 
-/** The Session Items as the updates so far tell them, by id, in the order they were first told. */
 const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
   new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item]));
 
-// Whether every Turn of the Session, as the updates so far tell it, has ended.
 const allEnded = (updates: ReadonlyArray<SessionUpdate>) => {
   const turns = new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn]));
   return turns.size > 0 && [...turns.values()].every((turn) => turn.end !== null);
 };
 
-// Whether a tool call is running, as the updates so far tell it.
 const toolRunning = (received: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(received).values()].some(
     (item) => item.content._tag === "ToolCall" && item.closing === null,
   );
 
-/**
- * Moves the clock in steps of 100 milliseconds until every Turn has ended or `until` holds,
- * and answers each Harness Request as soon as it is open with the answer `answer` gives it.
- */
 const playToTheEnd = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -129,7 +113,6 @@ const playToTheEnd = Effect.fnUntraced(function* (
   }
 });
 
-// A Session in the Project for the folder, set to the mode the recording was made in.
 const startSession = (client: HostClient, recording: string) =>
   Effect.gen(function* () {
     const project = yield* client.ProjectForFolder({ folder });
@@ -149,7 +132,6 @@ const send = (client: HostClient, sessionId: SessionId, text: string) =>
 const wholeOf = (client: HostClient, sessionId: SessionId) =>
   Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
 
-/** Plays the recording's first message in a new Session; the Session as saved at the end. */
 const playedSession = Effect.fnUntraced(function* (
   client: HostClient,
   recording: string,
@@ -162,7 +144,6 @@ const playedSession = Effect.fnUntraced(function* (
   return yield* wholeOf(client, sessionId);
 });
 
-// An Agent SDK that notes the params of each query it starts.
 const notingQueries = (sdk: AgentSdk) => {
   const asked: Array<QueryParams> = [];
   const noting: AgentSdk = {

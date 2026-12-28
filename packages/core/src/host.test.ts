@@ -71,14 +71,11 @@ const throwawayDataFolder = Effect.gen(function* () {
 const hostOn = (dataFolder: string, options: Partial<HostOptions> = {}) =>
   startHost({ dataFolder, port: 0, access, modules: [], ...options });
 
-// A Client that connects, does its work and disconnects. The connection's pings and its time
-// limits run on real time, as they do in the Window, so that moving the test clock on does
-// not time the connection out.
+// The connection's pings and its time limits run on real time, as they do in the Window, so
+// that moving the test clock on does not time the connection out.
 const asClient = <A, E>(host: RunningHost, use: (client: HostClient) => Effect.Effect<A, E>) =>
   Effect.scoped(Effect.flatMap(TestClock.withLive(connectToHost({ url: host.url, access })), use));
 
-// A Client that opens the connection with valid access, offering the given versions, and
-// then sends its requests with the access it is given.
 const clientSendingAccess = (
   host: RunningHost,
   requestAccess: string,
@@ -104,7 +101,6 @@ const clientSendingAccess = (
     return yield* RpcClient.make(HostRpcs).pipe(Effect.provideContext(services));
   });
 
-// Opens a bare WebSocket and reports how the Host closes it.
 const closeOfBareSocket = (url: string, protocols: Array<string>) =>
   Effect.callback<{ readonly code: number; readonly reason: string }>((resume) => {
     const socket = new WebSocket(url, protocols);
@@ -125,10 +121,6 @@ const tcpConnects = (address: string, port: number) =>
     return Effect.sync(() => socket.destroy());
   });
 
-/**
- * A bare TCP connection to the Host's port that sends nothing; `endedWith` gives what the Host
- * sent on it, once the Host has ended it.
- */
 const silentConnection = Effect.fnUntraced(function* (port: number) {
   const socket = yield* Effect.acquireRelease(
     Effect.sync(() => connect({ host: "127.0.0.1", port })),
@@ -155,9 +147,8 @@ const silentConnection = Effect.fnUntraced(function* (port: number) {
 });
 
 /**
- * The status of a preflight request to the images' path on a connection of its own. Once it is
- * answered, the Host has taken every connection the system queued for it before this one:
- * `accept` takes the first connection of the queue of pending ones
+ * Once it is answered, the Host has taken every connection the system queued for it before this
+ * one: `accept` takes the first connection of the queue of pending ones
  * (https://man7.org/linux/man-pages/man2/accept.2.html).
  */
 const preflightStatus = (port: number) =>
@@ -179,7 +170,6 @@ const nonLoopbackAddresses = Object.values(networkInterfaces())
   .filter((entry) => entry !== undefined && !entry.internal && entry.family === "IPv4")
   .map((entry) => entry?.address ?? "");
 
-// The list of migrations of a newer DM Bench, one step longer than this one's.
 const newerMigrations = [
   ...coreMigrations,
   {
@@ -204,7 +194,6 @@ const tablesIn = (dataFolder: string) => {
   }
 };
 
-// The complete list, as the first update of a subscribe to it tells it.
 const wholeList = (client: HostClient) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -742,10 +731,6 @@ describe("the Host", () => {
   );
 });
 
-/**
- * A Session as a DM Bench of the first `migrations` steps saved it, in a Project for `app`
- * that such a DM Bench made: its id.
- */
 const sessionSavedBy = (dataFolder: string, migrations: number) =>
   Effect.gen(function* () {
     const project = yield* Effect.scoped(
@@ -767,7 +752,6 @@ const sessionSavedBy = (dataFolder: string, migrations: number) =>
     return sessionId;
   });
 
-// What the Session is set to, as the first update of its own stream tells it.
 const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
@@ -929,14 +913,9 @@ describe("what a Session is set to", () => {
   );
 });
 
-// A Client that stays connected for the rest of the test.
 const connected = (host: RunningHost) =>
   TestClock.withLive(connectToHost({ url: host.url, access }));
 
-/**
- * A Client's subscription to the list, asked for what it received up to an update; it is
- * subscribed once its complete list has arrived.
- */
 const followList = Effect.fnUntraced(function* (client: HostClient) {
   const received = yield* Queue.unbounded<ListUpdate>();
   yield* client.OpenList().pipe(
@@ -1136,7 +1115,6 @@ describe("the list of Projects and Sessions", () => {
   );
 });
 
-// The title of each Session in the complete list, by its id.
 const titlesIn = (projects: ReadonlyArray<ProjectWithSessions>) =>
   Object.fromEntries(
     projects.flatMap(({ sessions }) => sessions.map((row) => [row.id, row.title] as const)),
@@ -1294,7 +1272,6 @@ describe("renaming a Session", () => {
   );
 });
 
-// When the user last saw each Session, by its id, as the complete list tells it.
 const lastSeenIn = (listed: ReadonlyArray<ProjectWithSessions>) =>
   Object.fromEntries(
     listed.flatMap(({ sessions }) =>
@@ -1305,7 +1282,6 @@ const lastSeenIn = (listed: ReadonlyArray<ProjectWithSessions>) =>
     ),
   );
 
-// When the user last saw the Session, as each change of its row on the list tells it.
 const seenChangesOf = (id: string, updates: ReadonlyArray<ListUpdate>) =>
   updates.flatMap((update) =>
     update._tag === "SessionRowChanged" && update.row.id === id
@@ -1509,11 +1485,9 @@ describe("when the user last saw a Session", () => {
   );
 });
 
-// DM Bench's own settings, as the first update of their subscription tells them.
 const benchSettingsOf = (client: HostClient) =>
   client.OpenBenchSettings().pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-/** A Client's subscription to DM Bench's own settings, asked for each update in turn. */
 const followBenchSettingsFromItsFirst = Effect.fnUntraced(function* (client: HostClient) {
   const received = yield* Queue.unbounded<BenchSettings>();
   yield* client.OpenBenchSettings().pipe(
@@ -1523,10 +1497,6 @@ const followBenchSettingsFromItsFirst = Effect.fnUntraced(function* (client: Hos
   return { next: Queue.take(received) };
 });
 
-/**
- * A Client's subscription to DM Bench's own settings, asked for each later update in turn;
- * it is subscribed once the settings at subscribe have arrived.
- */
 const followBenchSettings = Effect.fnUntraced(function* (client: HostClient) {
   const follower = yield* followBenchSettingsFromItsFirst(client);
   yield* follower.next;

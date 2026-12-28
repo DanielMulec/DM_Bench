@@ -1,6 +1,3 @@
-/**
- * The answer's text as it is drawn, in real Chromium.
- */
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { text as uiText } from "@dm-bench/core/texts";
@@ -24,7 +21,6 @@ const draw = (text: string, arriving: boolean) => {
   return container;
 };
 
-// Draws the answer again in the same place, as more of its text has arrived.
 const redraw = (text: string, arriving: boolean) => {
   root?.render(<AnswerText text={text} arriving={arriving} />);
 };

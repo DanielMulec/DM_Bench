@@ -1,10 +1,3 @@
-/**
- * The commands DM Bench holds back and the name a Harness gives its conversation for the user's
- * rename command, behind the Host's connection: a real Host on a throwaway Data Folder, asked as
- * a Client asks, with a stand-in Harness Adapter that declares Slash Commands, names its
- * conversation as a rename command asks and makes titles when told to. Time passes on the test
- * clock only, apart from the connection's own pings and time limits.
- */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
@@ -45,11 +38,6 @@ const answerWith = (slashCommands: ReadonlyArray<SlashCommand>): HarnessAnswer =
 
 const renameCommand = /^\/(?:rename|name)\s+(.*)$/su;
 
-/**
- * What the stand-in reports of a Turn: the message taken; for a rename command, the name it gave
- * its conversation, the command's words; else an answer in the message's words; then the place
- * its conversation moved to and the Turn's end.
- */
 const reportsOf = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> => {
   const named = renameCommand.exec(message.text)?.[1];
   return [
@@ -69,11 +57,6 @@ const reportsOf = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> 
   ];
 };
 
-/**
- * A Harness Adapter that declares `slashCommands`, answers each Turn as `reportsOf` says, and
- * makes the title `Made title` once `titleMade` is done. It notes each message a Turn started
- * with and each name written into its conversation.
- */
 const namingHarness = (
   slashCommands: ReadonlyArray<SlashCommand>,
   titleMade: Deferred.Deferred<void>,
@@ -136,7 +119,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
-/** Asks the Host for the Session until it holds that many Turns and all of them have ended. */
 const untilEnded = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -151,7 +133,6 @@ const untilEnded = Effect.fnUntraced(function* (
   return assert.fail(`The Session did not hold ${turns} ended Turns.`);
 });
 
-// The Session's title, as the complete list tells it to a new subscriber.
 const listedTitle = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -164,7 +145,6 @@ const listedTitle = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-/** Opens the Session's settings until they tell the Slash Commands the Harness declared. */
 const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   for (let asked = 0; asked < 1000; asked += 1) {
     const settings = yield* client
@@ -177,7 +157,6 @@ const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId
   return assert.fail("The Harness's Slash Commands were not declared.");
 });
 
-/** Why the Host refused the message, or null when it took it. */
 const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
   send(client, sessionId, text).pipe(
     Effect.as(null),

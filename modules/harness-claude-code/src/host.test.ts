@@ -1,9 +1,3 @@
-/**
- * The Claude Code Harness Adapter behind the Host's connection: a real Host on a throwaway
- * Data Folder, asked as a Client asks, with a recording of the real Claude Code played where
- * the Agent SDK would deliver its messages. Time passes on the test clock only, apart from the
- * connection's own pings and time limits.
- */
 import { connectToHost, followSession } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import {
@@ -97,8 +91,6 @@ const conversationGone = "conversation-gone";
 const resetsAt = Date.UTC(2026, 11, 27, 6);
 const folder = "/Users/someone/code/app";
 
-// What a recording holds: the message handed in, and of what Claude Code delivered its
-// conversation, the answer's final text and Claude Code's own id of that text.
 const recordedOf = (recording: string) => {
   const entries = readRecording(recording);
   const handedIn = entries.flatMap((entry) => ("in" in entry ? [entry.in.message.content] : []));
@@ -134,19 +126,9 @@ const hostOn = (
   options: {
     readonly sdk?: AgentSdk;
     readonly port?: number;
-    /** The recording the Harness plays when no `sdk` is named. */
     readonly recording?: string;
-    /**
-     * Whether the Harness Adapter declares no Capability, as one whose Harness takes no message
-     * while a Turn runs.
-     */
     readonly withoutCapabilities?: boolean;
-    /** Whether the Harness Adapter has no title call, as one whose Harness makes no title. */
     readonly withoutTitles?: boolean;
-    /**
-     * Whether the Harness Adapter cannot name a Harness Conversation, as one whose Harness
-     * does not let it.
-     */
     readonly withoutNaming?: boolean;
   } = {},
 ) => {
@@ -163,7 +145,6 @@ const hostOn = (
   });
 };
 
-// The Harness Adapter of the Module without its way of naming a Harness Conversation.
 const withoutNaming = (module: HostModule): HostModule => {
   if (module.harnessAdapter === undefined) {
     return module;
@@ -172,7 +153,6 @@ const withoutNaming = (module: HostModule): HostModule => {
   return { ...module, harnessAdapter: adapter };
 };
 
-// The Harness Adapter of the Module without its title call.
 const withoutTitles = (module: HostModule): HostModule => {
   if (module.harnessAdapter === undefined) {
     return module;
@@ -181,7 +161,6 @@ const withoutTitles = (module: HostModule): HostModule => {
   return { ...module, harnessAdapter: adapter };
 };
 
-// The Harness Adapter of the Module with no Capability declared.
 const withoutCapabilities = (module: HostModule): HostModule =>
   module.harnessAdapter === undefined
     ? module
@@ -194,14 +173,12 @@ const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: h
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-// The number of the Session's newest saved change, as the Host has it now.
 const newestNumber = (client: HostClient, sessionId: SessionId) =>
   client.OpenSession({ sessionId }).pipe(
     Stream.runHead,
     Effect.map((head) => (head._tag === "Some" ? numberOf(head.value) : -1)),
   );
 
-/** A Client that follows a Session and is asked for what it received up to a number. */
 const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -222,7 +199,6 @@ const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: Sessi
 const ended = (changes: ReadonlyArray<SessionUpdate>) =>
   changes.some((update) => update.turns.some((turn) => turn.end !== null));
 
-// Whether every Turn of the Session, as the updates so far tell it, has ended.
 const allEnded = (updates: ReadonlyArray<SessionUpdate>) => {
   const turns = new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn]));
   return turns.size > 0 && [...turns.values()].every((turn) => turn.end !== null);
@@ -238,18 +214,11 @@ interface Step {
 const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
   new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item]));
 
-/** The Harness Requests that are open as the updates so far tell it, oldest first. */
 const openRequestsIn = (updates: ReadonlyArray<SessionUpdate>): ReadonlyArray<SessionItem> =>
   [...itemsIn(updates).values()]
     .filter((item) => item.content._tag === "HarnessRequest" && item.closing === null)
     .toSorted((a, b) => a.position - b.position);
 
-/**
- * Moves the clock in steps of `step` until every Turn has ended, and after each step takes
- * what the follower received of the changes the Host saved in it. With `answer`, it answers
- * each Harness Request as soon as it is open, with that answer or with the one it gives for
- * the request.
- */
 const playToTheEnd = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -291,16 +260,9 @@ const playToTheEnd = Effect.fnUntraced(function* (
   return steps;
 });
 
-/** Whether a Harness Request is open as the updates so far tell it. */
 const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   openRequestsIn(received).length > 0;
 
-/**
- * Starts a Session and sets it to what the recording needs to play: the mode Claude Code was
- * started in when it was made. The recordings made before DM Bench had Permission Modes were
- * all made under "Ask for approval". The Session is in the Project for `inFolder`, the one for
- * `folder` when not named.
- */
 const startSession = (
   client: HostClient,
   recording: string = plainTextAnswer,
@@ -324,7 +286,6 @@ const send = (client: HostClient, sessionId: SessionId, text: string = recorded.
 const wholeOf = (client: HostClient, sessionId: SessionId) =>
   Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
 
-/** Plays the recording through a message in a new Session; the Session as saved at the end. */
 const playedSession = Effect.fnUntraced(function* (
   client: HostClient,
   recording = plainTextAnswer,
@@ -887,7 +848,6 @@ describe("the Claude Code Harness Adapter", () => {
     "a Turn that reaches a usage limit ends as failed with when the limit resets and Claude Code's own words, also after the Host was stopped and started again, and nothing is sent once that time has passed",
     () =>
       Effect.gen(function* () {
-        // The clock stands an hour before the limit resets on 27 December 2026 at 06:00 UTC.
         yield* TestClock.setTime(resetsAt - Duration.toMillis(Duration.hours(1)));
         const dataFolder = yield* throwawayDataFolder;
         const [message = ""] = recordedMessages(usageLimit);
@@ -968,7 +928,6 @@ describe("the Claude Code Harness Adapter", () => {
           whole.turns.map((turn) => turn.conversation.conversationId),
           [conversation, conversation, conversation],
         );
-        // What the first Turn did stays readable.
         assert.deepStrictEqual(
           whole.items.map((item) => item.content._tag),
           ["UserMessage", "AnswerText", "UserMessage", "UserMessage"],
@@ -978,12 +937,6 @@ describe("the Claude Code Harness Adapter", () => {
   );
 });
 
-/**
- * The Agent SDK of a recording, watched where the Harness Adapter ends a query: for each
- * query, whether its messages ended as Claude Code finished or were stopped before, and in
- * their order the calls the Harness Adapter made to Claude Code and the end of the query,
- * which ends Claude Code's process.
- */
 const watchedSdk = (sdk: AgentSdk) => {
   const ended: Array<"finished" | "stopped" | "failed"> = [];
   const happened: Array<string> = [];
@@ -1027,10 +980,6 @@ const watchedSdk = (sdk: AgentSdk) => {
   return { sdk: watched, ended, happened };
 };
 
-/**
- * The Agent SDK of a recording, whose query never finishes stopping once it is ended; it
- * completes `toldToStop` when it is.
- */
 const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
@@ -1044,7 +993,6 @@ const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): Agen
     ),
 });
 
-// The answer that denies a request, without words.
 const denied = new Deny({ words: null });
 
 const toolCallsIn = (items: ReadonlyArray<SessionItem>) =>
@@ -1153,8 +1101,6 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
         const items = whole?.items ?? [];
         const turn = whole?.turns[0];
         const agent = toolCallOf(items, "Agent");
-        // The tool call that started the subagent is saved while it runs, with what the
-        // subagent was asked to do.
         const running = steps.flatMap((step) =>
           step.changes.flatMap((change) => change.items.filter((item) => item.closing === null)),
         );
@@ -1182,7 +1128,6 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
           toolCallsIn(inside).map(({ call, item }) => [call.tool, call.asked, item.closing]),
           [["Bash", "ls -a", "completed"]],
         );
-        // The subagent's own text is in the record too, as the subagent's.
         assert.isTrue(
           inside.some((item) => item.content._tag === "AnswerText" && item.closing === "completed"),
           "the subagent's text",
@@ -1240,10 +1185,6 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
   );
 });
 
-/**
- * The Agent SDK of a recording whose Claude Code, once interrupted, delivers nothing more,
- * never answers the interrupt and never ends by itself, as a Claude Code that hangs.
- */
 const deafToStop = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
@@ -1266,7 +1207,6 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
     }),
 });
 
-/** An Agent SDK whose Claude Code never gets started, as one that hangs at its start. */
 const neverStarting: AgentSdk = {
   startUp: () => Effect.never,
   query: () => Effect.never,
@@ -1278,17 +1218,12 @@ const neverStarting: AgentSdk = {
 const stoppedTurn = "stopped-turn";
 const [stoppedTask = "", afterTheStop = ""] = recordedMessages(stoppedTurn);
 
-// The text of the answer Claude Code had written when the user stopped it, as it delivered it.
 const answerWhenStopped = readRecording(stoppedTurn).flatMap((entry) =>
   "out" in entry && entry.out.type === "assistant" && entry.out.aborted === true
     ? entry.out.message.content.flatMap((block) => (block.type === "text" ? [block.text] : []))
     : [],
 )[0];
 
-/**
- * Sends the recording's task in a new Session, stops the Turn once its answer streams and
- * plays on until the Turn has ended; the Session as saved then, and when the stop was sent.
- */
 const stoppedSession = Effect.fnUntraced(function* (client: HostClient) {
   const sessionId = yield* startSession(client);
   const follower = yield* follow(client, sessionId);
@@ -1524,10 +1459,6 @@ const permissionOf = (item: SessionItem | undefined): Permission | undefined =>
 const requestsIn = (items: ReadonlyArray<SessionItem> | undefined) =>
   (items ?? []).filter((item) => item.content._tag === "HarnessRequest");
 
-/**
- * Sends the recording's message in a new Session and plays it until a Harness Request is
- * open; the Session as saved then.
- */
 const waitingSession = Effect.fnUntraced(function* (client: HostClient, recording: string) {
   const sessionId = yield* startSession(client, recording);
   const follower = yield* follow(client, sessionId);
@@ -1576,7 +1507,6 @@ const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
   },
 });
 
-// Claude Code's ids of the tool calls in a message.
 const toolUsesIn = (message: SDKMessage): ReadonlyArray<string> =>
   message.type === "assistant"
     ? message.message.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
@@ -2024,11 +1954,9 @@ const acceptEditsWrite = "accept-edits-write";
 const fullAccessWrite = "full-access-write";
 const fullAccessAsk = "full-access-ask";
 
-// What the Session is set to, as the first update of its own stream tells it.
 const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-/** The Agent SDK of a recording, which notes the mode each query starts Claude Code in. */
 const modeNoting = (sdk: AgentSdk) => {
   const started: Array<{
     readonly permissionMode: unknown;
@@ -2055,7 +1983,6 @@ const modeNoting = (sdk: AgentSdk) => {
   return { sdk: noting, started };
 };
 
-// Every choice of a Session: each Permission Mode, with Plan off and on.
 const everyChoice = [false, true].flatMap((plan) =>
   (["askForApproval", "acceptEdits", "approveForMe", "fullAccess"] as const).map(
     (permissionMode) => ({ permissionMode, plan }),
@@ -2324,8 +2251,6 @@ const givenAnswers = new QuestionAnswers({
 const requestOf = (item: SessionItem | undefined) =>
   item?.content._tag === "HarnessRequest" ? item.content.request : undefined;
 
-// The answer a test gives each request of a recording made with plans approved: an approval
-// to a plan, an allow to a permission.
 const approvingPlans = (request: SessionItem): RequestAnswer =>
   requestOf(request)?._tag === "PlanApproval" ? new Approve({}) : new Allow({});
 
@@ -2772,10 +2697,6 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
   );
 });
 
-/**
- * The Agent SDK of a recording whose Claude Code takes the call that sets its mode but never
- * answers it.
- */
 const deafToModeChange = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
@@ -2788,7 +2709,6 @@ const deafToModeChange = (sdk: AgentSdk): AgentSdk => ({
     })),
 });
 
-/** The Agent SDK of a recording whose Claude Code asks about `tool` with another input. */
 const askingWithInput = (
   sdk: AgentSdk,
   tool: string,
@@ -2943,11 +2863,7 @@ const optionOf = (settings: SettingsOfSession, id: string) =>
 const valuesOf = (settings: SettingsOfSession, id: string) =>
   optionOf(settings, id)?.values.map((value) => value.id);
 
-/**
- * A Client that follows the Session's settings: what it was told last, and the clock moved
- * in steps of 100 ms, with a request to the Host after each, until what it was told holds,
- * for at most a minute.
- */
+/** `until` moves the clock for at most a minute. */
 const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
   yield* client.OpenSessionSettings({ sessionId }).pipe(
@@ -2971,7 +2887,6 @@ const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionI
 
 const declaresOptions = (settings: SettingsOfSession) => settings.declared.options.length > 0;
 
-/** The Agent SDK of a recording, which counts the start-up answers asked of it without a message. */
 const countingStartUps = (sdk: AgentSdk) => {
   let asked = 0;
   const counting: AgentSdk = {
@@ -2988,7 +2903,6 @@ const countingStartUps = (sdk: AgentSdk) => {
   return { sdk: counting, asked: () => asked };
 };
 
-/** The Agent SDK of a recording, which notes the Model and effort level each query hands Claude Code. */
 const pickNoting = (sdk: AgentSdk) => {
   const handed: Array<{ readonly model: unknown; readonly effort: unknown }> = [];
   const noting: AgentSdk = {
@@ -3007,10 +2921,6 @@ const pickNoting = (sdk: AgentSdk) => {
   return { sdk: noting, handed };
 };
 
-/**
- * An Agent SDK whose Claude Code never gives its start-up answer without a message; it counts
- * the Claude Code processes it starts for it and those that ended.
- */
 const silentAtStartUp = (sdk: AgentSdk) => {
   const processes = { started: 0, ended: 0 };
   const silent: AgentSdk = {
@@ -3647,22 +3557,16 @@ const messageAtFinish = "message-at-finish";
 const userMessagesIn = (items: ReadonlyArray<SessionItem>) =>
   items.filter((item) => item.content._tag === "UserMessage");
 
-// Whether a tool call is running, as the updates so far tell it.
 const toolRunning = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(received).values()].some(
     (item) => item.content._tag === "ToolCall" && item.closing === null,
   );
 
-// Whether an answer's text streams, as the updates so far tell it.
 const answerStreaming = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(received).values()].some(
     (item) => item.content._tag === "AnswerText" && item.closing === null,
   );
 
-/**
- * Sends the recording's first message in a new Session, plays it until `until` holds, and
- * sends its second message into the Turn that runs; the Session as saved then.
- */
 const sentIntoTurn = Effect.fnUntraced(function* (
   client: HostClient,
   recording: string,
@@ -3677,7 +3581,6 @@ const sentIntoTurn = Effect.fnUntraced(function* (
   return { sessionId, follower, firstId, secondId, atOnce: yield* wholeOf(client, sessionId) };
 });
 
-// The usage totals of the results in a recording, as Claude Code reported each.
 const resultUsagesOf = (recording: string) =>
   readRecording(recording).flatMap((entry) =>
     "out" in entry && entry.out.type === "result" ? [entry.out.usage] : [],
@@ -3733,7 +3636,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         );
         assert.strictEqual(whole.turns.length, 1);
         assert.strictEqual(turn?.end?.reason, "completed");
-        // The Turn's end was saved once.
         assert.strictEqual(
           steps
             .flatMap((step) => step.changes.flatMap((change) => change.turns))
@@ -3994,10 +3896,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
   );
 });
 
-/**
- * A Client's subscription to the list of Projects and Sessions, asked for what it received up
- * to an update; it is subscribed once its complete list has arrived.
- */
 const followList = Effect.fnUntraced(function* (client: HostClient) {
   const received = yield* Queue.unbounded<ListUpdate>();
   yield* client.OpenList().pipe(
@@ -4016,10 +3914,7 @@ const followList = Effect.fnUntraced(function* (client: HostClient) {
       }
     });
   const [whole] = yield* until((update) => update._tag === "WholeList");
-  /**
-   * What arrived from now on up to a Project made for a folder of its own, which every
-   * change saved before it arrives ahead of.
-   */
+  /** Every change saved before the fence's Project arrives ahead of it. */
   const allSoFar = Effect.gen(function* () {
     const fence = yield* client.ProjectForFolder({
       folder: `/Users/someone/fence/${randomUUID()}`,
@@ -4032,7 +3927,6 @@ const followList = Effect.fnUntraced(function* (client: HostClient) {
   return { whole, allSoFar };
 });
 
-// The rows of the Session that the list's changes carry, in their order.
 const rowsOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
   updates.flatMap((update) =>
     (update._tag === "SessionStarted" || update._tag === "SessionRowChanged") &&
@@ -4047,8 +3941,6 @@ const rowsOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
       : [],
   );
 
-// The first message cut short, as a title: its whitespace collapsed, cut to 50 characters
-// with an ellipsis.
 const cutShort = (message: string) => {
   const collapsed = message.replaceAll(/\s+/gu, " ").trim();
   return collapsed.length <= 50 ? collapsed : `${collapsed.slice(0, 50).trimEnd()}…`;
@@ -4193,8 +4085,6 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
   );
 });
 
-// The states the list's changes carry for the Session's row, in their order, each with the
-// Session's oldest open Harness Request.
 const statesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
   updates.flatMap((update) =>
     (update._tag === "SessionStarted" || update._tag === "SessionRowChanged") &&
@@ -4203,8 +4093,6 @@ const statesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
       : [],
   );
 
-// Each row of a complete list, by its Session's id, with its state and its oldest open
-// Harness Request.
 const wholeStatesOf = (whole: ListUpdate | undefined) =>
   Object.fromEntries(
     (whole?._tag === "WholeList" ? whole.projects : []).flatMap(({ sessions }) =>
@@ -4290,7 +4178,6 @@ describe("the state of a Session's row with the Claude Code Harness Adapter", ()
 
 const otherFolder = "/Users/someone/code/site";
 
-/** A Session that a Client follows, by its id. */
 interface Followed {
   readonly sessionId: SessionId;
   readonly follower: {
@@ -4301,11 +4188,6 @@ interface Followed {
 const followed = (client: HostClient, sessionId: SessionId) =>
   Effect.map(follow(client, sessionId), (follower): Followed => ({ sessionId, follower }));
 
-/**
- * Moves the clock in steps of 100 ms until every Turn of each Session has ended, or until
- * `until` holds of what the followers received; what each follower received by then, in the
- * order of the Sessions.
- */
 const playSessions = Effect.fnUntraced(function* (
   client: HostClient,
   sessions: ReadonlyArray<Followed>,
@@ -4322,7 +4204,6 @@ const playSessions = Effect.fnUntraced(function* (
   return received;
 });
 
-// Whether an answer streams as the updates so far tell it.
 const answerOpenIn = (updates: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(updates).values()].some(
     (item) => item.content._tag === "AnswerText" && item.closing === null,
@@ -4336,9 +4217,7 @@ const everyAnswerStreams = (received: ReadonlyArray<ReadonlyArray<SessionUpdate>
 
 /**
  * The Agent SDK of a recording whose Claude Code gives each conversation it starts an id of
- * its own, as the real Claude Code does, in place of the recorded one; a query that resumes
- * one of them plays the recorded query that resumed the recorded one. It notes each
- * conversation a query resumed.
+ * its own, as the real Claude Code does, in place of the recorded one.
  */
 const ownConversations = (recording: string) => {
   const sdk = replayRecording(recording);
@@ -4379,9 +4258,8 @@ const recordedStartOf = (recording: string) =>
   readRecording(recording).flatMap((entry) => ("query" in entry ? [entry.query] : []))[0];
 
 /**
- * The Agent SDK of the picked-model recording, which notes how each query starts Claude Code
- * and in which folder, and plays every query as the recording's was started, so that a
- * Session set to something else plays it too.
+ * Plays every query as the recording's was started, so that a Session set to something else
+ * plays it too.
  */
 const startsNoting = () => {
   const sdk = replayRecording(pickedModel);
@@ -4683,17 +4561,14 @@ const titleCall = "title-call";
 
 type TitleCallParams = Parameters<AgentSdk["queryOnce"]>[0];
 
-// The messages Claude Code delivered to the recording's title call.
 const titleMessagesOf = (recording: string): ReadonlyArray<SDKMessage> =>
   readRecording(recording).flatMap((entry) => ("titleOut" in entry ? [entry.titleOut] : []));
 
-// The title Claude Code made in the recording, as its result gave it.
 const recordedTitleOf = (recording: string): string =>
   titleMessagesOf(recording).flatMap((message) =>
     message.type === "result" && message.subtype === "success" ? [message.result] : [],
   )[0] ?? "";
 
-/** An Agent SDK that notes what each title call was asked and when, and passes it on. */
 const notingTitleCalls = (sdk: AgentSdk) => {
   const asked: Array<{ readonly at: number; readonly params: TitleCallParams }> = [];
   const noting: AgentSdk = {
@@ -4710,10 +4585,6 @@ const notingTitleCalls = (sdk: AgentSdk) => {
   return { sdk: noting, asked };
 };
 
-/**
- * An Agent SDK whose title calls deliver what Claude Code delivered to the recording's title
- * call, with the text of its result replaced by what `answer` gives at the call.
- */
 const answeringTitles = (sdk: AgentSdk, answer: () => string): AgentSdk => ({
   startUp: sdk.startUp,
   query: sdk.query,
@@ -4732,12 +4603,6 @@ const answeringTitles = (sdk: AgentSdk, answer: () => string): AgentSdk => ({
     }),
 });
 
-/**
- * An Agent SDK whose title calls start a Claude Code process that never answers: one that
- * delivers nothing, or with `stillStarting` one that never gets started. It counts the
- * processes it started and those that ended, and with `toldToStop` its processes never finish
- * ending once told to, which completes `toldToStop`.
- */
 const silentTitleCalls = (
   sdk: AgentSdk,
   options: {
@@ -4771,7 +4636,6 @@ const silentTitleCalls = (
   return { sdk: silent, processes };
 };
 
-/** An Agent SDK whose title calls wait until `gate` opens before they start. */
 const gatedTitleCalls = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
   startUp: sdk.startUp,
   query: sdk.query,
@@ -4780,7 +4644,6 @@ const gatedTitleCalls = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk
   queryOnce: (params) => Effect.andThen(Deferred.await(gate), sdk.queryOnce(params)),
 });
 
-// The title of the Session in the complete list, as a new subscribe tells it.
 const listedTitle = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -4793,7 +4656,6 @@ const listedTitle = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-/** Plays the plain text answer through its message in a new Session, and a minute on. */
 const titledSession = Effect.fnUntraced(function* (client: HostClient) {
   const sessionId = yield* startSession(client);
   const follower = yield* follow(client, sessionId);
@@ -5163,7 +5025,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
   );
 });
 
-// The title the user wrote for each rename in these tests.
 const ourName = "Our own name for it";
 
 describe("renaming a Session with the Claude Code Harness Adapter", () => {
@@ -5341,7 +5202,6 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
   );
 });
 
-// The Session's row as the complete list tells it now.
 const rowNow = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -5356,7 +5216,6 @@ const rowNow = (client: HostClient, sessionId: SessionId) =>
 const millisOf = (at: DateTime.Utc | null | undefined) =>
   at === null || at === undefined ? null : DateTime.toEpochMillis(at);
 
-// How and when the row says its newest Turn ended, and when the Session was last seen.
 const endAndSeenOf = (row: {
   readonly turnEnd: { readonly at: DateTime.Utc; readonly reason: string } | null;
   readonly lastSeen: DateTime.Utc | null;
@@ -5366,8 +5225,6 @@ const endAndSeenOf = (row: {
   lastSeen: millisOf(row.lastSeen),
 });
 
-// How and when each change of the Session's row on the list says its newest Turn ended, and
-// when the Session was last seen.
 const rowChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
   updates.flatMap((update) =>
     update._tag === "SessionRowChanged" && update.row.id === sessionId
@@ -5375,7 +5232,6 @@ const rowChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) 
       : [],
   );
 
-// How and when the Session Record says the Session's newest Turn ended.
 const endInRecordOf = (whole: SessionUpdate) => {
   const end = whole.turns.at(-1)?.end;
   return { reason: end?.reason ?? null, at: millisOf(end?.at) };
@@ -5496,7 +5352,6 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
         const whole = yield* wholeOf(client, sessionId);
         const row = yield* rowNow(client, sessionId);
 
-        // Each Turn by the message that started it.
         const turnOf = (message: string) => {
           const turnId = whole.items.find(
             (item) => item.content._tag === "UserMessage" && item.content.text === message,
@@ -5553,10 +5408,8 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
 });
 
 /**
- * An Agent SDK whose Claude Code process of a query ends only once that query's gate opens:
- * the first query's is the first gate, the next query's the next, and a query without one
- * ends at once. A test so sees what happens after a Turn's end and before its Harness Adapter
- * has stopped what it ran.
+ * Lets a test see what happens after a Turn's end and before its Harness Adapter has stopped
+ * what it ran.
  */
 const endingWhenTold = (
   sdk: AgentSdk,
@@ -5579,12 +5432,7 @@ const endingWhenTold = (
   };
 };
 
-/**
- * An Agent SDK whose first `failing` name writes fail in Claude Code's words, as for a
- * conversation it does not keep, and whose later ones pass on; it counts every write tried,
- * and `started` completes when the first begins. With `silent`, the failing ones give no
- * answer instead, and each is counted once it is given up.
- */
+/** A failing name write fails in Claude Code's words for a conversation it does not keep. */
 const failingNames = (
   sdk: AgentSdk,
   failing: number,
@@ -5622,10 +5470,6 @@ const failingNames = (
   return { sdk: failingSdk, writes };
 };
 
-/**
- * An Agent SDK whose first name write waits for `gate` before it passes on, and completes
- * `started` as it begins; later writes pass on at once.
- */
 const namingWhenTold = (
   sdk: AgentSdk,
   gate: Deferred.Deferred<void>,
@@ -5653,7 +5497,6 @@ const namingWhenTold = (
 const secondTurn = "second-turn";
 const [firstOfTwo = "", secondOfTwo = ""] = recordedMessages(secondTurn);
 
-// Plays the first Turn of the recording of two Turns in a new Session, to its end.
 const firstOfTwoTurns = Effect.fnUntraced(function* (client: HostClient) {
   const sessionId = yield* startSession(client, secondTurn);
   const follower = yield* follow(client, sessionId);
@@ -5662,7 +5505,6 @@ const firstOfTwoTurns = Effect.fnUntraced(function* (client: HostClient) {
   return { sessionId, follower };
 });
 
-// The name started with, or written, into a conversation, as the stand-in notes it.
 const startedWith = (conversation: string | undefined, name: string) => ({
   conversation: conversation ?? null,
   name,
@@ -6061,10 +5903,6 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 });
 
-/**
- * Moves the clock in steps of 100 milliseconds, each after a round trip to the Host, until
- * the fiber is done, for at most a minute on the clock; how long that took.
- */
 const untilDone = Effect.fnUntraced(function* (
   client: HostClient,
   fiber: Fiber.Fiber<unknown, unknown>,
@@ -6096,14 +5934,12 @@ const untilRefusedAsGone = Effect.fnUntraced(function* (client: HostClient, sess
   }
 });
 
-/** Makes round trips to the Host, with the clock standing still, until `done` holds. */
 const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
   while (!done()) {
     yield* client.DescribeHost();
   }
 });
 
-// The tables of the Core's database that hold a Session's rows, with the column naming it.
 const sessionTables = [
   ["sessions", "id"],
   ["session_items", "session_id"],
@@ -6113,7 +5949,6 @@ const sessionTables = [
   ["deleted_sessions", "id"],
 ] as const;
 
-/** How many rows each table of the Data Folder's database holds of the Session. */
 const rowsOfSession = (dataFolder: string, sessionId: SessionId) => {
   const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
   try {
@@ -6132,7 +5967,6 @@ const rowsOfSession = (dataFolder: string, sessionId: SessionId) => {
   }
 };
 
-// The changes of the list that name the Session, by kind, in their order.
 const listChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
   updates.flatMap((update) => {
     switch (update._tag) {
@@ -6146,7 +5980,6 @@ const listChangesOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>)
     }
   });
 
-// Whether the complete list, as a new subscribe tells it, holds the Session.
 const listHolds = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -6158,7 +5991,6 @@ const listHolds = (client: HostClient, sessionId: SessionId) =>
     }),
   );
 
-// What a request came to: done, or the tag of its failure with its reason, if it has one.
 const outcomeOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>): string => {
   if (Exit.isSuccess(exit)) {
     return "done";

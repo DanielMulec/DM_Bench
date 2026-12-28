@@ -1,7 +1,3 @@
-/**
- * The counts of a change's lines as they are drawn, in real Chromium: a side with no lines is
- * left out, unless neither side has any.
- */
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vite-plus/test";

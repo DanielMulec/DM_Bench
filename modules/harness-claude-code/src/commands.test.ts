@@ -1,10 +1,3 @@
-/**
- * What Claude Code's own commands come to, behind the Host's connection: a real Host on a
- * throwaway Data Folder with the Claude Code Harness Adapter and recordings of the real Claude
- * Code running `/rename`, `/context`, `/compact` and a command it does not run here, played where
- * the Agent SDK would deliver its messages. Time passes on the test clock only, apart from the
- * connection's own pings and time limits.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -55,7 +48,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
-/** The Session once `turns` of its Turns have ended, the clock moved in steps of 100 ms. */
 const untilEnded = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -71,7 +63,6 @@ const untilEnded = Effect.fnUntraced(function* (
   return assert.fail(`The Session did not hold ${turns} ended Turns.`);
 });
 
-// The Session's title, as the complete list tells it to a new subscriber.
 const listedTitle = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -84,11 +75,6 @@ const listedTitle = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-/**
- * Plays the recording through its messages in a new Session, each sent once the Turn before has
- * ended, with the title the list tells after each Turn; the Session, and the names the Harness
- * Adapter gave Claude Code's conversations, once the last Turn has ended and a minute more.
- */
 const played = Effect.fnUntraced(function* (recording: string, playback: PlaybackOptions = {}) {
   const sdk = replayRecording(recording, playback);
   const client = yield* connectedOn(sdk);
@@ -110,7 +96,6 @@ const isTitleAnnounced = (entry: Played): boolean =>
   entry.out.type === "system" &&
   String(entry.out.subtype) === "session_title_changed";
 
-/** The query's lines with each title Claude Code announced in place of the recorded one. */
 const titlesAnnouncedAs = (title: string) => (lines: ReadonlyArray<Played>) =>
   lines.map((entry) =>
     "out" in entry && isTitleAnnounced(entry) ? { ...entry, out: { ...entry.out, title } } : entry,

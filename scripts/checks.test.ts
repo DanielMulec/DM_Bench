@@ -28,7 +28,6 @@ afterEach(() => {
   }
 });
 
-// The tracked and the new files of this working tree, in a throwaway folder.
 const filesOfWorkingTree = (): string => {
   const copy = mkdtempSync(join(tmpdir(), "dm-bench-checks-"));
   copies.push(copy);
@@ -49,9 +48,8 @@ const filesOfWorkingTree = (): string => {
   return copy;
 };
 
-// The same, with this working tree's installed packages linked in. Only for checks that
-// read them: anything run through pnpm in such a copy would install into the linked
-// packages of this working tree.
+// Only for checks that read the installed packages: anything run through pnpm in such a copy
+// would install into the linked packages of this working tree.
 const copyOfWorkingTree = (): string => {
   const copy = filesOfWorkingTree();
   symlinkSync(join(repo, "node_modules"), join(copy, "node_modules"));
@@ -89,7 +87,6 @@ const linkModule = (copy: string, from: string, to: string) => {
   );
 };
 
-// Two Modules, alpha and beta, where alpha can reach beta by its name.
 const twoModules = (copy: string) => {
   plant(copy, {
     "modules/alpha/package.json": modulePackage("alpha"),
@@ -110,7 +107,6 @@ const harnessAdapterBesideModules = (copy: string) => {
   linkModule(copy, "harness-probe", "alpha");
 };
 
-// A program package whose registering list can reach the Module alpha by its name.
 const programWithModules = (copy: string) => {
   plant(copy, {
     "programs/probe/package.json": JSON.stringify({
@@ -509,20 +505,16 @@ const lint = (copy: string) => {
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
-// The lines of the lint's output that report on one file.
 const reportsOn = (output: string, file: string) =>
   output
     .split("\n")
     .filter((line) => line.startsWith(`${file}:`))
     .join("\n");
 
-// Where a planted comment that switches something off goes.
 const switchOffFile = (name: string) => `packages/core/src/switch-off-${name}.ts`;
 
-// Where a planted function atom goes.
 const fnAtomFile = (name: string) => `packages/core/src/${name}.ts`;
 
-// Where each rule's planted files go.
 const commentFile = (name: string) => `packages/core/src/comments-${name}.tsx`;
 const rawControlFile = (name: string) => `modules/session-view/src/window/raw-${name}.tsx`;
 const effectFile = (name: string) => `modules/session-view/src/window/effect-${name}.tsx`;
@@ -530,11 +522,9 @@ const colourFile = (name: string) => `modules/session-view/src/window/colour-${n
 
 const libraryFile = (name: string) => `packages/ui/src/planted-${name}.tsx`;
 
-// Each case's code, planted in the file its name gives.
 const plantedCases = (fileOf: (name: string) => string, cases: Record<string, string>) =>
   Object.fromEntries(Object.entries(cases).map(([name, code]) => [fileOf(name), code]));
 
-// That the rule reports on each failing case's file and on no passing case's.
 const expectRule = (
   output: string,
   rule: string,
@@ -552,7 +542,6 @@ const expectRule = (
 const numberedExports = (count: number) =>
   Array.from({ length: count }, (_, index) => `export const n${index} = ${index};`);
 
-// Plants each file in one copy of this working tree and lints it once.
 const lintPlanted = (files: Record<string, string>) => {
   const copy = copyOfWorkingTree();
   plant(copy, files);
@@ -1089,8 +1078,7 @@ describe("the install check", { timeout: 60_000 }, () => {
 const git = (copy: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
   spawnSync("git", args, { cwd: copy, encoding: "utf8", env: { ...process.env, ...env } });
 
-// A Git repository of this working tree with packages of its own, installed from the
-// local store, which also installs the hooks; its first commit already runs them.
+// Installing also installs the hooks, so its first commit already runs them.
 const repositoryOfWorkingTree = (): string => {
   const copy = filesOfWorkingTree();
   git(copy, ["init", "--quiet", "--initial-branch=main"]);
@@ -1120,8 +1108,6 @@ const commit = (
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
-// A repository of this working tree for a describe block, kept until its end and reset to
-// its first commit after each test.
 const repositoryForTests = () => {
   const repository = { folder: "" };
   const kept: Array<string> = [];
@@ -1142,7 +1128,6 @@ const repositoryForTests = () => {
   return repository;
 };
 
-// The check for unused code, as `pnpm check` runs it.
 const unusedCheck = (copy: string) => {
   const run = spawnSync("pnpm", ["run", "check:unused"], { cwd: copy, encoding: "utf8" });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
@@ -1150,7 +1135,6 @@ const unusedCheck = (copy: string) => {
 
 const unusedFile = { "packages/core/src/unused.ts": "export const unused = 1;\n" };
 
-// The file as it is in the copy, with a line added at its end.
 const withLine = (copy: string, file: string, line: string) => ({
   [file]: `${readFileSync(join(copy, file), "utf8")}${line}\n`,
 });

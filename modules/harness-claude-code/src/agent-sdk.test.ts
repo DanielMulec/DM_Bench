@@ -1,7 +1,6 @@
 /**
  * The real Agent SDK as the Claude Code Harness Adapter starts it, on a `claude` of the test's
- * own in a throwaway folder on the search path: a shell script that notes its process id and
- * ends at once.
+ * own in a throwaway folder on the search path.
  */
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -11,7 +10,6 @@ import { join } from "node:path";
 
 import { agentSdkSearching } from "./agent-sdk.ts";
 
-// A throwaway folder holding a `claude` that writes its process id to `pid` beside it and ends.
 const folderWithFakeClaude = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const folder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-agent-sdk-test-" });
@@ -21,7 +19,6 @@ const folderWithFakeClaude = Effect.gen(function* () {
   return folder;
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-// A prompt that hands Claude Code no message.
 async function* noMessage(): AsyncGenerator<SDKUserMessage> {
   yield* [];
 }
@@ -31,7 +28,6 @@ const allowEverything: CanUseTool = async (_tool, input) => ({
   updatedInput: input,
 });
 
-// Whether a process with that id still runs.
 const runs = (pid: number): boolean => {
   try {
     process.kill(pid, 0);

@@ -1,7 +1,3 @@
-/**
- * Where a later Turn resumes Claude Code's conversation, as the translation of a Turn reports
- * it: only at a place a result settled, with real recorded messages.
- */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
 import { assert, describe, it } from "@effect/vitest";
@@ -12,7 +8,6 @@ import { Translation } from "./translation.ts";
 const delivered = (name: string): ReadonlyArray<SDKMessage> =>
   readRecording(name).flatMap((entry) => ("out" in entry ? [entry.out] : []));
 
-// The messages of the recording's queries, one list for each.
 const queriesOf = (name: string): ReadonlyArray<ReadonlyArray<SDKMessage>> =>
   readRecording(name).reduce<Array<Array<SDKMessage>>>((queries, entry) => {
     if ("query" in entry) {
@@ -23,7 +18,6 @@ const queriesOf = (name: string): ReadonlyArray<ReadonlyArray<SDKMessage>> =>
     return queries;
   }, []);
 
-// The place each recorded query resumed at, in their order.
 const resumedAt = (name: string): ReadonlyArray<string | null> =>
   readRecording(name).flatMap((entry) => ("query" in entry ? [entry.query.resumeSessionAt] : []));
 
@@ -37,8 +31,6 @@ const translated = (messages: ReadonlyArray<SDKMessage>, messageId = "a-message"
   return messages.flatMap((message) => translation.read(message));
 };
 
-// The reports of the place to resume at, with its conversation and where it came among all
-// reports, and where the Turn ended.
 const placesIn = (reports: ReadonlyArray<HarnessReport>) => ({
   named: reports.flatMap((report, at) =>
     report._tag === "ResumePositionMoved" ? [[report.conversationId, at] as const] : [],

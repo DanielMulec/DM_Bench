@@ -1,6 +1,3 @@
-/**
- * What the session view shows of a Session Record, worked out without React.
- */
 import {
   AnswerText,
   AskedQuestion,
@@ -75,7 +72,6 @@ const late = item(
   new ItemSubagent({ id: SessionItemId.make("the-agent"), parent: null }),
 );
 
-// An open permission the Harness asked for the tool call of that id.
 const permission = (id: string, position: number, toolCall: string) =>
   new SessionItem({
     id: SessionItemId.make(id),
@@ -97,7 +93,6 @@ const permission = (id: string, position: number, toolCall: string) =>
     }),
   });
 
-// A command in the background that the tool call `the-bash` started.
 const startedTask = (closing: SessionItem["closing"]) =>
   new SessionItem({
     id: SessionItemId.make("the-task"),
@@ -118,7 +113,6 @@ const startedTask = (closing: SessionItem["closing"]) =>
     }),
   });
 
-// A subagent in the background that the tool call `the-agent` started.
 const backgroundSubagent = (closing: SessionItem["closing"]) =>
   new SessionItem({
     id: SessionItemId.make("the-subagent-task"),
@@ -198,7 +192,6 @@ describe("what the session view shows", () => {
     const [, running] = shownSession({ newestChange: 5, items, turns: [turn(false)] }, []);
     const [, finished] = shownSession({ newestChange: 5, items, turns: [turn(true)] }, []);
 
-    // While the Turn runs, the question stays with its subagent's rows.
     expect(
       running?._tag === "Turn"
         ? running.work.map((row) => [row.item.id, row.subagent.map((inner) => inner.item.id)])
@@ -232,7 +225,6 @@ describe("what the session view shows", () => {
     const running = shownSession({ newestChange: 4, items, turns: [turn(false)] }, []);
     const [, finished] = shownSession({ newestChange: 4, items, turns: [turn(true)] }, []);
 
-    // The Turn's own message stands before it; the one sent into it is in its work.
     expect(running.map((entry) => [entry._tag, entry.id])).toEqual([
       ["Message", "the-message"],
       ["Turn", turnId],

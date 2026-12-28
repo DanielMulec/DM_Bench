@@ -1,11 +1,3 @@
-/**
- * A subagent, a workflow run and a watch in the background, through a real Host on a throwaway
- * Data Folder with the Claude Code Harness Adapter and recordings of the real Claude Code: each
- * kind is told by the tool call that started it, a background subagent's work and its Harness
- * Request are saved in the Turn that started it, also after that Turn's end, the request is
- * answered while no Turn runs, Stop on it stops the task and Stop on another request the Turn,
- * and two tasks that end in the same moment each close.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -93,10 +85,6 @@ const heldOf = (updates: ReadonlyArray<SessionUpdate>): Held => ({
   turns: [...new Map(updates.flatMap((u) => u.turns).map((turn) => [turn.id, turn])).values()],
 });
 
-/**
- * Follows the Session, moving the clock in steps of 100 milliseconds until `until` holds for
- * what it holds of the Session, at most a minute of the clock; every update it received too.
- */
 const playUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -128,7 +116,6 @@ const playUntil = Effect.fnUntraced(function* (
 const present = <A>(value: A | undefined): A =>
   value === undefined ? assert.fail("What the test reads is not there.") : value;
 
-/** Makes round trips to the Host until the playback has seen `ended` of its queries ended. */
 const queriesOnceEnded = Effect.fnUntraced(function* (
   client: HostClient,
   playback: Playback,
