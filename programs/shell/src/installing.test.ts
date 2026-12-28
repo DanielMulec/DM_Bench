@@ -286,6 +286,8 @@ describe("the install script", () => {
     const other = join(root, "other");
     mkdirSync(other);
     git(other, "init", "--quiet");
+    git(other, "config", "user.email", "test@example.com");
+    git(other, "config", "user.name", "Test");
     git(other, "commit", "--quiet", "--allow-empty", "-m", "Other");
     const saved = { dir: process.env["GIT_DIR"], tree: process.env["GIT_WORK_TREE"] };
     process.env["GIT_DIR"] = join(other, ".git");
