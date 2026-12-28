@@ -91,6 +91,8 @@ const shell: {
   pickerAsked: number;
   /** The surfaces that throw while they draw, as the page reads them on each draw. */
   throwing: Array<string>;
+  /** Each directive of the page's security policy that refused something, and how. */
+  refused: Array<string>;
 } = {
   host: undefined,
   picks: [],
@@ -104,6 +106,7 @@ const shell: {
   picking: Promise.resolve(),
   pickerAsked: 0,
   throwing: [],
+  refused: [],
 };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
@@ -164,6 +167,9 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   shell.clicking.clear();
   Reflect.set(child, shellChannelName, standIn);
   Reflect.set(child, surfacesThrowingName, shell.throwing);
+  child.document.addEventListener("securitypolicyviolation", (event) => {
+    shell.refused.push(`${event.violatedDirective} ${event.disposition}`);
+  });
   // As a browser whose storage is turned off answers every use of it.
   if (shell.storageBreaks) {
     Object.defineProperty(child, "localStorage", {
@@ -180,6 +186,7 @@ const startHost = async (options?: HostOptions) => {
 };
 
 afterEach(async () => {
+  const refused = shell.refused.splice(0);
   document.body.replaceChildren();
   shell.host = undefined;
   shell.picks = [];
@@ -196,6 +203,8 @@ afterEach(async () => {
   shell.pickerAsked = 0;
   shell.throwing = [];
   await commands.endHosts();
+  // The journeys serve the page under the Shell's style policy, which Base UI broke (#63).
+  expect(refused).toEqual([]);
 });
 
 // Opens the Window's page in a frame of the test's page, at the address given: in place of
@@ -4751,16 +4760,12 @@ describe("the Changes control and the pick of Turns", () => {
     if (page === undefined) {
       throw new Error("The Window's page has not loaded.");
     }
-    const refused: Array<string> = [];
-    page.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(`${event.violatedDirective} ${event.disposition}`);
-    });
     const probe = page.createElement("style");
     probe.textContent = "a {}";
     page.head.append(probe);
     probe.remove();
-    await expect.poll(() => refused).toEqual(["style-src-elem enforce"]);
-    refused.length = 0;
+    await expect.poll(() => shell.refused).toEqual(["style-src-elem enforce"]);
+    shell.refused.length = 0;
     await changesControlIn(window).click();
 
     await turnPickIn(window).click();
@@ -4769,7 +4774,7 @@ describe("the Changes control and the pick of Turns", () => {
     expect(all("style")).toEqual([]);
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => window.getByRole("option").query()).toBeNull();
-    expect(refused).toEqual([]);
+    expect(shell.refused).toEqual([]);
   });
 
   it("in a Window narrower than 1,100 pixels the panel opens as a sheet over the main area and closes from its control, and is a column again in a wider one", async () => {
