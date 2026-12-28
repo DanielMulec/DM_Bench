@@ -354,14 +354,21 @@ export interface TrustNotRecorded {
   readonly message: string;
 }
 
+/** How many captures of the user's login shell the Host had begun when the mark was taken. */
+export interface EnvironmentMark {
+  readonly capturesBegun: number;
+}
+
 /** What the Host hands a Harness Adapter as the adapter fills its Slot. */
 export interface AdapterHost {
+  /** Taken before the Harness Adapter looks up the Harness's program on the Host's `PATH`. */
+  readonly environmentMark: Effect.Effect<EnvironmentMark>;
   /**
-   * For a Harness's program that was not found: the Host asks the user's login shell once more
-   * and takes its answer into the environment it starts processes with, then ends; at once on a
-   * Host that asks no shell.
+   * For a program that a lookup after `since` did not find: ends once a capture of the login
+   * shell begun after `since` has gone into the environment the Host starts processes with,
+   * starting one when none has; at once on a Host that asks no shell.
    */
-  readonly searchAgain: Effect.Effect<void>;
+  readonly refreshEnvironment: (since: EnvironmentMark) => Effect.Effect<void>;
 }
 
 export interface HarnessAdapter {

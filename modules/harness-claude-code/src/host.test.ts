@@ -7,7 +7,7 @@ import {
   startHost,
   titleInstruction,
 } from "@dm-bench/core/host";
-import type { HarnessAdapter, HostModule, RunningHost } from "@dm-bench/core/host";
+import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
   Approve,
@@ -74,6 +74,7 @@ import {
 } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { AgentSdkFailed } from "./agent-sdk.ts";
+import { withAdapter, withoutTitles } from "./test-support/adapters.ts";
 import {
   readRecording,
   recordedMessages,
@@ -145,21 +146,8 @@ const hostOn = (
   });
 };
 
-const withAdapter = (
-  module: HostModule,
-  change: (adapter: HarnessAdapter) => HarnessAdapter,
-): HostModule => {
-  const { harnessAdapter } = module;
-  return harnessAdapter === undefined
-    ? module
-    : { ...module, harnessAdapter: (host) => change(harnessAdapter(host)) };
-};
-
 const withoutNaming = (module: HostModule): HostModule =>
   withAdapter(module, ({ nameConversation: _named, ...adapter }) => adapter);
-
-const withoutTitles = (module: HostModule): HostModule =>
-  withAdapter(module, ({ makeTitle: _made, ...adapter }) => adapter);
 
 const withoutCapabilities = (module: HostModule): HostModule =>
   withAdapter(module, (adapter) => ({ ...adapter, capabilities: [] }));

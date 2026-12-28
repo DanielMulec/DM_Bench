@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { WholeList } from "@dm-bench/core/shapes";
 import type { ListUpdate } from "@dm-bench/core/shapes";
 import { Data, Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { plainTextAnswer, recordedMessage } from "../test-support/modules.ts";
 
 const access = "the-windows-access-for-this-test";
+const printedWithin = "30 seconds";
 const main = join(import.meta.dirname, "main.ts");
 const preparedDatabase = join(
   import.meta.dirname,
@@ -39,7 +41,6 @@ const migrationsIn = (database: string): ReadonlyArray<number> => {
 
 class HostExited extends Data.TaggedError("HostExited")<{ readonly message: string }> {}
 
-// Stands in for the user's login shell: it notes each run and answers with the test's own PATH.
 const standInShell = (home: string) => {
   const shell = join(home, "stand-in-shell");
   writeFileSync(
@@ -85,21 +86,44 @@ const startProgram = Effect.fnUntraced(function* (
   child.stdout.on("data", (chunk: Buffer) => {
     output += chunk.toString();
   });
+  let exitCode: number | null | undefined;
+  void exited.then((code) => {
+    exitCode = code;
+  });
   const printed = (pattern: RegExp) =>
     Effect.callback<string, HostExited>((resume) => {
-      const look = () => {
+      const off = () => {
+        child.stdout.off("data", look);
+        child.stderr.off("data", look);
+        child.off("exit", look);
+      };
+      function look() {
         const found = pattern.exec(output)?.[0];
         if (found !== undefined) {
+          off();
           resume(Effect.succeed(found));
+        } else if (exitCode !== undefined || child.exitCode !== null) {
+          off();
+          resume(Effect.fail(new HostExited({ message: `The Host exited: ${output}` })));
         }
-      };
+      }
       child.stdout.on("data", look);
+      child.stderr.on("data", look);
+      child.once("exit", look);
       look();
-      void exited.then((code) =>
-        resume(Effect.fail(new HostExited({ message: `The Host exited with ${code}: ${output}` }))),
-      );
-      return Effect.sync(() => child.stdout.off("data", look));
-    });
+      return Effect.sync(off);
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: printedWithin,
+        orElse: () =>
+          Effect.fail(
+            new HostExited({
+              message: `The Host printed no ${pattern} within ${printedWithin}: ${output}`,
+            }),
+          ),
+      }),
+      TestClock.withLive,
+    );
   const url = yield* printed(/ws:\/\/\S+/u);
   const stop = Effect.andThen(
     Effect.sync(() => child.kill("SIGTERM")),

@@ -5,6 +5,7 @@ import type {
   SDKUserMessage,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { AdapterHost } from "@dm-bench/core/host";
 import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -390,25 +391,24 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
   };
 };
 
-const onceMoreWhenMissing = <A, E extends { readonly _tag: string }, R>(
-  again: Effect.Effect<void>,
-  start: () => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.catchIf(
-    start(),
-    (error) => error._tag === "ClaudeMissing",
-    () => Effect.andThen(again, start),
+const onceMoreWhenMissing = <A, R>(
+  host: AdapterHost,
+  start: () => Effect.Effect<A, AgentSdkFailed | ClaudeMissing, R>,
+): Effect.Effect<A, AgentSdkFailed | ClaudeMissing, R> =>
+  Effect.flatMap(host.environmentMark, (since) =>
+    start().pipe(
+      Effect.catchTag("ClaudeMissing", () => Effect.andThen(host.refreshEnvironment(since), start)),
+    ),
   );
 
 /**
- * The Agent SDK that, when it finds no `claude`, has `again` search for it and looks once more,
- * before it reports Claude Code missing.
+ * The Agent SDK that, when a query or a start-up finds no `claude`, has the Host refresh its
+ * environment and looks once more before it reports Claude Code missing.
  */
-export const searchingAgain = (sdk: AgentSdk, again: Effect.Effect<void>): AgentSdk => ({
+export const refreshingWhenMissing = (sdk: AgentSdk, host: AdapterHost): AgentSdk => ({
   ...sdk,
-  query: (params) => onceMoreWhenMissing(again, () => sdk.query(params)),
-  startUp: (workingFolder) => onceMoreWhenMissing(again, () => sdk.startUp(workingFolder)),
-  queryOnce: (params) => onceMoreWhenMissing(again, () => sdk.queryOnce(params)),
+  query: (params) => onceMoreWhenMissing(host, () => sdk.query(params)),
+  startUp: (workingFolder) => onceMoreWhenMissing(host, () => sdk.startUp(workingFolder)),
 });
 
 /** The real Agent SDK, on the user's installed Claude Code, as found on the `PATH`. */

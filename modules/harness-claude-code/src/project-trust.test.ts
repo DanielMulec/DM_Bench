@@ -30,6 +30,7 @@ import { DatabaseSync } from "node:sqlite";
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
+import { withAdapter } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "plain-text-answer";
@@ -225,16 +226,6 @@ const untilSleepDueAt = Effect.fnUntraced(function* (client: HostClient, millis:
     yield* client.DescribeHost();
   }
 });
-
-const withAdapter = (
-  module: HostModule,
-  change: (adapter: HarnessAdapter) => HarnessAdapter,
-): HostModule => {
-  const { harnessAdapter } = module;
-  return harnessAdapter === undefined
-    ? module
-    : { ...module, harnessAdapter: (host) => change(harnessAdapter(host)) };
-};
 
 const withRecordTrust = (
   module: HostModule,

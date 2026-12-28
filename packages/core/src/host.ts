@@ -41,7 +41,7 @@ import {
 export { coreMigrations } from "./database/migrations.ts";
 export { titleInstruction } from "./titles.ts";
 export { nameLimit } from "./conversation-names.ts";
-export { loginShellLimit, usersLoginShell } from "./login-shell.ts";
+export { usersLoginShell } from "./login-shell.ts";
 export type { LoginShell } from "./login-shell.ts";
 export type * from "./harness-contract.ts";
 
@@ -51,21 +51,41 @@ export interface HostModule {
   readonly harnessAdapter?: (host: AdapterHost) => HarnessAdapter;
 }
 
+const noShell: AdapterHost = {
+  environmentMark: Effect.succeed({ capturesBegun: 0 }),
+  refreshEnvironment: () => Effect.void,
+};
+
 const harnessSlotOf = (
   modules: ReadonlyArray<HostModule>,
   environment: ShellEnvironment | undefined,
-) => {
+): Effect.Effect<HarnessSlot["Service"]> => {
   const filling = modules.flatMap(({ harnessAdapter, id }) =>
     harnessAdapter === undefined ? [] : [{ id, harnessAdapter }],
   )[0];
   if (filling === undefined) {
-    return Option.none();
+    return Effect.succeedNone;
   }
-  const adapter = filling.harnessAdapter({ searchAgain: environment?.searchAgain ?? Effect.void });
-  return Option.some({
-    id: filling.id,
-    adapter: environment === undefined ? adapter : startingWhenReady(adapter, environment),
-  });
+  return Effect.try(() => filling.harnessAdapter(environment ?? noShell)).pipe(
+    Effect.map((adapter) =>
+      Option.some({
+        id: filling.id,
+        adapter: environment === undefined ? adapter : startingWhenReady(adapter, environment),
+      }),
+    ),
+    Effect.catch((error) =>
+      Effect.as(
+        Effect.logError(
+          "The Module's Harness Adapter failed as it was made; the Slot stays empty.",
+          {
+            module: filling.id,
+            reason: error.message,
+          },
+        ),
+        Option.none(),
+      ),
+    ),
+  );
 };
 
 export interface HostOptions {
@@ -198,8 +218,6 @@ export const startHost = Effect.fn("startHost")(function* (
   // Electron runs as plain Node under it (https://www.electronjs.org/docs/latest/api/environment-variables#electron_run_as_node),
   // so an Electron app a Harness starts would too.
   delete process.env["ELECTRON_RUN_AS_NODE"];
-  const environment =
-    options.loginShell === undefined ? undefined : yield* startShellEnvironment(options.loginShell);
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(options.dataFolder, { recursive: true, mode: 0o700 }).pipe(
     Effect.mapError(
@@ -216,6 +234,9 @@ export const startHost = Effect.fn("startHost")(function* (
     });
   }
   const accessFits = makeAccessCheck(options.access);
+  const environment =
+    options.loginShell === undefined ? undefined : yield* startShellEnvironment(options.loginShell);
+  const slot = yield* harnessSlotOf(options.modules, environment);
   const database = Database.layer(
     join(options.dataFolder, databaseFileName),
     options.migrations ?? coreMigrations,
@@ -267,10 +288,7 @@ export const startHost = Effect.fn("startHost")(function* (
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),
-      Layer.provide([
-        database,
-        Layer.succeed(HarnessSlot)(harnessSlotOf(options.modules, environment)),
-      ]),
+      Layer.provide([database, Layer.succeed(HarnessSlot)(slot)]),
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 
