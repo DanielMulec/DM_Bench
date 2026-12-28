@@ -1,12 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from "electron";
 import type { OpenDialogOptions } from "electron";
 import { randomBytes } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { stderr } from "node:process";
 
 import { channelMessages } from "./channel-names.ts";
 import { contentSecurityPolicy } from "./content-security-policy.ts";
+import { chromiumDebuggingPort } from "./debugging-port.ts";
 import { startHostProcess } from "./host-process.ts";
 import type { HostProcess } from "./host-process.ts";
 import { serveInterface } from "./interface.ts";
@@ -99,7 +100,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
   app.on("window-all-closed", () => app.quit());
 
   const startShell = async () => {
-    writeFileSync(debuggingPortFile, `${readFileSync(chromiumPortFile, "utf8").split("\n")[0]}\n`);
+    writeFileSync(debuggingPortFile, `${await chromiumDebuggingPort(chromiumPortFile)}\n`);
     refuseRequests(session.defaultSession);
 
     const access = randomBytes(32).toString("base64url");
