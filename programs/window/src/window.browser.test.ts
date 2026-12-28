@@ -33,6 +33,9 @@ declare module "vite-plus/test/browser" {
       readonly plan: boolean;
       readonly picks: OptionPicks;
     }>;
+    recordedImages: (
+      recording: string,
+    ) => Promise<ReadonlyArray<{ readonly type: string; readonly base64: string }>>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
     copyDataFolder: (
       dataFolder: string,
@@ -212,6 +215,8 @@ const openWindow = (address = "", height = 600, { beside = false, width = "100%"
   const window = page.frameLocator(page.getByTestId(testid));
   return {
     window,
+    /** The page's own window, once it has loaded. */
+    view: () => frame.contentWindow,
     /** The query of the page's address. */
     address: () => frame.contentWindow?.location.search ?? "",
     /** The Session Items the page shows, each with its id and on which side it stands. */
@@ -5300,5 +5305,247 @@ describe("the fault boundary of a Background Task's card", () => {
     shell.throwing.splice(0);
     await card.getByRole("button", { name: text("fault.retry") }).click();
     await expect.element(card.getByText("sleep 8", { exact: true })).toBeVisible();
+  });
+});
+
+// The recordings of the real Claude Code shown an image of a red circle: with a question, and
+// alone.
+const imageDescribed = "image-described";
+const imageAlone = "image-alone";
+
+interface ImageFile {
+  readonly name: string;
+  readonly type: string;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** The images of the recording's first message, as files the user would pick. */
+const imageFilesOf = async (recording: string): Promise<ReadonlyArray<ImageFile>> =>
+  (await commands.recordedImages(recording)).map(({ base64, type }, place) => ({
+    name: `picture-${place + 1}.png`,
+    type,
+    bytes: Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
+  }));
+
+/** Picks the files in the system's file picker that `+` opens, as the user does. */
+const pickFiles = (view: Window | null, files: ReadonlyArray<ImageFile>) => {
+  const picker = view?.document.querySelector<HTMLInputElement>("input[type=file]");
+  if (picker === null || picker === undefined) {
+    throw new Error("The page has no file picker.");
+  }
+  const picked = new DataTransfer();
+  for (const { bytes, name, type } of files) {
+    picked.items.add(new File([bytes], name, { type }));
+  }
+  picker.files = picked.files;
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+const attachButtonIn = (window: FrameLocator) =>
+  window.getByRole("button", { name: text("session.attach") });
+
+/** The thumbnails in the message box, each with its state. */
+const thumbnailsIn = (view: Window | null) =>
+  [
+    ...(view?.document.querySelectorAll<HTMLElement>(
+      `[aria-label="${text("session.attached")}"] li`,
+    ) ?? []),
+  ].map((thumbnail) => thumbnail.dataset["state"] ?? "");
+
+/**
+ * Has the page's requests that store an image wait until the test lets them go, or fail as a
+ * Host that cannot be reached; what lets them go.
+ */
+const holdStoring = (view: Window | null, how: "wait" | "fail") => {
+  const letGo = Promise.withResolvers<void>();
+  if (view !== null) {
+    const fetchOfThePage = view.fetch.bind(view);
+    view.fetch = async (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith("/images")) {
+        if (how === "fail") {
+          throw new TypeError("Failed to fetch");
+        }
+        await letGo.promise;
+      }
+      return fetchOfThePage(input, init);
+    };
+  }
+  return letGo.resolve;
+};
+
+/** The images the page shows with the user's message, each once it is drawn from the Host's bytes. */
+const messageImagesIn = (view: Window | null) =>
+  [
+    ...(view?.document.querySelectorAll<HTMLImageElement>(
+      "[data-kind=UserMessage] img[data-image-id]",
+    ) ?? []),
+  ].filter((image) => image.complete && image.naturalWidth > 0);
+
+describe("images", () => {
+  it("shows images picked through + as thumbnails, each stored on the Host, and removes one with its control", async () => {
+    const { all, host, view, window } = await sessionInWindow({ recording: imageDescribed });
+    const [circle] = await imageFilesOf(imageDescribed);
+    if (circle === undefined) {
+      throw new Error("The recording holds no image.");
+    }
+
+    const picker = view()?.document.querySelector<HTMLInputElement>("input[type=file]");
+    let pickerOpened = 0;
+    if (picker !== null && picker !== undefined) {
+      picker.click = () => {
+        pickerOpened += 1;
+      };
+    }
+    await attachButtonIn(window).click();
+    expect(pickerOpened).toBe(1);
+    expect(picker?.multiple).toBe(true);
+    expect(picker?.accept).toBe("image/png,image/jpeg,image/gif,image/webp");
+    pickFiles(view(), [circle, { ...circle, name: "second.png" }]);
+
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    await window
+      .getByRole("button", { name: text("session.attached.remove", { name: "second.png" }) })
+      .click();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    expect(
+      all(`[aria-label="${text("session.attached")}"] img`).map((image) =>
+        image.getAttribute("alt"),
+      ),
+    ).toEqual([circle.name]);
+    expect(host.access).not.toBe("");
+    expect(all(`img[src*="${host.access}"]`)).toEqual([]);
+  });
+
+  it("does not attach a file that is no image, and says why above the message box", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+
+    pickFiles(view(), [
+      { name: "notes.png", type: "image/png", bytes: new TextEncoder().encode("Just words.") },
+    ]);
+
+    await expect
+      .element(
+        window.getByText(
+          text("session.image.notAttached", {
+            name: "notes.png",
+            reason: text("session.image.typeNotTaken"),
+          }),
+        ),
+      )
+      .toBeVisible();
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+  });
+
+  it("holds Send while an image is on its way to the Host, and lets it go once it is stored", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+    const files = await imageFilesOf(imageDescribed);
+    const letGo = holdStoring(view(), "wait");
+
+    await messageBoxIn(window).fill(await commands.recordedMessage(imageDescribed));
+    pickFiles(view(), files);
+
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Uploading"]);
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+    letGo();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+  });
+
+  it("stores the images of a second pick made while the first is on its way, and both", async () => {
+    const { view } = await sessionInWindow({ recording: imageDescribed });
+    const [circle] = await imageFilesOf(imageDescribed);
+    if (circle === undefined) {
+      throw new Error("The recording holds no image.");
+    }
+    const letGo = holdStoring(view(), "wait");
+
+    pickFiles(view(), [circle]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Uploading"]);
+    pickFiles(view(), [{ ...circle, name: "second.png" }]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Uploading", "Uploading"]);
+    letGo();
+
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+  });
+
+  it("holds Send while an image failed to reach the Host, shows why, and lets it go once that image is removed", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+    const files = await imageFilesOf(imageDescribed);
+    holdStoring(view(), "fail");
+
+    await messageBoxIn(window).fill(await commands.recordedMessage(imageDescribed));
+    pickFiles(view(), files);
+
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Failed"]);
+    await expect
+      .element(
+        window.getByRole("alert").getByText(
+          text("session.attached.failed", {
+            name: files[0]?.name ?? "",
+            reason: text("session.image.unreachable"),
+          }),
+        ),
+      )
+      .toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+    await window
+      .getByRole("button", {
+        name: text("session.attached.remove", { name: files[0]?.name ?? "" }),
+      })
+      .click();
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+  });
+
+  it("sends the message with its image, shows the image above the bubble, also after a reload, and the Harness's answer", async () => {
+    const { all, playUntil, reload, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    const files = await imageFilesOf(imageDescribed);
+    pickFiles(view(), files);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+
+    await sendIn(window, await commands.recordedMessage(imageDescribed));
+
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+    const saved = await playUntil(turnEnded);
+    const message = userMessagesIn(saved)[0];
+    const images = message?.content._tag === "UserMessage" ? message.content.images : [];
+    expect(images.map(({ type }) => type)).toEqual(["image/png"]);
+    await expect.poll(() => messageImagesIn(view()).length).toBe(1);
+    expect(messageImagesIn(view())[0]?.getAttribute("src")).toMatch(/^blob:/u);
+    expect(all("[data-kind=UserMessage] [data-slot=bubble]")).toHaveLength(1);
+    await expect
+      .element(regionIn(window).getByText("A solid red circle on a plain white background."))
+      .toBeVisible();
+
+    await reload();
+    await expect.poll(() => messageImagesIn(view()).length).toBe(1);
+    await expect.poll(() => all("[data-kind=UserMessage] [data-slot=bubble]")).toHaveLength(1);
+  });
+
+  it("sends a message of an image alone, which has no bubble, also after a reload", async () => {
+    const { all, playUntil, reload, view, window } = await sessionInWindow({
+      recording: imageAlone,
+    });
+    pickFiles(view(), await imageFilesOf(imageAlone));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+
+    await sendButtonIn(window).click();
+
+    await playUntil(turnEnded);
+    await expect.poll(() => messageImagesIn(view()).length).toBe(1);
+    await expect.poll(() => all("[data-kind=UserMessage] [data-slot=bubble]")).toEqual([]);
+    await reload();
+    await expect.poll(() => messageImagesIn(view()).length).toBe(1);
+    await expect.poll(() => all("[data-kind=UserMessage] [data-slot=bubble]")).toEqual([]);
+  });
+
+  it("shows no + where the Harness takes no images", async () => {
+    const { window } = await sessionInWindow({ withoutCapabilities: true });
+
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await expect.poll(() => attachButtonIn(window).query()).toBeNull();
   });
 });

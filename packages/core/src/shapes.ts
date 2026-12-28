@@ -51,6 +51,18 @@ export {
 } from "./shapes/harness-description.ts";
 export { HostId, ProjectId, SessionId, SessionItemId, TurnId } from "./shapes/ids.ts";
 export {
+  ImageId,
+  isImageId,
+  ImageType,
+  StoredImage,
+  imageLimits,
+  imageSignatureLength,
+  imageTypeOf,
+  imagesPath,
+  ImageRefusal,
+  ImageRefused,
+} from "./shapes/images.ts";
+export {
   ItemClosing,
   UserMessage,
   AnswerText,
@@ -184,12 +196,23 @@ export {
  * Options while one is open, version 27 the Session's Turns that changed files, as a
  * subscription of its own, and the list of a Turn's changes with their lines, version 28 the
  * Background Task's kinds subagent, workflow run and watch, version 29 the Slash Commands the
- * Harness Adapter declares in a Session's Working Folder.
+ * Harness Adapter declares in a Session's Working Folder, version 30 the images of a message:
+ * storing an image and reading one over HTTP on the same port, the images a message names and
+ * a user's message holds, the Capability for them, and the refusals of a message for them.
  */
-export const connectionVersion = 29;
+export const connectionVersion = 30;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
+
+/**
+ * The origin of the HTTP requests beside the connection, on the Host's port, for the address the
+ * Host gave out, such as `http://127.0.0.1:4100` for `ws://127.0.0.1:4100/connection`.
+ */
+export const hostHttpOrigin = (connectionUrl: string): string => {
+  const address = new URL(connectionUrl);
+  return `${address.protocol === "wss:" ? "https:" : "http:"}//${address.host}`;
+};
 
 /** The subprotocol that carries the connection's version. */
 export const versionProtocol = (version: number): string => `dm-bench.${version}`;
@@ -241,11 +264,18 @@ export const HostRpcs = RpcGroup.make(
     stream: true,
   }),
   /**
-   * Sends a message to a Session under an id its Client made, and starts a Turn with it, or
-   * hands it to the Turn that runs, where the Harness takes a message while a Turn runs.
+   * Sends a message to a Session under an id its Client made, with the images the Host stored
+   * for it, by their ids in the order attached, none when not named; an id that names no image
+   * the Host stored is refused with the message. It starts a Turn with the message, or hands
+   * it to the Turn that runs, where the Harness takes a message while a Turn runs.
    */
   Rpc.make("SendMessage", {
-    payload: { sessionId: SessionId, itemId: SessionItemId, text: Schema.String },
+    payload: {
+      sessionId: SessionId,
+      itemId: SessionItemId,
+      text: Schema.String,
+      images: Schema.optionalKey(Schema.Array(Schema.String)),
+    },
     error: SendRefused,
   }),
   /**

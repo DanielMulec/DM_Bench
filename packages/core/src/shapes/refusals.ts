@@ -28,7 +28,8 @@ export class SessionNotFound extends Schema.TaggedError<
  * Session, a Harness Request waits for its answer in the Session, a Turn is running in the
  * Session and the Harness takes no message while one runs, a Turn is running and the message
  * starts with a Slash Command, or the Session already holds a Session Item with its
- * id.
+ * id; or for its images: the Harness takes none, a Turn is running, an id names no image the
+ * Host stored, the message has more than 20, or they pass 80 MiB together.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -38,6 +39,11 @@ export const SendRefusal = Schema.Literals([
   "turnRunning",
   "slashCommandWhileTurnRuns",
   "itemIdTaken",
+  "imagesNotTaken",
+  "imagesWhileTurnRuns",
+  "imageNotFound",
+  "tooManyImages",
+  "imagesTooLarge",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
 

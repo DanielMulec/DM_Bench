@@ -3670,7 +3670,7 @@ const resultUsagesOf = (recording: string) =>
 
 describe("a message sent into a running Turn in the Claude Code Harness Adapter", () => {
   it.effect(
-    "declares that Claude Code takes a message while a Turn runs, and runs Background Tasks",
+    "declares that Claude Code takes a message while a Turn runs, runs Background Tasks and takes images",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
@@ -3680,6 +3680,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         assert.deepStrictEqual(described.harness?.capabilities, [
           "messageWhileTurnRuns",
           "backgroundTasks",
+          "images",
         ]);
       }),
   );
@@ -4146,7 +4147,7 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
   );
 
   it.effect(
-    "a first message of whitespace alone gives the Session no title, and no later message gives it one",
+    "a first message of whitespace alone gives the Session no title, and the next message, which has words, gives it one",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
@@ -4157,14 +4158,19 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
         // The recording takes no such message: its Turn fails, and the next one is played.
         yield* send(client, sessionId, " \n\t ");
         yield* playToTheEnd(client, sessionId, follower);
+        const rowsAfterWhitespace = rowsOf(sessionId, yield* list.allSoFar);
         yield* send(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower);
         const rows = rowsOf(sessionId, yield* list.allSoFar);
 
-        assert.isAtLeast(rows.length, 4);
+        assert.isAtLeast(rowsAfterWhitespace.length, 2);
         assert.deepStrictEqual(
-          rows.map(({ title }) => title),
-          rows.map(() => null),
+          rowsAfterWhitespace.map(({ title }) => title),
+          rowsAfterWhitespace.map(() => null),
+        );
+        assert.strictEqual(
+          rows.at(-1)?.title,
+          'Answer in Markdown and use no tools: a heading "Te…',
         );
         assert.strictEqual(userMessagesIn((yield* wholeOf(client, sessionId)).items).length, 2);
       }),

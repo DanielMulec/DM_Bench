@@ -1,4 +1,9 @@
-export { readRecording, recordedMessages, recordingsFolder } from "./replay/format.ts";
+export {
+  readRecording,
+  recordedImages,
+  recordedMessages,
+  recordingsFolder,
+} from "./replay/format.ts";
 export type { Entry } from "./replay/format.ts";
 export { recordedSettings } from "./replay/recorded.ts";
 export { replayRecording } from "./replay/playback.ts";

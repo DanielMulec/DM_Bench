@@ -196,20 +196,15 @@ export class SessionRecords extends Context.Service<
         );
 
       const rowChangeBeforeWriting = Effect.fnUntraced(function* (
-        sessionId: SessionId,
         newItems: ReadonlyArray<ItemWrite>,
         turnEnds: boolean,
       ) {
         const messages = newItems.flatMap((item) =>
           item.content._tag === "UserMessage" ? [item.content.text] : [],
         );
-        const first = messages[0];
         return {
           activityAt: messages.length > 0 || turnEnds ? yield* Clock.currentTimeMillis : null,
-          title:
-            first === undefined || (yield* statements.holdsUserMessage(sessionId))
-              ? null
-              : firstTitle(first),
+          title: messages.map(firstTitle).find((title) => title !== null) ?? null,
         };
       });
 
@@ -290,7 +285,6 @@ export class SessionRecords extends Context.Service<
         const items = [...newItems, ...(changes.items ?? [])];
         const turns = changes.turns ?? [];
         const rowChange = yield* rowChangeBeforeWriting(
-          sessionId,
           newItems,
           yield* statements.endsATurn(sessionId, turns),
         );

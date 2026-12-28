@@ -13,6 +13,7 @@ import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records
 import { HarnessStarted, SessionSettings, TurnId, UserMessage } from "../shapes.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
 import { startTurn } from "../turns.ts";
+import type { ImageOfMessage } from "./images.ts";
 import { nameWhenQuiet, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
@@ -23,16 +24,19 @@ import type { SendingState } from "./state.ts";
 // Until Pairing (ADR 0014), the Window's access is the only access.
 export const windowAccess = "window";
 
-/** A message of the user's, sent into a Session. */
+/** A message of the user's, sent into a Session, with the ids of its images as its Client named them. */
 export interface Message {
   readonly sessionId: SessionId;
   readonly itemId: SessionItemId;
   readonly text: string;
+  readonly images?: ReadonlyArray<string> | undefined;
 }
 
 /** What a message that starts a Turn starts it with, as Sending checked it. */
 export interface TurnToStart {
   readonly message: Message;
+  /** The message's images, in their order. */
+  readonly images: ReadonlyArray<ImageOfMessage>;
   /** The Harness Adapter in the Slot, under its Module's id. */
   readonly harness: { readonly id: string; readonly adapter: HarnessAdapter };
   /** The Working Folder of the Session. */
@@ -198,7 +202,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   toStart: TurnToStart,
 ) {
   const { records } = state;
-  const { folder, harness, message, setTo } = toStart;
+  const { folder, images, message, setTo } = toStart;
   const { sessionId } = message;
   const open = state.streams.get(sessionId);
   const onOpen =
@@ -220,7 +224,11 @@ export const startTurnFor = Effect.fnUntraced(function* (
     turnId: turn.id,
     closing: "completed",
     subagent: null,
-    content: new UserMessage({ text: message.text, sentBy: windowAccess }),
+    content: new UserMessage({
+      text: message.text,
+      sentBy: windowAccess,
+      images: images.map(({ stored }) => stored),
+    }),
   };
   const saved = yield* records
     .save(sessionId, { conversations: [conversation], turns: [turn], newItems: [userMessage] })
@@ -231,7 +239,11 @@ export const startTurnFor = Effect.fnUntraced(function* (
   });
   const streamTurn = yield* recordTurn(state, sessionId, folder, turn, conversation, userMessage);
   const next = {
-    message: { id: message.itemId, text: message.text },
+    message: {
+      id: message.itemId,
+      text: message.text,
+      images: images.map(({ handed }) => handed),
+    },
     title,
     permissionMode: setTo.permissionMode,
     plan: setTo.plan,
@@ -269,12 +281,25 @@ export const startTurnFor = Effect.fnUntraced(function* (
     onOpen.turn = streamTurn;
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }
-  const { makeTitle } = harness.adapter;
-  if (saved.firstTitle !== null && makeTitle !== undefined) {
+  yield* startTitleCall(state, message, saved.firstTitle);
+});
+
+/**
+ * Starts the one title call that replaces the title a message gave its Session as its first
+ * message with words, beside the Turn, where the Harness Adapter makes titles. Run under the
+ * permit of `taking`.
+ */
+export const startTitleCall = Effect.fnUntraced(function* (
+  state: SendingState,
+  message: Message,
+  firstTitle: string | null,
+) {
+  const makeTitle = Option.getOrUndefined(state.slot)?.adapter.makeTitle;
+  if (firstTitle !== null && makeTitle !== undefined) {
     const calling = yield* FiberSet.run(
       state.running,
-      titleCall(state, sessionId, saved.firstTitle, makeTitle, message.text),
+      titleCall(state, message.sessionId, firstTitle, makeTitle, message.text),
     );
-    keepWhileRunning(state.titleCalls, sessionId, calling);
+    keepWhileRunning(state.titleCalls, message.sessionId, calling);
   }
 });

@@ -7,6 +7,7 @@ import type { SessionRecords } from "../session-records.ts";
 import type { Settings } from "../settings.ts";
 import type { Snapshots } from "../snapshots.ts";
 import type { SessionId } from "../shapes.ts";
+import type { StoredImages } from "../stored-images.ts";
 import type { OpenStream } from "./open-streams.ts";
 
 /** What the operations of Sending share: the services they use and what runs per Session. */
@@ -16,6 +17,7 @@ export interface SendingState {
   readonly records: SessionRecords["Service"];
   readonly settings: Settings["Service"];
   readonly snapshots: Snapshots["Service"];
+  readonly images: StoredImages["Service"];
   /** The open streams, title calls, name writes and deletes, in a scope the Host's stop closes. */
   readonly running: FiberSet.FiberSet<void>;
   /**

@@ -210,8 +210,34 @@ export const readRecording = (name: string): ReadonlyArray<Entry> =>
     .filter((line) => line.trim().length > 0)
     .flatMap((line) => entryOf(decodeLine(line)));
 
-/** The text messages the recording with that name was handed, in their order. */
+const handedIn = (name: string): ReadonlyArray<SDKUserMessage["message"]["content"]> =>
+  readRecording(name).flatMap((entry) => ("in" in entry ? [entry.in.message.content] : []));
+
+/**
+ * The text of each message the recording with that name was handed, in their order: of a
+ * message with images, its text block, empty for one of images alone.
+ */
 export const recordedMessages = (name: string): ReadonlyArray<string> =>
-  readRecording(name).flatMap((entry) =>
-    "in" in entry && typeof entry.in.message.content === "string" ? [entry.in.message.content] : [],
+  handedIn(name).map((content) =>
+    typeof content === "string"
+      ? content
+      : content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
+  );
+
+/** An image a recording was handed with a message: its type and its bytes in base64. */
+export interface RecordedImage {
+  readonly type: string;
+  readonly base64: string;
+}
+
+/** The images of each message the recording with that name was handed, in their order. */
+export const recordedImages = (name: string): ReadonlyArray<ReadonlyArray<RecordedImage>> =>
+  handedIn(name).map((content) =>
+    typeof content === "string"
+      ? []
+      : content.flatMap((block) =>
+          block.type === "image" && block.source.type === "base64"
+            ? [{ type: block.source.media_type, base64: block.source.data }]
+            : [],
+        ),
   );

@@ -1,5 +1,5 @@
 /** The states of `pnpm shots`, for the screenshot check of `docs/agents/interface.md`; it compares no pixels. */
-import { connectToHost, shellChannelName } from "@dm-bench/core/client";
+import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { Allow, Deny, SessionItemId } from "@dm-bench/core/shapes";
@@ -35,6 +35,11 @@ declare module "vite-plus/test/browser" {
       folder: string,
       refs: ReadonlyArray<readonly [string, string]>,
     ) => Promise<void>;
+    recordedImages: (
+      recording: string,
+    ) => Promise<ReadonlyArray<{ readonly type: string; readonly base64: string }>>;
+    replaceStoredImage: (dataFolder: string, id: string, base64: string) => Promise<void>;
+    removeStoredImage: (dataFolder: string, id: string) => Promise<void>;
     settleBackgroundTasks: (
       dataFolder: string,
       sessionId: string,
@@ -51,9 +56,15 @@ const app = "/Users/someone/code/dm-bench";
 const site = "/Users/someone/code/weather-station";
 const recipes = "/Users/someone/code/recipe-box";
 
-const shell: { host: RunningHost | undefined; throwing: Array<string> } = {
+const shell: {
+  host: RunningHost | undefined;
+  throwing: Array<string>;
+  /** What the page's reads of a stored image wait on, while a shot holds them. */
+  imageReads: Promise<void> | undefined;
+} = {
   host: undefined,
   throwing: [],
+  imageReads: undefined,
 };
 const standIn: ShellChannel = {
   hostAddress: async () => {
@@ -73,12 +84,23 @@ const standIn: ShellChannel = {
 Reflect.set(globalThis, installShellName, (child: Window) => {
   Reflect.set(child, shellChannelName, standIn);
   Reflect.set(child, surfacesThrowingName, shell.throwing);
+  const held = shell.imageReads;
+  if (held !== undefined) {
+    const fetchOfThePage = child.fetch.bind(child);
+    child.fetch = async (input, init) => {
+      if ((init?.method ?? "GET") === "GET" && String(input).includes("/images/")) {
+        await held;
+      }
+      return fetchOfThePage(input, init);
+    };
+  }
 });
 
 afterEach(async () => {
   document.body.replaceChildren();
   shell.host = undefined;
   shell.throwing = [];
+  shell.imageReads = undefined;
   localStorage.clear();
   await commands.endHosts();
 });
@@ -188,6 +210,21 @@ const startSession = async (host: RunningHost, folder: string, recording: string
   );
   return session.id;
 };
+
+const sendWithImages = (
+  host: RunningHost,
+  sessionId: SessionId,
+  message: string,
+  images: ReadonlyArray<string>,
+) =>
+  askHost(host, (client) =>
+    client.SendMessage({
+      sessionId,
+      itemId: SessionItemId.make(crypto.randomUUID()),
+      text: message,
+      images,
+    }),
+  );
 
 const sendTo = (host: RunningHost, sessionId: SessionId, message: string) =>
   askHost(host, (client) =>
@@ -1334,4 +1371,248 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(box).toHaveAttribute("placeholder", offered);
     await shoot(opened, "76-slash-command-sent");
   });
+
+  it("thumbnails of images attached in the message box: one stored, one on its way and one that failed", async () => {
+    const recording = "image-described";
+    const { opened } = await oneSession(recording, "Tests for the scripts and a docs site");
+    const view = opened.doc()?.defaultView;
+    let letGo: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    if (view !== null && view !== undefined) {
+      const fetchOfThePage = view.fetch.bind(view);
+      let stored = 0;
+      view.fetch = async (input, init) => {
+        if (init?.method === "POST" && String(input).endsWith("/images")) {
+          stored += 1;
+          if (stored === 2) {
+            await held;
+          }
+          if (stored === 3) {
+            throw new TypeError("Failed to fetch");
+          }
+        }
+        return fetchOfThePage(input, init);
+      };
+    }
+    const pictures = [
+      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
+      { name: "pytest-run.png", base64: await drawnPicture(640, 400, "#16a34a") },
+      { name: "readme-table.png", base64: await drawnPicture(640, 400, "#dc2626") },
+    ];
+
+    pickFiles(opened, pictures.slice(0, 1));
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
+    pickFiles(opened, pictures.slice(1, 2));
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored", "Uploading"]);
+    pickFiles(opened, pictures.slice(2));
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored", "Uploading", "Failed"]);
+    await opened.window
+      .getByRole("textbox", { name: text("session.messageBox") })
+      .fill("What do these screenshots show went wrong?");
+    await shoot(opened, "77-attached-thumbnails");
+    letGo?.();
+  });
+
+  it("a picked file that is not attached, with why above the message box", async () => {
+    const { opened } = await oneSession("image-described", "Tests for the scripts and a docs site");
+
+    pickFiles(opened, [
+      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
+      { name: "notes.png", base64: btoa("Just words, named as if they were a picture.") },
+    ]);
+
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
+    await expect.element(opened.window.getByText(/^notes\.png is not attached/u)).toBeVisible();
+    await shoot(opened, "80-image-not-attached");
+  });
+
+  it("an image attached while a Turn runs, which the message box holds until the Turn has ended", async () => {
+    const { host, id, opened } = await oneSession("message-into-turn", "Two messages, one Turn");
+    const [first = ""] = await commands.recordedMessages("message-into-turn");
+    await sendTo(host, id, first);
+    await playUntil(host, id, toolCallRunning);
+    await expect
+      .element(opened.window.getByRole("button", { name: text("session.stop") }))
+      .toBeVisible();
+
+    pickFiles(opened, [
+      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
+    ]);
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
+    await opened.window
+      .getByRole("textbox", { name: text("session.messageBox") })
+      .fill("This is what the checker printed");
+    await expect
+      .element(opened.window.getByText(text("session.imagesWhileTurnRuns")))
+      .toBeVisible();
+    await shoot(opened, "83-images-held-while-turn-runs");
+  });
+
+  it("an image of a user's message on its way from the Host, and one the Host no longer has", async () => {
+    const recording = "image-described";
+    const host = await startHost({ recording });
+    const id = await startSession(host, app, recording);
+    await rename(host, id, "What the screenshot shows");
+    const [image] = await commands.recordedImages(recording);
+    const stored = await Effect.runPromise(
+      hostImagesOf({ url: host.url, access: Redacted.make(host.access) }).store(
+        bytesOf(image?.base64 ?? ""),
+      ),
+    );
+    await sendWithImages(host, id, await commands.recordedMessage(recording), [stored.id]);
+    await playUntil(host, id, turnEnded);
+    let letGo: (() => void) | undefined;
+    shell.imageReads = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+
+    const loading = openWindow(await addressOf(host, id));
+    await expect
+      .element(loading.window.getByText("A solid red circle on a plain white background."))
+      .toBeVisible();
+    await expect
+      .poll(() => loading.doc()?.querySelector("[data-kind=UserMessage] [role=img][aria-busy]"))
+      .not.toBeNull();
+    await shoot(loading, "81-message-image-loading");
+    letGo?.();
+    shell.imageReads = undefined;
+    await commands.removeStoredImage(host.dataFolder, stored.id);
+
+    const gone = openWindow(await addressOf(host, id));
+    await expect
+      .element(
+        gone.window.getByRole("img", {
+          name: text("session.message.imageNotShown", {
+            reason: text("session.image.notFound"),
+          }),
+        }),
+      )
+      .toBeVisible();
+    await shoot(gone, "82-message-image-not-shown");
+  });
+
+  it("an image above the user's message and its bubble, and an image alone without a bubble", async () => {
+    for (const [recording, title, shot, size] of [
+      ["image-described", "What the screenshot shows", "78-message-images", [1280, 800]],
+      ["image-alone", "A screenshot alone", "79-message-image-alone", [600, 900]],
+    ] as const) {
+      const host = await startHost({ recording });
+      const id = await startSession(host, app, recording);
+      await rename(host, id, title);
+      const message = await commands.recordedMessage(recording);
+      const stored = await Promise.all(
+        (await commands.recordedImages(recording)).map(({ base64 }) =>
+          Effect.runPromise(
+            hostImagesOf({ url: host.url, access: Redacted.make(host.access) }).store(
+              bytesOf(base64),
+            ),
+          ),
+        ),
+      );
+      await sendWithImages(
+        host,
+        id,
+        message,
+        stored.map((image) => image.id),
+      );
+      await playUntil(host, id, turnEnded);
+      const picture = await drawnCircle(size[0], size[1]);
+      for (const image of stored) {
+        await commands.replaceStoredImage(host.dataFolder, image.id, picture);
+      }
+      const opened = openWindow(await addressOf(host, id));
+      await expect
+        .poll(
+          () => opened.doc()?.querySelector<HTMLImageElement>("img[data-image-id]")?.naturalWidth,
+        )
+        .toBe(size[0]);
+      await shoot(opened, shot);
+      await commands.endHosts();
+    }
+  });
 });
+
+/** A picture drawn in the page, as a screenshot of a page with a heading and lines of text. */
+const drawnPicture = async (width: number, height: number, accent: string): Promise<string> => {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (context === null) {
+    throw new Error("The page draws no picture.");
+  }
+  context.fillStyle = "#f4f4f5";
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#ffffff";
+  context.fillRect(width * 0.06, height * 0.08, width * 0.88, height * 0.84);
+  context.fillStyle = accent;
+  context.fillRect(width * 0.1, height * 0.14, width * 0.4, height * 0.07);
+  context.fillStyle = "#d4d4d8";
+  for (let line = 0; line < 8; line += 1) {
+    context.fillRect(
+      width * 0.1,
+      height * (0.28 + line * 0.07),
+      width * (0.75 - (line % 3) * 0.12),
+      height * 0.03,
+    );
+  }
+  return base64Of(canvas);
+};
+
+/** The PNG of what a canvas holds, in base64. */
+const base64Of = async (canvas: HTMLCanvasElement): Promise<string> => {
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, "image/png");
+  });
+  if (blob === null) {
+    throw new Error("The page drew no picture.");
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return btoa(Array.from(bytes, (byte) => String.fromCodePoint(byte)).join(""));
+};
+
+/** A red circle on white, as the recordings' image, drawn larger than any a recording holds. */
+const drawnCircle = async (width: number, height: number): Promise<string> => {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (context === null) {
+    throw new Error("The page draws no picture.");
+  }
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#dc1e1e";
+  context.beginPath();
+  context.arc(width / 2, height / 2, Math.min(width, height) * 0.3, 0, 2 * Math.PI);
+  context.fill();
+  return base64Of(canvas);
+};
+
+const bytesOf = (base64: string) =>
+  Uint8Array.from(atob(base64), (character) => character.codePointAt(0) ?? 0);
+
+/** Picks the files in the system's file picker that `+` opens, as the user does. */
+const pickFiles = (
+  { doc }: OpenedWindow,
+  files: ReadonlyArray<{ readonly name: string; readonly base64: string }>,
+) => {
+  const picker = doc()?.querySelector<HTMLInputElement>("input[type=file]");
+  if (picker === null || picker === undefined) {
+    throw new Error("The page has no file picker.");
+  }
+  const picked = new DataTransfer();
+  for (const { base64, name } of files) {
+    picked.items.add(new File([bytesOf(base64)], name, { type: "image/png" }));
+  }
+  picker.files = picked.files;
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+const thumbnailStates = ({ doc }: OpenedWindow) =>
+  [
+    ...(doc()?.querySelectorAll<HTMLElement>(`[aria-label="${text("session.attached")}"] li`) ??
+      []),
+  ].map((thumbnail) => thumbnail.dataset["state"] ?? "");

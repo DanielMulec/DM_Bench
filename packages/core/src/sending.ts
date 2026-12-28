@@ -16,6 +16,7 @@ import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
 import { Snapshots } from "./snapshots.ts";
+import { StoredImages } from "./stored-images.ts";
 import { UserMessage } from "./shapes.ts";
 import type {
   AnswerRefused,
@@ -28,6 +29,8 @@ import type {
 import { takeAnswer } from "./sending/answers.ts";
 import type { Answer } from "./sending/answers.ts";
 import { deleteSession } from "./sending/deleting.ts";
+import { readImagesOfMessage, refuseImagesWhileRunning } from "./sending/images.ts";
+import type { ImageOfMessage } from "./sending/images.ts";
 import { nameWhenQuiet } from "./sending/naming.ts";
 import {
   endStream,
@@ -40,7 +43,7 @@ import {
 import { refuse, refuseRequestOpen, refuseTaken, refuseWhileRunning } from "./sending/refusals.ts";
 import { settingsForTurn, takeSettings } from "./sending/settings-change.ts";
 import type { ChangeOfSession } from "./sending/settings-change.ts";
-import { startTurnFor, windowAccess } from "./sending/starting.ts";
+import { startTitleCall, startTurnFor, windowAccess } from "./sending/starting.ts";
 import type { Message } from "./sending/starting.ts";
 import { sessionHere } from "./sending/state.ts";
 import type { SendingState } from "./sending/state.ts";
@@ -70,8 +73,9 @@ export class Sending extends Context.Service<
   Sending,
   {
     /**
-     * Sends the message. A message that was saved always starts its Turn or reaches the
-     * running one, also when its Client goes away meanwhile.
+     * Sends the message, after the messages sent to its Session before it, its images read
+     * before the permit that orders every Session's messages. A message that was saved always
+     * starts its Turn or reaches the running one, also when its Client goes away meanwhile.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -134,6 +138,7 @@ export class Sending extends Context.Service<
       const records = yield* SessionRecords;
       const settings = yield* Settings;
       const snapshots = yield* Snapshots;
+      const images = yield* StoredImages;
       const turnsScope = yield* Scope.make();
       const state: SendingState = {
         slot,
@@ -141,6 +146,7 @@ export class Sending extends Context.Service<
         records,
         settings,
         snapshots,
+        images,
         running: yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope)),
         taking: yield* Semaphore.make(1),
         streams: new Map(),
@@ -183,7 +189,10 @@ export class Sending extends Context.Service<
         ),
       );
 
-      const checkMessage = Effect.fnUntraced(function* (message: Message) {
+      const checkMessage = Effect.fnUntraced(function* (
+        message: Message,
+        named: ReadonlyArray<ImageOfMessage>,
+      ) {
         if (!clientMadeUuid.test(message.itemId)) {
           return yield* refuse("itemIdInvalid", "A message's id is a UUID its Client made.");
         }
@@ -204,7 +213,8 @@ export class Sending extends Context.Service<
         if (turnOpen) {
           yield* refuseWhileRunning(slot.value.adapter, message.text);
         }
-        return { harness: slot.value, folder: found.value.folder, turnOpen };
+        yield* refuseImagesWhileRunning(named, turnOpen);
+        return { harness: slot.value, folder: found.value.folder, turnOpen, images: named };
       });
 
       const sendIntoRunningTurn = Effect.fnUntraced(function* (message: Message) {
@@ -229,28 +239,67 @@ export class Sending extends Context.Service<
             content: new UserMessage({ text: message.text, sentBy: windowAccess }),
           })
           .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
-        if (taking === "requestOpen") {
+        if (taking._tag === "requestOpen") {
           return yield* refuseRequestOpen;
         }
-        if (taking === "saved") {
+        if (taking._tag === "saved") {
           yield* Queue.offer(stream.inputs, {
             _tag: "SendMessage",
             message: { id: message.itemId, text: message.text },
           });
+          yield* startTitleCall(state, message, taking.firstTitle);
         }
-        return taking === "saved";
+        return taking._tag === "saved";
       });
 
-      const take = Effect.fn("Sending.take")(function* (message: Message) {
-        const { folder, harness, turnOpen } = yield* checkMessage(message);
-        if (turnOpen && (yield* sendIntoRunningTurn(message))) {
+      const take = Effect.fn("Sending.take")(function* (
+        message: Message,
+        named: ReadonlyArray<ImageOfMessage>,
+      ) {
+        const checked = yield* checkMessage(message, named);
+        if (checked.turnOpen && (yield* sendIntoRunningTurn(message))) {
           return;
         }
         const setTo = yield* settingsForTurn(state, message.sessionId);
-        yield* startTurnFor(state, { message, harness, folder, setTo });
+        yield* startTurnFor(state, { ...checked, message, setTo });
       });
 
-      const send = (message: Message) => taking.withPermit(Effect.uninterruptible(take(message)));
+      const inOrder = new Map<
+        SessionId,
+        { readonly permit: Semaphore.Semaphore; sending: number }
+      >();
+      const afterTheMessagesBefore = <A, E>(sessionId: SessionId, sending: Effect.Effect<A, E>) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const order = inOrder.get(sessionId) ?? {
+              permit: Semaphore.makeUnsafe(1),
+              sending: 0,
+            };
+            order.sending += 1;
+            inOrder.set(sessionId, order);
+            return order;
+          }),
+          (order) => order.permit.withPermit(sending),
+          (order) =>
+            Effect.sync(() => {
+              order.sending -= 1;
+              if (order.sending === 0) {
+                inOrder.delete(sessionId);
+              }
+            }),
+        );
+
+      const send = (message: Message) =>
+        afterTheMessagesBefore(
+          message.sessionId,
+          Effect.flatMap(
+            Option.match(slot, {
+              onNone: () => Effect.succeed([]),
+              onSome: ({ adapter }) => readImagesOfMessage(images, adapter, message.images ?? []),
+            }),
+            (named) => taking.withPermit(Effect.uninterruptible(take(message, named))),
+          ),
+        );
 
       const stop = (sessionId: SessionId) =>
         taking.withPermit(

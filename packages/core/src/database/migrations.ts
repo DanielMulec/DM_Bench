@@ -275,4 +275,24 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN harness_started TEXT`;
     }),
   },
+  /**
+   * `stored_files`: each file the Host stored in its folder of files, under the id it made:
+   * its type as its bytes told it, its size in bytes, and `stored_at`, by the Host's clock in
+   * milliseconds since 1970.
+   */
+  {
+    id: 17,
+    name: "stored-files",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE stored_files (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          stored_at INTEGER NOT NULL
+        ) STRICT
+      `;
+    }),
+  },
 ];

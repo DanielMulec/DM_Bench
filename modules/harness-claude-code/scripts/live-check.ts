@@ -29,6 +29,7 @@ import {
   workflowRunSeen,
 } from "./live-checks/background-subagents.ts";
 import { processChecks } from "./live-checks/check.ts";
+import { describeTheImage, imageChecks, imageOptions } from "./live-checks/images.ts";
 import type { Check } from "./live-checks/check.ts";
 import {
   allowedWrite,
@@ -160,6 +161,7 @@ const program = Effect.gen(function* () {
   );
   const snapshotted = yield* Effect.scoped(liveSnapshotJourney(agentSdk));
   const ownCommand = yield* Effect.scoped(liveJourney(agentSdk, ownCommandSent, ownCommandOptions));
+  const imaged = yield* Effect.scoped(liveJourney(agentSdk, describeTheImage, imageOptions));
   const taskListsWritten = watchTaskLists();
   const todosSwitchedOn = yield* Effect.scoped(liveTodoJourney(agentSdk, true));
   const todosWithoutTheSwitch = yield* Effect.scoped(liveTodoJourney(agentSdk, false));
@@ -236,6 +238,7 @@ const program = Effect.gen(function* () {
       "A Turn whose shell command writes a file in a Git repository:",
       snapshotChecks(snapshotted),
     )),
+    ...(yield* report("A message with an image of a red circle:", imageChecks(imaged))),
     ...(yield* report(
       "The Slash Commands of a folder with a command of its own, and that command sent:",
       slashCommandChecks(ownCommand),
@@ -280,6 +283,7 @@ const program = Effect.gen(function* () {
     ...cutTurns.flatMap(({ result }) => result.leftAtTheEnd),
     ...thought.leftAfterStop,
     ...ownCommand.leftAfterStop,
+    ...imaged.leftAfterStop,
     ...todosSwitchedOn.leftAfterStop,
     ...todosWithoutTheSwitch.leftAfterStop,
   ]) {

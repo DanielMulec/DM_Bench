@@ -6,13 +6,13 @@ import { isAbsolute, join } from "node:path";
 import { stderr } from "node:process";
 
 import { channelMessages } from "./channel-names.ts";
+import { contentSecurityPolicy } from "./content-security-policy.ts";
 import { startHostProcess } from "./host-process.ts";
 import type { HostProcess } from "./host-process.ts";
 import { serveInterface } from "./interface.ts";
 import { showNotifications } from "./notifications.ts";
 import {
   assertFromInterface,
-  contentSecurityPolicy,
   interfaceSchemeSettings,
   interfaceUrl,
   refuseRequests,

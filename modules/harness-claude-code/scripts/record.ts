@@ -1,7 +1,7 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { Console, Data, DateTime, Duration, Effect, Schema } from "effect";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { argv } from "node:process";
 import { parseArgs } from "node:util";
 
@@ -26,7 +26,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -78,6 +78,7 @@ const RecordArguments = Schema.Struct({
   thenStop: Schema.Boolean,
   awaitTitle: Schema.Boolean,
   awaitBackground: Schema.Boolean,
+  images: Schema.Array(Schema.String),
 }).check(
   Schema.makeFilter(
     ({ sendWhileRunning, thenStop, when }) =>
@@ -130,6 +131,7 @@ const readArguments = Effect.try(() =>
       "then-stop": { type: "boolean", default: false },
       "await-title": { type: "boolean", default: false },
       "await-background": { type: "boolean", default: false },
+      image: { type: "string", multiple: true, default: [] },
     },
     allowPositionals: true,
     strict: true,
@@ -159,6 +161,7 @@ const readArguments = Effect.try(() =>
       thenStop: values["then-stop"],
       awaitTitle: values["await-title"],
       awaitBackground: values["await-background"],
+      images: values.image,
     }),
   ),
   Effect.mapError(() => new Usage({ message: usage })),
@@ -224,6 +227,9 @@ const aboutTheRun = (run: {
 const foldersOwnCommandsOf = (ownCommand: boolean): ReadonlyArray<string> =>
   ownCommand ? [foldersOwnCommand.name] : [];
 
+const aboutImages = (images: ReadonlyArray<string>) =>
+  images.length === 0 ? null : { images: images.map((file) => basename(file)) };
+
 const todoToolSwitchesSetOnlyInTheRecordersOwnEnvironment = [
   "CLAUDE_CODE_ENABLE_TODO_TOOLS",
   "CLAUDE_CODE_ENABLE_TASKS",
@@ -244,6 +250,7 @@ const program = Effect.gen(function* () {
     askRules,
     awaitBackground,
     awaitTitle,
+    images,
     loseConversation,
     messages,
     model,
@@ -287,6 +294,7 @@ const program = Effect.gen(function* () {
       sendWhileRunning: sentInto,
       awaitTitle,
       awaitBackground,
+      images,
     }),
   );
   const plansLeft = plansWritten();
@@ -309,6 +317,7 @@ const program = Effect.gen(function* () {
   const about = {
     made: DateTime.formatIsoDate(yield* DateTime.now),
     messages,
+    ...aboutImages(images),
     ...(permissionMode === undefined ? null : { permissionMode }),
     ...(plan ? { plan } : null),
     ...(Object.keys(picks).length === 0 ? null : { picks }),

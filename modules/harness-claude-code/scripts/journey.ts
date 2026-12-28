@@ -1,9 +1,9 @@
-import { connectToHost } from "@dm-bench/core/client";
+import { connectToHost, hostImagesOf } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -149,6 +149,17 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
     Effect.gen(function* () {
       const host = yield* hostOn;
       const client = yield* connectToHost({ url: host.url, access });
+      const hostImages = hostImagesOf({ url: host.url, access });
+      const imagesOf = (index: number) =>
+        Effect.forEach(index === 0 ? (options.images ?? []) : [], (file) =>
+          Effect.map(
+            hostImages.store(new Uint8Array(readFileSync(file))),
+            (stored): string => stored.id,
+          ),
+        ).pipe(
+          Effect.mapError((failure) => new Error(JSON.stringify(failure))),
+          Effect.orDie,
+        );
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
       const rows = yield* followRows(client, session.id);
@@ -188,6 +199,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
                   awaitTitle: rows.awaitTitle(),
                 }),
           ),
+        imagesOf,
       );
       if (options.awaitTitle === true) {
         yield* rows.awaitTitle();

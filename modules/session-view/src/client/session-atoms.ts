@@ -9,9 +9,11 @@ import type {
   SettingsChange,
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
-import { Effect, Stream } from "effect";
-import { Atom } from "effect/reactivity";
+import { Effect, Option, Stream } from "effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
+import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
+import type { AttachedImage } from "./attached-images.ts";
 import type { PendingMessage } from "./shown-session.ts";
 
 /**
@@ -113,24 +115,59 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   );
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
   const draft = Atom.keepAlive(Atom.make(""));
-  const forget = (id: SessionItemId, get: Atom.FnContext) =>
-    Effect.sync(() =>
-      get.set(
+  const attachedAtoms = makeAttachedAtoms(runtime);
+  const forgetAndPutBack = (
+    registry: AtomRegistry.AtomRegistry,
+    id: SessionItemId,
+    text: string,
+    sent: ReadonlyArray<AttachedImage>,
+  ) =>
+    Effect.suspend(() => {
+      registry.set(
         pending,
-        get(pending).filter((message) => message.id !== id),
-      ),
-    );
+        registry.get(pending).filter((message) => message.id !== id),
+      );
+      const boxEmpty =
+        registry.get(draft) === "" &&
+        registry.get(attachedAtoms.attached).length === 0 &&
+        registry.get(attachedAtoms.checking) === 0;
+      if (!boxEmpty) {
+        return attachedAtoms.release(sent);
+      }
+      registry.set(draft, text);
+      attachedAtoms.putBack(registry, sent);
+      return Effect.void;
+    });
   const send = Atom.keepAlive(
     runtime.fn(
-      (text: string, get) =>
+      (_: void, get) =>
         Effect.gen(function* () {
+          const registry = yield* AtomRegistry.AtomRegistry;
+          const text = get(draft);
+          const sent = get(attachedAtoms.attached);
+          const images = storedImagesOf(sent);
+          const nothing = text.trim() === "" && sent.length === 0;
+          if (nothing || Option.isNone(images) || get(attachedAtoms.checking) > 0) {
+            return;
+          }
           const id = SessionItemId.make(globalThis.crypto.randomUUID());
-          get.set(pending, [...get(pending), { id, text }]);
+          get.set(draft, "");
+          get.set(attachedAtoms.attached, []);
+          get.set(attachedAtoms.refused, []);
+          get.set(pending, [...get(pending), { id, text, images: images.value }]);
           const { client } = yield* connection;
-          yield* client.SendMessage({ sessionId: ref.sessionId, itemId: id, text }).pipe(
-            Effect.mapError(notSentOf),
-            Effect.onError(() => forget(id, get)),
-          );
+          yield* client
+            .SendMessage({
+              sessionId: ref.sessionId,
+              itemId: id,
+              text,
+              images: images.value.map((image) => image.id),
+            })
+            .pipe(
+              Effect.mapError(notSentOf),
+              Effect.onError(() => forgetAndPutBack(registry, id, text, sent)),
+            );
+          yield* attachedAtoms.release(sent);
         }),
       { concurrent: true },
     ),
@@ -240,6 +277,12 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     record,
     pending,
     draft,
+    attached: attachedAtoms.attached,
+    refusedFiles: attachedAtoms.refused,
+    checkingFiles: attachedAtoms.checking,
+    attach: attachedAtoms.attach,
+    removeAttached: attachedAtoms.remove,
+    image: attachedAtoms.image,
     send,
     stop,
     stoppingTasks,
@@ -259,9 +302,13 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 
 /**
  * The atoms of one open Session. `record`, `settings` and `changedTurns`, the Session's Turns
- * that changed files, are followed while the Session is shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
- * this page, also once the Host saved it; `send` takes a message off it only when
- * `SendMessage` fails or is cut off. `stoppingTasks` holds every Background Task whose stop
+ * that changed files, are followed while the Session is shown; `draft` is kept for the page's
+ * life, and so are its `attached` images, as `makeAttachedAtoms` says. `pending` holds every
+ * message `send` was given on this page, with the images attached as it was given, also once
+ * the Host saved it; `send` takes a message off it only when `SendMessage` fails or is cut
+ * off, and then puts its text and images back together into a box that holds neither.
+ * `send` takes the message as the box holds it, once every attached image is stored, and
+ * empties the box. `stoppingTasks` holds every Background Task whose stop
  * `stopTask` or `stopAllTasks` asked for on this page, until the request that first asked for
  * it fails; a task the Harness has stopped is closed and shows no more. `panel` says where the diff panel stands, and
  * `todoListOpen` and `backgroundTasksOpen` whether the docked todo list and the docked list of

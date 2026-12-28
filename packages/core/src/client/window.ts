@@ -24,6 +24,8 @@ import type {
 import { BrowserStorage } from "./browser-storage.ts";
 import { connectToHost, whileConnectionLost } from "./connection.ts";
 import type { HostClient } from "./connection.ts";
+import { hostImagesOf } from "./images.ts";
+import type { HostImages } from "./images.ts";
 import {
   heldProjectOf,
   heldSession,
@@ -48,10 +50,11 @@ import type { QueuedNotification, Sighting } from "./window-notifying.ts";
 import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
 import type { Failure, WindowState } from "./window-state.ts";
 
-/** The connection to the Host, with the Host's id. */
+/** The connection to the Host, with the Host's id, and its images over HTTP. */
 export interface Connected {
   readonly client: HostClient;
   readonly hostId: HostId;
+  readonly images: HostImages;
 }
 
 /**
@@ -245,7 +248,9 @@ export class WindowClient extends Context.Service<
         });
 
       const connect = Effect.gen(function* () {
-        const client = yield* connectToHost(yield* shell.hostAddress);
+        const hostAddress = yield* shell.hostAddress;
+        const client = yield* connectToHost(hostAddress);
+        const images = hostImagesOf(hostAddress);
         const { harness, id: hostId } = yield* client.DescribeHost();
         const atStart = [
           ...Option.toArray(yield* address.read),
@@ -267,7 +272,7 @@ export class WindowClient extends Context.Service<
         yield* client.OpenList().pipe(
           Stream.retry(whileConnectionLost),
           Stream.runForEach((update) =>
-            applyListUpdate({ client, hostId }, harness, atStart, update),
+            applyListUpdate({ client, hostId, images }, harness, atStart, update),
           ),
         );
       }).pipe(

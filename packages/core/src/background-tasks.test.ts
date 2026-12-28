@@ -83,7 +83,7 @@ const taskReported = (
   closing,
 });
 
-const taken = (message: TurnStart["message"]): HarnessReport => ({
+const taken = (message: Pick<TurnStart["message"], "id">): HarnessReport => ({
   _tag: "MessageTaken",
   id: message.id,
   rawId: null,

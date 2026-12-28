@@ -6,6 +6,7 @@
 import type { HostModule } from "@dm-bench/core/host";
 import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
 import {
+  recordedImages as recordedImagesOf,
   recordedMessages,
   recordedSettings as recordedSettingsOf,
   replayRecording,
@@ -55,6 +56,12 @@ export const recordedSettings = (
   const { permissionMode, picks, plan } = recordedSettingsOf(recording);
   return { permissionMode, plan, picks };
 };
+
+/** The images of the recording's first message: each one's type and its bytes in base64. */
+export const recordedImages = (
+  recording: string,
+): ReadonlyArray<{ readonly type: string; readonly base64: string }> =>
+  recordedImagesOf(recording)[0] ?? [];
 
 /** The message the user sent in the recording's first Turn. */
 export const recordedMessage = (recording: string): string => recordedMessages(recording)[0] ?? "";

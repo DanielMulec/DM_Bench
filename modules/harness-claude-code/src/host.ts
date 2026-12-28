@@ -91,7 +91,7 @@ const runTurn =
   (sdk: AgentSdk) =>
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
-      const { end, handIn, read } = promptOf(start.message);
+      const { claudeCodeStarted, end, handIn, read } = promptOf(start.message);
       const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -105,6 +105,10 @@ const runTurn =
           const scope = yield* Effect.scope;
           const stops = yield* Queue.unbounded<void>();
           const started = yield* Deferred.make<AgentQuery>();
+          yield* Deferred.await(started).pipe(
+            Effect.andThen(Effect.sync(claudeCodeStarted)),
+            Effect.forkScoped,
+          );
           const beside = yield* Queue.unbounded<HarnessReport>();
           const handIns = yield* Queue.unbounded<Effect.Effect<void>>();
           yield* Queue.take(handIns).pipe(Effect.flatten, Effect.forever, Effect.forkScoped);
@@ -418,7 +422,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
   const harnessAdapter: HarnessAdapter = {
     name: harnessName,
     // Claude Code takes a message handed in while it works at its next step, into its turn (#48).
-    capabilities: ["messageWhileTurnRuns", "backgroundTasks"],
+    capabilities: ["messageWhileTurnRuns", "backgroundTasks", "images"],
     installCommand,
     signInCommand,
     conversationRetentionSetting,

@@ -3,16 +3,18 @@ import type {
   BackgroundTask,
   SessionItem,
   SessionItemId,
+  StoredImage,
   Todo,
   Turn,
   TurnId,
 } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 
-/** A message the user sent, shown at once under the id the Client made for it. */
+/** A message the user sent, shown at once under the id the Client made for it, with its images. */
 export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
+  readonly images: ReadonlyArray<StoredImage>;
 }
 
 /**
@@ -88,6 +90,7 @@ interface ShownMessage {
   readonly _tag: "Message";
   readonly id: SessionItemId;
   readonly text: string;
+  readonly images: ReadonlyArray<StoredImage>;
   readonly sending: boolean;
   /** How its Session Item closed, or null while it is open or on its way. */
   readonly closing: SessionItem["closing"];
@@ -385,6 +388,7 @@ export const shownSession = (
         _tag: "Message",
         id: item.id,
         text: item.content.text,
+        images: item.content.images,
         sending: false,
         closing: item.closing,
       });
@@ -407,7 +411,16 @@ export const shownSession = (
     ...pending.flatMap((message): ReadonlyArray<ShownEntry> =>
       savedIds.has(message.id)
         ? []
-        : [{ _tag: "Message", id: message.id, text: message.text, sending: true, closing: null }],
+        : [
+            {
+              _tag: "Message",
+              id: message.id,
+              text: message.text,
+              images: message.images,
+              sending: true,
+              closing: null,
+            },
+          ],
     ),
   ];
 };

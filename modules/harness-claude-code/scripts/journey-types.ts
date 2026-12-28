@@ -90,6 +90,8 @@ export interface JourneyOptions {
   readonly cutLastTurn?: "stopHost" | "delete";
   /** Waits for the title Claude Code makes for the first message before the Host stops. */
   readonly awaitTitle?: boolean;
+  /** The image files the first message is sent with, each stored over HTTP as the Window does. */
+  readonly images?: ReadonlyArray<string>;
   /**
    * After the last message's Turn, waits until no Background Task is open and no Turn runs,
    * once a Turn Claude Code started by itself has ended, or once a task was stopped, and then for

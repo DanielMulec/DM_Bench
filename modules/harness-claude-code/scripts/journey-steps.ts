@@ -243,6 +243,7 @@ export const sendEach = Effect.fnUntraced(function* (
   ) => Effect.Effect<void, NoConversationNamed | PlatformError.PlatformError>,
   inWorkingFolder: () => ReadonlyArray<string>,
   betweenTurns: (conversationId: string | null) => Effect.Effect<void>,
+  imagesOf: (index: number) => Effect.Effect<ReadonlyArray<string>>,
 ) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -288,7 +289,8 @@ export const sendEach = Effect.fnUntraced(function* (
     }
     const messageId = SessionItemId.make(randomUUID());
     messageIds.push(messageId);
-    yield* client.SendMessage({ sessionId, itemId: messageId, text });
+    const images = yield* imagesOf(index);
+    yield* client.SendMessage({ sessionId, itemId: messageId, text, images });
     const last = index === messages.length - 1;
     const stopTurn = stopsTheTurn(options, index, last);
     const sendInto = index === 0 ? options.sendWhileRunning : undefined;

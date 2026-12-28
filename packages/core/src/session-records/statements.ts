@@ -3,7 +3,7 @@ import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
-import { HarnessRequest, SessionChange, TodoList, UserMessage } from "../shapes.ts";
+import { HarnessRequest, SessionChange, TodoList } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
@@ -104,13 +104,6 @@ export const recordStatements = (sql: Database["Service"]) => {
       SELECT id FROM turns WHERE session_id = ${sessionId} AND id IN ${sql.in(ending)}
         AND end_reason IS NOT NULL`;
     return endedBefore.length < ending.length;
-  });
-
-  const holdsUserMessage = Effect.fnUntraced(function* (sessionId: SessionId) {
-    const found = yield* sql<{ readonly id: string }>`
-      SELECT id FROM session_items WHERE session_id = ${sessionId}
-        AND kind = ${UserMessage.identifier} LIMIT 1`;
-    return found.length > 0;
   });
 
   const writeRow = Effect.fnUntraced(function* (
@@ -232,7 +225,6 @@ export const recordStatements = (sql: Database["Service"]) => {
     writeItem,
     writeTurn,
     endsATurn,
-    holdsUserMessage,
     writeRow,
     writeConversation,
     newestConversation,

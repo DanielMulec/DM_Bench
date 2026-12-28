@@ -9,6 +9,7 @@ import { databaseFileName, startHost as startCoreHost } from "@dm-bench/core/hos
 import {
   missingHarnessModules,
   plainTextAnswer,
+  recordedImages,
   recordedMessage,
   recordedMessages,
   recordedSettings,
@@ -18,7 +19,7 @@ import {
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes, randomUUID } from "node:crypto";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -215,6 +216,27 @@ const copyDataFolder = async (
   return { dataFolder: copy, hostId: id };
 };
 
+/**
+ * Puts other bytes into the file of an image the Host stored, as a picture larger than any a
+ * recording holds, for a shot of how the page draws one; the Host keeps its listing.
+ */
+const replaceStoredImage = async (dataFolder: string, id: string, base64: string) => {
+  refuseOtherFolder(dataFolder);
+  if (!/^[0-9a-f-]{36}$/u.test(id)) {
+    throw new Error(`${id} is no id of a stored image.`);
+  }
+  await writeFile(join(dataFolder, "files", id), Buffer.from(base64, "base64"));
+};
+
+/** Removes the file of an image the Host stored, as a Data Folder that lost it; the Host keeps its listing. */
+const removeStoredImage = async (dataFolder: string, id: string) => {
+  refuseOtherFolder(dataFolder);
+  if (!/^[0-9a-f-]{36}$/u.test(id)) {
+    throw new Error(`${id} is no id of a stored image.`);
+  }
+  await rm(join(dataFolder, "files", id));
+};
+
 /** The browser commands of the Window's journeys. */
 export const hostCommands = {
   ...repositoryCommands,
@@ -228,6 +250,7 @@ export const hostCommands = {
     recordedMessages(recording ?? plainTextAnswer),
   recordedSettings: (_context: unknown, recording?: string) =>
     recordedSettings(recording ?? plainTextAnswer),
+  recordedImages: (_context: unknown, recording: string) => recordedImages(recording),
   saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
     saveItemOfUnknownKind(dataFolder, sessionId),
   settleBackgroundTasks: (
@@ -240,4 +263,8 @@ export const hostCommands = {
   ) => settleBackgroundTasks(dataFolder, sessionId, closing, endLine, forgetOpeners),
   copyDataFolder: (_context: unknown, dataFolder: string, hostId?: string) =>
     copyDataFolder(dataFolder, hostId),
+  replaceStoredImage: (_context: unknown, dataFolder: string, id: string, base64: string) =>
+    replaceStoredImage(dataFolder, id, base64),
+  removeStoredImage: (_context: unknown, dataFolder: string, id: string) =>
+    removeStoredImage(dataFolder, id),
 };

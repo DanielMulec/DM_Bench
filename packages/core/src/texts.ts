@@ -76,6 +76,31 @@ const english = {
   "session.refused.slashCommandWhileTurnRuns":
     "Not sent: a Slash Command is not sent into a running Turn. Send it when the Turn has ended.",
   "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
+  "session.refused.imagesNotTaken": "Not sent: the Harness takes no images.",
+  "session.refused.imagesWhileTurnRuns":
+    "Not sent: images are not sent into a running Turn. Send them when the Turn has ended.",
+  "session.refused.imageNotFound": "Not sent: the Host no longer has an image of the message.",
+  "session.refused.tooManyImages": "Not sent: a message has 20 images at most.",
+  "session.refused.imagesTooLarge":
+    "Not sent: the images of a message are 80 MiB at most together.",
+  "session.imagesWhileTurnRuns":
+    "A Turn is running. A message with images stays here until the Turn has ended.",
+  "session.attach": "Attach images",
+  "session.attached": "Attached images",
+  "session.attached.remove": "Remove {name}",
+  "session.attached.uploading": "{name} is on its way to the Host",
+  "session.attached.failed": "{name} did not reach the Host: {reason}",
+  "session.image.typeNotTaken": "it is not a PNG, JPEG, GIF or WebP image",
+  "session.image.tooLarge": "it is larger than 10 MiB",
+  "session.image.tooMany": "a message has 20 images at most",
+  "session.image.tooLargeTogether": "the images of a message are 80 MiB at most together",
+  "session.image.accessRefused": "the Host refused the access",
+  "session.image.unreachable": "DM Bench cannot reach its Host",
+  "session.image.notFound": "the Host has no such image",
+  "session.image.notAttached": "{name} is not attached: {reason}.",
+  "session.image.unreadable": "it could not be read",
+  "session.message.image": "Image {number} of the message",
+  "session.message.imageNotShown": "The image could not be shown: {reason}.",
   "session.notSent.unreachable":
     "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
   "session.turnRunning": "A Turn is running. You can send your message when it has ended.",

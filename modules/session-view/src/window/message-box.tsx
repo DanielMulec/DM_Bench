@@ -5,6 +5,9 @@ import { ArrowUpIcon, SquareIcon } from "@dm-bench/ui/icons";
 import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
+import type { AttachedImage } from "../client.ts";
+import { AttachButton } from "./attach-button.tsx";
+import { AttachedThumbnails } from "./attached-thumbnails.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
 
@@ -85,22 +88,29 @@ const SendOrStop = ({
 );
 
 /**
- * The message box, with the controls of what the Session is set to. While a Turn runs, and
- * only then, Stop shows. Send is disabled while nothing is written, while the message is `held`
- * and while `settling`. While a Turn runs, what the Session is set to is locked, and while only
- * Background Tasks run (`tasksOpen`), the Harness Options, each with the reason on hover. Above
- * the box shows why the message is `held`, or else, once the user reaches for a locked control,
- * why it is locked, and below that what is `docked` onto the box, with the `slashMenu` above
- * it while it is open.
+ * The message box, with the controls of what the Session is set to, and, where the Harness takes
+ * images, `+` to attach them and their thumbnails above the text. While a Turn runs, and only
+ * then, Stop shows. Send is disabled while nothing is written or attached, until the
+ * `imagesReady`, while the message is `held` and while `settling`. While a Turn runs, what the
+ * Session is set to is locked, and while only Background Tasks run (`tasksOpen`), the Harness
+ * Options, each with the reason on hover. Above the box shows why the message is `held`, or
+ * else, once the user reaches for a locked control, why it is locked, then each of the
+ * `notices`, and below that what is `docked` onto the box, with the `slashMenu` above it while
+ * it is open.
  */
 export const MessageBox = ({
+  attached,
   docked,
   draft,
   harness,
   held,
+  imagesReady,
+  notices,
+  onAttach,
   slashMenu,
   onDraft,
   onKeyDown,
+  onRemoveAttached,
   onSettings,
   onStop,
   running,
@@ -108,6 +118,8 @@ export const MessageBox = ({
   settling,
   tasksOpen,
 }: {
+  /** The images attached to the message, in the order attached. */
+  readonly attached: ReadonlyArray<AttachedImage>;
   /** What stands right atop the box, such as the Session's todo list. */
   readonly docked: ReactNode;
   readonly draft: string;
@@ -115,8 +127,14 @@ export const MessageBox = ({
   /** Why the message is not sent now, when it is not. */
   readonly held: string | undefined;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
+  /** Whether every attached image is stored on the Host and no picked file is still being checked. */
+  readonly imagesReady: boolean;
+  /** What else the user is told above the box, such as why a picked file was not attached. */
+  readonly notices: ReadonlyArray<string>;
+  readonly onAttach: (files: ReadonlyArray<File>) => void;
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  readonly onRemoveAttached: (key: string) => void;
   readonly onSettings: (change: SettingsChange) => void;
   readonly onStop: () => void;
   readonly running: boolean;
@@ -127,7 +145,7 @@ export const MessageBox = ({
   /** Whether a Background Task of the Session is open. */
   readonly tasksOpen: boolean;
 }) => {
-  const empty = draft.trim().length === 0;
+  const empty = draft.trim().length === 0 && attached.length === 0;
   const lockedBecause = running ? text("session.settings.turnRunning") : undefined;
   const optionsLockedBecause =
     lockedBecause ?? (tasksOpen ? text("session.settings.backgroundTasksRunning") : undefined);
@@ -141,15 +159,20 @@ export const MessageBox = ({
 
   return (
     <>
-      {said === undefined ? null : (
-        <p role="status" className="px-3 text-[13px] text-pretty text-muted-foreground">
-          {said}
+      {[...new Set([...(said === undefined ? [] : [said]), ...notices])].map((notice) => (
+        <p
+          key={notice}
+          role="status"
+          className="px-3 text-[13px] text-pretty text-muted-foreground"
+        >
+          {notice}
         </p>
-      )}
+      ))}
       <div className="relative flex flex-col">
         {slashMenu.menu}
         {docked}
         <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
+          <AttachedThumbnails images={attached} onRemove={onRemoveAttached} />
           <textarea
             aria-label={text("session.messageBox")}
             {...slashMenu.field}
@@ -168,6 +191,9 @@ export const MessageBox = ({
             {...(controls === undefined ? null : { "data-session-settings": "" })}
             className="flex min-w-0 flex-wrap items-center gap-0.5 px-2 pb-2"
           >
+            {harness?.capabilities.includes("images") === true ? (
+              <AttachButton onPick={onAttach} />
+            ) : null}
             {controls === undefined ? null : (
               <LockableSettingsGroup lockedBecause={lockedBecause} onReach={setReachedLocked}>
                 <ModeControls {...controls} />
@@ -185,7 +211,7 @@ export const MessageBox = ({
               <SendOrStop
                 empty={empty}
                 running={running}
-                sendable={!empty && held === undefined && !settling}
+                sendable={!empty && imagesReady && held === undefined && !settling}
                 onStop={onStop}
               />
             </div>

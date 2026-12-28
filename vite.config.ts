@@ -148,6 +148,9 @@ export default defineConfig({
         files: [
           "packages/core/src/shapes.ts",
           "packages/core/src/client/connection.ts",
+          "packages/core/src/client/images.ts",
+          "packages/core/src/images-http.ts",
+          "packages/core/src/stored-images.ts",
           "packages/core/src/client/window-atoms.ts",
           "packages/core/src/frame/window.tsx",
           "packages/core/src/frame/slots.ts",
@@ -163,6 +166,8 @@ export default defineConfig({
           "programs/host/src/main.ts",
           "modules/harness-*/scripts/*.ts",
           "modules/session-view/src/client/session-atoms.ts",
+          "modules/session-view/src/client/attached-images.ts",
+          "modules/session-view/src/window/message-images.tsx",
           "modules/session-view/src/window/session-view.tsx",
           "modules/session-view/src/window/diff-panel.tsx",
           "modules/session-view/src/window/session-columns.tsx",

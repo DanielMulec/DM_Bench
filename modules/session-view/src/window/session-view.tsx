@@ -22,6 +22,7 @@ import {
   openTasksOf,
   shownSession,
   openTaskOf,
+  storedImagesOf,
   subagentTask,
   todoListOf,
   turnRunning,
@@ -35,9 +36,12 @@ import type {
   PanelOpening,
   ShownEntry,
 } from "../client.ts";
+import { refusedFileText } from "./image-texts.ts";
 import { BackgroundDock } from "./background-dock.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
+import { MessageImages } from "./message-images.tsx";
+import type { ImageAt } from "./message-images.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { openedAt, SessionColumns } from "./session-columns.tsx";
 import { useSlashMenu } from "./slash-menu.tsx";
@@ -50,15 +54,21 @@ const Entry = ({
   entry,
   harness,
   actions,
+  imageAt,
   onShowChanges,
 }: {
   readonly entry: ShownEntry;
   readonly harness: MainViewProps["harness"];
   readonly actions: NoticeActions;
+  readonly imageAt: ImageAt;
   readonly onShowChanges: (at: PanelOpening) => void;
 }) =>
   entry._tag === "Message" ? (
-    <Bubble id={entry.id} state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}>
+    <Bubble
+      id={entry.id}
+      state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}
+      images={<MessageImages images={entry.images} imageAt={imageAt} />}
+    >
       {entry.text}
     </Bubble>
   ) : (
@@ -119,6 +129,7 @@ const failureOrNotReached = <E,>(
 
 const heldBecause = (
   draft: string,
+  withImages: boolean,
   running: boolean,
   harness: MainViewProps["harness"],
 ): string | undefined => {
@@ -127,6 +138,9 @@ const heldBecause = (
   }
   if (harness?.capabilities.includes("messageWhileTurnRuns") !== true) {
     return text("session.turnRunning");
+  }
+  if (withImages) {
+    return text("session.imagesWhileTurnRuns");
   }
   return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
 };
@@ -157,6 +171,12 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
     const [draft, setDraft] = useAtom(atoms.draft);
+    const attached = useAtomValue(atoms.attached);
+    const refusedFiles = useAtomValue(atoms.refusedFiles);
+    const attach = useAtomSet(atoms.attach);
+    const removeAttached = useAtomSet(atoms.removeAttached);
+    const checkingFiles = useAtomValue(atoms.checkingFiles);
+    const imagesReady = storedImagesOf(attached)._tag === "Some" && checkingFiles === 0;
     const setPanelAt = useAtomSet(atoms.panel);
     const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
     const [tasksListOpen, setTasksListOpen] = useAtom(atoms.backgroundTasksOpen);
@@ -166,6 +186,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
+    const held = heldBecause(draft, attached.length > 0, running, harness);
     const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
     const request = waiting[0];
@@ -175,24 +196,19 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       setLastShownRequest(request.id);
     }
 
-    const restoreDraftIfEmpty = (message: string) =>
-      setDraft((current) => (current === "" ? message : current));
-
     const submit = async () => {
-      const message = draft;
       const staysInTheMessageBox =
-        message.trim().length === 0 ||
-        heldBecause(message, running, harness) !== undefined ||
+        (draft.trim().length === 0 && attached.length === 0) ||
+        !imagesReady ||
+        held !== undefined ||
         settingsChangesUnderway > 0;
       if (staysInTheMessageBox) {
         return;
       }
-      setDraft("");
       setFailed(undefined);
       setSendAttempts((count) => count + 1);
-      const result = await send(message);
+      const result = await send();
       if (Exit.isFailure(result)) {
-        restoreDraftIfEmpty(message);
         setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
       }
     };
@@ -308,6 +324,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 entry={entry}
                 harness={harness}
                 actions={actions}
+                imageAt={atoms.image}
                 onShowChanges={(at) => setPanelAt(openedAt(at))}
               />
             ))}
@@ -351,8 +368,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               docked={docked}
               harness={harness}
               draft={draft}
-              held={heldBecause(draft, running, harness)}
+              held={held}
               slashMenu={slashMenu}
+              attached={attached}
+              imagesReady={imagesReady}
+              notices={refusedFiles.map(refusedFileText)}
+              onAttach={attach}
+              onRemoveAttached={removeAttached}
               onDraft={setDraft}
               onKeyDown={onKeyDown}
               running={running}

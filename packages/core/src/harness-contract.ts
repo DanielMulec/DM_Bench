@@ -8,6 +8,7 @@ import type { Effect, Stream } from "effect";
 import type {
   Capability,
   HarnessOption,
+  ImageType,
   ItemClosing,
   ItemContent,
   OptionPicks,
@@ -29,6 +30,24 @@ export interface ResumedConversation {
   readonly resumeAt: string | null;
 }
 
+/** An image of the user's message, with its type, as the Host told it from its bytes. */
+export interface MessageImage {
+  readonly type: ImageType;
+  readonly bytes: Uint8Array;
+}
+
+/**
+ * The user's message that starts a Turn, under the id of the Session Item its Client made: its
+ * text, empty for a message of images alone, and its images in the order they were attached,
+ * none where the Harness Adapter does not declare the Capability for images. The Harness is
+ * handed the images as they are, before the text.
+ */
+export interface TurnMessage {
+  readonly id: SessionItemId;
+  readonly text: string;
+  readonly images: ReadonlyArray<MessageImage>;
+}
+
 /**
  * What a Turn starts with: a message, handed to the Harness in a Working Folder, on a new
  * Harness Conversation or on one it resumes.
@@ -36,8 +55,7 @@ export interface ResumedConversation {
 export interface TurnStart {
   /** The folder the Harness works in. */
   readonly workingFolder: string;
-  /** The user's message, under the id of the Session Item its Client made. */
-  readonly message: { readonly id: SessionItemId; readonly text: string };
+  readonly message: TurnMessage;
   /** The Harness Conversation to resume, or null to start a new one. */
   readonly resume: ResumedConversation | null;
   /**

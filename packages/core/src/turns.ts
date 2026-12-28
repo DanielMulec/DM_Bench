@@ -68,10 +68,14 @@ const usageOfBothEnds = (before: TurnUsage | null, after: TurnUsage | null): Tur
       });
 
 /**
- * What saving a further message into a Turn came to: saved open in it, or nothing saved,
- * because the Turn has ended or a Harness Request of it waits for its answer.
+ * What saving a further message into a Turn came to: saved open in it, with the title it gave
+ * the Session as its first message with words, or nothing saved, because the Turn has ended or
+ * a Harness Request of it waits for its answer.
  */
-export type MessageTaking = "saved" | "turnEnded" | "requestOpen";
+export type MessageTaking =
+  | { readonly _tag: "saved"; readonly firstTitle: string | null }
+  | { readonly _tag: "turnEnded" }
+  | { readonly _tag: "requestOpen" };
 
 /** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
@@ -304,19 +308,17 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       Effect.uninterruptible(
         Effect.suspend(() => {
           if (turn.end !== null) {
-            return Effect.succeed("turnEnded" as const);
+            return Effect.succeed<MessageTaking>({ _tag: "turnEnded" });
           }
           if (requestOpen()) {
-            return Effect.succeed("requestOpen" as const);
+            return Effect.succeed<MessageTaking>({ _tag: "requestOpen" });
           }
           return saveChanged.pipe(
             Effect.andThen(records.save(run.sessionId, { newItems: [message] })),
-            Effect.andThen(
-              Effect.sync(() => {
-                items.set(message.id, message);
-                return "saved" as const;
-              }),
-            ),
+            Effect.map(({ firstTitle }): MessageTaking => {
+              items.set(message.id, message);
+              return { _tag: "saved", firstTitle };
+            }),
           );
         }),
       ),

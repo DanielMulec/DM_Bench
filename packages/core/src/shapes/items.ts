@@ -1,5 +1,6 @@
 import { Effect, Schema, SchemaTransformation } from "effect";
 import { SessionItemId, TurnId } from "./ids.ts";
+import { StoredImage } from "./images.ts";
 import { HarnessRequest } from "./requests.ts";
 
 /**
@@ -9,13 +10,20 @@ import { HarnessRequest } from "./requests.ts";
 export const ItemClosing = Schema.Literals(["completed", "failed", "interrupted", "cancelled"]);
 export type ItemClosing = typeof ItemClosing.Type;
 
-/** A message the user sent, with the access that sent it. */
+/**
+ * A message the user sent, with the access that sent it: its text, empty for a message of
+ * images alone, and its images, each as the Host stored it, in the order they were attached.
+ */
 export class UserMessage extends Schema.TaggedClass<
   UserMessage,
   { readonly brand: unique symbol }
 >()("UserMessage", {
   text: Schema.String,
   sentBy: Schema.String,
+  images: Schema.Array(StoredImage).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+    Schema.withConstructorDefault(Effect.succeed([])),
+  ),
 }) {}
 
 /** The text of a Harness's answer, as far as it has arrived. */
