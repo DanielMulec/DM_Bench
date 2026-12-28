@@ -8,9 +8,8 @@ const trustLimit = Duration.millis(1500);
 export type RunBeside = (effect: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
 
 /**
- * Has the Harness Adapter record the Working Folder as trusted beside the caller, and waits for
- * it `trustLimit` at most, then interrupts it without waiting; a failure and a timeout go to the
- * log, and the caller goes on to start the Harness.
+ * Waits `trustLimit` at most for the operation, run beside the caller, then interrupts it without
+ * waiting; a failure and a timeout go to the log, and the caller goes on to start the Harness.
  */
 export const recordProjectTrust = (
   adapter: HarnessAdapter,

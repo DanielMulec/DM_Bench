@@ -12,6 +12,7 @@ const gitEnvironment = (): NodeJS.ProcessEnv => ({
 });
 
 const gitLimit = Duration.seconds(5);
+const printedAtMost = 1024 * 1024;
 
 const killGroup = (pid: number | undefined) => {
   if (pid === undefined) {
@@ -31,11 +32,27 @@ const gitPrinted = (args: ReadonlyArray<string>): Effect.Effect<Option.Option<st
       detached: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
+    let settled = false;
+    const settle = (answer: Effect.Effect<string, undefined>) => {
+      if (!settled) {
+        settled = true;
+        resume(answer);
+      }
+    };
     const printed: Array<Buffer> = [];
-    child.stdout.on("data", (chunk: Buffer) => printed.push(chunk));
-    child.once("error", () => resume(Effect.fail(undefined)));
+    let bytes = 0;
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > printedAtMost) {
+        killGroup(child.pid);
+        settle(Effect.fail(undefined));
+        return;
+      }
+      printed.push(chunk);
+    });
+    child.once("error", () => settle(Effect.fail(undefined)));
     child.once("close", (code) =>
-      resume(
+      settle(
         code === 0
           ? Effect.succeed(Buffer.concat(printed).toString("utf8"))
           : Effect.fail(undefined),
@@ -67,12 +84,13 @@ const mainCheckoutOf = (commonDir: string) =>
   Effect.gen(function* () {
     const named = yield* gitPrinted([
       "config",
+      "--null",
       "--file",
       `${commonDir}${sep}config`,
       "core.worktree",
     ]);
-    if (Option.isSome(named)) {
-      return yield* realPathOf(resolve(commonDir, named.value.trim()));
+    if (Option.isSome(named) && named.value.endsWith("\0")) {
+      return yield* realPathOf(resolve(commonDir, named.value.slice(0, -1)));
     }
     return Option.some(basename(commonDir) === ".git" ? dirname(commonDir) : commonDir);
   });

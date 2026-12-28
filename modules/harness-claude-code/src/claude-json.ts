@@ -72,24 +72,17 @@ const projectsOf = (config: Config): Config => {
   return isObject(projects) ? projects : {};
 };
 
-const planFor = (config: Config, keys: ReadonlyArray<string>) => {
+const toRecord = (config: Config, keys: ReadonlyArray<string>) => {
   const projects = projectsOf(config);
-  const entries = keys.map((key) => projects[key]);
-  if (entries.some((entry) => entry !== undefined && !isObject(entry))) {
-    return "refused";
-  }
-  return entries.every((entry) => isObject(entry) && entry["hasTrustDialogAccepted"] === true)
-    ? "recorded"
-    : "write";
+  const isEntry = (key: string) => projects[key] === undefined || isObject(projects[key]);
+  return {
+    write: keys.filter((key) => {
+      const entry = projects[key];
+      return isEntry(key) && !(isObject(entry) && entry["hasTrustDialogAccepted"] === true);
+    }),
+    leftAsTheyAre: keys.filter((key) => !isEntry(key)),
+  };
 };
-
-const planned = (target: string, config: Config, keys: ReadonlyArray<string>) =>
-  Effect.suspend(() => {
-    const plan = planFor(config, keys);
-    return plan === "refused"
-      ? Effect.fail(notRecorded(`${target} holds no object under \`projects\` for a key.`))
-      : Effect.succeed(plan);
-  });
 
 const withEntry = (object: Config, key: string, value: Schema.Json): Config =>
   Object.fromEntries([...Object.entries(object), [key, value]]);
@@ -187,7 +180,17 @@ export const recordKeys = (
     inOrder,
     Effect.gen(function* () {
       yield* sameTarget(file, target);
-      if ((yield* planned(target, yield* configIn(target), keys)) === "recorded") {
+      const { leftAsTheyAre, write } = toRecord(yield* configIn(target), keys);
+      if (leftAsTheyAre.length > 0) {
+        yield* Effect.logWarning(
+          "Claude Code's file holds no object for these keys of Project Trust.",
+          {
+            file: target,
+            keys: leftAsTheyAre,
+          },
+        );
+      }
+      if (write.length === 0) {
         return;
       }
       yield* Effect.scoped(
@@ -197,8 +200,9 @@ export const recordKeys = (
             Effect.gen(function* () {
               yield* sameTarget(file, target);
               const config = yield* configIn(target);
-              if ((yield* planned(target, config, keys)) === "write") {
-                yield* replace(target, withTrust(config, keys));
+              const now = toRecord(config, keys).write;
+              if (now.length > 0) {
+                yield* replace(target, withTrust(config, now));
               }
             }),
           ),
