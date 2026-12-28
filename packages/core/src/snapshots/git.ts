@@ -174,7 +174,7 @@ const runGit = (
     child.once("error", (error: NodeJS.ErrnoException) => {
       answer(failed(error.code === "ENOENT", null));
     });
-    child.once("close", (code) => {
+    const answerAtItsEnd = (code: number | null) => {
       if (printedEnough) {
         answer(Effect.succeed({ out: Buffer.concat(out).subarray(0, enough), whole: false }));
         return;
@@ -184,6 +184,14 @@ const runGit = (
           ? Effect.succeed({ out: Buffer.concat(out), whole: true })
           : failed(false, ended ? null : code),
       );
+    };
+    child.once("close", answerAtItsEnd);
+    child.once("exit", (code) => {
+      if (ended) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        answerAtItsEnd(code);
+      }
     });
     return Effect.promise(() => {
       endAll();
@@ -213,9 +221,10 @@ const runGit = (
 
 /**
  * Runs `git` in the folder with the arguments and answers what it printed. It is ended, with
- * every process it started, after a minute, when it prints more than 64 MB, or when the caller
- * is interrupted, and the run ends once it has, or 5 seconds after it was ended at the latest.
- * Of what it prints as errors, the first 64 KB are kept.
+ * every process of its process group, after a minute, when it prints more than 64 MB, or when
+ * the caller is interrupted, and the run ends once it has, also while a process it started
+ * holds its output open, or 5 seconds after it was ended at the latest. Of what it prints as
+ * errors, the first 64 KB are kept.
  */
 export const git = (
   folder: string,

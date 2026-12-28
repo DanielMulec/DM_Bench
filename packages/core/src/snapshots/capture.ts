@@ -7,12 +7,7 @@ import { join } from "node:path";
 import type { SessionId, TurnId } from "../shapes.ts";
 import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitRun } from "./git.ts";
-import {
-  filtersSwitchedOff,
-  hasCommit,
-  refusedAsOutsideAWorkTree,
-  repositoryOf,
-} from "./repository.ts";
+import { filtersOf, refusedAsOutsideAWorkTree, repositoryOf } from "./repository.ts";
 
 /** Which end of a Turn a Snapshot is of. */
 export type TurnSide = "before" | "after";
@@ -123,10 +118,33 @@ const treeOfFolder = Effect.fnUntraced(function* (folder: string, run: GitRun, p
   );
 });
 
+const unmergedEntry = /^\d{6} [0-9a-f]{40}(?:[0-9a-f]{24})? [123]\t(.+)$/su;
+
+// An index that holds a file in conflict writes no tree (https://git-scm.com/docs/git-write-tree),
+// and `update-index --force-remove` takes it out (https://git-scm.com/docs/git-update-index).
+const dropConflictsBeside = Effect.fnUntraced(function* (top: string, prefix: string, run: GitRun) {
+  const listing = ["ls-files", "--unmerged", "-z"];
+  const entries = yield* recordsOf(listing, yield* git(top, listing, run), "\0");
+  const paths = entries.map((entry) => unmergedEntry.exec(entry)?.[1]);
+  if (paths.some((path) => path === undefined)) {
+    return yield* unreadable(listing, entries.join("\0"));
+  }
+  const beside = [
+    ...new Set(paths.flatMap((path) => (path?.startsWith(prefix) ? [] : (path ?? [])))),
+  ];
+  if (beside.length > 0) {
+    yield* git(top, ["update-index", "--force-remove", "-z", "--stdin"], {
+      ...run,
+      input: `${beside.join("\0")}\0`,
+    });
+  }
+});
+
 /**
  * Captures the Working Folder as it is now, as a commit whose tree is the folder's: every file
  * under it that Git tracks or that is untracked and not ignored, a nested repository by its
- * commit, and nothing beside or above it. It writes Git objects and nothing else of the
+ * commit, and nothing beside or above it; a file a configured filter takes as the index holds
+ * it, where a pathspec can name the filter. It writes Git objects and nothing else of the
  * repository's, runs no filter's command, and answers the commit; its index file of its own,
  * in `indexFolder`, is removed at its end, also when it fails.
  */
@@ -138,12 +156,14 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
       const index = yield* ownIndexFor(indexFolder);
       // Git rereads a file through its filter also as it writes an index that holds the file
       // as new as the index itself (https://git-scm.com/docs/racy-git).
-      const run: GitRun = { index, config: yield* filtersSwitchedOff(folder) };
-      if (yield* hasCommit(folder)) {
-        yield* startFromRepositoryIndex(repository.index, index);
-        yield* unmarkAssumedUnchanged(folder, run);
+      const filters = yield* filtersOf(folder);
+      const run: GitRun = { index, config: filters.config };
+      yield* startFromRepositoryIndex(repository.index, index);
+      yield* unmarkAssumedUnchanged(folder, run);
+      if (repository.prefix !== "") {
+        yield* dropConflictsBeside(repository.top, repository.prefix, run);
       }
-      yield* git(folder, ["add", "--all", "--", "."], run);
+      yield* git(folder, ["add", "--all", "--", ".", ...filters.excluded], run);
       const tree = yield* treeOfFolder(folder, run, repository.prefix);
       const message = `DM Bench Snapshot\n\nSession: ${place.sessionId}\nTurn: ${place.turnId}\nSide: ${place.side}\n`;
       return yield* objectIdPrinted(folder, ["commit-tree", "--no-gpg-sign", "-m", message, tree]);
@@ -153,6 +173,10 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
 /** Points the Snapshot's ref at the commit `commitOf` answered, which makes it the Snapshot. */
 export const pointRefAt = (place: SnapshotPlace, commit: string) =>
   Effect.asVoid(git(place.folder, ["update-ref", "--no-deref", refOf(place), commit]));
+
+/** Removes the Snapshot's ref again, while it still points at the commit `pointRefAt` wrote. */
+export const dropRefAt = (place: SnapshotPlace, commit: string) =>
+  Effect.asVoid(git(place.folder, ["update-ref", "--no-deref", "-d", refOf(place), commit]));
 
 /**
  * Removes every ref of the Session's Snapshots from the folder's repository, and no other; a

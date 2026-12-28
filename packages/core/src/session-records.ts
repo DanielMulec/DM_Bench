@@ -131,8 +131,8 @@ export class SessionRecords extends Context.Service<
      */
     readonly closeLeftOpen: Effect.Effect<void>;
     /**
-     * Every ended Turn with a first Snapshot, or one tried, and no second, as a Turn the Host's
-     * stop cut, in the order of their starts.
+     * Every Turn DM Bench's stop cut with a first Snapshot, or one tried, and no second, in the
+     * order of their starts.
      */
     readonly awaitingSecondSnapshot: Effect.Effect<ReadonlyArray<AwaitingSecondSnapshot>>;
     /**

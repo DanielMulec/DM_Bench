@@ -9,7 +9,7 @@ import type { RecordStatements } from "./statements.ts";
 
 const encodeOutcome = Schema.encodeSync(Schema.fromJsonString(SnapshotOutcome));
 
-/** An ended Turn whose first Snapshot was taken or tried, and whose second is not. */
+/** A Turn DM Bench's stop cut, whose first Snapshot was taken or tried, and whose second is not. */
 export interface AwaitingSecondSnapshot {
   readonly sessionId: SessionId;
   readonly turnId: TurnId;
@@ -67,7 +67,7 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
     }),
     execute: () =>
       sql`SELECT session_id, id, snapshots FROM turns
-          WHERE end_reason IS NOT NULL AND snapshots IS NOT NULL
+          WHERE end_reason = 'hostStopped' AND snapshots IS NOT NULL
             AND json_extract(snapshots, '$.after') IS NULL
           ORDER BY started_at, rowid`,
   });

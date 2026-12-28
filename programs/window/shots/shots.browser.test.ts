@@ -952,4 +952,38 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(notListed);
     await shoot(opened, "51-changes-card-not-listed");
   });
+
+  it("the card of a Turn cut by a restart of the Host, once the Host is back", async () => {
+    const recording = "plain-text-answer";
+    const folder = await commands.makeRepository(
+      { "scripts/check-records.py": `${lines(40, "check")}\n` },
+      "dm-bench",
+    );
+    const host = await startHost({ recording });
+    const id = await startSession(host, folder, recording);
+    await rename(host, id, "Tests for the scripts and a docs site");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+    await commands.changeRepository(folder, {
+      write: {
+        "scripts/check-records.py": `${lines(36, "check")}\n${lines(9, "fixed")}\n`,
+        "scripts/tests/test_check_records.py": `${lines(60, "test")}\n`,
+      },
+    });
+    await playUntil(host, id, (saved) =>
+      saved.items.some((item) => item.content._tag === "AnswerText" && item.closing === null),
+    );
+    await commands.stopHost(host.url);
+    const again = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    const opened = openWindow(await addressOf(again, id));
+    await expect.element(opened.window.getByText(text("session.turn.cut"))).toBeVisible();
+    await expect
+      .element(opened.window.getByRole("region", { name: "2 files changed" }))
+      .toBeVisible();
+    await shoot(opened, "52-changes-card-after-a-cut");
+  });
 });

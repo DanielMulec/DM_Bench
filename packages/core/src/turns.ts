@@ -131,7 +131,8 @@ export interface StartedTurn {
   readonly closeTasks: Effect.Effect<void>;
   /**
    * Captures the Turn's first Snapshot, or why it has none, to be saved with the Turn's next
-   * save. It runs before the Turn's message is handed to the Harness.
+   * save. It runs before the Turn's message is handed to the Harness. A Snapshot of a Turn
+   * that is gone, as its Session was deleted, keeps no ref.
    */
   readonly captureBefore: Effect.Effect<void>;
   /**
@@ -336,11 +337,18 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     side,
   });
 
-  const captureBefore = Effect.flatMap(snapshots.capture(placeOf("before")), (before) =>
+  const turnHere = Effect.map(
+    Effect.suspend(() => records.turn(run.sessionId, turn.id)),
+    Option.isSome,
+  );
+
+  const captureBefore = Effect.flatMap(snapshots.capture(placeOf("before"), turnHere), (taken) =>
     saving.withPermit(
       Effect.sync(() => {
-        turn = { ...turn, snapshots: new TurnSnapshots({ before, after: null }) };
-        turnChanged = true;
+        if (Option.isSome(taken)) {
+          turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
+          turnChanged = true;
+        }
       }),
     ),
   );
@@ -353,7 +361,11 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         return;
       }
       afterBegun = true;
-      const after = yield* snapshots.capture(placeOf("after"));
+      const taken = yield* snapshots.capture(placeOf("after"), turnHere);
+      if (Option.isNone(taken)) {
+        return;
+      }
+      const after = taken.value;
       const changes =
         after._tag === "SnapshotTaken" && before._tag === "SnapshotTaken"
           ? Option.getOrNull(yield* snapshots.changesBetween(run.workingFolder, before, after))

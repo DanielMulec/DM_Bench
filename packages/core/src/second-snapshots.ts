@@ -5,8 +5,8 @@ import { SessionRecords } from "./session-records.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 
 /**
- * Captures the second Snapshot of each ended Turn that lacks it, as a Turn the Host's stop or a
- * crash cut, one Turn after another, and saves it with the Turn's list of changes as a change
+ * Captures the second Snapshot of each Turn DM Bench's stop or a crash cut, which the Host's
+ * start ended as cut, one Turn after another, and saves it with the Turn's list of changes as a change
  * of its Session. A Turn whose first capture found no repository, no Git or no time gets none,
  * and the ref of one is written only while its Session is there, in order with the removal of
  * a deleted Session's refs. It is run beside the Host from its start.
@@ -25,7 +25,7 @@ export const catchUpSecondSnapshots = Effect.gen(function* () {
     const { folder } = found.value;
     const place = { folder, sessionId, turnId, side: "after" } as const;
     const stillThere = Effect.map(projects.session(sessionId), Option.isSome);
-    const captured = yield* snapshots.captureWhile(place, stillThere);
+    const captured = yield* snapshots.capture(place, stillThere);
     if (Option.isNone(captured)) {
       continue;
     }

@@ -3939,18 +3939,17 @@ describe("the card of the files a Turn changed", () => {
     const head = "203 files changed";
     const card = changesCardIn(window, head);
 
+    const lastLine = () => all(`section[aria-label="${head}"] > *`).at(-1)?.textContent;
+    const notListed = text("session.changes.notListed", { count: "3" });
+
     await expect.element(card).toBeVisible();
-    expect(all(`section[aria-label="${head}"] > *`).at(-1)?.textContent).toBe(
-      text("session.changes.notListed", { count: "3" }),
-    );
+    await expect.poll(lastLine).toBe(notListed);
     await card
       .getByRole("button", { name: text("session.changes.showMore", { count: "196" }) })
       .click();
-    await expect.poll(() => fileRowsOf(all, head).length).toBe(200);
-    expect(fileRowsOf(all, head).at(-1)).toBe("f199.txtnew+1");
-    expect(all(`section[aria-label="${head}"] > *`).at(-1)?.textContent).toBe(
-      text("session.changes.notListed", { count: "3" }),
-    );
+    await expect
+      .poll(() => [fileRowsOf(all, head).length, fileRowsOf(all, head).at(-1), lastLine()])
+      .toEqual([200, "f199.txtnew+1", notListed]);
   });
 
   it("shows the card of a Turn the Host's stop cut once the Host is back", async () => {

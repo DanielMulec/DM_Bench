@@ -11,6 +11,8 @@ class NotARepository extends Data.TaggedError("NotARepository")<{
 
 /** Where a Working Folder stands in the Git repository it belongs to. */
 interface RepositoryOfFolder {
+  /** The top of the work tree, as an absolute path. */
+  readonly top: string;
   /** The repository's own index file of the work tree, as an absolute path. */
   readonly index: string;
   /** The Working Folder's path from the work tree's top, ending in `/`; empty at the top. */
@@ -27,6 +29,7 @@ export const refusedAsOutsideAWorkTree = (failed: GitFailed) =>
 const discovery = [
   "rev-parse",
   "--is-inside-work-tree",
+  "--show-toplevel",
   "--show-prefix",
   "--path-format=absolute",
   "--git-path",
@@ -46,30 +49,22 @@ export const repositoryOf = (folder: string) =>
       Effect.catchIf(refusedAsOutsideAWorkTree, () => Effect.fail(new NotARepository({ folder }))),
     );
     const lines = printed.split("\n");
-    const [inside, prefix, index, rest] = lines;
+    const [inside, top, prefix, index, rest] = lines;
     if (inside === "false") {
       return yield* new NotARepository({ folder });
     }
     return inside === "true" &&
+      top !== undefined &&
+      isAbsolute(top) &&
       prefix !== undefined &&
       (prefix === "" || prefix.endsWith("/")) &&
       index !== undefined &&
       isAbsolute(index) &&
       rest === "" &&
-      lines.length === 4
-      ? ({ index, prefix } satisfies RepositoryOfFolder)
+      lines.length === 5
+      ? ({ top, index, prefix } satisfies RepositoryOfFolder)
       : yield* unreadable(discovery, printed);
   });
-
-/** Whether the repository has a commit `HEAD` points at. */
-export const hasCommit = (folder: string) =>
-  git(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).pipe(
-    Effect.as(true),
-    Effect.catchIf(
-      (failed) => failed.code === 1,
-      () => Effect.succeed(false),
-    ),
-  );
 
 // A filter named in `.gitattributes` runs the command its `clean` or `process` setting names as
 // `git add` reads a file, and with neither set to a command none runs; one marked `required`
@@ -78,12 +73,24 @@ export const hasCommit = (folder: string) =>
 // when no key matches (https://git-scm.com/docs/git-config#_options).
 const filterSetting = /^filter\.(.+)\.(?:clean|smudge|process|required)$/u;
 
+// A pathspec's `attr` magic matches a file by the value of its `filter` attribute, a value made
+// of letters, digits, `-` and `_` (https://git-scm.com/docs/gitglossary, "attr").
+const matchableByPathspec = /^[\w-]+$/u;
+
+/** The filters configured for the repository, as a capture leaves them. */
+export interface FiltersLeft {
+  /** The settings that switch every one of them off. */
+  readonly config: ReadonlyArray<readonly [string, string]>;
+  /** The pathspecs that leave out the files of each that a pathspec can name. */
+  readonly excluded: ReadonlyArray<string>;
+}
+
 /**
- * The settings that switch off every filter configured for the repository, so that reading the
- * Working Folder runs no command of a filter's, such as Git LFS's, which writes into
- * `.git/lfs`. A file a filter would change is read as it is in the folder.
+ * The filters configured for the repository, switched off so that reading the Working Folder
+ * runs no command of a filter's, such as Git LFS's, which writes into `.git/lfs`, and with the
+ * files they take left out of staging, so that a capture keeps them as the index holds them.
  */
-export const filtersSwitchedOff = (folder: string) => {
+export const filtersOf = (folder: string): Effect.Effect<FiltersLeft, GitFailed> => {
   const listing = ["config", "--null", "--get-regexp", String.raw`^filter\.`];
   return git(folder, listing).pipe(
     Effect.catchIf(
@@ -96,14 +103,17 @@ export const filtersSwitchedOff = (folder: string) => {
       if (keys.some((key) => !key.startsWith("filter."))) {
         return Effect.fail(unreadable(listing, entries.join("\0")));
       }
-      const names = new Set(keys.flatMap((key) => filterSetting.exec(key)?.[1] ?? []));
-      return Effect.succeed(
-        [...names].flatMap((name): ReadonlyArray<readonly [string, string]> => [
+      const names = [...new Set(keys.flatMap((key) => filterSetting.exec(key)?.[1] ?? []))];
+      return Effect.succeed({
+        config: names.flatMap((name): ReadonlyArray<readonly [string, string]> => [
           [`filter.${name}.clean`, ""],
           [`filter.${name}.process`, ""],
           [`filter.${name}.required`, "false"],
         ]),
-      );
+        excluded: names.flatMap((name) =>
+          matchableByPathspec.test(name) ? [`:(exclude,attr:filter=${name})`] : [],
+        ),
+      });
     }),
   );
 };

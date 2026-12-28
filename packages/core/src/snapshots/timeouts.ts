@@ -3,7 +3,7 @@ import { Duration } from "effect";
 // After two first Snapshots in a row that timed out in one folder, the Host tries none there for
 // 5 minutes (#63), as Orca does, which then lets one try through, and pauses again when that
 // one times out too (`references/orca/src/main/native-chat/checkpoints/rewind-checkpoint-budget.ts:15-16`,
-// `:113-124`).
+// `:113-124`); here the try through starts the next 5 minutes, so that one alone is tried.
 const timeoutsBeforeAPause = 2;
 const pause = Duration.toMillis(Duration.minutes(5));
 
@@ -11,8 +11,9 @@ const pause = Duration.toMillis(Duration.minutes(5));
 export interface TimeoutStreaks {
   /**
    * Whether the folder's first Snapshots are paused at `now`: two or more in a row timed out,
-   * the last of them less than 5 minutes ago. Once the pause is over, one more may be tried,
-   * and the streak counts one less, so that the next timeout pauses again.
+   * the last of them, or the last one let through, less than 5 minutes ago. Once the pause is
+   * over, one is let through, and the others wait out 5 minutes more from then, unless it
+   * finishes in time.
    */
   readonly paused: (folder: string, now: number) => boolean;
   /** Counts a first Snapshot that timed out at `now`. */
@@ -31,7 +32,7 @@ export const makeTimeoutStreaks = (): TimeoutStreaks => {
         return false;
       }
       if (now - streak.lastAt >= pause) {
-        streaks.set(folder, { count: timeoutsBeforeAPause - 1, lastAt: now });
+        streaks.set(folder, { count: streak.count, lastAt: now });
         return false;
       }
       return true;

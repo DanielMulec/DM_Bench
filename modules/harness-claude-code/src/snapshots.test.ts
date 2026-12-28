@@ -46,7 +46,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -117,16 +117,21 @@ const benchRefs = (folder: string) =>
     .filter((line) => line.length > 0);
 
 /**
- * Makes round trips to the Host, with the clock standing, until the repository holds `count`
- * of DM Bench's refs, so that a capture the real `git` runs is done before the test moves the
- * clock past a first Snapshot's limit.
+ * Makes round trips to the Host, with the clock standing, until the repository holds at least
+ * `count` of DM Bench's refs, or none for 0, so that a capture the real `git` runs is done
+ * before the test moves the clock past a first Snapshot's limit; at most a hundred thousand.
  */
 const untilRefsAre = Effect.fnUntraced(function* (
   client: HostClient,
   folder: string,
   count: number,
 ) {
-  while (benchRefs(folder).length < count) {
+  const there = () =>
+    count === 0 ? benchRefs(folder).length === 0 : benchRefs(folder).length >= count;
+  for (let asked = 0; !there(); asked += 1) {
+    if (asked > 100_000) {
+      return yield* Effect.die(new Error(`The repository did not come to ${count} refs.`));
+    }
     yield* client.DescribeHost();
   }
 });
@@ -913,7 +918,6 @@ describe("the lines of a Turn's changes", () => {
 
 const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 
-// What the Host logs, as one line each.
 const logged: Array<string> = [];
 const loggedWhole: Array<ReadonlyArray<unknown>> = [];
 const keepLogged = Logger.make(({ message }) => {
@@ -947,6 +951,61 @@ const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect
         }),
     );
   });
+
+/**
+ * The named pipes through which a `git` of `withGit` tells that it holds, and is let go on:
+ * `told` and `go` in its folder. Both are opened without blocking the test's own thread.
+ */
+const gateIn = (wrapper: string) =>
+  Effect.sync(() => {
+    for (const pipe of ["told", "go"]) {
+      execFileSync("mkfifo", [join(wrapper, pipe)]);
+    }
+    return {
+      told: Effect.promise(() => readFile(join(wrapper, "told"), "utf8")),
+      goOn: Effect.promise(() => writeFile(join(wrapper, "go"), "go\n")),
+    };
+  });
+
+/**
+ * A Turn of the recording in a new Session of the folder, its first Snapshot waited for with
+ * the clock standing, played until its list is saved; its id.
+ */
+const snapshottedTurnIn = Effect.fnUntraced(function* (client: HostClient, folder: string) {
+  const sessionId = yield* startSession(client, folder, plainTextAnswer);
+  const follower = yield* follow(client, sessionId);
+  const [message = ""] = recordedMessages(plainTextAnswer);
+  const refs = benchRefs(folder).length;
+  yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: message });
+  yield* untilRefsAre(client, folder, refs + 1);
+  yield* playUntil(follower, ended);
+  yield* untilAfterSnapshot(follower);
+  return lastTurn(follower.updates)?.id;
+});
+
+/**
+ * A Session in a new repository whose Turn changed `b.txt` and was cut by the Host's stop while
+ * its answer streamed, with the Data Folder its Host ran on.
+ */
+const cutTurn = Effect.gen(function* () {
+  const folder = yield* repository(committed);
+  const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
+  const held = yield* heldSdk(replayRecording(stoppedTurn));
+  const run = yield* Scope.make();
+  const client = yield* connect(yield* hostOn(dataFolder, held.sdk).pipe(Scope.provide(run)));
+  const sessionId = yield* startSession(client, folder, stoppedTurn);
+  const follower = yield* follow(client, sessionId);
+  const [message = ""] = recordedMessages(stoppedTurn);
+  yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: message });
+  yield* held.changing(() => writeFileSync(join(folder, "b.txt"), "bee\ncut\n"));
+  yield* playUntil(follower, streaming);
+  // The Host's stop hands Claude Code the interrupt, whose answer passes on the clock.
+  const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+  while (stopping.pollUnsafe() === undefined) {
+    yield* TestClock.adjust("100 millis");
+  }
+  return { dataFolder, folder, sessionId };
+});
 
 // A `git` that never returns, as on a repository too large for its machine.
 const hangingGit = `exec sleep 600`;
@@ -1045,13 +1104,24 @@ describe("the Snapshots of a Turn at the edges", () => {
             yield* TestClock.adjust("5 minutes");
             const later = yield* endedTurnIn(client, folder);
             const pausedAgain = yield* endedTurnIn(client, folder);
-            return [first, second, paused, otherFolder, later, pausedAgain].map(({ turn }) =>
-              reasonOf(turn),
+            yield* TestClock.adjust("5 minutes");
+            // Two Turns at once once the pause is over: one of them tries.
+            const together = yield* Effect.all(
+              [endedTurnIn(client, folder), endedTurnIn(client, folder)],
+              { concurrency: "unbounded" },
             );
+            return {
+              inTurn: [first, second, paused, otherFolder, later, pausedAgain].map(({ turn }) =>
+                reasonOf(turn),
+              ),
+              together: together
+                .map(({ turn }) => reasonOf(turn) ?? "")
+                .toSorted((a, b) => a.localeCompare(b)),
+            };
           }).pipe(Effect.scoped),
         );
 
-        assert.deepStrictEqual(reasons, [
+        assert.deepStrictEqual(reasons.inTurn, [
           "timedOut",
           "timedOut",
           "paused",
@@ -1059,28 +1129,26 @@ describe("the Snapshots of a Turn at the edges", () => {
           "timedOut",
           "paused",
         ]);
+        assert.deepStrictEqual(reasons.together, ["paused", "timedOut"]);
       }),
   );
 
   it.effect(
-    "a capture that finishes after its Turn gave up on it writes its objects and is not the Turn's Snapshot",
+    "a capture that finishes after its Turn gave up on it writes its objects, keeps no ref and is not the Turn's Snapshot",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // This `git` holds `add` until the test lets it go on, and tells when `commit-tree` is done.
+        // This `git` holds the first `add` until the test lets it go on.
         const holdingGit = [
-          `case " $* " in *" add "*) echo $$ > "$folder/told"; read go < "$folder/go";; esac`,
-          `case " $* " in *" commit-tree "*)`,
-          `  out=$("$realGit" "$@") || exit $?; echo "$out"; echo done > "$folder/done"; exit 0;;`,
+          `case " $* " in *" add "*)`,
+          `  if [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi;;`,
           `esac`,
           `exec "$realGit" "$@"`,
         ].join("\n");
 
-        const { late, turn } = yield* withGit(holdingGit, (wrapper) =>
+        const { late, next, turn } = yield* withGit(holdingGit, (wrapper) =>
           Effect.gen(function* () {
-            for (const pipe of ["told", "go", "done"]) {
-              execFileSync("mkfifo", [join(wrapper, pipe)]);
-            }
+            const gate = yield* gateIn(wrapper);
             const client = yield* connect(
               yield* hostOn(
                 yield* throwawayFolder("dm-bench-snapshot-data-"),
@@ -1095,28 +1163,32 @@ describe("the Snapshots of a Turn at the edges", () => {
               itemId: SessionItemId.make(randomUUID()),
               text: message,
             });
-            yield* Effect.promise(() => readFile(join(wrapper, "told"), "utf8"));
+            yield* gate.told;
             yield* playUntil(follower, ended);
             const given = lastTurn(follower.updates);
-            writeFileSync(join(wrapper, "go"), "go\n");
-            yield* Effect.promise(() => readFile(join(wrapper, "done"), "utf8"));
+            yield* gate.goOn;
+            // The next capture in the folder waits for the late one to end.
+            const following = yield* snapshottedTurnIn(client, folder);
             const whole = Option.getOrThrow(
               yield* client.OpenSession({ sessionId }).pipe(Stream.runHead),
             );
-            return { late: whole.turns[0], turn: given };
+            return { late: whole.turns[0], next: following, turn: given };
           }).pipe(Effect.scoped),
         );
 
         assert.deepStrictEqual(turn?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
         assert.deepStrictEqual(late?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
         assert.isNull(late?.changes ?? null);
-        assert.deepStrictEqual(benchRefs(folder), []);
-        assert.deepStrictEqual(snapshotCommitsOf(folder), [turn?.id ?? ""]);
+        assert.deepStrictEqual(
+          benchRefs(folder).map((line) => line.split("/").at(-2)),
+          [next ?? "", next ?? ""],
+        );
+        assert.include(snapshotCommitsOf(folder), turn?.id ?? "");
       }),
   );
 
   it.effect(
-    "a first Snapshot whose ref is being written as the 5 seconds pass is waited for, and is the Turn's",
+    "a first Snapshot whose ref is being written as the 5 seconds pass is not the Turn's, which starts at the limit, and its ref is removed again",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
@@ -1131,11 +1203,9 @@ describe("the Snapshots of a Turn at the edges", () => {
         ].join("\n");
         const noted = noteQueryStarts(replayRecording(plainTextAnswer));
 
-        const { startedBeforeTheRelease, turn } = yield* withGit(holdingGit, (wrapper) =>
+        const { refsWhileHeld, turn } = yield* withGit(holdingGit, (wrapper) =>
           Effect.gen(function* () {
-            for (const pipe of ["told", "go"]) {
-              execFileSync("mkfifo", [join(wrapper, pipe)]);
-            }
+            const gate = yield* gateIn(wrapper);
             const client = yield* connect(
               yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), noted.sdk),
             );
@@ -1147,25 +1217,20 @@ describe("the Snapshots of a Turn at the edges", () => {
               itemId: SessionItemId.make(randomUUID()),
               text: message,
             });
-            yield* Effect.promise(() => readFile(join(wrapper, "told"), "utf8"));
-            yield* TestClock.adjust("6 seconds");
-            yield* client.DescribeHost();
-            const started = noted.startedAt.length;
-            writeFileSync(join(wrapper, "go"), "go\n");
+            yield* gate.told;
+            const held = benchRefs(folder).length;
             yield* playUntil(follower, ended);
-            yield* untilAfterSnapshot(follower);
-            return { startedBeforeTheRelease: started, turn: lastTurn(follower.updates) };
+            yield* gate.goOn;
+            yield* untilRefsAre(client, folder, 0);
+            return { refsWhileHeld: held, turn: lastTurn(follower.updates) };
           }).pipe(Effect.scoped),
         );
 
-        assert.strictEqual(startedBeforeTheRelease, 0);
-        assert.strictEqual(turn?.snapshots?.before._tag, "SnapshotTaken");
-        assert.isTrue(
-          benchRefs(folder).some((line) =>
-            line.endsWith(`/before ${commitOf(turn?.snapshots?.before)}`),
-          ),
-        );
-        assert.deepStrictEqual(listOf(turn), []);
+        assert.strictEqual(refsWhileHeld, 1);
+        assert.isAtLeast(noted.startedAt[0] ?? 0, 5000);
+        assert.isBelow(noted.startedAt[0] ?? Infinity, 6000);
+        assert.deepStrictEqual(turn?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
+        assert.isNull(turn?.changes ?? null);
       }),
   );
 
@@ -1236,6 +1301,54 @@ describe("the Snapshots of a Turn at the edges", () => {
       }),
   );
 
+  it.effect(
+    "a repository without a commit starts from its index, so a file staged there that its ignore rules name is held",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository({ ".gitignore": "*.log\n", "kept.log": "one\n" }, false);
+        gitIn(folder, "add", "--force", "kept.log");
+
+        const { turn } = yield* turnIn(folder, () => {
+          writeFileSync(join(folder, "kept.log"), "one\ntwo\n");
+          writeFileSync(join(folder, "other.log"), "ignored\n");
+        });
+
+        assert.deepStrictEqual(listOf(turn), [["kept.log", "changed", 1, 0]]);
+      }),
+  );
+
+  it.effect(
+    "a Project in a subfolder gets its Snapshots while a file beside it is in conflict, and its own conflict is held as the folder has it",
+    () =>
+      Effect.gen(function* () {
+        const top = yield* repository({ "beside.txt": "base\n" });
+        mkdirSync(join(top, "app"));
+        writeFileSync(join(top, "app", "a.txt"), "base\n");
+        gitIn(top, "add", "--all");
+        gitIn(top, "commit", "--quiet", "--message", "Base");
+        gitIn(top, "checkout", "--quiet", "-b", "other");
+        writeFileSync(join(top, "beside.txt"), "other\n");
+        writeFileSync(join(top, "app", "a.txt"), "other\n");
+        gitIn(top, "commit", "--quiet", "--all", "--message", "Other");
+        gitIn(top, "checkout", "--quiet", "main");
+        writeFileSync(join(top, "beside.txt"), "main\n");
+        writeFileSync(join(top, "app", "a.txt"), "main\n");
+        gitIn(top, "commit", "--quiet", "--all", "--message", "Main");
+        assert.throws(() => gitIn(top, "merge", "--quiet", "other"));
+        const folder = join(top, "app");
+
+        const { turn } = yield* turnIn(folder, () => {
+          writeFileSync(join(folder, "a.txt"), "resolved\n");
+        });
+
+        assert.strictEqual(turn?.snapshots?.before._tag, "SnapshotTaken");
+        assert.deepStrictEqual(
+          listOf(turn)?.map(([path, change]) => [path, change]),
+          [["a.txt", "changed"]],
+        );
+      }),
+  );
+
   it.effect("a file whose name holds characters outside ASCII is listed under its name", () =>
     Effect.gen(function* () {
       const name = "Café für 日本 ü.txt";
@@ -1262,10 +1375,10 @@ describe("the Snapshots of a Turn at the edges", () => {
   );
 
   it.effect(
-    "runs no filter's command and writes nothing into `.git/lfs` as it reads the files, also for a filter that is required",
+    "runs no filter's command and writes nothing into `.git/lfs` as it reads the files, keeps a file a filter takes as the index holds it, and reads one of a filter no pathspec can name as it is",
     () =>
       Effect.gen(function* () {
-        const folder = yield* repository(committed);
+        const folder = yield* repository({ ...committed, "tracked.bin": "as committed\n" });
         const marker = join(yield* throwawayFolder("dm-bench-snapshot-filters-"), "ran");
         gitIn(folder, "config", "filter.probe.clean", `echo clean >> "${marker}"; cat`);
         gitIn(folder, "config", "filter.probe.required", "true");
@@ -1277,20 +1390,23 @@ describe("the Snapshots of a Turn at the edges", () => {
           join(folder, ".gitattributes"),
           "*.dat filter=probe\n*.bin filter=lfs\n*.odd filter=with.dots.and=sign\n",
         );
+        const indexBefore = readFileSync(join(folder, ".git", "index"));
 
         const { turn } = yield* turnIn(folder, () => {
           writeFileSync(join(folder, "a.dat"), "probe\n");
           writeFileSync(join(folder, "b.bin"), "large\n");
+          writeFileSync(join(folder, "tracked.bin"), "changed by the Turn\n");
           writeFileSync(join(folder, "c.odd"), "odd\n");
+          writeFileSync(join(folder, "plain.txt"), "plain\n");
         });
 
         assert.strictEqual(existsSync(marker) ? readFileSync(marker, "utf8") : "", "");
         assert.isFalse(existsSync(join(folder, ".git", "lfs")));
         assert.deepStrictEqual(listOf(turn), [
-          ["a.dat", "new", 1, 0],
-          ["b.bin", "new", 1, 0],
           ["c.odd", "new", 1, 0],
+          ["plain.txt", "new", 1, 0],
         ]);
+        assert.isTrue(readFileSync(join(folder, ".git", "index")).equals(indexBefore));
       }),
   );
 
@@ -1320,25 +1436,7 @@ describe("the Snapshots of a Turn at the edges", () => {
     "a Turn cut by the Host's stop gets its second Snapshot and its list at the next start, also of what changed while the Host was stopped",
     () =>
       Effect.gen(function* () {
-        const folder = yield* repository(committed);
-        const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
-        const held = yield* heldSdk(replayRecording(stoppedTurn));
-        const run = yield* Scope.make();
-        const client = yield* connect(yield* hostOn(dataFolder, held.sdk).pipe(Scope.provide(run)));
-        const sessionId = yield* startSession(client, folder, stoppedTurn);
-        const follower = yield* follow(client, sessionId);
-        const [message = ""] = recordedMessages(stoppedTurn);
-        yield* client.SendMessage({
-          sessionId,
-          itemId: SessionItemId.make(randomUUID()),
-          text: message,
-        });
-        yield* held.changing(() => writeFileSync(join(folder, "b.txt"), "bee\ncut\n"));
-        yield* playUntil(follower, streaming);
-        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
-        while (stopping.pollUnsafe() === undefined) {
-          yield* TestClock.adjust("100 millis");
-        }
+        const { dataFolder, folder, sessionId } = yield* cutTurn;
         writeFileSync(join(folder, "n.txt"), "while stopped\n");
 
         const back = yield* connect(yield* hostOn(dataFolder, replayRecording(stoppedTurn)));
@@ -1411,28 +1509,36 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
   );
 
   it.effect(
+    "deleting a Session whose Project, a subfolder of a repository, is gone removes its refs from that repository",
+    () =>
+      Effect.gen(function* () {
+        const top = yield* repository(committed);
+        const folder = join(top, "app");
+        mkdirSync(folder);
+        const client = yield* connect(
+          yield* hostOn(
+            yield* throwawayFolder("dm-bench-snapshot-data-"),
+            replayRecording(plainTextAnswer),
+          ),
+        );
+        yield* snapshottedTurnIn(client, folder);
+        const sessionIds = new Set(benchRefs(top).map((line) => line.split("/")[3] ?? ""));
+        rmSync(folder, { recursive: true });
+
+        for (const sessionId of sessionIds) {
+          yield* client.DeleteSession({ sessionId: SessionId.make(sessionId) });
+        }
+
+        assert.strictEqual(sessionIds.size, 1);
+        assert.deepStrictEqual(benchRefs(top), []);
+      }),
+  );
+
+  it.effect(
     "a Session deleted while its cut Turn's second Snapshot is captured at the next start keeps none of its refs",
     () =>
       Effect.gen(function* () {
-        const folder = yield* repository(committed);
-        const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
-        const held = yield* heldSdk(replayRecording(stoppedTurn));
-        const run = yield* Scope.make();
-        const client = yield* connect(yield* hostOn(dataFolder, held.sdk).pipe(Scope.provide(run)));
-        const sessionId = yield* startSession(client, folder, stoppedTurn);
-        const follower = yield* follow(client, sessionId);
-        const [message = ""] = recordedMessages(stoppedTurn);
-        yield* client.SendMessage({
-          sessionId,
-          itemId: SessionItemId.make(randomUUID()),
-          text: message,
-        });
-        yield* held.changing(() => writeFileSync(join(folder, "b.txt"), "bee\ncut\n"));
-        yield* playUntil(follower, streaming);
-        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
-        while (stopping.pollUnsafe() === undefined) {
-          yield* TestClock.adjust("100 millis");
-        }
+        const { dataFolder, folder, sessionId } = yield* cutTurn;
         // This `git` holds the first `update-ref`, the second Snapshot's, before it runs.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
@@ -1443,11 +1549,9 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
 
         const gone = yield* withGit(holdingGit, (wrapper) =>
           Effect.gen(function* () {
-            for (const pipe of ["told", "go"]) {
-              execFileSync("mkfifo", [join(wrapper, pipe)]);
-            }
+            const gate = yield* gateIn(wrapper);
             const back = yield* connect(yield* hostOn(dataFolder, replayRecording(stoppedTurn)));
-            yield* Effect.promise(() => readFile(join(wrapper, "told"), "utf8"));
+            yield* gate.told;
             const deleting = yield* Effect.forkChild(back.DeleteSession({ sessionId }));
             while (
               Exit.isSuccess(
@@ -1456,7 +1560,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
             ) {
               yield* back.DescribeHost();
             }
-            writeFileSync(join(wrapper, "go"), "go\n");
+            yield* gate.goOn;
             return yield* Fiber.join(deleting).pipe(Effect.exit);
           }),
         );
