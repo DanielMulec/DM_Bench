@@ -39,9 +39,8 @@ const effectNativeRules = [
 const switchedOff = (rules: ReadonlyArray<string>): Rules =>
   Object.fromEntries(rules.map((rule) => [rule, "off" as const]));
 
-// Tests and the files that support them, which no rule on the size and the comments of the
-// product's code covers.
-const testFiles = ["**/*.test.ts", "**/*.test.tsx", "**/test-support/**"];
+const tests = ["**/*.test.ts", "**/*.test.tsx"];
+const testFiles = [...tests, "**/test-support/**"];
 
 export default defineConfig({
   staged: {
@@ -108,7 +107,7 @@ export default defineConfig({
         rules: switchedOff(["dm-bench/no-harness-name"]),
       },
       {
-        files: ["**/*.test.ts", "**/*.test.tsx"],
+        files: tests,
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },
       {
@@ -122,11 +121,15 @@ export default defineConfig({
         files: [...testFiles, "**/vite.config.ts", "scripts/fixtures/**"],
         rules: switchedOff([
           "eslint/max-lines",
-          "dm-bench/restricted-comments",
           "dm-bench/no-use-effect",
           "dm-bench/no-raw-form-controls",
           "dm-bench/token-colours-only",
         ]),
+      },
+      {
+        // The files that support the tests plant nothing, so they keep the rule on comments.
+        files: [...tests, "**/vite.config.ts", "scripts/fixtures/**"],
+        rules: switchedOff(["dm-bench/restricted-comments"]),
       },
       {
         // The shared library that draws Variant A's controls in its tokens.

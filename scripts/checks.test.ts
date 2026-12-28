@@ -903,7 +903,7 @@ describe("the lint", { timeout: 60_000 }, () => {
     expect(reportsOn(output, files.padded)).not.toContain("max-lines");
   });
 
-  it("fails a comment of the product's code that code could say, and passes directives, citations and JSDoc on contracts", () => {
+  it("fails a comment of the product's code or of a test's support file that code could say, and passes directives, citations and JSDoc on contracts", () => {
     const fails = {
       line: "// Counts up.\nexport const count = 1;\n",
       block: "/* Counts up. */\nexport const count = 1;\n",
@@ -922,6 +922,8 @@ describe("the lint", { timeout: 60_000 }, () => {
       header: "/** The planted module. */\nconst count = 1;\nexport const counted = count;\n",
       reexportHeader:
         '/** The planted entry. */\nexport { count } from "./comments-exported.tsx";\n',
+      longJsDoc: "/**\n * One (#52).\n * Two.\n * Three.\n * Four.\n */\nexport const count = 1;\n",
+      longLineRun: "// One (#52).\n// Two.\n// Three.\n// Four.\nexport const count = 1;\n",
     };
     const passes = {
       directive:
@@ -949,14 +951,17 @@ describe("the lint", { timeout: 60_000 }, () => {
         'declare const make: (name: string) => object;\nexport const all = [\n  /** The first. */\n  make("first"),\n];\n',
     };
     const inTest = "packages/core/src/comments.test.ts";
+    const inTestSupport = "programs/window/test-support/comments.ts";
 
     const { output } = lintPlanted({
       ...plantedCases(commentFile, { ...fails, ...passes }),
       [inTest]: "// Counts up.\nexport const count = 1;\n",
+      [inTestSupport]: "// Counts up.\nexport const count = 1;\n",
     });
 
     expectRule(output, "restricted-comments", commentFile, { fails, passes });
     expect(reportsOn(output, inTest)).not.toContain("restricted-comments");
+    expect(reportsOn(output, inTestSupport)).toContain("restricted-comments");
   });
 
   it("fails a raw select, checkbox or radio outside the shared interface library", () => {

@@ -123,14 +123,31 @@ const allowed = (
   return directive.test(comment.value) || run.some((line) => citation.test(line.value));
 };
 
+const longest = 3;
+
+const isBare = (line: string | undefined): boolean => line?.trim().replace(/^\*$/u, "") === "";
+
+const blockLines = (comment: Comment): number => {
+  const lines = comment.value.split("\n");
+  const opener = lines.length > 1 && isBare(lines[0]) ? 1 : 0;
+  const closer = lines.length > 1 && isBare(lines.at(-1)) ? 1 : 0;
+  return lines.length - opener - closer;
+};
+
+const tooLong = (comment: Comment, run: ReadonlyArray<Comment>): boolean => {
+  if (comment.type === "Shebang" || directive.test(comment.value)) {
+    return false;
+  }
+  if (comment.type === "Block") {
+    return blockLines(comment) > longest;
+  }
+  const prose = run.filter((line) => !directive.test(line.value));
+  return prose.length > longest && comment === prose[longest];
+};
+
 /**
- * Code is DM Bench's memory: a comment says only what code cannot. A line comment, or a block
- * comment that is no JSDoc, holds a directive for a tool (a lint switch-off, `/// <reference>`,
- * `@ts-expect-error`, `@vite-ignore`, `#__PURE__`) or cites the outside fact it records: a URL,
- * an ADR or a `#<issue>`, once for a run of line comments on lines one after the other. A JSDoc comment documents an exported declaration, a type declaration,
- * one of their members, or an entry of a list they hold (an object or a call in an array or an
- * argument list), outside every function body and private member; a file's header passes only
- * when it cites its source.
+ * A comment says only what code cannot: a tool's directive, an outside fact with its URL, ADR or
+ * #issue, or JSDoc on a contract outside every function body; it holds at most three lines.
  */
 export const restrictedComments = defineRule({
   meta: {
@@ -143,7 +160,14 @@ export const restrictedComments = defineRule({
       const comments = sourceCode.getAllComments();
       const runs = runsOfLineComments(comments, sourceCode.text);
       for (const comment of comments) {
-        if (allowed(comment, sourceCode, runs.get(comment) ?? [comment])) {
+        const run = runs.get(comment) ?? [comment];
+        if (tooLong(comment, run)) {
+          context.report({
+            loc: comment.loc,
+            message: `A comment holds at most ${longest} lines, and a run of \`//\` lines as many: keep the fact and its source, and say the rest in code.`,
+          });
+        }
+        if (allowed(comment, sourceCode, run)) {
           continue;
         }
         context.report({
