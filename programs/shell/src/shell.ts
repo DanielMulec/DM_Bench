@@ -27,6 +27,7 @@ import {
 import { decideStart } from "./start-decision.ts";
 import type { StartSwitches } from "./start-decision.ts";
 import { startFailureText, startFailureTitle } from "./start-failure.ts";
+import type { StartFailure } from "./start-failure.ts";
 import { commitOfStamp } from "./version-stamp.ts";
 
 const startSwitches = (): StartSwitches => ({
@@ -46,10 +47,13 @@ const reportToStderr = (line: string) => stderr.write(shellLine(line));
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/**
- * Starts the Shell as `decideStart` decides from its command line. It ends with 1 also when the
- * Host it stopped did not end with 0.
- */
+const showStartFailure = (visible: boolean, failure: StartFailure): void => {
+  if (visible) {
+    dialog.showErrorBox(startFailureTitle, startFailureText(failure));
+  }
+};
+
+/** It ends with 1 also when the Host it stopped did not end with 0. */
 export const runShell = (paths: ShellParts, version: string): void => {
   app.setAboutPanelOptions({ applicationVersion: version, version: commitOfStamp(version) ?? "" });
   const decided = decideStart({
@@ -59,6 +63,12 @@ export const runShell = (paths: ShellParts, version: string): void => {
   });
   if (decided._tag === "Refused") {
     reportToStderr(decided.reason);
+    showStartFailure(decided.visible, {
+      reason: decided.reason,
+      lastWords: undefined,
+      version,
+      log: undefined,
+    });
     process.exit(2);
   }
   const { dataFolder, debuggingPort, visible } = decided;
@@ -72,12 +82,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
   } catch (error) {
     const reason = `The Data Folder ${dataFolder} could not be made: ${reasonOf(error)}`;
     reportToStderr(reason);
-    if (visible) {
-      dialog.showErrorBox(
-        startFailureTitle,
-        startFailureText({ reason, lastWords: undefined, version, log: undefined }),
-      );
-    }
+    showStartFailure(visible, { reason, lastWords: undefined, version, log: undefined });
     process.exit(1);
   }
   // The single instance lock is per `userData` folder:
@@ -95,11 +100,21 @@ export const runShell = (paths: ShellParts, version: string): void => {
     log.write(written);
   };
   report(`DM Bench ${version} starts on ${dataFolder}, process ${process.pid}.`);
+  for (const problem of log.startProblems) {
+    report(problem);
+  }
   secureShell();
   protocol.registerSchemesAsPrivileged([interfaceSchemeSettings]);
-  rmSync(debuggingPortFile, { force: true });
-  rmSync(chromiumPortFile, { force: true });
   if (debuggingPort !== null) {
+    try {
+      rmSync(debuggingPortFile, { force: true });
+      rmSync(chromiumPortFile, { force: true });
+    } catch (error) {
+      const reason = `The debugging port's files could not be removed: ${reasonOf(error)}`;
+      report(reason);
+      showStartFailure(visible, { reason, lastWords: undefined, version, log: log.file });
+      process.exit(1);
+    }
     app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));
   }
   if (!visible) {
@@ -111,18 +126,32 @@ export const runShell = (paths: ShellParts, version: string): void => {
   let runningHost: HostProcess | null = null;
   let hostReady = false;
   let hostStopping = false;
+  let shownWindow: BrowserWindow | null = null;
+  let frontAsked = false;
+  const bringBack = () => {
+    if (!visible) {
+      return;
+    }
+    if (shownWindow === null) {
+      frontAsked = true;
+      return;
+    }
+    bringToFront(shownWindow);
+  };
+  app.on("activate", bringBack);
+  app.on("second-instance", bringBack);
   app.on("before-quit", () => {
     quitting = true;
   });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => app.quit());
   }
-  const quitAsFailed = (reason: string, failureText?: string) => {
+  const quitAsFailed = (reason: string, failure?: StartFailure) => {
     if (!failed) {
       failed = true;
       report(reason);
-      if (failureText !== undefined && visible) {
-        dialog.showErrorBox(startFailureTitle, failureText);
+      if (failure !== undefined) {
+        showStartFailure(visible, failure);
       }
     }
     app.quit();
@@ -140,7 +169,9 @@ export const runShell = (paths: ShellParts, version: string): void => {
       stopTheHostOnceThenQuit(runningHost);
       return;
     }
-    rmSync(debuggingPortFile, { force: true });
+    if (debuggingPort !== null) {
+      rmSync(debuggingPortFile, { force: true });
+    }
     if (failed) {
       event.preventDefault();
       app.exit(1);
@@ -231,15 +262,15 @@ export const runShell = (paths: ShellParts, version: string): void => {
         window.hide();
       }
     });
-    const bringBack = () => {
-      if (visible) {
-        bringToFront(window);
-      }
-    };
-    app.on("activate", bringBack);
-    app.on("second-instance", bringBack);
     if (visible) {
-      window.once("ready-to-show", () => window.show());
+      window.once("ready-to-show", () => {
+        shownWindow = window;
+        if (frontAsked) {
+          bringToFront(window);
+        } else {
+          window.show();
+        }
+      });
     }
     await window.loadURL(interfaceUrl);
   };
@@ -250,10 +281,11 @@ export const runShell = (paths: ShellParts, version: string): void => {
     .then(startShell)
     .catch((error: unknown) => {
       const reason = reasonOf(error);
+      if (quitting) {
+        report(`the start ended with the quit: ${reason}`);
+        return;
+      }
       const lastWords = isHostEndedEarly(error) ? error.lastWords : undefined;
-      quitAsFailed(
-        reason,
-        quitting ? undefined : startFailureText({ reason, lastWords, version, log: log.file }),
-      );
+      quitAsFailed(reason, { reason, lastWords, version, log: log.file });
     });
 };

@@ -6,7 +6,8 @@ export interface HostProcess {
   /** The address the Host gives out, such as `ws://127.0.0.1:4100/connection`. Fails when
    * the Host ended before it gave one out. */
   readonly address: Promise<string>;
-  /** Settles with the Host's exit code when its process has ended, for any reason. */
+  /** Settles with the Host's exit code when its process has ended, for any reason, and its
+   * output is read or a limited time has passed. */
   readonly ended: Promise<number | null>;
   /** Tells the Host to stop, also while it is still starting, and settles when its process
    * has ended. */
@@ -80,14 +81,17 @@ export const startHostProcess = (start: HostStart): HostProcess => {
       detached: true,
     },
   );
-  const ended = new Promise<number | null>((settle) => {
+  const exited = new Promise<number | null>((settle) => {
     child.once("exit", (code) => settle(code));
     child.once("error", () => settle(null));
   });
-
   const outputRead = new Promise<void>((settle) => {
     child.once("close", () => settle());
     child.once("error", () => settle());
+  });
+  const ended = exited.then(async (code) => {
+    await Promise.race([outputRead, sleep(lastOutputWaitMilliseconds, undefined, { ref: false })]);
+    return code;
   });
   let beforeAddress: {
     printed: Buffer;
@@ -115,21 +119,20 @@ export const startHostProcess = (start: HostStart): HostProcess => {
         resolve(url);
       }
     });
-    void ended.then(async (code) => {
-      if (beforeAddress === null) {
-        return;
+    void exited.then(() => {
+      if (beforeAddress !== null) {
+        beforeAddress.exited = true;
       }
-      beforeAddress.exited = true;
-      await Promise.race([
-        outputRead,
-        sleep(lastOutputWaitMilliseconds, undefined, { ref: false }),
-      ]);
-      reject(
-        new HostEndedEarly(
-          code,
-          lastNonEmptyLinesOf(beforeAddress.printed.toString(), lastWordsLines),
-        ),
-      );
+    });
+    void ended.then((code) => {
+      if (beforeAddress !== null) {
+        reject(
+          new HostEndedEarly(
+            code,
+            lastNonEmptyLinesOf(beforeAddress.printed.toString(), lastWordsLines),
+          ),
+        );
+      }
     });
   });
   child.stderr.on("data", (chunk: Buffer) => printed(chunk, stderr));

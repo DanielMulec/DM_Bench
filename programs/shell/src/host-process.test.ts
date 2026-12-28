@@ -21,21 +21,21 @@ describe("the Host's process", () => {
   let folder = "";
   let logged: Array<string> = [];
   let started: Array<HostProcess> = [];
-  let leftChild: string | undefined;
+  let descendantPidFile: string | undefined;
 
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "dm-bench-host-process-"));
     logged = [];
     started = [];
-    leftChild = undefined;
+    descendantPidFile = undefined;
   });
 
   afterEach(async () => {
     try {
       await Promise.all(started.map((host) => host.stop()));
-      if (leftChild !== undefined) {
+      if (descendantPidFile !== undefined) {
         try {
-          process.kill(Number(readFileSync(leftChild, "utf8")), "SIGKILL");
+          process.kill(Number(readFileSync(descendantPidFile, "utf8")), "SIGKILL");
         } catch {
           // It has ended by itself.
         }
@@ -79,7 +79,7 @@ describe("the Host's process", () => {
     expect(logged.join("")).toContain("line 0\n");
   });
 
-  it("gives out the address it prints, and logs what it prints after", async () => {
+  it("gives out the address it prints, and has logged what it printed last when it is stopped", async () => {
     const host = startProgram(
       [
         `process.stdout.write(${JSON.stringify(addressLine)});`,
@@ -90,7 +90,8 @@ describe("the Host's process", () => {
 
     await expect(host.address).resolves.toBe("ws://127.0.0.1:4100/connection");
     await host.stop();
-    await expect.poll(() => logged.join(""), { timeout: 5000 }).toContain("stopped\n");
+
+    expect(logged.join("")).toContain("stopped\n");
   });
 
   it("is stopped while it still starts, and its address fails", async () => {
@@ -111,7 +112,7 @@ describe("the Host's process", () => {
   });
 
   it("gives out no address it printed after it ended, and waits for its output a bounded time", async () => {
-    leftChild = join(folder, "left-child-pid");
+    descendantPidFile = join(folder, "left-child-pid");
     const host = startProgram(
       [
         'import { spawn } from "node:child_process";',
@@ -120,7 +121,7 @@ describe("the Host's process", () => {
         '  stdio: ["ignore", "inherit", "inherit"],',
         "  detached: true,",
         "});",
-        `writeFileSync(${JSON.stringify(leftChild)}, String(child.pid));`,
+        `writeFileSync(${JSON.stringify(descendantPidFile)}, String(child.pid));`,
         "child.unref();",
         "process.exitCode = 1;",
       ].join("\n"),

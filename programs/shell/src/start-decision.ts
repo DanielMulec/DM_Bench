@@ -10,7 +10,12 @@ export interface StartSwitches {
 }
 
 export type StartDecision =
-  | { readonly _tag: "Refused"; readonly reason: string }
+  | {
+      readonly _tag: "Refused";
+      readonly reason: string;
+      /** Whether the Window would have shown, so that the refusal shows in a box. */
+      readonly visible: boolean;
+    }
   | {
       readonly _tag: "Start";
       readonly dataFolder: string;
@@ -23,14 +28,14 @@ const installedDataFolder = ".dmbench";
 
 const portValue = /^\d{1,5}$/u;
 
-const refused = (reason: string): StartDecision => ({ _tag: "Refused", reason });
-
 export const decideStart = (given: {
   readonly packaged: boolean;
   readonly home: string;
   readonly switches: StartSwitches;
 }): StartDecision => {
   const { home, packaged, switches } = given;
+  const visible = !switches.hidden && (packaged || switches.visible);
+  const refused = (reason: string): StartDecision => ({ _tag: "Refused", reason, visible });
   const named = switches.dataFolder;
   if (named !== undefined && !isAbsolute(named)) {
     return refused(`--data-folder names no absolute path: "${named}".`);
@@ -51,7 +56,7 @@ export const decideStart = (given: {
   return {
     _tag: "Start",
     dataFolder: named ?? join(home, installedDataFolder),
-    visible: !switches.hidden && (packaged || switches.visible),
+    visible,
     debuggingPort: askedPort === undefined ? defaultPort : Number(askedPort),
   };
 };

@@ -73,7 +73,11 @@ describe("a start of a packaged Shell", () => {
             debuggingPort: undefined,
           },
         }),
-      ).toMatchObject({ _tag: "Refused", reason: expect.stringContaining("home folder") });
+      ).toEqual({
+        _tag: "Refused",
+        reason: expect.stringContaining("home folder"),
+        visible: true,
+      });
     }
   });
 });
@@ -101,6 +105,7 @@ describe("a start of a Shell from a checkout", () => {
       ).toEqual({
         _tag: "Refused",
         reason: "name the Data Folder with --data-folder=<absolute path>.",
+        visible: switches.visible && !switches.hidden,
       });
     },
   );
@@ -123,6 +128,7 @@ describe("a switch's value", () => {
       ).toEqual({
         _tag: "Refused",
         reason: `--data-folder names no absolute path: "${dataFolder}".`,
+        visible: packaged,
       });
     },
   );
@@ -141,6 +147,7 @@ describe("a switch's value", () => {
     ).toEqual({
       _tag: "Refused",
       reason: `--remote-debugging-port names no port from 0 to 65535: "${port}".`,
+      visible: packaged,
     });
   });
 });
