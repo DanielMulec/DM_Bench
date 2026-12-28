@@ -8,7 +8,6 @@ export interface ShellParts {
   readonly interfaceBuild: string;
 }
 
-/** The files of the built app, all in one folder: the Shell's bundle and the three parts beside it. */
 export const builtAppFiles = {
   shell: "shell.mjs",
   hostProgram: "host.mjs",

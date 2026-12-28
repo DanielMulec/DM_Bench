@@ -45,11 +45,6 @@ export const signInCommand = "claude auth login";
 /** Claude Code's setting of the days it keeps its conversations; DM Bench never changes it. */
 export const conversationRetentionSetting = "cleanupPeriodDays";
 
-/** The environment under which Claude Code keeps its own files, `.claude.json` among them, in `folder`. */
-export const ownFilesIn = (folder: string): Readonly<Record<string, string>> => ({
-  CLAUDE_CONFIG_DIR: folder,
-});
-
 /**
  * How long Claude Code is given to end a Turn the user stopped, and to answer the stop of one of
  * its tasks; after it, the Turn ends as interrupted all the same, and a task stays as Claude

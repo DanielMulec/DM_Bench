@@ -152,9 +152,10 @@ describe("the Host program", () => {
         assert.deepStrictEqual(savedBefore, [1, 2, 3, 4, 5]);
         assert.isNull(described.harness);
         const whole = Option.getOrThrow(opened);
-        assert.strictEqual(whole._tag, "WholeSession");
-        const contents =
-          whole._tag === "WholeSession" ? whole.items.map((item) => item.content) : [];
+        if (whole._tag !== "WholeSession") {
+          return assert.fail(`The Session opened with ${whole._tag}`);
+        }
+        const contents = whole.items.map((item) => item.content);
         assert.deepStrictEqual(
           contents.flatMap((content) => (content._tag === "UserMessage" ? [content.text] : [])),
           [recordedMessage(plainTextAnswer)],

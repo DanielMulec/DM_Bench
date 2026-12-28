@@ -31,10 +31,12 @@ import type { Browser, Page } from "playwright";
 
 import {
   followTree,
+  identityOf,
   killAndConfirm,
   readProcesses,
   stillRunning,
 } from "./launch-test/processes.ts";
+import type { SeenProcess } from "./launch-test/processes.ts";
 
 const stepLimitMillis = 60_000;
 const afterKillLimitMillis = 10_000;
@@ -64,7 +66,10 @@ const isExecutableFile = (path: string): boolean => {
 };
 
 const isAppFolder = (path: string): boolean =>
-  existsSync(path) && statSync(path).isDirectory() && existsSync(join(path, "package.json"));
+  existsSync(path) &&
+  statSync(path).isDirectory() &&
+  existsSync(join(path, "package.json")) &&
+  statSync(join(path, "package.json")).isFile();
 
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -161,6 +166,10 @@ const startShell = async (): Promise<Started> => {
       shell.once("exit", (code, signal) => settle({ code, signal }));
     });
     shell.on("error", () => undefined);
+    if (shell.pid !== undefined) {
+      const pid = shell.pid;
+      tree = followTree(pid, () => !hasEnded(shell));
+    }
     await once(shell, "spawn");
     return { shell, ended };
   } finally {
@@ -176,7 +185,7 @@ const waitFor = async <A>(shell: ChildProcess, found: () => A | undefined): Prom
       return result;
     }
     if (hasEnded(shell)) {
-      throw new Error(`the app ended with ${shell.exitCode ?? shell.signalCode}`);
+      throw new Error(`the Shell ended with ${shell.exitCode ?? shell.signalCode}`);
     }
     if (performance.now() > deadline) {
       throw new Error(`not within ${stepLimitMillis / 1000} seconds`);
@@ -210,41 +219,115 @@ const quit = async ({ ended, shell }: Started) => {
   }
 };
 
-const noProcessLeft = async (tree: ReturnType<typeof followTree>) => {
+const noProcessLeft = async (followed: ReturnType<typeof followTree>) => {
   const deadline = performance.now() + stepLimitMillis;
-  let left = stillRunning(await readProcesses(), tree.seen);
+  let left: ReadonlyArray<SeenProcess> = [...followed.seen.values()];
+  let unread: string | undefined;
   while (left.length > 0 && performance.now() < deadline) {
-    await sleep(pollMillis);
-    left = stillRunning(await readProcesses(), tree.seen);
+    try {
+      left = stillRunning(await readProcesses(deadline - performance.now()), followed.seen);
+      unread = undefined;
+    } catch (error) {
+      unread = reasonOf(error);
+    }
+    if (left.length > 0) {
+      await sleep(pollMillis);
+    }
   }
   if (left.length > 0) {
-    const survivors = await killAndConfirm(left, afterKillLimitMillis);
-    throw new Error(
-      `left running: ${left.map(({ command, pid }) => `${pid} ${command}`).join("; ")}; ` +
-        (survivors.length === 0 ? "killed" : `still running after SIGKILL: ${survivors.length}`),
+    const targets = new Map(left.map((one) => [identityOf(one), one]));
+    const { errors, running } = await killAndConfirm(
+      targets,
+      performance.now() + afterKillLimitMillis,
     );
+    throw new Error(
+      `${unread === undefined ? "left running" : `not confirmed ended (${unread})`}: ` +
+        `${left.map(({ command, pid }) => `${pid} ${command}`).join("; ")}; ` +
+        (running.length === 0 ? "killed" : `still running after SIGKILL: ${running.length}`) +
+        (errors.length === 0 ? "" : `; ${errors.join("; ")}`),
+    );
+  }
+  if (!followed.rootSeen()) {
+    throw new Error("the Shell's own process was never seen, so its children cannot be told");
   }
 };
 
 let started: Started | undefined;
 let tree: ReturnType<typeof followTree> | undefined;
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.once(signal, () => {
-    stderr.write(`The launch test was stopped by ${signal}; it ends what it started.\n`);
-    if (started !== undefined && !hasEnded(started.shell)) {
-      started.shell.kill("SIGKILL");
+let browser: Browser | undefined;
+let page: Page | undefined;
+let screenshotNote = "no screenshot: no page was attached";
+
+const takeScreenshot = async (window: Page) => {
+  try {
+    await window.screenshot({ path: screenshot, timeout: shortLimitMillis });
+    screenshotNote = `the screenshot ${screenshot}`;
+  } catch (error) {
+    screenshotNote = `no screenshot: taking it failed: ${reasonOf(error)}`;
+  }
+};
+
+const endEverything = async () => {
+  if (page !== undefined) {
+    await takeScreenshot(page);
+  }
+  const quitting = started;
+  if (quitting !== undefined) {
+    await step("quitting", () => quit(quitting));
+  }
+  const followed = tree;
+  if (followed !== undefined) {
+    await step("leaving no process", () => noProcessLeft(followed));
+    await followed.stop();
+    const failure = followed.failure();
+    if (failure !== undefined) {
+      failures.push({ step: "following the Shell's processes", reason: failure });
     }
-    void killAndConfirm([...(tree?.seen.values() ?? [])], afterKillLimitMillis)
-      .catch(() => [])
-      .then(() => {
-        stderr.write(`Kept: ${runFolder}\n`);
-        process.exit(128 + osConstants.signals[signal]);
-      });
+  }
+  await withinLimit(browser?.close().catch(() => undefined) ?? Promise.resolve(), shortLimitMillis);
+};
+let ending: Promise<void> | undefined;
+const endOnce = () => {
+  ending ??= endEverything();
+  return ending;
+};
+
+let reported = false;
+const report = () => {
+  if (reported) {
+    return;
+  }
+  reported = true;
+  if (failures.length === 0) {
+    rmSync(runFolder, { recursive: true, force: true });
+    stdout.write(
+      "The launch test passed: the built app listed and opened the prepared Session, and quit " +
+        `with none of its ${tree?.seen.size ?? 0} processes left.\n`,
+    );
+    return;
+  }
+  const logNote = existsSync(log) ? `the log ${log}` : "no log: the Shell never started";
+  const lastLines = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-30) : [];
+  stderr.write(
+    `${failures.map(({ reason, step: name }) => `The launch test failed at "${name}": ${reason}\n`).join("")}` +
+      `Kept: the Data Folder ${dataFolder}, ${logNote}, ${screenshotNote}.\n` +
+      `The log's last lines:\n${lastLines.join("\n")}\n`,
+  );
+  process.exitCode = 1;
+};
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    if (ending === undefined) {
+      failures.push({ step: "running", reason: `stopped by ${signal}` });
+    }
+    void endOnce().then(() => {
+      report();
+      process.exit(128 + osConstants.signals[signal]);
+    });
   });
 }
 
-let browser: Browser | undefined;
-let page: Page | undefined;
 let current = "preparing the Data Folder";
 try {
   mkdirSync(dataFolder, { mode: 0o700 });
@@ -257,10 +340,6 @@ try {
   current = "starting the app";
   started = await startShell();
   const { shell } = started;
-  if (shell.pid === undefined) {
-    throw new Error("the app has no process id");
-  }
-  tree = followTree(shell.pid);
   current = "reading the debugging port";
   const port = await waitFor(shell, debuggingPort);
   current = "attaching to the Window's page";
@@ -282,23 +361,11 @@ try {
     .getByRole("heading", { name: prepared.answerHeading, exact: true })
     .waitFor({ timeout: stepLimitMillis });
 } catch (error) {
-  failures.push({ step: current, reason: reasonOf(error) });
-}
-await page?.screenshot({ path: screenshot, timeout: shortLimitMillis }).catch(() => undefined);
-const quitting = started;
-if (quitting !== undefined) {
-  await step("quitting", () => quit(quitting));
-}
-await tree?.stop();
-const followed = tree;
-if (followed !== undefined) {
-  await step("leaving no process", () => noProcessLeft(followed));
-  const failure = followed.failure();
-  if (failure !== undefined) {
-    failures.push({ step: "following the app's processes", reason: failure });
+  if (ending === undefined) {
+    failures.push({ step: current, reason: reasonOf(error) });
   }
 }
-await withinLimit(browser?.close().catch(() => undefined) ?? Promise.resolve(), shortLimitMillis);
+await endOnce();
 if (failures.length === 0) {
   await step("bringing the prepared data up to date", async () => {
     const saved = JSON.stringify(migrationsSaved());
@@ -308,20 +375,4 @@ if (failures.length === 0) {
     }
   });
 }
-
-if (failures.length === 0) {
-  rmSync(runFolder, { recursive: true, force: true });
-  stdout.write(
-    "The launch test passed: the built app listed and opened the prepared Session, and quit " +
-      `with none of its ${tree?.seen.size ?? 0} processes left.\n`,
-  );
-} else {
-  const lastLines = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-30) : [];
-  stderr.write(
-    `${failures.map(({ reason, step: name }) => `The launch test failed at "${name}": ${reason}\n`).join("")}` +
-      `Kept: the Data Folder ${dataFolder}, the log ${log}, ` +
-      `${existsSync(screenshot) ? `the screenshot ${screenshot}` : "no screenshot: no page was attached"}.\n` +
-      `The log's last lines:\n${lastLines.join("\n")}\n`,
-  );
-  process.exitCode = 1;
-}
+report();

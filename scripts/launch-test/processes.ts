@@ -21,8 +21,10 @@ const pollMillis = 100;
 const rowPattern =
   /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s(.*))?$/u;
 
-/** The key of a process in a map of seen ones. */
 export const identityOf = ({ pid, started }: SeenProcess): string => `${pid} ${started}`;
+
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 const rowOf = (line: string): ProcessRow => {
   const [, pid, parent, state, started, command] = rowPattern.exec(line) ?? [];
@@ -34,15 +36,20 @@ const rowOf = (line: string): ProcessRow => {
     parent: Number(parent),
     zombie: state.startsWith("Z"),
     started: started.replaceAll(/\s+/gu, " "),
-    command: command ?? "",
+    command: (command ?? "").trim(),
   };
 };
 
-/** Every process of the machine now. Fails when `ps` fails, takes too long or prints a line it cannot read. */
-export const readProcesses = async (): Promise<ReadonlyArray<ProcessRow>> => {
+/**
+ * Every process of the machine now, read within `limitMillis`. Fails when `ps` fails, takes
+ * longer or prints a line it cannot read.
+ */
+export const readProcesses = async (
+  limitMillis = psLimitMillis,
+): Promise<ReadonlyArray<ProcessRow>> => {
   const { stdout } = await run("ps", ["-A", "-o", "pid=,ppid=,stat=,lstart=,command="], {
     env: { ...process.env, LC_ALL: "C" },
-    timeout: psLimitMillis,
+    timeout: Math.ceil(Math.max(1, Math.min(limitMillis, psLimitMillis))),
     killSignal: "SIGKILL",
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -57,13 +64,13 @@ export const readProcesses = async (): Promise<ReadonlyArray<ProcessRow>> => {
 };
 
 /**
- * Adds to `seen` the root and every process below it or below a process seen before. A process
- * whose parent ended gets another parent:
+ * Adds to `seen` the root, when named, and every process below it or below a process seen
+ * before. A process whose parent ended gets another parent:
  * https://pubs.opengroup.org/onlinepubs/9799919799/functions/_exit.html
  */
 export const addDescendants = (
   rows: ReadonlyArray<ProcessRow>,
-  root: number,
+  root: number | undefined,
   seen: Map<string, SeenProcess>,
 ): void => {
   const rootRow = rows.find(({ pid }) => pid === root);
@@ -93,50 +100,75 @@ export const stillRunning = (
 const hasEndedAlready = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "ESRCH";
 
-/**
- * Kills each of `left` that still runs as the process that was seen, and waits up to
- * `limitMillis` for them to end; the ones that still run then.
- */
-export const killAndConfirm = async (
-  left: ReadonlyArray<SeenProcess>,
-  limitMillis: number,
-): Promise<ReadonlyArray<SeenProcess>> => {
-  const targets = new Map(left.map((one) => [identityOf(one), one]));
-  for (const { pid } of stillRunning(await readProcesses(), targets)) {
+const killEach = (targets: ReadonlyArray<SeenProcess>): ReadonlyArray<string> =>
+  targets.flatMap(({ pid }) => {
     try {
       process.kill(pid, "SIGKILL");
+      return [];
     } catch (error) {
-      if (!hasEndedAlready(error)) {
-        throw error;
+      return hasEndedAlready(error) ? [] : [`killing ${pid}: ${reasonOf(error)}`];
+    }
+  });
+
+/** What was still running at the deadline, and each reading or killing that failed. */
+export interface Unconfirmed {
+  readonly running: ReadonlyArray<SeenProcess>;
+  readonly errors: ReadonlyArray<string>;
+}
+
+/**
+ * Until `deadline` (of `performance.now()`): kills each of `targets` that still runs as the
+ * process that was seen, and reads again until none runs. A failed reading is tried again.
+ */
+export const killAndConfirm = async (
+  targets: ReadonlyMap<string, SeenProcess>,
+  deadline: number,
+): Promise<Unconfirmed> => {
+  const errors = new Set<string>();
+  let running: ReadonlyArray<SeenProcess> = [...targets.values()];
+  let killed = false;
+  while (running.length > 0 && performance.now() < deadline) {
+    try {
+      running = stillRunning(await readProcesses(deadline - performance.now()), targets);
+    } catch (error) {
+      errors.add(`reading the processes: ${reasonOf(error)}`);
+      await sleep(pollMillis);
+      continue;
+    }
+    if (!killed) {
+      killed = true;
+      for (const error of killEach(running)) {
+        errors.add(error);
       }
+    } else if (running.length > 0) {
+      await sleep(pollMillis);
     }
   }
-  const deadline = performance.now() + limitMillis;
-  let running = stillRunning(await readProcesses(), targets);
-  while (running.length > 0 && performance.now() < deadline) {
-    await sleep(pollMillis);
-    running = stillRunning(await readProcesses(), targets);
-  }
-  return running;
+  return { running, errors: [...errors] };
 };
 
-/** Follows the processes below `root` from now on, until `stop`; a failed reading is kept. */
-export const followTree = (root: number) => {
+/**
+ * Follows the processes below `root` from now on, until `stop`. The root counts only from a
+ * reading begun while `rootUnreaped` holds, so that its id is not yet free for another process.
+ */
+export const followTree = (root: number, rootUnreaped: () => boolean) => {
   const seen = new Map<string, SeenProcess>();
   let failure: string | undefined;
   let following = true;
   const reading = (async () => {
     while (following) {
+      const rootStill = rootUnreaped();
       try {
-        addDescendants(await readProcesses(), root, seen);
+        addDescendants(await readProcesses(), rootStill ? root : undefined, seen);
       } catch (error) {
-        failure ??= error instanceof Error ? error.message : String(error);
+        failure ??= reasonOf(error);
       }
       await sleep(pollMillis);
     }
   })();
   return {
     seen,
+    rootSeen: () => [...seen.values()].some(({ pid }) => pid === root),
     failure: () => failure,
     stop: async () => {
       following = false;
