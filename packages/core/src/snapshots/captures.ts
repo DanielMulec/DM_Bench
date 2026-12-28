@@ -13,7 +13,7 @@ import { makeTimeoutStreaks } from "./timeouts.ts";
 // A Turn waits for its first Snapshot 5 seconds at most, and a capture may finish in the
 // background within a minute (#63).
 const firstWaitsAtMost = Duration.seconds(5);
-const captureRunsAtMost = Duration.toMillis(Duration.minutes(1));
+const captureRunsAtMost = Duration.minutes(1);
 
 const physicalPathOf = (folder: string): string => {
   try {
@@ -26,7 +26,11 @@ const physicalPathOf = (folder: string): string => {
 // Git finds a repository from a folder by looking for `.git` in it and in each folder above it
 // (https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES).
 const topOfRepositoryAt = (folder: string): string | undefined => {
-  for (let at = folder; ; at = dirname(at)) {
+  let at = folder;
+  while (!existsSync(at) && dirname(at) !== at) {
+    at = dirname(at);
+  }
+  for (at = physicalPathOf(at); ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) {
       return at;
     }
@@ -66,17 +70,21 @@ interface Publishing {
 }
 
 const published = (place: SnapshotPlace, commit: string, publishing: Publishing) =>
-  Effect.gen(function* () {
-    if (!(yield* publishing.begin)) {
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      if (!(yield* publishing.begin)) {
+        return Option.none<SnapshotOutcome>();
+      }
+      yield* restore(pointRefAt(place, commit)).pipe(
+        Effect.onError(() => Effect.ignore(dropRefAt(place, commit))),
+      );
+      if (yield* publishing.keep) {
+        return Option.some<SnapshotOutcome>(new SnapshotTaken({ commit }));
+      }
+      yield* dropRefAt(place, commit);
       return Option.none<SnapshotOutcome>();
-    }
-    yield* pointRefAt(place, commit);
-    if (yield* publishing.keep) {
-      return Option.some<SnapshotOutcome>(new SnapshotTaken({ commit }));
-    }
-    yield* dropRefAt(place, commit);
-    return Option.none<SnapshotOutcome>();
-  });
+    }),
+  );
 
 /**
  * The captures of Working Folders and the removal of a deleted Session's refs, one at a time in
@@ -95,35 +103,32 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     return made;
   };
 
-  const captured = Effect.fnUntraced(function* (
+  const captured = (
     place: SnapshotPlace,
     physical: string,
     publishing: Publishing,
-  ) {
-    const asked = yield* Clock.currentTimeMillis;
-    return yield* permitFor(physical).withPermit(
-      Effect.gen(function* () {
-        const left = asked + captureRunsAtMost - (yield* Clock.currentTimeMillis);
-        if (left <= 0) {
-          return yield* ranAMinute;
-        }
-        const commit = yield* commitOf(place, indexFolder).pipe(
-          Effect.timeoutOrElse({ duration: Duration.millis(left), orElse: () => ranAMinute }),
-        );
-        return yield* Effect.uninterruptible(published(place, commit, publishing));
-      }).pipe(
-        Effect.tapError(logFailure),
-        Effect.catch((error) => Effect.succeedSome(noSnapshotFor(error))),
+    after: Effect.Effect<void>,
+  ): Effect.Effect<Option.Option<SnapshotOutcome>> =>
+    Effect.andThen(
+      after,
+      permitFor(physical).withPermit(
+        Effect.flatMap(commitOf(place, indexFolder), (commit) =>
+          published(place, commit, publishing),
+        ),
       ),
+    ).pipe(
+      Effect.timeoutOrElse({ duration: captureRunsAtMost, orElse: () => Effect.fail(ranAMinute) }),
+      Effect.tapError(logFailure),
+      Effect.catch((error) => Effect.succeedSome(noSnapshotFor(error))),
     );
-  });
 
   const captureFirst = Effect.fnUntraced(function* (
     place: SnapshotPlace,
     physical: string,
     wanted: Effect.Effect<boolean>,
+    after: Effect.Effect<void>,
   ) {
-    if (streaks.paused(physical, yield* Clock.currentTimeMillis)) {
+    if (!streaks.mayTry(physical, yield* Clock.currentTimeMillis)) {
       yield* Effect.logInfo("No first Snapshot tried: the folder's last ones timed out.", {
         folder: place.folder,
       });
@@ -145,7 +150,10 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       }
       return claim === "gaveUp";
     });
-    const capturing = yield* Effect.forkIn(captured(place, physical, publishing), background);
+    const capturing = yield* Effect.forkIn(
+      captured(place, physical, publishing, after),
+      background,
+    );
     const waited = yield* Fiber.join(capturing).pipe(
       Effect.timeoutOption(firstWaitsAtMost),
       Effect.onInterrupt(() => Effect.asVoid(givenUp)),
@@ -168,11 +176,12 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
   const capture = (
     place: SnapshotPlace,
     wanted: Effect.Effect<boolean>,
+    after: Effect.Effect<void> = Effect.void,
   ): Effect.Effect<Option.Option<SnapshotOutcome>> => {
     const physical = physicalPathOf(place.folder);
     return place.side === "before"
-      ? captureFirst(place, physical, wanted)
-      : captured(place, physical, { begin: wanted, keep: Effect.succeed(true) });
+      ? captureFirst(place, physical, wanted, after)
+      : captured(place, physical, { begin: wanted, keep: Effect.succeed(true) }, after);
   };
 
   const removeSnapshotsOf = (folder: string, sessionId: SessionId) => {

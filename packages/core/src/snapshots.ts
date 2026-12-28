@@ -81,15 +81,17 @@ export class Snapshots extends Context.Service<
      * Captures the Working Folder now, or tells why there is no Snapshot of it; none when
      * `wanted`, asked under the folder's permit once the capture is done, no longer holds, as
      * for a Turn whose Session was deleted, since a removal of refs takes that permit too. A
-     * capture runs a minute at most from the moment it is asked for. A first Snapshot, of a
-     * Turn's side before, is waited for 5 seconds at most, and once its ref is kept no longer;
-     * one not done by then goes on in the background, so that its objects are there for the
-     * next, and keeps no ref, and the Turn has none. After two such timeouts in a row in one
+     * capture begins once `after` is done, and runs a minute at most from the moment it is asked
+     * for, its wait for `after` and for the permit among it; a ref it was writing when it ran
+     * out is removed again. A first Snapshot, of a Turn's side before, is waited for 5 seconds
+     * at most, `after` among them; one not done by then goes on in the background, so that its
+     * objects are there for the next, and keeps no ref, and the Turn has none. After two such timeouts in a row in one
      * folder, no first Snapshot is tried there for 5 minutes, and then one.
      */
     readonly capture: (
       place: SnapshotPlace,
       wanted: Effect.Effect<boolean>,
+      after?: Effect.Effect<void>,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>>;
     /**
      * Removes the refs of the Session's Snapshots from the folder's repository, found as Git

@@ -57,6 +57,7 @@ import { recordedMessages, recordedSettings, replayRecording } from "./recording
 const access = Redacted.make("the-windows-access-for-this-test");
 const plainTextAnswer = "plain-text-answer";
 const stoppedTurn = "stopped-turn";
+const secondTurn = "second-turn";
 const failingTurn = "failing-turn";
 
 const throwawayFolder = (prefix: string) =>
@@ -1235,6 +1236,60 @@ describe("the Snapshots of a Turn at the edges", () => {
   );
 
   it.effect(
+    "the next Turn in the Session waits for the Turn before's slow second Snapshot within its own 5 seconds, and starts without one at the limit",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        // This `git` holds the second `update-ref`, the first Turn's second Snapshot's.
+        const holdingGit = [
+          `case " $* " in *" update-ref "*)`,
+          `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+          `  : > "$folder/first";;`,
+          `esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+        const noted = noteQueryStarts(replayRecording(secondTurn));
+        const [first = "", second = ""] = recordedMessages(secondTurn);
+
+        const { sentAt, turns } = yield* withGit(holdingGit, (wrapper) =>
+          Effect.gen(function* () {
+            const gate = yield* gateIn(wrapper);
+            const client = yield* connect(
+              yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), noted.sdk),
+            );
+            const sessionId = yield* startSession(client, folder, secondTurn);
+            const follower = yield* follow(client, sessionId);
+            yield* sendWaitingForSnapshot(client, sessionId, folder, first);
+            yield* playUntil(follower, ended);
+            yield* gate.told;
+            const at = yield* Clock.currentTimeMillis;
+            yield* client.SendMessage({
+              sessionId,
+              itemId: SessionItemId.make(randomUUID()),
+              text: second,
+            });
+            yield* playUntil(follower, (updates) => turnsIn(updates).size === 2 && ended(updates));
+            yield* gate.goOn;
+            while (
+              (turnsIn(follower.updates).values().next().value?.snapshots?.after ?? null) === null
+            ) {
+              yield* follower.next;
+            }
+            return { sentAt: at, turns: [...turnsIn(follower.updates).values()] };
+          }).pipe(Effect.scoped),
+        );
+
+        const [before, next] = turns;
+        assert.strictEqual(noted.startedAt.length, 2);
+        assert.isAtLeast((noted.startedAt[1] ?? 0) - sentAt, 5000);
+        assert.isBelow((noted.startedAt[1] ?? Infinity) - sentAt, 6000);
+        assert.deepStrictEqual(next?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
+        assert.strictEqual(before?.snapshots?.after?._tag, "SnapshotTaken");
+        assert.deepStrictEqual(listOf(before), []);
+      }),
+  );
+
+  it.effect(
     "with a subfolder of a repository as its Project, a Turn lists only what changed in it, each path from the Working Folder on, with its lines",
     () =>
       Effect.gen(function* () {
@@ -1531,6 +1586,61 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
 
         assert.strictEqual(sessionIds.size, 1);
         assert.deepStrictEqual(benchRefs(top), []);
+      }),
+  );
+
+  it.effect(
+    "a Session deleted while its Turn's second Snapshot is captured keeps none of its refs, and that Snapshot's ref is never written",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        // This `git` holds the second `commit-tree`, the second Snapshot's, and notes each ref
+        // it is asked to write.
+        const holdingGit = [
+          `case " $* " in *" update-ref "*) echo "$*" >> "$folder/refs-written";; esac`,
+          `case " $* " in *" commit-tree "*)`,
+          `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+          `  : > "$folder/first";;`,
+          `esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+
+        const { gone, written } = yield* withGit(holdingGit, (wrapper) =>
+          Effect.gen(function* () {
+            const gate = yield* gateIn(wrapper);
+            const client = yield* connect(
+              yield* hostOn(
+                yield* throwawayFolder("dm-bench-snapshot-data-"),
+                replayRecording(plainTextAnswer),
+              ),
+            );
+            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const follower = yield* follow(client, sessionId);
+            const [message = ""] = recordedMessages(plainTextAnswer);
+            yield* sendWaitingForSnapshot(client, sessionId, folder, message);
+            yield* playUntil(follower, ended);
+            yield* gate.told;
+            const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+            while (
+              Exit.isSuccess(
+                yield* client.OpenSession({ sessionId }).pipe(Stream.runHead, Effect.exit),
+              )
+            ) {
+              yield* TestClock.adjust("100 millis");
+            }
+            yield* gate.goOn;
+            const deleted = yield* Fiber.join(deleting).pipe(Effect.exit);
+            return {
+              gone: deleted,
+              written: readFileSync(join(wrapper, "refs-written"), "utf8"),
+            };
+          }).pipe(Effect.scoped),
+        );
+
+        assert.isTrue(Exit.isSuccess(gone));
+        assert.deepStrictEqual(benchRefs(folder), []);
+        assert.include(written, "/before ");
+        assert.notInclude(written, "/after ");
       }),
   );
 

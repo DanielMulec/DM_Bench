@@ -131,10 +131,11 @@ export interface StartedTurn {
   readonly closeTasks: Effect.Effect<void>;
   /**
    * Captures the Turn's first Snapshot, or why it has none, to be saved with the Turn's next
-   * save. It runs before the Turn's message is handed to the Harness. A Snapshot of a Turn
-   * that is gone, as its Session was deleted, keeps no ref.
+   * save, once `after` is done, which it waits for within the first Snapshot's limit. It runs
+   * before the Turn's message is handed to the Harness. A Snapshot of a Turn that is gone, as
+   * its Session was deleted, keeps no ref.
    */
-  readonly captureBefore: Effect.Effect<void>;
+  readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
   /**
    * Once the Turn's end is saved, captures its second Snapshot and works out its list of
    * changes, and saves both, uninterruptibly; once only. It captures nothing for a Turn the
@@ -342,16 +343,17 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     Option.isSome,
   );
 
-  const captureBefore = Effect.flatMap(snapshots.capture(placeOf("before"), turnHere), (taken) =>
-    saving.withPermit(
-      Effect.sync(() => {
-        if (Option.isSome(taken)) {
-          turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
-          turnChanged = true;
-        }
-      }),
-    ),
-  );
+  const captureBefore = (after: Effect.Effect<void>) =>
+    Effect.flatMap(snapshots.capture(placeOf("before"), turnHere, after), (taken) =>
+      saving.withPermit(
+        Effect.sync(() => {
+          if (Option.isSome(taken)) {
+            turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
+            turnChanged = true;
+          }
+        }),
+      ),
+    );
 
   let afterBegun = false;
   const captureAfter = Effect.uninterruptible(

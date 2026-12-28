@@ -72,6 +72,8 @@ export interface StreamState {
   readonly tasks: Map<SessionItemId, StartedTurn>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
+  /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
+  readonly seconds: Array<Fiber.Fiber<void>>;
 }
 
 /** A Session's open stream, with the fiber that runs it until it has ended. */
@@ -157,6 +159,8 @@ export interface StreamRun {
   readonly harnessStarted: (task: SessionItemId | null) => Effect.Effect<StreamTurn | undefined>;
   /** Whether the Host stops. */
   readonly hostStops: () => boolean;
+  /** Waits for the second Snapshots of the stream before it in the Session. */
+  readonly afterTheStreamBefore: Effect.Effect<void>;
 }
 
 /**
@@ -179,10 +183,10 @@ export interface StreamRun {
  *
  * Each Turn's first Snapshot is captured before its message reaches the Harness: the first
  * Turn's before the stream opens, a next Turn's before its start is handed over, a Turn the
- * Harness started as it is reported, each after the second Snapshot of the Turn before it. A
- * Turn's second Snapshot is captured `beside` the stream once its end is saved, or in the run
- * when the stream ended before the Turn's end; the run ends only once every Turn's second
- * Snapshot is done.
+ * Harness started as it is reported, each after the second Snapshot of the Turn before it, also
+ * of the stream before, which it waits for within its own limit. A Turn's second Snapshot is
+ * captured `beside` the stream once its end is saved, also when the stream ended before the
+ * Turn's end, and may go on after the run.
  */
 export const runStream = (
   stream: StreamState,
@@ -193,19 +197,16 @@ export const runStream = (
   Effect.gen(function* () {
     const { beside, whileTaking } = run;
     const withTasks = adapter.capabilities.includes("backgroundTasks");
-    const afters: Array<Fiber.Fiber<void>> = [];
+    const afters = stream.seconds;
     const afterTheLast = Effect.suspend(() => {
       const last = afters.at(-1);
-      return last === undefined ? Effect.void : Effect.asVoid(Fiber.await(last));
+      return last === undefined ? run.afterTheStreamBefore : Effect.asVoid(Fiber.await(last));
     });
     const handedOver = Stream.fromQueue(stream.inputs).pipe(
       Stream.mapEffect((input): Effect.Effect<StreamInput> =>
         input._tag === "StartTurn"
           ? Effect.as(
-              Effect.andThen(
-                afterTheLast,
-                Effect.suspend(() => stream.turn.started.captureBefore),
-              ),
+              Effect.suspend(() => stream.turn.started.captureBefore(afterTheLast)),
               input,
             )
           : Effect.succeed(input),
@@ -240,10 +241,7 @@ export const runStream = (
         ),
         (started) =>
           started
-            ? Effect.andThen(
-                afterTheLast,
-                Effect.suspend(() => stream.turn.started.captureBefore),
-              )
+            ? Effect.suspend(() => stream.turn.started.captureBefore(afterTheLast))
             : Effect.logInfo("The Turn the Harness started by itself was passed over."),
       );
     const takeTask = (report: ItemReported) =>
@@ -301,7 +299,7 @@ export const runStream = (
       }
     };
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
-    yield* stream.turn.started.captureBefore;
+    yield* stream.turn.started.captureBefore(afterTheLast);
     const reported = yield* adapter.runTurn(start, handedOver).pipe(
       Stream.mapEffect(take),
       Stream.takeUntil(() => isOver(stream)),
@@ -323,8 +321,7 @@ export const runStream = (
     if (!last.ended()) {
       yield* last.afterTheHarness(reported);
     }
-    yield* last.captureAfter;
-    yield* Fiber.awaitAll(afters);
+    yield* afterIfItEnded(last);
     const holders = yield* whileTaking(
       Effect.sync(() => {
         const open = new Set(stream.tasks.values());

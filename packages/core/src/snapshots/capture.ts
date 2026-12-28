@@ -122,20 +122,19 @@ const unmergedEntry = /^\d{6} [0-9a-f]{40}(?:[0-9a-f]{24})? [123]\t(.+)$/su;
 
 // An index that holds a file in conflict writes no tree (https://git-scm.com/docs/git-write-tree),
 // and `update-index --force-remove` takes it out (https://git-scm.com/docs/git-update-index).
-const dropConflictsBeside = Effect.fnUntraced(function* (top: string, prefix: string, run: GitRun) {
+// U+FFFD stands for bytes that are no UTF-8 (https://encoding.spec.whatwg.org/#utf-8-decoder).
+const dropConflictsLeft = Effect.fnUntraced(function* (top: string, run: GitRun) {
   const listing = ["ls-files", "--unmerged", "-z"];
   const entries = yield* recordsOf(listing, yield* git(top, listing, run), "\0");
   const paths = entries.map((entry) => unmergedEntry.exec(entry)?.[1]);
-  if (paths.some((path) => path === undefined)) {
+  if (paths.some((path) => path === undefined || path.includes("\uFFFD"))) {
     return yield* unreadable(listing, entries.join("\0"));
   }
-  const beside = [
-    ...new Set(paths.flatMap((path) => (path?.startsWith(prefix) ? [] : (path ?? [])))),
-  ];
-  if (beside.length > 0) {
+  const left = [...new Set(paths.flatMap((path) => path ?? []))];
+  if (left.length > 0) {
     yield* git(top, ["update-index", "--force-remove", "-z", "--stdin"], {
       ...run,
-      input: `${beside.join("\0")}\0`,
+      input: `${left.join("\0")}\0`,
     });
   }
 });
@@ -144,7 +143,7 @@ const dropConflictsBeside = Effect.fnUntraced(function* (top: string, prefix: st
  * Captures the Working Folder as it is now, as a commit whose tree is the folder's: every file
  * under it that Git tracks or that is untracked and not ignored, a nested repository by its
  * commit, and nothing beside or above it; a file a configured filter takes as the index holds
- * it, where a pathspec can name the filter. It writes Git objects and nothing else of the
+ * it, where a pathspec can name the filter, and none still in conflict then. It writes Git objects and nothing else of the
  * repository's, runs no filter's command, and answers the commit; its index file of its own,
  * in `indexFolder`, is removed at its end, also when it fails.
  */
@@ -160,10 +159,8 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
       const run: GitRun = { index, config: filters.config };
       yield* startFromRepositoryIndex(repository.index, index);
       yield* unmarkAssumedUnchanged(folder, run);
-      if (repository.prefix !== "") {
-        yield* dropConflictsBeside(repository.top, repository.prefix, run);
-      }
       yield* git(folder, ["add", "--all", "--", ".", ...filters.excluded], run);
+      yield* dropConflictsLeft(repository.top, run);
       const tree = yield* treeOfFolder(folder, run, repository.prefix);
       const message = `DM Bench Snapshot\n\nSession: ${place.sessionId}\nTurn: ${place.turnId}\nSide: ${place.side}\n`;
       return yield* objectIdPrinted(folder, ["commit-tree", "--no-gpg-sign", "-m", message, tree]);

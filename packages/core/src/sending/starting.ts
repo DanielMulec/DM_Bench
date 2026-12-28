@@ -143,8 +143,11 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
 ) {
   const { namings, running, streams, taking } = state;
   const { sessionId } = message;
-  const waitsFor = streams.get(sessionId)?.fiber ?? namings.get(sessionId);
+  const before = streams.get(sessionId);
+  const waitsFor = before?.fiber ?? namings.get(sessionId);
   const run = runStream(stream, harness.adapter, start, {
+    afterTheStreamBefore:
+      before === undefined ? Effect.void : Effect.suspend(() => Fiber.awaitAll(before.seconds)),
     whileTaking: (step) => taking.withPermit(step),
     beside: (capture) => FiberSet.run(running, capture),
     harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
@@ -252,6 +255,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
       phase: "open",
       tasks: new Map(),
       endNow: yield* Deferred.make<void>(),
+      seconds: [],
     };
     yield* openStreamAfterTheOneBefore(state, stream, toStart, {
       ...next,
