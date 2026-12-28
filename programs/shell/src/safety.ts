@@ -71,8 +71,6 @@ export const windowPreferences = (preload: string): WebPreferences => ({
  * to the interface.
  */
 export const secureShell = (): void => {
-  // Under `enableSandbox`, Electron 45.8.2's helper processes do not take `--no-sandbox` and end
-  // where the sandbox cannot run, as on Linux as root (#80).
   if (!app.commandLine.hasSwitch("no-sandbox")) {
     app.enableSandbox();
   }

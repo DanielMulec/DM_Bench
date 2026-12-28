@@ -1,6 +1,5 @@
 # Runs the same as `pnpm check` on every push and pull request, on the Node that
-# package.json pins and pnpm fetches at install; then builds DM Bench and starts the built app
-# on the prepared data (#80).
+# package.json pins and pnpm fetches at install, and the launch test (#80).
 name: CI
 
 on:
@@ -13,7 +12,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       # Reads the pnpm version from packageManager in package.json.
@@ -29,8 +28,9 @@ jobs:
       - name: The launch test's virtual display
         run: sudo apt-get update && sudo apt-get install -y xvfb
       # The electron package downloads its binary at the first `require`, which prints to stdout.
+      # A GitHub runner on Linux does not allow Chromium's sandbox.
       - name: The launch test, on plain Electron
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           TMPDIR: ${{ runner.temp }}/launch-test
         run: |
@@ -39,7 +39,7 @@ jobs:
           pnpm exec node -e 'require("electron")' > /dev/null
           electron="$(pnpm exec node -p 'require("electron")')"
           cd ../..
-          xvfb-run -a pnpm launch-test --executable "$electron" --app dist/app
+          xvfb-run -a pnpm launch-test --executable "$electron" --app dist/app --no-sandbox
       - name: Keep what a failed launch test left
         if: failure()
         uses: actions/upload-artifact@v7

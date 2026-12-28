@@ -12,7 +12,7 @@ const windowFolder = join(checkout, "programs/window");
 const hostProgram = join(checkout, "programs/host/src/main.ts");
 const appFolder = join(checkout, "dist/app");
 
-const nodeModules = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
+const nodeBuiltins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
 
 const bundleInOneFile = async (
   entry: string,
@@ -40,7 +40,7 @@ const bundleInOneFile = async (
     .filter((part) => part.type === "chunk");
   const leftOut = chunks
     .flatMap(({ imports, dynamicImports }) => [...imports, ...dynamicImports])
-    .filter((id) => !nodeModules.has(id) && !external.includes(id));
+    .filter((id) => !nodeBuiltins.has(id) && !external.includes(id));
   if (chunks.length !== 1 || leftOut.length > 0) {
     throw new Error(
       `The bundle ${fileName} is not one file with every dependency in it: ${chunks.length} files, ` +

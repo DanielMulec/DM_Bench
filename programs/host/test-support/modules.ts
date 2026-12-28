@@ -1,5 +1,9 @@
 import type { HostModule } from "@dm-bench/core/host";
-import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
+import {
+  agentSdkSearching,
+  claudeCodeAdapter,
+  ownFilesIn,
+} from "@dm-bench/harness-claude-code/host";
 import {
   recordedImages as recordedImagesOf,
   recordedMessages,
@@ -86,3 +90,7 @@ export const recordedImages = (
 
 /** The message the user sent in the recording's first Turn. */
 export const recordedMessage = (recording: string): string => recordedMessages(recording)[0] ?? "";
+
+/** The environment under which the Host program's Harness keeps its own files in `folder`. */
+export const harnessFilesIn = (folder: string): Readonly<Record<string, string>> =>
+  ownFilesIn(folder);

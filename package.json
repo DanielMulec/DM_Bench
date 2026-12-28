@@ -15,6 +15,8 @@
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.4.0",
+    "@dm-bench/core": "workspace:*",
+    "@dm-bench/host-program": "workspace:*",
     "@dm-bench/lint-rules": "workspace:*",
     "@dm-bench/window-program": "workspace:*",
     "@effect/tsgo": "0.80.0",

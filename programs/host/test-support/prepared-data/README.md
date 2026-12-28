@@ -7,14 +7,14 @@ It is never made again when the format moves on: it stands for data that an earl
 ## What it holds
 
 - Migrations 1 to 5: `projects-and-sessions`, `host-id-and-session-dates`, `session-records`, `resume-positions-and-turn-usage`, `subagents-of-session-items`.
-- The Project for the folder `/Users/someone/code/prepared-project`, which exists on no machine.
+- The Project for the folder `/Users/someone/code/prepared-project`, a made-up path: the script makes no such folder, and nothing needs it.
 - The Session `c7eb1422-41fd-4c51-948d-5a15796da536`, untitled, with one completed Turn: the message of the recording `plain-text-answer` and the answer that recording plays, the heading "Teas" and the rest.
 
 ## How it was saved
 
 On 28 December 2026, in a throwaway worktree of `53cf893` that was removed afterwards:
 
-1. `git worktree add --detach <throwaway folder>/checkout 53cf893`, then `pnpm install --frozen-lockfile --ignore-scripts` in it.
+1. `git worktree add --detach <throwaway folder>/checkout 53cf893`, then `pnpm install --frozen-lockfile --ignore-scripts` in it. The switch kept the install from setting up Git hooks and browsers for a worktree that only ran this script; a worktree to work in gets a plain `pnpm install`, as `AGENTS.md` says.
 2. The script below saved as `programs/host/save-prepared-data.ts` in that worktree, so that it reaches the packages and the Host program's test Modules of that commit.
 3. `pnpm exec node save-prepared-data.ts <empty folder> <throwaway folder>/dm-bench.sqlite` in `programs/host`, on the Node 24.24.0 that commit pins. It printed the ids above.
 

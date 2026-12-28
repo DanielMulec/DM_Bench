@@ -1,10 +1,16 @@
 /**
- * The launch test (#80): `node scripts/launch-test.ts --executable <executable> [--app <folder>]`,
- * with `--app` naming a built app that is not packaged.
+ * The launch test (#80): `node scripts/launch-test.ts --executable <executable> [--app <folder>]
+ * [--no-sandbox]`, with `--app` naming a built app that is not packaged.
  */
+import { coreMigrations, databaseFileName } from "@dm-bench/core/host";
+import { harnessFilesIn } from "@dm-bench/host-program/test-modules";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
+  accessSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -12,8 +18,9 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  statSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stderr, stdout } from "node:process";
 import { DatabaseSync } from "node:sqlite";
@@ -22,45 +29,80 @@ import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 
-import { addDescendants, kill, stillRunning } from "./launch-test/processes.ts";
-import type { SeenProcess } from "./launch-test/processes.ts";
+import {
+  followTree,
+  killAndConfirm,
+  readProcesses,
+  stillRunning,
+} from "./launch-test/processes.ts";
 
 const stepLimitMillis = 60_000;
+const afterKillLimitMillis = 10_000;
+const shortLimitMillis = 10_000;
 const pollMillis = 100;
-const screenshotLimitMillis = 10_000;
 
-const preparedData = resolve(import.meta.dirname, "../programs/host/test-support/prepared-data");
+const preparedDatabase = resolve(
+  import.meta.dirname,
+  "../programs/host/test-support/prepared-data",
+  databaseFileName,
+);
 const prepared = {
-  database: "dm-bench.sqlite",
-  migrations: 5,
+  migrations: [1, 2, 3, 4, 5],
   sessionId: "c7eb1422-41fd-4c51-948d-5a15796da536",
   message:
     'Answer in Markdown and use no tools: a heading "Teas", one sentence with a **bold phrase**, a bullet list of four teas with one sentence on each, a table of two teas with their origin, a link to https://example.com, and this exact line outside any code block: <b>kept</b> <script>alert(1)</script>',
   answerHeading: "Teas",
 };
 
-const { values } = parseArgs({
-  options: { executable: { type: "string" }, app: { type: "string" } },
-  strict: true,
-});
-if (values.executable === undefined || !existsSync(values.executable)) {
-  stderr.write("Name the executable to start with --executable <path>.\n");
-  process.exit(2);
-}
-const executable = values.executable;
-const appFolder = values.app === undefined ? [] : [resolve(values.app)];
+const isExecutableFile = (path: string): boolean => {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
 
-const run = mkdtempSync(join(tmpdir(), "dm-bench-launch-test-"));
-const dataFolder = join(run, "data");
-const log = join(run, "shell.log");
-const screenshot = join(run, "window.png");
-
-const failures: Array<{ readonly step: string; readonly reason: string }> = [];
-const seen = new Map<number, SeenProcess>();
+const isAppFolder = (path: string): boolean =>
+  existsSync(path) && statSync(path).isDirectory() && existsSync(join(path, "package.json"));
 
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+const refuse = (message: string): never => {
+  stderr.write(`${message}\n`);
+  process.exit(2);
+};
+
+const switches = {
+  executable: { type: "string" },
+  app: { type: "string" },
+  "no-sandbox": { type: "boolean", default: false },
+} as const;
+const readSwitches = () => {
+  try {
+    return parseArgs({ options: switches, strict: true }).values;
+  } catch (error) {
+    return refuse(reasonOf(error));
+  }
+};
+const values = readSwitches();
+const executable = resolve(values.executable ?? refuse("Name the executable with --executable."));
+if (!isExecutableFile(executable)) {
+  refuse(`${executable} is no executable file.`);
+}
+const appFolder = values.app === undefined ? undefined : resolve(values.app);
+if (appFolder !== undefined && !isAppFolder(appFolder)) {
+  refuse(`${appFolder} is no built app: no folder with a package.json.`);
+}
+
+const runFolder = mkdtempSync(join(tmpdir(), "dm-bench-launch-test-"));
+const dataFolder = join(runFolder, "data");
+const harnessFiles = join(runFolder, "harness-files");
+const log = join(runFolder, "shell.log");
+const screenshot = join(runFolder, "window.png");
+
+const failures: Array<{ readonly step: string; readonly reason: string }> = [];
 const step = async (name: string, work: () => Promise<void>) => {
   try {
     await work();
@@ -69,22 +111,72 @@ const step = async (name: string, work: () => Promise<void>) => {
   }
 };
 
-let startFailure: string | undefined;
+const withinLimit = <A>(work: Promise<A>, millis: number): Promise<A | undefined> =>
+  Promise.race([work, sleep(millis, undefined, { ref: false })]);
 
-const hasEnded = (app: ChildProcess) => app.exitCode !== null || app.signalCode !== null;
+const migrationsSaved = (): ReadonlyArray<{ readonly id: number; readonly name: string }> => {
+  const database = new DatabaseSync(join(dataFolder, databaseFileName));
+  try {
+    return database
+      .prepare("SELECT id, name FROM dm_bench_migrations ORDER BY id")
+      .all()
+      .map((row) => ({ id: Number(row["id"]), name: String(row["name"]) }));
+  } finally {
+    database.close();
+  }
+};
 
-const within = async <A>(app: ChildProcess, found: () => A | undefined): Promise<A> => {
+const debuggingPort = (): number | undefined => {
+  const file = join(dataFolder, "debugging-port");
+  const written = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  const port = Number(written);
+  return /^\d{1,5}$/u.test(written) && port >= 1 && port <= 65_535 ? port : undefined;
+};
+
+interface Started {
+  readonly shell: ChildProcess;
+  readonly ended: Promise<{ readonly code: number | null; readonly signal: string | null }>;
+}
+
+const hasEnded = (shell: ChildProcess) => shell.exitCode !== null || shell.signalCode !== null;
+
+const startShell = async (): Promise<Started> => {
+  const output = openSync(log, "a");
+  const environment: NodeJS.ProcessEnv = { ...process.env, ...harnessFilesIn(harnessFiles) };
+  delete environment["ELECTRON_RUN_AS_NODE"];
+  try {
+    const shell = spawn(
+      executable,
+      [
+        ...(appFolder === undefined ? [] : [appFolder]),
+        `--data-folder=${dataFolder}`,
+        "--hidden",
+        "--remote-debugging-port=0",
+        "--no-modules",
+        ...(values["no-sandbox"] ? ["--no-sandbox"] : []),
+      ],
+      { stdio: ["ignore", output, output], env: environment },
+    );
+    const ended = new Promise<{ code: number | null; signal: string | null }>((settle) => {
+      shell.once("exit", (code, signal) => settle({ code, signal }));
+    });
+    shell.on("error", () => undefined);
+    await once(shell, "spawn");
+    return { shell, ended };
+  } finally {
+    closeSync(output);
+  }
+};
+
+const waitFor = async <A>(shell: ChildProcess, found: () => A | undefined): Promise<A> => {
   const deadline = performance.now() + stepLimitMillis;
   for (;;) {
     const result = found();
     if (result !== undefined) {
       return result;
     }
-    if (startFailure !== undefined) {
-      throw new Error(`the app did not start: ${startFailure}`);
-    }
-    if (hasEnded(app)) {
-      throw new Error(`the app ended with ${app.exitCode ?? app.signalCode}`);
+    if (hasEnded(shell)) {
+      throw new Error(`the app ended with ${shell.exitCode ?? shell.signalCode}`);
     }
     if (performance.now() > deadline) {
       throw new Error(`not within ${stepLimitMillis / 1000} seconds`);
@@ -93,157 +185,142 @@ const within = async <A>(app: ChildProcess, found: () => A | undefined): Promise
   }
 };
 
-const debuggingPort = (): number | undefined => {
-  const file = join(dataFolder, "debugging-port");
-  const port = existsSync(file) ? Number(readFileSync(file, "utf8").trim()) : Number.NaN;
-  return Number.isInteger(port) && port > 0 ? port : undefined;
-};
-
 const windowPage = (browser: Browser): Page | undefined =>
   browser
     .contexts()
     .flatMap((context) => context.pages())
     .find((page) => page.url().startsWith("dm-bench://window/"));
 
-const migrationsSaved = (): number => {
-  const database = new DatabaseSync(join(dataFolder, prepared.database), { readOnly: true });
-  try {
-    const row = database.prepare("SELECT count(*) AS saved FROM dm_bench_migrations").get();
-    return Number(row?.["saved"]);
-  } finally {
-    database.close();
+const quit = async ({ ended, shell }: Started) => {
+  if (hasEnded(shell)) {
+    throw new Error(`it had ended already, with ${shell.exitCode ?? shell.signalCode}`);
+  }
+  shell.kill("SIGTERM");
+  const end = await withinLimit(ended, stepLimitMillis);
+  if (end === undefined) {
+    shell.kill("SIGKILL");
+    const killed = await withinLimit(ended, afterKillLimitMillis);
+    throw new Error(
+      `it did not end within ${stepLimitMillis / 1000} seconds and ` +
+        `${killed === undefined ? "still ran after SIGKILL" : "was killed"}`,
+    );
+  }
+  if (end.code !== 0) {
+    throw new Error(`it ended with ${end.code ?? end.signal}, not 0`);
   }
 };
 
-const appEnvironment = (): NodeJS.ProcessEnv => {
-  const environment = { ...process.env };
-  delete environment["ELECTRON_RUN_AS_NODE"];
-  return environment;
-};
-
-const start = (): ChildProcess => {
-  mkdirSync(dataFolder, { mode: 0o700 });
-  copyFileSync(join(preparedData, prepared.database), join(dataFolder, prepared.database));
-  const output = openSync(log, "a");
-  const app = spawn(
-    executable,
-    [
-      ...appFolder,
-      `--data-folder=${dataFolder}`,
-      "--hidden",
-      "--remote-debugging-port=0",
-      "--no-modules",
-      // A GitHub runner on Linux does not allow Chromium's sandbox (#79).
-      ...(process.platform === "linux" ? ["--no-sandbox"] : []),
-    ],
-    { stdio: ["ignore", output, output], env: appEnvironment() },
-  );
-  app.once("error", (error) => {
-    startFailure = error.message;
-  });
-  return app;
-};
-
-const watchTree = (app: ChildProcess) => {
-  if (app.pid !== undefined && !hasEnded(app)) {
-    addDescendants(app.pid, seen);
-  }
-};
-
-const quit = async (app: ChildProcess) => {
-  if (app.pid === undefined) {
-    return;
-  }
-  const exit = new Promise<string>((settle) => {
-    app.once("exit", (code, signal) => settle(String(code ?? signal)));
-  });
-  app.kill("SIGTERM");
+const noProcessLeft = async (tree: ReturnType<typeof followTree>) => {
   const deadline = performance.now() + stepLimitMillis;
-  while (!hasEnded(app) && performance.now() < deadline) {
-    watchTree(app);
+  let left = stillRunning(await readProcesses(), tree.seen);
+  while (left.length > 0 && performance.now() < deadline) {
     await sleep(pollMillis);
+    left = stillRunning(await readProcesses(), tree.seen);
   }
-  if (!hasEnded(app)) {
-    app.kill("SIGKILL");
-    await exit;
-    throw new Error(`it did not end within ${stepLimitMillis / 1000} seconds and was killed`);
-  }
-  const code = app.exitCode ?? app.signalCode;
-  if (code !== 0) {
-    throw new Error(`it ended with ${code}`);
-  }
-};
-
-const noProcessLeft = async () => {
-  const deadline = performance.now() + stepLimitMillis;
-  while (stillRunning(seen).length > 0 && performance.now() < deadline) {
-    await sleep(pollMillis);
-  }
-  const left = stillRunning(seen);
   if (left.length > 0) {
-    kill(left);
-    throw new Error(`killed what was left: ${left.map(({ pid }) => pid).join(", ")}`);
+    const survivors = await killAndConfirm(left, afterKillLimitMillis);
+    throw new Error(
+      `left running: ${left.map(({ command, pid }) => `${pid} ${command}`).join("; ")}; ` +
+        (survivors.length === 0 ? "killed" : `still running after SIGKILL: ${survivors.length}`),
+    );
   }
 };
 
-const app = start();
+let started: Started | undefined;
+let tree: ReturnType<typeof followTree> | undefined;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.once(signal, () => {
+    stderr.write(`The launch test was stopped by ${signal}; it ends what it started.\n`);
+    if (started !== undefined && !hasEnded(started.shell)) {
+      started.shell.kill("SIGKILL");
+    }
+    void killAndConfirm([...(tree?.seen.values() ?? [])], afterKillLimitMillis)
+      .catch(() => [])
+      .then(() => {
+        stderr.write(`Kept: ${runFolder}\n`);
+        process.exit(128 + osConstants.signals[signal]);
+      });
+  });
+}
+
 let browser: Browser | undefined;
-let current = "reading the debugging port";
+let page: Page | undefined;
+let current = "preparing the Data Folder";
 try {
-  const port = await within(app, debuggingPort);
+  mkdirSync(dataFolder, { mode: 0o700 });
+  mkdirSync(harnessFiles, { mode: 0o700 });
+  copyFileSync(preparedDatabase, join(dataFolder, databaseFileName));
+  const before = migrationsSaved().map(({ id }) => id);
+  if (JSON.stringify(before) !== JSON.stringify(prepared.migrations)) {
+    throw new Error(`the prepared database holds migrations ${before.join(", ")}`);
+  }
+  current = "starting the app";
+  started = await startShell();
+  const { shell } = started;
+  if (shell.pid === undefined) {
+    throw new Error("the app has no process id");
+  }
+  tree = followTree(shell.pid);
+  current = "reading the debugging port";
+  const port = await waitFor(shell, debuggingPort);
   current = "attaching to the Window's page";
   const attached = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
     timeout: stepLimitMillis,
   });
   browser = attached;
-  const page = await within(app, () => windowPage(attached));
-  watchTree(app);
-  try {
-    current = "finding the prepared Session in the sidebar";
-    const row = page.locator(`a[data-session="${prepared.sessionId}"]`);
-    await row.waitFor({ timeout: stepLimitMillis });
-    current = "opening the prepared Session";
-    await row.click({ timeout: stepLimitMillis });
-    current = "showing the prepared message";
-    await page.getByText(prepared.message, { exact: true }).waitFor({ timeout: stepLimitMillis });
-    current = "showing the prepared answer";
-    await page
-      .getByRole("heading", { name: prepared.answerHeading, exact: true })
-      .waitFor({ timeout: stepLimitMillis });
-    watchTree(app);
-  } catch (error) {
-    await page
-      .screenshot({ path: screenshot, timeout: screenshotLimitMillis })
-      .catch(() => undefined);
-    throw error;
-  }
+  const window = await waitFor(shell, () => windowPage(attached));
+  page = window;
+  current = "finding the prepared Session in the sidebar";
+  const row = window.locator(`a[data-session="${prepared.sessionId}"]`);
+  await row.waitFor({ timeout: stepLimitMillis });
+  current = "opening the prepared Session";
+  await row.click({ timeout: stepLimitMillis });
+  current = "showing the prepared message";
+  await window.getByText(prepared.message, { exact: true }).waitFor({ timeout: stepLimitMillis });
+  current = "showing the prepared answer";
+  await window
+    .getByRole("heading", { name: prepared.answerHeading, exact: true })
+    .waitFor({ timeout: stepLimitMillis });
 } catch (error) {
   failures.push({ step: current, reason: reasonOf(error) });
 }
-await step("quitting", () => quit(app));
-await step("leaving no process", noProcessLeft);
-await browser?.close().catch(() => undefined);
+await page?.screenshot({ path: screenshot, timeout: shortLimitMillis }).catch(() => undefined);
+const quitting = started;
+if (quitting !== undefined) {
+  await step("quitting", () => quit(quitting));
+}
+await tree?.stop();
+const followed = tree;
+if (followed !== undefined) {
+  await step("leaving no process", () => noProcessLeft(followed));
+  const failure = followed.failure();
+  if (failure !== undefined) {
+    failures.push({ step: "following the app's processes", reason: failure });
+  }
+}
+await withinLimit(browser?.close().catch(() => undefined) ?? Promise.resolve(), shortLimitMillis);
 if (failures.length === 0) {
   await step("bringing the prepared data up to date", async () => {
-    const saved = migrationsSaved();
-    if (saved <= prepared.migrations) {
-      throw new Error(`the database holds ${saved} migrations, no more than the prepared data`);
+    const saved = JSON.stringify(migrationsSaved());
+    const known = JSON.stringify(coreMigrations.map(({ id, name }) => ({ id, name })));
+    if (saved !== known) {
+      throw new Error(`the database holds the migrations ${saved}, and this DM Bench ${known}`);
     }
   });
 }
 
 if (failures.length === 0) {
-  rmSync(run, { recursive: true, force: true });
+  rmSync(runFolder, { recursive: true, force: true });
   stdout.write(
     "The launch test passed: the built app listed and opened the prepared Session, and quit " +
-      `with none of its ${seen.size} processes left.\n`,
+      `with none of its ${tree?.seen.size ?? 0} processes left.\n`,
   );
 } else {
   const lastLines = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-30) : [];
   stderr.write(
     `${failures.map(({ reason, step: name }) => `The launch test failed at "${name}": ${reason}\n`).join("")}` +
-      `Kept: the Data Folder ${dataFolder}, the log ${log}` +
-      `${existsSync(screenshot) ? `, the screenshot ${screenshot}` : ""}.\n` +
+      `Kept: the Data Folder ${dataFolder}, the log ${log}, ` +
+      `${existsSync(screenshot) ? `the screenshot ${screenshot}` : "no screenshot: no page was attached"}.\n` +
       `The log's last lines:\n${lastLines.join("\n")}\n`,
   );
   process.exitCode = 1;

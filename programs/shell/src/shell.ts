@@ -26,8 +26,8 @@ const report = (line: string) => {
 };
 
 /**
- * Starts the Shell on the Data Folder its command line names, with the Host's program, the
- * preload and the Window's build where `paths` says.
+ * Starts the Shell on the Data Folder its command line names. It ends with 1 also when the Host
+ * it stopped did not end with 0.
  */
 export const runShell = (paths: ShellParts): void => {
   const dataFolder = app.commandLine.getSwitchValue("data-folder");
@@ -112,6 +112,7 @@ export const runShell = (paths: ShellParts): void => {
       runningHost = null;
       if (hostStopping) {
         report(`the Host ended with ${code}.`);
+        failed ||= code !== 0;
       } else {
         quitAsFailed(`the Host ended by itself with ${code}; the Shell ends too.`);
       }
