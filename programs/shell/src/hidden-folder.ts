@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { lstatSync, mkdtempSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -81,6 +82,29 @@ export const swapIn = (given: {
   return { _tag: "Swapped", replaced };
 };
 
+// Electron's own `fs` takes an `.asar` file for a folder, which `rm` then cannot remove; its
+// `original-fs` does not: https://www.electronjs.org/docs/latest/tutorial/asar-archives#treating-an-asar-archive-as-a-normal-file
+const hasPromisesRm = (
+  value: unknown,
+): value is { readonly promises: { readonly rm: typeof rm } } =>
+  typeof value === "object" &&
+  value !== null &&
+  "promises" in value &&
+  typeof value.promises === "object" &&
+  value.promises !== null &&
+  "rm" in value.promises &&
+  typeof value.promises.rm === "function";
+
+const rmSeeingAsarAsFile = (): typeof rm => {
+  let original: unknown;
+  try {
+    original = createRequire(import.meta.url)("original-fs");
+  } catch {
+    return rm;
+  }
+  return hasPromisesRm(original) ? original.promises.rm : rm;
+};
+
 const lsregister =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 const execFileWithin = promisify(execFile);
@@ -94,7 +118,11 @@ export const forgetApp = async (app: string): Promise<string | undefined> => {
     await execFileWithin(lsregister, ["-u", app], { timeout: 30_000, killSignal: "SIGKILL" });
     return undefined;
   } catch (error) {
-    return `Launch Services could not forget ${app}: ${reasonOf(error)}`;
+    // -10814 is kLSApplicationNotFoundErr, for an app Launch Services does not know:
+    // https://developer.apple.com/documentation/coreservices/klsapplicationnotfounderr
+    return reasonOf(error).includes(": -10814")
+      ? undefined
+      : `Launch Services could not forget ${app}: ${reasonOf(error)}`;
   }
 };
 
@@ -127,7 +155,7 @@ export const removeReplacedCopies = async (
       if (forgetting !== undefined) {
         lines.push(forgetting);
       }
-      await rm(copy, { recursive: true, force: true });
+      await rmSeeingAsarAsFile()(copy, { recursive: true, force: true });
       lines.push(`Removed the replaced copy ${copy}.`);
     } catch (error) {
       lines.push(`Could not remove the replaced copy ${copy}: ${reasonOf(error)}`);
