@@ -261,9 +261,10 @@ export const startHost = Effect.fn("startHost")(function* (
     Effect.provideContext(services),
   );
   yield* removeOldUnnamed;
-  yield* Effect.schedule(removeOldUnnamed, Schedule.fixed(unnamedFilesRemovedEvery)).pipe(
-    Effect.forkScoped,
-  );
+  yield* Effect.schedule(
+    Effect.forkChild(removeOldUnnamed),
+    Schedule.fixed(unnamedFilesRemovedEvery),
+  ).pipe(Effect.forkScoped);
 
   const { connectionApp } = yield* serveConnection(accessFits).pipe(
     Effect.provideContext(services),
