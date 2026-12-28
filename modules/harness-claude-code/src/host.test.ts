@@ -1019,6 +1019,7 @@ const watchedSdk = (sdk: AgentSdk) => {
               Effect.sync(() => happened.push(`setPermissionMode ${mode}`)),
               running.setPermissionMode(mode),
             ),
+          stopTask: running.stopTask,
         };
       }),
   };
@@ -1257,6 +1258,7 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
         ),
         interrupt: Effect.andThen(Deferred.succeed(interrupted, undefined), Effect.never),
         setPermissionMode: running.setPermissionMode,
+        stopTask: running.stopTask,
       };
     }),
 });
@@ -2022,7 +2024,11 @@ const settingsOf = (client: HostClient, sessionId: SessionId) =>
 
 /** The Agent SDK of a recording, which notes the mode each query starts Claude Code in. */
 const modeNoting = (sdk: AgentSdk) => {
-  const started: Array<{ readonly permissionMode: unknown; readonly bypass: unknown }> = [];
+  const started: Array<{
+    readonly permissionMode: unknown;
+    readonly bypass: unknown;
+    readonly stopsOneByOne: unknown;
+  }> = [];
   const noting: AgentSdk = {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
@@ -2033,6 +2039,7 @@ const modeNoting = (sdk: AgentSdk) => {
           started.push({
             permissionMode: params.options.permissionMode,
             bypass: params.options.allowDangerouslySkipPermissions,
+            stopsOneByOne: params.options.perTaskStopAffordance,
           }),
         ),
         sdk.query(params),
@@ -2177,7 +2184,7 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "starts each Turn of Claude Code in the mode of the Session's pick, in its plan mode when Plan is on, and permits bypassing on Full access",
+    "starts each Turn of Claude Code in the mode of the Session's pick, in its plan mode when Plan is on, every process with the option that permits bypassing, so that Full access can be set later, and tells Claude Code that DM Bench stops tasks one by one",
     () =>
       Effect.gen(function* () {
         const noting = modeNoting(replayRecording(plainTextAnswer));
@@ -2194,16 +2201,19 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
           yield* playToTheEnd(client, sessionId, follower);
         }
 
-        assert.deepStrictEqual(noting.started, [
-          { permissionMode: "default", bypass: undefined },
-          { permissionMode: "acceptEdits", bypass: undefined },
-          { permissionMode: "auto", bypass: undefined },
-          { permissionMode: "bypassPermissions", bypass: true },
-          { permissionMode: "plan", bypass: undefined },
-          { permissionMode: "plan", bypass: undefined },
-          { permissionMode: "plan", bypass: undefined },
-          { permissionMode: "plan", bypass: true },
-        ]);
+        assert.deepStrictEqual(
+          noting.started,
+          [
+            "default",
+            "acceptEdits",
+            "auto",
+            "bypassPermissions",
+            "plan",
+            "plan",
+            "plan",
+            "plan",
+          ].map((permissionMode) => ({ permissionMode, bypass: true, stopsOneByOne: true })),
+        );
       }),
   );
 
@@ -3189,7 +3199,9 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         assert.deepStrictEqual(onAutoMode.declared.unsupportedModes, []);
         assert.deepStrictEqual(switched.settings, recordedSettings(pickedModel));
         assert.deepStrictEqual(switched.declared.unsupportedModes, ["approveForMe"]);
-        assert.deepStrictEqual(noting.started, [{ permissionMode: "default", bypass: undefined }]);
+        assert.deepStrictEqual(noting.started, [
+          { permissionMode: "default", bypass: true, stopsOneByOne: true },
+        ]);
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         assert.deepStrictEqual(saved.declared.options, []);
         assert.deepStrictEqual(saved.settings, recordedSettings(pickedModel));
@@ -4374,7 +4386,7 @@ const startsNoting = () => {
           options: {
             ...params.options,
             permissionMode: "default",
-            allowDangerouslySkipPermissions: false,
+            allowDangerouslySkipPermissions: true,
             model: recordedModel,
           },
         }),
@@ -4575,7 +4587,7 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
           ],
         );
         assert.sameDeepMembers(noting.started, [
-          { cwd: folder, permissionMode: "default", bypass: undefined, model: recordedModel },
+          { cwd: folder, permissionMode: "default", bypass: true, model: recordedModel },
           { cwd: otherFolder, permissionMode: "plan", bypass: true, model: "claude-opus-4-6" },
         ]);
         assert.deepStrictEqual(

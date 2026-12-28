@@ -25,6 +25,10 @@ import { startUpLimit } from "../src/host.ts";
 import type { DeleteSeen, JourneyOptions, RequestReply } from "./journey-types.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 
+class TooFewTasksToStopOneThenTheOthers extends Data.TaggedError(
+  "TooFewTasksToStopOneThenTheOthers",
+)<{ readonly tasksOpen: number }> {}
+
 /**
  * The first Turn named no Harness Conversation, or none by a UUID, so there is no file of it
  * to move away.
@@ -178,6 +182,93 @@ const replyTo = (
       );
 };
 
+// How long the journey gives Claude Code, after a task's stop, to start a Turn of its own for
+// the task's notice, as it did within 14 milliseconds of a task's end (#71), and to end its
+// process after the wait for one (#63).
+const noticeTurnWithin = Duration.seconds(12);
+
+const stopTheFirstTaskThenTheOthersWithStopAll = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  received: Queue.Queue<SessionUpdate>,
+  updates: Array<SessionUpdate>,
+) {
+  const tasksOpen = () =>
+    [...heldOf(updates).items.values()].filter(
+      (item) => item.content._tag === "BackgroundTask" && item.closing === null,
+    );
+  const turnsEnded = () => [...heldOf(updates).turns.values()].every((turn) => turn.end !== null);
+  const takeUntil = (done: () => boolean) =>
+    Effect.gen(function* () {
+      while (!done()) {
+        updates.push(yield* Queue.take(received));
+      }
+    }).pipe(Effect.timeout("3 minutes"));
+  const takeFor = Effect.fnUntraced(function* (within: Duration.Duration) {
+    const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
+    for (
+      let now = yield* Clock.currentTimeMillis;
+      now < until;
+      now = yield* Clock.currentTimeMillis
+    ) {
+      const next = yield* Queue.take(received).pipe(Effect.timeoutOption(until - now));
+      if (Option.isSome(next)) {
+        updates.push(next.value);
+      }
+    }
+  });
+  const [first, ...others] = tasksOpen();
+  if (first === undefined || others.length === 0) {
+    return yield* new TooFewTasksToStopOneThenTheOthers({ tasksOpen: tasksOpen().length });
+  }
+  yield* client.StopBackgroundTask({ sessionId, itemId: first.id });
+  yield* takeUntil(() => !tasksOpen().some((task) => task.id === first.id));
+  if (tasksOpen().length !== others.length) {
+    return yield* new TooFewTasksToStopOneThenTheOthers({ tasksOpen: tasksOpen().length });
+  }
+  yield* takeFor(Duration.seconds(3));
+  yield* takeUntil(turnsEnded);
+  yield* client.StopAllBackgroundTasks({ sessionId });
+  yield* takeUntil(() => tasksOpen().length === 0);
+  yield* takeFor(noticeTurnWithin);
+  yield* takeUntil(turnsEnded);
+});
+
+const stopsTheTurn = (options: JourneyOptions, index: number, last: boolean): boolean =>
+  (index === 0 && options.stopFirstTurn === true) || (last && options.stopLastTurn === true);
+
+const afterTheLastTurn = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  options: JourneyOptions,
+  received: Queue.Queue<SessionUpdate>,
+  updates: Array<SessionUpdate>,
+) {
+  if (options.stopTasks === true) {
+    yield* stopTheFirstTaskThenTheOthersWithStopAll(client, sessionId, received, updates);
+    return yield* awaitGone(claudeProcesses());
+  }
+  if (options.awaitBackground === true) {
+    const quiet = () => {
+      const { items, turns } = heldOf(updates);
+      return (
+        [...turns.values()].some((turn) => turn.harnessStarted !== null && turn.end !== null) &&
+        [...turns.values()].every((turn) => turn.end !== null) &&
+        [...items.values()].every(
+          (item) => item.content._tag !== "BackgroundTask" || item.closing !== null,
+        )
+      );
+    };
+    yield* Effect.gen(function* () {
+      while (!quiet()) {
+        updates.push(yield* Queue.take(received));
+      }
+    }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
+    return yield* awaitGone(claudeProcesses());
+  }
+  return [];
+});
+
 /** Sends each message in the Session once the Turn before has ended. */
 export const sendEach = Effect.fnUntraced(function* (
   client: HostClient,
@@ -222,7 +313,7 @@ export const sendEach = Effect.fnUntraced(function* (
     messageIds.push(messageId);
     yield* client.SendMessage({ sessionId, itemId: messageId, text });
     const last = index === messages.length - 1;
-    const stopTurn = index === 0 && options.stopFirstTurn === true;
+    const stopTurn = stopsTheTurn(options, index, last);
     const sendInto = index === 0 ? options.sendWhileRunning : undefined;
     const stopAfterSending = sendInto?.thenStop === true;
     const cutWhileStreaming = last && options.cutLastTurn !== undefined;
@@ -283,25 +374,13 @@ export const sendEach = Effect.fnUntraced(function* (
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
     }
   }
-  let leftAfterBackground: ReadonlyArray<string> = [];
-  if (options.awaitBackground === true) {
-    const quiet = () => {
-      const { items, turns } = heldOf(updates);
-      return (
-        [...turns.values()].some((turn) => turn.harnessStarted !== null && turn.end !== null) &&
-        [...turns.values()].every((turn) => turn.end !== null) &&
-        [...items.values()].every(
-          (item) => item.content._tag !== "BackgroundTask" || item.closing !== null,
-        )
-      );
-    };
-    yield* Effect.gen(function* () {
-      while (!quiet()) {
-        updates.push(yield* Queue.take(received));
-      }
-    }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
-    leftAfterBackground = yield* awaitGone(claudeProcesses());
-  }
+  const leftAfterBackground = yield* afterTheLastTurn(
+    client,
+    sessionId,
+    options,
+    received,
+    updates,
+  );
   return {
     leftAfterBackground,
     updates,

@@ -1,4 +1,4 @@
-import { Schema, SchemaTransformation } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 import { SessionItemId, TurnId } from "./ids.ts";
 import { HarnessRequest } from "./requests.ts";
 
@@ -75,6 +75,13 @@ export class BackgroundTask extends Schema.TaggedClass<
   endLine: Schema.NullOr(Schema.String),
   /** How long it ran, in milliseconds, as the Harness says at its end; null until then. */
   ranForMillis: Schema.NullOr(Schema.Finite),
+  /**
+   * When it started, by the Harness Adapter's clock as the Harness reported it started; null
+   * where that is not known, as for a task saved before DM Bench kept it.
+   */
+  startedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 }) {}
 
 /** Whether a todo is open, in progress or done. */

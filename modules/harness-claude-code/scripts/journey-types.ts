@@ -44,6 +44,17 @@ export interface JourneyOptions {
   readonly replyAfter?: Duration.Duration;
   /** Stops the first Turn as the user does once its answer streams. */
   readonly stopFirstTurn?: boolean;
+  /** Stops the last Turn as the user does once its answer streams. */
+  readonly stopLastTurn?: boolean;
+  /** The Permission Mode the Session is set to once the first Turn has ended. */
+  readonly modeAfterFirst?: PermissionMode;
+  /**
+   * After the last message's Turn, stops the first open Background Task as the user does, waits
+   * for it to close and for a Turn Claude Code starts for it, then stops all the others with
+   * "Stop all", and waits for them to close, for the Turns Claude Code starts for them, and for
+   * its processes to end on their own, before the Host stops.
+   */
+  readonly stopTasks?: boolean;
   /** A message sent into the first Turn while it runs; with `thenStop`, the Turn is stopped. */
   readonly sendWhileRunning?:
     | {
@@ -88,8 +99,8 @@ export interface JourneyResult {
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
   /**
-   * With `awaitBackground`, the `claude` processes still running a while after the background
-   * work and the Turns it started had ended, before the Host stopped.
+   * With `awaitBackground` or `stopTasks`, the `claude` processes still running a while after
+   * the background work and the Turns it started had ended, before the Host stopped.
    */
   readonly leftAfterBackground: ReadonlyArray<string>;
   /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */

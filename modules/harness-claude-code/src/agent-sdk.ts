@@ -93,6 +93,11 @@ export interface AgentQuery {
    * its process was not started with the option for, such as `bypassPermissions`.
    */
   readonly setPermissionMode: (mode: SettableMode) => Effect.Effect<void, AgentSdkFailed>;
+  /**
+   * Stops one of Claude Code's tasks, by Claude Code's id of it: Claude Code ends it and reports
+   * it as stopped, and leaves its turn and its other tasks running.
+   */
+  readonly stopTask: (taskId: string) => Effect.Effect<void, AgentSdkFailed>;
 }
 
 /**
@@ -297,6 +302,8 @@ const startQuery = (searchPath: () => string | undefined) =>
         Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
           Effect.asVoid,
         ),
+      stopTask: (taskId: string) =>
+        Effect.tryPromise({ try: () => running.stopTask(taskId), catch: failed }),
     };
     return {
       agentQuery,

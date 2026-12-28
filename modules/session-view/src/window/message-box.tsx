@@ -22,13 +22,13 @@ const LockableSettingsGroup = ({
   children,
 }: {
   readonly lockedBecause: string | undefined;
-  readonly onReach: () => void;
+  readonly onReach: (lockedBecause: string) => void;
   readonly children: ReactNode;
 }) => (
   <div
     className="flex min-w-0 flex-wrap items-center gap-0.5"
     title={lockedBecause}
-    onPointerDown={lockedBecause === undefined ? undefined : onReach}
+    onPointerDown={lockedBecause === undefined ? undefined : () => onReach(lockedBecause)}
   >
     {children}
   </div>
@@ -75,11 +75,12 @@ const SendOrStop = ({
 );
 
 /**
- * The message box, with the controls of what the Session is set to. While a Turn runs, Stop
- * shows. Send is disabled while nothing is written, while the message is `held` and while
- * `settling`. While a Turn runs, what the Session is set to is locked, with the reason on
- * hover. Above the box shows why the message is `held`, or else, once the user reaches for a
- * locked control, why it is locked, and below that what is `docked` onto the box.
+ * The message box, with the controls of what the Session is set to. While a Turn runs, and
+ * only then, Stop shows. Send is disabled while nothing is written, while the message is `held`
+ * and while `settling`. While a Turn runs, what the Session is set to is locked, and while only
+ * Background Tasks run (`tasksOpen`), the Harness Options, each with the reason on hover. Above
+ * the box shows why the message is `held`, or else, once the user reaches for a locked control,
+ * why it is locked, and below that what is `docked` onto the box.
  */
 export const MessageBox = ({
   docked,
@@ -93,6 +94,7 @@ export const MessageBox = ({
   running,
   settings,
   settling,
+  tasksOpen,
 }: {
   /** What stands right atop the box, such as the Session's todo list. */
   readonly docked: ReactNode;
@@ -109,16 +111,20 @@ export const MessageBox = ({
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
   readonly settling: boolean;
+  /** Whether a Background Task of the Session is open. */
+  readonly tasksOpen: boolean;
 }) => {
   const empty = draft.trim().length === 0;
   const lockedBecause = running ? text("session.settings.turnRunning") : undefined;
-  const [reachedLockedControl, setReachedLockedControl] = useState(false);
-  if (reachedLockedControl && !running) {
-    setReachedLockedControl(false);
+  const optionsLockedBecause =
+    lockedBecause ?? (tasksOpen ? text("session.settings.backgroundTasksRunning") : undefined);
+  const [reachedLocked, setReachedLocked] = useState<string | undefined>(undefined);
+  if (reachedLocked !== undefined && reachedLocked !== optionsLockedBecause) {
+    setReachedLocked(undefined);
   }
   const controls =
     settings === undefined ? undefined : { shown: settings, lockedBecause, onChange: onSettings };
-  const said = held ?? (reachedLockedControl ? lockedBecause : undefined);
+  const said = held ?? reachedLocked;
   return (
     <>
       {said === undefined ? null : (
@@ -143,20 +149,17 @@ export const MessageBox = ({
             className="flex min-w-0 flex-wrap items-center gap-0.5 px-2 pb-2"
           >
             {controls === undefined ? null : (
-              <LockableSettingsGroup
-                lockedBecause={lockedBecause}
-                onReach={() => setReachedLockedControl(true)}
-              >
+              <LockableSettingsGroup lockedBecause={lockedBecause} onReach={setReachedLocked}>
                 <ModeControls {...controls} />
               </LockableSettingsGroup>
             )}
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
               {controls === undefined ? null : (
                 <LockableSettingsGroup
-                  lockedBecause={lockedBecause}
-                  onReach={() => setReachedLockedControl(true)}
+                  lockedBecause={optionsLockedBecause}
+                  onReach={setReachedLocked}
                 >
-                  <OptionControls {...controls} />
+                  <OptionControls {...controls} lockedBecause={optionsLockedBecause} />
                 </LockableSettingsGroup>
               )}
               <SendOrStop

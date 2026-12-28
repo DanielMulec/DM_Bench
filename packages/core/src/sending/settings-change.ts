@@ -99,6 +99,13 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
       "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
     );
   }
+  const held = state.streams.get(change.sessionId);
+  if (change.picks !== undefined && (held?.tasks.size ?? 0) > 0) {
+    return yield* refuseSettings(
+      "backgroundTasksRunning",
+      "A Background Task of the Session is open; its Harness Options can be changed once every task has ended.",
+    );
+  }
   const now = yield* state.settings.declarations;
   const { changed, saved } = withChange(current.value, change, now);
   const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks));
@@ -106,7 +113,6 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
     return yield* refuseSettings("notDeclared", notDeclared);
   }
   yield* state.settings.save(change.sessionId, saved);
-  const held = state.streams.get(change.sessionId);
   const withTasks = Option.exists(state.slot, ({ adapter }) =>
     adapter.capabilities.includes("backgroundTasks"),
   );
@@ -116,9 +122,11 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
 });
 
 /**
- * Checks the change and saves it, uninterruptibly once it is checked. A change that leaves the
- * Session set otherwise than its held stream was opened, while the stream waits after its
- * Background Tasks ended (`endsWithTheChange`), ends that stream at once, so that the next Turn
+ * Checks the change and saves it, uninterruptibly once it is checked. A change of the Harness
+ * Options is refused while a Background Task of the Session is open, as its Harness runs with
+ * the picks it was started with; the Permission Mode and Plan are taken, and the next Turn
+ * carries them to the Harness. A change of the picks while the held stream waits after its
+ * Background Tasks ended (`endsWithTheChange`) ends that stream at once, so that the next Turn
  * starts the Harness anew as the Session is set.
  */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>

@@ -22,6 +22,7 @@ import type {
   RenameRefused,
   SendRefused,
   SessionId,
+  SessionItemId,
   SettingsRefused,
 } from "./shapes.ts";
 import { takeAnswer } from "./sending/answers.ts";
@@ -78,6 +79,16 @@ export class Sending extends Context.Service<
      * it does nothing.
      */
     readonly stop: (sessionId: SessionId) => Effect.Effect<void>;
+    /**
+     * Hands the Harness the stop of one open Background Task of the Session, once; the running
+     * Turn and the other tasks go on. When the task is not open, it does nothing.
+     */
+    readonly stopTask: (sessionId: SessionId, task: SessionItemId) => Effect.Effect<void>;
+    /**
+     * Hands the Harness the stop of each open Background Task of the Session, one after another,
+     * in the order they started, each once; the running Turn goes on.
+     */
+    readonly stopAllTasks: (sessionId: SessionId) => Effect.Effect<void>;
     /** Hands the user's answer to the Turn that waits on the Harness Request. */
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
     /**
@@ -249,6 +260,23 @@ export class Sending extends Context.Service<
           }),
         );
 
+      const handStops = (sessionId: SessionId, only: SessionItemId | undefined) =>
+        taking.withPermit(
+          Effect.sync(() => {
+            const stream = streams.get(sessionId);
+            for (const task of stream?.tasks.keys() ?? []) {
+              if (
+                stream !== undefined &&
+                (only ?? task) === task &&
+                !stream.stopsHanded.has(task)
+              ) {
+                stream.stopsHanded.add(task);
+                Queue.offerUnsafe(stream.inputs, { _tag: "StopTask", task });
+              }
+            }
+          }),
+        );
+
       const answer = (given: Answer) => takeAnswer(state, given);
 
       const changeSettings = (change: ChangeOfSession) => takeSettings(state, change);
@@ -264,6 +292,8 @@ export class Sending extends Context.Service<
       return Sending.of({
         send,
         stop,
+        stopTask: (sessionId, task) => handStops(sessionId, task),
+        stopAllTasks: (sessionId) => handStops(sessionId, undefined),
         answer,
         changeSettings,
         rename,

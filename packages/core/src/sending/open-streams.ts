@@ -70,6 +70,8 @@ export interface StreamState {
   phase: StreamPhase;
   /** Its open Background Tasks, each with the Turn that started it, which holds it. */
   readonly tasks: Map<SessionItemId, StartedTurn>;
+  /** Its open Background Tasks whose stop was handed over, which is handed once for each. */
+  readonly stopsHanded: Set<SessionItemId>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
   /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
@@ -100,38 +102,25 @@ const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
 
-const openedAsTheSessionIsSetNow = (
-  stream: StreamState,
-  now: SessionSettings,
-  withTasks: boolean,
-) =>
-  samePicks(stream.setTo.picks, now.picks) &&
-  (!withTasks ||
-    (stream.setTo.permissionMode === now.permissionMode && stream.setTo.plan === now.plan));
-
 /**
  * Whether the stream takes the next Turn of its Session, set to `now`: it is open and held, no
- * Turn runs on it, and a Background Task of it is open, whose process the Turn then runs on as it
- * was started, or it was opened with the same picks and, where the Harness Adapter declares the
- * Capability for background tasks, with the same Permission Mode and Plan, as such a Harness
- * runs a next Turn on a held stream as it was started. Read under the permit of `taking`.
+ * Turn runs on it, and a Background Task of it is open, whose process the Turn then runs on with
+ * the picks it was started with, or it was opened with the same picks of the Harness Options. A
+ * next Turn's start carries the Permission Mode and Plan, which the Harness sets before it
+ * takes the message. Read under the permit of `taking`.
  */
-export const takesNextTurn = (
-  stream: StreamState,
-  now: SessionSettings,
-  withTasks: boolean,
-): boolean =>
+export const takesNextTurn = (stream: StreamState, now: SessionSettings): boolean =>
   stream.phase === "open" &&
   stream.held &&
   !turnRuns(stream) &&
-  (stream.tasks.size > 0 || openedAsTheSessionIsSetNow(stream, now, withTasks));
+  (stream.tasks.size > 0 || samePicks(stream.setTo.picks, now.picks));
 
 /**
  * Whether a change of what the Session is set to ends its held stream at once: the Harness
  * Adapter declares the Capability for background tasks, no Turn runs on the stream and no
  * Background Task of it is open, as while the Harness Adapter waits after the last one ended,
- * and the Session is no longer set as the stream was opened, as `takesNextTurn` compares it.
- * Read under the permit of `taking`.
+ * and the Session's picks of the Harness Options are no longer those the stream was opened
+ * with. Read under the permit of `taking`.
  */
 export const endsWithTheChange = (
   stream: StreamState,
@@ -143,7 +132,7 @@ export const endsWithTheChange = (
   stream.held &&
   !turnRuns(stream) &&
   stream.tasks.size === 0 &&
-  !openedAsTheSessionIsSetNow(stream, now, withTasks);
+  !samePicks(stream.setTo.picks, now.picks);
 
 /** What runs a stream is handed by Sending. */
 export interface StreamRun {
@@ -254,6 +243,7 @@ export const runStream = (
               stream.tasks.set(report.id, holder);
             } else {
               stream.tasks.delete(report.id);
+              stream.stopsHanded.delete(report.id);
             }
             return holder;
           }),
@@ -326,6 +316,7 @@ export const runStream = (
       Effect.sync(() => {
         const open = new Set(stream.tasks.values());
         stream.tasks.clear();
+        stream.stopsHanded.clear();
         return run.hostStops() ? [] : [...open];
       }),
     );

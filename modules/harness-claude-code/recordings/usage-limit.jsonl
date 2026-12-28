@@ -1,5 +1,5 @@
 {"about":{"made":"2026-12-26","messages":["Reply with the single word ok."],"writtenByHand":"from the types of the Agent SDK 0.3.357 and the lines of failing-turn.jsonl, because the account recordings are made with has reached no usage limit; Claude Code's words in it are made up"}}
-{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":false}}
+{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":true}}
 {"t":6,"in":{"type":"user","message":{"role":"user","content":"Reply with the single word ok."},"parent_tool_use_id":null,"uuid":"4e55b132-8388-4486-85d0-db4d900eb52a"}}
 {"t":69,"out":{"type":"system","subtype":"init","cwd":"/scratch/work","session_id":"ff27380d-92ad-42ba-97aa-71e0d88c7bbb","model":"claude-haiku-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.358","uuid":"aa3941d1-7c6f-479d-a1eb-4f26c7150c33","user_message_uuids":["4e55b132-8388-4486-85d0-db4d900eb52a"]}}
 {"t":86,"out":{"type":"user","message":{"role":"user","content":"Reply with the single word ok."},"session_id":"ff27380d-92ad-42ba-97aa-71e0d88c7bbb","parent_tool_use_id":null,"uuid":"4e55b132-8388-4486-85d0-db4d900eb52a","isReplay":true}}

@@ -100,6 +100,13 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           }),
           running.setPermissionMode(mode),
         ),
+      stopTask: (taskId: string) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            entries.push({ t: since(), call: { stopTask: taskId } });
+          }),
+          running.stopTask(taskId),
+        ),
     } satisfies AgentQuery;
   }),
 });

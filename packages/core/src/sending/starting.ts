@@ -200,11 +200,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const { sessionId } = message;
   const open = state.streams.get(sessionId);
   const onOpen =
-    open !== undefined &&
-    !state.hostStops &&
-    takesNextTurn(open, setTo, harness.adapter.capabilities.includes("backgroundTasks"))
-      ? open
-      : undefined;
+    open !== undefined && !state.hostStops && takesNextTurn(open, setTo) ? open : undefined;
   const conversation = yield* conversationFor(state, toStart, onOpen);
   const turn: TurnWrite = {
     id: TurnId.make(randomUUID()),
@@ -254,6 +250,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
       held: false,
       phase: "open",
       tasks: new Map(),
+      stopsHanded: new Set(),
       endNow: yield* Deferred.make<void>(),
       seconds: [],
     };

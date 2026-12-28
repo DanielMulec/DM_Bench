@@ -167,9 +167,11 @@ export {
  * the lines of a Turn's changes, version 23 the Background Task, the Capability for it, and a
  * Turn the Harness started by itself with the Background Task that opened it, version 24 the
  * todo list as a kind of Session Item, version 25 a first Snapshot that timed out, and one the
- * Host did not try, as why a Turn lacks one.
+ * Host did not try, as why a Turn lacks one, version 26 stopping one Background Task and all of
+ * a Session's, when a Background Task started, and the refusal of a change of the Harness
+ * Options while one is open.
  */
-export const connectionVersion = 25;
+export const connectionVersion = 26;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -232,10 +234,21 @@ export const HostRpcs = RpcGroup.make(
     error: SendRefused,
   }),
   /**
-   * Stops the Session's running Turn, which ends as interrupted; when no Turn runs, it does
-   * nothing.
+   * Stops the Session's running Turn, which ends as interrupted, and leaves its Background Tasks
+   * running; when no Turn runs, it does nothing.
    */
   Rpc.make("StopTurn", { payload: { sessionId: SessionId } }),
+  /**
+   * Stops one open Background Task of the Session, named by its Session Item, which closes as
+   * interrupted once the Harness has stopped it; the running Turn and the other tasks go on.
+   * When the task is not open, or its stop was handed over before, it does nothing.
+   */
+  Rpc.make("StopBackgroundTask", { payload: { sessionId: SessionId, itemId: SessionItemId } }),
+  /**
+   * Stops every open Background Task of the Session, handing the Harness one stop for each, one
+   * after another; the running Turn goes on. When none is open, it does nothing.
+   */
+  Rpc.make("StopAllBackgroundTasks", { payload: { sessionId: SessionId } }),
   /** Answers a Harness Request of the Session, which the Turn that waits on it takes. */
   Rpc.make("AnswerRequest", {
     payload: { sessionId: SessionId, itemId: SessionItemId, answer: RequestAnswer },

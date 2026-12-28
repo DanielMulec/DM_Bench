@@ -123,12 +123,18 @@ describe("the committed recordings", () => {
       assert.notStrictEqual(about.claudeCode === undefined, about.writtenByHand === undefined);
     });
 
-    it(`${name} names, for each query, the mode Claude Code reports it started in`, () => {
+    it(`${name} names, for each query, the mode Claude Code reports it started in, and each mode it was set to before a next Turn`, () => {
       let named: string | null | undefined;
       const reported: Array<readonly [string | null | undefined, string]> = [];
       for (const entry of readRecording(name)) {
         if ("query" in entry) {
           named = entry.query.permissionMode;
+        } else if (
+          "call" in entry &&
+          typeof entry.call === "object" &&
+          "setPermissionMode" in entry.call
+        ) {
+          named = entry.call.setPermissionMode;
         } else if ("out" in entry && entry.out.type === "system" && entry.out.subtype === "init") {
           reported.push([named, entry.out.permissionMode]);
         }

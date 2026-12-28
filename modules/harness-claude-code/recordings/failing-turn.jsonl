@@ -1,5 +1,5 @@
 {"about":{"made":"2026-12-26","messages":["Reply with the single word ok."],"model":"claude-haiku-5-5","claudeCode":"2.1.358"}}
-{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":false}}
+{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":true}}
 {"t":6,"in":{"type":"user","message":{"role":"user","content":"Reply with the single word ok."},"parent_tool_use_id":null,"uuid":"ce6c66f0-a2b6-45ef-afe1-848e23a6d7da"}}
 {"t":61,"out":{"type":"command_lifecycle","command_uuid":"ce6c66f0-a2b6-45ef-afe1-848e23a6d7da","state":"queued","uuid":"63039389-bc3c-48b4-914c-823c9465cdf5","session_id":"5a09f3f6-a8e0-43b3-bbbc-1975d8471b70","written_at":"2026-12-26T16:12:25.795Z"}}
 {"t":61,"out":{"type":"command_lifecycle","command_uuid":"ce6c66f0-a2b6-45ef-afe1-848e23a6d7da","state":"started","uuid":"a5902b82-af7b-4c97-b158-d07f684c5e82","session_id":"5a09f3f6-a8e0-43b3-bbbc-1975d8471b70","written_at":"2026-12-26T16:12:25.795Z"}}

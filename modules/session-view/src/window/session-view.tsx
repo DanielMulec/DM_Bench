@@ -19,6 +19,7 @@ import type { KeyboardEvent } from "react";
 
 import {
   makeSessionAtoms,
+  openTasksOf,
   shownSession,
   subagentTask,
   todoListOf,
@@ -33,6 +34,7 @@ import type {
   PanelOpening,
   ShownEntry,
 } from "../client.ts";
+import { BackgroundDock } from "./background-dock.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
@@ -65,12 +67,14 @@ type FailedRequest =
   | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
   | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure }
+  | { readonly _tag: "TaskNotStopped"; readonly why: ConnectionFailure }
   | { readonly _tag: "NotChanged"; readonly why: NotChanged };
 
 const unreachableTexts = {
   NotSent: "session.notSent.unreachable",
   NotAnswered: "session.notAnswered.unreachable",
   NotStopped: "session.notStopped.unreachable",
+  TaskNotStopped: "session.backgroundTasks.notStopped.unreachable",
   NotChanged: "session.notChanged.unreachable",
 } as const;
 
@@ -86,6 +90,7 @@ const refusalText = (failed: FailedRequest): string | undefined => {
     case "NotChanged":
       return text(`session.settingsRefused.${failed.why.reason}`);
     case "NotStopped":
+    case "TaskNotStopped":
       return undefined;
   }
 };
@@ -151,6 +156,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [draft, setDraft] = useAtom(atoms.draft);
     const [panelAt, setPanelAt] = useAtom(atoms.panel);
     const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
+    const [tasksListOpen, setTasksListOpen] = useAtom(atoms.backgroundTasksOpen);
+    const stoppingTasks = useAtomValue(atoms.stoppingTasks);
+    const stopTask = useAtomSet(atoms.stopTask, { mode: "promiseExit" });
+    const stopAllTasks = useAtomSet(atoms.stopAllTasks, { mode: "promiseExit" });
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
@@ -185,11 +194,14 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
     };
 
-    const stop = async () => {
+    const stop = async (
+      what: "NotStopped" | "TaskNotStopped",
+      stopping: () => Promise<Exit.Exit<void, ConnectionFailure>>,
+    ) => {
       setFailed(undefined);
-      const stopped = await stopTurn();
+      const stopped = await stopping();
       if (Exit.isFailure(stopped)) {
-        setFailed({ _tag: "NotStopped", why: failureOrNotReached(stopped) });
+        setFailed({ _tag: what, why: failureOrNotReached(stopped) });
       }
     };
 
@@ -237,13 +249,27 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         ? { item: request, asked: request.content.request }
         : undefined;
 
+    const openTasks = openTasksOf(record);
     const docked = (
-      <TodoDock
-        todos={todoListOf(record)}
-        active={running}
-        open={todoListOpen}
-        onOpen={setTodoListOpen}
-      />
+      <>
+        <BackgroundDock
+          tasks={openTasks}
+          stopping={stoppingTasks}
+          open={tasksListOpen}
+          onOpen={setTasksListOpen}
+          onStop={(task) => void stop("TaskNotStopped", () => stopTask(task))}
+          onStopAll={() =>
+            void stop("TaskNotStopped", () => stopAllTasks(openTasks.map(({ item }) => item.id)))
+          }
+        />
+        <TodoDock
+          todos={todoListOf(record)}
+          active={running}
+          open={todoListOpen}
+          onOpen={setTodoListOpen}
+          under={openTasks.length > 0}
+        />
+      </>
     );
 
     const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -322,7 +348,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               onDraft={setDraft}
               onKeyDown={onKeyDown}
               running={running}
-              onStop={() => void stop()}
+              tasksOpen={openTasks.length > 0}
+              onStop={() => void stop("NotStopped", stopTurn)}
               settings={settings}
               settling={settingsChangesUnderway > 0}
               onSettings={(change) => void changeSettings(change)}

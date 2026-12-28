@@ -35,6 +35,7 @@ import {
   sessionsAtOnceChecks,
 } from "./live-checks/sessions.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
+import { taskStopChecks, taskStopOptions, taskStops } from "./live-checks/task-stops.ts";
 import { liveSnapshotJourney, snapshotChecks } from "./live-checks/snapshots.ts";
 import { conversationsOf, liveTodoJourney, todoListChecks } from "./live-checks/todo-list.ts";
 import {
@@ -125,6 +126,10 @@ const program = Effect.gen(function* () {
       awaitBackground: true,
     }),
   );
+  const stopEntries: Array<Entry> = [];
+  const stoppedTasks = yield* Effect.scoped(
+    liveJourney(recordingThrough(agentSdk, stopEntries), taskStops, taskStopOptions),
+  );
   const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
   const deleted = yield* Effect.scoped(liveJourney(agentSdk, longTask, { cutLastTurn: "delete" }));
   const cutTurns = yield* Effect.forEach(cuts, (cut) =>
@@ -177,6 +182,10 @@ const program = Effect.gen(function* () {
       backgroundChecks(background),
     )),
     ...(yield* report(
+      "Two commands in the background stopped one by one, and the Permission Mode changed between two Turns while they ran:",
+      taskStopChecks(stoppedTasks, stopEntries),
+    )),
+    ...(yield* report(
       "Turns in two Sessions of one Project at once:",
       sessionsAtOnceChecks(atOnce),
     )),
@@ -227,6 +236,8 @@ const program = Effect.gen(function* () {
     ...sentInto.leftAfterStop,
     ...background.leftAfterBackground,
     ...background.leftAfterStop,
+    ...stoppedTasks.leftAfterBackground,
+    ...stoppedTasks.leftAfterStop,
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,
     ...deleted.leftAfterStop,

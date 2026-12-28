@@ -6,13 +6,13 @@ import {
   TraceCollapsibleTrigger,
 } from "@dm-bench/ui/trace";
 import { DateTime } from "effect";
-import { useEffect, useState } from "react";
 
 import { turnEnded } from "../client.ts";
 import type { KeptItem, PanelOpening, ShownTurn } from "../client.ts";
 import { DecisionView } from "./decision.tsx";
 import { ChangesCard } from "./changes-card.tsx";
 import { duration } from "./duration.ts";
+import { useNowEachSecond } from "./now.tsx";
 import { TaskRow } from "./task-row.tsx";
 import { EndOfTurn } from "./turn-end.tsx";
 import { turnSummary } from "./turn-summary.ts";
@@ -20,18 +20,6 @@ import type { NoticeActions } from "./turn-end.tsx";
 import { AnswerTextItem, SentInto, WorkRows } from "./work-rows.tsx";
 
 export type { NoticeActions } from "./turn-end.tsx";
-
-const workingLineTickMs = 1000;
-
-const useNowEachSecond = (): number => {
-  const [now, setNow] = useState(() => Date.now());
-  // oxlint-disable-next-line dm-bench/no-use-effect -- the device's clock, once a second
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), workingLineTickMs);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-};
 
 const WorkingLine = ({ startedAt }: { readonly startedAt: DateTime.Utc | undefined }) => {
   const now = useNowEachSecond();

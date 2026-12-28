@@ -33,7 +33,7 @@ const conversationOf = (messages: ReadonlyArray<SDKMessage>): string | undefined
   )[0];
 
 const translated = (messages: ReadonlyArray<SDKMessage>, messageId = "a-message") => {
-  const translation = new Translation(messageId, false, []);
+  const translation = new Translation(messageId, false, [], () => 0);
   return messages.flatMap((message) => translation.read(message));
 };
 

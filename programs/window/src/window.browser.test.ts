@@ -4357,6 +4357,200 @@ describe("a command in the background", () => {
   });
 });
 
+// The recording of two commands in the background that the user stops: the first Turn starts
+// them and asks to write a file under "Ask for approval"; the second runs once the Session was
+// set to Full access; the third is stopped as it begins; then each command is stopped.
+const backgroundTaskStopped = "background-task-stopped";
+
+const tasksDockIn = (window: FrameLocator) =>
+  window.getByRole("region", { name: text("session.backgroundTasks") });
+
+// The head of the docked list, which folds and opens it; it comes before every Stop.
+const tasksDockLineIn = (window: FrameLocator) => tasksDockIn(window).getByRole("button").first();
+
+/**
+ * The rows of the opened list of Background Tasks, each as its state and the texts it shows
+ * after its icon: the title, the kind, how long it has run, and Stop or Stopping….
+ */
+const tasksListedIn = (all: (selector: string) => ReadonlyArray<Element>) =>
+  all("[data-background-task]").map((row) =>
+    [
+      row.getAttribute("data-background-task"),
+      ...[...row.children].slice(1).map((part) => part.textContent),
+    ].join(" | "),
+  );
+
+const openTasksIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
+  saved.items.filter((item) => item.content._tag === "BackgroundTask" && item.closing === null);
+
+/**
+ * Plays the recording of the stopped tasks in the page through its three Turns: the first,
+ * whose Write the user allows; the second, sent once the Permission Mode was set to Full access
+ * in the page while the commands run; and the third, stopped with the message box's Stop as it
+ * begins. Both commands run on.
+ */
+const throughTheStoppedTurn = async (
+  window: FrameLocator,
+  playUntil: ReturnType<typeof playUntilIn>,
+) => {
+  const [first = "", second = "", third = ""] =
+    await commands.recordedMessages(backgroundTaskStopped);
+  await sendIn(window, first);
+  await playUntil(requestWaiting);
+  await buttonIn(window, "session.request.allow").click();
+  await playUntil((saved) => turnEnded(saved) && openTasksIn(saved).length === 2);
+  await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
+  await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
+  await sendIn(window, second);
+  await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+  await sendIn(window, third);
+  await playUntil((saved) => saved.turns.length === 3 && openTasksIn(saved).length === 2);
+  await stopButtonIn(window).click();
+  return playUntil((saved) => saved.turns.length === 3 && allTurnsEnded(saved));
+};
+
+describe("the list of background tasks above the message box", () => {
+  it("while only tasks run, the message box sends without Stop, the mode changes, and the Model is locked with its reason", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: backgroundTaskStopped,
+    });
+    const [first = "", second = ""] = await commands.recordedMessages(backgroundTaskStopped);
+    await sendIn(window, first);
+    await playUntil(requestWaiting);
+    await buttonIn(window, "session.request.allow").click();
+    await playUntil((saved) => turnEnded(saved) && openTasksIn(saved).length === 2);
+    const reason = text("session.settings.backgroundTasksRunning");
+    const model = pickerIn(window, text("session.model"));
+
+    await expect.element(tasksDockIn(window)).toBeVisible();
+    await expect.poll(() => stopButtonIn(window).query()).toBeNull();
+    await expect.element(model).toBeDisabled();
+    await expect.element(model).toHaveAccessibleDescription(reason);
+    await expect.element(model).toHaveAttribute("title", reason);
+    await model.click({ force: true });
+    await expect.element(window.getByRole("status")).toHaveTextContent(reason);
+    await expect.element(permissionModeIn(window)).toBeEnabled();
+    await expect.element(planSwitchIn(window)).toBeEnabled();
+    await expect
+      .element(messageBoxIn(window))
+      .toHaveAttribute(
+        "placeholder",
+        text("session.messageBox.placeholder", { harness: (await harnessOf(host)).name }),
+      );
+    await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
+    await sendIn(window, second);
+    const answered = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    expect(answered.turns[1]?.end?.reason).toBe("completed");
+    await expect.element(regionIn(window).getByText("ok", { exact: true })).toBeVisible();
+    expect(openTasksIn(answered)).toHaveLength(2);
+    await expect
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("fullAccess");
+  });
+
+  it("shows two tasks running; Stop in the message box leaves them; opened, a row per task with Stop, and Stop all", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
+
+    const stopped = await throughTheStoppedTurn(window, playUntil);
+
+    expect(stopped.turns[2]?.end?.reason).toBe("interrupted");
+    expect(openTasksIn(stopped)).toHaveLength(2);
+    await expect
+      .element(tasksDockLineIn(window))
+      .toHaveAccessibleName(text("session.backgroundTasks.running", { count: "2" }));
+    await expect.element(tasksDockLineIn(window)).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(tasksDockIn(window).getByText(text("session.backgroundTasks.stopAll")))
+      .not.toBeInTheDocument();
+
+    await tasksDockLineIn(window).click();
+
+    await expect.element(tasksDockLineIn(window)).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(
+        tasksDockIn(window).getByRole("button", { name: text("session.backgroundTasks.stopAll") }),
+      )
+      .toBeVisible();
+    const kind = text("session.task.command");
+    const stop = text("session.backgroundTasks.stop");
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.replace(/ \| [\dhms ]+ \| /u, " | time | ")))
+      .toEqual([
+        `running | Sleep 300 seconds in background | ${kind} | time | ${stop}`,
+        `running | Sleep 301 seconds in background | ${kind} | time | ${stop}`,
+      ]);
+    await expect
+      .element(
+        window.getByRole("button", {
+          name: text("session.backgroundTasks.stopTask", {
+            task: "Sleep 301 seconds in background",
+          }),
+        }),
+      )
+      .toBeVisible();
+  });
+
+  it("Stop on one task reads Stopping…, then it leaves the list, the line shows the other, and its row reads stopped", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
+    await throughTheStoppedTurn(window, playUntil);
+    await tasksDockLineIn(window).click();
+
+    await window
+      .getByRole("button", {
+        name: text("session.backgroundTasks.stopTask", { task: "Sleep 300 seconds in background" }),
+      })
+      .click();
+
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.split(" | ")[0]))
+      .toEqual(["stopping", "running"]);
+    await expect
+      .element(tasksDockIn(window).getByText(text("session.backgroundTasks.stopping")))
+      .toBeVisible();
+    await playUntil((saved) => openTasksIn(saved).length === 1);
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.split(" ")[0]))
+      .toEqual(["running"]);
+    await tasksDockLineIn(window).click();
+    await expect
+      .element(tasksDockLineIn(window))
+      .toHaveAccessibleName("Sleep 301 seconds in background");
+    await expect
+      .poll(() =>
+        taskRowsIn(all).map((row) => [row.state, row.text?.endsWith(text("session.task.stopped"))]),
+      )
+      .toEqual([
+        ["interrupted", true],
+        ["running", false],
+      ]);
+    await expect
+      .poll(() => all("[data-kind=BackgroundTask]")[0]?.textContent)
+      .not.toContain(text("session.task.failed"));
+  });
+
+  it("Stop all empties the list, the line goes, and the Model is no longer locked", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
+    await throughTheStoppedTurn(window, playUntil);
+    await tasksDockLineIn(window).click();
+
+    await tasksDockIn(window)
+      .getByRole("button", { name: text("session.backgroundTasks.stopAll") })
+      .click();
+
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.split(" | ")[0]))
+      .toEqual(["stopping", "stopping"]);
+    await playUntil((saved) => openTasksIn(saved).length === 0);
+    await expect.poll(() => tasksDockIn(window).query()).toBeNull();
+    await expect
+      .poll(() => taskRowsIn(all).map((row) => row.state))
+      .toEqual(["interrupted", "interrupted"]);
+    await expect.element(pickerIn(window, text("session.model"))).toBeEnabled();
+  });
+});
+
 // The recordings of a todo list: kept with the tools that change one todo, unfinished at the
 // end of its first Turn and done at the end of its second; and kept with the tool that writes
 // the whole list.

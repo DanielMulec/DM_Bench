@@ -25,7 +25,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -54,6 +54,9 @@ const RecordArguments = Schema.Struct({
   thinking: Schema.optional(Schema.String),
   askRules: Schema.Array(Schema.String),
   stopFirstTurn: Schema.Boolean,
+  stopLastTurn: Schema.Boolean,
+  modeAfterFirst: Schema.optional(PermissionMode),
+  stopTasks: Schema.Boolean,
   loseConversation: Schema.Boolean,
   answers: Schema.Array(Reply),
   words: Schema.optional(Schema.String),
@@ -70,15 +73,20 @@ const RecordArguments = Schema.Struct({
       (when === undefined && !thenStop) ||
       "--when and --then-stop go with --send-while-running",
   ),
-  Schema.makeFilter(({ answerAfter, answers, loseConversation, messages, words }) => {
-    if (loseConversation && messages.length < 2) {
-      return "--lose-conversation needs a second message, which resumes the lost conversation";
-    }
-    if (words !== undefined && !answers.some((answer) => answersThatTakeWords.has(answer))) {
-      return "--words goes with --answer deny, keep-planning or pick";
-    }
-    return answerAfter === undefined || answers.length > 0 || "--answer-after goes with --answer";
-  }),
+  Schema.makeFilter(
+    ({ answerAfter, answers, loseConversation, messages, modeAfterFirst, words }) => {
+      if (loseConversation && messages.length < 2) {
+        return "--lose-conversation needs a second message, which resumes the lost conversation";
+      }
+      if (modeAfterFirst !== undefined && messages.length < 2) {
+        return "--mode-after-first needs a second message, which runs in that mode";
+      }
+      if (words !== undefined && !answers.some((answer) => answersThatTakeWords.has(answer))) {
+        return "--words goes with --answer deny, keep-planning or pick";
+      }
+      return answerAfter === undefined || answers.length > 0 || "--answer-after goes with --answer";
+    },
+  ),
 );
 
 const readArguments = Effect.try(() =>
@@ -91,6 +99,9 @@ const readArguments = Effect.try(() =>
       thinking: { type: "string" },
       ask: { type: "string", multiple: true, default: [] },
       "stop-first-turn": { type: "boolean", default: false },
+      "stop-last-turn": { type: "boolean", default: false },
+      "mode-after-first": { type: "string" },
+      "stop-tasks": { type: "boolean", default: false },
       "lose-conversation": { type: "boolean", default: false },
       answer: { type: "string", multiple: true, default: [] },
       words: { type: "string" },
@@ -115,6 +126,9 @@ const readArguments = Effect.try(() =>
       thinking: values.thinking,
       askRules: values.ask,
       stopFirstTurn: values["stop-first-turn"],
+      stopLastTurn: values["stop-last-turn"],
+      modeAfterFirst: values["mode-after-first"],
+      stopTasks: values["stop-tasks"],
       loseConversation: values["lose-conversation"],
       answers: values.answer,
       words: values.words,
@@ -151,12 +165,25 @@ const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
 
 const aboutTheRun = (run: {
   readonly stopFirstTurn: boolean;
+  readonly stopLastTurn: boolean;
+  readonly modeAfterFirst: PermissionMode | undefined;
+  readonly stopTasks: boolean;
   readonly loseConversation: boolean;
   readonly sentInto: JourneyOptions["sendWhileRunning"];
   readonly titleCame: boolean;
   readonly awaitBackground: boolean;
 }) => ({
   ...(run.stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
+  ...(run.stopLastTurn ? { stoppedLast: "the last Turn, once it began" } : null),
+  ...(run.modeAfterFirst === undefined
+    ? null
+    : { modeAfterFirst: `${run.modeAfterFirst}, once the first Turn had ended` }),
+  ...(run.stopTasks
+    ? {
+        tasksStopped:
+          "the first open Background Task after the last Turn, then the others with Stop all",
+      }
+    : null),
   ...(run.loseConversation
     ? { lost: "the Harness Conversation's own file, before the second message" }
     : null),
@@ -195,6 +222,9 @@ const program = Effect.gen(function* () {
     plan,
     sendWhileRunning,
     stopFirstTurn,
+    stopLastTurn,
+    modeAfterFirst,
+    stopTasks,
     thenStop,
     thinking,
     when,
@@ -213,6 +243,9 @@ const program = Effect.gen(function* () {
       ...(Object.keys(picks).length === 0 ? null : { picks }),
       ...(askRules.length === 0 ? null : { askRules }),
       stopFirstTurn,
+      stopLastTurn,
+      ...(modeAfterFirst === undefined ? null : { modeAfterFirst }),
+      stopTasks,
       loseConversation,
       replies: answers.map((answer) => repliesByAnswerName[answer]),
       ...(words === undefined ? null : { words }),
@@ -245,7 +278,16 @@ const program = Effect.gen(function* () {
     ...(plan ? { plan } : null),
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
-    ...aboutTheRun({ stopFirstTurn, loseConversation, sentInto, titleCame, awaitBackground }),
+    ...aboutTheRun({
+      stopFirstTurn,
+      stopLastTurn,
+      modeAfterFirst,
+      stopTasks,
+      loseConversation,
+      sentInto,
+      titleCame,
+      awaitBackground,
+    }),
     ...environmentOfTheRun(),
     ...(answers.length === 0
       ? null

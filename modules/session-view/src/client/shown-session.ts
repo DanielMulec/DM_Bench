@@ -1,5 +1,12 @@
 import type { HeldRecord } from "@dm-bench/core/client";
-import type { SessionItem, SessionItemId, Todo, Turn, TurnId } from "@dm-bench/core/shapes";
+import type {
+  BackgroundTask,
+  SessionItem,
+  SessionItemId,
+  Todo,
+  Turn,
+  TurnId,
+} from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 
 /** A message the user sent, shown at once under the id the Client made for it. */
@@ -256,6 +263,20 @@ export const todoListOf = (record: HeldRecord | undefined): ReadonlyArray<Todo> 
   );
   return newest?.content._tag === "TodoList" ? newest.content.todos : [];
 };
+
+/** A Background Task that is open, with its Session Item. */
+export interface OpenTask {
+  readonly item: SessionItem;
+  readonly task: BackgroundTask;
+}
+
+/** The Session's open Background Tasks, in the order they started. */
+export const openTasksOf = (record: HeldRecord | undefined): ReadonlyArray<OpenTask> =>
+  (record?.items ?? []).flatMap((item) =>
+    item.content._tag === "BackgroundTask" && item.closing === null
+      ? [{ item, task: item.content }]
+      : [],
+  );
 
 /** What the subagent that made a Session Item was asked to do, or null for the main agent. */
 export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>

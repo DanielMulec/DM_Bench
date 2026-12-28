@@ -55,7 +55,8 @@ export class Translation {
   readonly #toolCalls = new ToolCalls();
   readonly #todos: TodoTracking;
   readonly #blocks: AssistantBlocks;
-  readonly #tasks = new BackgroundTasks(this.#toolCalls);
+  /** Claude Code's tasks along the stream, read into Background Tasks. */
+  readonly tasks: BackgroundTasks;
   #turn: RunningTurn | null = "user";
   #turnsBegun = 1;
   readonly #requests = new OpenRequests(this.#toolCalls);
@@ -70,14 +71,20 @@ export class Translation {
   readonly #position = new ResumePosition();
 
   /**
-   * `resumed` tells whether the Turn resumed a Harness Conversation, and `todoList` is the todo
-   * list the Turn was handed.
+   * `resumed` tells whether the Turn resumed a Harness Conversation, `todoList` is the todo list
+   * the Turn was handed, and `now` the Harness Adapter's clock, in milliseconds since 1970.
    */
-  constructor(messageId: string, resumed: boolean, todoList: ReadonlyArray<Todo>) {
+  constructor(
+    messageId: string,
+    resumed: boolean,
+    todoList: ReadonlyArray<Todo>,
+    now: () => number,
+  ) {
     this.#messageId = messageId;
     this.#resumed = resumed;
     this.#todos = new TodoTracking(todoList);
     this.#blocks = new AssistantBlocks(this.#toolCalls, this.#todos);
+    this.tasks = new BackgroundTasks(this.#toolCalls, now);
   }
 
   get #conversation(): string {
@@ -109,24 +116,28 @@ export class Translation {
    */
   queryEnded(): ReadonlyArray<HarnessReport> {
     return [
-      ...this.#tasks.release(),
+      ...this.tasks.release(),
       ...(this.#stopped && this.#turn !== null ? this.givenUp(this.#turnsBegun) : []),
     ];
   }
 
   /**
    * Ends the Turn numbered `turn` as interrupted, unless that Turn has ended, as when Claude
-   * Code gave no result in time after the user's stop; the stream stays held for the tasks that
-   * still run.
+   * Code gave no result in time after the user's stop, or as failed in Claude Code's `words`,
+   * as when it did not take the mode a next Turn was to run in; the stream stays held for the
+   * tasks that still run.
    */
-  givenUp(turn: number): ReadonlyArray<HarnessReport> {
+  givenUp(
+    turn: number,
+    failedIn?: { readonly words: string | null },
+  ): ReadonlyArray<HarnessReport> {
     if (this.#turn === null || this.#turnsBegun !== turn) {
       return [];
     }
     this.#turnOver();
-    return [
-      { _tag: "TurnEnded", reason: "interrupted", message: null, stopReason: null, usage: null },
-    ];
+    const reason = failedIn === undefined ? "interrupted" : "failed";
+    const message = failedIn?.words ?? null;
+    return [{ _tag: "TurnEnded", reason, message, stopReason: null, usage: null }];
   }
 
   /**
@@ -139,14 +150,14 @@ export class Translation {
     return held;
   }
 
-  /** The wait for the Turn a task's notice opens that began since this was asked last, if one did. */
-  takeWaitBegun(): number | null {
-    return this.#tasks.takeWaitBegun();
+  /** The number of the Turn begun last on the stream. */
+  get turnNumber(): number {
+    return this.#turnsBegun;
   }
 
-  /** Ends the wait numbered `wait` for the Turn a task's notice opens, once its time is up. */
-  waitOver(wait: number): ReadonlyArray<HarnessReport> {
-    return this.#tasks.waitOver(wait);
+  /** Whether the Turn numbered `turn` runs, and the user has not stopped it. */
+  runs(turn: number): boolean {
+    return this.#turn !== null && this.#turnsBegun === turn && !this.#stopped;
   }
 
   #turnOver(): void {
@@ -163,11 +174,11 @@ export class Translation {
     this.#madeUpErrorWords = null;
     this.#signInFailed = false;
     this.#rejectedLimitResetsAt = null;
-    return this.#tasks.turnBegan();
+    return this.tasks.turnBegan();
   }
 
   #harnessTurnBegan(): ReadonlyArray<HarnessReport> {
-    const task = this.#tasks.opener();
+    const task = this.tasks.opener();
     return [{ _tag: "TurnStarted", task }, ...this.#beginTurn("harness")];
   }
 
@@ -228,7 +239,7 @@ export class Translation {
 
   #reportsOf(message: SDKMessage): ReadonlyArray<HarnessReport> {
     if (isTaskMessage(message)) {
-      return this.#tasks.read(message, this.#conversation);
+      return this.tasks.read(message, this.#conversation);
     }
     switch (message.type) {
       case "system":

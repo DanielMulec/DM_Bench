@@ -321,6 +321,9 @@ const newestList = (saved: Saved) =>
     .flatMap((item) => (item.content._tag === "TodoList" ? [item.content.todos] : []))
     .at(-1) ?? [];
 
+const openTasks = (saved: Saved) =>
+  saved.items.filter((item) => item.content._tag === "BackgroundTask" && item.closing === null);
+
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
     await startHost();
@@ -795,7 +798,9 @@ describe("the Window's states, in Light and Dark", () => {
     const recording = "background-command-finished";
     const { host, id, opened } = await oneSession(recording, "Wait on a sleep in the background");
     const [first = "", second = ""] = await commands.recordedMessages(recording);
-    const taskRow = opened.window.getByRole("button", { name: /^Run sleep 8 in background/u });
+    const taskRow = opened.window
+      .getByRole("region", { name: text("session.items") })
+      .getByRole("button", { name: /^Run sleep 8 in background/u });
     await sendTo(host, id, first);
     await playUntil(host, id, turnEnded);
     await sendTo(host, id, second);
@@ -919,6 +924,54 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(rows.last()).toHaveAttribute("aria-expanded", "true");
     await userEvent.unhover(rows.last());
     await shoot(opened, "48-todo-list-updated");
+  });
+
+  it("the list of background tasks docked above the message box: folded with two and with one, open, a task stopping, and the Model locked", async () => {
+    const recording = "background-task-stopped";
+    const { host, id, opened } = await oneSession(recording, "Two sleeps in the background");
+    const [first = "", second = "", third = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await answerEach(host, id, new Allow({}), turnEnded);
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: id, permissionMode: "fullAccess" }),
+    );
+    await sendTo(host, id, second);
+    await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await sendTo(host, id, third);
+    await playUntil(host, id, (saved) => saved.turns.length === 3);
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, (saved) => saved.turns.length === 3 && turnEnded(saved));
+    const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
+    const line = dock.getByRole("button").first();
+    await expect
+      .element(line)
+      .toHaveAccessibleName(text("session.backgroundTasks.running", { count: "2" }));
+    await userEvent.unhover(line);
+    await shoot(opened, "53-background-tasks-folded-two");
+    await line.click();
+    await expect.element(line).toHaveAttribute("aria-expanded", "true");
+    await userEvent.unhover(line);
+    await shoot(opened, "54-background-tasks-open");
+    const stopFirst = opened.window.getByRole("button", {
+      name: text("session.backgroundTasks.stopTask", { task: "Sleep 300 seconds in background" }),
+    });
+    await stopFirst.click();
+    await expect.element(dock.getByText(text("session.backgroundTasks.stopping"))).toBeVisible();
+    await userEvent.unhover(dock);
+    await shoot(opened, "55-background-tasks-stopping");
+    await playUntil(host, id, (saved) => openTasks(saved).length === 1);
+    await line.click();
+    await expect.element(line).toHaveAccessibleName("Sleep 301 seconds in background");
+    await userEvent.unhover(line);
+    await shoot(opened, "56-background-tasks-folded-one");
+    const model = opened.window.getByRole("button", { name: /^Model: /u });
+    await expect.element(model).toBeDisabled();
+    await model.click({ force: true });
+    await expect
+      .element(opened.window.getByRole("status"))
+      .toHaveTextContent(text("session.settings.backgroundTasksRunning"));
+    await userEvent.unhover(model);
+    await shoot(opened, "57-background-tasks-model-locked");
   });
 
   it("the todo list opened while it is long, scrolling", async () => {

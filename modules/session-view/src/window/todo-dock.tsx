@@ -12,18 +12,21 @@ const inProgressOrElseFirstOpen = (todos: ReadonlyArray<Todo>): Todo | undefined
 /**
  * The Session's todo list, docked above the message box while a todo of it is not done.
  * Folded, as it is at first, it shows the current todo with its mark and how many are done;
- * opened, every todo, scrolling when long. `active` tells whether a Turn runs in the Session.
+ * opened, every todo, scrolling when long. `active` tells whether a Turn runs in the Session,
+ * and `under` whether it stands under another line of the dock.
  */
 export const TodoDock = ({
   todos,
   active,
   open,
   onOpen,
+  under,
 }: {
   readonly todos: ReadonlyArray<Todo>;
   readonly active: boolean;
   readonly open: boolean;
   readonly onOpen: (open: boolean) => void;
+  readonly under: boolean;
 }) => {
   const current = inProgressOrElseFirstOpen(todos);
   if (current === undefined) {
@@ -34,7 +37,7 @@ export const TodoDock = ({
     <section
       aria-label={text("session.todoList")}
       data-todo-dock={open ? "open" : "folded"}
-      className="mx-3 rounded-t-xl border border-b-0 bg-panel max-md:mx-2"
+      className={cn("mx-3 border border-b-0 bg-panel max-md:mx-2", under ? null : "rounded-t-xl")}
     >
       <button
         type="button"

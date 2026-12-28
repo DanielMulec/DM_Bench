@@ -172,14 +172,17 @@ export const startOf = (options: {
 /**
  * What a Session is set to for the recording's first query to play: the settings under which
  * the Harness Adapter starts Claude Code in the mode the recording was made in, handing it the
- * Model and effort level the recording was handed, and sets it to the mode the recording's
- * first query was set to, as on an approved plan. Under Plan, every Permission Mode but Full
- * access starts Claude Code alike; where no call tells them apart, the first of them is given.
+ * Model and effort level the recording was handed, and, in a recording started in plan mode,
+ * sets it to the mode the recording's first query was set to, as on an approved plan. Under
+ * Plan, every Permission Mode starts Claude Code alike; where no call tells them apart, the
+ * first of them is given.
  */
 export const recordedSettings = (name: string): SessionSettings => {
   const [first] = recordedOf(readRecording(name)).queries;
-  const setTo = first?.entries.flatMap((entry) =>
-    "call" in entry && typeof entry.call === "object" ? [entry.call.setPermissionMode] : [],
+  const setTo = (first?.start.permissionMode === "plan" ? first.entries : []).flatMap((entry) =>
+    "call" in entry && typeof entry.call === "object" && "setPermissionMode" in entry.call
+      ? [entry.call.setPermissionMode]
+      : [],
   )[0];
   const fits = (settings: SessionSettings) => {
     const started = startOf(modeOptions(settings));

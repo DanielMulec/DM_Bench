@@ -73,9 +73,15 @@ export class AnswerRefused extends Schema.TaggedError<
 
 /**
  * Why a change of what a Session is set to was not taken: there is no such Session, a Turn
- * is running in it, or the Harness Adapter does not declare the value.
+ * is running in it, the Harness Adapter does not declare the value, or a Background Task of it
+ * is open, while which its Harness Options cannot be changed.
  */
-export const SettingsRefusal = Schema.Literals(["sessionNotFound", "turnRunning", "notDeclared"]);
+export const SettingsRefusal = Schema.Literals([
+  "sessionNotFound",
+  "turnRunning",
+  "notDeclared",
+  "backgroundTasksRunning",
+]);
 export type SettingsRefusal = typeof SettingsRefusal.Type;
 
 export class SettingsRefused extends Schema.TaggedError<

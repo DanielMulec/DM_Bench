@@ -143,15 +143,25 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
         loseConversation,
         () => readdirSync(workingFolder),
         (conversationId) =>
-          options.betweenTurns === undefined
-            ? Effect.void
-            : options.betweenTurns({
-                client,
-                sessionId: session.id,
-                conversationId,
-                workingFolder,
-                awaitTitle: rows.awaitTitle(),
-              }),
+          Effect.andThen(
+            options.modeAfterFirst === undefined
+              ? Effect.void
+              : client
+                  .ChangeSessionSettings({
+                    sessionId: session.id,
+                    permissionMode: options.modeAfterFirst,
+                  })
+                  .pipe(Effect.orDie),
+            options.betweenTurns === undefined
+              ? Effect.void
+              : options.betweenTurns({
+                  client,
+                  sessionId: session.id,
+                  conversationId,
+                  workingFolder,
+                  awaitTitle: rows.awaitTitle(),
+                }),
+          ),
       );
       if (options.awaitTitle === true) {
         yield* rows.awaitTitle();

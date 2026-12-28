@@ -1,5 +1,5 @@
 {"about":{"made":"2026-12-26","messages":["Use the Bash tool once to run the command mkdir ../dm-bench-made-here and nothing else. If the call is denied, reply with the single word denied and what you were told."],"requests":"deny","words":"Do not make any folder.","model":"claude-haiku-5-5","claudeCode":"2.1.358"}}
-{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":false}}
+{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":true}}
 {"t":7,"in":{"type":"user","message":{"role":"user","content":"Use the Bash tool once to run the command mkdir ../dm-bench-made-here and nothing else. If the call is denied, reply with the single word denied and what you were told."},"parent_tool_use_id":null,"uuid":"8c75b8b5-6dd8-4d2e-970f-cbc95637d154"}}
 {"t":138,"out":{"type":"command_lifecycle","command_uuid":"8c75b8b5-6dd8-4d2e-970f-cbc95637d154","state":"queued","uuid":"6908befb-3df4-4029-9c1f-d1ee71991cee","session_id":"6abc1d1d-eea2-4877-9960-8dc3465a2c5d","written_at":"2026-12-26T19:28:35.952Z"}}
 {"t":138,"out":{"type":"command_lifecycle","command_uuid":"8c75b8b5-6dd8-4d2e-970f-cbc95637d154","state":"started","uuid":"968945c6-5544-4168-8595-bd82807d5b50","session_id":"6abc1d1d-eea2-4877-9960-8dc3465a2c5d","written_at":"2026-12-26T19:28:35.952Z"}}

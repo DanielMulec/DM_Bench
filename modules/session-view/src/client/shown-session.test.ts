@@ -114,6 +114,7 @@ const startedTask = (closing: SessionItem["closing"]) =>
       activity: null,
       endLine: null,
       ranForMillis: null,
+      startedAt: null,
     }),
   });
 
@@ -311,6 +312,7 @@ describe("what the session view shows", () => {
         activity: null,
         endLine: "It ended.",
         ranForMillis: null,
+        startedAt: null,
       }),
     });
     const later = new Turn({

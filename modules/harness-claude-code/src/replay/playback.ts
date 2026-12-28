@@ -381,6 +381,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           ),
         ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
+        stopTask: (taskId: string) => call({ stopTask: taskId }),
       } satisfies AgentQuery;
     }),
   };

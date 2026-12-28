@@ -212,6 +212,7 @@ const refusing = (words: string) => {
     messages: Stream.make(refusal),
     interrupt: Effect.void,
     setPermissionMode: () => Effect.void,
+    stopTask: () => Effect.void,
   };
 };
 

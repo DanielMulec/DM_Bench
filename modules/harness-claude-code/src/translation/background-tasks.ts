@@ -2,7 +2,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
 import { BackgroundTask } from "@dm-bench/core/shapes";
 import type { ItemClosing, SessionItemId } from "@dm-bench/core/shapes";
-import { Option, Schema } from "effect";
+import { DateTime, Option, Schema } from "effect";
 
 import { itemReported, taskItemId } from "./items.ts";
 import type { ToolCalls } from "./tool-calls.ts";
@@ -90,6 +90,7 @@ const changed = (
     title: task.title,
     asked: task.asked,
     toolCall: task.toolCall,
+    startedAt: task.startedAt,
     ...change,
   });
 
@@ -102,10 +103,11 @@ const changed = (
  * task it marks as no activity of its own (`ambient`) holds nothing and is not reported. After
  * the last live task ended, the stream is held for one wait, for the Turn the task's notice
  * opens, until a Turn begins or the wait is over. A message about tasks that is not of the shape
- * read here is passed over whole.
+ * read here is passed over whole. A task's start is the time `now` tells as its start is read.
  */
 export class BackgroundTasks {
   readonly #toolCalls: ToolCalls;
+  readonly #now: () => number;
   readonly #seen = new Map<string, SeenTask>();
   #live: ReadonlySet<string> = new Set();
   #waits = 0;
@@ -115,8 +117,14 @@ export class BackgroundTasks {
   #released = false;
   readonly #endedSinceTurnBegan: Array<SessionItemId> = [];
 
-  constructor(toolCalls: ToolCalls) {
+  constructor(toolCalls: ToolCalls, now: () => number) {
     this.#toolCalls = toolCalls;
+    this.#now = now;
+  }
+
+  /** Claude Code's id of the task in the background reported under `id`, while it runs. */
+  taskIdOf(id: SessionItemId): string | undefined {
+    return [...this.#seen].find(([, seen]) => seen.id === id && seen.background)?.[0];
   }
 
   /** The reports of one message of Claude Code's about its tasks. */
@@ -162,6 +170,7 @@ export class BackgroundTasks {
         activity: null,
         endLine: null,
         ranForMillis: null,
+        startedAt: DateTime.makeUnsafe(this.#now()),
       }),
     });
     return this.#reported(message.task_id, null);

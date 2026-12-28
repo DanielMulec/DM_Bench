@@ -1,13 +1,21 @@
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, TurnStart } from "@dm-bench/core/host";
 import { HarnessMissing } from "@dm-bench/core/shapes";
-import { Deferred, Effect, Option, Queue, Stream } from "effect";
+import { Deferred, Effect, Option, Queue, Schema, Stream } from "effect";
 
 import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
-import { modeOptions } from "./modes.ts";
+import { modeOptions, ReportedMode } from "./modes.ts";
 import { optionsAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
 import type { Translation } from "./translation.ts";
+
+const decodeModeReport = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("system"),
+    subtype: Schema.Literals(["init", "status"]),
+    permissionMode: ReportedMode,
+  }),
+);
 
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
   Stream.make({ _tag: "TurnEnded", reason: "failed", message, stopReason: null, usage: null });
@@ -70,6 +78,8 @@ export interface TurnControls {
   readonly timeWait: (wait: number) => Effect.Effect<void>;
   /** What follows when Claude Code starts a Turn by itself. */
   readonly harnessTurnBegan: () => void;
+  /** Takes the mode Claude Code says it is in, as a turn starts and when it changes. */
+  readonly modeSeen: (mode: ReportedMode) => void;
 }
 
 const claudeCodeQuery = (
@@ -77,7 +87,7 @@ const claudeCodeQuery = (
   start: TurnStart,
   read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, harnessTurnBegan, started, stops, timeWait }: TurnControls,
+  { canUseTool, harnessTurnBegan, modeSeen, started, stops, timeWait }: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
   onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> =>
@@ -91,6 +101,9 @@ const claudeCodeQuery = (
           ...modeOptions(start),
           ...pickedOptions(start.picks),
           canUseTool,
+          // An interrupt spares the background tasks only when Claude Code is told that DM Bench
+          // stops each task itself (Agent SDK 0.3.357, `perTaskStopAffordance`; #63).
+          perTaskStopAffordance: true,
           includePartialMessages: true,
           // A subagent's text and thinking arrive only with `forwardSubagentText`; its tool calls
           // and their results arrive without it (#39).
@@ -127,18 +140,22 @@ const claudeCodeQuery = (
           }
           return !refusing;
         }),
-        Stream.tap((message) =>
-          message.type === "system" && message.subtype === "init"
+        Stream.tap((message) => {
+          const reported = decodeModeReport(message);
+          if (Option.isSome(reported)) {
+            modeSeen(reported.value.permissionMode);
+          }
+          return message.type === "system" && message.subtype === "init"
             ? Deferred.succeed(started, running)
-            : Effect.void,
-        ),
+            : Effect.void;
+        }),
         Stream.flatMap((message) => {
           const read = translation.read(message);
           if (read.some((report) => report._tag === "TurnStarted")) {
             harnessTurnBegan();
           }
           const reports = startedUp(read);
-          const wait = translation.takeWaitBegun();
+          const wait = translation.tasks.takeWaitBegun();
           return wait === null
             ? reports
             : Stream.concat(Stream.fromEffectDrain(timeWait(wait)), reports);

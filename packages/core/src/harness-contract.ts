@@ -89,7 +89,7 @@ export interface OptionsAnswer {
 /**
  * The user stopped the Turn that runs on the stream, or the Host's stop stops it. The Harness
  * ends it as interrupted and keeps in its Harness Conversation that its work was stopped; what
- * the Turn did so far stays.
+ * the Turn did so far stays, and so do the Background Tasks it started.
  */
 interface StopTurn {
   readonly _tag: "StopTurn";
@@ -127,8 +127,8 @@ interface SendMessage {
  * the next Turn, under the id its Client made. The Harness starts that Turn on the stream, in
  * the same Harness Conversation and with the same picks of the Harness Options as the Turn
  * that opened the stream, and with the Session's title, Permission Mode, Plan and todo list as
- * they are now; it reports the message taken once it took it, and the Turn's end as for any
- * Turn.
+ * they are now, set on the Harness before it is handed the message; it reports the message
+ * taken once it took it, and the Turn's end as for any Turn.
  */
 interface StartTurn extends Pick<
   TurnStart,
@@ -138,11 +138,25 @@ interface StartTurn extends Pick<
 }
 
 /**
+ * The user stopped one open Background Task of the stream, by the id of its Session Item,
+ * whether or not a Turn runs. The Harness stops that task alone, and leaves the Turn and the
+ * other tasks running; it reports the task closed as interrupted once it has stopped. DM Bench
+ * hands it over only where the Harness Adapter declares the Capability for background tasks,
+ * and once for each task.
+ */
+interface StopTask {
+  readonly _tag: "StopTask";
+  readonly task: SessionItemId;
+}
+
+/**
  * What the stream a Turn's start opens takes from DM Bench, in the order DM Bench hands it
  * over. A Turn that runs on it takes three inputs: a further message, the answer to a Harness
- * Request, and a stop. While no Turn runs on it, it takes the start of the next Turn.
+ * Request, and a stop, which stops the Turn alone and leaves its Background Tasks running.
+ * While no Turn runs on it, it takes the start of the next Turn. Whether or not a Turn runs, it
+ * takes the stop of one Background Task.
  */
-export type StreamInput = SendMessage | StopTurn | AnswerRequest | StartTurn;
+export type StreamInput = SendMessage | StopTurn | AnswerRequest | StartTurn | StopTask;
 
 /**
  * The Harness Conversation the Turn runs on moved on: a later Turn resumes it at this
@@ -313,7 +327,7 @@ export interface HarnessAdapter {
    * What the Harness can do. With `messageWhileTurnRuns`, the Host hands a message sent while
    * a Turn runs to that Turn; without it, the Host refuses such a message. With
    * `backgroundTasks`, the Host takes the Background Tasks and the Turns the Harness starts by
-   * itself; without it, it passes them over.
+   * itself, and hands it the user's stop of one task; without it, it passes them over.
    */
   readonly capabilities: ReadonlyArray<Capability>;
   /** The command that installs the Harness, which the interface shows when it is missing. */

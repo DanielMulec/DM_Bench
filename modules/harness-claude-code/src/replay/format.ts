@@ -38,6 +38,7 @@ export type Named = typeof Named.Type;
 const Call = Schema.Union([
   Schema.Literal("interrupt"),
   Schema.Struct({ setPermissionMode: Schema.Literals(settableModes) }),
+  Schema.Struct({ stopTask: Schema.String }),
 ]);
 /** A call the Harness Adapter makes to Claude Code while a query runs. */
 export type Call = typeof Call.Type;

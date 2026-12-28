@@ -31,7 +31,7 @@ const turnEnd = (reports: ReadonlyArray<HarnessReport>) =>
   reports.find((report) => report._tag === "TurnEnded");
 
 const translated = (messages: ReadonlyArray<SDKMessage>, resumed: boolean) => {
-  const translation = new Translation("a-message", resumed, []);
+  const translation = new Translation("a-message", resumed, [], () => 0);
   return messages.flatMap((message) => translation.read(message));
 };
 
@@ -176,7 +176,7 @@ describe("the translation of Claude Code's messages", () => {
       message.type === "user" && "isReplay" in message && message.isReplay ? [message] : [],
     );
     const [first, handed] = replays;
-    const translation = new Translation(first?.uuid ?? "", false, []);
+    const translation = new Translation(first?.uuid ?? "", false, [], () => 0);
     translation.handedIn(handed?.uuid ?? "");
 
     const reports = all
@@ -199,7 +199,7 @@ describe("the translation of Claude Code's messages", () => {
     // Claude Code answered the Bash call the stop cut short with an error result.
     const messages = queryOf("message-not-taken", "first");
     const toolResultAt = messages.findIndex(holdsToolResult);
-    const stoppedTranslation = new Translation("a-message", false, []);
+    const stoppedTranslation = new Translation("a-message", false, [], () => 0);
 
     const stopped = messages.flatMap((message, place) => {
       if (place === toolResultAt) {
@@ -239,7 +239,7 @@ describe("the translation of Claude Code's messages", () => {
 
 // The permission Claude Code's ask opens, and the same once the user allowed it.
 const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
-  const translation = new Translation("a-message", false, []);
+  const translation = new Translation("a-message", false, [], () => 0);
   const { request } = translation.requestOpened({ ...ask, toolUseID: "a-tool-call" });
   const closed = translation.requestClosed("a-tool-call", new Allow({}));
   const answered = closed?.content._tag === "HarnessRequest" ? closed.content.request : undefined;
@@ -263,7 +263,7 @@ describe("the Turns along a held stream in the translation of Claude Code's mess
   );
 
   it("starts a Turn of Claude Code's own after the end of a stopped Turn whose message sent into it Claude Code never took", () => {
-    const translation = new Translation("a-message", false, []);
+    const translation = new Translation("a-message", false, [], () => 0);
     const read = (messages: ReadonlyArray<SDKMessage>) =>
       messages.flatMap((message) => translation.read(message));
     read(recorded.slice(0, firstResult));
@@ -287,7 +287,7 @@ describe("the Turns along a held stream in the translation of Claude Code's mess
   });
 
   it("names no opener for a Turn of Claude Code's own when no task ended since the Turn before began", () => {
-    const translation = new Translation("a-message", false, []);
+    const translation = new Translation("a-message", false, [], () => 0);
     const read = (messages: ReadonlyArray<SDKMessage>) =>
       messages.flatMap((message) => translation.read(message));
     read(recorded.slice(0, taskEnd));
@@ -399,7 +399,7 @@ const translatedWithTodos = (
   resumed: boolean,
   todoList: ReadonlyArray<Todo>,
 ) => {
-  const translation = new Translation("a-message", resumed, todoList);
+  const translation = new Translation("a-message", resumed, todoList, () => 0);
   return messages.flatMap((message) => translation.read(message));
 };
 
@@ -455,8 +455,8 @@ describe("the translation of Claude Code's todo list", () => {
 
   it("starts from the list it was handed, and from no list once the Turn goes on in a new conversation, as Claude Code keeps the list with its conversation", () => {
     const messages = queryOf("todo-list-tasks", "first");
-    const kept = new Translation("a-message", true, [handed[2] ?? handed[0]!]);
-    const afresh = new Translation("a-message", true, handed);
+    const kept = new Translation("a-message", true, [handed[2] ?? handed[0]!], () => 0);
+    const afresh = new Translation("a-message", true, handed, () => 0);
     afresh.startsAfresh();
 
     const fromKept = todoListsIn(messages.flatMap((message) => kept.read(message)));

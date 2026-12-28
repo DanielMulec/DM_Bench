@@ -15,12 +15,13 @@ import type {
   TitleNotMade,
   TurnStart,
 } from "@dm-bench/core/host";
-import { Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { homedir } from "node:os";
 
 import { agentSdk } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
-import { claudeCodeMode, permissionModes } from "./modes.ts";
+import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
+import type { ReportedMode, SettableMode } from "./modes.ts";
 import { optionsAnswerOf } from "./options.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
@@ -43,8 +44,9 @@ export const signInCommand = "claude auth login";
 export const conversationRetentionSetting = "cleanupPeriodDays";
 
 /**
- * How long Claude Code is given to end a Turn the user stopped; after it, the Turn ends as
- * interrupted all the same, and its end ends Claude Code's process.
+ * How long Claude Code is given to end a Turn the user stopped, and to answer the stop of one of
+ * its tasks; after it, the Turn ends as interrupted all the same, and a task stays as Claude
+ * Code reports it.
  */
 export const stopLimit = Duration.seconds(5);
 
@@ -87,14 +89,31 @@ const runTurn =
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
       const { end, handIn, read } = promptOf(start.message);
-      const translation = new Translation(start.message.id, start.resume !== null, start.todoList);
       const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
+          const clock = yield* Clock.Clock;
+          const translation = new Translation(
+            start.message.id,
+            start.resume !== null,
+            start.todoList,
+            () => clock.currentTimeMillisUnsafe(),
+          );
           const scope = yield* Effect.scope;
           const stops = yield* Queue.unbounded<void>();
           const started = yield* Deferred.make<AgentQuery>();
           const beside = yield* Queue.unbounded<HarnessReport>();
+          const handIns = yield* Queue.unbounded<Effect.Effect<void>>();
+          yield* Queue.take(handIns).pipe(Effect.flatten, Effect.forever, Effect.forkScoped);
+          const taskStops = yield* Queue.unbounded<string | undefined>();
+          yield* Queue.take(taskStops).pipe(
+            Effect.flatMap((taskId) => stopTaskWithinTheLimit(started, taskId)),
+            Effect.forever,
+            Effect.forkScoped,
+          );
+          let current: Pick<TurnStart, "permissionMode" | "plan"> = start;
+          let liveMode: ReportedMode = modeOptions(start).permissionMode;
+          let withheld: number | null = null;
           const report = (reports: ReadonlyArray<HarnessReport>) => {
             Queue.offerAllUnsafe(beside, reports);
           };
@@ -112,14 +131,44 @@ const runTurn =
               stopped === null ? Effect.void : after(stopLimit, () => translation.givenUp(stopped)),
             );
           });
+          const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
+            report(translation.turnHandedIn(next.message.id));
+            waiting.answerAgain();
+            current = next;
+            const turn = translation.turnNumber;
+            const mode = modeOptions(next).permissionMode;
+            const set =
+              mode === liveMode
+                ? Effect.succeed<ModeOfNextTurn>({ _tag: "Taken" })
+                : setModeOfNextTurn(started, mode);
+            return Effect.flatMap(set, (answer) =>
+              Effect.sync(() => {
+                if (!translation.runs(turn)) {
+                  withheld = turn;
+                } else if (answer._tag === "NotTaken") {
+                  withheld = turn;
+                  report(translation.givenUp(turn, { words: answer.words }));
+                } else {
+                  liveMode = mode;
+                  handIn(next.message);
+                }
+              }),
+            );
+          };
+          const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
+            translation.handedIn(sent.message.id);
+            const turn = translation.turnNumber;
+            return Effect.sync(() => {
+              if (withheld !== turn) {
+                handIn(sent.message);
+              }
+            });
+          };
           yield* inputs.pipe(
             Stream.runForEach((input) => {
               switch (input._tag) {
                 case "SendMessage":
-                  return Effect.sync(() => {
-                    translation.handedIn(input.message.id);
-                    handIn(input.message);
-                  });
+                  return Effect.suspend(() => Queue.offer(handIns, sendNext(input)));
                 case "StopTurn":
                   return stopTurn;
                 case "AnswerRequest": {
@@ -129,7 +178,7 @@ const runTurn =
                     waiting.takes(input.request, input.answer)
                   ) {
                     const answerInPermissionMode = Effect.andThen(
-                      goOnInPermissionMode(started, start),
+                      goOnInPermissionMode(started, current),
                       answer,
                     );
                     return Effect.forkScoped(answerInPermissionMode).pipe(Effect.asVoid);
@@ -137,11 +186,9 @@ const runTurn =
                   return answer;
                 }
                 case "StartTurn":
-                  return Effect.sync(() => {
-                    report(translation.turnHandedIn(input.message.id));
-                    waiting.answerAgain();
-                    handIn(input.message);
-                  });
+                  return Effect.suspend(() => Queue.offer(handIns, startNext(input)));
+                case "StopTask":
+                  return Queue.offer(taskStops, translation.tasks.taskIdOf(input.task));
               }
             }),
             Effect.forkScoped,
@@ -152,8 +199,11 @@ const runTurn =
             beside: Stream.fromQueue(beside),
             stops,
             started,
-            timeWait: (wait) => after(noticeTurnWithin, () => translation.waitOver(wait)),
+            timeWait: (wait) => after(noticeTurnWithin, () => translation.tasks.waitOver(wait)),
             harnessTurnBegan: () => waiting.answerAgain(),
+            modeSeen: (mode) => {
+              liveMode = mode;
+            },
           });
         }),
       ).pipe(
@@ -167,6 +217,61 @@ const runTurn =
     });
 
 /**
+ * How Claude Code answered the mode a next Turn on its process runs in, its plan mode or the
+ * Session's Permission Mode, which the Harness Adapter sets before it hands in the Turn's
+ * message where Claude Code last said it is in another: taken, or not, in Claude Code's words,
+ * or with none when it gave no answer within `modeChangeLimit`. A Turn whose mode was not taken
+ * fails, and neither its message nor one sent into it is handed in; nor are they once the Turn
+ * was stopped while its mode was set.
+ */
+type ModeOfNextTurn =
+  | { readonly _tag: "Taken" }
+  | { readonly _tag: "NotTaken"; readonly words: string | null };
+
+const setModeWithinTheLimit = (started: Deferred.Deferred<AgentQuery>, mode: SettableMode) =>
+  Deferred.await(started).pipe(
+    Effect.flatMap((running) => running.setPermissionMode(mode)),
+    Effect.timeoutOption(modeChangeLimit),
+  );
+
+const setModeOfNextTurn = (
+  started: Deferred.Deferred<AgentQuery>,
+  mode: SettableMode,
+): Effect.Effect<ModeOfNextTurn> =>
+  setModeWithinTheLimit(started, mode).pipe(
+    Effect.map((set): ModeOfNextTurn =>
+      Option.isSome(set) ? { _tag: "Taken" } : { _tag: "NotTaken", words: null },
+    ),
+    Effect.catch((error) =>
+      Effect.succeed<ModeOfNextTurn>({ _tag: "NotTaken", words: error.message }),
+    ),
+    Effect.tap((answer) =>
+      answer._tag === "Taken"
+        ? Effect.void
+        : Effect.logWarning("Claude Code did not take the mode of the next Turn.", answer.words),
+    ),
+  );
+
+const stopTaskWithinTheLimit = (
+  started: Deferred.Deferred<AgentQuery>,
+  taskId: string | undefined,
+) =>
+  taskId === undefined
+    ? Effect.logWarning("The stop of a task Claude Code no longer runs was passed over.")
+    : Deferred.await(started).pipe(
+        Effect.flatMap((running) => running.stopTask(taskId)),
+        Effect.timeoutOption(stopLimit),
+        Effect.flatMap((answered) =>
+          Option.isSome(answered)
+            ? Effect.void
+            : Effect.logWarning("Claude Code did not answer the stop of a task in time.", taskId),
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning("Claude Code did not stop the task.", taskId, error.message),
+        ),
+      );
+
+/**
  * How long Claude Code is given to set the mode of the Session's Permission Mode before an
  * approved plan is allowed; after it, or when Claude Code refuses, the plan is allowed all the
  * same, and Claude Code goes on in the mode it leaves its plan mode for, which asks at least
@@ -176,11 +281,9 @@ export const modeChangeLimit = Duration.seconds(5);
 
 const goOnInPermissionMode = (
   started: Deferred.Deferred<AgentQuery>,
-  start: TurnStart,
+  start: Pick<TurnStart, "permissionMode">,
 ): Effect.Effect<void> =>
-  Deferred.await(started).pipe(
-    Effect.flatMap((running) => running.setPermissionMode(claudeCodeMode(start.permissionMode))),
-    Effect.timeoutOption(modeChangeLimit),
+  setModeWithinTheLimit(started, claudeCodeMode(start.permissionMode)).pipe(
     Effect.flatMap((set) =>
       Option.isSome(set)
         ? Effect.void

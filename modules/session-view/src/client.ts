@@ -11,6 +11,7 @@ export type {
 } from "./client/session-atoms.ts";
 export {
   isDecision,
+  openTasksOf,
   shownSession,
   subagentTask,
   todoListOf,
@@ -18,4 +19,4 @@ export {
   waitingRequests,
   workedFor,
 } from "./client/shown-session.ts";
-export type { KeptItem, ShownEntry, ShownTurn, WorkRow } from "./client/shown-session.ts";
+export type { KeptItem, OpenTask, ShownEntry, ShownTurn, WorkRow } from "./client/shown-session.ts";

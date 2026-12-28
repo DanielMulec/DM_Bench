@@ -630,10 +630,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 25);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.24`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 25, which could not stop a Background Task",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.25",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 26);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.25`,
         );
       }),
   );

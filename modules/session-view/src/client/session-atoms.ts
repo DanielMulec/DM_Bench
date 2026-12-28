@@ -1,5 +1,5 @@
 import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
-import type { HeldRecord, SessionRef } from "@dm-bench/core/client";
+import type { HeldRecord, HostClient, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type {
   AnswerRefusal,
@@ -144,6 +144,51 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
+  const stoppingTasks = Atom.keepAlive(
+    Atom.make<ReadonlySet<SessionItemId>>(new Set<SessionItemId>()),
+  );
+  const whileStopping = <E>(
+    tasks: ReadonlyArray<SessionItemId>,
+    get: Atom.FnContext,
+    stopping: (client: HostClient) => Effect.Effect<void, E>,
+  ) =>
+    Effect.gen(function* () {
+      const before = get(stoppingTasks);
+      const claimed = tasks.filter((id) => !before.has(id));
+      get.set(stoppingTasks, new Set([...before, ...claimed]));
+      yield* Effect.flatMap(connection, ({ client }) => stopping(client)).pipe(
+        Effect.onError(() =>
+          Effect.sync(() =>
+            get.set(
+              stoppingTasks,
+              new Set([...get(stoppingTasks)].filter((id) => !claimed.includes(id))),
+            ),
+          ),
+        ),
+      );
+    });
+  const stopTask = Atom.keepAlive(
+    runtime.fn(
+      (task: SessionItemId, get) =>
+        whileStopping([task], get, (client) =>
+          client
+            .StopBackgroundTask({ sessionId: ref.sessionId, itemId: task })
+            .pipe(Effect.mapError(connectionFailureOf)),
+        ),
+      { concurrent: true },
+    ),
+  );
+  const stopAllTasks = Atom.keepAlive(
+    runtime.fn(
+      (open: ReadonlyArray<SessionItemId>, get) =>
+        whileStopping(open, get, (client) =>
+          client
+            .StopAllBackgroundTasks({ sessionId: ref.sessionId })
+            .pipe(Effect.mapError(connectionFailureOf)),
+        ),
+      { concurrent: true },
+    ),
+  );
   const answer = Atom.keepAlive(
     runtime.fn(
       (given: { readonly itemId: SessionItemId; readonly answer: RequestAnswer }) =>
@@ -175,6 +220,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   );
   const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
   const todoListOpen = Atom.keepAlive(Atom.make(false));
+  const backgroundTasksOpen = Atom.keepAlive(Atom.make(false));
   const changeLines = Atom.family((turnId: TurnId) =>
     runtime.atom(
       Effect.flatMap(connection, ({ client }) =>
@@ -188,11 +234,15 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     draft,
     send,
     stop,
+    stoppingTasks,
+    stopTask,
+    stopAllTasks,
     answer,
     settings,
     changeSettings,
     panel,
     todoListOpen,
+    backgroundTasksOpen,
     changeLines,
   };
 };
@@ -201,8 +251,11 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
  * The atoms of one open Session. `record` and `settings` are followed while the Session is
  * shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
  * this page, also once the Host saved it; `send` takes a message off it only when
- * `SendMessage` fails or is cut off. `panel` says where the diff panel stands, and
- * `todoListOpen` whether the docked todo list is opened, both for the page's life;
+ * `SendMessage` fails or is cut off. `stoppingTasks` holds every Background Task whose stop
+ * `stopTask` or `stopAllTasks` asked for on this page, until the request that first asked for
+ * it fails; a task the Harness has stopped is closed and shows no more. `panel` says where the diff panel stands, and
+ * `todoListOpen` and `backgroundTasksOpen` whether the docked todo list and the docked list of
+ * Background Tasks are opened, all for the page's life;
  * `changeLines` asks the Host for a Turn's lines while the panel shows them.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;

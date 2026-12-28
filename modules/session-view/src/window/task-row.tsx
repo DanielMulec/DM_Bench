@@ -1,6 +1,5 @@
 import { text } from "@dm-bench/core/texts";
-import type { BackgroundTask, BackgroundTaskKind, SessionItem } from "@dm-bench/core/shapes";
-import { SquareTerminalIcon } from "@dm-bench/ui/icons";
+import type { BackgroundTask, SessionItem } from "@dm-bench/core/shapes";
 import { Spinner } from "@dm-bench/ui/spinner";
 import {
   TraceCollapsible,
@@ -10,17 +9,7 @@ import {
 
 import { duration } from "./duration.ts";
 import { itemData } from "./item-data.ts";
-
-const kindTexts = {
-  command: "session.task.command",
-} as const satisfies Record<BackgroundTaskKind, string>;
-
-const KindIcon = ({ kind }: { readonly kind: BackgroundTaskKind }) => {
-  switch (kind) {
-    case "command":
-      return <SquareTerminalIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
-  }
-};
+import { KindIcon, kindText } from "./task-kind.tsx";
 
 const StateMark = ({ closing }: { readonly closing: SessionItem["closing"] }) => {
   switch (closing) {
@@ -51,7 +40,7 @@ const StateMark = ({ closing }: { readonly closing: SessionItem["closing"] }) =>
 };
 
 const secondLine = (item: SessionItem, task: BackgroundTask): string => {
-  const kind = text(kindTexts[task.kind]);
+  const kind = text(kindText(task.kind));
   if (item.closing === null) {
     return task.activity === null
       ? kind
@@ -89,7 +78,7 @@ export const TaskRow = ({
       quietChevron
       className="flex min-h-12 w-full max-w-none gap-3 rounded-none px-3.5 py-2 text-foreground hover:bg-muted/40 hover:text-foreground"
     >
-      <KindIcon kind={task.kind} />
+      <KindIcon kind={task.kind} className="size-4" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{task.title}</span>
         <span className="block truncate text-xs text-muted-foreground">
