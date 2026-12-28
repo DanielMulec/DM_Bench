@@ -45,11 +45,16 @@ describe("the Development Copy's identity", () => {
   });
 });
 
+const toolLimit = { timeout: 30_000, killSignal: "SIGKILL" } as const;
+
 const plistValue = (plist: string, key: string): string =>
-  execFileSync("plutil", ["-extract", key, "raw", "-o", "-", plist], { encoding: "utf8" }).trim();
+  execFileSync("plutil", ["-extract", key, "raw", "-o", "-", plist], {
+    encoding: "utf8",
+    ...toolLimit,
+  }).trim();
 
 const signature = (bundle: string): string => {
-  const shown = spawnSync("codesign", ["-dv", bundle], { encoding: "utf8" });
+  const shown = spawnSync("codesign", ["-dv", bundle], { encoding: "utf8", ...toolLimit });
   return shown.stderr;
 };
 
@@ -61,7 +66,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
   let source = "";
   let electron = "";
   let cache = "";
-  let icon = "";
+  let iconSvgPath = "";
   const checkout = "/Users/someone/Projekte/DM_Bench-wt-test";
 
   // A stand-in for Electron.app as the electron package downloads it, with an executable
@@ -71,8 +76,8 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     source = join(folder, "Electron.app");
     electron = join(source, "Contents", "MacOS", "Electron");
     cache = join(folder, "cache");
-    icon = join(folder, "development.svg");
-    copyFileSync(iconSources.development, icon);
+    iconSvgPath = join(folder, "development.svg");
+    copyFileSync(iconSources.development, iconSvgPath);
     mkdirSync(join(source, "Contents", "MacOS"), { recursive: true });
     mkdirSync(join(source, "Contents", "Resources", "A"), { recursive: true });
     writeFileSync(join(source, "Contents", "Resources", "A", "file.txt"), "a resource\n");
@@ -95,7 +100,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     rmSync(folder, { recursive: true, force: true });
   });
 
-  const start = () => developmentApp({ electron, checkout, icon, cache });
+  const start = () => developmentApp({ electron, checkout, iconSvgPath, cache });
 
   it("is a signed copy with the Development Copy's own bundle id, which is what macOS asks to notify for", () => {
     const executable = start();
@@ -117,32 +122,33 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     );
   });
 
-  it("carries the icon drawn from the Development Copy's SVG, under its signature", () => {
-    const bundle = bundleOf(start());
+  const expectIconDrawnFromTheSvg = (bundle: string): void => {
     const drawn = join(folder, "drawn.icns");
-    writeAppIcon(icon, drawn);
-
+    writeAppIcon(readFileSync(iconSvgPath, "utf8"), drawn);
     const iconFile = plistValue(join(bundle, "Contents", "Info.plist"), "CFBundleIconFile");
     expect(readFileSync(join(bundle, "Contents", "Resources", iconFile))).toEqual(
       readFileSync(drawn),
     );
-    expect(spawnSync("codesign", ["--verify", "--deep", "--strict", bundle]).status).toBe(0);
+  };
+
+  it("carries the icon drawn from the Development Copy's SVG, under its signature", () => {
+    const bundle = bundleOf(start());
+
+    expectIconDrawnFromTheSvg(bundle);
+    const verified = spawnSync("codesign", ["--verify", "--deep", "--strict", bundle], toolLimit);
+    expect(verified.status).toBe(0);
   });
 
   it("is made again with the new icon when the icon's SVG changed, and the older copy goes", () => {
     const older = start();
-    writeFileSync(icon, readFileSync(icon, "utf8").replace("#F2AF48", "#61B9EA"));
+    const svg = readFileSync(iconSvgPath, "utf8");
+    writeFileSync(iconSvgPath, svg.replace(/(<rect [^>]*fill=")[^"]+/u, "$1#000000"));
 
     const bundle = bundleOf(start());
 
     expect(bundle).not.toBe(bundleOf(older));
     expect(existsSync(bundleOf(older))).toBe(false);
-    const drawn = join(folder, "drawn.icns");
-    writeAppIcon(icon, drawn);
-    const iconFile = plistValue(join(bundle, "Contents", "Info.plist"), "CFBundleIconFile");
-    expect(readFileSync(join(bundle, "Contents", "Resources", iconFile))).toEqual(
-      readFileSync(drawn),
-    );
+    expectIconDrawnFromTheSvg(bundle);
   });
 
   it("is made once and kept while Electron stays the same", () => {
@@ -182,7 +188,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
   it("is made whole once when several starts make it at the same time", async () => {
     const module = join(import.meta.dirname, "development-app.ts");
     const script = `import { developmentApp } from ${JSON.stringify(module)};
-      process.stdout.write(developmentApp(${JSON.stringify({ electron, checkout, icon, cache })}));`;
+      process.stdout.write(developmentApp(${JSON.stringify({ electron, checkout, iconSvgPath, cache })}));`;
     const starts = Array.from(
       { length: 4 },
       () =>
@@ -231,7 +237,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     const executable = developmentApp({
       electron: join(linked, "Contents", "MacOS", "Electron"),
       checkout,
-      icon,
+      iconSvgPath,
       cache,
     });
 
@@ -246,7 +252,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     mkdirSync(join(folder, "flat"));
     copyFileSync("/usr/bin/true", flat);
 
-    expect(developmentApp({ electron: flat, checkout, icon, cache })).toBe(flat);
+    expect(developmentApp({ electron: flat, checkout, iconSvgPath, cache })).toBe(flat);
     expect(existsSync(cache)).toBe(false);
   });
 });

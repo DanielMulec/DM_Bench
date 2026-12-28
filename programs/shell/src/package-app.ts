@@ -79,7 +79,6 @@ const app = join(output, installedApp.folder);
 const icon = join(output, "icon.icns");
 
 mkdirSync(output, { recursive: true });
-writeAppIcon(iconSources.installed, icon);
 cpSync(builtApp, stage, { recursive: true });
 const manifest: unknown = JSON.parse(readFileSync(join(builtApp, "package.json"), "utf8"));
 if (typeof manifest !== "object" || manifest === null) {
@@ -90,32 +89,38 @@ writeFileSync(
   `${JSON.stringify({ ...manifest, productName: installedApp.name, version }, null, 2)}\n`,
 );
 
-await build({
-  projectDir: stage,
-  targets: Platform.MAC.createTarget("dir", arch === "arm64" ? Arch.arm64 : Arch.x64),
-  publish: "never",
-  config: {
-    appId: installedApp.bundleId,
-    productName: installedApp.name,
-    electronVersion,
-    electronDist,
-    asar: false,
-    npmRebuild: false,
-    nodeGypRebuild: false,
-    buildDependenciesFromSource: false,
-    directories: { output: builderOutput },
-    files: ["**/*"],
-    mac: {
-      icon,
-      identity: "-",
-      hardenedRuntime: false,
-      gatekeeperAssess: false,
-      notarize: false,
-      bundleVersion: version,
-      bundleShortVersion: version,
+writeAppIcon(readFileSync(iconSources.installed, "utf8"), icon);
+const iconBytes = readFileSync(icon);
+try {
+  await build({
+    projectDir: stage,
+    targets: Platform.MAC.createTarget("dir", arch === "arm64" ? Arch.arm64 : Arch.x64),
+    publish: "never",
+    config: {
+      appId: installedApp.bundleId,
+      productName: installedApp.name,
+      electronVersion,
+      electronDist,
+      asar: false,
+      npmRebuild: false,
+      nodeGypRebuild: false,
+      buildDependenciesFromSource: false,
+      directories: { output: builderOutput },
+      files: ["**/*"],
+      mac: {
+        icon,
+        identity: "-",
+        hardenedRuntime: false,
+        gatekeeperAssess: false,
+        notarize: false,
+        bundleVersion: version,
+        bundleShortVersion: version,
+      },
     },
-  },
-});
+  });
+} finally {
+  rmSync(icon, { force: true });
+}
 
 const packaged = readdirSync(builderOutput, { withFileTypes: true, recursive: true }).filter(
   (entry) => entry.isDirectory() && entry.name === installedApp.folder,
@@ -127,8 +132,6 @@ if (packaged.length !== 1 || packagedBundle === undefined) {
 renameSync(join(packagedBundle.parentPath, packagedBundle.name), app);
 rmSync(builderOutput, { recursive: true, force: true });
 rmSync(stage, { recursive: true, force: true });
-const iconBytes = readFileSync(icon);
-rmSync(icon);
 
 const plist = join(app, "Contents/Info.plist");
 const plistValue = (key: string): string =>

@@ -30,7 +30,7 @@ if (typeof electron !== "string") {
 const executable = developmentApp({
   electron,
   checkout,
-  icon: iconSources.development,
+  iconSvgPath: iconSources.development,
   cache: join(shellFolder, "node_modules/.cache/development-copy"),
 });
 
