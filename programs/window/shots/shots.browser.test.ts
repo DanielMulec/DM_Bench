@@ -2,8 +2,8 @@
 import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { Allow, Deny, SessionId, SessionItemId } from "@dm-bench/core/shapes";
-import type { OptionPicks, PermissionMode } from "@dm-bench/core/shapes";
+import { Allow, Deny, SessionItemId } from "@dm-bench/core/shapes";
+import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -1728,23 +1728,25 @@ describe("the Window's states, in Light and Dark", () => {
 const sidebarOf = ({ window }: OpenedWindow) =>
   window.getByRole("navigation", { name: text("frame.sidebar") });
 
+const switchIn = (
+  { window }: OpenedWindow,
+  name: "settings.notifications" | "settings.projectTrust",
+) => window.getByRole("switch", { name: text(name) });
+
 describe("the Settings page, in Light and Dark", () => {
   const recording = "plain-text-answer";
   const threeProjects = async () => {
     const host = await startHost({ recording });
-    const titled = [
-      [app, "Tests for the scripts and a docs site"],
-      [app, "Rename Thread to Session everywhere"],
-      [site, "Move the sensor readings to SQLite"],
-      [recipes, "Print layout for A5 cards"],
-    ] as const;
-    const ids: Array<SessionId> = [];
-    for (const [folder, title] of titled) {
+    const titled = async (folder: string, title: string) => {
       const id = await startSession(host, folder, recording);
       await rename(host, id, title);
-      ids.push(id);
-    }
-    const opened = openWindow(await addressOf(host, ids[1] ?? ids[0] ?? SessionId.make("")));
+      return id;
+    };
+    await titled(app, "Tests for the scripts and a docs site");
+    const shown = await titled(app, "Rename Thread to Session everywhere");
+    await titled(site, "Move the sensor readings to SQLite");
+    await titled(recipes, "Print layout for A5 cards");
+    const opened = openWindow(await addressOf(host, shown));
     await expect
       .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
       .toBeVisible();
@@ -1764,15 +1766,15 @@ describe("the Settings page, in Light and Dark", () => {
     await shoot(opened, "99-project-menu-open");
     await opened.window.getByRole("menuitem", { name: text("frame.projectSettings") }).click();
     await expect
-      .element(opened.window.getByRole("main", { name: text("frame.projectSettings") }))
+      .element(opened.window.getByRole("heading", { name: "weather-station" }))
       .toBeVisible();
+    await expect.element(switchIn(opened, "settings.projectTrust")).toBeChecked();
     await userEvent.hover(opened.window.getByRole("banner"));
     await shoot(opened, "100-project-settings-on");
 
     await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: false }));
-    await expect
-      .element(opened.window.getByRole("switch", { name: text("settings.projectTrust") }))
-      .toBeDisabled();
+    await expect.element(switchIn(opened, "settings.projectTrust")).toBeDisabled();
+    await expect.element(switchIn(opened, "settings.projectTrust")).not.toBeChecked();
     await userEvent.hover(opened.window.getByRole("banner"));
     await shoot(opened, "101-project-settings-locked");
     await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: true }));
@@ -1780,11 +1782,21 @@ describe("the Settings page, in Light and Dark", () => {
     await sidebarOf(opened)
       .getByRole("button", { name: text("frame.settings") })
       .click();
-    await expect
-      .element(opened.window.getByRole("switch", { name: text("settings.notifications") }))
-      .toBeVisible();
+    await expect.element(switchIn(opened, "settings.notifications")).toBeChecked();
+    await expect.element(switchIn(opened, "settings.projectTrust")).toBeChecked();
     await userEvent.hover(opened.window.getByRole("banner"));
     await shoot(opened, "102-settings-page");
+  });
+
+  it("the soft message of a fault in the Settings page", async () => {
+    shell.throwing = ["settingsPage"];
+    const { opened } = await threeProjects();
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    await expect.element(opened.window.getByText(text("fault.settingsPage"))).toBeVisible();
+    await userEvent.hover(opened.window.getByText(text("fault.settingsPage")));
+    await shoot(opened, "103-fault-settings-page");
   });
 });
 

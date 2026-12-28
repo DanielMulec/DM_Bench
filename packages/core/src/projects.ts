@@ -52,7 +52,7 @@ export class Projects extends Context.Service<
      * Whether Project Trust is on for the Project of the folder: for all Projects and for that
      * one; false for a folder that is no Project.
      */
-    readonly projectTrustOn: (folder: string) => Effect.Effect<boolean>;
+    readonly projectTrustOn: (folder: string) => Effect.Effect<boolean, Error>;
     /**
      * Starts a Session in the Project. Its id is none a deleted Session had, and its dates keep
      * rising.
@@ -217,7 +217,7 @@ export class Projects extends Context.Service<
         Effect.map(
           trustRow(folder),
           Option.match({ onNone: () => false, onSome: ({ on }) => on === 1 }),
-        ).pipe(Effect.orDie);
+        );
 
       const startSession = Effect.fn("Projects.startSession")(function* (projectId: ProjectId) {
         const now = yield* Clock.currentTimeMillis;

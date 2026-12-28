@@ -16,7 +16,6 @@ export type Problem =
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "HostUnreachable"; readonly detail: string };
 
-/** Where the Settings page is open: at DM Bench's own settings, or at one Project's. */
 export type SettingsAt =
   | { readonly _tag: "Bench" }
   | { readonly _tag: "Project"; readonly project: ProjectRef };

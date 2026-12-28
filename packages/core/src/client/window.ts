@@ -87,7 +87,6 @@ export class WindowClient extends Context.Service<
      * Bench's own settings. The list shows the change once the Host reports it.
      */
     readonly changeProjectTrust: (project: ProjectRef, on: boolean) => Effect.Effect<void>;
-    /** Opens the Settings page at DM Bench's own settings or at a Project's. */
     readonly openSettings: (at: SettingsAt) => Effect.Effect<void>;
     readonly closeSettings: Effect.Effect<void>;
     /** Lets the user pick a folder, and opens a new Session in its Project. */

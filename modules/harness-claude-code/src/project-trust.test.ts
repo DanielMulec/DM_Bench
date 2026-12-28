@@ -1,7 +1,7 @@
 /** Time passes on the test clock only, apart from the connection's pings and `git`. */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
-import { startHost } from "@dm-bench/core/host";
+import { databaseFileName, startHost } from "@dm-bench/core/host";
 import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
@@ -25,6 +25,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
@@ -972,5 +973,29 @@ describe("the switches for Project Trust", () => {
         assert.deepStrictEqual([afterRestart.keys, projectStillOff.keys], [[], []]);
         assert.include(bothOn.keys, realpathSync(app));
       }),
+  );
+
+  it.effect(
+    "record nothing when the switches cannot be read, say so in the log, and the Turn runs",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const app = yield* throwawayFolder("dm-bench-trust-project-");
+        const dataFolder = yield* throwawayFolder("dm-bench-trust-data-");
+        const noted = sdkThatNotesTrust(folders.file);
+        const client = yield* hostWith(folders, noted.sdk, undefined, dataFolder);
+        yield* client.ProjectForFolder({ folder: app });
+        const db = new DatabaseSync(join(dataFolder, databaseFileName));
+        db.exec("DROP TABLE bench_settings");
+        db.close();
+        logged.length = 0;
+
+        const { end, keys } = yield* noteATurnIn(client, noted, app);
+
+        assert.deepStrictEqual(keys, []);
+        assert.strictEqual(readFileSync(folders.file, "utf8"), configText);
+        assert.isTrue(trustLogged().some((line) => line.includes("could not be read")));
+        assert.strictEqual(end, "completed");
+      }).pipe(Effect.provide(keepingTheLog)),
   );
 });

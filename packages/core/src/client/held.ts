@@ -8,6 +8,7 @@ import { DateTime, Option } from "effect";
 import type {
   HostId,
   ListUpdate,
+  Project,
   ProjectId,
   SessionId,
   SessionItemId,
@@ -111,6 +112,15 @@ const stillAnswered = (
   projects: ReadonlyMap<string, HeldProject>,
 ) => new Map([...answered].filter(([key]) => !projects.has(key)));
 
+const withProject = (
+  projects: ReadonlyMap<string, HeldProject>,
+  hostId: HostId,
+  project: Project,
+): ReadonlyMap<string, HeldProject> => {
+  const entry = heldProjectOf(hostId, project);
+  return new Map([...projects, [projectKey(entry.ref), entry]]);
+};
+
 const holdRow = (held: Held, session: HeldSession): Held => ({
   ...held,
   sessions: new Map([...held.sessions, [sessionKey(session.ref), session]]),
@@ -147,17 +157,13 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
       };
     }
     case "ProjectAdded": {
-      const project = heldProjectOf(hostId, update.project);
-      const projects = new Map([...held.projects, [projectKey(project.ref), project]]);
+      const projects = withProject(held.projects, hostId, update.project);
       return { ...held, projects, answered: stillAnswered(held.answered, projects) };
     }
-    case "ProjectChanged": {
-      const project = heldProjectOf(hostId, update.project);
-      const key = projectKey(project.ref);
-      return held.projects.has(key)
-        ? { ...held, projects: new Map([...held.projects, [key, project]]) }
+    case "ProjectChanged":
+      return held.projects.has(projectKey({ hostId, projectId: update.project.id }))
+        ? { ...held, projects: withProject(held.projects, hostId, update.project) }
         : held;
-    }
     case "SessionStarted":
     case "SessionRowChanged":
       return holdRow(held, heldSessionOf(hostId, update.row));

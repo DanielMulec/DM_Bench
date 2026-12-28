@@ -15,10 +15,6 @@ interface ProjectLabelProps {
   readonly onOpenSettings: () => void;
 }
 
-/**
- * A Project's row in the sidebar: its folder's name, the "…" menu that leads to its settings,
- * shown on hover, on focus and while it is open, and the control for a new Session.
- */
 export const ProjectLabel = ({
   project,
   starting,

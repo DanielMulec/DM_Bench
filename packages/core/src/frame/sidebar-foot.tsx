@@ -10,7 +10,6 @@ interface SidebarFootProps {
   readonly onOpenSettings: () => void;
 }
 
-/** The foot of the sidebar: the gear that opens the Settings page, alone. */
 export const SidebarFoot = ({ settingsOpen, onOpenSettings }: SidebarFootProps) => (
   <SidebarFooter className="px-2">
     <Button

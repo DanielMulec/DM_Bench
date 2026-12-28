@@ -33,9 +33,9 @@ const english = {
     "DM Bench asks the system for a notification when a Turn ends or a Harness Request waits for you while the Window is not in front. Switched off, the marks in the sidebar still show what happened.",
   "settings.projectTrust": "Project Trust",
   "settings.projectTrust.about":
-    "Before a Harness starts in a Project's folder, DM Bench records the folder as trusted in that Harness, so that it runs what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records no folder, and what is already recorded stays as it is.",
+    "Before a Harness starts in a Project's folder, DM Bench records the folder as trusted in the Harnesses that keep such a record, so that they run what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records no folder, and what is already recorded stays as it is.",
   "settings.projectTrust.ofProject":
-    "Before a Harness starts in this Project's folder, DM Bench records the folder as trusted in that Harness, so that it runs what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records nothing for this Project, and what is already recorded stays as it is.",
+    "Before a Harness starts in this Project's folder, DM Bench records the folder as trusted in the Harnesses that keep such a record, so that they run what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records nothing for this Project, and what is already recorded stays as it is.",
   "settings.projectTrust.locked": "Off and locked: Project Trust is off for all Projects.",
   "frame.delete": "Delete",
   "frame.deleteQuestion": "Delete “{session}”?",

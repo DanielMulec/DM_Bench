@@ -3968,7 +3968,6 @@ const expectSwitchShows = async (window: FrameLocator, on: boolean) => {
   await expect.element(shown).toHaveAccessibleDescription(text("settings.notifications.about"));
 };
 
-/** Switches notifications on the Settings page, sees the switch show it, and leaves the page. */
 const switchNotificationsIn = async (window: FrameLocator, on: boolean) => {
   await openSettingsIn(window);
   await notificationsSwitchIn(window).click();
@@ -4195,11 +4194,11 @@ describe("the Settings page", () => {
       addressOf(await hostIdOf(host), first?.id ?? ""),
     );
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
-    expect(sidebarIn(window).getByRole("switch").query()).toBeNull();
+    await expect.poll(() => sidebarIn(window).getByRole("switch").query()).toBeNull();
 
     await openSettingsIn(window);
     await expect.element(sidebarIn(window)).toBeVisible();
-    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.poll(() => messageBoxIn(window).query()).toBeNull();
     await expect.element(notificationsSwitchIn(window)).toBeVisible();
     await expect
       .element(projectTrustSwitchIn(window))
@@ -4210,17 +4209,17 @@ describe("the Settings page", () => {
     await openSettingsIn(window);
     await rowOfProject(window, "site").click();
     await expect.element(openProjectIn(window)).toHaveTextContent("site");
-    expect(settingsPageIn(window).query()).toBeNull();
+    await expect.poll(() => settingsPageIn(window).query()).toBeNull();
     await openSettingsIn(window);
     await rowOfProject(window, "site").click();
     await expect.element(openProjectIn(window)).toHaveTextContent("site");
-    expect(settingsPageIn(window).query()).toBeNull();
+    await expect.poll(() => settingsPageIn(window).query()).toBeNull();
 
     await openSettingsIn(window);
     const shownAt = address();
     await reload();
     await expect.element(openProjectIn(window)).toHaveTextContent("site");
-    expect(settingsPageIn(window).query()).toBeNull();
+    await expect.poll(() => settingsPageIn(window).query()).toBeNull();
     expect(address()).toBe(shownAt);
   });
 
@@ -4269,11 +4268,14 @@ describe("the Settings page", () => {
       ]);
     await reload();
     await openProjectSettingsIn(window, "site");
+    await expect.element(projectPage.getByRole("heading", { name: "site" })).toBeVisible();
     await expectOn(switchOfSite, false);
     await openProjectSettingsIn(window, "app");
     await expect.element(projectPage.getByRole("heading", { name: "app" })).toBeVisible();
     await expectOn(projectTrustSwitchIn(window, "frame.projectSettings"), true);
     await openProjectSettingsIn(window, "site");
+    await expect.element(projectPage.getByRole("heading", { name: "site" })).toBeVisible();
+    await expectOn(switchOfSite, false);
     await switchOfSite.click();
     await expectOn(switchOfSite, true);
     await expect
@@ -4343,7 +4345,7 @@ describe("the Settings page", () => {
     await newSessionIn(window, "app").click();
     await expect.poll(() => sessionIdIn(address())).not.toBe(before);
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
-    expect(settingsPageIn(window, "frame.projectSettings").query()).toBeNull();
+    await expect.poll(() => settingsPageIn(window, "frame.projectSettings").query()).toBeNull();
     await expect.poll(async () => (await sessionsOf(host))[0]?.sessions.length).toBe(2);
   });
 
@@ -4364,22 +4366,49 @@ describe("the Settings page", () => {
     await expectOn(shown, true);
   });
 
-  it("a child that throws inside the Settings page shows the soft message of the main area's fault boundary, while the sidebar still lists and opens Sessions", async () => {
+  it("a fault in the Settings page shows the soft message of the main area's fault boundary, whose Close leaves the page, while the sidebar still lists and opens Sessions", async () => {
     shell.throwing = ["settingsPage"];
     const host = await startHost();
     await startSessions(host, [app, site]);
     const { window } = openWindow();
     await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    const page = settingsPageIn(window);
 
     await openSettingsIn(window);
-    await expect.element(window.getByText(text("fault.settingsPage"))).toBeVisible();
-    await expect
-      .element(settingsPageIn(window).getByRole("button", { name: text("fault.retry") }))
-      .toBeVisible();
+    await expect.element(page.getByText(text("fault.settingsPage"))).toBeVisible();
+    await expect.element(page.getByRole("button", { name: text("fault.retry") })).toBeVisible();
+    await page.getByRole("button", { name: text("fault.close") }).click();
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    await openSettingsIn(window);
+    await expect.element(page.getByText(text("fault.settingsPage"))).toBeVisible();
     await rowOfProject(window, "app").click();
 
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
     await expect.element(messageBoxIn(window)).toBeVisible();
+  });
+
+  it("keeps the open Session where the user had scrolled to while the Settings page covers it", async () => {
+    const { list, playUntil, window } = await sessionInWindow({ recording: stoppedTurn }, 300);
+    const [task = ""] = await commands.recordedMessages(stoppedTurn);
+    await sendIn(window, task);
+    await playUntil(answerArriving);
+    await stopButtonIn(window).click();
+    await playUntil(turnEnded);
+    await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(300);
+    scrollListTo(list(), 40);
+    await expect
+      .element(window.getByRole("button", { name: text("session.latest") }))
+      .toBeVisible();
+    const scrolledTo = list()?.scrollTop;
+
+    await openSettingsIn(window);
+    await closeSettingsIn(window);
+
+    expect(scrolledTo).toBe(40);
+    await expect.poll(() => list()?.scrollTop).toBe(scrolledTo);
+    await expect
+      .element(window.getByRole("button", { name: text("session.latest") }))
+      .toBeVisible();
   });
 });
 

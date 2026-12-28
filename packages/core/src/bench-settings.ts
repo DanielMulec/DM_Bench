@@ -10,6 +10,16 @@ const SettingsInDatabase = Schema.Struct({
   project_trust: Schema.Literals([0, 1]),
 });
 
+const asColumn = (value: boolean | undefined) => (value === undefined ? undefined : value ? 1 : 0);
+
+const columnsNamed = (asked: BenchSettingsChange) =>
+  Object.fromEntries(
+    Object.entries({
+      notifications: asColumn(asked.notifications),
+      project_trust: asColumn(asked.projectTrust),
+    }).filter(([, value]) => value !== undefined),
+  );
+
 /**
  * DM Bench's own settings, as the Core keeps them, the same for every Client; no device keeps
  * a copy that could differ (ADR 0005).
@@ -77,8 +87,7 @@ export class BenchSettingsStore extends Context.Service<
                 return;
               }
               yield* Effect.orDie(
-                sql`UPDATE bench_settings SET notifications = ${after.notifications ? 1 : 0},
-                    project_trust = ${after.projectTrust ? 1 : 0} WHERE id = 1`,
+                sql`UPDATE bench_settings SET ${sql.update(columnsNamed(asked))} WHERE id = 1`,
               );
               yield* PubSub.publish(told, after);
             }),

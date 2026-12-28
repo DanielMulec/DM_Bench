@@ -74,10 +74,7 @@ const throwawayDataFolder = Effect.gen(function* () {
 const hostOn = (dataFolder: string, options: Partial<HostOptions> = {}) =>
   startHost({ dataFolder, port: 0, access, modules: [], ...options });
 
-/**
- * A Project for the folder, saved as a DM Bench of the first `migrations` saved it: a Host of
- * this DM Bench reads columns of a Project that later migrations add.
- */
+/** A Project for the folder, saved as a DM Bench of the first `migrations` saved it. */
 const projectSavedBy = (dataFolder: string, migrations: number, folder: string) =>
   Effect.gen(function* () {
     yield* Effect.scoped(hostOn(dataFolder, { migrations: coreMigrations.slice(0, migrations) }));
@@ -1663,7 +1660,6 @@ describe("the switches for Project Trust", () => {
         const fresh = yield* connected(yield* hostOn(yield* throwawayDataFolder));
         const made = yield* fresh.ProjectForFolder({ folder: "/Users/someone/code/app" });
         const dataFolder = yield* throwawayDataFolder;
-        // The DM Bench of #81 knew the first seventeen migrations.
         yield* sessionSavedBy(dataFolder, 17);
         const saved = yield* connected(yield* hostOn(dataFolder));
 

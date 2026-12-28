@@ -1,5 +1,6 @@
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
+import { cn } from "@dm-bench/ui/class-names";
 import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
 import { FolderIcon, FolderPlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
 import { NoStyleElements } from "@dm-bench/ui/no-style-elements";
@@ -19,6 +20,7 @@ import { createRoot } from "react-dom/client";
 import {
   connecting,
   folderNameOf,
+  heldProject,
   listedProjects,
   makeWindowAtoms,
   openSession,
@@ -27,6 +29,7 @@ import {
   windowInPage,
 } from "../client.ts";
 import type {
+  Held,
   ListedProject,
   OpenSession,
   Problem,
@@ -256,6 +259,9 @@ const NoSessionOpen = () => (
   </main>
 );
 
+const projectOf = (held: Held, at: SettingsAt) =>
+  at._tag === "Project" ? heldProject(held, at.project) : Option.none();
+
 const Status = ({ children }: { readonly children: string }) => (
   <main className="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
     <p role="status">{children}</p>
@@ -295,14 +301,28 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
                 settings={state.settings}
               />
             </ErrorBoundary>
-            <div className="flex min-w-0 flex-1 flex-col">
-              {Option.isSome(state.settings) ? (
-                <SettingsPage atoms={atoms} at={state.settings.value} projects={projects} />
-              ) : Option.isSome(open) ? (
-                <SessionFrame MainView={MainView} open={open.value} harness={state.harness} />
-              ) : (
-                <NoSessionOpen />
-              )}
+            <div className="relative flex min-w-0 flex-1 flex-col">
+              <div
+                inert={Option.isSome(state.settings)}
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col",
+                  Option.isSome(state.settings) && "invisible",
+                )}
+              >
+                {Option.isSome(open) ? (
+                  <SessionFrame MainView={MainView} open={open.value} harness={state.harness} />
+                ) : (
+                  <NoSessionOpen />
+                )}
+              </div>
+              {Option.match(state.settings, {
+                onNone: () => null,
+                onSome: (at) => (
+                  <div className="absolute inset-0 flex flex-col bg-background">
+                    <SettingsPage atoms={atoms} at={at} project={projectOf(state.held, at)} />
+                  </div>
+                ),
+              })}
             </div>
           </div>
         );

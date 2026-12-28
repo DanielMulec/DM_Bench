@@ -5165,19 +5165,15 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
         const dataFolder = yield* throwawayDataFolder;
         const adapter = claudeCodeAdapter({ sdk: replayRecording(titleCall) });
         const sessionId = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const older = yield* startHost({
-              dataFolder,
-              port: 0,
-              access,
-              modules: [adapter],
-              migrations: coreMigrations.slice(0, 9),
-            });
-            return older;
+          startHost({
+            dataFolder,
+            port: 0,
+            access,
+            modules: [adapter],
+            migrations: coreMigrations.slice(0, 9),
           }),
         ).pipe(
-          // The Project and the Session as that DM Bench saved them: a row of this DM Bench reads
-          // what later migrations add.
+          // The Project and the Session as that DM Bench saved them.
           Effect.map(() => {
             const projectId = randomUUID();
             const id = SessionId.make(randomUUID());

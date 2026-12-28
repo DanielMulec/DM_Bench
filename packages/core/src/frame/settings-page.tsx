@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
-import { ErrorBoundary, ThrowsWhenListed } from "@dm-bench/ui/error-boundary";
+import { ErrorBoundary, throwWhenListed } from "@dm-bench/ui/error-boundary";
 import { FolderIcon, LockIcon, XIcon } from "@dm-bench/ui/icons";
 import { Switch } from "@dm-bench/ui/switch";
 import { Option } from "effect";
@@ -9,7 +9,7 @@ import { useId } from "react";
 import type { ReactNode } from "react";
 
 import { folderNameOf } from "../client.ts";
-import type { HeldProject, ListedProject, SettingsAt, WindowAtoms } from "../client.ts";
+import type { HeldProject, SettingsAt, WindowAtoms } from "../client.ts";
 import type { BenchSettings } from "../shapes.ts";
 import { text } from "../texts.ts";
 
@@ -122,45 +122,65 @@ const ProjectRows = ({ atoms, settings, project }: ProjectRowsProps) => {
   );
 };
 
-const projectAt = (
-  at: SettingsAt,
-  projects: ReadonlyArray<ListedProject>,
-): Option.Option<HeldProject> =>
-  at._tag === "Project"
-    ? Option.fromUndefinedOr(
-        projects.find(
-          ({ project: { ref } }) =>
-            ref.hostId === at.project.hostId && ref.projectId === at.project.projectId,
-        )?.project,
-      )
-    : Option.none();
-
 interface SettingsPageProps {
   readonly atoms: WindowAtoms;
   readonly at: SettingsAt;
-  readonly projects: ReadonlyArray<ListedProject>;
+  /** The Project the page is at, while the list holds it; none at DM Bench's own settings. */
+  readonly project: Option.Option<HeldProject>;
 }
+
+const SettingsBody = ({
+  atoms,
+  at,
+  project,
+  title,
+}: SettingsPageProps & { readonly title: string }) => {
+  throwWhenListed("settingsPage");
+  const close = useAtomSet(atoms.closeSettings);
+  const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
+  const body = (settings: BenchSettings) =>
+    at._tag === "Bench" ? (
+      <BenchRows atoms={atoms} settings={settings} />
+    ) : (
+      Option.match(project, {
+        onNone: () => (
+          <p className="text-sm text-muted-foreground">{text("problem.projectGone")}</p>
+        ),
+        onSome: (held) => <ProjectRows atoms={atoms} settings={settings} project={held} />,
+      })
+    );
+  return (
+    <>
+      <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
+        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground"
+          aria-label={text("settings.close")}
+          title={text("settings.close")}
+          onClick={() => close()}
+        >
+          <XIcon />
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[44rem] flex-col gap-6 px-6 pt-4 pb-10">
+          {Option.match(reported, { onNone: () => null, onSome: body })}
+        </div>
+      </div>
+    </>
+  );
+};
 
 /**
  * The Settings page in the main area, inside its fault boundary: DM Bench's own settings, or one
  * Project's. A switch shows what the Host reported last, so a change that did not reach the Host
  * leaves it as it was, and the Window's refusal says why.
  */
-export const SettingsPage = ({ atoms, at, projects }: SettingsPageProps) => {
-  const close = useAtomSet(atoms.closeSettings);
-  const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
-  const title = text(at._tag === "Project" ? "frame.projectSettings" : "frame.settings");
-  const body = (settings: BenchSettings) =>
-    at._tag === "Bench" ? (
-      <BenchRows atoms={atoms} settings={settings} />
-    ) : (
-      Option.match(projectAt(at, projects), {
-        onNone: () => (
-          <p className="text-sm text-muted-foreground">{text("problem.projectGone")}</p>
-        ),
-        onSome: (project) => <ProjectRows atoms={atoms} settings={settings} project={project} />,
-      })
-    );
+export const SettingsPage = (props: SettingsPageProps) => {
+  const close = useAtomSet(props.atoms.closeSettings);
+  const title = text(props.at._tag === "Project" ? "frame.projectSettings" : "frame.settings");
   return (
     <main aria-label={title} className="flex min-h-0 flex-1 flex-col">
       <ErrorBoundary
@@ -168,27 +188,10 @@ export const SettingsPage = ({ atoms, at, projects }: SettingsPageProps) => {
         message={text("fault.settingsPage")}
         detail={text("fault.goesOn")}
         retry={text("fault.retry")}
+        close={{ label: text("fault.close"), onClose: () => close() }}
         className="flex-1"
       >
-        <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
-          <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground"
-            aria-label={text("settings.close")}
-            title={text("settings.close")}
-            onClick={() => close()}
-          >
-            <XIcon />
-          </Button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[44rem] flex-col gap-6 px-6 pt-4 pb-10">
-            <ThrowsWhenListed surface="settingsPage" />
-            {Option.match(reported, { onNone: () => null, onSome: body })}
-          </div>
-        </div>
+        <SettingsBody {...props} title={title} />
       </ErrorBoundary>
     </main>
   );
