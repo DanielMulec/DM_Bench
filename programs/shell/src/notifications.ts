@@ -9,6 +9,16 @@ import { assertFromInterface } from "./safety.ts";
 // Electron tells no click on a notification it no longer holds (#60).
 const newestNotificationsKept = 32;
 
+/** Shows the Window and brings it to the front, also from behind another app. */
+export const bringToFront = (window: BrowserWindow): void => {
+  if (window.isMinimized()) {
+    window.restore();
+  }
+  window.show();
+  app.focus({ steal: true });
+  window.focus();
+};
+
 /**
  * Shows the system notifications the Window's page asks for, acting on neither their text nor
  * their tag; a click shows the Window, brings it to the front and hands the tag to the page.
@@ -31,12 +41,7 @@ export const showNotifications = (options: {
     if (window.isDestroyed()) {
       return;
     }
-    if (window.isMinimized()) {
-      window.restore();
-    }
-    window.show();
-    app.focus({ steal: true });
-    window.focus();
+    bringToFront(window);
     window.webContents.send(channelMessages.notificationClicked, tag);
   };
 

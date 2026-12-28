@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { stderr, stdout } from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 export interface HostProcess {
   /** The address the Host gives out, such as `ws://127.0.0.1:4100/connection`. Fails when
@@ -19,7 +20,37 @@ export interface HostStart {
   readonly access: string;
   /** Starts the Host with no Module, so that no Harness starts and none of its files is written. */
   readonly noModules: boolean;
+  /** Takes what the Host prints, besides the Shell's own standard output and error. */
+  readonly log: (chunk: Uint8Array) => void;
 }
+
+/** The Host ended before it gave out its address, with the last lines it printed. */
+export class HostEndedEarly extends Error {
+  readonly code: number | null;
+  readonly lastWords: string;
+
+  constructor(code: number | null, lastWords: string) {
+    super(`The Host ended with ${code} before it gave out its address.`);
+    this.name = "HostEndedEarly";
+    this.code = code;
+    this.lastWords = lastWords;
+  }
+}
+
+export const isHostEndedEarly = (error: unknown): error is HostEndedEarly =>
+  error instanceof Error && error.name === "HostEndedEarly" && "lastWords" in error;
+
+const lastWordsLines = 12;
+const lastWordsBytes = 8192;
+// A process's exit can come before the end of its output: https://nodejs.org/api/child_process.html#event-close
+const lastOutputWaitMilliseconds = 1000;
+
+const lastNonEmptyLinesOf = (printed: string, count: number): string =>
+  printed
+    .split(/\r?\n/u)
+    .filter((line) => line.trim() !== "")
+    .slice(-count)
+    .join("\n");
 
 const hostStopGraceMilliseconds = 30_000;
 
@@ -54,26 +85,48 @@ export const startHostProcess = (start: HostStart): HostProcess => {
     child.once("error", () => settle(null));
   });
 
+  const outputRead = new Promise<void>((settle) => {
+    child.once("close", () => settle());
+    child.once("error", () => settle());
+  });
+  let beforeAddress: { printed: Buffer; readUntilAddress: string } | null = {
+    printed: Buffer.alloc(0),
+    readUntilAddress: "",
+  };
+  const keepLastWords = (chunk: Buffer) => {
+    if (beforeAddress !== null) {
+      const joined = Buffer.concat([beforeAddress.printed, chunk]);
+      beforeAddress.printed = joined.subarray(Math.max(0, joined.length - lastWordsBytes));
+    }
+  };
   const address = new Promise<string>((resolve, reject) => {
-    let readUntilAddress: string | null = "";
     child.stdout.on("data", (chunk: Buffer) => {
       stdout.write(chunk);
-      if (readUntilAddress === null) {
+      start.log(chunk);
+      keepLastWords(chunk);
+      if (beforeAddress === null) {
         return;
       }
-      readUntilAddress += chunk.toString();
-      const url = wholeAddressLine.exec(readUntilAddress)?.[1];
+      beforeAddress.readUntilAddress += chunk.toString();
+      const url = wholeAddressLine.exec(beforeAddress.readUntilAddress)?.[1];
       if (url !== undefined) {
-        readUntilAddress = null;
+        beforeAddress = null;
         resolve(url);
       }
     });
-    void ended.then((code) => {
-      reject(new Error(`The Host ended with ${code} before it gave out its address.`));
+    void ended.then(async (code) => {
+      await Promise.race([
+        outputRead,
+        sleep(lastOutputWaitMilliseconds, undefined, { ref: false }),
+      ]);
+      const lastWords = beforeAddress === null ? "" : beforeAddress.printed.toString();
+      reject(new HostEndedEarly(code, lastNonEmptyLinesOf(lastWords, lastWordsLines)));
     });
   });
   child.stderr.on("data", (chunk: Buffer) => {
     stderr.write(chunk);
+    start.log(chunk);
+    keepLastWords(chunk);
   });
 
   const stop = async () => {

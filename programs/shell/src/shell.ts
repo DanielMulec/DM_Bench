@@ -1,17 +1,19 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from "electron";
 import type { OpenDialogOptions } from "electron";
 import { randomBytes } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { stderr } from "node:process";
 
 import { channelMessages } from "./channel-names.ts";
 import { contentSecurityPolicy } from "./content-security-policy.ts";
 import { chromiumDebuggingPort } from "./debugging-port.ts";
-import { startHostProcess } from "./host-process.ts";
+import { isHostEndedEarly, startHostProcess } from "./host-process.ts";
 import type { HostProcess } from "./host-process.ts";
 import { serveInterface } from "./interface.ts";
-import { showNotifications } from "./notifications.ts";
+import { startLogFile } from "./log-file.ts";
+import { bringToFront, showNotifications } from "./notifications.ts";
 import type { ShellParts } from "./parts.ts";
 import {
   assertFromInterface,
@@ -21,42 +23,66 @@ import {
   secureShell,
   windowPreferences,
 } from "./safety.ts";
+import { decideStart } from "./start-decision.ts";
+import type { StartSwitches } from "./start-decision.ts";
+import { startFailureText, startFailureTitle } from "./start-failure.ts";
 import { commitOfStamp } from "./version-stamp.ts";
 
-const report = (line: string) => {
-  stderr.write(`DM Bench Shell: ${line}\n`);
-};
+const startSwitches = (): StartSwitches => ({
+  dataFolder: app.commandLine.hasSwitch("data-folder")
+    ? app.commandLine.getSwitchValue("data-folder")
+    : undefined,
+  visible: app.commandLine.hasSwitch("visible"),
+  hidden: app.commandLine.hasSwitch("hidden"),
+  debuggingPort: app.commandLine.hasSwitch("remote-debugging-port"),
+});
+
+const said = (line: string) => `DM Bench Shell: ${line}\n`;
+const sayBeforeTheLog = (line: string) => stderr.write(said(line));
 
 /**
- * Starts the Shell on the Data Folder its command line names. It ends with 1 also when the Host
- * it stopped did not end with 0.
+ * Starts the Shell as `decideStart` decides from its command line. It ends with 1 also when the
+ * Host it stopped did not end with 0.
  */
 export const runShell = (paths: ShellParts, version: string): void => {
   app.setAboutPanelOptions({ applicationVersion: version, version: commitOfStamp(version) ?? "" });
-  const dataFolder = app.commandLine.getSwitchValue("data-folder");
-  if (!isAbsolute(dataFolder)) {
-    report("name the Data Folder with --data-folder=<absolute path>.");
+  const decided = decideStart({
+    packaged: app.isPackaged,
+    home: homedir(),
+    switches: startSwitches(),
+  });
+  if (decided._tag === "Refused") {
+    sayBeforeTheLog(decided.reason);
     process.exit(2);
   }
-  const visible = app.commandLine.hasSwitch("visible") && !app.commandLine.hasSwitch("hidden");
+  const { dataFolder, debuggingPort, visible } = decided;
   const noModules = app.commandLine.hasSwitch("no-modules");
   const debuggingPortFile = join(dataFolder, "debugging-port");
   // Chromium writes the debugging port it opened into its browser storage (#41).
   const chromiumPortFile = join(dataFolder, "window", "DevToolsActivePort");
 
+  mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
   // The single instance lock is per `userData` folder:
   // https://www.electronjs.org/docs/latest/api/app#apprequestsingleinstancelockadditionaldata
   app.setPath("userData", join(dataFolder, "window"));
   const theOnlyShellOnThisDataFolder = app.requestSingleInstanceLock();
   if (!theOnlyShellOnThisDataFolder) {
-    report(`a Shell already runs on ${dataFolder}.`);
+    sayBeforeTheLog(`a Shell already runs on ${dataFolder}.`);
     process.exit(1);
   }
+  const log = startLogFile(dataFolder, sayBeforeTheLog);
+  const report = (line: string) => {
+    stderr.write(said(line));
+    log.write(said(line));
+  };
+  report(`DM Bench ${version} starts on ${dataFolder}, process ${process.pid}.`);
   secureShell();
   protocol.registerSchemesAsPrivileged([interfaceSchemeSettings]);
   rmSync(debuggingPortFile, { force: true });
   rmSync(chromiumPortFile, { force: true });
-  app.commandLine.appendSwitch("remote-debugging-port", "0");
+  if (debuggingPort && !app.commandLine.hasSwitch("remote-debugging-port")) {
+    app.commandLine.appendSwitch("remote-debugging-port", "0");
+  }
   if (!visible) {
     app.dock?.hide();
   }
@@ -64,6 +90,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
   let quitting = false;
   let failed = false;
   let runningHost: HostProcess | null = null;
+  let hostReady = false;
   let hostStopping = false;
   app.on("before-quit", () => {
     quitting = true;
@@ -71,10 +98,13 @@ export const runShell = (paths: ShellParts, version: string): void => {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => app.quit());
   }
-  const quitAsFailed = (reason: string) => {
+  const quitAsFailed = (reason: string, failureText?: string) => {
     if (!failed) {
       failed = true;
       report(reason);
+      if (failureText !== undefined && visible) {
+        dialog.showErrorBox(startFailureTitle, failureText);
+      }
     }
     app.quit();
   };
@@ -100,7 +130,9 @@ export const runShell = (paths: ShellParts, version: string): void => {
   app.on("window-all-closed", () => app.quit());
 
   const startShell = async () => {
-    writeFileSync(debuggingPortFile, `${await chromiumDebuggingPort(chromiumPortFile)}\n`);
+    if (debuggingPort) {
+      writeFileSync(debuggingPortFile, `${await chromiumDebuggingPort(chromiumPortFile)}\n`);
+    }
     refuseRequests(session.defaultSession);
 
     const access = randomBytes(32).toString("base64url");
@@ -109,6 +141,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
       dataFolder,
       access,
       noModules,
+      log: log.write,
     });
     runningHost = started;
     void started.ended.then((code) => {
@@ -116,11 +149,12 @@ export const runShell = (paths: ShellParts, version: string): void => {
       if (hostStopping) {
         report(`the Host ended with ${code}.`);
         failed ||= code !== 0;
-      } else {
+      } else if (hostReady) {
         quitAsFailed(`the Host ended by itself with ${code}; the Shell ends too.`);
       }
     });
     const hostUrl = await started.address;
+    hostReady = true;
     if (quitting) {
       return;
     }
@@ -180,8 +214,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
     });
     const bringBack = () => {
       if (visible) {
-        window.show();
-        window.focus();
+        bringToFront(window);
       }
     };
     app.on("activate", bringBack);
@@ -197,6 +230,11 @@ export const runShell = (paths: ShellParts, version: string): void => {
     .whenReady()
     .then(startShell)
     .catch((error: unknown) => {
-      quitAsFailed(error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      const lastWords = isHostEndedEarly(error) ? error.lastWords : undefined;
+      quitAsFailed(
+        reason,
+        quitting ? undefined : startFailureText({ reason, lastWords, version, log: log.file }),
+      );
     });
 };
