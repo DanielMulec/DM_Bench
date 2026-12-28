@@ -112,16 +112,22 @@ describe("how a message begins", () => {
       beginningOf("Add a per-category breakdown to the CLI: an export of the totals"),
       "Add a per-category breakdown to the CLI: an…",
     );
-    // The 48th character ends a word, so the cut keeps it.
     assert.strictEqual(
-      beginningOf("Remember the code word teapot and the kettle too and the cups"),
-      "Remember the code word teapot and the kettle too…",
+      beginningOf("Please remove src/ledger/reports/monthly-totals.ts and its test"),
+      "Please remove…",
     );
   });
 
-  it("cuts a word that leaves less than half of the 48 characters at 48 characters, with an ellipsis", () => {
+  it("keeps a word that ends at the 48th character", () => {
+    const fortyEight = "Remember the code word teapot and the kettle too";
+
+    assert.strictEqual(beginningOf(`${fortyEight} and the cups`), `${fortyEight}…`);
+  });
+
+  it("cuts a word longer than 48 characters by itself at the 48th character, with an ellipsis", () => {
     const path = "src/ledger/reports/monthly/category-totals-and-exports.ts";
 
+    assert.isAbove(path.length, 48);
     assert.strictEqual(beginningOf(path), `${path.slice(0, 48)}…`);
     assert.strictEqual(beginningOf(`Fix ${path}`), `Fix ${path.slice(0, 44)}…`);
   });

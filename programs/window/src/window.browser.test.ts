@@ -2324,6 +2324,22 @@ const sessionWithSlashCommands = async () => {
   return { ...opened, told, harnessName };
 };
 
+// The names of the declared commands whose description holds `word` and whose names do not.
+const onlyDescriptionsHold = (
+  commands: ReadonlyArray<{
+    readonly name: string;
+    readonly otherNames: ReadonlyArray<string>;
+    readonly description: string;
+  }>,
+  word: string,
+) =>
+  commands.flatMap(({ name, otherNames, description }) =>
+    description.toLowerCase().includes(word) &&
+    ![name, ...otherNames].some((each) => each.toLowerCase().includes(word))
+      ? [`/${name}`]
+      : [],
+  );
+
 const fontOfBubble = (all: (selector: string) => ReadonlyArray<Element>, message: string) => {
   const bubble = all("[data-kind=UserMessage] [data-slot=bubble-content]").find(
     (element) => element.textContent === message,
@@ -2361,7 +2377,7 @@ describe("the menu of Slash Commands", () => {
     await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
   });
 
-  it("narrows as the name is typed: names that begin with it first, other names among them, then names that contain it, then descriptions; with no match it says so, and Enter sends the message as typed, a name the menu does not hold, in the monospace font", async () => {
+  it("narrows as the name is typed: names that begin with it first, other names among them, then names that contain it, then descriptions, the first active, which Enter writes; with no match it says so, and Enter sends the message as typed, a name the menu does not hold, in the monospace font", async () => {
     const { all, host, sessionId, window } = await sessionWithSlashCommands();
 
     await messageBoxIn(window).fill("/SET");
@@ -2370,6 +2386,9 @@ describe("the menu of Slash Commands", () => {
     await expect
       .poll(() => menuRowsIn(all).names.slice(0, 3))
       .toEqual(["/config", "/auto-mode-setup", "/goal"]);
+    expect(menuRowsIn(all).active).toBe(0);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue("/config ");
 
     await messageBoxIn(window).fill("/no-such-command-here");
 
@@ -2426,40 +2445,42 @@ describe("the menu of Slash Commands", () => {
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
   });
 
-  it("a word only descriptions hold lists their commands with no row active: Enter sends the message as typed, Tab leaves it as typed, and a row arrowed to or clicked is picked", async () => {
-    const { all, host, sessionId, window } = await sessionWithSlashCommands();
-    // Only the description of /update-config holds "hooks".
-    const onlyInDescriptions = { names: ["/update-config"], active: -1 };
+  it("a word only descriptions hold lists their commands with no row active: Enter sends the message as typed and Tab leaves it as typed; a row arrowed to or clicked is picked, and the row arrowed to is let go when the word changes", async () => {
+    const { all, host, sessionId, told, window } = await sessionWithSlashCommands();
+    const names = onlyDescriptionsHold(told.declared.slashCommands, "conversation");
+    expect(names).toEqual(["/compact", "/rename"]);
+    const typedAndNoneActive = async () => {
+      await messageBoxIn(window).fill("/conversation");
+      await expect.poll(() => menuRowsIn(all)).toEqual({ names, active: -1 });
+      await expect.element(messageBoxIn(window)).not.toHaveAttribute("aria-activedescendant");
+    };
 
-    await messageBoxIn(window).fill("/hooks");
-    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
-    await expect.element(messageBoxIn(window)).not.toHaveAttribute("aria-activedescendant");
+    await typedAndNoneActive();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.poll(() => menuRowsIn(all).active).toBe(1);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(messageBoxIn(window)).toHaveValue("/rename ");
+
+    await typedAndNoneActive();
     await userEvent.keyboard("{ArrowDown}");
     await expect.poll(() => menuRowsIn(all).active).toBe(0);
-    await userEvent.keyboard("{Enter}");
-    await expect.element(messageBoxIn(window)).toHaveValue("/update-config ");
+    await userEvent.keyboard("s{Backspace}");
+    await expect.element(messageBoxIn(window)).toHaveValue("/conversation");
+    await expect.poll(() => menuRowsIn(all)).toEqual({ names, active: -1 });
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue("/compact ");
 
-    await messageBoxIn(window).fill("/hooks");
-    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
-    await userEvent.keyboard("{ArrowUp}");
-    await expect.poll(() => menuRowsIn(all).active).toBe(0);
-    await userEvent.keyboard("{Tab}");
-    await expect.element(messageBoxIn(window)).toHaveValue("/update-config ");
+    await typedAndNoneActive();
+    await window.getByRole("option").filter({ hasText: "/rename" }).click();
+    await expect.element(messageBoxIn(window)).toHaveValue("/rename ");
 
-    await messageBoxIn(window).fill("/hooks");
-    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
-    await window.getByRole("option").filter({ hasText: "/update-config" }).click();
-    await expect.element(messageBoxIn(window)).toHaveValue("/update-config ");
-
-    await messageBoxIn(window).fill("/hooks");
-    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await typedAndNoneActive();
     await userEvent.keyboard("{Tab}");
     await expect.element(messageBoxIn(window)).not.toHaveFocus();
-    await expect.element(messageBoxIn(window)).toHaveValue("/hooks");
+    await expect.element(messageBoxIn(window)).toHaveValue("/conversation");
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
 
-    await messageBoxIn(window).fill("/hooks");
-    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await typedAndNoneActive();
     await userEvent.keyboard("{Enter}");
 
     await expect.element(messageBoxIn(window)).toHaveValue("");
@@ -2469,7 +2490,7 @@ describe("the menu of Slash Commands", () => {
           content._tag === "UserMessage" ? content.text : "",
         ),
       )
-      .toEqual(["/hooks"]);
+      .toEqual(["/conversation"]);
   });
 
   it("Escape closes the menu until the word changes and stops no Turn; the command picked and sent is answered, its bubble in the monospace font", async () => {
@@ -2580,17 +2601,27 @@ describe("the commands DM Bench holds back", () => {
     expect(heldBackNoticeIn(withOwn.window, "new").query()).toBeNull();
   });
 
-  it("keeps /new in the message box with its notice on Enter, the menu closed though a command's description holds the word", async () => {
-    const { host, sessionId, window } = await sessionWithSlashCommands();
+  it("keeps /clear and /new in the message box with their notice on Enter, the menu closed though a command's description holds the word", async () => {
+    const opened = await sessionInWindow({
+      recording: slashCommands,
+      usersOwnCommands: [
+        { name: "wayfinder", description: "Plan a route until the destination is clear" },
+      ],
+    });
+    const { host, sessionId, window } = opened;
+    const told = await untilDeclared(host, sessionId());
+    expect(onlyDescriptionsHold(told.declared.slashCommands, "clear")).toEqual(["/wayfinder"]);
+    expect(onlyDescriptionsHold(told.declared.slashCommands, "new")).toContain("/init");
 
-    await messageBoxIn(window).fill("/new");
-    // /init has "new" in its description.
-    await expect.element(heldBackNoticeIn(window, "new")).toBeVisible();
-    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
-    await userEvent.keyboard("{Enter}");
+    for (const command of ["clear", "new"]) {
+      await messageBoxIn(window).fill(`/${command}`);
+      await expect.element(heldBackNoticeIn(window, command)).toBeVisible();
+      await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
 
-    await expect.element(messageBoxIn(window)).toHaveValue("/new");
-    await expect.element(heldBackNoticeIn(window, "new")).toBeVisible();
+      await expect.element(messageBoxIn(window)).toHaveValue(`/${command}`);
+      await expect.element(heldBackNoticeIn(window, command)).toBeVisible();
+    }
     await commands.advanceClock(host.url, 1000);
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
   });
@@ -4383,6 +4414,14 @@ describe("the diff panel", () => {
 
     await expect.element(panelIn(window)).toBeVisible();
     await expect
+      .poll(() =>
+        all("aside [data-file]").map(
+          (part) =>
+            `${part.getAttribute("data-file")} ${part.querySelector("[data-slot=line-counts]")?.textContent}`,
+        ),
+      )
+      .toEqual(["new.md +1", "old.txt −1", "src/app.ts +1−1"]);
+    await expect
       .poll(() => panelPartsOf(all))
       .toEqual(["new.md true", "old.txt true", "src/app.ts true"]);
     await expect
@@ -4390,10 +4429,6 @@ describe("the diff panel", () => {
       .toEqual(["1 one", "2−two", "2+2", "3 three"]);
     await expect.poll(() => panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
     await expect.poll(() => panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
-    // Each part's head counts the lines its file gained and lost, leaving out a side with none.
-    expect(
-      all("aside [data-file] [data-slot=line-counts]").map((counts) => counts.textContent),
-    ).toEqual(["+1", "−1", "+1−1"]);
     // The panel's head stands level with the Session's.
     await expect.poll(() => edges(all("aside h2")[0]?.parentElement)).toEqual([0, 48]);
     expect(edges(all("header")[0])).toEqual([0, 48]);
@@ -4622,6 +4657,8 @@ describe("the Changes control and the pick of Turns", () => {
       .toEqual({ hovered: true, moving: 0, look: resting });
     await changesControlIn(window).click({ force: true });
     await expect.poll(() => sheetIn(window).query() ?? panelIn(window).query()).toBeNull();
+    control.focus();
+    await expect.element(changesControlIn(window)).toHaveFocus();
   });
 
   it("in a folder that stopped being a Git repository after a Turn that changed files, the control stays disabled with its reason and opens nothing", async () => {
@@ -4664,17 +4701,28 @@ describe("the Changes control and the pick of Turns", () => {
     await expect.element(turnPickIn(window)).toHaveTextContent(turnLabels[0]);
   });
 
-  it("opens the pick of Turns with no style that the Shell's policy refuses", async () => {
-    const { view, window } = await twoTurnsChangingFiles();
+  it("opens the pick of Turns with no style element, which the Shell's policy refuses", async () => {
+    const { all, view, window } = await twoTurnsChangingFiles();
+    const page = view()?.document;
+    if (page === undefined) {
+      throw new Error("The Window's page has not loaded.");
+    }
     const refused: Array<string> = [];
-    view()?.document.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(`${event.violatedDirective} ${event.sample}`);
+    page.addEventListener("securitypolicyviolation", (event) => {
+      refused.push(event.violatedDirective);
     });
+    const probe = page.createElement("style");
+    probe.textContent = "a {}";
+    page.head.append(probe);
+    probe.remove();
+    await expect.poll(() => refused).toEqual(["style-src-elem"]);
+    refused.length = 0;
     await changesControlIn(window).click();
 
     await turnPickIn(window).click();
 
     await expect.poll(() => window.getByRole("option").elements().length).toBe(2);
+    expect(all("style")).toEqual([]);
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => window.getByRole("option").query()).toBeNull();
     expect(refused).toEqual([]);

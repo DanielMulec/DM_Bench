@@ -16,6 +16,7 @@ import {
   replayingHostModules,
   replayingHostModulesWithoutCapabilities,
 } from "@dm-bench/host-program/test-modules";
+import type { UsersOwnCommand } from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -43,10 +44,11 @@ export interface HostOptions {
   /** Whether the Harness Adapter declares no Capability, as one that takes no message while a Turn runs. */
   readonly withoutCapabilities?: boolean;
   /**
-   * The names of the commands of the user's own that the Harness lists beside the recorded ones
-   * where it is asked without a message; none when not named.
+   * The commands of the user's own, each by its name or by its name and description, that the
+   * Harness lists beside the recorded ones where it is asked without a message; none when not
+   * named.
    */
-  readonly usersOwnCommands?: ReadonlyArray<string>;
+  readonly usersOwnCommands?: ReadonlyArray<UsersOwnCommand>;
   /** The port, as an earlier Host had it, so that its Clients find this one; a free one when not named. */
   readonly port?: number;
   /** The Window's access, as an earlier Host had it; a new one when not named. */

@@ -13,20 +13,24 @@ const slashed = (name: string): string => `/${name}`;
 const namesOf = (command: SlashCommand): ReadonlyArray<string> =>
   [command.name, ...command.otherNames].map((name) => name.toLowerCase());
 
+const matchRanks = { nameBegins: 0, nameHolds: 1, descriptionHolds: 2 } as const;
+
+type MatchRank = (typeof matchRanks)[keyof typeof matchRanks];
+
 // Names that begin with what was typed first, then names that contain it, then descriptions
 // that contain it, a command's other names counting as names (#68).
-const matchOf = (command: SlashCommand, typed: string): number | undefined => {
+const matchOf = (command: SlashCommand, typed: string): MatchRank | undefined => {
   const names = namesOf(command);
   if (names.some((name) => name.startsWith(typed))) {
-    return 0;
+    return matchRanks.nameBegins;
   }
   if (names.some((name) => name.includes(typed))) {
-    return 1;
+    return matchRanks.nameHolds;
   }
-  return command.description.toLowerCase().includes(typed) ? descriptionOnly : undefined;
+  return command.description.toLowerCase().includes(typed)
+    ? matchRanks.descriptionHolds
+    : undefined;
 };
-
-const descriptionOnly = 2;
 
 const matching = (
   commands: ReadonlyArray<SlashCommand>,
@@ -41,8 +45,24 @@ const matching = (
     .toSorted((a, b) => a.match - b.match);
   return {
     listed: ranked.map(({ command }) => command),
-    byName: (ranked[0]?.match ?? descriptionOnly) < descriptionOnly,
+    byName: ranked.some(({ match }) => match !== matchRanks.descriptionHolds),
   };
+};
+
+interface ChosenRow {
+  readonly typed: string;
+  readonly place: number;
+}
+
+const chosenElseFirstNameMatch = (
+  chosen: ChosenRow | undefined,
+  typed: string,
+  { listed, byName }: ReturnType<typeof matching>,
+): number | undefined => {
+  if (chosen?.typed === typed && chosen.place < listed.length) {
+    return chosen.place;
+  }
+  return byName ? 0 : undefined;
 };
 
 const moves = { ArrowDown: 1, ArrowUp: -1 } as const;
@@ -133,8 +153,9 @@ export interface SlashMenu {
 /**
  * The menu of the Slash Commands the Harness declares, which opens while the message begins
  * with `/` and its first word is still being typed. Typing narrows it, its first row active
- * when a name matches; arrow up and down move through it and wrap around; Enter or Tab on the
- * active row, or a click on a row, writes `/name ` in place of the word and sends nothing;
+ * when a name matches; arrow up and down move through it and wrap around, and the pointer
+ * makes the row under it active, until the word changes; Enter or Tab on the active row, or a
+ * click on a row, writes `/name ` in place of the word and sends nothing;
  * Escape closes it until the word changes. While no row is active, as when only descriptions
  * match, Enter and Tab are the message box's, and Enter sends the message as typed. With no
  * command matching it says so. While it is `quietWithoutNameMatch`, it opens only when a name
@@ -154,24 +175,22 @@ export const useSlashMenu = ({
 }): SlashMenu => {
   const id = useId();
   const [closedAt, setClosedAt] = useState<string | undefined>(undefined);
-  const [pointed, setPointed] = useState<{ readonly typed: string; readonly place: number }>();
+  const [chosen, setChosen] = useState<ChosenRow>();
   if (closedAt !== undefined && closedAt !== draft) {
     setClosedAt(undefined);
   }
   const typed = commands.length === 0 || closedAt === draft ? undefined : typedName(draft);
-  const { listed, byName } =
-    typed === undefined ? { listed: [], byName: false } : matching(commands, typed);
+  if (chosen !== undefined && chosen.typed !== typed) {
+    setChosen(undefined);
+  }
+  const matched = typed === undefined ? { listed: [], byName: false } : matching(commands, typed);
+  const { listed, byName } = matched;
   if (typed === undefined || (quietWithoutNameMatch && !byName)) {
     return { menu: null, field: { "aria-autocomplete": "list" }, onKeyDown: () => false };
   }
-  const pointedHere =
-    pointed?.typed === typed && pointed.place < listed.length ? pointed.place : undefined;
-  const active = pointedHere ?? (byName ? 0 : undefined);
-  const point = (place: number) => setPointed({ typed, place });
-  const pick = (command: SlashCommand) => {
-    setPointed(undefined);
-    onDraft(`${slashed(command.name)} `);
-  };
+  const active = chosenElseFirstNameMatch(chosen, typed, matched);
+  const choose = (place: number) => setChosen({ typed, place });
+  const pick = (command: SlashCommand) => onDraft(`${slashed(command.name)} `);
   const picked = active === undefined ? undefined : listed[active];
   const actionOf = (event: KeyboardEvent<HTMLTextAreaElement>): (() => void) | undefined => {
     if (event.nativeEvent.isComposing) {
@@ -182,7 +201,7 @@ export const useSlashMenu = ({
     }
     if (isMove(event.key) && listed.length > 0) {
       const to = movedTo(active, moves[event.key], listed.length);
-      return () => point(to);
+      return () => choose(to);
     }
     return picksTheActiveRow(event) && picked !== undefined ? () => pick(picked) : undefined;
   };
@@ -203,7 +222,7 @@ export const useSlashMenu = ({
         active={active}
         typed={typed}
         onPick={pick}
-        onPoint={point}
+        onPoint={choose}
       />
     ),
     field: {

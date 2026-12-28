@@ -14,19 +14,24 @@ import {
 import type { SessionSettings } from "@dm-bench/core/shapes";
 import { Effect } from "effect";
 
+/** A command of the user's own: its name, or its name and description. */
+export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
+
 /**
  * The Modules of a test Host whose Harness answers with the recording of that name, and whose
  * start-up answer without a message lists, beside the recorded commands, a command of the
- * user's own under each name of `usersOwnCommands`.
+ * user's own for each of `usersOwnCommands`: under that name, or with that name and
+ * description.
  */
 export const replayingHostModules = (
   recording: string,
-  usersOwnCommands: ReadonlyArray<string> = [],
+  usersOwnCommands: ReadonlyArray<UsersOwnCommand> = [],
 ): ReadonlyArray<HostModule> => {
   const sdk = replayRecording(recording);
-  const own = usersOwnCommands.map((name) => ({
-    name,
-    description: `The user's own ${name}`,
+  const own = usersOwnCommands.map((command) => ({
+    ...(typeof command === "string"
+      ? { name: command, description: `The user's own ${command}` }
+      : command),
     argumentHint: "",
   }));
   const startUp: typeof sdk.startUp = (workingFolder) =>

@@ -65,8 +65,8 @@ export const firstTitle = (message: string): string | null => {
 /**
  * How a message begins, as the pick of a Turn shows it: its whitespace collapsed, and when it
  * is longer than 48 characters, cut after its last whole word within them and ended with an
- * ellipsis; a word that would leave less than half of them is cut at the 48th character.
- * Empty for a message of whitespace alone. A character is one as a reader sees it.
+ * ellipsis; a word longer than 48 characters by itself is cut at the 48th. Empty for a
+ * message of whitespace alone. A character is one as a reader sees it.
  */
 export const beginningOf = (message: string): string => {
   const text = collapsed(message);
@@ -75,7 +75,9 @@ export const beginningOf = (message: string): string => {
     return text;
   }
   const lastSpace = characters.slice(0, beginningLength + 1).lastIndexOf(" ");
-  const kept = lastSpace >= beginningLength / 2 ? lastSpace : beginningLength;
+  const nextSpace = characters.indexOf(" ", lastSpace + 1);
+  const cutWord = (nextSpace === -1 ? characters.length : nextSpace) - (lastSpace + 1);
+  const kept = lastSpace > 0 && cutWord <= beginningLength ? lastSpace : beginningLength;
   return `${characters.slice(0, kept).join("").trimEnd()}…`;
 };
 
