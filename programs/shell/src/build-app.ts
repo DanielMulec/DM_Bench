@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { join, relative } from "node:path";
-import { stdout } from "node:process";
+import { isAbsolute, join, relative } from "node:path";
+import { stderr, stdout } from "node:process";
+import { parseArgs } from "node:util";
 import { build } from "vite-plus";
 
 import { builtAppFiles } from "./parts.ts";
@@ -11,7 +12,12 @@ const shellFolder = join(import.meta.dirname, "..");
 const checkout = join(shellFolder, "../..");
 const windowFolder = join(checkout, "programs/window");
 const hostProgram = join(checkout, "programs/host/src/main.ts");
-const appFolder = join(checkout, "dist/app");
+const { values } = parseArgs({ options: { output: { type: "string" } }, strict: true });
+if (values.output !== undefined && !isAbsolute(values.output)) {
+  stderr.write(`Name the folder to build into by an absolute path, not ${values.output}.\n`);
+  process.exit(2);
+}
+const appFolder = values.output ?? join(checkout, "dist/app");
 
 const nodeBuiltins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
 

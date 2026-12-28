@@ -1,7 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { installCopy } from "./installing.ts";
@@ -15,32 +24,42 @@ const failing = (reason: string) => () => {
 };
 
 const git = (folder: string, ...args: ReadonlyArray<string>) =>
-  execFileSync("git", ["-C", folder, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  execFileSync("git", ["-C", folder, ...args], {
+    encoding: "utf8",
+    stdio: "pipe",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  }).trim();
 
 /** Every name in a folder and below it, relative to it. */
 const namesIn = (folder: string): ReadonlyArray<string> =>
   existsSync(folder) ? readdirSync(folder, { recursive: true }).map(String).toSorted() : [];
 
+const packagedPath =
+  /\/scratch\/dm-bench-installed-copy-[^/]+\/package\/DM Bench\.app\/Contents\/MacOS\/DM Bench$/u;
+
 describe("the install script", () => {
   let root = "";
   let checkout = "";
   let installDir = "";
+  let scratch = "";
   let commit = "";
+  let version = "";
   let said: Array<string> = [];
   let hiddenNames: Array<string> = [];
   let ran: Array<string> = [];
-
-  const packagedApp = () => join(checkout, "dist/installed-copy/DM Bench.app");
+  let stopReason: string | undefined;
 
   const working: InstallSteps = {
-    build: async () => {
-      ran.push("build");
+    build: async (builtApp) => {
+      ran.push(`build into ${builtApp}`);
     },
-    package: async (version, output) => {
-      ran.push(`package ${version}`);
+    package: async (_builtApp, stamp, output) => {
+      ran.push(`package ${stamp}`);
       const macOS = join(output, "DM Bench.app/Contents/MacOS");
       mkdirSync(macOS, { recursive: true });
-      writeFileSync(join(macOS, "DM Bench"), version);
+      writeFileSync(join(macOS, "DM Bench"), stamp);
     },
     launchTest: async (executable) => {
       ran.push(`launch test ${executable}`);
@@ -54,8 +73,10 @@ describe("the install script", () => {
     installCopy({
       checkout,
       installDir,
+      scratch,
       now: time,
       steps: { ...working, ...steps },
+      stopReason: () => stopReason,
       say: (line) => {
         said.push(line);
         hiddenNames.push(...namesIn(join(installDir, hiddenFolderName)));
@@ -66,29 +87,33 @@ describe("the install script", () => {
     root = mkdtempSync(join(tmpdir(), "dm-bench-install-"));
     checkout = join(root, "checkout");
     installDir = join(root, "Applications");
+    scratch = join(root, "scratch");
     mkdirSync(checkout);
     mkdirSync(installDir);
+    mkdirSync(scratch);
     writeFileSync(join(installDir, "Other.app"), "another app");
     git(checkout, "init", "--quiet", "--initial-branch=main");
     git(checkout, "config", "user.email", "test@example.com");
     git(checkout, "config", "user.name", "Test");
     writeFileSync(join(checkout, "package.json"), '{ "name": "dm-bench", "version": "0.1.0" }\n');
-    writeFileSync(join(checkout, ".gitignore"), "dist/\n");
     git(checkout, "add", ".");
     git(checkout, "commit", "--quiet", "-m", "First");
     commit = git(checkout, "rev-parse", "HEAD");
+    version = `0.1.0-local.${time}.${commit.slice(0, 12)}`;
     said = [];
     hiddenNames = [];
     ran = [];
+    stopReason = undefined;
   });
 
   afterEach(() => {
+    for (const folder of namesIn(scratch)) {
+      chmodSync(join(scratch, folder), 0o700);
+    }
     rmSync(root, { recursive: true, force: true });
   });
 
   it("builds, packages, tests and places a first copy under its version stamp", async () => {
-    const version = `0.1.0-local.${time}.${commit.slice(0, 12)}`;
-
     const outcome = await install();
 
     expect(outcome).toEqual({
@@ -96,12 +121,11 @@ describe("the install script", () => {
       lastLine: `DM Bench ${version} is in place: ${join(installDir, "DM Bench.app")}.`,
     });
     expect(said[0]).toBe(`Building DM Bench ${version} from branch main at commit ${commit}.`);
-    expect(ran).toEqual([
-      "build",
-      `package ${version}`,
-      `launch test ${join(packagedApp(), "Contents/MacOS/DM Bench")}`,
-      "check copy",
-    ]);
+    expect(ran).toHaveLength(4);
+    expect(ran[0]).toMatch(/^build into .*\/scratch\/dm-bench-installed-copy-[^/]+\/app$/u);
+    expect(ran[1]).toBe(`package ${version}`);
+    expect(ran[2]).toMatch(packagedPath);
+    expect(ran[3]).toBe("check copy");
     expect(namesIn(installDir)).toEqual([
       ".dm-bench",
       "DM Bench.app",
@@ -110,15 +134,36 @@ describe("the install script", () => {
       "DM Bench.app/Contents/MacOS/DM Bench",
       "Other.app",
     ]);
-    expect(existsSync(join(checkout, "dist/installed-copy"))).toBe(false);
+    expect(namesIn(scratch)).toEqual([]);
   });
 
   it("names no entry of the hidden folder with .app at any step", async () => {
     await install();
 
-    expect(hiddenNames).toContain("new.unfinished/Contents/MacOS/DM Bench");
-    expect(hiddenNames).toContain("new/Contents/MacOS/DM Bench");
-    expect(hiddenNames.filter((name) => /\.app(?:\/|$)/u.test(name))).toEqual([]);
+    const entries = [...new Set(hiddenNames.map((name) => name.split("/")[0]))];
+    expect(entries).toEqual([
+      expect.stringMatching(/^new\.unfinished-/u),
+      expect.stringMatching(/^new-/u),
+    ]);
+    expect(entries.filter((name) => name?.endsWith(".app"))).toEqual([]);
+  });
+
+  it("keeps what the hidden folder held before, on success and on failure", async () => {
+    for (const name of ["new", "new.unfinished"]) {
+      mkdirSync(join(installDir, hiddenFolderName, name, "kept"), { recursive: true });
+    }
+    const before = namesIn(installDir);
+
+    await install({ checkCopy: failing("the copy's signature is broken") });
+    expect(namesIn(installDir)).toEqual(before);
+
+    expect((await install()).exitCode).toBe(0);
+    expect(namesIn(join(installDir, hiddenFolderName))).toEqual([
+      "new",
+      "new.unfinished",
+      "new.unfinished/kept",
+      "new/kept",
+    ]);
   });
 
   it("says when it builds a detached HEAD", async () => {
@@ -161,85 +206,140 @@ describe("the install script", () => {
     });
   });
 
-  it("refuses when the install folder holds a copy, and changes nothing", async () => {
-    mkdirSync(join(installDir, "DM Bench.app/Contents"), { recursive: true });
-    const before = namesIn(installDir);
+  describe("refuses, and changes nothing, when the install folder", () => {
+    it("holds a copy", async () => {
+      mkdirSync(join(installDir, "DM Bench.app/Contents"), { recursive: true });
+      const before = namesIn(installDir);
 
-    const outcome = await install();
+      const outcome = await install();
 
-    expect(outcome).toEqual({
-      exitCode: 2,
-      lastLine:
-        `Not installed: ${join(installDir, "DM Bench.app")} is there already, and this script ` +
-        "places a first copy only; nothing was changed.",
+      expect(outcome).toEqual({
+        exitCode: 2,
+        lastLine:
+          `Not installed: ${join(installDir, "DM Bench.app")} is there already, and this script ` +
+          "places a first copy only; nothing was changed.",
+      });
+      expect(ran).toEqual([]);
+      expect(namesIn(installDir)).toEqual(before);
     });
-    expect(ran).toEqual([]);
-    expect(namesIn(installDir)).toEqual(before);
-  });
 
-  it("refuses an install folder that is not there", async () => {
-    installDir = join(root, "Nowhere");
+    it("holds a link by the copy's name that leads nowhere", async () => {
+      symlinkSync(join(root, "gone"), join(installDir, "DM Bench.app"));
 
-    const outcome = await install();
+      const outcome = await install();
 
-    expect(outcome).toEqual({
-      exitCode: 2,
-      lastLine: `Not installed: the install folder ${installDir} is no folder named by an absolute path.`,
+      expect(outcome.exitCode).toBe(2);
+      expect(outcome.lastLine).toContain("is there already");
+      expect(namesIn(installDir)).toEqual(["DM Bench.app", "Other.app"]);
     });
+
+    it("is not there", async () => {
+      installDir = join(root, "Nowhere");
+
+      expect(await install()).toEqual({
+        exitCode: 2,
+        lastLine: `Not installed: the install folder ${installDir} is no folder named by an absolute path.`,
+      });
+    });
+
+    for (const [where, folder] of [
+      ["is the folder the install builds in", () => scratch],
+      ["lies inside the folder the install builds in", () => join(scratch, "inner")],
+      ["holds the folder the install builds in", () => root],
+    ] as const) {
+      it(where, async () => {
+        installDir = folder();
+        mkdirSync(installDir, { recursive: true });
+        const before = namesIn(installDir);
+
+        const outcome = await install();
+
+        expect(outcome.exitCode).toBe(2);
+        expect(outcome.lastLine).toContain("lie one inside the other");
+        expect(namesIn(installDir)).toEqual(before);
+      });
+    }
   });
 
   describe("fails a step, says which and why, and leaves the install folder as it was", () => {
     const cases: ReadonlyArray<{
       readonly at: string;
       readonly steps: Partial<InstallSteps>;
-      readonly reason: string;
+      readonly reason: RegExp;
     }> = [
       {
         at: "building",
         steps: { build: async () => failing("the build broke")() },
-        reason: "the build broke",
+        reason: /the build broke/u,
       },
       {
         at: "packaging",
         steps: { package: async () => failing("electron-builder broke")() },
-        reason: "electron-builder broke",
+        reason: /electron-builder broke/u,
       },
       {
         at: "packaging",
         steps: { package: async () => undefined },
-        reason: "no app at <packaged>",
+        reason: /no app at .*\/package\/DM Bench\.app/u,
       },
       {
         at: "the launch test on the packaged app",
         steps: { launchTest: async () => failing("the app did not start")() },
-        reason: "the app did not start",
+        reason: /the app did not start/u,
       },
       {
         at: "placing",
         steps: { checkCopy: failing("the copy's signature is broken") },
-        reason: "the copy's signature is broken",
+        reason: /the copy's signature is broken/u,
       },
     ];
 
     for (const { at, reason, steps } of cases) {
-      it(`at ${at}: ${reason}`, async () => {
+      it(`at ${at}: ${reason.source}`, async () => {
         const before = namesIn(installDir);
-        const version = `0.1.0-local.${time}.${commit.slice(0, 12)}`;
 
         const outcome = await install(steps);
 
-        expect(outcome).toEqual({
-          exitCode: 1,
-          lastLine:
-            `Not installed: DM Bench ${version} failed at ${at}: ` +
-            `${reason.replace("<packaged>", packagedApp())}. ${installDir} is as it was.`,
-        });
+        expect(outcome.exitCode).toBe(1);
+        expect(outcome.lastLine).toMatch(
+          new RegExp(`^Not installed: DM Bench ${version} failed at ${at}: ${reason.source}`, "u"),
+        );
+        expect(outcome.lastLine.endsWith(`. ${installDir} is as it was.`)).toBe(true);
         expect(namesIn(installDir)).toEqual(before);
-        expect(existsSync(join(checkout, "dist/installed-copy"))).toBe(false);
+        expect(namesIn(scratch)).toEqual([]);
       });
     }
 
-    it("at the build, when the checkout moved to another commit during it", async () => {
+    it("at placing, when the install was asked to stop, before the copy is moved into place", async () => {
+      const before = namesIn(installDir);
+
+      const outcome = await install({
+        checkCopy: () => {
+          stopReason = "stopped by SIGINT";
+        },
+      });
+
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.lastLine).toContain("failed at placing: stopped by SIGINT.");
+      expect(namesIn(installDir)).toEqual(before);
+    });
+
+    it("at placing, when the hidden folder is a link", async () => {
+      mkdirSync(join(root, "elsewhere"));
+      symlinkSync(join(root, "elsewhere"), join(installDir, hiddenFolderName));
+      const before = namesIn(installDir);
+
+      const outcome = await install();
+
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.lastLine).toContain(
+        `failed at placing: ${join(installDir, hiddenFolderName)} is no folder.`,
+      );
+      expect(namesIn(installDir)).toEqual(before);
+      expect(namesIn(join(root, "elsewhere"))).toEqual([]);
+    });
+
+    it("at building, when the checkout moved to another commit during it", async () => {
       const outcome = await install({
         build: async () => {
           git(checkout, "commit", "--quiet", "--allow-empty", "-m", "Second");
@@ -252,7 +352,7 @@ describe("the install script", () => {
       );
     });
 
-    it("at placing, when a copy appeared in the install folder during the build", async () => {
+    it("at placing, when a copy appeared in the install folder before it", async () => {
       const outcome = await install({
         launchTest: async () => {
           mkdirSync(join(installDir, "DM Bench.app"));
@@ -263,5 +363,30 @@ describe("the install script", () => {
       expect(outcome.lastLine).toContain("failed at placing:");
       expect(namesIn(installDir)).toEqual(["DM Bench.app", "Other.app"]);
     });
+
+    it("at placing, when something took the copy's name while it was copied", async () => {
+      const outcome = await install({
+        checkCopy: () => {
+          writeFileSync(join(installDir, "DM Bench.app"), "someone else's");
+        },
+      });
+
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.lastLine).toContain("failed at placing:");
+      expect(namesIn(installDir)).toEqual(["DM Bench.app", "Other.app"]);
+    });
+  });
+
+  it("says what it could not clean up, and still reports the copy in place", async () => {
+    const outcome = await install({
+      package: async (builtApp, stamp, output) => {
+        await working.package(builtApp, stamp, output);
+        writeFileSync(join(dirname(output), "left"), "");
+        chmodSync(dirname(output), 0o500);
+      },
+    });
+
+    expect(outcome.exitCode).toBe(0);
+    expect(said.at(-1)).toMatch(/^Could not remove .*dm-bench-installed-copy-/u);
   });
 });

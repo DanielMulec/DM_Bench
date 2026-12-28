@@ -1,8 +1,3 @@
-/**
- * Packages the built app in `dist/app` into a plain macOS app for this Mac's processor:
- * `node programs/shell/src/package-app.ts --version <stamp> --output <empty folder>`. It
- * leaves `<output>/DM Bench.app` and nothing else there (#82).
- */
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -12,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -30,23 +26,28 @@ const refuse = (message: string): never => {
 };
 
 const { values } = parseArgs({
-  options: { version: { type: "string" }, output: { type: "string" } },
+  options: { app: { type: "string" }, version: { type: "string" }, output: { type: "string" } },
   strict: true,
 });
+const builtApp = values.app ?? refuse("Name the built app's folder with --app.");
 const version = values.version ?? refuse("Name the version stamp with --version.");
 const output = values.output ?? refuse("Name the output folder with --output.");
 if (!isVersionStamp(version)) {
   refuse(`${version} is no version stamp of the form <version>-local.<milliseconds>.<commit>.`);
 }
-if (!isAbsolute(output) || (existsSync(output) && readdirSync(output).length > 0)) {
+if (!isAbsolute(builtApp) || !existsSync(join(builtApp, "package.json"))) {
+  refuse(`${builtApp} is no built app named by an absolute path.`);
+}
+if (
+  !isAbsolute(output) ||
+  (existsSync(output) && (!statSync(output).isDirectory() || readdirSync(output).length > 0))
+) {
   refuse(`${output} is no absolute path to an empty or missing folder.`);
 }
 if (platform !== "darwin" || (arch !== "arm64" && arch !== "x64")) {
   refuse(`The Installed Copy is built on a Mac only, not on ${platform} ${arch}.`);
 }
 
-const shellFolder = join(import.meta.dirname, "..");
-const builtApp = join(shellFolder, "../../dist/app");
 const electron: unknown = createRequire(import.meta.url)("electron");
 if (typeof electron !== "string") {
   throw new TypeError("The electron package gave no path to the Electron binary.");
@@ -93,18 +94,25 @@ await build({
     buildDependenciesFromSource: false,
     directories: { output: builderOutput },
     files: ["**/*"],
-    mac: { identity: "-", hardenedRuntime: false, gatekeeperAssess: false },
+    mac: {
+      identity: "-",
+      hardenedRuntime: false,
+      gatekeeperAssess: false,
+      notarize: false,
+      bundleVersion: version,
+      bundleShortVersion: version,
+    },
   },
 });
 
 const packaged = readdirSync(builderOutput, { withFileTypes: true, recursive: true }).filter(
   (entry) => entry.isDirectory() && entry.name === installedApp.folder,
 );
-const [made] = packaged;
-if (packaged.length !== 1 || made === undefined) {
+const [packagedBundle] = packaged;
+if (packaged.length !== 1 || packagedBundle === undefined) {
   throw new Error(`electron-builder made ${packaged.length} apps in ${builderOutput}, not one.`);
 }
-renameSync(join(made.parentPath, made.name), app);
+renameSync(join(packagedBundle.parentPath, packagedBundle.name), app);
 rmSync(builderOutput, { recursive: true, force: true });
 rmSync(stage, { recursive: true, force: true });
 
@@ -113,6 +121,7 @@ const plistValue = (key: string): string =>
   execFileSync("plutil", ["-extract", key, "raw", "-o", "-", plist], {
     encoding: "utf8",
     timeout: 10_000,
+    killSignal: "SIGKILL",
   }).trim();
 const expected = {
   CFBundleName: installedApp.name,
@@ -129,22 +138,30 @@ if (wrong.length > 0) {
 execFileSync("codesign", ["--verify", "--deep", "--strict", app], {
   stdio: "pipe",
   timeout: 120_000,
+  killSignal: "SIGKILL",
 });
-const signature = spawnSync("codesign", ["--display", "--verbose=2", app], {
+const shown = spawnSync("codesign", ["--display", "--verbose=2", app], {
   encoding: "utf8",
   timeout: 10_000,
-}).stderr;
+  killSignal: "SIGKILL",
+});
+if (shown.error !== undefined || shown.status !== 0) {
+  throw new Error(
+    `codesign --display ended with ${shown.status ?? shown.signal}: ${shown.error?.message ?? shown.stderr}`,
+  );
+}
+const signature = shown.stderr;
 for (const line of ["Signature=adhoc", `Identifier=${installedApp.bundleId}`]) {
   if (!signature.split("\n").includes(line)) {
     throw new Error(`The packaged app's signature lacks ${line}:\n${signature}`);
   }
 }
-const installed = readdirSync(app, { withFileTypes: true, recursive: true }).filter(
+const nodeModulesFolders = readdirSync(app, { withFileTypes: true, recursive: true }).filter(
   (entry) => entry.isDirectory() && entry.name === "node_modules",
 );
-if (installed.length > 0) {
+if (nodeModulesFolders.length > 0) {
   throw new Error(
-    `The packaged app holds node_modules in ${installed.map((entry) => relative(app, join(entry.parentPath, entry.name))).join(", ")}.`,
+    `The packaged app holds node_modules in ${nodeModulesFolders.map((entry) => relative(app, join(entry.parentPath, entry.name))).join(", ")}.`,
   );
 }
 const appResources = join(app, "Contents/Resources/app");
