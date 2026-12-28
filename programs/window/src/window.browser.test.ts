@@ -2426,6 +2426,52 @@ describe("the menu of Slash Commands", () => {
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
   });
 
+  it("a word only descriptions hold lists their commands with no row active: Enter sends the message as typed, Tab leaves it as typed, and a row arrowed to or clicked is picked", async () => {
+    const { all, host, sessionId, window } = await sessionWithSlashCommands();
+    // Only the description of /update-config holds "hooks".
+    const onlyInDescriptions = { names: ["/update-config"], active: -1 };
+
+    await messageBoxIn(window).fill("/hooks");
+    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await expect.element(messageBoxIn(window)).not.toHaveAttribute("aria-activedescendant");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(() => menuRowsIn(all).active).toBe(0);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue("/update-config ");
+
+    await messageBoxIn(window).fill("/hooks");
+    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.poll(() => menuRowsIn(all).active).toBe(0);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(messageBoxIn(window)).toHaveValue("/update-config ");
+
+    await messageBoxIn(window).fill("/hooks");
+    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await window.getByRole("option").filter({ hasText: "/update-config" }).click();
+    await expect.element(messageBoxIn(window)).toHaveValue("/update-config ");
+
+    await messageBoxIn(window).fill("/hooks");
+    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(messageBoxIn(window)).not.toHaveFocus();
+    await expect.element(messageBoxIn(window)).toHaveValue("/hooks");
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
+
+    await messageBoxIn(window).fill("/hooks");
+    await expect.poll(() => menuRowsIn(all)).toEqual(onlyInDescriptions);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect
+      .poll(async () =>
+        userMessagesIn(await savedSession(host, sessionId())).map(({ content }) =>
+          content._tag === "UserMessage" ? content.text : "",
+        ),
+      )
+      .toEqual(["/hooks"]);
+  });
+
   it("Escape closes the menu until the word changes and stops no Turn; the command picked and sent is answered, its bubble in the monospace font", async () => {
     const { all, harnessName, playUntil, window } = await sessionWithSlashCommands();
     const [message = ""] = await commands.recordedMessages(slashCommands);
@@ -2532,6 +2578,21 @@ describe("the commands DM Bench holds back", () => {
     await messageBoxIn(withOwn.window).fill("/new");
     await expect.element(sendButtonIn(withOwn.window)).toBeEnabled();
     expect(heldBackNoticeIn(withOwn.window, "new").query()).toBeNull();
+  });
+
+  it("keeps /new in the message box with its notice on Enter, the menu closed though a command's description holds the word", async () => {
+    const { host, sessionId, window } = await sessionWithSlashCommands();
+
+    await messageBoxIn(window).fill("/new");
+    // /init has "new" in its description.
+    await expect.element(heldBackNoticeIn(window, "new")).toBeVisible();
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("/new");
+    await expect.element(heldBackNoticeIn(window, "new")).toBeVisible();
+    await commands.advanceClock(host.url, 1000);
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
   });
 });
 
@@ -4191,7 +4252,7 @@ describe("the card of the files a Turn changed", () => {
       .toEqual([
         "assets/logo.pngnewbinary",
         "docs/guide.mdnew+1",
-        "old/notes.txtdeleted+0−3",
+        "old/notes.txtdeleted−3",
         "src/app.ts+2−1",
       ]);
     expect(all(`section[aria-label="${head}"] > div`)[0]?.textContent).toBe(
@@ -4208,7 +4269,7 @@ describe("the card of the files a Turn changed", () => {
       .toEqual([
         "assets/logo.pngnewbinary",
         "docs/guide.mdnew+1",
-        "old/notes.txtdeleted+0−3",
+        "old/notes.txtdeleted−3",
         "src/app.ts+2−1",
         "src/new-module.tsnew+2",
         "z-last.txtnew+1",
@@ -4329,6 +4390,10 @@ describe("the diff panel", () => {
       .toEqual(["1 one", "2−two", "2+2", "3 three"]);
     await expect.poll(() => panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
     await expect.poll(() => panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
+    // Each part's head counts the lines its file gained and lost, leaving out a side with none.
+    expect(
+      all("aside [data-file] [data-slot=line-counts]").map((counts) => counts.textContent),
+    ).toEqual(["+1", "−1", "+1−1"]);
     // The panel's head stands level with the Session's.
     await expect.poll(() => edges(all("aside h2")[0]?.parentElement)).toEqual([0, 48]);
     expect(edges(all("header")[0])).toEqual([0, 48]);
@@ -4449,11 +4514,11 @@ const turnPickIn = (window: FrameLocator) =>
 const sheetIn = (window: FrameLocator) =>
   window.getByRole("dialog", { name: text("session.changes.panel") });
 
-// The recorded messages of second-turn as the pick shows how they begin: their first 48
-// characters.
+// The recorded messages of second-turn as the pick shows how they begin: their whole words
+// within their first 48 characters, and an ellipsis.
 const turnLabels = [
-  "Turn 1: Remember the code word teapot. Reply with the si",
-  "Turn 2: What was the code word I asked you to remember?",
+  "Turn 1: Remember the code word teapot. Reply with the…",
+  "Turn 2: What was the code word I asked you to remember?…",
 ] as const;
 
 // The recording of two Turns, each answering its own message.
@@ -4540,7 +4605,21 @@ describe("the Changes control and the pick of Turns", () => {
     // It takes the focus and the pointer, which show its title, and does nothing on a click.
     await expect.element(changesControlIn(window)).toHaveAttribute("aria-disabled", "true");
     await expect.element(changesControlIn(window)).toHaveAttribute("title", reason);
+    const control = changesControlIn(window).element();
+    const lookOf = () => {
+      const style = getComputedStyle(control);
+      return [style.backgroundColor, style.color];
+    };
+    const resting = lookOf();
     await userEvent.hover(changesControlIn(window));
+    // Under the pointer it looks as it did, and nothing moves it there.
+    await expect
+      .poll(() => ({
+        hovered: control.matches(":hover"),
+        moving: control.getAnimations().length,
+        look: lookOf(),
+      }))
+      .toEqual({ hovered: true, moving: 0, look: resting });
     await changesControlIn(window).click({ force: true });
     await expect.poll(() => sheetIn(window).query() ?? panelIn(window).query()).toBeNull();
   });
@@ -4583,6 +4662,22 @@ describe("the Changes control and the pick of Turns", () => {
     await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
     await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
     await expect.element(turnPickIn(window)).toHaveTextContent(turnLabels[0]);
+  });
+
+  it("opens the pick of Turns with no style that the Shell's policy refuses", async () => {
+    const { view, window } = await twoTurnsChangingFiles();
+    const refused: Array<string> = [];
+    view()?.document.addEventListener("securitypolicyviolation", (event) => {
+      refused.push(`${event.violatedDirective} ${event.sample}`);
+    });
+    await changesControlIn(window).click();
+
+    await turnPickIn(window).click();
+
+    await expect.poll(() => window.getByRole("option").elements().length).toBe(2);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => window.getByRole("option").query()).toBeNull();
+    expect(refused).toEqual([]);
   });
 
   it("in a Window narrower than 1,100 pixels the panel opens as a sheet over the main area and closes from its control, and is a column again in a wider one", async () => {

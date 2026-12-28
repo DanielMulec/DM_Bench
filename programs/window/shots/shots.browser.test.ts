@@ -31,6 +31,7 @@ declare module "vite-plus/test/browser" {
     colourScheme: (scheme: "light" | "dark") => Promise<void>;
     makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
+    unmakeRepository: (folder: string) => Promise<void>;
     snapshotsIn: (folder: string) => Promise<number>;
     removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
     restoreSnapshots: (
@@ -1155,6 +1156,22 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "60-changes-control-pressed");
   });
 
+  it("the Changes control under the pointer in a folder that is no Git repository", async () => {
+    const recording = "plain-text-answer";
+    const folder = await commands.makeRepository({ "notes.md": "# Notes\n" }, "weather-station");
+    await commands.unmakeRepository(folder);
+    const host = await startHost({ recording });
+    const id = await startSession(host, folder, recording);
+    await rename(host, id, "Notes for the weather station");
+    const opened = openWindow(await addressOf(host, id));
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, turnEnded);
+    const control = changesControlIn(opened);
+    await expect.element(control).toHaveAccessibleDescription(text("session.changes.noRepository"));
+    await userEvent.hover(control);
+    await shoot(opened, "97-changes-control-unavailable-under-the-pointer");
+  });
+
   it("the pick of Turns open in the diff panel's head, and the panel as a sheet in a narrow Window", async () => {
     const wide = await twoTurnsChanging();
     await changesControlIn(wide.opened).click();
@@ -1355,6 +1372,14 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByRole("option", { selected: true }))
       .toHaveTextContent("/configkey=valueSet a setting by key");
     await shoot(opened, "74-slash-menu-narrowed");
+
+    // Only the description of /update-config holds "hooks".
+    await box.fill("/hooks");
+    await expect
+      .poll(() => opened.doc()?.querySelector("[role=option] span")?.textContent)
+      .toBe("/update-config");
+    await expect.element(box).not.toHaveAttribute("aria-activedescendant");
+    await shoot(opened, "95-slash-menu-only-descriptions");
 
     await box.fill("/no-such-command-here");
     await expect

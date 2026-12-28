@@ -26,7 +26,13 @@ const contentTypes: Readonly<Record<string, string>> = {
 const withShellStandIn = (html: string) =>
   html.replace("<head>", `<head>\n<script>window.parent.${installShellName}(window);</script>`);
 
-/** Serves the build of the Window's interface under the path of its page. */
+// The part of the Shell's content security policy on styles: the page's own stylesheets only.
+const stylePolicy = "style-src 'self'";
+
+/**
+ * Serves the build of the Window's interface under the path of its page, its page under the
+ * Shell's policy for styles.
+ */
 export const windowPageForJourneys = (): Plugin => ({
   name: "dm-bench:window-page-for-journeys",
   configureServer(server) {
@@ -46,6 +52,9 @@ export const windowPageForJourneys = (): Plugin => ({
           "Content-Type",
           contentTypes[extname(file)] ?? "application/octet-stream",
         );
+        if (pathname === windowPagePath) {
+          response.setHeader("Content-Security-Policy", stylePolicy);
+        }
         response.end(pathname === windowPagePath ? withShellStandIn(content.toString()) : content);
       }, next);
     });

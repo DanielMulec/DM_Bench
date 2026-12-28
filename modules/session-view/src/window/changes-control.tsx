@@ -6,7 +6,8 @@ import { FileDiffIcon } from "@dm-bench/ui/icons";
 /**
  * The "Changes" control at the right end of the Session's head: disabled while the Session has
  * no Turn that changed files, and in a folder that is no Git repository, where it says why on
- * hover and on focus; pressed while the diff panel is open.
+ * hover and on focus, and looks the same under the pointer; pressed while the diff panel is
+ * open.
  */
 export const ChangesControl = ({
   listed,
@@ -24,7 +25,7 @@ export const ChangesControl = ({
     <Button
       variant="ghost"
       size="sm"
-      className="text-muted-foreground data-disabled:opacity-50 max-md:size-10"
+      className="text-muted-foreground data-disabled:opacity-50 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground aria-disabled:active:translate-y-0 max-md:size-10"
       disabled={disabled}
       focusableWhenDisabled={reason !== undefined}
       aria-pressed={pressed}

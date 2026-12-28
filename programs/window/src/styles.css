@@ -154,6 +154,15 @@
   }
 }
 
+/*
+ * The rule Base UI's Select would inline in a style element, which the Window has it leave out:
+ * its list hides the scrollbar where it scrolls with arrows instead. From Base UI's page on its
+ * CSP Provider, "Disable inline style elements".
+ */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+
 /* Text that something is happening to: a light that runs over it, unless motion is reduced. */
 @utility shimmer {
   background-image: linear-gradient(

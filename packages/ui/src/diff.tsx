@@ -203,7 +203,10 @@ export const Diff = memo(function Diff({
   );
 });
 
-/** How many lines a change adds and removes: the removed only when it removes any. */
+/**
+ * How many lines a change adds and removes: the removed only when it removes any, the added
+ * when it adds any or removes none.
+ */
 export const LineCounts = ({
   added,
   removed,
@@ -217,12 +220,14 @@ export const LineCounts = ({
     data-slot="line-counts"
     className={cn("shrink-0 font-mono text-xs tabular-nums", className)}
   >
-    <span className="text-added">
-      {shownSign["+"]}
-      {added}
-    </span>
+    {added > 0 || removed === 0 ? (
+      <span className="text-added">
+        {shownSign["+"]}
+        {added}
+      </span>
+    ) : null}
     {removed > 0 ? (
-      <span className="ml-1.5 text-removed">
+      <span className="text-removed not-first:ml-1.5">
         {shownSign["-"]}
         {removed}
       </span>

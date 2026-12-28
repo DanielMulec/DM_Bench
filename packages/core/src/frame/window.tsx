@@ -2,6 +2,7 @@ import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
 import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
 import { FolderIcon, FolderPlusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
+import { OwnStylesheetsOnly } from "@dm-bench/ui/own-stylesheets";
 import {
   Sidebar as SidebarFrame,
   SidebarContent,
@@ -350,17 +351,19 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
 
 /**
  * Shows the Window's interface in a page's root element, with the Modules of the program's
- * registering list, as Variant A of the session view's prototype draws it (#10). The Window
- * connects to the Host the Shell's channel names.
+ * registering list, as Variant A of the session view's prototype draws it (#10), styled by the
+ * page's stylesheets alone. The Window connects to the Host the Shell's channel names.
  */
 export const mountWindow = (root: Element, modules: ReadonlyArray<WindowModule>): void => {
   const atoms = makeWindowAtoms(windowInPage);
   document.title = text("window.title");
   createRoot(root).render(
     <StrictMode>
-      <RegistryProvider>
-        <Frame atoms={atoms} MainView={mainViewOf(modules, { runtime: atoms.runtime })} />
-      </RegistryProvider>
+      <OwnStylesheetsOnly>
+        <RegistryProvider>
+          <Frame atoms={atoms} MainView={mainViewOf(modules, { runtime: atoms.runtime })} />
+        </RegistryProvider>
+      </OwnStylesheetsOnly>
     </StrictMode>,
   );
 };

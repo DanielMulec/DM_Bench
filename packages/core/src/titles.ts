@@ -63,11 +63,21 @@ export const firstTitle = (message: string): string | null => {
 };
 
 /**
- * How a message begins, as the pick of a Turn shows it: its whitespace collapsed, its first 48
- * characters, as Variant A cuts it (#10); empty for a message of whitespace alone.
+ * How a message begins, as the pick of a Turn shows it: its whitespace collapsed, and when it
+ * is longer than 48 characters, cut after its last whole word within them and ended with an
+ * ellipsis; a word that would leave less than half of them is cut at the 48th character.
+ * Empty for a message of whitespace alone. A character is one as a reader sees it.
  */
-export const beginningOf = (message: string): string =>
-  cutTo(collapsed(message), beginningLength).trimEnd();
+export const beginningOf = (message: string): string => {
+  const text = collapsed(message);
+  const characters = charactersOf(text);
+  if (characters.length <= beginningLength) {
+    return text;
+  }
+  const lastSpace = characters.slice(0, beginningLength + 1).lastIndexOf(" ");
+  const kept = lastSpace >= beginningLength / 2 ? lastSpace : beginningLength;
+  return `${characters.slice(0, kept).join("").trimEnd()}…`;
+};
 
 /**
  * The text as a title the user set or a title call made: its whitespace collapsed, cut at 200

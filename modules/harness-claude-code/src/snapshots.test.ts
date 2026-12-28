@@ -1887,8 +1887,8 @@ describe("the Session's Turns that changed files", () => {
         );
         const sessionId = yield* startSession(client, folder, plainTextAnswer);
         const follower = yield* follow(client, sessionId);
-        // The recorded message's first 48 characters.
-        const begins = 'Answer in Markdown and use no tools: a heading "';
+        // The recorded message's whole words within its first 48 characters, and an ellipsis.
+        const begins = "Answer in Markdown and use no tools: a heading…";
         yield* nextTurnChanging(client, follower, sessionId, folder, () =>
           writeFileSync(join(folder, "n.txt"), "new\nlines\n"),
         );

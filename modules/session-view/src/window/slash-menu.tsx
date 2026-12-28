@@ -23,20 +23,39 @@ const matchOf = (command: SlashCommand, typed: string): number | undefined => {
   if (names.some((name) => name.includes(typed))) {
     return 1;
   }
-  return command.description.toLowerCase().includes(typed) ? 2 : undefined;
+  return command.description.toLowerCase().includes(typed) ? descriptionOnly : undefined;
 };
+
+const descriptionOnly = 2;
 
 const matching = (
   commands: ReadonlyArray<SlashCommand>,
   typed: string,
-): ReadonlyArray<SlashCommand> => {
+): { readonly listed: ReadonlyArray<SlashCommand>; readonly byName: boolean } => {
   const lower = typed.toLowerCase();
-  const ranked = commands.flatMap((command) => {
-    const match = matchOf(command, lower);
-    return match === undefined ? [] : [{ command, match }];
-  });
-  return ranked.toSorted((a, b) => a.match - b.match).map(({ command }) => command);
+  const ranked = commands
+    .flatMap((command) => {
+      const match = matchOf(command, lower);
+      return match === undefined ? [] : [{ command, match }];
+    })
+    .toSorted((a, b) => a.match - b.match);
+  return {
+    listed: ranked.map(({ command }) => command),
+    byName: (ranked[0]?.match ?? descriptionOnly) < descriptionOnly,
+  };
 };
+
+const moves = { ArrowDown: 1, ArrowUp: -1 } as const;
+
+const isMove = (key: string): key is keyof typeof moves => Object.hasOwn(moves, key);
+
+const movedTo = (active: number | undefined, step: 1 | -1, count: number): number => {
+  const from = active ?? (step > 0 ? -1 : count);
+  return (from + step + count) % count;
+};
+
+const picksTheActiveRow = (event: KeyboardEvent<HTMLTextAreaElement>): boolean =>
+  (event.key === "Enter" || event.key === "Tab") && !event.shiftKey;
 
 const placedAboveTheBox = "absolute inset-x-0 bottom-full z-20 mb-2";
 
@@ -54,7 +73,7 @@ const MenuRows = ({
 }: {
   readonly id: string;
   readonly listed: ReadonlyArray<SlashCommand>;
-  readonly active: number;
+  readonly active: number | undefined;
   readonly typed: string;
   readonly onPick: (command: SlashCommand) => void;
   readonly onPoint: (place: number) => void;
@@ -113,60 +132,67 @@ export interface SlashMenu {
 
 /**
  * The menu of the Slash Commands the Harness declares, which opens while the message begins
- * with `/` and its first word is still being typed. Typing narrows it; arrow up and down move
- * through it and wrap around; Enter, Tab or a click writes `/name ` in place of the word and
- * sends nothing; Escape closes it until the word changes. With no command matching it says so,
- * unless it is `quietWithoutMatch`, and Enter is the message box's again, which sends the
- * message as typed.
+ * with `/` and its first word is still being typed. Typing narrows it, its first row active
+ * when a name matches; arrow up and down move through it and wrap around; Enter or Tab on the
+ * active row, or a click on a row, writes `/name ` in place of the word and sends nothing;
+ * Escape closes it until the word changes. While no row is active, as when only descriptions
+ * match, Enter and Tab are the message box's, and Enter sends the message as typed. With no
+ * command matching it says so. While it is `quietWithoutNameMatch`, it opens only when a name
+ * matches.
  */
 export const useSlashMenu = ({
   commands,
   draft,
   onDraft,
-  quietWithoutMatch,
+  quietWithoutNameMatch,
 }: {
   readonly commands: ReadonlyArray<SlashCommand>;
   readonly draft: string;
   readonly onDraft: (draft: string) => void;
-  /** Whether the menu stays closed while no command matches, as beside another notice. */
-  readonly quietWithoutMatch: boolean;
+  /** Whether the menu stays closed while no command's name matches, as beside another notice. */
+  readonly quietWithoutNameMatch: boolean;
 }): SlashMenu => {
   const id = useId();
   const [closedAt, setClosedAt] = useState<string | undefined>(undefined);
-  const [pointed, setPointed] = useState({ typed: "", place: 0 });
+  const [pointed, setPointed] = useState<{ readonly typed: string; readonly place: number }>();
   if (closedAt !== undefined && closedAt !== draft) {
     setClosedAt(undefined);
   }
   const typed = commands.length === 0 || closedAt === draft ? undefined : typedName(draft);
-  const listed = typed === undefined ? [] : matching(commands, typed);
-  if (typed === undefined || (quietWithoutMatch && listed.length === 0)) {
+  const { listed, byName } =
+    typed === undefined ? { listed: [], byName: false } : matching(commands, typed);
+  if (typed === undefined || (quietWithoutNameMatch && !byName)) {
     return { menu: null, field: { "aria-autocomplete": "list" }, onKeyDown: () => false };
   }
-  const active = pointed.typed === typed && pointed.place < listed.length ? pointed.place : 0;
+  const pointedHere =
+    pointed?.typed === typed && pointed.place < listed.length ? pointed.place : undefined;
+  const active = pointedHere ?? (byName ? 0 : undefined);
   const point = (place: number) => setPointed({ typed, place });
-  const pick = (command: SlashCommand) => onDraft(`${slashed(command.name)} `);
-  const picked = listed[active];
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+  const pick = (command: SlashCommand) => {
+    setPointed(undefined);
+    onDraft(`${slashed(command.name)} `);
+  };
+  const picked = active === undefined ? undefined : listed[active];
+  const actionOf = (event: KeyboardEvent<HTMLTextAreaElement>): (() => void) | undefined => {
     if (event.nativeEvent.isComposing) {
-      return false;
+      return undefined;
     }
-    const moves = { ArrowDown: 1, ArrowUp: -1 } as const;
-    const taken =
-      event.key === "Escape" ||
-      (picked !== undefined &&
-        (event.key in moves ||
-          ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey)));
-    if (!taken) {
+    if (event.key === "Escape") {
+      return () => setClosedAt(draft);
+    }
+    if (isMove(event.key) && listed.length > 0) {
+      const to = movedTo(active, moves[event.key], listed.length);
+      return () => point(to);
+    }
+    return picksTheActiveRow(event) && picked !== undefined ? () => pick(picked) : undefined;
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    const action = actionOf(event);
+    if (action === undefined) {
       return false;
     }
     event.preventDefault();
-    if (event.key === "Escape") {
-      setClosedAt(draft);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      point((active + moves[event.key] + listed.length) % listed.length);
-    } else if (picked !== undefined) {
-      pick(picked);
-    }
+    action();
     return true;
   };
   return {
@@ -181,9 +207,8 @@ export const useSlashMenu = ({
       />
     ),
     field: {
-      ...(picked === undefined
-        ? null
-        : { "aria-controls": id, "aria-activedescendant": `${id}-${active}` }),
+      ...(listed.length === 0 ? null : { "aria-controls": id }),
+      ...(active === undefined ? null : { "aria-activedescendant": `${id}-${active}` }),
       "aria-autocomplete": "list",
     },
     onKeyDown,
