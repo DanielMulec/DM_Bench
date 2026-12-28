@@ -9,8 +9,8 @@ import { useWideWindow } from "./wide-window.ts";
 /**
  * Where the diff panel stands while it is open at `at`, as Variant A draws it: in a Window at
  * least 1,100 pixels wide, the right column of the main area, of full height; in a narrower
- * one, a sheet over the main area, which keeps showing the panel where it last stood while it
- * slides out.
+ * one, a sheet over the main area in the sheet's own surface, which keeps showing the panel
+ * where it last stood, and takes no input, while it slides out.
  */
 export const DiffPanelPlace = ({
   at,
@@ -44,9 +44,13 @@ export const DiffPanelPlace = ({
       onClose={onClose}
       title={text("session.changes.panel")}
       description={text("session.changes.sheet")}
-      className="bg-panel"
+      className="[--panel:var(--popover)]"
     >
-      {shown === null ? null : children(shown)}
+      {shown === null ? null : (
+        <div inert={at === null} className="contents">
+          {children(shown)}
+        </div>
+      )}
     </Sheet>
   );
 };

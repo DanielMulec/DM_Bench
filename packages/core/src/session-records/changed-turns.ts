@@ -56,20 +56,23 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
     Request: Schema.String,
     Result: Schema.Struct({ turn_id: TurnId, content: Schema.fromJsonString(UserMessage) }),
     execute: (sessionId) =>
-      sql`SELECT i.turn_id, i.content FROM session_items i JOIN turns t ON t.id = i.turn_id
-          WHERE i.session_id = ${sessionId} AND i.kind = ${UserMessage.identifier}
-            AND t.harness_started IS NULL AND json_extract(t.changes, '$.fileCount') > 0
-            AND i.position = (SELECT MIN(m.position) FROM session_items m
-              WHERE m.session_id = i.session_id AND m.turn_id = i.turn_id
-                AND m.kind = ${UserMessage.identifier})`,
+      sql`SELECT i.turn_id, i.content FROM session_items i JOIN (
+            SELECT m.turn_id, MIN(m.position) AS position
+            FROM session_items m JOIN turns t ON t.id = m.turn_id
+            WHERE m.session_id = ${sessionId} AND m.kind = ${UserMessage.identifier}
+              AND t.harness_started IS NULL AND json_extract(t.changes, '$.fileCount') > 0
+            GROUP BY m.turn_id) f
+          ON i.session_id = ${sessionId} AND i.position = f.position`,
   });
 
-  const tasks = SqlSchema.findAll({
+  const openingTasks = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({ id: SessionItemId, content: Schema.fromJsonString(BackgroundTask) }),
     execute: (sessionId) =>
       sql`SELECT id, content FROM session_items
-          WHERE session_id = ${sessionId} AND kind = ${BackgroundTask.identifier}`,
+          WHERE session_id = ${sessionId} AND kind = ${BackgroundTask.identifier}
+            AND id IN (SELECT json_extract(harness_started, '$.task') FROM turns
+              WHERE session_id = ${sessionId} AND json_extract(changes, '$.fileCount') > 0)`,
   });
 
   const newestSnapshots = SqlSchema.findOneOption({
@@ -103,7 +106,9 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
       const messages = new Map(
         (yield* firstMessages(sessionId)).map((row) => [row.turn_id, row.content.text]),
       );
-      const kinds = new Map((yield* tasks(sessionId)).map((row) => [row.id, row.content.kind]));
+      const kinds = new Map(
+        (yield* openingTasks(sessionId)).map((row) => [row.id, row.content.kind]),
+      );
       const newest = Option.getOrUndefined(yield* newestSnapshots(sessionId))?.snapshots;
       return Option.some(
         new ChangedTurns({

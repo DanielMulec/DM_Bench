@@ -7,7 +7,7 @@ export class OpenedByMessage extends Schema.TaggedClass<
   OpenedByMessage,
   { readonly brand: unique symbol }
 >()("OpenedByMessage", {
-  /** The message with its whitespace collapsed, cut to 50 characters with an ellipsis. */
+  /** The message with its whitespace collapsed, cut to its first 48 characters. */
   begins: Schema.String,
 }) {}
 

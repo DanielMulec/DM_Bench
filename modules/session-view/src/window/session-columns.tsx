@@ -44,7 +44,7 @@ export const SessionColumns = ({
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-12 shrink-0 items-center pr-4 max-md:pr-3">
-          <div className="min-w-0 flex-1">{head}</div>
+          <div className="min-w-0 flex-1 overflow-hidden">{head}</div>
           <ChangesControl listed={listed} pressed={at !== null} onToggle={toggle} />
         </div>
         {children}

@@ -19,17 +19,18 @@ export const ChangesControl = ({
   readonly onToggle: () => void;
 }) => {
   const reason = listed?.notARepository === true ? text("session.changes.noRepository") : undefined;
+  const disabled = reason !== undefined || (listed?.turns.length ?? 0) === 0;
   return (
     <Button
       variant="ghost"
       size="sm"
       className="text-muted-foreground data-disabled:opacity-50 max-md:size-10"
-      disabled={reason !== undefined || (listed?.turns.length ?? 0) === 0}
+      disabled={disabled}
       focusableWhenDisabled={reason !== undefined}
       aria-pressed={pressed}
       aria-description={reason}
       title={reason}
-      onClick={onToggle}
+      onClick={disabled ? undefined : onToggle}
     >
       <FileDiffIcon aria-hidden />
       <span className="max-md:sr-only">{text("session.changes.panel")}</span>

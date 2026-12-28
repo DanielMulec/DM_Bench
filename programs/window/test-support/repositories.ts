@@ -164,6 +164,12 @@ const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, 
   });
 };
 
+/** Makes a repository this file made a plain folder again, as a user who removed its `.git`. */
+const unmakeRepository = (folder: string) => {
+  refuseOtherFolder(folder);
+  rmSync(join(folder, ".git"), { recursive: true });
+};
+
 /** Removes every repository and folder this file made. */
 export const endRepositories = (): void => {
   for (const folder of made) {
@@ -183,6 +189,7 @@ export const repositoryCommands = {
     apply(folder, changes);
   },
   snapshotsIn: (_context: unknown, folder: string) => snapshotsIn(folder),
+  unmakeRepository: (_context: unknown, folder: string) => unmakeRepository(folder),
   removeSnapshots: (_context: unknown, folder: string) => removeSnapshots(folder),
   restoreSnapshots: (
     _context: unknown,

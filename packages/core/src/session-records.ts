@@ -48,9 +48,22 @@ interface Written extends Saved {
 }
 
 /** A saved change of a Session, or that the Session was deleted. */
+/**
+ * A saved change of a Session, with the Session's Turns that changed files as the change left
+ * them when it changed a Turn, or that the Session was deleted.
+ */
 type Published =
-  | { readonly _tag: "Changed"; readonly sessionId: SessionId; readonly change: SessionChange }
+  | {
+      readonly _tag: "Changed";
+      readonly sessionId: SessionId;
+      readonly change: SessionChange;
+      readonly changedTurns: ChangedTurns | null;
+    }
   | { readonly _tag: "Gone"; readonly sessionId: SessionId };
+
+type Listed =
+  | (Extract<Published, { readonly _tag: "Changed" }> & { readonly changedTurns: ChangedTurns })
+  | Extract<Published, { readonly _tag: "Gone" }>;
 
 /**
  * The Session Records as the Core keeps them in its database (ADRs 0004 and 0028): the Session
@@ -167,6 +180,20 @@ export class SessionRecords extends Context.Service<
       const statements = recordStatements(sql);
       const leftOpen = leftOpenStatements(sql, statements);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
+
+      const publishChange = (sessionId: SessionId, change: SessionChange) =>
+        Effect.flatMap(
+          change.turns.length === 0
+            ? Effect.succeed(Option.none<ChangedTurns>())
+            : changedTurnsOf(sessionId),
+          (listed) =>
+            PubSub.publish(published, {
+              _tag: "Changed",
+              sessionId,
+              change,
+              changedTurns: Option.getOrNull(listed),
+            }),
+        );
 
       const rowChangeBeforeWriting = Effect.fnUntraced(function* (
         sessionId: SessionId,
@@ -291,9 +318,7 @@ export class SessionRecords extends Context.Service<
                 Option.match({
                   onNone: (): Effect.Effect<Saved> => Effect.succeed({ firstTitle: null }),
                   onSome: ({ change, firstTitle }) =>
-                    Effect.as(PubSub.publish(published, { _tag: "Changed", sessionId, change }), {
-                      firstTitle,
-                    }),
+                    Effect.as(publishChange(sessionId, change), { firstTitle }),
                 }),
               ),
             ),
@@ -352,13 +377,14 @@ export class SessionRecords extends Context.Service<
 
       const listedTurns = (sessionId: SessionId) =>
         savesInOrder.withPermit(
-          Effect.flatMap(
-            changedTurnsOf(sessionId),
-            Option.match({
-              onNone: () => Effect.fail(new SessionNotFound({ sessionId })),
-              onSome: Effect.succeed,
-            }),
-          ),
+          Effect.gen(function* () {
+            const found = yield* projects.session(sessionId);
+            const listed = yield* changedTurnsOf(sessionId);
+            if (Option.isNone(found) || Option.isNone(listed)) {
+              return yield* new SessionNotFound({ sessionId });
+            }
+            return { listed: listed.value, newestChange: found.value.session.newestChange };
+          }),
         );
 
       const openChangedTurns = (
@@ -370,17 +396,18 @@ export class SessionRecords extends Context.Service<
             const first = yield* listedTurns(sessionId);
             const later = Stream.fromSubscription(subscription).pipe(
               Stream.filter(
-                (entry) =>
+                (entry): entry is Listed =>
                   entry.sessionId === sessionId &&
-                  (entry._tag === "Gone" || entry.change.turns.length > 0),
+                  (entry._tag === "Gone" ||
+                    (entry.changedTurns !== null && entry.change.number > first.newestChange)),
               ),
               Stream.mapEffect((entry) =>
                 entry._tag === "Gone"
                   ? Effect.fail(new SessionNotFound({ sessionId }))
-                  : listedTurns(sessionId),
+                  : Effect.succeed(entry.changedTurns),
               ),
             );
-            return Stream.concat(Stream.succeed(first), later).pipe(
+            return Stream.concat(Stream.succeed(first.listed), later).pipe(
               Stream.changesWith(sameChangedTurns),
             );
           }),
@@ -397,11 +424,7 @@ export class SessionRecords extends Context.Service<
               sessionId,
               sql
                 .withTransaction(leftOpen.closeSession(sessionId))
-                .pipe(
-                  Effect.tap((change) =>
-                    PubSub.publish(published, { _tag: "Changed", sessionId, change }),
-                  ),
-                ),
+                .pipe(Effect.tap((change) => publishChange(sessionId, change))),
             ),
           );
         }
@@ -424,11 +447,7 @@ export class SessionRecords extends Context.Service<
               Effect.flatMap(
                 Option.match({
                   onNone: () => Effect.succeed(false),
-                  onSome: (change) =>
-                    Effect.as(
-                      PubSub.publish(published, { _tag: "Changed", sessionId, change }),
-                      true,
-                    ),
+                  onSome: (change) => Effect.as(publishChange(sessionId, change), true),
                 }),
               ),
             ),

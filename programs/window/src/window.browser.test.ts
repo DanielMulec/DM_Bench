@@ -42,6 +42,7 @@ declare module "vite-plus/test/browser" {
     makeFolder: (files: Readonly<Record<string, string>>) => Promise<string>;
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
     snapshotsIn: (folder: string) => Promise<number>;
+    unmakeRepository: (folder: string) => Promise<void>;
     removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
     restoreSnapshots: (
       folder: string,
@@ -4248,7 +4249,28 @@ describe("the Changes control and the pick of Turns", () => {
     await expect.element(changesControlIn(window)).toHaveAttribute("title", reason);
     await userEvent.hover(changesControlIn(window));
     await changesControlIn(window).click({ force: true });
-    expect(sheetIn(window).query() ?? panelIn(window).query()).toBeNull();
+    await expect.poll(() => sheetIn(window).query() ?? panelIn(window).query()).toBeNull();
+  });
+
+  it("in a folder that stopped being a Git repository after a Turn that changed files, the control stays disabled with its reason and opens nothing", async () => {
+    const { folder, playUntil, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" } },
+    );
+    await expect.element(changesControlIn(window)).toBeEnabled();
+    await commands.unmakeRepository(folder);
+
+    await sendIn(window, await commands.recordedMessage());
+    await playUntil(
+      (saved) => saved.turns.length === 2 && saved.turns.every((turn) => turn.end !== null),
+    );
+
+    const reason = text("session.changes.noRepository");
+    await expect.element(changesControlIn(window)).toHaveAccessibleDescription(reason);
+    await expect.element(changesControlIn(window)).toHaveAttribute("aria-disabled", "true");
+    await changesControlIn(window).click({ force: true });
+    await expect.poll(() => panelIn(window).query()).toBeNull();
+    await expect.element(changesControlIn(window)).toHaveAttribute("aria-pressed", "false");
   });
 
   it("another Turn picked in the panel shows that Turn's files, with every part open", async () => {
@@ -4276,7 +4298,7 @@ describe("the Changes control and the pick of Turns", () => {
     await changesControlIn(window).click();
 
     await expect.element(sheetIn(window)).toBeVisible();
-    expect(panelIn(window).query()).toBeNull();
+    await expect.poll(() => panelIn(window).query()).toBeNull();
     await expect
       .poll(() =>
         all("[role=dialog] [data-file]").map(
