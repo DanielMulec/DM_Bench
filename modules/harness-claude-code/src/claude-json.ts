@@ -3,7 +3,6 @@ import { Data, Duration, Effect, Schedule, Schema, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 import {
   chmod,
-  lstat,
   mkdir,
   readFile,
   realpath,
@@ -27,15 +26,11 @@ const wordsOf = (error: unknown): string =>
 const isObject = (value: Schema.Json | undefined): value is Config =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * The file that holds Claude Code's settings, with a link followed to its target, so that a
- * rename over it leaves the link.
- */
+/** The file Claude Code's file is, with every link resolved, which a write renames over. */
 export const targetOf = (file: string): Effect.Effect<string, TrustNotRecorded> =>
   Effect.tryPromise({
     try: async () => {
-      const entry = await lstat(file);
-      const target = entry.isSymbolicLink() ? await realpath(file) : file;
+      const target = await realpath(file);
       return (await stat(target)).isFile() ? target : null;
     },
     catch: (error) =>
@@ -64,9 +59,7 @@ const configIn = (target: string): Effect.Effect<Config, TrustNotRecorded> =>
       decodeConfig(text.startsWith(byteOrderMark) ? text.slice(byteOrderMark.length) : text),
     ),
     Effect.mapError((error) =>
-      error._tag === "TrustNotRecorded"
-        ? error
-        : notRecorded(`${target} holds no JSON object: ${error.message}`),
+      error._tag === "TrustNotRecorded" ? error : notRecorded(`${target} holds no JSON object.`),
     ),
     Effect.filterOrFail(
       (config) => config["projects"] === undefined || isObject(config["projects"]),
@@ -79,13 +72,24 @@ const projectsOf = (config: Config): Config => {
   return isObject(projects) ? projects : {};
 };
 
-const recordedIn = (config: Config, keys: ReadonlyArray<string>): boolean => {
+const planFor = (config: Config, keys: ReadonlyArray<string>) => {
   const projects = projectsOf(config);
-  return keys.every((key) => {
-    const entry = projects[key];
-    return isObject(entry) && entry["hasTrustDialogAccepted"] === true;
-  });
+  const entries = keys.map((key) => projects[key]);
+  if (entries.some((entry) => entry !== undefined && !isObject(entry))) {
+    return "refused";
+  }
+  return entries.every((entry) => isObject(entry) && entry["hasTrustDialogAccepted"] === true)
+    ? "recorded"
+    : "write";
 };
+
+const planned = (target: string, config: Config, keys: ReadonlyArray<string>) =>
+  Effect.suspend(() => {
+    const plan = planFor(config, keys);
+    return plan === "refused"
+      ? Effect.fail(notRecorded(`${target} holds no object under \`projects\` for a key.`))
+      : Effect.succeed(plan);
+  });
 
 const withEntry = (object: Config, key: string, value: Schema.Json): Config =>
   Object.fromEntries([...Object.entries(object), [key, value]]);
@@ -161,21 +165,29 @@ const replace = (target: string, config: Config) =>
     catch: (error) => notRecorded(`${target} was not written: ${wordsOf(error)}`),
   });
 
+const sameTarget = (file: string, target: string) =>
+  Effect.filterOrFail(
+    targetOf(file),
+    (now) => now === target,
+    () => notRecorded(`${file} came to lead to another file than ${target}.`),
+  );
+
 /**
- * Sets `hasTrustDialogAccepted` under `projects` for each key in Claude Code's file, keeping
- * everything else: under Claude Code's own lock, on the file as read under it, and only when a
- * key is not recorded yet. `inOrder` runs one write at a time.
+ * Sets `hasTrustDialogAccepted` under `projects` for each key in Claude Code's file at `target`,
+ * keeping everything else; it takes Claude Code's lock only when a key is not recorded yet, and
+ * writes onto the file as read under it. `inOrder` is the one for `target`.
  */
 export const recordKeys = (
   file: string,
+  target: string,
   keys: ReadonlyArray<string>,
   inOrder: Semaphore.Semaphore,
 ): Effect.Effect<void, TrustNotRecorded> =>
   Semaphore.withPermit(
     inOrder,
     Effect.gen(function* () {
-      const before = yield* configIn(yield* targetOf(file));
-      if (recordedIn(before, keys)) {
+      yield* sameTarget(file, target);
+      if ((yield* planned(target, yield* configIn(target), keys)) === "recorded") {
         return;
       }
       yield* Effect.scoped(
@@ -183,9 +195,9 @@ export const recordKeys = (
           lockClaudeCodesFile(file),
           Effect.uninterruptible(
             Effect.gen(function* () {
-              const target = yield* targetOf(file);
+              yield* sameTarget(file, target);
               const config = yield* configIn(target);
-              if (!recordedIn(config, keys)) {
+              if ((yield* planned(target, config, keys)) === "write") {
                 yield* replace(target, withTrust(config, keys));
               }
             }),

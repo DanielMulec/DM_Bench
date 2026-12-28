@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
 import { recordKeys, targetOf } from "./claude-json.ts";
-import { gitRootOf, holds, realPathOf } from "./git-root.ts";
+import { gitRootOf, isInside, realPathOf } from "./git-root.ts";
 
 /** Where the Harness Adapter finds the folder Claude Code keeps its file in. */
 export interface ClaudeCodeFolders {
@@ -14,7 +14,6 @@ export interface ClaudeCodeFolders {
   readonly configDir: () => string | undefined;
 }
 
-/** The Host's own home folder and `CLAUDE_CONFIG_DIR`, which the `claude` it starts reads too. */
 export const hostFolders: ClaudeCodeFolders = {
   home: homedir,
   configDir: () => process.env["CLAUDE_CONFIG_DIR"],
@@ -29,10 +28,10 @@ const formsOf = (path: string) =>
     Option.match(real, { onNone: () => [keyOf(path)], onSome: (to) => [keyOf(path), keyOf(to)] }),
   );
 
-// Claude Code holds a folder's trust for the folders inside it too (#79,
+// A Harness may extend a folder's trust to the folders inside it, as Orca's guard says (#79,
 // `references/orca/src/shared/agent-launch/permissions/workspace-pretrust-scope.ts:6`).
 const tooBroad = (forms: ReadonlyArray<string>, homes: ReadonlyArray<string>): boolean =>
-  forms.some((form) => form === sep || homes.some((home) => holds(form, home)));
+  forms.some((form) => form === sep || homes.some((home) => isInside(form, home)));
 
 const isFolder = (path: string) =>
   Effect.tryPromise({ try: () => stat(path), catch: () => undefined }).pipe(
@@ -44,14 +43,12 @@ const keysFor = (workingFolder: string, home: string) =>
   Effect.gen(function* () {
     const homes = yield* formsOf(home);
     const own = yield* formsOf(workingFolder);
+    if (tooBroad(own, homes)) {
+      return [];
+    }
     const root = yield* gitRootOf(workingFolder);
     const rootForms = Option.isSome(root) ? [keyOf(root.value)] : [];
-    return [
-      ...new Set([
-        ...(tooBroad(own, homes) ? [] : own),
-        ...(tooBroad(rootForms, homes) ? [] : rootForms),
-      ]),
-    ];
+    return [...new Set([...own, ...(tooBroad(rootForms, homes) ? [] : rootForms)])];
   });
 
 /**
@@ -60,13 +57,13 @@ const keysFor = (workingFolder: string, home: string) =>
  */
 export const trustRecorder = (folders: ClaudeCodeFolders) => {
   const inOrder = new Map<string, Semaphore.Semaphore>();
-  const writesTo = (file: string) => {
-    const known = inOrder.get(file);
+  const writesTo = (target: string) => {
+    const known = inOrder.get(target);
     if (known !== undefined) {
       return known;
     }
     const made = Semaphore.makeUnsafe(1);
-    inOrder.set(file, made);
+    inOrder.set(target, made);
     return made;
   };
   return (workingFolder: string): Effect.Effect<void, TrustNotRecorded> =>
@@ -77,7 +74,7 @@ export const trustRecorder = (folders: ClaudeCodeFolders) => {
         configDir === undefined || configDir === "" ? home : resolve(workingFolder, configDir),
         ".claude.json",
       );
-      yield* targetOf(file);
+      const target = yield* targetOf(file);
       if (!(yield* isFolder(workingFolder))) {
         return yield* Effect.fail<TrustNotRecorded>({
           _tag: "TrustNotRecorded",
@@ -86,7 +83,7 @@ export const trustRecorder = (folders: ClaudeCodeFolders) => {
       }
       const keys = yield* keysFor(workingFolder, home);
       if (keys.length > 0) {
-        yield* recordKeys(file, keys, writesTo(file));
+        yield* recordKeys(file, target, keys, writesTo(target));
       }
     });
 };

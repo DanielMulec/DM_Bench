@@ -1,8 +1,4 @@
-/**
- * Project Trust at the Host's connection: a recorded Claude Code, a throwaway folder for
- * `CLAUDE_CONFIG_DIR` and the home folder, and the real `git` on throwaway repositories. Time
- * passes on the test clock only, apart from the connection's pings and the `git` it runs.
- */
+/** Time passes on the test clock only, apart from the connection's pings and `git`. */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -43,8 +39,6 @@ const throwawayFolder = (prefix: string) =>
     return yield* fs.makeTempDirectoryScoped({ prefix });
   }).pipe(Effect.provide(NodeFileSystem.layer));
 
-// The test's own `git` names no repository of the program that runs the tests, and reads
-// neither the user's nor the system's settings.
 const testsGitEnvironment = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -56,7 +50,12 @@ const testsGitEnvironment = {
 };
 
 const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, { cwd: folder, env: testsGitEnvironment, encoding: "utf8" });
+  execFileSync("git", args, {
+    cwd: folder,
+    env: testsGitEnvironment,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
 
 const makeRepository = (folder: string) => {
   gitIn(folder, "init", "--quiet", "--initial-branch=main");
@@ -77,7 +76,6 @@ const config = {
 };
 const configText = JSON.stringify(config, null, 2);
 
-/** A throwaway home folder, and a throwaway `CLAUDE_CONFIG_DIR` holding `text` as its file. */
 const claudeCodeFolders = (text: string | null = configText) =>
   Effect.gen(function* () {
     const home = yield* throwawayFolder("dm-bench-trust-home-");
@@ -97,7 +95,6 @@ const decodeConfig = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Jso
 const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The file's object, or an empty one when it holds none. */
 const configIn = (file: string): Schema.JsonObject =>
   Option.getOrElse(decodeConfig(readFileSync(file, "utf8")), () => ({}));
 
@@ -112,7 +109,6 @@ const trustedKeys = (file: string): ReadonlyArray<string> => {
 const recordedIn = (file: string, key: string) =>
   existsSync(file) && trustedKeys(file).includes(key);
 
-/** What is left in the config folder apart from Claude Code's file: no lock, no temporary file. */
 const leftBeside = (folders: Folders) =>
   readdirSync(folders.configDir).filter((name) => name !== ".claude.json");
 
@@ -126,18 +122,16 @@ const trustLogged = () => logged.filter((line) => line.includes("Project Trust")
 
 interface Watched {
   readonly sdk: AgentSdk;
-  /** Done as the first query begins, with whether the file held the key named then. */
-  readonly queried: Deferred.Deferred<boolean>;
-  readonly askedWithout: Deferred.Deferred<boolean>;
+  readonly trustedAtFirstQuery: Deferred.Deferred<boolean>;
+  readonly trustedAtStartUp: Deferred.Deferred<boolean>;
   readonly settingSources: Array<ReadonlyArray<string> | null>;
 }
 
-/** The recording's Agent SDK, which notes as each query begins whether `key` is recorded. */
-const watchedSdk = (file: string, key: string) =>
+const sdkThatObservesTrust = (file: string, key: string) =>
   Effect.gen(function* () {
     const played = replayRecording(recording);
-    const queried = yield* Deferred.make<boolean>();
-    const askedWithout = yield* Deferred.make<boolean>();
+    const trustedAtFirstQuery = yield* Deferred.make<boolean>();
+    const trustedAtStartUp = yield* Deferred.make<boolean>();
     const settingSources: Array<ReadonlyArray<string> | null> = [];
     const sdk: AgentSdk = {
       ...played,
@@ -145,17 +139,17 @@ const watchedSdk = (file: string, key: string) =>
         Effect.andThen(
           Effect.sync(() => {
             settingSources.push(params.options.settingSources ?? null);
-            Deferred.doneUnsafe(queried, Effect.succeed(recordedIn(file, key)));
+            Deferred.doneUnsafe(trustedAtFirstQuery, Effect.succeed(recordedIn(file, key)));
           }),
           played.query(params),
         ),
       startUp: (workingFolder) =>
         Effect.andThen(
-          Deferred.succeed(askedWithout, recordedIn(file, key)),
+          Effect.suspend(() => Deferred.succeed(trustedAtStartUp, recordedIn(file, key))),
           played.startUp(workingFolder),
         ),
     };
-    return { sdk, queried, askedWithout, settingSources } satisfies Watched;
+    return { sdk, trustedAtFirstQuery, trustedAtStartUp, settingSources } satisfies Watched;
   });
 
 const hostWith = (folders: Folders, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
@@ -209,17 +203,34 @@ const sleepDueAt = (millis: number) =>
     }),
   );
 
-/**
- * Moves the clock on only while something sleeps for at most the lock's retry, as the wait for
- * a lock taken does, until the first query begins; `atLockWait` runs before the first move.
- */
+const throwing = (): Effect.Effect<void> => {
+  throw new Error("A fault of the test's own.");
+};
+
+const untilSleepDueAt = Effect.fnUntraced(function* (client: HostClient, millis: number) {
+  for (let asked = 0; !(yield* sleepDueAt(millis)); asked += 1) {
+    if (asked > 100_000) {
+      return yield* Effect.die(new Error("The wait for the operation did not begin."));
+    }
+    yield* client.DescribeHost();
+  }
+});
+
+const withRecordTrust = (
+  module: HostModule,
+  recordTrust: NonNullable<NonNullable<HostModule["harnessAdapter"]>["recordTrust"]>,
+): HostModule =>
+  module.harnessAdapter === undefined
+    ? module
+    : { ...module, harnessAdapter: { ...module.harnessAdapter, recordTrust } };
+
 const untilQueried = Effect.fnUntraced(function* (
   client: HostClient,
   watched: Watched,
   atLockWait: () => void = () => {},
 ) {
   let moves = 0;
-  for (let asked = 0; !(yield* Deferred.isDone(watched.queried)); asked += 1) {
+  for (let asked = 0; !(yield* Deferred.isDone(watched.trustedAtFirstQuery)); asked += 1) {
     if (asked > 100_000) {
       return yield* Effect.die(new Error("The query did not begin."));
     }
@@ -233,10 +244,9 @@ const untilQueried = Effect.fnUntraced(function* (
       yield* client.DescribeHost();
     }
   }
-  return { recorded: yield* Deferred.await(watched.queried), moves };
+  return { recorded: yield* Deferred.await(watched.trustedAtFirstQuery), moves };
 });
 
-/** Plays the Turn to its end on the test clock, and gives its end. */
 const playedToTheEnd = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   for (let step = 0; step < 600; step += 1) {
     const end = endOf(yield* wholeOf(client, sessionId));
@@ -248,9 +258,8 @@ const playedToTheEnd = Effect.fnUntraced(function* (client: HostClient, sessionI
   return yield* Effect.die(new Error("The Turn did not end."));
 });
 
-/** Sends a Turn in `folder` and plays it to its end; the keys recorded, the end and what was seen. */
 const turnIn = Effect.fnUntraced(function* (folders: Folders, folder: string, key = folder) {
-  const watched = yield* watchedSdk(folders.file, key);
+  const watched = yield* sdkThatObservesTrust(folders.file, key);
   const client = yield* hostWith(folders, watched.sdk);
   const sessionId = yield* sendIn(client, folder);
   const { recorded } = yield* untilQueried(client, watched);
@@ -258,7 +267,13 @@ const turnIn = Effect.fnUntraced(function* (folders: Folders, folder: string, ke
   return { recorded, end, watched };
 });
 
-const real = (path: string) => realpathSync(path);
+const keysAfterATurnIn = (folder: string) =>
+  Effect.gen(function* () {
+    const folders = yield* claudeCodeFolders();
+    yield* turnIn(folders, folder);
+    assert.deepStrictEqual(leftBeside(folders), []);
+    return trustedKeys(folders.file);
+  });
 
 describe("Project Trust for Claude Code", () => {
   it.effect(
@@ -280,14 +295,14 @@ describe("Project Trust for Claude Code", () => {
     Effect.gen(function* () {
       const folders = yield* claudeCodeFolders();
       const project = yield* throwawayFolder("dm-bench-trust-project-");
-      const watched = yield* watchedSdk(folders.file, project);
+      const watched = yield* sdkThatObservesTrust(folders.file, project);
       const client = yield* hostWith(folders, watched.sdk);
       const { id: projectId } = yield* client.ProjectForFolder({ folder: project });
       const { id: sessionId } = yield* client.StartSession({ projectId });
 
       yield* client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead);
 
-      assert.isTrue(yield* Deferred.await(watched.askedWithout));
+      assert.isTrue(yield* Deferred.await(watched.trustedAtStartUp));
     }),
   );
 
@@ -302,13 +317,13 @@ describe("Project Trust for Claude Code", () => {
 
         yield* turnIn(folders, link);
 
-        assert.deepStrictEqual(trustedKeys(folders.file), [link, real(project)].toSorted());
+        assert.deepStrictEqual(trustedKeys(folders.file), [link, realpathSync(project)].toSorted());
         assert.deepStrictEqual(configIn(folders.file), {
           ...config,
           projects: {
             ...otherFolders,
             [link]: { hasTrustDialogAccepted: true },
-            [real(project)]: { hasTrustDialogAccepted: true },
+            [realpathSync(project)]: { hasTrustDialogAccepted: true },
           },
         });
         assert.strictEqual(statSync(folders.file).mode & 0o777, 0o600);
@@ -320,30 +335,53 @@ describe("Project Trust for Claude Code", () => {
     "records a repository's root, a subfolder of it with the root, and a Git worktree with the main checkout's root",
     () =>
       Effect.gen(function* () {
-        const folders = yield* claudeCodeFolders();
         const repository = makeRepository(yield* throwawayFolder("dm-bench-trust-repository-"));
         const subfolder = join(repository, "sub");
         mkdirSync(subfolder);
         const worktree = join(yield* throwawayFolder("dm-bench-trust-worktrees-"), "worktree");
         gitIn(repository, "worktree", "add", "--quiet", "-b", "other", worktree);
+        const root = realpathSync(repository);
 
-        yield* turnIn(folders, repository);
-        const atRoot = trustedKeys(folders.file);
-        yield* turnIn(folders, subfolder);
-        const withSubfolder = trustedKeys(folders.file);
-        yield* turnIn(folders, worktree);
-        const withWorktree = trustedKeys(folders.file);
-
-        assert.deepStrictEqual(atRoot, [...new Set([repository, real(repository)])].toSorted());
         assert.deepStrictEqual(
-          withSubfolder,
-          [...new Set([...atRoot, subfolder, real(subfolder)])].toSorted(),
+          yield* keysAfterATurnIn(repository),
+          [...new Set([repository, root])].toSorted(),
         );
         assert.deepStrictEqual(
-          withWorktree,
-          [...new Set([...withSubfolder, worktree, real(worktree)])].toSorted(),
+          yield* keysAfterATurnIn(subfolder),
+          [...new Set([subfolder, realpathSync(subfolder), root])].toSorted(),
         );
-        assert.deepStrictEqual(leftBeside(folders), []);
+        assert.deepStrictEqual(
+          yield* keysAfterATurnIn(worktree),
+          [...new Set([worktree, realpathSync(worktree), root])].toSorted(),
+        );
+      }),
+  );
+
+  it.effect(
+    "records the checkout `core.worktree` names as the root of a repository whose Git folder lies elsewhere",
+    () =>
+      Effect.gen(function* () {
+        const parent = realpathSync(yield* throwawayFolder("dm-bench-trust-separated-"));
+        const metadata = join(parent, "git", "tracker");
+        const main = join(parent, "main");
+        mkdirSync(metadata, { recursive: true });
+        mkdirSync(join(main, "sub"), { recursive: true });
+        gitIn(metadata, "init", "--quiet", "--initial-branch=main");
+        gitIn(metadata, "config", "core.worktree", main);
+        writeFileSync(join(main, ".git"), `gitdir: ${join(metadata, ".git")}\n`);
+        writeFileSync(join(main, "README.md"), "A repository.\n");
+        gitIn(main, "add", "--all");
+        gitIn(main, "commit", "--quiet", "--message", "The first commit");
+        const linked = join(parent, "linked");
+        gitIn(main, "worktree", "add", "--quiet", "-b", "linked", linked);
+
+        const subfolderFolders = yield* claudeCodeFolders();
+        yield* turnIn(subfolderFolders, join(main, "sub"));
+        const linkedFolders = yield* claudeCodeFolders();
+        yield* turnIn(linkedFolders, linked);
+
+        assert.deepStrictEqual(trustedKeys(subfolderFolders.file), [main, join(main, "sub")]);
+        assert.deepStrictEqual(trustedKeys(linkedFolders.file), [linked, main].toSorted());
       }),
   );
 
@@ -360,7 +398,7 @@ describe("Project Trust for Claude Code", () => {
 
         assert.deepStrictEqual(
           trustedKeys(folders.file),
-          [...new Set([project, real(project)])].toSorted(),
+          [...new Set([project, realpathSync(project)])].toSorted(),
         );
       }),
   );
@@ -384,10 +422,17 @@ describe("Project Trust for Claude Code", () => {
         yield* turnIn(folders, forged);
         yield* turnIn(folders, forgedToWorktree);
 
-        assert.notInclude(trustedKeys(folders.file), real(other));
+        assert.notInclude(trustedKeys(folders.file), realpathSync(other));
         assert.deepStrictEqual(
           trustedKeys(folders.file),
-          [...new Set([forged, real(forged), forgedToWorktree, real(forgedToWorktree)])].toSorted(),
+          [
+            ...new Set([
+              forged,
+              realpathSync(forged),
+              forgedToWorktree,
+              realpathSync(forgedToWorktree),
+            ]),
+          ].toSorted(),
         );
       }),
   );
@@ -416,6 +461,22 @@ describe("Project Trust for Claude Code", () => {
       }),
   );
 
+  it.effect(
+    "writes nothing for a home folder that is a linked worktree of a repository elsewhere",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const repository = makeRepository(yield* throwawayFolder("dm-bench-trust-repository-"));
+        const home = join(yield* throwawayFolder("dm-bench-trust-homes-"), "home");
+        gitIn(repository, "worktree", "add", "--quiet", "-b", "home", home);
+
+        const { end } = yield* turnIn({ ...folders, home }, home);
+
+        assert.strictEqual(readFileSync(folders.file, "utf8"), configText);
+        assert.strictEqual(end.reason, "completed");
+      }),
+  );
+
   it.effect("keeps a file that is a link a link, and writes its target", () =>
     Effect.gen(function* () {
       const folders = yield* claudeCodeFolders(null);
@@ -428,7 +489,7 @@ describe("Project Trust for Claude Code", () => {
 
       assert.isTrue(lstatSync(folders.file).isSymbolicLink());
       assert.strictEqual(realpathSync(folders.file), realpathSync(elsewhere));
-      assert.include(trustedKeys(elsewhere), real(project));
+      assert.include(trustedKeys(elsewhere), realpathSync(project));
       assert.strictEqual(statSync(elsewhere).mode & 0o777, 0o600);
       assert.deepStrictEqual(readdirSync(join(elsewhere, "..")), ["claude.json"]);
     }),
@@ -442,12 +503,11 @@ describe("Project Trust for Claude Code", () => {
         const recorded = JSON.stringify({
           projects: {
             [project]: { hasTrustDialogAccepted: true, allowedTools: [] },
-            [real(project)]: { hasTrustDialogAccepted: true },
+            [realpathSync(project)]: { hasTrustDialogAccepted: true },
           },
         });
         const folders = yield* claudeCodeFolders(recorded);
         const changedAt = statSync(folders.file).mtimeMs;
-        // Held by another program: a write would wait for it and give up.
         mkdirSync(`${folders.file}.lock`);
         logged.length = 0;
 
@@ -462,28 +522,35 @@ describe("Project Trust for Claude Code", () => {
   );
 
   it.effect(
-    "writes nothing into a file that is missing, is not JSON or holds no object under projects, and the Turns run",
+    "writes nothing into a file that is missing, is not JSON, holds no object under projects or something else than an object for the folder, and the Turns run",
     () =>
       Effect.gen(function* () {
         const project = yield* throwawayFolder("dm-bench-trust-project-");
-        const missing = yield* claudeCodeFolders(null);
-        const notJson = yield* claudeCodeFolders("{ this is not JSON");
+        const secret = "sk-ant-a-secret-of-the-test";
+        const notJsonText = `{ "primaryApiKey": "${secret}", this is not JSON`;
         const listOfProjects = JSON.stringify({ projects: [project] });
+        const entryNoObject = JSON.stringify({ projects: { [project]: "trusted" } });
+        const missing = yield* claudeCodeFolders(null);
+        const notJson = yield* claudeCodeFolders(notJsonText);
         const projectsNoObject = yield* claudeCodeFolders(listOfProjects);
+        const entryOfAnotherKind = yield* claudeCodeFolders(entryNoObject);
         logged.length = 0;
 
         const ends = [
           yield* turnIn(notJson, project),
           yield* turnIn(missing, project),
           yield* turnIn(projectsNoObject, project),
+          yield* turnIn(entryOfAnotherKind, project),
         ].map(({ end }) => end.reason);
 
         assert.isFalse(existsSync(missing.file));
-        assert.strictEqual(readFileSync(notJson.file, "utf8"), "{ this is not JSON");
+        assert.strictEqual(readFileSync(notJson.file, "utf8"), notJsonText);
         assert.strictEqual(readFileSync(projectsNoObject.file, "utf8"), listOfProjects);
-        assert.deepStrictEqual(ends, ["completed", "completed", "completed"]);
-        assert.lengthOf(trustLogged(), 3);
-        for (const folders of [missing, notJson, projectsNoObject]) {
+        assert.strictEqual(readFileSync(entryOfAnotherKind.file, "utf8"), entryNoObject);
+        assert.deepStrictEqual(ends, ["completed", "completed", "completed", "completed"]);
+        assert.lengthOf(trustLogged(), 4);
+        assert.notInclude(logged.join("\n"), secret);
+        for (const folders of [missing, notJson, projectsNoObject, entryOfAnotherKind]) {
           assert.deepStrictEqual(leftBeside(folders), []);
         }
       }).pipe(Effect.provide(keepingTheLog)),
@@ -498,7 +565,7 @@ describe("Project Trust for Claude Code", () => {
         const lock = `${folders.file}.lock`;
         mkdirSync(lock);
         logged.length = 0;
-        const watched = yield* watchedSdk(folders.file, project);
+        const watched = yield* sdkThatObservesTrust(folders.file, project);
         const client = yield* hostWith(folders, watched.sdk);
         const sessionId = yield* sendIn(client, project);
 
@@ -506,7 +573,7 @@ describe("Project Trust for Claude Code", () => {
         const end = yield* playedToTheEnd(client, sessionId);
 
         assert.isFalse(recorded);
-        assert.isAbove(moves, 0);
+        assert.strictEqual(moves, 5);
         assert.strictEqual(readFileSync(folders.file, "utf8"), configText);
         assert.isTrue(trustLogged().some((line) => line.includes("Another program holds")));
         assert.strictEqual(end.reason, "completed");
@@ -515,22 +582,42 @@ describe("Project Trust for Claude Code", () => {
       }).pipe(Effect.provide(keepingTheLog)),
   );
 
-  it.effect("writes once another program lets go of the lock in time, and leaves no lock", () =>
-    Effect.gen(function* () {
-      const folders = yield* claudeCodeFolders();
-      const project = yield* throwawayFolder("dm-bench-trust-project-");
-      const lock = `${folders.file}.lock`;
-      mkdirSync(lock);
-      const watched = yield* watchedSdk(folders.file, project);
-      const client = yield* hostWith(folders, watched.sdk);
-      yield* sendIn(client, project);
+  it.effect(
+    "writes once another program lets go of the lock in time, onto what that program wrote, and leaves no lock",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const project = yield* throwawayFolder("dm-bench-trust-project-");
+        const lock = `${folders.file}.lock`;
+        mkdirSync(lock);
+        const watched = yield* sdkThatObservesTrust(folders.file, project);
+        const client = yield* hostWith(folders, watched.sdk);
+        yield* sendIn(client, project);
+        const writtenMeanwhile = {
+          ...config,
+          addedMeanwhile: true,
+          projects: { ...otherFolders, [project]: { allowedTools: ["Bash(pwd)"] } },
+        };
 
-      const { moves, recorded } = yield* untilQueried(client, watched, () => rmdirSync(lock));
+        const { moves, recorded } = yield* untilQueried(client, watched, () => {
+          writeFileSync(folders.file, JSON.stringify(writtenMeanwhile));
+          rmdirSync(lock);
+        });
 
-      assert.isTrue(recorded);
-      assert.isAbove(moves, 0);
-      assert.deepStrictEqual(leftBeside(folders), []);
-    }),
+        assert.isTrue(recorded);
+        assert.isAbove(moves, 0);
+        assert.deepStrictEqual(configIn(folders.file), {
+          ...writtenMeanwhile,
+          projects: {
+            ...otherFolders,
+            [project]: { allowedTools: ["Bash(pwd)"], hasTrustDialogAccepted: true },
+            ...(realpathSync(project) === project
+              ? null
+              : { [realpathSync(project)]: { hasTrustDialogAccepted: true } }),
+          },
+        });
+        assert.deepStrictEqual(leftBeside(folders), []);
+      }),
   );
 
   it.effect("leaves both entries after two Turns start at once in two folders", () =>
@@ -538,14 +625,16 @@ describe("Project Trust for Claude Code", () => {
       const folders = yield* claudeCodeFolders();
       const first = yield* throwawayFolder("dm-bench-trust-project-");
       const second = yield* throwawayFolder("dm-bench-trust-project-");
-      const watched = yield* watchedSdk(folders.file, first);
+      const watched = yield* sdkThatObservesTrust(folders.file, first);
       const client = yield* hostWith(folders, watched.sdk);
 
       const sessions = yield* Effect.all([sendIn(client, first), sendIn(client, second)], {
         concurrency: "unbounded",
       });
       const both = () =>
-        [real(first), real(second)].every((key) => trustedKeys(folders.file).includes(key));
+        [realpathSync(first), realpathSync(second)].every((key) =>
+          trustedKeys(folders.file).includes(key),
+        );
       for (let asked = 0; !both() && asked < 100_000; asked += 1) {
         yield* client.DescribeHost();
       }
@@ -553,7 +642,10 @@ describe("Project Trust for Claude Code", () => {
         playedToTheEnd(client, sessionId),
       );
 
-      assert.includeMembers([...trustedKeys(folders.file)], [real(first), real(second)]);
+      assert.includeMembers(
+        [...trustedKeys(folders.file)],
+        [realpathSync(first), realpathSync(second)],
+      );
       assert.deepStrictEqual(
         ends.map(({ reason }) => reason),
         ["completed", "completed"],
@@ -562,34 +654,59 @@ describe("Project Trust for Claude Code", () => {
     }),
   );
 
+  it.effect(
+    "leaves both entries after two Turns start at once in two folders whose files lead to one file",
+    () =>
+      Effect.gen(function* () {
+        const target = join(yield* throwawayFolder("dm-bench-trust-target-"), "claude.json");
+        writeFileSync(target, configText, { mode: 0o600 });
+        const projects = [
+          yield* throwawayFolder("dm-bench-trust-project-"),
+          yield* throwawayFolder("dm-bench-trust-project-"),
+        ];
+        for (const project of projects) {
+          mkdirSync(join(project, "config"));
+          symlinkSync(target, join(project, "config", ".claude.json"));
+        }
+        const home = yield* throwawayFolder("dm-bench-trust-home-");
+        const folders = { home, configDir: "config", file: target };
+        const watched = yield* sdkThatObservesTrust(target, projects[0] ?? "");
+        const client = yield* hostWith(folders, watched.sdk);
+
+        yield* Effect.forEach(projects, (project) => sendIn(client, project), {
+          concurrency: "unbounded",
+        });
+        const keys = projects.map((project) => realpathSync(project));
+        for (
+          let asked = 0;
+          !keys.every((key) => trustedKeys(target).includes(key)) && asked < 100_000;
+          asked += 1
+        ) {
+          yield* client.DescribeHost();
+        }
+
+        assert.includeMembers([...trustedKeys(target)], keys);
+      }),
+  );
+
   it.effect("holds a Turn for 1.5 seconds and no longer when the operation does not return", () =>
     Effect.gen(function* () {
       const folders = yield* claudeCodeFolders();
       const project = yield* throwawayFolder("dm-bench-trust-project-");
-      const watched = yield* watchedSdk(folders.file, project);
+      const watched = yield* sdkThatObservesTrust(folders.file, project);
       const client = yield* hostWith(folders, watched.sdk, (module) =>
-        module.harnessAdapter === undefined
-          ? module
-          : {
-              ...module,
-              harnessAdapter: { ...module.harnessAdapter, recordTrust: () => Effect.never },
-            },
+        withRecordTrust(module, () => Effect.never),
       );
       const sessionId = yield* sendIn(client, project);
-      for (let asked = 0; !(yield* sleepDueAt(1500)); asked += 1) {
-        if (asked > 100_000) {
-          return yield* Effect.die(new Error("The wait for the operation did not begin."));
-        }
-        yield* client.DescribeHost();
-      }
+      yield* untilSleepDueAt(client, 1500);
 
       yield* TestClock.adjust("1499 millis");
       for (let asked = 0; asked < 50; asked += 1) {
         yield* client.DescribeHost();
       }
-      const heldAt1499 = !(yield* Deferred.isDone(watched.queried));
+      const heldAt1499 = !(yield* Deferred.isDone(watched.trustedAtFirstQuery));
       yield* TestClock.adjust("1 millis");
-      yield* Deferred.await(watched.queried);
+      yield* Deferred.await(watched.trustedAtFirstQuery);
       const end = yield* playedToTheEnd(client, sessionId);
 
       assert.isTrue(heldAt1499);
@@ -597,11 +714,67 @@ describe("Project Trust for Claude Code", () => {
     }),
   );
 
+  it.effect(
+    "holds a Turn for 1.5 seconds and no longer when the operation cannot be interrupted, and says so in the log",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const project = yield* throwawayFolder("dm-bench-trust-project-");
+        const watched = yield* sdkThatObservesTrust(folders.file, project);
+        const release = yield* Deferred.make<void>();
+        const client = yield* hostWith(folders, watched.sdk, (module) =>
+          withRecordTrust(module, () => Effect.uninterruptible(Deferred.await(release))),
+        );
+        logged.length = 0;
+        const sessionId = yield* sendIn(client, project);
+        yield* untilSleepDueAt(client, 1500);
+
+        yield* TestClock.adjust("1499 millis");
+        for (let asked = 0; asked < 50; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        const heldAt1499 = !(yield* Deferred.isDone(watched.trustedAtFirstQuery));
+        yield* TestClock.adjust("1 millis");
+        yield* Deferred.await(watched.trustedAtFirstQuery);
+        const end = yield* playedToTheEnd(client, sessionId);
+        yield* Deferred.succeed(release, undefined);
+
+        assert.isTrue(heldAt1499);
+        assert.strictEqual(end.reason, "completed");
+        assert.isTrue(trustLogged().some((line) => line.includes("within its limit")));
+      }).pipe(Effect.provide(keepingTheLog)),
+  );
+
+  it.effect(
+    "logs an operation that dies or throws as it is called, and the Turns and the asking run",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        logged.length = 0;
+        const ends = [];
+        for (const recordTrust of [() => Effect.die(new Error("A defect.")), throwing]) {
+          const project = yield* throwawayFolder("dm-bench-trust-project-");
+          const watched = yield* sdkThatObservesTrust(folders.file, project);
+          const client = yield* hostWith(folders, watched.sdk, (module) =>
+            withRecordTrust(module, recordTrust),
+          );
+          const sessionId = yield* sendIn(client, project);
+          yield* client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead);
+          yield* Deferred.await(watched.trustedAtStartUp);
+          yield* Deferred.await(watched.trustedAtFirstQuery);
+          ends.push((yield* playedToTheEnd(client, sessionId)).reason);
+        }
+
+        assert.deepStrictEqual(ends, ["completed", "completed"]);
+        assert.lengthOf(trustLogged(), 4);
+      }).pipe(Effect.provide(keepingTheLog)),
+  );
+
   it.effect("calls a Harness Adapter without the operation for nothing, and the Turn runs", () =>
     Effect.gen(function* () {
       const folders = yield* claudeCodeFolders();
       const project = yield* throwawayFolder("dm-bench-trust-project-");
-      const watched = yield* watchedSdk(folders.file, project);
+      const watched = yield* sdkThatObservesTrust(folders.file, project);
       const client = yield* hostWith(folders, watched.sdk, (module) => {
         if (module.harnessAdapter === undefined) {
           return module;
@@ -611,7 +784,7 @@ describe("Project Trust for Claude Code", () => {
       });
       const sessionId = yield* sendIn(client, project);
 
-      yield* Deferred.await(watched.queried);
+      yield* Deferred.await(watched.trustedAtFirstQuery);
       const end = yield* playedToTheEnd(client, sessionId);
 
       assert.strictEqual(readFileSync(folders.file, "utf8"), configText);
@@ -619,7 +792,7 @@ describe("Project Trust for Claude Code", () => {
     }),
   );
 
-  it("runs every test with a CLAUDE_CONFIG_DIR that names no folder of the user's", () => {
+  it("runs every test with a CLAUDE_CONFIG_DIR that names a folder that does not exist", () => {
     const configDir = process.env["CLAUDE_CONFIG_DIR"] ?? "";
 
     assert.include(configDir, "dm-bench-tests-");

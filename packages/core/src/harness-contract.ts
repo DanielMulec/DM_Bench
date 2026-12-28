@@ -348,10 +348,7 @@ export interface ConversationNotNamed {
   readonly message: string;
 }
 
-/**
- * The Working Folder was not recorded as trusted in the Harness's own files. The words are for
- * the log, the Harness Adapter's own.
- */
+/** The words are for the log, the Harness Adapter's own. */
 export interface TrustNotRecorded {
   readonly _tag: "TrustNotRecorded";
   readonly message: string;

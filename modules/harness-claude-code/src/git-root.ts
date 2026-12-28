@@ -1,7 +1,7 @@
-import { Effect, Option } from "effect";
-import { execFile } from "node:child_process";
+import { Duration, Effect, Option } from "effect";
+import { spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { sep } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 
 // Git takes a repository from these ahead of the folder it runs in
 // (https://git-scm.com/docs/git#_environment_variables).
@@ -11,34 +11,46 @@ const gitEnvironment = (): NodeJS.ProcessEnv => ({
   LC_ALL: "C",
 });
 
-const gitRunsAtMostMillis = 5000;
+const gitLimit = Duration.seconds(5);
 
-const git = (folder: string, args: ReadonlyArray<string>): Effect.Effect<Option.Option<string>> =>
-  Effect.tryPromise({
-    try: (signal) =>
-      new Promise<string>((done, failed) => {
-        execFile(
-          "git",
-          ["-C", folder, "-c", "core.fsmonitor=false", ...args],
-          { env: gitEnvironment(), signal, timeout: gitRunsAtMostMillis, encoding: "utf8" },
-          (error, printed) => {
-            if (error === null) {
-              done(printed);
-            } else {
-              failed(error);
-            }
-          },
-        );
-      }),
-    catch: () => undefined,
-  }).pipe(Effect.option);
+const killGroup = (pid: number | undefined) => {
+  if (pid === undefined) {
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    return;
+  }
+};
 
-/** The path with its links resolved, or none when there is nothing at it. */
+const gitPrinted = (args: ReadonlyArray<string>): Effect.Effect<Option.Option<string>> =>
+  Effect.callback<string, undefined>((resume) => {
+    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], {
+      env: gitEnvironment(),
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const printed: Array<Buffer> = [];
+    child.stdout.on("data", (chunk: Buffer) => printed.push(chunk));
+    child.once("error", () => resume(Effect.fail(undefined)));
+    child.once("close", (code) =>
+      resume(
+        code === 0
+          ? Effect.succeed(Buffer.concat(printed).toString("utf8"))
+          : Effect.fail(undefined),
+      ),
+    );
+    return Effect.sync(() => killGroup(child.pid));
+  }).pipe(
+    Effect.timeoutOption(gitLimit),
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+
 export const realPathOf = (path: string): Effect.Effect<Option.Option<string>> =>
   Effect.tryPromise({ try: () => realpath(path), catch: () => undefined }).pipe(Effect.option);
 
-/** Whether the folder is `root` or lies inside it, both with their links resolved. */
-export const holds = (root: string, folder: string): boolean =>
+export const isInside = (root: string, folder: string): boolean =>
   folder === root || folder.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 
 const worktreesListed = (printed: string): ReadonlyArray<string> =>
@@ -46,27 +58,67 @@ const worktreesListed = (printed: string): ReadonlyArray<string> =>
     .split("\0")
     .flatMap((field) => (field.startsWith("worktree ") ? [field.slice("worktree ".length)] : []));
 
+const realPaths = (paths: ReadonlyArray<string>) =>
+  Effect.map(Effect.forEach(paths, realPathOf), Option.all);
+
+// A main checkout whose Git folder lies elsewhere names its own folder in `core.worktree`
+// (https://git-scm.com/docs/git-config#Documentation/git-config.txt-coreworktree).
+const mainCheckoutOf = (commonDir: string) =>
+  Effect.gen(function* () {
+    const named = yield* gitPrinted([
+      "config",
+      "--file",
+      `${commonDir}${sep}config`,
+      "core.worktree",
+    ]);
+    if (Option.isSome(named)) {
+      return yield* realPathOf(resolve(commonDir, named.value.trim()));
+    }
+    return Option.some(basename(commonDir) === ".git" ? dirname(commonDir) : commonDir);
+  });
+
+const isListedWorktree = (folder: string, checkout: string) =>
+  Effect.gen(function* () {
+    const listed = yield* gitPrinted(["-C", folder, "worktree", "list", "--porcelain", "-z"]);
+    const worktrees = yield* Effect.forEach(
+      Option.match(listed, { onNone: () => [], onSome: worktreesListed }),
+      realPathOf,
+    );
+    return worktrees.some((worktree) => Option.isSome(worktree) && worktree.value === checkout);
+  });
+
 /**
- * The root of the main checkout of the repository the folder is in, with its links resolved:
- * only when that checkout holds the folder, or lists the folder's checkout among its worktrees,
- * so that a `.git` pointer forged inside the folder cannot name another repository.
+ * The Git root of a folder, with links resolved: its checkout's root, and for a linked worktree
+ * the main checkout's, only when its checkout holds it and is listed as a worktree there, so that
+ * a `.git` pointer forged inside the folder cannot name another repository.
  */
 export const gitRootOf = (folder: string): Effect.Effect<Option.Option<string>> =>
   Effect.gen(function* () {
-    const top = yield* git(folder, ["rev-parse", "--show-toplevel"]);
-    const listed = yield* git(folder, ["worktree", "list", "--porcelain", "-z"]);
-    const real = yield* realPathOf(folder);
-    if (Option.isNone(top) || Option.isNone(listed) || Option.isNone(real)) {
+    const printed = yield* gitPrinted([
+      "-C",
+      folder,
+      "rev-parse",
+      "--path-format=absolute",
+      "--show-toplevel",
+      "--git-dir",
+      "--git-common-dir",
+    ]);
+    const lines = Option.map(printed, (text) => text.split("\n").slice(0, 3));
+    if (Option.isNone(lines) || lines.value.length !== 3) {
       return Option.none();
     }
-    const worktrees = yield* Effect.forEach(worktreesListed(listed.value), realPathOf);
-    const main = worktrees[0];
-    const ownCheckout = yield* realPathOf(top.value.replace(/\n$/, ""));
-    if (main === undefined || Option.isNone(main) || Option.isNone(ownCheckout)) {
+    const found = yield* realPaths([folder, ...lines.value]);
+    if (Option.isNone(found)) {
       return Option.none();
     }
-    const listsIt = worktrees.some(
-      (worktree) => Option.isSome(worktree) && worktree.value === ownCheckout.value,
-    );
-    return holds(main.value, real.value) || listsIt ? main : Option.none();
+    const [real = "", checkout = "", gitDir = "", commonDir = ""] = found.value;
+    if (!isInside(checkout, real)) {
+      return Option.none();
+    }
+    if (gitDir === commonDir) {
+      return Option.some(checkout);
+    }
+    return (yield* isListedWorktree(folder, checkout))
+      ? yield* mainCheckoutOf(commonDir)
+      : Option.none();
   });

@@ -5,7 +5,7 @@ import type { Plugin } from "vite-plus";
 import { installShellName, windowPagePath } from "./page-names.ts";
 
 export { hostCommands } from "./hosts.ts";
-export { testsHarnessEnvironment } from "@dm-bench/host-program/test-modules";
+export { environmentAwayFromTheUsersHarnessFiles } from "@dm-bench/host-program/test-modules";
 
 /** The global setup that builds the Window's interface before the journeys run. */
 export const buildBeforeJourneys = join(import.meta.dirname, "build.ts");

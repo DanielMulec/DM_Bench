@@ -380,7 +380,7 @@ export const runStream = (
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
     yield* stream.turn.started.captureBefore(afterTheLast);
     const reported = yield* Stream.fromEffectDrain(
-      recordProjectTrust(adapter, start.workingFolder),
+      recordProjectTrust(adapter, start.workingFolder, beside),
     ).pipe(
       Stream.concat(Stream.suspend(() => adapter.runTurn(start, handedOver))),
       Stream.mapEffect(take),
