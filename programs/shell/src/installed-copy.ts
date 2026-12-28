@@ -6,8 +6,10 @@ import { stdout } from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 
+import { forgetApp } from "./hidden-folder.ts";
 import { installCopy } from "./installing.ts";
 import type { InstallOutcome } from "./installing.ts";
+import { processRunsIn } from "./running-copy.ts";
 
 const checkout = join(import.meta.dirname, "../../..");
 const minute = 60_000;
@@ -147,6 +149,8 @@ const install = async (): Promise<InstallOutcome> => {
           killSignal: "SIGKILL",
         });
       },
+      copyRuns: processRunsIn,
+      forget: forgetApp,
     },
   });
 };

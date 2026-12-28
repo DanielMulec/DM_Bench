@@ -3,18 +3,17 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs
 import { isAbsolute, join, relative, sep } from "node:path";
 
 import { installedApp } from "./installed-app.ts";
-import { assertNoCopyIn, placeFirstCopy } from "./placing.ts";
+import { assertPlaceableIn, placeCopy } from "./placing.ts";
+import type { Placing, PlacingSteps } from "./placing.ts";
 import { versionOfPackage, versionStamp } from "./version-stamp.ts";
 
 /** The steps of an install that start programs of their own. */
-export interface InstallSteps {
+export interface InstallSteps extends PlacingSteps {
   readonly build: (builtApp: string) => Promise<void>;
   /** Packages the built app as `DM Bench.app` into the output folder, under the version. */
   readonly package: (builtApp: string, version: string, output: string) => Promise<void>;
   /** Starts the executable on prepared data and fails when the app does not work. */
   readonly launchTest: (executable: string) => Promise<void>;
-  /** Fails when a copy of the packaged app is not what was packaged. */
-  readonly checkCopy: (copy: string) => Promise<void>;
 }
 
 export interface InstallRequest {
@@ -31,7 +30,7 @@ export interface InstallRequest {
 }
 
 export interface InstallOutcome {
-  /** 0 when the copy is in place, 1 when a step failed, 2 when the install was refused. */
+  /** 0 when the copy is in place or waits, 1 when a step failed, 2 when the install was refused. */
   readonly exitCode: 0 | 1 | 2;
   /** The last line to print: what happened, with the version, or why nothing was installed. */
   readonly lastLine: string;
@@ -112,7 +111,21 @@ const checkInstallDir = (installDir: string): void => {
   if (!isAbsolute(installDir) || !existsSync(installDir) || !statSync(installDir).isDirectory()) {
     throw new Error(`the install folder ${installDir} is no folder named by an absolute path`);
   }
-  assertNoCopyIn(installDir);
+  assertPlaceableIn(installDir);
+};
+
+const lastLineOf = (version: string, placing: Exclude<Placing, { _tag: "Failed" }>): string => {
+  switch (placing._tag) {
+    case "Placed":
+      return `DM Bench ${version} is in place: ${placing.app}.`;
+    case "Swapped":
+      return `DM Bench ${version} is in place: ${placing.app}, swapped in for the copy that was there.`;
+    case "Staged":
+      return (
+        `DM Bench ${version} waits beside the running copy in ${placing.ready}: ` +
+        "quit DM Bench and open it again to use it."
+      );
+  }
 };
 
 const removeRunFolder = (runFolder: string, say: (line: string) => void): void => {
@@ -180,19 +193,19 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
     current = "placing";
     checkInstallDir(installDir);
     refuseOverlap(installDir, runFolder);
-    const placing = await placeFirstCopy({
-      packaged,
-      installDir,
-      checkCopy: steps.checkCopy,
-      stopReason,
-      say,
-    });
+    const placing = await placeCopy({ packaged, installDir, steps, stopReason, say });
     outcome =
-      "placed" in placing
-        ? { exitCode: 0, lastLine: `DM Bench ${version} is in place: ${placing.placed}.` }
-        : failedAt(current, placing.failure, placing.left);
+      placing._tag === "Failed"
+        ? failedAt(current, placing.failure, placing.left)
+        : { exitCode: 0, lastLine: lastLineOf(version, placing) };
   } catch (error) {
     outcome = failedAt(current, reasonOf(error), []);
+  }
+  if (existsSync(packaged)) {
+    const forgetting = await steps.forget(packaged);
+    if (forgetting !== undefined) {
+      say(forgetting);
+    }
   }
   removeRunFolder(runFolder, say);
   return outcome;

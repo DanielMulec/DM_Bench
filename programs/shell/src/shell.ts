@@ -16,6 +16,7 @@ import { serveInterface } from "./interface.ts";
 import { startLogFile } from "./log-file.ts";
 import { showNotifications } from "./notifications.ts";
 import type { ShellParts } from "./parts.ts";
+import { cleanUpAtStart, swapAtQuit } from "./quit-swap.ts";
 import {
   assertFromInterface,
   interfaceSchemeSettings,
@@ -103,6 +104,14 @@ export const runShell = (paths: ShellParts, version: string): void => {
   for (const problem of log.startProblems) {
     report(problem);
   }
+  void cleanUpAtStart({ packaged: app.isPackaged, executable: process.execPath }).then(
+    (lines) => {
+      for (const line of lines) {
+        report(line);
+      }
+    },
+    (error: unknown) => report(`the replaced copies could not be removed: ${reasonOf(error)}`),
+  );
   secureShell();
   protocol.registerSchemesAsPrivileged([interfaceSchemeSettings]);
   if (debuggingPort !== null) {
@@ -128,6 +137,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
   let hostStopping = false;
   let shownWindow: BrowserWindow | null = null;
   let frontAsked = false;
+  let swapTried = false;
   const bringBack = () => {
     if (!visible) {
       return;
@@ -171,6 +181,17 @@ export const runShell = (paths: ShellParts, version: string): void => {
     }
     if (debuggingPort !== null) {
       rmSync(debuggingPortFile, { force: true });
+    }
+    if (!swapTried) {
+      swapTried = true;
+      const swapped = swapAtQuit({
+        packaged: app.isPackaged,
+        afterFailure: failed,
+        executable: process.execPath,
+      });
+      if (swapped !== undefined) {
+        report(swapped);
+      }
     }
     if (failed) {
       event.preventDefault();
