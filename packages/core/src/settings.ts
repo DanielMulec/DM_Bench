@@ -366,7 +366,12 @@ export class Settings extends Context.Service<
           const { adapter } = slot.value;
           return FiberSet.run(
             asking,
-            recordProjectTrust(adapter, folder, (beside) => FiberSet.run(asking, beside)).pipe(
+            recordProjectTrust(
+              adapter,
+              folder,
+              (beside) => FiberSet.run(asking, beside),
+              projects.projectTrustOn,
+            ).pipe(
               Effect.andThen(() => adapter.askDeclarations(folder)),
               Effect.flatMap((answer) =>
                 answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),

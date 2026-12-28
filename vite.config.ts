@@ -159,6 +159,7 @@ export default defineConfig({
           "packages/core/src/stored-images.ts",
           "packages/core/src/client/window-atoms.ts",
           "packages/core/src/frame/window.tsx",
+          "packages/core/src/frame/settings-page.tsx",
           "packages/core/src/frame/slots.ts",
           "packages/core/src/host.ts",
           "packages/core/src/projects/statements.ts",

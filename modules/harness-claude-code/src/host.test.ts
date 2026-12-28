@@ -5173,18 +5173,19 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
               modules: [adapter],
               migrations: coreMigrations.slice(0, 9),
             });
-            const client = yield* connect(older);
-            return yield* client.ProjectForFolder({ folder });
+            return older;
           }),
         ).pipe(
-          // The Session as that DM Bench saved it: a row of this DM Bench reads what later
-          // migrations add.
-          Effect.map((project) => {
+          // The Project and the Session as that DM Bench saved them: a row of this DM Bench reads
+          // what later migrations add.
+          Effect.map(() => {
+            const projectId = randomUUID();
             const id = SessionId.make(randomUUID());
             const db = new DatabaseSync(join(dataFolder, databaseFileName));
+            db.prepare("INSERT INTO projects (id, folder) VALUES (?, ?)").run(projectId, folder);
             db.prepare(
               "INSERT INTO sessions (id, project_id, changed_at, started_at, last_activity) VALUES (?, ?, 0, 0, 0)",
-            ).run(id, project.id);
+            ).run(id, projectId);
             db.close();
             return id;
           }),

@@ -16,7 +16,7 @@ export const listStatements = (sql: Database["Service"]) => {
   const allProjects = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectInDatabase,
-    execute: () => sql`SELECT id, folder FROM projects ORDER BY rowid`,
+    execute: () => sql`SELECT id, folder, project_trust FROM projects ORDER BY rowid`,
   });
   const allRows = SqlSchema.findAll({
     Request: Schema.Void,
@@ -35,12 +35,20 @@ export const listStatements = (sql: Database["Service"]) => {
   const projectByFolder = SqlSchema.findOne({
     Request: Schema.String,
     Result: ProjectInDatabase,
-    execute: (folder) => sql`SELECT id, folder FROM projects WHERE folder = ${folder}`,
+    execute: (folder) =>
+      sql`SELECT id, folder, project_trust FROM projects WHERE folder = ${folder}`,
   });
   const projectById = SqlSchema.findOneOption({
     Request: ProjectId,
     Result: ProjectInDatabase,
-    execute: (id) => sql`SELECT id, folder FROM projects WHERE id = ${id}`,
+    execute: (id) => sql`SELECT id, folder, project_trust FROM projects WHERE id = ${id}`,
+  });
+  const projectTrustOn = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ on: Schema.Literals([0, 1]) }),
+    execute: (folder) =>
+      sql`SELECT (p.project_trust = 1 AND b.project_trust = 1) AS "on"
+          FROM projects p, bench_settings b WHERE p.folder = ${folder} AND b.id = 1`,
   });
   const sessionWithFolder = SqlSchema.findOneOption({
     Request: SessionId,
@@ -71,6 +79,7 @@ export const listStatements = (sql: Database["Service"]) => {
     rowById,
     projectByFolder,
     projectById,
+    projectTrustOn,
     sessionWithFolder,
     idNoDeletedSessionHad,
   };

@@ -21,7 +21,11 @@ import {
 
 const hostId = HostId.make("a-host");
 const project = (name: string) =>
-  new Project({ id: ProjectId.make(name), folder: `/Users/someone/code/${name}` });
+  new Project({
+    id: ProjectId.make(name),
+    folder: `/Users/someone/code/${name}`,
+    projectTrust: true,
+  });
 const row = (id: string, projectName: string) =>
   new SessionRow({
     id: SessionId.make(id),

@@ -29,6 +29,8 @@ export interface SessionRef {
 export interface HeldProject {
   readonly ref: ProjectRef;
   readonly folder: string;
+  /** Whether Project Trust is on for the Project itself, as the Host told it last. */
+  readonly projectTrust: boolean;
 }
 
 export interface HeldSession {
@@ -86,8 +88,12 @@ export const folderNameOf = (project: HeldProject): string =>
 
 export const heldProjectOf = (
   hostId: HostId,
-  project: { readonly id: ProjectId; readonly folder: string },
-): HeldProject => ({ ref: { hostId, projectId: project.id }, folder: project.folder });
+  project: { readonly id: ProjectId; readonly folder: string; readonly projectTrust: boolean },
+): HeldProject => ({
+  ref: { hostId, projectId: project.id },
+  folder: project.folder,
+  projectTrust: project.projectTrust,
+});
 
 export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => ({
   ref: { hostId, sessionId: row.id },
@@ -144,6 +150,13 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
       const project = heldProjectOf(hostId, update.project);
       const projects = new Map([...held.projects, [projectKey(project.ref), project]]);
       return { ...held, projects, answered: stillAnswered(held.answered, projects) };
+    }
+    case "ProjectChanged": {
+      const project = heldProjectOf(hostId, update.project);
+      const key = projectKey(project.ref);
+      return held.projects.has(key)
+        ? { ...held, projects: new Map([...held.projects, [key, project]]) }
+        : held;
     }
     case "SessionStarted":
     case "SessionRowChanged":

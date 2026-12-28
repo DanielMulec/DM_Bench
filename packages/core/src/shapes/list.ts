@@ -86,6 +86,14 @@ export class ProjectAdded extends Schema.TaggedClass<
   project: Project,
 }) {}
 
+/** A change of the list: a Project's own settings changed, sent as the whole Project. */
+export class ProjectChanged extends Schema.TaggedClass<
+  ProjectChanged,
+  { readonly brand: unique symbol }
+>()("ProjectChanged", {
+  project: Project,
+}) {}
+
 /** A change of the list: a Session was started, with its first row. */
 export class SessionStarted extends Schema.TaggedClass<
   SessionStarted,
@@ -111,7 +119,12 @@ export class SessionGone extends Schema.TaggedClass<
 }) {}
 
 /** A change of the list of Projects and Sessions, in the order it was saved. */
-export type ListChange = ProjectAdded | SessionStarted | SessionRowChanged | SessionGone;
+export type ListChange =
+  | ProjectAdded
+  | ProjectChanged
+  | SessionStarted
+  | SessionRowChanged
+  | SessionGone;
 
 /**
  * What subscribing to the list streams: the complete list first, which replaces what the
@@ -120,6 +133,7 @@ export type ListChange = ProjectAdded | SessionStarted | SessionRowChanged | Ses
 export const ListUpdate = Schema.Union([
   WholeList,
   ProjectAdded,
+  ProjectChanged,
   SessionStarted,
   SessionRowChanged,
   SessionGone,

@@ -292,4 +292,20 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  /** `project_trust`: 1 while Project Trust is on, for all Projects and for each one. */
+  {
+    id: 18,
+    name: "project-trust-switches",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        ALTER TABLE bench_settings ADD COLUMN
+          project_trust INTEGER NOT NULL DEFAULT 1 CHECK (project_trust IN (0, 1))
+      `;
+      yield* sql`
+        ALTER TABLE projects ADD COLUMN
+          project_trust INTEGER NOT NULL DEFAULT 1 CHECK (project_trust IN (0, 1))
+      `;
+    }),
+  },
 ];

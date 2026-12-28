@@ -86,6 +86,7 @@ export {
   ProjectWithSessions,
   WholeList,
   ProjectAdded,
+  ProjectChanged,
   SessionStarted,
   SessionRowChanged,
   SessionGone,
@@ -167,7 +168,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 32;
+export const connectionVersion = 33;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -308,6 +309,15 @@ export const HostRpcs = RpcGroup.make(
    * changes nothing and tells nothing. It keeps no Receipt: asking it twice does no harm.
    */
   Rpc.make("ChangeBenchSettings", { payload: BenchSettingsChange.fields }),
+  /**
+   * Switches Project Trust on or off for one Project, and the list tells every Client the Project
+   * as changed. Switching off removes nothing already recorded. A value the Project already has
+   * changes nothing and tells nothing. No Receipt is kept.
+   */
+  Rpc.make("ChangeProjectTrust", {
+    payload: { projectId: ProjectId, projectTrust: Schema.Boolean },
+    error: ProjectNotFound,
+  }),
   /**
    * Deletes the Session from DM Bench for good, once its running Turn and what its Harness
    * Adapter ran are stopped; nothing of the Harness's own files or the Project's folder. A

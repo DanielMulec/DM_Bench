@@ -2,7 +2,7 @@ import { Option } from "effect";
 
 import type { HarnessDescription, HostId, RenameRefusal } from "../shapes.ts";
 import { heldProject, heldSession, latestSession, sessionKey } from "./held.ts";
-import type { Held, HeldProject, HeldSession, SessionRef } from "./held.ts";
+import type { Held, HeldProject, HeldSession, ProjectRef, SessionRef } from "./held.ts";
 
 /**
  * Why the Window cannot reach its Host, or why what the user asked for did not happen. The
@@ -16,6 +16,11 @@ export type Problem =
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "HostUnreachable"; readonly detail: string };
 
+/** Where the Settings page is open: at DM Bench's own settings, or at one Project's. */
+export type SettingsAt =
+  | { readonly _tag: "Bench" }
+  | { readonly _tag: "Project"; readonly project: ProjectRef };
+
 export type WindowState =
   | { readonly _tag: "Connecting" }
   | { readonly _tag: "Unreachable"; readonly problem: Problem }
@@ -26,6 +31,11 @@ export type WindowState =
       readonly harness: HarnessDescription | null;
       readonly held: Held;
       readonly open: Option.Option<SessionRef>;
+      /**
+       * Where the Settings page is open in place of the open Session's view, or none; opening a
+       * Session closes it, and a reload does not keep it.
+       */
+      readonly settings: Option.Option<SettingsAt>;
       /** Why the last thing the user asked for did not happen. */
       readonly refusal: Option.Option<Problem>;
     };
@@ -38,10 +48,13 @@ export interface OpenSession {
 }
 
 /**
- * The Session the user sees now: the open one, while the Window is visible and in front.
+ * The Session the user sees now: the open one, while the Window is visible and in front and the
+ * Settings page is not open in its place.
  */
 export const seenSession = (state: WindowState, inFront: boolean): Option.Option<SessionRef> =>
-  inFront && state._tag === "Connected" ? state.open : Option.none();
+  inFront && state._tag === "Connected" && Option.isNone(state.settings)
+    ? state.open
+    : Option.none();
 
 export const sameOpen = (a: Option.Option<SessionRef>, b: Option.Option<SessionRef>): boolean =>
   Option.isSome(a) && Option.isSome(b)

@@ -2,8 +2,8 @@
 import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { Allow, Deny, SessionItemId } from "@dm-bench/core/shapes";
-import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
+import { Allow, Deny, SessionId, SessionItemId } from "@dm-bench/core/shapes";
+import type { OptionPicks, PermissionMode } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -621,7 +621,9 @@ describe("the Window's states, in Light and Dark", () => {
     const { opened } = await oneSession("plain-text-answer", "Shopping list groups the week");
     await opened.window
       .getByRole("navigation")
-      .getByRole("button", { name: /^More for/u })
+      .getByRole("button", {
+        name: text("frame.sessionMenu", { session: "Shopping list groups the week" }),
+      })
       .click();
     await shoot(opened, "20-row-menu");
     await opened.window.getByRole("menuitem", { name: text("frame.delete") }).click();
@@ -1720,6 +1722,69 @@ describe("the Window's states, in Light and Dark", () => {
       .element(context.window.getByRole("heading", { name: "Context Usage" }))
       .toBeVisible();
     await shoot(context.opened, "86-command-printed");
+  });
+});
+
+const sidebarOf = ({ window }: OpenedWindow) =>
+  window.getByRole("navigation", { name: text("frame.sidebar") });
+
+describe("the Settings page, in Light and Dark", () => {
+  const recording = "plain-text-answer";
+  const threeProjects = async () => {
+    const host = await startHost({ recording });
+    const titled = [
+      [app, "Tests for the scripts and a docs site"],
+      [app, "Rename Thread to Session everywhere"],
+      [site, "Move the sensor readings to SQLite"],
+      [recipes, "Print layout for A5 cards"],
+    ] as const;
+    const ids: Array<SessionId> = [];
+    for (const [folder, title] of titled) {
+      const id = await startSession(host, folder, recording);
+      await rename(host, id, title);
+      ids.push(id);
+    }
+    const opened = openWindow(await addressOf(host, ids[1] ?? ids[0] ?? SessionId.make("")));
+    await expect
+      .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
+      .toBeVisible();
+    return { host, opened };
+  };
+
+  it("the gear at the sidebar's foot, a Project's menu open, the page at a Project, its switch locked, and the page with both rows", async () => {
+    const { host, opened } = await threeProjects();
+    await shoot(opened, "98-sidebar-foot-gear");
+
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.projectMenu", { project: "weather-station" }) })
+      .click();
+    await expect
+      .element(opened.window.getByRole("menuitem", { name: text("frame.projectSettings") }))
+      .toBeVisible();
+    await shoot(opened, "99-project-menu-open");
+    await opened.window.getByRole("menuitem", { name: text("frame.projectSettings") }).click();
+    await expect
+      .element(opened.window.getByRole("main", { name: text("frame.projectSettings") }))
+      .toBeVisible();
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "100-project-settings-on");
+
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: false }));
+    await expect
+      .element(opened.window.getByRole("switch", { name: text("settings.projectTrust") }))
+      .toBeDisabled();
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "101-project-settings-locked");
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: true }));
+
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    await expect
+      .element(opened.window.getByRole("switch", { name: text("settings.notifications") }))
+      .toBeVisible();
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "102-settings-page");
   });
 });
 

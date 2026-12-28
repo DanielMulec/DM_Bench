@@ -6,6 +6,11 @@ import { Turn } from "./turns.ts";
 export class Project extends Schema.Class<Project, { readonly brand: unique symbol }>("Project")({
   id: ProjectId,
   folder: Schema.String,
+  /**
+   * Whether Project Trust is on for this Project; it counts only while it is on for all
+   * Projects too.
+   */
+  projectTrust: Schema.Boolean,
 }) {}
 
 export class Session extends Schema.Class<Session, { readonly brand: unique symbol }>("Session")({

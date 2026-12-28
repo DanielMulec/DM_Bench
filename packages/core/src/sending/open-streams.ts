@@ -226,6 +226,8 @@ export interface StreamRun {
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
   /** Runs a capture beside the stream, in the scope of what Sending runs. */
   readonly beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
+  /** Whether Project Trust is on for the Project of the Working Folder. */
+  readonly projectTrustOn: (workingFolder: string) => Effect.Effect<boolean>;
   /**
    * Saves a Turn the Harness started by itself, opened by the Background Task named or by none,
    * on the stream's Harness Conversation, and answers it, unless the Session is being deleted or
@@ -260,7 +262,7 @@ export const runStream = (
   run: StreamRun,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const { beside, whileTaking } = run;
+    const { beside, projectTrustOn, whileTaking } = run;
     const withTasks = adapter.capabilities.includes("backgroundTasks");
     const afters = stream.seconds;
     const afterTheLast = Effect.suspend(() => {
@@ -380,7 +382,7 @@ export const runStream = (
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
     yield* stream.turn.started.captureBefore(afterTheLast);
     const reported = yield* Stream.fromEffectDrain(
-      recordProjectTrust(adapter, start.workingFolder, beside),
+      recordProjectTrust(adapter, start.workingFolder, beside, projectTrustOn),
     ).pipe(
       Stream.concat(Stream.suspend(() => adapter.runTurn(start, handedOver))),
       Stream.mapEffect(take),

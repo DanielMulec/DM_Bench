@@ -5,8 +5,8 @@ import { isAbsolute, resolve } from "node:path";
 import { Database } from "./database/database.ts";
 import {
   FolderRefused,
-  Project,
   ProjectAdded,
+  ProjectChanged,
   ProjectId,
   ProjectNotFound,
   ProjectWithSessions,
@@ -16,8 +16,16 @@ import {
   SessionStarted,
   WholeList,
 } from "./shapes.ts";
-import type { ListChange, ListUpdate, Session, SessionId, SessionRow, TurnId } from "./shapes.ts";
-import { risingLastActivity, rowChangeOf, toRow, toSession } from "./projects/rows.ts";
+import type {
+  ListChange,
+  ListUpdate,
+  Project,
+  Session,
+  SessionId,
+  SessionRow,
+  TurnId,
+} from "./shapes.ts";
+import { risingLastActivity, rowChangeOf, toProject, toRow, toSession } from "./projects/rows.ts";
 import { listStatements } from "./projects/statements.ts";
 import { fittedTitle } from "./titles.ts";
 
@@ -32,6 +40,19 @@ export class Projects extends Context.Service<
     /** The complete list of Projects and Sessions, then every later change in the order saved. */
     readonly openList: Stream.Stream<ListUpdate>;
     readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
+    /**
+     * Switches Project Trust for the Project, and tells the list the Project when that changed
+     * it; the value it already has changes nothing.
+     */
+    readonly changeProjectTrust: (
+      projectId: ProjectId,
+      on: boolean,
+    ) => Effect.Effect<void, ProjectNotFound>;
+    /**
+     * Whether Project Trust is on for the Project of the folder: for all Projects and for that
+     * one; false for a folder that is no Project.
+     */
+    readonly projectTrustOn: (folder: string) => Effect.Effect<boolean>;
     /**
      * Starts a Session in the Project. Its id is none a deleted Session had, and its dates keep
      * rising.
@@ -97,6 +118,7 @@ export class Projects extends Context.Service<
         rowById,
         projectByFolder,
         projectById,
+        projectTrustOn: trustRow,
         sessionWithFolder,
         idNoDeletedSessionHad,
       } = listStatements(sql);
@@ -119,7 +141,7 @@ export class Projects extends Context.Service<
           projects: projects.map(
             (project) =>
               new ProjectWithSessions({
-                project: new Project(project),
+                project: toProject(project),
                 sessions: rows.filter((row) => row.project_id === project.id).map(toRow),
               }),
           ),
@@ -153,7 +175,7 @@ export class Projects extends Context.Service<
             const added = yield* sql<{ readonly id: string }>`
               INSERT INTO projects (id, folder) VALUES (${id}, ${normalised})
               ON CONFLICT (folder) DO NOTHING RETURNING id`;
-            return { project: new Project(yield* projectByFolder(normalised)), added };
+            return { project: toProject(yield* projectByFolder(normalised)), added };
           }),
         );
         const { project } = yield* saveAndTellList(Effect.orDie(add), ({ added, project }) =>
@@ -161,6 +183,41 @@ export class Projects extends Context.Service<
         );
         return project;
       });
+
+      const changeProjectTrust = Effect.fn("Projects.changeProjectTrust")(function* (
+        projectId: ProjectId,
+        on: boolean,
+      ) {
+        const changed = yield* saveAndTellList(
+          Effect.orDie(
+            Effect.gen(function* () {
+              const before = yield* projectById(projectId);
+              if (Option.isNone(before) || (before.value.project_trust === 1) === on) {
+                return { found: Option.isSome(before), changed: Option.none<Project>() };
+              }
+              yield* sql`UPDATE projects SET project_trust = ${on ? 1 : 0} WHERE id = ${projectId}`;
+              const after = toProject({ ...before.value, project_trust: on ? 1 : 0 });
+              return { found: true, changed: Option.some(after) };
+            }),
+          ),
+          ({ changed }) =>
+            Effect.succeed(
+              Option.match(changed, {
+                onNone: () => [],
+                onSome: (project) => [new ProjectChanged({ project })],
+              }),
+            ),
+        );
+        if (!changed.found) {
+          return yield* new ProjectNotFound({ projectId });
+        }
+      });
+
+      const projectTrustOn = (folder: string) =>
+        Effect.map(
+          trustRow(folder),
+          Option.match({ onNone: () => false, onSome: ({ on }) => on === 1 }),
+        ).pipe(Effect.orDie);
 
       const startSession = Effect.fn("Projects.startSession")(function* (projectId: ProjectId) {
         const now = yield* Clock.currentTimeMillis;
@@ -286,6 +343,8 @@ export class Projects extends Context.Service<
       return Projects.of({
         openList,
         forFolder,
+        changeProjectTrust,
+        projectTrustOn,
         startSession,
         session,
         savingSession,

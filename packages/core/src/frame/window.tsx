@@ -1,21 +1,18 @@
 import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
 import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
-import { FolderIcon, FolderPlusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
+import { FolderIcon, FolderPlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
 import { NoStyleElements } from "@dm-bench/ui/no-style-elements";
 import {
   Sidebar as SidebarFrame,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
 } from "@dm-bench/ui/sidebar";
-import { Switch } from "@dm-bench/ui/switch";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, useId, useState } from "react";
+import { StrictMode, useState } from "react";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -34,12 +31,16 @@ import type {
   OpenSession,
   Problem,
   SessionRef,
+  SettingsAt,
   WindowAtoms,
   WindowState,
 } from "../client.ts";
 import type { HarnessDescription } from "../shapes.ts";
 import { text } from "../texts.ts";
+import { ProjectLabel } from "./project-label.tsx";
 import { SessionRow, titleOf } from "./session-row.tsx";
+import { SettingsPage } from "./settings-page.tsx";
+import { SidebarFoot } from "./sidebar-foot.tsx";
 import { mainViewOf } from "./slots.ts";
 import type { MainViewProps, WindowModule } from "./slots.ts";
 
@@ -146,32 +147,6 @@ const EmptyState = ({ atoms }: { readonly atoms: WindowAtoms }) => (
   </main>
 );
 
-const NotificationsSwitch = ({ atoms }: { readonly atoms: WindowAtoms }) => {
-  const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
-  const change = useAtomSet(atoms.changeBenchSettings);
-  const label = useId();
-  return Option.match(reported, {
-    onNone: () => null,
-    onSome: ({ notifications }) => {
-      const state = text(notifications ? "frame.notifications.on" : "frame.notifications.off");
-      return (
-        <SidebarFooter>
-          <label className="flex flex-1 items-center justify-between gap-2 text-[13px] text-muted-foreground">
-            <span id={label}>{text("frame.notifications")}</span>
-            <Switch
-              aria-labelledby={label}
-              aria-description={state}
-              title={state}
-              checked={notifications}
-              onCheckedChange={(checked) => change({ notifications: checked })}
-            />
-          </label>
-        </SidebarFooter>
-      );
-    },
-  });
-};
-
 interface SidebarProps {
   readonly atoms: WindowAtoms;
   readonly projects: ReadonlyArray<ListedProject>;
@@ -180,14 +155,16 @@ interface SidebarProps {
   readonly open: Option.Option<SessionRef>;
   /** The Session the user sees now, if the Window is in front with one open. */
   readonly seen: Option.Option<SessionRef>;
+  readonly settings: Option.Option<SettingsAt>;
 }
 
-const Sidebar = ({ atoms, projects, harness, open, seen }: SidebarProps) => {
+const Sidebar = ({ atoms, projects, harness, open, seen, settings }: SidebarProps) => {
   const startSession = useAtomSet(atoms.startSession);
   const starting = AsyncResult.isWaiting(useAtomValue(atoms.startSession));
   const openRow = useAtomSet(atoms.open);
   const rename = useAtomSet(atoms.rename);
   const deleteSession = useAtomSet(atoms.delete);
+  const openSettings = useAtomSet(atoms.openSettings);
   const openKey = Option.getOrUndefined(Option.map(open, sessionKey));
   const seenKey = Option.getOrUndefined(Option.map(seen, sessionKey));
   return (
@@ -198,48 +175,36 @@ const Sidebar = ({ atoms, projects, harness, open, seen }: SidebarProps) => {
       </SidebarHeader>
       <SidebarContent>
         <ul>
-          {projects.map(({ project, sessions }) => {
-            const name = folderNameOf(project);
-            const newSession = text("frame.newSessionIn", { project: name });
-            return (
-              <SidebarGroup key={project.ref.projectId} data-project={project.ref.projectId}>
-                <SidebarGroupLabel>
-                  <FolderIcon aria-hidden />
-                  <span title={project.folder} className="min-w-0 flex-1 truncate">
-                    {name}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="text-muted-foreground"
-                    aria-label={newSession}
-                    title={newSession}
-                    disabled={starting}
-                    onClick={() => startSession(project.ref.projectId)}
-                  >
-                    <PlusIcon />
-                  </Button>
-                </SidebarGroupLabel>
-                <SidebarMenu aria-label={name}>
-                  {sessions.map((session) => (
-                    <SessionRow
-                      key={session.ref.sessionId}
-                      session={session}
-                      harness={harness}
-                      isOpen={sessionKey(session.ref) === openKey}
-                      seenNow={sessionKey(session.ref) === seenKey}
-                      onOpen={() => openRow(session.ref)}
-                      onRename={(title) => rename({ ref: session.ref, title })}
-                      onDelete={() => deleteSession(session.ref)}
-                    />
-                  ))}
-                </SidebarMenu>
-              </SidebarGroup>
-            );
-          })}
+          {projects.map(({ project, sessions }) => (
+            <SidebarGroup key={project.ref.projectId} data-project={project.ref.projectId}>
+              <ProjectLabel
+                project={project}
+                starting={starting}
+                onNewSession={() => startSession(project.ref.projectId)}
+                onOpenSettings={() => openSettings({ _tag: "Project", project: project.ref })}
+              />
+              <SidebarMenu aria-label={folderNameOf(project)}>
+                {sessions.map((session) => (
+                  <SessionRow
+                    key={session.ref.sessionId}
+                    session={session}
+                    harness={harness}
+                    isOpen={sessionKey(session.ref) === openKey}
+                    seenNow={sessionKey(session.ref) === seenKey}
+                    onOpen={() => openRow(session.ref)}
+                    onRename={(title) => rename({ ref: session.ref, title })}
+                    onDelete={() => deleteSession(session.ref)}
+                  />
+                ))}
+              </SidebarMenu>
+            </SidebarGroup>
+          ))}
         </ul>
       </SidebarContent>
-      <NotificationsSwitch atoms={atoms} />
+      <SidebarFoot
+        settingsOpen={Option.exists(settings, (at) => at._tag === "Bench")}
+        onOpenSettings={() => openSettings({ _tag: "Bench" })}
+      />
     </SidebarFrame>
   );
 };
@@ -325,12 +290,15 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
                 atoms={atoms}
                 projects={projects}
                 harness={state.harness}
-                open={state.open}
+                open={Option.isSome(state.settings) ? Option.none() : state.open}
                 seen={seenSession(state, inFront)}
+                settings={state.settings}
               />
             </ErrorBoundary>
             <div className="flex min-w-0 flex-1 flex-col">
-              {Option.isSome(open) ? (
+              {Option.isSome(state.settings) ? (
+                <SettingsPage atoms={atoms} at={state.settings.value} projects={projects} />
+              ) : Option.isSome(open) ? (
                 <SessionFrame MainView={MainView} open={open.value} harness={state.harness} />
               ) : (
                 <NoSessionOpen />

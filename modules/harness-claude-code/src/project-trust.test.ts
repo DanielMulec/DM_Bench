@@ -152,9 +152,14 @@ const sdkThatObservesTrust = (file: string, key: string) =>
     return { sdk, trustedAtFirstQuery, trustedAtStartUp, settingSources } satisfies Watched;
   });
 
-const hostWith = (folders: Folders, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
+const hostWith = (
+  folders: Folders,
+  sdk: AgentSdk,
+  change?: (module: HostModule) => HostModule,
+  inFolder?: string,
+) =>
   Effect.gen(function* () {
-    const dataFolder = yield* throwawayFolder("dm-bench-trust-data-");
+    const dataFolder = inFolder ?? (yield* throwawayFolder("dm-bench-trust-data-"));
     const module = claudeCodeAdapter({
       sdk,
       folders: { home: () => folders.home, configDir: () => folders.configDir },
@@ -824,4 +829,148 @@ describe("Project Trust for Claude Code", () => {
     assert.include(configDir, "dm-bench-tests-");
     assert.isFalse(existsSync(configDir));
   });
+});
+
+/** An Agent SDK that notes the keys recorded in the file as each query and each start-up begin. */
+const sdkThatNotesTrust = (file: string) => {
+  const played = replayRecording(recording);
+  const atQueries: Array<ReadonlyArray<string>> = [];
+  const atStartUps: Array<ReadonlyArray<string>> = [];
+  const keysNow = () => (existsSync(file) ? trustedKeys(file) : []);
+  const sdk: AgentSdk = {
+    ...played,
+    query: (params) =>
+      Effect.andThen(
+        Effect.sync(() => atQueries.push(keysNow())),
+        played.query(params),
+      ),
+    startUp: (workingFolder) =>
+      Effect.andThen(
+        Effect.sync(() => atStartUps.push(keysNow())),
+        played.startUp(workingFolder),
+      ),
+  };
+  return { sdk, atQueries, atStartUps };
+};
+
+type Noted = ReturnType<typeof sdkThatNotesTrust>;
+
+/** A Turn in the folder to its end, with the keys recorded as its query began. */
+const noteATurnIn = Effect.fnUntraced(function* (client: HostClient, noted: Noted, folder: string) {
+  const before = noted.atQueries.length;
+  const sessionId = yield* sendIn(client, folder);
+  for (let asked = 0; noted.atQueries.length === before; asked += 1) {
+    if (asked > 100_000) {
+      return yield* Effect.die(new Error("The query did not begin."));
+    }
+    yield* client.DescribeHost();
+  }
+  const end = yield* playedToTheEnd(client, sessionId);
+  return { keys: noted.atQueries[before] ?? [], end: end.reason };
+});
+
+describe("the switches for Project Trust", () => {
+  it.effect(
+    "record nothing while Project Trust is off for all Projects, for one Project, or for both, and a write once both are on again; a second Project is not touched by the first one's switch",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const app = yield* throwawayFolder("dm-bench-trust-project-");
+        const site = yield* throwawayFolder("dm-bench-trust-project-");
+        const noted = sdkThatNotesTrust(folders.file);
+        const client = yield* hostWith(folders, noted.sdk);
+        const { id: appId } = yield* client.ProjectForFolder({ folder: app });
+        const fileNow = () => readFileSync(folders.file, "utf8");
+
+        yield* client.ChangeBenchSettings({ projectTrust: false });
+        const offForAll = yield* noteATurnIn(client, noted, app);
+        yield* client.ChangeBenchSettings({ projectTrust: true });
+        yield* client.ChangeProjectTrust({ projectId: appId, projectTrust: false });
+        const offForApp = yield* noteATurnIn(client, noted, app);
+        const fileWhileOff = fileNow();
+        const siteBeside = yield* noteATurnIn(client, noted, site);
+        const fileBeforeBoth = fileNow();
+        yield* client.ChangeBenchSettings({ projectTrust: false });
+        const offForBoth = yield* noteATurnIn(client, noted, app);
+        const fileAfterBoth = fileNow();
+        yield* client.ChangeBenchSettings({ projectTrust: true });
+        yield* client.ChangeProjectTrust({ projectId: appId, projectTrust: true });
+        const onAgain = yield* noteATurnIn(client, noted, app);
+
+        assert.deepStrictEqual([offForAll.keys, offForApp.keys], [[], []]);
+        assert.strictEqual(fileWhileOff, configText);
+        assert.include(siteBeside.keys, realpathSync(site));
+        assert.notInclude(siteBeside.keys, realpathSync(app));
+        assert.strictEqual(fileAfterBoth, fileBeforeBoth);
+        assert.deepStrictEqual(offForBoth.keys, siteBeside.keys);
+        assert.includeMembers([...onAgain.keys], [realpathSync(app), realpathSync(site)]);
+        assert.deepStrictEqual(
+          [offForAll, offForApp, siteBeside, offForBoth, onAgain].map(({ end }) => end),
+          ["completed", "completed", "completed", "completed", "completed"],
+        );
+        assert.deepStrictEqual(leftBeside(folders), []);
+      }),
+  );
+
+  it.effect(
+    "record nothing before Claude Code is asked what it offers in a folder while Project Trust is off",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const noted = sdkThatNotesTrust(folders.file);
+        const client = yield* hostWith(folders, noted.sdk);
+        const asked = Effect.fnUntraced(function* (folder: string) {
+          const { id: projectId } = yield* client.ProjectForFolder({ folder });
+          const { id: sessionId } = yield* client.StartSession({ projectId });
+          yield* client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead);
+          return projectId;
+        });
+
+        yield* client.ChangeBenchSettings({ projectTrust: false });
+        yield* asked(yield* throwawayFolder("dm-bench-trust-project-"));
+        yield* client.ChangeBenchSettings({ projectTrust: true });
+        const offForOne = yield* throwawayFolder("dm-bench-trust-project-");
+        const { id: projectId } = yield* client.ProjectForFolder({ folder: offForOne });
+        yield* client.ChangeProjectTrust({ projectId, projectTrust: false });
+        yield* asked(offForOne);
+
+        assert.deepStrictEqual(noted.atStartUps, [[], []]);
+        assert.strictEqual(readFileSync(folders.file, "utf8"), configText);
+      }),
+  );
+
+  it.effect(
+    "keep both switches across a restart of the Host: no write after it, and a write once both are on again",
+    () =>
+      Effect.gen(function* () {
+        const folders = yield* claudeCodeFolders();
+        const app = yield* throwawayFolder("dm-bench-trust-project-");
+        const dataFolder = yield* throwawayFolder("dm-bench-trust-data-");
+        const projectId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* hostWith(
+              folders,
+              sdkThatNotesTrust(folders.file).sdk,
+              undefined,
+              dataFolder,
+            );
+            const { id } = yield* client.ProjectForFolder({ folder: app });
+            yield* client.ChangeBenchSettings({ projectTrust: false });
+            yield* client.ChangeProjectTrust({ projectId: id, projectTrust: false });
+            return id;
+          }),
+        );
+        const noted = sdkThatNotesTrust(folders.file);
+        const client = yield* hostWith(folders, noted.sdk, undefined, dataFolder);
+
+        const afterRestart = yield* noteATurnIn(client, noted, app);
+        yield* client.ChangeBenchSettings({ projectTrust: true });
+        const projectStillOff = yield* noteATurnIn(client, noted, app);
+        yield* client.ChangeProjectTrust({ projectId, projectTrust: true });
+        const bothOn = yield* noteATurnIn(client, noted, app);
+
+        assert.deepStrictEqual([afterRestart.keys, projectStillOff.keys], [[], []]);
+        assert.include(bothOn.keys, realpathSync(app));
+      }),
+  );
 });

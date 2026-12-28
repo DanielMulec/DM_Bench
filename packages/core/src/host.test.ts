@@ -46,7 +46,10 @@ import {
   imagesPath,
   OtherKind,
   Permission,
+  Project,
   ProjectAdded,
+  ProjectChanged,
+  ProjectId,
   ProjectWithSessions,
   SessionId,
   SessionItemId,
@@ -70,6 +73,20 @@ const throwawayDataFolder = Effect.gen(function* () {
 
 const hostOn = (dataFolder: string, options: Partial<HostOptions> = {}) =>
   startHost({ dataFolder, port: 0, access, modules: [], ...options });
+
+/**
+ * A Project for the folder, saved as a DM Bench of the first `migrations` saved it: a Host of
+ * this DM Bench reads columns of a Project that later migrations add.
+ */
+const projectSavedBy = (dataFolder: string, migrations: number, folder: string) =>
+  Effect.gen(function* () {
+    yield* Effect.scoped(hostOn(dataFolder, { migrations: coreMigrations.slice(0, migrations) }));
+    const id = ProjectId.make(randomUUID());
+    const db = new DatabaseSync(join(dataFolder, databaseFileName));
+    db.prepare("INSERT INTO projects (id, folder) VALUES (?, ?)").run(id, folder);
+    db.close();
+    return { id };
+  });
 
 // The connection's pings and its time limits run on real time, as they do in the Window, so
 // that moving the test clock on does not time the connection out.
@@ -517,16 +534,8 @@ describe("the Host", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const [app, site] = yield* Effect.scoped(
-          Effect.flatMap(hostOn(dataFolder, { migrations: coreMigrations.slice(0, 1) }), (host) =>
-            asClient(host, (client) =>
-              Effect.all([
-                client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
-                client.ProjectForFolder({ folder: "/Users/someone/code/site" }),
-              ]),
-            ),
-          ),
-        );
+        const app = yield* projectSavedBy(dataFolder, 1, "/Users/someone/code/app");
+        const site = yield* projectSavedBy(dataFolder, 1, "/Users/someone/code/site");
         // The Sessions as a DM Bench of migration 1 saved them: app's first, site's, app's second.
         const started = [
           ["a1000000-0000-4000-8000-000000000000", app.id],
@@ -733,15 +742,7 @@ describe("the Host", () => {
 
 const sessionSavedBy = (dataFolder: string, migrations: number) =>
   Effect.gen(function* () {
-    const project = yield* Effect.scoped(
-      Effect.flatMap(
-        hostOn(dataFolder, { migrations: coreMigrations.slice(0, migrations) }),
-        (host) =>
-          asClient(host, (client) =>
-            client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
-          ),
-      ),
-    );
+    const project = yield* projectSavedBy(dataFolder, migrations, "/Users/someone/code/app");
     const sessionId = "a1000000-0000-4000-8000-000000000000";
     const db = new DatabaseSync(join(dataFolder, databaseFileName));
     db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, ?, 1)").run(
@@ -1039,13 +1040,7 @@ describe("the list of Projects and Sessions", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const app = yield* Effect.scoped(
-          Effect.flatMap(hostOn(dataFolder, { migrations: coreMigrations.slice(0, 8) }), (host) =>
-            asClient(host, (client) =>
-              client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
-            ),
-          ),
-        );
+        const app = yield* projectSavedBy(dataFolder, 8, "/Users/someone/code/app");
         // Sessions as a DM Bench of migration 8 saved them: with two messages, with none, with
         // one short message, and with a first message of whitespace alone.
         const saved = [
@@ -1411,13 +1406,7 @@ describe("when the user last saw a Session", () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         // Spec 2's DM Bench knew the first eight migrations.
-        const app = yield* Effect.scoped(
-          Effect.flatMap(hostOn(dataFolder, { migrations: coreMigrations.slice(0, 8) }), (host) =>
-            asClient(host, (client) =>
-              client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
-            ),
-          ),
-        );
+        const app = yield* projectSavedBy(dataFolder, 8, "/Users/someone/code/app");
         // Sessions as spec 2 saved them, each with a Turn that ended in its own way, one
         // without a Turn, and one whose Turn ended after the Host's clock at the migration, as
         // after the clock was set back.
@@ -1510,7 +1499,7 @@ describe("DM Bench's own settings", () => {
 
       const told = yield* asClient(host, benchSettingsOf);
 
-      assert.deepStrictEqual(told, new BenchSettings({ notifications: true }));
+      assert.deepStrictEqual(told, new BenchSettings({ notifications: true, projectTrust: true }));
     }),
   );
 
@@ -1522,7 +1511,7 @@ describe("DM Bench's own settings", () => {
 
       const told = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
 
-      assert.deepStrictEqual(told, new BenchSettings({ notifications: true }));
+      assert.deepStrictEqual(told, new BenchSettings({ notifications: true, projectTrust: true }));
     }),
   );
 
@@ -1557,8 +1546,8 @@ describe("DM Bench's own settings", () => {
         const toldOn = yield* switched(true);
         const afterRestartOn = yield* afterRestart;
 
-        const off = new BenchSettings({ notifications: false });
-        const on = new BenchSettings({ notifications: true });
+        const off = new BenchSettings({ notifications: false, projectTrust: true });
+        const on = new BenchSettings({ notifications: true, projectTrust: true });
         assert.deepStrictEqual(toldOff, [off, off]);
         assert.deepStrictEqual(afterRestartOff, off);
         assert.deepStrictEqual(toldOn, [on, on]);
@@ -1587,7 +1576,10 @@ describe("DM Bench's own settings", () => {
         assert.isTrue(Exit.isSuccess(naming));
         assert.deepStrictEqual(
           [yield* follower.next, yield* follower.next],
-          [new BenchSettings({ notifications: false }), new BenchSettings({ notifications: true })],
+          [
+            new BenchSettings({ notifications: false, projectTrust: true }),
+            new BenchSettings({ notifications: true, projectTrust: true }),
+          ],
         );
       }),
   );
@@ -1606,7 +1598,10 @@ describe("DM Bench's own settings", () => {
 
         assert.deepStrictEqual(
           [first, yield* follower.next],
-          [new BenchSettings({ notifications: false }), new BenchSettings({ notifications: true })],
+          [
+            new BenchSettings({ notifications: false, projectTrust: true }),
+            new BenchSettings({ notifications: true, projectTrust: true }),
+          ],
         );
       }),
   );
@@ -1650,6 +1645,155 @@ describe("DM Bench's own settings", () => {
           first,
           (first ?? []).map((_, index) => index % 2 === 1),
         );
+      }),
+  );
+});
+
+const projectsOf = (client: HostClient) =>
+  Effect.map(wholeList(client), (listed) => listed.map(({ project }) => project));
+
+const projectChanged = (id: string) => (update: ListUpdate) =>
+  update._tag === "ProjectChanged" && update.project.id === id;
+
+describe("the switches for Project Trust", () => {
+  it.effect(
+    "are on for all Projects and for each one at first, on a new Data Folder and on one saved before the switches",
+    () =>
+      Effect.gen(function* () {
+        const fresh = yield* connected(yield* hostOn(yield* throwawayDataFolder));
+        const made = yield* fresh.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const dataFolder = yield* throwawayDataFolder;
+        // The DM Bench of #81 knew the first seventeen migrations.
+        yield* sessionSavedBy(dataFolder, 17);
+        const saved = yield* connected(yield* hostOn(dataFolder));
+
+        assert.isTrue(made.projectTrust);
+        assert.deepStrictEqual(yield* benchSettingsOf(fresh), yield* benchSettingsOf(saved));
+        assert.deepStrictEqual(
+          yield* benchSettingsOf(saved),
+          new BenchSettings({ notifications: true, projectTrust: true }),
+        );
+        assert.deepStrictEqual(
+          (yield* projectsOf(saved)).map(({ folder, projectTrust }) => [folder, projectTrust]),
+          [["/Users/someone/code/app", true]],
+        );
+      }),
+  );
+
+  it.effect(
+    "tells every subscribed Client a Project switched off and on again at once, with the other Project as it was, and has it off after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [app, site, toldOff] = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn(dataFolder);
+            const client = yield* connected(host);
+            const madeApp = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+            const madeSite = yield* client.ProjectForFolder({ folder: "/Users/someone/code/site" });
+            const followers = [
+              yield* followList(yield* connected(host)),
+              yield* followList(yield* connected(host)),
+            ];
+
+            yield* client.ChangeProjectTrust({ projectId: madeApp.id, projectTrust: false });
+
+            const told = yield* Effect.forEach(followers, (follower) =>
+              Effect.map(follower.until(projectChanged(madeApp.id)), (taken) => taken.slice(1)),
+            );
+            return [madeApp, madeSite, told] as const;
+          }),
+        );
+        const afterRestart = Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), (host) => asClient(host, projectsOf)),
+        );
+        const listedOff = yield* afterRestart;
+        const toldOn = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn(dataFolder);
+            const follower = yield* followList(yield* connected(host));
+            yield* (yield* connected(host)).ChangeProjectTrust({
+              projectId: app.id,
+              projectTrust: true,
+            });
+            return (yield* follower.until(projectChanged(app.id))).slice(1);
+          }),
+        );
+        const listedOn = yield* afterRestart;
+
+        const off = new Project({ id: app.id, folder: app.folder, projectTrust: false });
+        assert.deepStrictEqual(toldOff, [
+          [new ProjectChanged({ project: off })],
+          [new ProjectChanged({ project: off })],
+        ]);
+        assert.deepStrictEqual(listedOff, [off, site]);
+        assert.deepStrictEqual(toldOn, [new ProjectChanged({ project: app })]);
+        assert.deepStrictEqual(listedOn, [app, site]);
+      }),
+  );
+
+  it.effect(
+    "tells nothing and reports no error for the value a Project already has, and refuses a Project the Host does not have",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const client = yield* connected(host);
+        const app = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+        const follower = yield* followList(yield* connected(host));
+
+        const already = yield* Effect.exit(
+          client.ChangeProjectTrust({ projectId: app.id, projectTrust: true }),
+        );
+        const unknown = yield* Effect.flip(
+          client.ChangeProjectTrust({
+            projectId: ProjectId.make(randomUUID()),
+            projectTrust: false,
+          }),
+        );
+        // A change after them, which the follower is told first if they told nothing.
+        yield* client.ChangeProjectTrust({ projectId: app.id, projectTrust: false });
+
+        assert.isTrue(Exit.isSuccess(already));
+        assert.strictEqual(unknown._tag, "ProjectNotFound");
+        assert.deepStrictEqual((yield* follower.until(projectChanged(app.id))).slice(1), [
+          new ProjectChanged({
+            project: new Project({ id: app.id, folder: app.folder, projectTrust: false }),
+          }),
+        ]);
+      }),
+  );
+
+  it.effect(
+    "tells every subscribed Client Project Trust switched off for all Projects, leaves notifications as they are, and has it off after the Host was stopped and started again",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const told = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn(dataFolder);
+            const followers = [
+              yield* followBenchSettings(yield* connected(host)),
+              yield* followBenchSettings(yield* connected(host)),
+            ];
+            const client = yield* connected(host);
+            yield* client.ChangeBenchSettings({ notifications: false });
+            yield* client.ChangeBenchSettings({ projectTrust: false });
+            return yield* Effect.forEach(followers, (follower) =>
+              Effect.all([follower.next, follower.next]),
+            );
+          }),
+        );
+        const afterRestart = yield* Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), (host) => asClient(host, benchSettingsOf)),
+        );
+
+        const notificationsOff = new BenchSettings({ notifications: false, projectTrust: true });
+        const bothOff = new BenchSettings({ notifications: false, projectTrust: false });
+        assert.deepStrictEqual(told, [
+          [notificationsOff, bothOff],
+          [notificationsOff, bothOff],
+        ]);
+        assert.deepStrictEqual(afterRestart, bothOff);
       }),
   );
 });

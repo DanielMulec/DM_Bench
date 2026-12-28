@@ -3930,8 +3930,25 @@ describe("system notifications", () => {
   });
 });
 
+const settingsPageIn = (
+  window: FrameLocator,
+  title: "frame.settings" | "frame.projectSettings" = "frame.settings",
+) => window.getByRole("main", { name: text(title) });
+
+const openSettingsIn = async (window: FrameLocator) => {
+  await sidebarIn(window)
+    .getByRole("button", { name: text("frame.settings") })
+    .click();
+  await expect.element(settingsPageIn(window)).toBeVisible();
+};
+
+const closeSettingsIn = async (window: FrameLocator) => {
+  await window.getByRole("button", { name: text("settings.close") }).click();
+  await expect.element(window.getByRole("main", { name: text("frame.mainArea") })).toBeVisible();
+};
+
 const notificationsSwitchIn = (window: FrameLocator) =>
-  sidebarIn(window).getByRole("switch", { name: text("frame.notifications") });
+  settingsPageIn(window).getByRole("switch", { name: text("settings.notifications") });
 
 const notificationsAtHost = async (host: RunningHost) => {
   const head = await askHost(host, (client) => client.OpenBenchSettings().pipe(Stream.runHead));
@@ -3942,26 +3959,31 @@ const switchedByHost = (host: RunningHost, notifications: boolean) =>
   askHost(host, (client) => client.ChangeBenchSettings({ notifications }));
 
 const expectSwitchShows = async (window: FrameLocator, on: boolean) => {
-  const said = text(on ? "frame.notifications.on" : "frame.notifications.off");
   const shown = notificationsSwitchIn(window);
   if (on) {
     await expect.element(shown).toBeChecked();
   } else {
     await expect.element(shown).not.toBeChecked();
   }
-  await expect.element(shown).toHaveAccessibleDescription(said);
-  await expect.element(shown).toHaveAttribute("title", said);
+  await expect.element(shown).toHaveAccessibleDescription(text("settings.notifications.about"));
+};
+
+/** Switches notifications on the Settings page, sees the switch show it, and leaves the page. */
+const switchNotificationsIn = async (window: FrameLocator, on: boolean) => {
+  await openSettingsIn(window);
+  await notificationsSwitchIn(window).click();
+  await expectSwitchShows(window, on);
+  await closeSettingsIn(window);
 };
 
 describe("the switch for notifications", () => {
-  it("sits at the foot of the sidebar, on at first; it shows what the Host reports, also from another Client, and what was set after a reload and after the Host was stopped and started again", async () => {
+  it("sits on the Settings page, on at first; it shows what the Host reports, also from another Client, and what was set after a reload and after the Host was stopped and started again", async () => {
     const host = await startHost();
     await startSessions(host, [app]);
-    const { all, reload, window } = openWindow();
+    const { reload, window } = openWindow();
 
+    await openSettingsIn(window);
     await expectSwitchShows(window, true);
-    const sidebar = all(`[aria-label="${text("frame.sidebar")}"]`)[0];
-    expect(sidebar?.lastElementChild?.querySelector("[role=switch]")).not.toBeNull();
     await notificationsSwitchIn(window).click();
     await expectSwitchShows(window, false);
     expect(await notificationsAtHost(host)).toBe(false);
@@ -3970,6 +3992,7 @@ describe("the switch for notifications", () => {
     await switchedByHost(host, false);
     await expectSwitchShows(window, false);
     await reload();
+    await openSettingsIn(window);
     await expectSwitchShows(window, false);
 
     await commands.stopHost(host.url);
@@ -3979,6 +4002,7 @@ describe("the switch for notifications", () => {
       access: host.access,
     });
     await reload();
+    await openSettingsIn(window);
     await expectSwitchShows(window, false);
     expect(await notificationsAtHost(back)).toBe(false);
     // The Window follows the Host it reconnected to.
@@ -3998,8 +4022,7 @@ describe("the switch for notifications", () => {
       recording: permissionAllowed,
     });
     const message = await commands.recordedMessage(permissionAllowed);
-    await notificationsSwitchIn(window).click();
-    await expectSwitchShows(window, false);
+    await switchNotificationsIn(window, false);
     await sendIn(window, message);
     await switchTo(window, "app");
     setInFront(false);
@@ -4017,8 +4040,7 @@ describe("the switch for notifications", () => {
     await expect.element(markOfProject(window, "site", "frame.mark.finishedUnread")).toBeVisible();
     expect(finished.turns[0]?.end?.reason).toBe("completed");
 
-    await notificationsSwitchIn(window).click();
-    await expectSwitchShows(window, true);
+    await switchNotificationsIn(window, true);
     await sendIn(window, message);
     await playUntilIn(host, () => inApp)(requestWaiting);
     await buttonIn(window, "session.request.allow").click();
@@ -4049,10 +4071,8 @@ describe("the switch for notifications", () => {
     await playUntilIn(host, () => inApp)(turnEnded);
     // The list's later change shows only after the page asked for the one of the Turn's end.
     await renamedByHost(host, all, inApp, "After the end");
-    await notificationsSwitchIn(window).click();
-    await expectSwitchShows(window, false);
-    await notificationsSwitchIn(window).click();
-    await expectSwitchShows(window, true);
+    await switchNotificationsIn(window, false);
+    await switchNotificationsIn(window, true);
     shell.showing = Promise.resolve();
     held.resolve();
     const ended = await turnElsewhere(host, app);
@@ -4068,15 +4088,13 @@ describe("the switch for notifications", () => {
       recording: "failing-turn",
     });
     const message = await commands.recordedMessage("failing-turn");
-    await notificationsSwitchIn(window).click();
-    await expectSwitchShows(window, false);
+    await switchNotificationsIn(window, false);
     setInFront(false);
 
     await sendIn(window, message);
     const failed = await playUntil(turnEnded);
     await expect.element(markOfProject(window, "app", "frame.mark.failed")).toBeVisible();
-    await notificationsSwitchIn(window).click();
-    await expectSwitchShows(window, true);
+    await switchNotificationsIn(window, true);
     await sendIn(window, message);
     await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 
@@ -4090,6 +4108,7 @@ describe("the switch for notifications", () => {
     const host = await startHost();
     await askHost(host, (client) => client.ProjectForFolder({ folder: app }));
     const { window } = openWindow();
+    await openSettingsIn(window);
     await expectSwitchShows(window, true);
     setInFront(false);
 
@@ -4119,6 +4138,7 @@ describe("the switch for notifications", () => {
     const host = await startHost();
     await startSessions(host, [app]);
     const { window } = openWindow();
+    await openSettingsIn(window);
     await expectSwitchShows(window, true);
 
     await commands.stopHost(host.url);
@@ -4128,6 +4148,238 @@ describe("the switch for notifications", () => {
       .element(window.getByRole("alert"))
       .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
     await expectSwitchShows(window, true);
+  });
+});
+
+const projectTrustSwitchIn = (
+  window: FrameLocator,
+  title: "frame.settings" | "frame.projectSettings" = "frame.settings",
+) => settingsPageIn(window, title).getByRole("switch", { name: text("settings.projectTrust") });
+
+const projectMenuIn = (window: FrameLocator, project: string) =>
+  sidebarIn(window).getByRole("button", { name: text("frame.projectMenu", { project }) });
+
+const openProjectSettingsIn = async (window: FrameLocator, project: string) => {
+  await projectMenuIn(window, project).click();
+  await window
+    .getByRole("menu", { name: text("frame.projectMenu", { project }) })
+    .getByRole("menuitem", { name: text("frame.projectSettings") })
+    .click();
+  await expect.element(settingsPageIn(window, "frame.projectSettings")).toBeVisible();
+};
+
+const projectTrustAtHost = async (host: RunningHost) => {
+  const head = await askHost(host, (client) => client.OpenBenchSettings().pipe(Stream.runHead));
+  return head._tag === "Some" ? head.value.projectTrust : undefined;
+};
+
+const projectsTrustAtHost = async (host: RunningHost) =>
+  (await listOf(host)).map(({ project }) => [project.folder, project.projectTrust]);
+
+const projectIdOf = async (host: RunningHost, folder: string) =>
+  (await askHost(host, (client) => client.ProjectForFolder({ folder }))).id;
+
+const expectOn = async (shown: Locator, on: boolean) => {
+  if (on) {
+    await expect.element(shown).toBeChecked();
+  } else {
+    await expect.element(shown).not.toBeChecked();
+  }
+};
+
+describe("the Settings page", () => {
+  it("opens with the gear at the foot of the sidebar in the main area, beside the sidebar; its own control leaves it, and so does a click on a Session, the open one too; the foot holds no switch, and a reload does not keep it open", async () => {
+    const host = await startHost();
+    const [first] = await startSessions(host, [app, site]);
+    const { address, reload, window } = openWindow(
+      addressOf(await hostIdOf(host), first?.id ?? ""),
+    );
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    expect(sidebarIn(window).getByRole("switch").query()).toBeNull();
+
+    await openSettingsIn(window);
+    await expect.element(sidebarIn(window)).toBeVisible();
+    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.element(notificationsSwitchIn(window)).toBeVisible();
+    await expect
+      .element(projectTrustSwitchIn(window))
+      .toHaveAccessibleDescription(text("settings.projectTrust.about"));
+    await closeSettingsIn(window);
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+
+    await openSettingsIn(window);
+    await rowOfProject(window, "site").click();
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    expect(settingsPageIn(window).query()).toBeNull();
+    await openSettingsIn(window);
+    await rowOfProject(window, "site").click();
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    expect(settingsPageIn(window).query()).toBeNull();
+
+    await openSettingsIn(window);
+    const shownAt = address();
+    await reload();
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+    expect(settingsPageIn(window).query()).toBeNull();
+    expect(address()).toBe(shownAt);
+  });
+
+  it("switches Project Trust for all Projects off and on, as the Host reports it, also from another Client, and shows it as it was after a reload", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { reload, window } = openWindow();
+    await openSettingsIn(window);
+    await expectOn(projectTrustSwitchIn(window), true);
+
+    await projectTrustSwitchIn(window).click();
+    await expectOn(projectTrustSwitchIn(window), false);
+    await expect.poll(() => projectTrustAtHost(host)).toBe(false);
+    await expectSwitchShows(window, true);
+    await reload();
+    await openSettingsIn(window);
+    await expectOn(projectTrustSwitchIn(window), false);
+    await projectTrustSwitchIn(window).click();
+    await expectOn(projectTrustSwitchIn(window), true);
+    await expect.poll(() => projectTrustAtHost(host)).toBe(true);
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: false }));
+    await expectOn(projectTrustSwitchIn(window), false);
+  });
+
+  it("opens at a Project with Project settings in the menu on its row, with its name and folder; its switch is switched off and on, for that Project alone, shows another Client's change, and is as it was after a reload", async () => {
+    const host = await startHost();
+    await startSessions(host, [app, site]);
+    const { reload, window } = openWindow();
+    const projectPage = settingsPageIn(window, "frame.projectSettings");
+    const switchOfSite = projectTrustSwitchIn(window, "frame.projectSettings");
+
+    await openProjectSettingsIn(window, "site");
+    await expect.element(projectPage.getByRole("heading", { name: "site" })).toBeVisible();
+    await expect.element(projectPage.getByText(site, { exact: true })).toBeVisible();
+    await expect
+      .element(switchOfSite)
+      .toHaveAccessibleDescription(text("settings.projectTrust.ofProject"));
+    await expectOn(switchOfSite, true);
+    await switchOfSite.click();
+    await expectOn(switchOfSite, false);
+    await expect
+      .poll(() => projectsTrustAtHost(host))
+      .toEqual([
+        [app, true],
+        [site, false],
+      ]);
+    await reload();
+    await openProjectSettingsIn(window, "site");
+    await expectOn(switchOfSite, false);
+    await openProjectSettingsIn(window, "app");
+    await expect.element(projectPage.getByRole("heading", { name: "app" })).toBeVisible();
+    await expectOn(projectTrustSwitchIn(window, "frame.projectSettings"), true);
+    await openProjectSettingsIn(window, "site");
+    await switchOfSite.click();
+    await expectOn(switchOfSite, true);
+    await expect
+      .poll(() => projectsTrustAtHost(host))
+      .toEqual([
+        [app, true],
+        [site, true],
+      ]);
+    const siteId = await projectIdOf(host, site);
+    await askHost(host, (client) =>
+      client.ChangeProjectTrust({ projectId: siteId, projectTrust: false }),
+    );
+    await expectOn(switchOfSite, false);
+  });
+
+  it("shows a Project's switch off and locked, with its reason, while Project Trust is off for all Projects, and the Project's own setting once it is on again", async () => {
+    const host = await startHost();
+    await startSessions(host, [app, site]);
+    const siteId = await projectIdOf(host, site);
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: false }));
+    const { window } = openWindow();
+    const shown = projectTrustSwitchIn(window, "frame.projectSettings");
+
+    await openProjectSettingsIn(window, "app");
+    await expectOn(shown, false);
+    await expect.element(shown).toBeDisabled();
+    await expect
+      .element(shown)
+      .toHaveAccessibleDescription(
+        `${text("settings.projectTrust.ofProject")} ${text("settings.projectTrust.locked")}`,
+      );
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: true }));
+    await expectOn(shown, true);
+    await expect.element(shown).toBeEnabled();
+    await expect
+      .element(shown)
+      .toHaveAccessibleDescription(text("settings.projectTrust.ofProject"));
+
+    await askHost(host, (client) =>
+      client.ChangeProjectTrust({ projectId: siteId, projectTrust: false }),
+    );
+    await openProjectSettingsIn(window, "site");
+    await expectOn(shown, false);
+    await expect.element(shown).toBeEnabled();
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: false }));
+    await expect.element(shown).toBeDisabled();
+    await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: true }));
+    await expect.element(shown).toBeEnabled();
+    await expectOn(shown, false);
+  });
+
+  it("opens the menu on a Project's row by keyboard as well, and the row's New Session control still starts and opens a Session, also from the Settings page", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { address, window } = openWindow();
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+
+    projectMenuIn(window, "app").element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(window.getByRole("menuitem", { name: text("frame.projectSettings") }))
+      .toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(settingsPageIn(window, "frame.projectSettings")).toBeVisible();
+
+    const before = sessionIdIn(address());
+    await newSessionIn(window, "app").click();
+    await expect.poll(() => sessionIdIn(address())).not.toBe(before);
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    expect(settingsPageIn(window, "frame.projectSettings").query()).toBeNull();
+    await expect.poll(async () => (await sessionsOf(host))[0]?.sessions.length).toBe(2);
+  });
+
+  it("a change of a Project's switch that does not reach the Host leaves it as it was, and the frame says why", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { window } = openWindow();
+    await openProjectSettingsIn(window, "app");
+    const shown = projectTrustSwitchIn(window, "frame.projectSettings");
+    await expectOn(shown, true);
+
+    await commands.stopHost(host.url);
+    await shown.click();
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+    await expectOn(shown, true);
+  });
+
+  it("a child that throws inside the Settings page shows the soft message of the main area's fault boundary, while the sidebar still lists and opens Sessions", async () => {
+    shell.throwing = ["settingsPage"];
+    const host = await startHost();
+    await startSessions(host, [app, site]);
+    const { window } = openWindow();
+    await expect.element(openProjectIn(window)).toHaveTextContent("site");
+
+    await openSettingsIn(window);
+    await expect.element(window.getByText(text("fault.settingsPage"))).toBeVisible();
+    await expect
+      .element(settingsPageIn(window).getByRole("button", { name: text("fault.retry") }))
+      .toBeVisible();
+    await rowOfProject(window, "app").click();
+
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+    await expect.element(messageBoxIn(window)).toBeVisible();
   });
 });
 

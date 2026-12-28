@@ -5,7 +5,10 @@ import { Database } from "./database/database.ts";
 import { BenchSettings } from "./shapes.ts";
 import type { BenchSettingsChange } from "./shapes.ts";
 
-const SettingsInDatabase = Schema.Struct({ notifications: Schema.Literals([0, 1]) });
+const SettingsInDatabase = Schema.Struct({
+  notifications: Schema.Literals([0, 1]),
+  project_trust: Schema.Literals([0, 1]),
+});
 
 /**
  * DM Bench's own settings, as the Core keeps them, the same for every Client; no device keeps
@@ -37,11 +40,15 @@ export class BenchSettingsStore extends Context.Service<
       const saved = SqlSchema.findOne({
         Request: Schema.Void,
         Result: SettingsInDatabase,
-        execute: () => sql`SELECT notifications FROM bench_settings WHERE id = 1`,
+        execute: () => sql`SELECT notifications, project_trust FROM bench_settings WHERE id = 1`,
       });
       const current = Effect.map(
         saved(),
-        (row) => new BenchSettings({ notifications: row.notifications === 1 }),
+        (row) =>
+          new BenchSettings({
+            notifications: row.notifications === 1,
+            projectTrust: row.project_trust === 1,
+          }),
       ).pipe(Effect.orDie);
 
       const open: Stream.Stream<BenchSettings> = Stream.unwrap(
@@ -61,13 +68,17 @@ export class BenchSettingsStore extends Context.Service<
               const before = yield* current;
               const after = new BenchSettings({
                 notifications: asked.notifications ?? before.notifications,
+                projectTrust: asked.projectTrust ?? before.projectTrust,
               });
-              if (after.notifications === before.notifications) {
+              if (
+                after.notifications === before.notifications &&
+                after.projectTrust === before.projectTrust
+              ) {
                 return;
               }
               yield* Effect.orDie(
-                sql`UPDATE bench_settings SET notifications = ${after.notifications ? 1 : 0}
-                    WHERE id = 1`,
+                sql`UPDATE bench_settings SET notifications = ${after.notifications ? 1 : 0},
+                    project_trust = ${after.projectTrust ? 1 : 0} WHERE id = 1`,
               );
               yield* PubSub.publish(told, after);
             }),

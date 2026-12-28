@@ -171,6 +171,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       before === undefined ? Effect.void : Effect.suspend(() => Fiber.awaitAll(before.seconds)),
     whileTaking: (step) => taking.withPermit(step),
     beside: (capture) => FiberSet.run(running, capture),
+    projectTrustOn: state.projects.projectTrustOn,
     harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
     declared: (report) =>
       taking.withPermit(

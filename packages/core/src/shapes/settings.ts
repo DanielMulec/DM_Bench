@@ -108,11 +108,14 @@ export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand:
    * Whether a Client asks for a system notification when a Turn ends or a Harness Request waits.
    */
   notifications: Schema.Boolean,
+  /** Whether Project Trust is on for all Projects; while it is off, no Project's counts. */
+  projectTrust: Schema.Boolean,
 }) {}
 
 /** A change of DM Bench's own settings; what it does not name stays as it is. */
 export const BenchSettingsChange = Schema.Struct({
   notifications: Schema.optionalKey(Schema.Boolean),
+  projectTrust: Schema.optionalKey(Schema.Boolean),
 });
 export type BenchSettingsChange = typeof BenchSettingsChange.Type;
 

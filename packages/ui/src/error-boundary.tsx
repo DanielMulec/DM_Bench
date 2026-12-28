@@ -17,7 +17,11 @@ const throwsOnPurpose = (surface: string): boolean => {
   return Array.isArray(listed) && listed.includes(surface);
 };
 
-const ThrowsWhenListed = ({ surface }: { readonly surface: string }) => {
+/**
+ * Throws while it draws when a journey lists its surface, for a fault inside a surface rather
+ * than at its boundary.
+ */
+export const ThrowsWhenListed = ({ surface }: { readonly surface: string }) => {
   if (throwsOnPurpose(surface)) {
     throw new Error(`The ${surface} throws on purpose, as a journey asked.`);
   }

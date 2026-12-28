@@ -4,6 +4,7 @@ import type { Database } from "../database/database.ts";
 import {
   BackgroundTask,
   HarnessRequest,
+  Project,
   ProjectId,
   RowTurnEnd,
   Session,
@@ -17,7 +18,14 @@ import {
 } from "../shapes.ts";
 import type { ListChange } from "../shapes.ts";
 
-export const ProjectInDatabase = Schema.Struct({ id: ProjectId, folder: Schema.String });
+export const ProjectInDatabase = Schema.Struct({
+  id: ProjectId,
+  folder: Schema.String,
+  project_trust: Schema.Literals([0, 1]),
+});
+
+export const toProject = (record: typeof ProjectInDatabase.Type) =>
+  new Project({ id: record.id, folder: record.folder, projectTrust: record.project_trust === 1 });
 export const SessionInDatabase = Schema.Struct({
   id: SessionId,
   project_id: ProjectId,

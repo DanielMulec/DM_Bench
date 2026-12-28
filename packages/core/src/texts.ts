@@ -24,10 +24,19 @@ const english = {
   "frame.sessionMenu": "More for {session}",
   "frame.rename": "Rename",
   "frame.renameField": "Title of {session}",
-  "frame.notifications": "Notifications",
-  "frame.notifications.on": "System notifications are on.",
-  "frame.notifications.off":
-    "System notifications are off. The marks in the sidebar still show what happened.",
+  "frame.settings": "Settings",
+  "frame.projectMenu": "More for {project}",
+  "frame.projectSettings": "Project settings",
+  "settings.close": "Close settings",
+  "settings.notifications": "Notifications",
+  "settings.notifications.about":
+    "DM Bench asks the system for a notification when a Turn ends or a Harness Request waits for you while the Window is not in front. Switched off, the marks in the sidebar still show what happened.",
+  "settings.projectTrust": "Project Trust",
+  "settings.projectTrust.about":
+    "Before a Harness starts in a Project's folder, DM Bench records the folder as trusted in that Harness, so that it runs what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records no folder, and what is already recorded stays as it is.",
+  "settings.projectTrust.ofProject":
+    "Before a Harness starts in this Project's folder, DM Bench records the folder as trusted in that Harness, so that it runs what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records nothing for this Project, and what is already recorded stays as it is.",
+  "settings.projectTrust.locked": "Off and locked: Project Trust is off for all Projects.",
   "frame.delete": "Delete",
   "frame.deleteQuestion": "Delete “{session}”?",
   "frame.deleteForGood": "The Session is removed from DM Bench for good.",
@@ -243,6 +252,7 @@ const english = {
   "session.changes.wentOnByItselfUnnamed": "Turn {number}: the Harness went on by itself",
   "fault.sidebar": "The sidebar ran into a problem.",
   "fault.mainArea": "The Session ran into a problem.",
+  "fault.settingsPage": "The Settings page ran into a problem.",
   "fault.diffPanel": "The changes ran into a problem.",
   "fault.taskCard": "This task's work ran into a problem.",
   "fault.goesOn": "The rest of DM Bench keeps working, and a running Turn goes on.",

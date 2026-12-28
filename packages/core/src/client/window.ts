@@ -35,7 +35,7 @@ import {
   nothingHeld,
   stillOpen,
 } from "./held.ts";
-import type { Held, SessionRef } from "./held.ts";
+import type { Held, ProjectRef, SessionRef } from "./held.ts";
 import { noRequestsNotified, Notifier, notificationsFor, sessionTagged } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
@@ -48,7 +48,7 @@ import {
 } from "./window-notifying.ts";
 import type { QueuedNotification, Sighting } from "./window-notifying.ts";
 import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
-import type { Failure, WindowState } from "./window-state.ts";
+import type { Failure, SettingsAt, WindowState } from "./window-state.ts";
 
 export interface Connected {
   readonly client: HostClient;
@@ -82,6 +82,14 @@ export class WindowClient extends Context.Service<
      * Host reports it.
      */
     readonly changeBenchSettings: (change: BenchSettingsChange) => Effect.Effect<void>;
+    /**
+     * Asks the Host to switch Project Trust for one Project, in turn with the changes of DM
+     * Bench's own settings. The list shows the change once the Host reports it.
+     */
+    readonly changeProjectTrust: (project: ProjectRef, on: boolean) => Effect.Effect<void>;
+    /** Opens the Settings page at DM Bench's own settings or at a Project's. */
+    readonly openSettings: (at: SettingsAt) => Effect.Effect<void>;
+    readonly closeSettings: Effect.Effect<void>;
     /** Lets the user pick a folder, and opens a new Session in its Project. */
     readonly pickFolder: Effect.Effect<void>;
     /**
@@ -195,7 +203,15 @@ export class WindowClient extends Context.Service<
               const open = openAtStart(held, hostId, atStart);
               return [
                 [Option.some(open), Option.none()],
-                { _tag: "Connected", hostId, harness, held, open, refusal: Option.none() },
+                {
+                  _tag: "Connected",
+                  hostId,
+                  harness,
+                  held,
+                  open,
+                  settings: Option.none(),
+                  refusal: Option.none(),
+                },
               ];
             },
           );
@@ -282,7 +298,16 @@ export class WindowClient extends Context.Service<
             }
             const held = hold(current.held);
             return Option.isSome(heldSession(held, ref))
-              ? [true, { ...current, held, open: Option.some(ref), refusal: Option.none() }]
+              ? [
+                  true,
+                  {
+                    ...current,
+                    held,
+                    open: Option.some(ref),
+                    settings: Option.none(),
+                    refusal: Option.none(),
+                  },
+                ]
               : [false, { ...current, held }];
           }),
           (shown) => (shown ? Option.some(Option.some(ref)) : Option.none()),
@@ -355,6 +380,16 @@ export class WindowClient extends Context.Service<
       const changeBenchSettings = (change: BenchSettingsChange) =>
         askedInTurn(settingsInTurn, (client) => client.ChangeBenchSettings(change));
 
+      const changeProjectTrust = (project: ProjectRef, on: boolean) =>
+        askedInTurn(settingsInTurn, (client) =>
+          client.ChangeProjectTrust({ projectId: project.projectId, projectTrust: on }),
+        );
+
+      const settingsTo = (settings: Option.Option<SettingsAt>) =>
+        SubscriptionRef.update(state, (current) =>
+          current._tag === "Connected" ? { ...current, settings } : current,
+        );
+
       const openClickedNotification = (tag: string) =>
         oneAtATime.withPermit(
           Effect.flatMap(SubscriptionRef.get(state), (current) =>
@@ -373,6 +408,9 @@ export class WindowClient extends Context.Service<
         inFront,
         benchSettings,
         changeBenchSettings,
+        changeProjectTrust,
+        openSettings: (at) => settingsTo(Option.some(at)),
+        closeSettings: settingsTo(Option.none()),
         pickFolder,
         startSession,
         rename,

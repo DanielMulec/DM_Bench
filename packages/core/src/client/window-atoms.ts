@@ -2,13 +2,14 @@ import { Effect, Layer, Option, Stream, SubscriptionRef } from "effect";
 import { Atom } from "effect/reactivity";
 
 import type { BenchSettings, BenchSettingsChange, ProjectId } from "../shapes.ts";
-import type { SessionRef } from "./held.ts";
+import type { ProjectRef, SessionRef } from "./held.ts";
 import { BrowserStorage } from "./browser-storage.ts";
 import { Notifier } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
 import { WindowClient } from "./window.ts";
 import { connecting } from "./window-state.ts";
+import type { SettingsAt } from "./window-state.ts";
 
 export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
   Layer.provide(Notifier.ofShell),
@@ -52,6 +53,24 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
           Effect.flatMap(WindowClient, (window) => window.changeBenchSettings(change)),
         { concurrent: true },
       ),
+    ),
+    changeProjectTrust: Atom.keepAlive(
+      runtime.fn(
+        ({ on, project }: { readonly project: ProjectRef; readonly on: boolean }) =>
+          Effect.flatMap(WindowClient, (window) => window.changeProjectTrust(project, on)),
+        { concurrent: true },
+      ),
+    ),
+    openSettings: Atom.keepAlive(
+      runtime.fn(
+        (at: SettingsAt) => Effect.flatMap(WindowClient, (window) => window.openSettings(at)),
+        { concurrent: true },
+      ),
+    ),
+    closeSettings: Atom.keepAlive(
+      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.closeSettings), {
+        concurrent: true,
+      }),
     ),
     pickFolder: Atom.keepAlive(
       runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.pickFolder), {

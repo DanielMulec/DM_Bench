@@ -222,6 +222,8 @@ export const startHost = Effect.fn("startHost")(function* (
         TellSessionSeen: ({ endedTurn, sessionId }) => projects.seen(sessionId, endedTurn),
         OpenBenchSettings: () => benchSettings.open,
         ChangeBenchSettings: (change) => benchSettings.change(change),
+        ChangeProjectTrust: ({ projectId, projectTrust }) =>
+          projects.changeProjectTrust(projectId, projectTrust),
         DeleteSession: ({ sessionId }) => sending.delete(sessionId),
         OpenChangedTurns: ({ sessionId }) => records.openChangedTurns(sessionId),
         ChangesOfTurn: ({ sessionId, turnId }) => changeLines(sessionId, turnId),

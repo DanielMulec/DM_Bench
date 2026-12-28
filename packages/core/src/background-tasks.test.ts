@@ -574,26 +574,21 @@ describe("Background Tasks behind the Host's connection", () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayFolder;
         // The DM Bench of the Snapshots knew the first fifteen migrations.
-        const project = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const client = yield* connect(
-              yield* startHost({
-                dataFolder,
-                port: 0,
-                access,
-                modules: [],
-                migrations: coreMigrations.slice(0, 15),
-              }),
-            );
-            return yield* client.ProjectForFolder({ folder });
+        yield* Effect.scoped(
+          startHost({
+            dataFolder,
+            port: 0,
+            access,
+            modules: [],
+            migrations: coreMigrations.slice(0, 15),
           }),
         );
         const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
         const db = new DatabaseSync(join(dataFolder, databaseFileName));
-        db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, ?, 1)").run(
-          sessionId,
-          project.id,
-        );
+        db.prepare("INSERT INTO projects (id, folder) VALUES ('a-project', ?)").run(folder);
+        db.prepare(
+          "INSERT INTO sessions (id, project_id, changed_at) VALUES (?, 'a-project', 1)",
+        ).run(sessionId);
         db.prepare(
           `INSERT INTO harness_conversations (id, session_id, harness, conversation_id)
          VALUES ('a-conversation', ?, 'tasking', NULL)`,
