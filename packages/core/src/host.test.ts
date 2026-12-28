@@ -10,6 +10,7 @@ import {
   Option,
   Queue,
   Redacted,
+  Scope,
   Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
@@ -18,6 +19,7 @@ import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { SqlClient } from "effect/sql";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { request } from "node:http";
 import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -41,6 +43,7 @@ import {
   HarnessRequest,
   HostId,
   HostRpcs,
+  imagesPath,
   OtherKind,
   Permission,
   ProjectAdded,
@@ -120,6 +123,55 @@ const tcpConnects = (address: string, port: number) =>
     });
     socket.once("error", () => resume(Effect.succeed(false)));
     return Effect.sync(() => socket.destroy());
+  });
+
+/**
+ * A bare TCP connection to the Host's port that sends nothing; `endedWith` gives what the Host
+ * sent on it, once the Host has ended it.
+ */
+const silentConnection = Effect.fnUntraced(function* (port: number) {
+  const socket = yield* Effect.acquireRelease(
+    Effect.sync(() => connect({ host: "127.0.0.1", port })),
+    (opened) => Effect.sync(() => opened.destroy()),
+  );
+  let received = "";
+  socket.on("data", (chunk: Buffer) => {
+    received += chunk.toString("latin1");
+  });
+  socket.on("error", () => {});
+  yield* Effect.callback<void>((resume) => {
+    socket.once("connect", () => resume(Effect.void));
+  });
+  return {
+    destroy: Effect.sync(() => socket.destroy()),
+    endedWith: Effect.callback<string>((resume) => {
+      if (socket.closed) {
+        resume(Effect.succeed(received));
+        return;
+      }
+      socket.once("close", () => resume(Effect.succeed(received)));
+    }),
+  };
+});
+
+/**
+ * The status of a preflight request to the images' path on a connection of its own. Once it is
+ * answered, the Host has taken every connection the system queued for it before this one:
+ * `accept` takes the first connection of the queue of pending ones
+ * (https://man7.org/linux/man-pages/man2/accept.2.html).
+ */
+const preflightStatus = (port: number) =>
+  Effect.callback<number>((resume) => {
+    const sent = request(
+      { host: "127.0.0.1", port, method: "OPTIONS", path: imagesPath, agent: false },
+      (response) => {
+        response.resume();
+        response.on("end", () => resume(Effect.succeed(response.statusCode ?? 0)));
+      },
+    );
+    sent.on("error", (error) => resume(Effect.die(error)));
+    sent.end();
+    return Effect.sync(() => sent.destroy());
   });
 
 const nonLoopbackAddresses = Object.values(networkInterfaces())
@@ -1196,6 +1248,28 @@ const sessionSavedBy = (dataFolder: string, migrations: number) =>
 // What the Session is set to, as the first update of its own stream tells it.
 const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+describe("the Host's stop", () => {
+  it.effect(
+    "ends at once a connection that has sent nothing, as Chromium keeps one open after storing images (CI run 52244138478)",
+    () =>
+      Effect.gen(function* () {
+        const run = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(run, Exit.void));
+        const host = yield* hostOn(yield* throwawayDataFolder).pipe(Scope.provide(run));
+        const silent = yield* silentConnection(host.port);
+        assert.strictEqual(yield* preflightStatus(host.port), 204);
+
+        const stopping = yield* Effect.forkDetach(Scope.close(run, Exit.void));
+        yield* Effect.addFinalizer(() => Effect.andThen(silent.destroy, Fiber.await(stopping)));
+        const sent = yield* silent.endedWith;
+        yield* Fiber.join(stopping);
+
+        assert.strictEqual(sent, "");
+        assert.isFalse(yield* tcpConnects("127.0.0.1", host.port));
+      }),
+  );
+});
 
 describe("what a Session is set to", () => {
   it.effect(

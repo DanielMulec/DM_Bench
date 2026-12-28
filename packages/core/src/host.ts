@@ -5,7 +5,6 @@ import { Headers, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
 import { join } from "node:path";
 
 import { BenchSettingsStore } from "./bench-settings.ts";
@@ -14,6 +13,7 @@ import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
 import type { HarnessAdapter } from "./harness-contract.ts";
+import { makeHostHttpServer } from "./host-http-server.ts";
 import { HostIdentity } from "./host-identity.ts";
 import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
 import { Projects } from "./projects.ts";
@@ -268,7 +268,7 @@ export const startHost = Effect.fn("startHost")(function* (
   const { connectionApp } = yield* serveConnection(accessFits).pipe(
     Effect.provideContext(services),
   );
-  const server = yield* NodeHttpServer.make(() => createServer(), {
+  const server = yield* NodeHttpServer.make(makeHostHttpServer, {
     host: loopback,
     port: options.port,
     /* Without client tracking, closing the WebSocket server does not wait for the
