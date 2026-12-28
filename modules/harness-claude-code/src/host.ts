@@ -117,12 +117,26 @@ const runTurn =
           const report = (reports: ReadonlyArray<HarnessReport>) => {
             Queue.offerAllUnsafe(beside, reports);
           };
-          const after = (limit: Duration.Duration, reports: () => ReadonlyArray<HarnessReport>) =>
+          const after = (
+            limit: Duration.Duration,
+            reports: () => ReadonlyArray<HarnessReport>,
+          ): Effect.Effect<void> =>
             Effect.sleep(limit).pipe(
-              Effect.andThen(Effect.sync(() => report(reports()))),
+              Effect.andThen(
+                Effect.suspend(() => {
+                  report(reports());
+                  return timeTheWaitBegun;
+                }),
+              ),
               Effect.forkIn(scope),
               Effect.asVoid,
             );
+          const timeWait = (wait: number) =>
+            after(noticeTurnWithin, () => translation.tasks.waitOver(wait));
+          const timeTheWaitBegun = Effect.suspend(() => {
+            const wait = translation.tasks.takeWaitBegun();
+            return wait === null ? Effect.void : timeWait(wait);
+          });
           const stopTurn = Effect.suspend(() => {
             const stopped = translation.stopped();
             waiting.stopAnswering();
@@ -199,7 +213,7 @@ const runTurn =
             beside: Stream.fromQueue(beside),
             stops,
             started,
-            timeWait: (wait) => after(noticeTurnWithin, () => translation.tasks.waitOver(wait)),
+            timeWait,
             harnessTurnBegan: () => waiting.answerAgain(),
             modeSeen: (mode) => {
               liveMode = mode;

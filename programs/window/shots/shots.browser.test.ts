@@ -1193,12 +1193,23 @@ describe("the Window's states, in Light and Dark", () => {
     const { host, id, opened } = await oneSession(recording, "A subagent, a watch and a workflow");
     await sendTo(host, id, await commands.recordedMessage(recording));
     await playUntil(host, id, (saved) => turnEnded(saved) && openTasks(saved).length === 3);
-    await expect.element(opened.window.getByText(/^Workflow run/u)).toBeVisible();
+    for (const kind of [
+      "session.task.subagent",
+      "session.task.watch",
+      "session.task.workflowRun",
+    ] as const) {
+      await expect
+        .element(opened.window.getByText(new RegExp(`^${text(kind)}`, "u")).first())
+        .toBeVisible();
+    }
     await shoot(opened, "61-background-tasks-of-each-kind-running");
     const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
     const line = dock.getByRole("button").first();
     await line.click();
     await expect.element(line).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .poll(() => opened.doc()?.querySelectorAll("[data-background-task] > svg").length)
+      .toBe(3);
     await userEvent.unhover(line);
     await shoot(opened, "62-background-tasks-of-each-kind-open");
   });
@@ -1233,5 +1244,29 @@ describe("the Window's states, in Light and Dark", () => {
       .toBeVisible();
     await userEvent.unhover(taskRow);
     await shoot(opened, "64-background-workflow-run-reported-back-open");
+  });
+
+  it("a subagent in the background stopped from the card of its request while no Turn runs", async () => {
+    const recording = "background-subagent-request-stopped";
+    const { host, id, opened } = await oneSession(recording, "Write a file after a sleep");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, requestWaiting);
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, (saved) => turnEnded(saved) && requestWaiting(saved));
+    await requestCard(opened)
+      .getByRole("button", { name: text("session.stop") })
+      .click();
+    await playUntil(host, id, (saved) => openTasks(saved).length === 0 && turnEnded(saved));
+    await noRequestCardIn(opened);
+    const taskRow = opened.window
+      .getByRole("region", { name: text("session.items") })
+      .getByRole("button", { name: /^Sleep then write a\.txt/u });
+    await expect
+      .element(taskRow.getByText(text("session.task.stopped"), { exact: true }))
+      .toBeVisible();
+    await taskRow.click();
+    await expect.element(opened.window.getByText("sleep 8", { exact: true })).toBeVisible();
+    await userEvent.unhover(taskRow);
+    await shoot(opened, "65-background-subagent-stopped-from-its-request");
   });
 });

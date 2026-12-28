@@ -12,7 +12,7 @@ import type {
   SessionItemId,
 } from "../shapes.ts";
 import { refuseAnswer } from "./refusals.ts";
-import { holderOfSubagent, turnRuns } from "./open-streams.ts";
+import { taskOfSubagent, turnRuns } from "./open-streams.ts";
 import type { StreamState } from "./open-streams.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -98,13 +98,18 @@ const waitingStream = (
   if (notOfferedBecause !== undefined) {
     return refuseAnswer("answerNotOffered", notOfferedBecause);
   }
-  if (stream === undefined || stream.phase === "ended") {
+  if (stream === undefined) {
     return refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
   }
-  const ofTask = holderOfSubagent(stream, item.subagent)?.id === item.turnId;
+  const ofTask = taskOfSubagent(stream, item.subagent);
+  const ofAnOpenTask =
+    stream.phase === "open" &&
+    ofTask !== undefined &&
+    ofTask.holder.id === item.turnId &&
+    stream.tasks.has(ofTask.task);
   const ofTheTurn =
     turnRuns(stream) && stream.turn.started.id === item.turnId && !stream.turn.stopping;
-  return ofTask || ofTheTurn
+  return ofAnOpenTask || ofTheTurn
     ? Effect.succeed(stream)
     : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
 };

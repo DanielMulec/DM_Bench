@@ -12,6 +12,7 @@ import { AnswerText } from "./answer-text.tsx";
 import { duration } from "./duration.ts";
 import { itemData } from "./item-data.ts";
 import { KindIcon, kindText } from "./task-kind.tsx";
+import { useTaskRowOpen } from "./task-rows-open.tsx";
 
 const StateMark = ({ closing }: { readonly closing: SessionItem["closing"] }) => {
   switch (closing) {
@@ -75,7 +76,7 @@ const EndLine = ({ task }: { readonly task: BackgroundTask }) => {
  * subagent's card: its kind's icon, its title, what kind of work it is and what it does now or,
  * once it ended, how long it ran, and how it stands. Opened, it shows what it was asked, a
  * subagent's own rows (`children`), and the Harness's line at its end, a subagent's report in
- * Markdown.
+ * Markdown; it stays opened when its Turn ends.
  */
 export const TaskRow = ({
   item,
@@ -85,29 +86,34 @@ export const TaskRow = ({
   readonly item: SessionItem;
   readonly task: BackgroundTask;
   readonly children?: ReactNode;
-}) => (
-  <TraceCollapsible
-    {...itemData(item)}
-    data-state={item.closing ?? "running"}
-    className="my-1.5 overflow-hidden rounded-xl border"
-  >
-    <TraceCollapsibleTrigger
-      quietChevron
-      className="flex min-h-12 w-full max-w-none gap-3 rounded-none px-3.5 py-2 text-foreground hover:bg-muted/40 hover:text-foreground"
+}) => {
+  const [open, setOpen] = useTaskRowOpen(item.id);
+  return (
+    <TraceCollapsible
+      {...itemData(item)}
+      open={open}
+      onOpenChange={setOpen}
+      data-state={item.closing ?? "running"}
+      className="my-1.5 overflow-hidden rounded-xl border"
     >
-      <KindIcon kind={task.kind} className="size-4" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{task.title}</span>
-        <span className="block truncate text-xs text-muted-foreground">
-          {secondLine(item, task)}
+      <TraceCollapsibleTrigger
+        quietChevron
+        className="flex min-h-12 w-full max-w-none gap-3 rounded-none px-3.5 py-2 text-foreground hover:bg-muted/40 hover:text-foreground"
+      >
+        <KindIcon kind={task.kind} className="size-4" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm">{task.title}</span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {secondLine(item, task)}
+          </span>
         </span>
-      </span>
-      <StateMark closing={item.closing} />
-    </TraceCollapsibleTrigger>
-    <TraceCollapsibleContent className="m-0 gap-3 border-t border-l-0 px-3.5 py-3">
-      <Output>{task.asked}</Output>
-      {children}
-      <EndLine task={task} />
-    </TraceCollapsibleContent>
-  </TraceCollapsible>
-);
+        <StateMark closing={item.closing} />
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent className="m-0 gap-3 border-t border-l-0 px-3.5 py-3">
+        <Output>{task.asked}</Output>
+        {children}
+        <EndLine task={task} />
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+};

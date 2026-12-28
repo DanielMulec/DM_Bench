@@ -40,6 +40,7 @@ import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { openedAt, SessionColumns } from "./session-columns.tsx";
+import { OpenTaskRows } from "./task-rows-open.tsx";
 import { TodoDock } from "./todo-dock.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
@@ -284,23 +285,25 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     return (
       <SessionColumns head={head} atoms={atoms} harness={harness}>
-        <MessageScroller
-          aria-label={text("session.items")}
-          className="flex-1"
-          contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
-          jumpLabel={text("session.latest")}
-          followKey={`${sendAttempts} ${lastShownRequest ?? ""}`}
-        >
-          {shownSession(record, pending).map((entry) => (
-            <Entry
-              key={entry.id}
-              entry={entry}
-              harness={harness}
-              actions={actions}
-              onShowChanges={(at) => setPanelAt(openedAt(at))}
-            />
-          ))}
-        </MessageScroller>
+        <OpenTaskRows value={atoms.openTaskRows}>
+          <MessageScroller
+            aria-label={text("session.items")}
+            className="flex-1"
+            contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
+            jumpLabel={text("session.latest")}
+            followKey={`${sendAttempts} ${lastShownRequest ?? ""}`}
+          >
+            {shownSession(record, pending).map((entry) => (
+              <Entry
+                key={entry.id}
+                entry={entry}
+                harness={harness}
+                actions={actions}
+                onShowChanges={(at) => setPanelAt(openedAt(at))}
+              />
+            ))}
+          </MessageScroller>
+        </OpenTaskRows>
         <form
           className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
           onSubmit={(event) => {

@@ -4975,20 +4975,23 @@ const subagentToolCallSaved =
     );
 
 describe("a subagent in the background", () => {
-  it("opened, its row shows its own rows as they arrive while no Turn runs; its permission card shows then, Allow lets it go on, and the Turn after it shows behind a line that says a subagent reported back", async () => {
+  it("opened while its Turn runs, its row stays opened as that Turn ends and shows its own rows as they arrive while no Turn runs; its permission card shows then, Allow lets it go on, and the Turn after it shows behind a line that says a subagent reported back", async () => {
     const { all, playUntil, window } = await sessionInWindow({
       recording: backgroundSubagentAsking,
     });
     await sendIn(window, (await commands.recordedMessages(backgroundSubagentAsking))[0] ?? "");
-    await playUntil(turnEnded);
+    const started = await playUntil((saved) => backgroundTaskIn(saved) !== undefined);
+    expect(turnEnded(started)).toBe(false);
     await expect
       .poll(() =>
         taskRowsIn(all).map((row) => [row.state, row.text?.startsWith("Sleep then write a.txt")]),
       )
       .toEqual([["running", true]]);
-    await turnIn(window)
-      .getByRole("button", { name: /^Sleep then write a\.txt/u })
-      .click();
+    const taskRow = turnIn(window).getByRole("button", { name: /^Sleep then write a\.txt/u });
+    await taskRow.click();
+    await expect.element(taskRow).toHaveAttribute("aria-expanded", "true");
+    await playUntil(turnEnded);
+    await expect.element(taskRow).toHaveAttribute("aria-expanded", "true");
 
     await playUntil(subagentToolCallSaved("Bash"));
     await expect.poll(() => subagentsToolCallsIn(all)).toEqual(["Bash"]);
@@ -5076,11 +5079,13 @@ describe("the list of background tasks, with each kind", () => {
         `running | quiet watch | ${text("session.task.watch")} | time | ${stop}`,
         `running | One slow agent | ${text("session.task.workflowRun")} | time | ${stop}`,
       ]);
-    expect(
-      all("[data-background-task] > svg").map((icon) =>
-        [...icon.classList].find((name) => name.startsWith("lucide-")),
-      ),
-    ).toEqual(["lucide-bot", "lucide-eye", "lucide-workflow"]);
+    await expect
+      .poll(() =>
+        all("[data-background-task] > svg").map((icon) =>
+          [...icon.classList].find((name) => name.startsWith("lucide-")),
+        ),
+      )
+      .toEqual(["lucide-bot", "lucide-eye", "lucide-workflow"]);
     for (const [place, title] of [
       "Run sleep 300 then reply done",
       "quiet watch",

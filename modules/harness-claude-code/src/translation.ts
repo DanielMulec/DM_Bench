@@ -33,7 +33,12 @@ const decodeRejectedLimit = Schema.decodeUnknownOption(
 );
 
 const decodeTaskNotice = Schema.decodeUnknownOption(
-  Schema.Struct({ origin: Schema.Struct({ kind: Schema.Literal("task-notification") }) }),
+  Schema.Struct({
+    origin: Schema.Struct({
+      kind: Schema.Literal("task-notification"),
+      runId: Schema.optional(Schema.String),
+    }),
+  }),
 );
 
 /** The kind of Turn that runs on the stream: one the user started, or one Claude Code did. */
@@ -58,6 +63,7 @@ export class Translation {
   /** Claude Code's tasks along the stream, read into Background Tasks. */
   readonly tasks: BackgroundTasks;
   #turn: RunningTurn | null = "user";
+  #openedBy: SessionItemId | null = null;
   #turnsBegun = 1;
   readonly #requests = new OpenRequests(this.#toolCalls);
   #resumed: boolean;
@@ -180,7 +186,20 @@ export class Translation {
 
   #harnessTurnBegan(): ReadonlyArray<HarnessReport> {
     const task = this.tasks.opener();
+    this.#openedBy = task;
     return [{ _tag: "TurnStarted", task }, ...this.#beginTurn("harness")];
+  }
+
+  // Claude Code's result of a Turn it started for a task's notice names that task's run
+  // (`origin.runId`, `background-watch-and-commands.jsonl`; #77).
+  #openerNamedBy(message: ResultMessage): ReadonlyArray<HarnessReport> {
+    const runId = Option.getOrUndefined(decodeTaskNotice(message))?.origin.runId;
+    const task = runId === undefined ? undefined : this.tasks.ofRun(runId);
+    if (this.#turn !== "harness" || task === undefined || task === this.#openedBy) {
+      return [];
+    }
+    this.#openedBy = task;
+    return [{ _tag: "TurnOpenedBy", task }];
   }
 
   /** Whether the user stopped the Turn. */
@@ -268,6 +287,7 @@ export class Translation {
           return [];
         }
         return [
+          ...this.#openerNamedBy(message),
           ...this.#takenWithoutCopy(message),
           ...this.#position.settled(message.subtype === "success" && !message.is_error),
           this.#ended(this.#result(message)),

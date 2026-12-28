@@ -75,16 +75,22 @@ export interface StreamState {
   readonly stopsHanded: Set<SessionItemId>;
   /**
    * The subagents of its Background Tasks, and their own subagents, by the Session Item of the
-   * tool call that started each, with the Turn that holds the task, into which what a subagent
-   * reports is saved, whenever it arrives.
+   * tool call that started each: the task, and the Turn that holds it, into which what a
+   * subagent reports is saved, whenever it arrives.
    */
-  readonly subagents: Map<SessionItemId, StartedTurn>;
+  readonly subagents: Map<SessionItemId, SubagentOfTask>;
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
   /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
   readonly seconds: Array<Fiber.Fiber<void>>;
+}
+
+/** A subagent of a Background Task: the task's Session Item, and the Turn that holds the task. */
+export interface SubagentOfTask {
+  readonly task: SessionItemId;
+  readonly holder: StartedTurn;
 }
 
 /** A Session's open stream, with the fiber that runs it until it has ended. */
@@ -97,14 +103,14 @@ export const turnRuns = ({ turn }: StreamState): boolean =>
   !turn.started.ended() && !turn.started.cutByHost();
 
 /**
- * The Turn that holds the Background Task whose subagent made the Session Item, by the tool
- * call that started that subagent or its parent; undefined for an item of the main agent and
- * of a subagent no Background Task started. Read under the permit of `taking`.
+ * The Background Task whose subagent made the Session Item, with the Turn that holds it, by the
+ * tool call that started that subagent or its parent; undefined for an item of the main agent
+ * and of a subagent no Background Task started. Read under the permit of `taking`.
  */
-export const holderOfSubagent = (
+export const taskOfSubagent = (
   stream: StreamState,
   subagent: ItemReported["subagent"],
-): StartedTurn | undefined =>
+): SubagentOfTask | undefined =>
   subagent === null
     ? undefined
     : (stream.subagents.get(subagent.id) ??
@@ -170,7 +176,7 @@ const noteHolder = (
   }
   const call = task.content._tag === "BackgroundTask" ? task.content.toolCall : null;
   if (holder !== undefined && call !== null) {
-    stream.subagents.set(call, holder);
+    stream.subagents.set(call, { task: task.id, holder });
   }
 };
 
@@ -205,7 +211,8 @@ export interface StreamRun {
  *
  * With the Capability for background tasks, a Background Task is saved into the Turn that holds
  * it, whenever it is reported, and so is what its subagent reports, also after that Turn's end
- * and while another Turn runs; a Turn the Harness started by itself while the stream is open
+ * and while another Turn runs, a Harness Request under `whileTaking`, so that no message is sent
+ * past it; a Turn the Harness started by itself while the stream is open
  * and no Turn runs becomes the stream's Turn. Once the stream has ended, its Background Tasks
  * still open close as cancelled, unless the Host stops, whose next start closes them. A Turn
  * the Harness started by itself while a Turn DM Bench handed it was starting is passed over,
@@ -307,20 +314,22 @@ export const runStream = (
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
     const takeOfSubagent = (report: ItemReported) =>
-      Effect.flatMap(
+      Effect.flatten(
         whileTaking(
-          Effect.sync(() => {
-            const holder = withTasks ? holderOfSubagent(stream, report.subagent) : undefined;
-            if (holder !== undefined && report.subagent !== null) {
-              stream.subagents.set(report.subagent.id, holder);
+          Effect.suspend(() => {
+            const ofTask = withTasks ? taskOfSubagent(stream, report.subagent) : undefined;
+            if (ofTask === undefined || report.subagent === null) {
+              return Effect.succeed(takeOfTurn(report));
             }
-            return holder;
+            stream.subagents.set(report.subagent.id, ofTask);
+            const saved = Effect.uninterruptible(
+              Effect.andThen(ofTask.holder.take(report), ofTask.holder.save),
+            );
+            return report.content._tag === "HarnessRequest"
+              ? Effect.as(saved, Effect.void)
+              : Effect.succeed(saved);
           }),
         ),
-        (holder) =>
-          holder === undefined
-            ? takeOfTurn(report)
-            : Effect.andThen(holder.take(report), holder.save),
       );
     const take = (report: HarnessReport): Effect.Effect<void> => {
       switch (report._tag) {

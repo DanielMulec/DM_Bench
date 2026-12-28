@@ -166,6 +166,7 @@ export default defineConfig({
           "modules/session-view/src/window/session-view.tsx",
           "modules/session-view/src/window/diff-panel.tsx",
           "modules/session-view/src/window/session-columns.tsx",
+          "modules/session-view/src/window/task-rows-open.tsx",
         ],
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },

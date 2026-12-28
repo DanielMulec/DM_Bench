@@ -84,6 +84,11 @@ const RecordArguments = Schema.Struct({
       "--when and --then-stop go with --send-while-running",
   ),
   Schema.makeFilter(
+    ({ stopEachTask, stopTasks }) =>
+      !(stopTasks && stopEachTask) ||
+      "--stop-tasks and --stop-each-task stop the tasks each its own way; give one",
+  ),
+  Schema.makeFilter(
     ({ answerAfter, answers, loseConversation, messages, modeAfterFirst, words }) => {
       if (loseConversation && messages.length < 2) {
         return "--lose-conversation needs a second message, which resumes the lost conversation";

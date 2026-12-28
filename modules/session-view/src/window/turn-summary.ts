@@ -1,16 +1,10 @@
 import { text } from "@dm-bench/core/texts";
-import type { BackgroundTaskKind, HarnessDescription } from "@dm-bench/core/shapes";
+import type { HarnessDescription } from "@dm-bench/core/shapes";
 
 import { workedFor } from "../client.ts";
 import type { ShownTurn } from "../client.ts";
 import { duration } from "./duration.ts";
-
-const reportedBackTexts = {
-  command: "session.reportedBack.command",
-  subagent: "session.reportedBack.subagent",
-  workflowRun: "session.reportedBack.workflowRun",
-  watch: "session.reportedBack.watch",
-} as const satisfies Record<BackgroundTaskKind, string>;
+import { reportedBackText } from "./task-kind.tsx";
 
 /**
  * The line an ended Turn's work folds behind: how long it worked, and for a Turn the Harness
@@ -24,7 +18,7 @@ export const turnSummary = (shown: ShownTurn, harness: HarnessDescription | null
   }
   const opener = shown.openedBy?.content;
   if (opener?._tag === "BackgroundTask") {
-    return text(reportedBackTexts[opener.kind], { duration: worked });
+    return text(reportedBackText(opener.kind), { duration: worked });
   }
   return harness === null
     ? text("session.wentOnByItselfUnnamed", { duration: worked })

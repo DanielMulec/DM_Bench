@@ -226,6 +226,9 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
   const todoListOpen = Atom.keepAlive(Atom.make(false));
   const backgroundTasksOpen = Atom.keepAlive(Atom.make(false));
+  const openTaskRows = Atom.keepAlive(
+    Atom.make<ReadonlySet<SessionItemId>>(new Set<SessionItemId>()),
+  );
   const changeLines = Atom.family((turnId: TurnId) =>
     runtime.atom(
       Effect.flatMap(connection, ({ client }) =>
@@ -249,6 +252,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     panel,
     todoListOpen,
     backgroundTasksOpen,
+    openTaskRows,
     changeLines,
   };
 };
@@ -261,7 +265,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
  * `stopTask` or `stopAllTasks` asked for on this page, until the request that first asked for
  * it fails; a task the Harness has stopped is closed and shows no more. `panel` says where the diff panel stands, and
  * `todoListOpen` and `backgroundTasksOpen` whether the docked todo list and the docked list of
- * Background Tasks are opened, all for the page's life;
+ * Background Tasks are opened, and `openTaskRows` which Background Tasks' rows are, all for the
+ * page's life;
  * `changeLines` asks the Host for a Turn's lines while the panel shows them.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;

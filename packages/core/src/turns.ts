@@ -17,7 +17,7 @@ import type {
   ItemWrite,
   TurnWrite,
 } from "./session-records/changes.ts";
-import { TurnSnapshots, TurnUsage } from "./shapes.ts";
+import { HarnessStarted, TurnSnapshots, TurnUsage } from "./shapes.ts";
 import type {
   ItemClosing,
   SessionId,
@@ -324,12 +324,19 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const subagentOfTaskEnds = (task: ItemWrite) =>
-    Effect.sync(() => {
-      const call = task.closing === null ? null : toolCallOfTask(task);
-      const ended = new Set(call === null ? [] : [call]);
-      closeOpen("interrupted", (open) => isWorkOfSubagentStartedBy(ended, open, items));
-    });
+  const closedWithItsSubagent = (task: ItemWrite) =>
+    saving.withPermit(
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          const call = toolCallOfTask(task);
+          const ended = new Set(call === null ? [] : [call]);
+          closeOpen("interrupted", (open) => isWorkOfSubagentStartedBy(ended, open, items));
+          items.set(task.id, task);
+          changedItems.add(task.id);
+          return saveChanged;
+        }),
+      ),
+    );
 
   const takeItem = (report: ItemReported): Effect.Effect<void> => {
     const item = {
@@ -343,9 +350,20 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     if (report.closing === null && report.content._tag !== "HarnessRequest") {
       return change(item);
     }
-    const saved = Effect.andThen(Effect.andThen(subagentOfTaskEnds(item), change(item)), save);
+    if (report.closing !== null && toolCallOfTask(item) !== null) {
+      return closedWithItsSubagent(item);
+    }
+    const saved = Effect.andThen(change(item), save);
     return approvesPlan(report) ? Effect.andThen(saved, run.planApproved) : saved;
   };
+
+  const openedBy = (task: SessionItemId) =>
+    Effect.sync(() => {
+      if (turn.harnessStarted !== null && turn.harnessStarted.task !== task) {
+        turn = { ...turn, harnessStarted: new HarnessStarted({ task }) };
+        turnChanged = true;
+      }
+    });
 
   const take = (report: TurnReport): Effect.Effect<void> => {
     switch (report._tag) {
@@ -363,6 +381,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       }
       case "ItemReported":
         return takeItem(report);
+      case "TurnOpenedBy":
+        return Effect.andThen(openedBy(report.task), save);
       case "TurnEnded":
         return end(report);
     }

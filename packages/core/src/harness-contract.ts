@@ -266,12 +266,24 @@ interface TurnStarted {
   readonly task: SessionItemId | null;
 }
 
+/**
+ * The Harness told, while a Turn it started by itself runs, which Background Task's end or
+ * notice opened it, by the id of the task's Session Item, as when it did not tell at the Turn's
+ * start. DM Bench takes it only for a Turn the Harness started by itself, which names that task
+ * from then on.
+ */
+interface TurnOpenedBy {
+  readonly _tag: "TurnOpenedBy";
+  readonly task: SessionItemId;
+}
+
 /** What a Harness reports of a Turn that runs on the stream. */
 export type TurnReport =
   | OptionsAnswered
   | ResumePositionMoved
   | MessageTaken
   | ItemReported
+  | TurnOpenedBy
   | TurnEnded;
 
 /**

@@ -65,6 +65,11 @@ export class ToolCalls {
     return reported;
   }
 
+  /** The subagent that made the tool call reported under `id`; undefined for one not registered. */
+  subagentOfCall(id: SessionItemId): SubagentOfItem | null | undefined {
+    return [...this.#byToolUse.values()].find((reported) => reported.id === id)?.subagent;
+  }
+
   /** Settles once the tool call `toolUseId` is registered. */
   awaitRegistration(toolUseId: string): Promise<void> {
     if (this.#byToolUse.has(toolUseId)) {

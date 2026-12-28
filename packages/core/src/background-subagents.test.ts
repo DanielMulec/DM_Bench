@@ -136,6 +136,8 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         return [ended("interrupted")];
       case "AnswerRequest":
         return [request(true), write("completed")];
+      case "StopTask":
+        return [subagentTask("interrupted"), { _tag: "StreamHeld", held: false }];
       default:
         return [];
     }
@@ -332,6 +334,32 @@ describe("a subagent in the background behind the Host's connection", () => {
         assert.isNull(itemOf(working, subagentsCall)?.closing ?? null);
         assert.strictEqual(itemOf(whole, subagentsCall)?.closing, "interrupted");
         assert.strictEqual(itemOf(whole, subagentsCall)?.turnId, whole.turns[0]?.id);
+      }),
+  );
+
+  it.effect(
+    "Stop on its request while a later Turn runs stops the task, closes its request and its work as interrupted, and the Turn runs on",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* harnessWithASubagent();
+        const { client, sessionId } = yield* withASecondTurnRunning(harness);
+        yield* Queue.offer(harness.control, "works");
+        yield* Queue.offer(harness.control, "asks");
+        yield* until(client, sessionId, (whole) => itemOf(whole, subagentsRequest) !== undefined);
+        yield* client.StopBackgroundTask({ sessionId, itemId: task });
+        const whole = yield* until(
+          client,
+          sessionId,
+          (now) => itemOf(now, task)?.closing === "interrupted",
+        );
+
+        assert.strictEqual(itemOf(whole, subagentsRequest)?.closing, "interrupted");
+        assert.strictEqual(itemOf(whole, subagentsCall)?.closing, "interrupted");
+        assert.isNull(whole.turns[1]?.end ?? null);
+        assert.deepStrictEqual(
+          harness.noted.filter((input) => input.startsWith("Stop")),
+          ["StopTask"],
+        );
       }),
   );
 });

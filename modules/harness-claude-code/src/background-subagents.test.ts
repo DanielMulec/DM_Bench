@@ -342,15 +342,22 @@ const bothCommandsEndingAtOnce: PlaybackOptions = {
   },
 };
 
-/** The recording with the watch marked by Claude Code as no activity of its own (`ambient`). */
-const withTheWatchAmbient: PlaybackOptions = {
+/**
+ * The recording with the watch marked by Claude Code as no activity of its own (`ambient`), in
+ * the set of live tasks alone or also where it started.
+ */
+const withTheWatchAmbient = (where: "inTheLiveSet" | "alsoAtItsStart"): PlaybackOptions => ({
   edit: (lines) => {
     const [, , watch = ""] = recordedTaskIds(watchAndCommands);
     return lines.map((line): Played => {
       if (!("out" in line) || line.out.type !== "system") {
         return line;
       }
-      if (line.out.subtype === "task_started" && line.out.task_id === watch) {
+      if (
+        where === "alsoAtItsStart" &&
+        line.out.subtype === "task_started" &&
+        line.out.task_id === watch
+      ) {
         return { ...line, out: { ...line.out, ambient: true } };
       }
       if (line.out.subtype === "background_tasks_changed") {
@@ -362,14 +369,59 @@ const withTheWatchAmbient: PlaybackOptions = {
       return line;
     });
   },
+});
+
+/**
+ * The recording up to the empty set of live tasks inside Claude Code's Turn for the first
+ * command, which then never ends: the Agent SDK delivers nothing more and does not answer an
+ * interrupt.
+ */
+const silentAfterTheLastTaskLeft = (sdk: Playback): AgentSdk => ({
+  ...sdk,
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => ({ ...running, interrupt: Effect.void })),
+});
+
+const upToTheLastTaskLeaving: PlaybackOptions = {
+  edit: (lines) =>
+    lines.slice(0, lines.findLastIndex((line) => isOut(line, "background_tasks_changed")) + 1),
+  waitsAtItsEnd: true,
 };
 
 describe("a watch, a workflow run and commands in the background in the Claude Code Harness Adapter", () => {
   it.effect(
-    "a task Claude Code marks as no activity of its own is not reported, and its tool call stays a tool call",
+    "when the last task left while Claude Code's own Turn ran and that Turn ends at the stop's limit, the wait for a next Turn still ends the process",
     () =>
       Effect.gen(function* () {
-        const playback = replayRecording(watchAndCommands, withTheWatchAmbient);
+        const playback = replayRecording(watchAndCommands, upToTheLastTaskLeaving);
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, silentAfterTheLastTaskLeft(playback)),
+        );
+        const sessionId = yield* startSession(client, watchAndCommands);
+        yield* sendTheFirst(client, sessionId, watchAndCommands);
+        const running = yield* playUntil(
+          client,
+          sessionId,
+          (now) => now.turns.length === 3 && tasksIn(now).every((task) => task.closing !== null),
+        );
+        yield* client.StopTurn({ sessionId });
+        const stopped = yield* playUntil(client, sessionId, turnsEnded(3));
+        const atTheStop = playback.queries();
+        yield* TestClock.adjust("11 seconds");
+        const queries = yield* queriesOnceEnded(client, playback, 1);
+
+        assert.isNull(running.turns[2]?.end ?? null);
+        assert.strictEqual(stopped.turns[2]?.end?.reason, "interrupted");
+        assert.deepStrictEqual(atTheStop, { started: 1, ended: 0 });
+        assert.deepStrictEqual(queries, { started: 1, ended: 1 });
+      }),
+  );
+
+  it.effect.each(["inTheLiveSet", "alsoAtItsStart"] as const)(
+    "a task Claude Code marks as no activity of its own (%s) is not reported, and its tool call stays a tool call",
+    (where) =>
+      Effect.gen(function* () {
+        const playback = replayRecording(watchAndCommands, withTheWatchAmbient(where));
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, watchAndCommands);
         yield* sendTheFirst(client, sessionId, watchAndCommands);
@@ -417,7 +469,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
   );
 
   it.effect(
-    "two commands that end in the same moment each close as completed, and each Turn Claude Code starts after them is saved once",
+    "two commands that end in the same moment each close as completed, and each Turn Claude Code starts after them is saved once, naming the command its result names",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(watchAndCommands, bothCommandsEndingAtOnce);
@@ -436,9 +488,10 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         assert.strictEqual(whole.turns.length, 4);
         assert.strictEqual(new Set(whole.turns.map((turn) => turn.id)).size, 4);
         assert.isTrue(whole.turns.every((turn) => turn.end?.reason === "completed"));
+        const [firstCommand, secondCommand] = tasksIn(held);
         assert.deepStrictEqual(
           whole.turns.slice(2).map((turn) => turn.harnessStarted?.task ?? null),
-          [null, null],
+          [present(firstCommand).id, present(secondCommand).id],
         );
         assert.deepStrictEqual(queries, { started: 1, ended: 1 });
       }),

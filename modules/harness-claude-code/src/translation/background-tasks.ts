@@ -10,6 +10,7 @@ import type { ToolCalls } from "./tool-calls.ts";
 const TaskStarted = Schema.Struct({
   subtype: Schema.Literal("task_started"),
   task_id: Schema.String,
+  run_id: Schema.optional(Schema.String),
   tool_use_id: Schema.optional(Schema.String),
   description: Schema.String,
   is_backgrounded: Schema.optional(Schema.Boolean),
@@ -138,6 +139,8 @@ export class BackgroundTasks {
   readonly #now: () => number;
   readonly #seen = new Map<string, SeenTask>();
   readonly #subagentsInBackground = new Set<SessionItemId>();
+  readonly #runs = new Map<string, SessionItemId>();
+  readonly #ambient = new Set<string>();
   #live: ReadonlySet<string> = new Set();
   #noticesOwed = 0;
   #turnRuns = true;
@@ -163,13 +166,20 @@ export class BackgroundTasks {
    * through a subagent of its own.
    */
   inBackground(subagent: SubagentOfItem | null): boolean {
-    if (subagent === null) {
-      return false;
+    const passed = new Set<SessionItemId>();
+    for (let at = subagent; at !== null && at !== undefined && !passed.has(at.id);) {
+      if (this.#subagentsInBackground.has(at.id)) {
+        return true;
+      }
+      passed.add(at.id);
+      at = this.#toolCalls.subagentOfCall(at.id) ?? null;
     }
-    if (subagent.parent !== null && this.#subagentsInBackground.has(subagent.parent)) {
-      this.#subagentsInBackground.add(subagent.id);
-    }
-    return this.#subagentsInBackground.has(subagent.id);
+    return false;
+  }
+
+  /** The Background Task of the run of a task of Claude Code's, by Claude Code's id of the run. */
+  ofRun(runId: string): SessionItemId | undefined {
+    return this.#runs.get(runId);
   }
 
   /** The reports of one message of Claude Code's about its tasks. */
@@ -197,11 +207,21 @@ export class BackgroundTasks {
     const call =
       message.tool_use_id === undefined ? undefined : this.#toolCalls.get(message.tool_use_id);
     const kind = call === undefined ? null : kindOf(message.task_type, call.call.tool);
-    if (message.ambient === true || call === undefined || kind === null || call.subagent !== null) {
+    if (
+      message.ambient === true ||
+      this.#ambient.has(message.task_id) ||
+      call === undefined ||
+      kind === null ||
+      call.subagent !== null
+    ) {
       return [];
     }
+    const id = taskItemId(conversation, message.task_id);
+    if (message.run_id !== undefined) {
+      this.#runs.set(message.run_id, id);
+    }
     this.#seen.set(message.task_id, {
-      id: taskItemId(conversation, message.task_id),
+      id,
       background: backgroundFromStart(kind, message.is_backgrounded),
       content: new BackgroundTask({
         kind,
@@ -274,6 +294,11 @@ export class BackgroundTasks {
 
   #liveChanged(message: typeof LiveTasks.Type): ReadonlyArray<HarnessReport> {
     const before = this.#live;
+    for (const task of message.tasks) {
+      if (task.ambient === true) {
+        this.#ambient.add(task.task_id);
+      }
+    }
     this.#live = new Set(
       message.tasks.flatMap((task) => (task.ambient === true ? [] : [task.task_id])),
     );

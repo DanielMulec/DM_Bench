@@ -29,7 +29,7 @@ export class WaitingRequests {
     {
       readonly offers: (answer: RequestAnswer) => boolean;
       readonly settle: (answer: RequestAnswer | null) => void;
-      readonly inBackground: boolean;
+      readonly inBackground: () => boolean;
     }
   >();
   readonly #ended = Promise.withResolvers<void>();
@@ -38,14 +38,14 @@ export class WaitingRequests {
 
   /**
    * The user's answer, one the request offers, or null when Claude Code no longer waits for one;
-   * `inBackground` tells whether a subagent in the background asked. A second wait under the
-   * same id gives up the first.
+   * `inBackground` tells whether a subagent in the background asked, as it stands when an answer
+   * comes. A second wait under the same id gives up the first.
    */
   wait(
     id: SessionItemId,
     offers: (answer: RequestAnswer) => boolean,
     signal: AbortSignal,
-    inBackground = false,
+    inBackground: () => boolean = () => false,
   ): Promise<RequestAnswer | null> {
     const { promise, resolve } = Promise.withResolvers<RequestAnswer | null>();
     this.#waiting.get(id)?.settle(null);
@@ -93,7 +93,7 @@ export class WaitingRequests {
   takes(id: SessionItemId, answer: RequestAnswer): boolean {
     const waiting = this.#waiting.get(id);
     return (
-      (this.#answerable || (waiting?.inBackground === true && !this.#over)) &&
+      (this.#answerable || (waiting?.inBackground() === true && !this.#over)) &&
       waiting?.offers(answer) === true
     );
   }
@@ -195,7 +195,7 @@ export const answerRequests =
       opened.item.id,
       (given) => takesKindOf(opened.request, given),
       signal,
-      translation.inBackground(opened.item.subagent),
+      () => translation.inBackground(opened.item.subagent),
     );
     report(opened.item);
     const answer = await waited;
