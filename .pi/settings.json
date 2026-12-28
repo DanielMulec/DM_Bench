@@ -7,10 +7,14 @@
     "agentOverrides": {
       "reviewer": {
         "model": "openai/gpt-6.2-sol",
-        "thinking": "high"
+        "thinking": "medium"
       },
       "worker": {
         "model": "anthropic/claude-opus-5-5"
+      },
+      "spec-parity-reviewer": {
+        "model": "deepseek/deepseek-flash",
+        "thinking": "max"
       }
     },
     "modelScope": {
@@ -21,7 +25,8 @@
         "anthropic/claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-opus-5-5",
-        "openai/*"
+        "openai/*",
+        "deepseek/deepseek-flash"
       ]
     },
     "worktreeSetupHook": "./scripts/setup-worktree.sh",

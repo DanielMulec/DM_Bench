@@ -12,6 +12,10 @@ The five default triage labels, each named after its role. See `docs/agents/tria
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### Reference parity
+
+Where T3 Code or Orca shows how a thing is done, DM Bench does it that way, and nothing overrules that. Read `docs/agents/reference-parity.md` before writing a spec, tickets or a proposal, before changing the Harness Contract, and on finding DM Bench doing what neither app does.
+
 ## Working in the code
 
 - **A new Git worktree:** run `pnpm install` in it before any work. It fetches the pinned Node and installs the Git hooks, and without it Git runs no hook there.
@@ -37,7 +41,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - **Background only:** every subagent runs in the background, also when a skill launches it, so Daniel and the launching agent can keep talking. The exception is a skill that itself says foreground, as `/code-review` does for its two sub-agents.
 - **No waiting on another pane in the foreground:** when the session Daniel talks to messages an agent in another Herdr pane, it never runs a `herdr` command that waits for that agent (`herdr … --wait`, `herdr agent wait`, `herdr agent attach`, `herdr pane wait-output`). Send, return to Daniel, and read the reply in a later short call. `docs/agents/subagents.md`, "Stay available to Daniel", has the way.
 - **Permissions and babysitting:** subagents run with every permission and never wait on Daniel. The launching agent checks each running child every 5 minutes with `scripts/babysit.sh` and sees its goal through to a delivered result. Read `docs/agents/subagents.md` before launching, and when a child stalls.
-- **Code review:** every sub-agent the `code-review` skill spawns runs on `openai/gpt-6.2-sol` at `high`, also when `/implement` or `/implement-spec` invokes the skill.
+- **Code review:** every sub-agent the `code-review` skill spawns runs on `openai/gpt-6.2-sol` at `medium`, also when `/implement` or `/implement-spec` invokes the skill.
+- **Spec parity review:** every session that writes a spec with `/to-spec` launches the `spec-parity-reviewer` agent on the draft before publishing. It runs on `deepseek/deepseek-flash` at `max`. Daniel, or his Proxy, gets the findings after each round and decides on fixes and on a further round. `docs/agents/reference-parity.md` has when and with what.
 - **Read first, run for the rest:** how T3 Code, Orca or a harness behaves is read in the code under `references/`. A background subagent runs the app only for what the code cannot answer well enough for the decision at hand. A behaviour claim taken only from docs or code is reported as "not run". Read `docs/agents/experiments.md` before launching a run.
 
 ## Local reference material
