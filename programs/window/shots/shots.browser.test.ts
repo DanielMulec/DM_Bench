@@ -11,6 +11,8 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
+import { dataCarrying, pngOfSize } from "../test-support/files.ts";
+import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
 
 declare module "vite-plus/test/browser" {
@@ -1428,26 +1430,134 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "80-image-not-attached");
   });
 
-  it("an image attached while a Turn runs, which the message box holds until the Turn has ended", async () => {
-    const { host, id, opened } = await oneSession("message-into-turn", "Two messages, one Turn");
-    const [first = ""] = await commands.recordedMessages("message-into-turn");
+  it("a picked file of a wrong type and one past 10 MiB, each with its reason above the message box", async () => {
+    const { opened } = await oneSession("image-described", "Tests for the scripts and a docs site");
+    pickFiles(opened, [
+      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
+      { name: "pytest-run.png", base64: await drawnPicture(640, 400, "#16a34a") },
+    ]);
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored", "Stored"]);
+
+    dropFiles(opened, [
+      { name: "release-notes.pdf", bytes: new TextEncoder().encode("%PDF-1.7 release notes") },
+      { name: "full-page-capture.png", bytes: pngOfSize(10 * 1024 * 1024 + 1) },
+    ]);
+
+    await expect
+      .element(opened.window.getByText(/^release-notes\.pdf is not attached/u))
+      .toBeVisible();
+    await expect
+      .element(opened.window.getByText(/^full-page-capture\.png is not attached/u))
+      .toBeVisible();
+    await shoot(opened, "87-image-refused-type-and-size");
+  });
+
+  it("a 21st image, and images past 80 MiB together, each with its reason above the message box", async () => {
+    const { opened } = await oneSession("image-described", "Tests for the scripts and a docs site");
+    const picture = await drawnPicture(320, 200, "#2563eb");
+    pickFiles(
+      opened,
+      Array.from({ length: 20 }, (_, place) => ({
+        name: `step-${String(place + 1).padStart(2, "0")}.png`,
+        base64: picture,
+      })),
+    );
+    await expect.poll(() => thumbnailStates(opened)).toHaveLength(20);
+    await expect
+      .poll(() => thumbnailStates(opened).every((state) => state === "Stored"))
+      .toBe(true);
+
+    pasteFiles(opened, [{ name: "step-21.png", bytes: bytesOf(picture) }]);
+
+    await expect.element(opened.window.getByText(/^step-21\.png is not attached/u)).toBeVisible();
+    await shoot(opened, "88-image-refused-21st");
+
+    const { opened: large } = await oneSession("image-described", "Scans of the delivery notes");
+    const scan = pngOfSize(10 * 1024 * 1024, bytesOf(await drawnPicture(640, 400, "#16a34a")));
+    dropFiles(
+      large,
+      Array.from({ length: 8 }, (_, place) => ({ name: `scan-${place + 1}.png`, bytes: scan })),
+    );
+    await expect
+      .poll(() => thumbnailStates(large), { timeout: 60_000 })
+      .toEqual(Array.from({ length: 8 }, () => "Stored"));
+    pickFiles(large, [{ name: "scan-9.png", base64: picture }]);
+    await expect.element(large.window.getByText(/^scan-9\.png is not attached/u)).toBeVisible();
+    await shoot(large, "89-image-refused-together");
+  });
+
+  it("a pasted image refused where the Harness takes no images, with why above the message box", async () => {
+    const host = await startHost({ recording: "image-described", withoutCapabilities: true });
+    const id = await startSession(host, app, "image-described");
+    await rename(host, id, "Tests for the scripts and a docs site");
+    const opened = openWindow(await addressOf(host, id));
+    await expect
+      .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
+      .toBeVisible();
+
+    pasteFiles(opened, [
+      { name: "check-records-output.png", bytes: bytesOf(await drawnPicture(640, 400, "#2563eb")) },
+    ]);
+
+    await expect
+      .element(opened.window.getByText(/^check-records-output\.png is not attached/u))
+      .toBeVisible();
+    await shoot(opened, "90-image-refused-without-images");
+  });
+
+  it("a dropped file refused while a permission waits, with why above the request card", async () => {
+    const { host, id, opened } = await oneSession("permission-allowed", "Write the notes file");
+    await sendTo(host, id, await commands.recordedMessage("permission-allowed"));
+    await playUntil(host, id, requestWaiting);
+    await expect.element(requestCard(opened)).toBeVisible();
+
+    dropFiles(opened, [
+      { name: "release-notes.pdf", bytes: new TextEncoder().encode("%PDF-1.7 release notes") },
+    ]);
+
+    await expect
+      .element(opened.window.getByText(/^release-notes\.pdf is not attached/u))
+      .toBeVisible();
+    await shoot(opened, "94-image-refused-above-request-card");
+  });
+
+  it("an image attached while a Turn runs, with Send and Stop, then sent into the Turn, shown above its message in the Turn's work, and the Turn's answer", async () => {
+    const recording = "image-into-turn";
+    const { host, id, opened } = await oneSession(recording, "What the checker printed");
+    const [first = "", second = ""] = await commands.recordedMessages(recording);
     await sendTo(host, id, first);
     await playUntil(host, id, toolCallRunning);
     await expect
       .element(opened.window.getByRole("button", { name: text("session.stop") }))
       .toBeVisible();
 
-    pickFiles(opened, [
-      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
-    ]);
+    const [image] = await commands.recordedImages(recording);
+    pickFiles(opened, [{ name: "red-circle.png", base64: image?.base64 ?? "" }]);
     await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
-    await opened.window
-      .getByRole("textbox", { name: text("session.messageBox") })
-      .fill("This is what the checker printed");
+    const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
+    await box.fill(second);
     await expect
-      .element(opened.window.getByText(text("session.imagesWhileTurnRuns")))
+      .element(opened.window.getByRole("button", { name: text("session.send") }))
+      .toBeEnabled();
+    await shoot(opened, "91-image-attached-while-turn-runs");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => thumbnailStates(opened)).toEqual([]);
+    await expect
+      .poll(
+        () =>
+          opened
+            .doc()
+            ?.querySelector<HTMLImageElement>("[data-kind=UserMessage] img[data-image-id]")
+            ?.naturalWidth,
+      )
+      .toBeGreaterThan(0);
+    await shoot(opened, "92-image-sent-into-running-turn");
+
+    await playUntil(host, id, turnEnded);
+    await expect
+      .element(opened.window.getByText(/A solid red circle on a white background\./u))
       .toBeVisible();
-    await shoot(opened, "83-images-held-while-turn-runs");
+    await shoot(opened, "93-image-sent-into-turn-answered");
   });
 
   it("an image of a user's message on its way from the Host, and one the Host no longer has", async () => {
@@ -1648,12 +1758,35 @@ const pickFiles = (
   if (picker === null || picker === undefined) {
     throw new Error("The page has no file picker.");
   }
-  const picked = new DataTransfer();
-  for (const { base64, name } of files) {
-    picked.items.add(new File([bytesOf(base64)], name, { type: "image/png" }));
-  }
-  picker.files = picked.files;
+  picker.files = dataCarrying(
+    files.map(({ base64, name }) => ({ name, bytes: bytesOf(base64), type: "image/png" })),
+  ).files;
   picker.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+/** Pastes the files into the message box, as the system's paste of a screenshot does. */
+const pasteFiles = ({ doc }: OpenedWindow, files: ReadonlyArray<FileHanded>) => {
+  doc()
+    ?.querySelector(`textarea[aria-label="${text("session.messageBox")}"]`)
+    ?.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: dataCarrying(files),
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+};
+
+/** Drops the files onto the Session's items in the main area, as a drag from the Finder does. */
+const dropFiles = ({ doc }: OpenedWindow, files: ReadonlyArray<FileHanded>) => {
+  const data = dataCarrying(files);
+  const target = doc()?.querySelector(`[aria-label="${text("session.items")}"]`);
+  target?.dispatchEvent(
+    new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }),
+  );
+  target?.dispatchEvent(
+    new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }),
+  );
 };
 
 const thumbnailStates = ({ doc }: OpenedWindow) =>

@@ -168,6 +168,7 @@ export default defineConfig({
           "modules/session-view/src/client/session-atoms.ts",
           "modules/session-view/src/client/attached-images.ts",
           "modules/session-view/src/window/message-images.tsx",
+          "modules/session-view/src/window/image-intake.tsx",
           "modules/session-view/src/window/session-view.tsx",
           "modules/session-view/src/window/diff-panel.tsx",
           "modules/session-view/src/window/session-columns.tsx",

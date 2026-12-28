@@ -47,7 +47,7 @@ describe("the prompt of a Turn", () => {
 
   it("hands a message of images alone as its image blocks alone, and a message without images as its text", async () => {
     const prompt = promptOf({ id: first, text: " ", images: [{ type: "image/png", bytes: png }] });
-    prompt.handIn({ id: second, text: "And this." });
+    prompt.handIn({ id: second, text: "And this.", images: [] });
     prompt.end();
 
     const read = await allOf(prompt.read());
@@ -63,6 +63,32 @@ describe("the prompt of a Turn", () => {
     ]);
   });
 
+  it("hands a message sent in while the Turn runs with its images as image blocks before its text", async () => {
+    const prompt = promptOf({ id: first, text: "Run the checker.", images: [] });
+    prompt.handIn({
+      id: second,
+      text: "This is what it printed.",
+      images: [{ type: "image/png", bytes: png }],
+    });
+    prompt.end();
+
+    const read = await allOf(prompt.read());
+
+    expect(read.map((message) => [message.uuid, message.message.content])).toEqual([
+      [first, "Run the checker."],
+      [
+        second,
+        [
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoBAgM=" },
+          },
+          { type: "text", text: "This is what it printed." },
+        ],
+      ],
+    ]);
+  });
+
   it("hands every message again to a reading started before Claude Code started, and keeps none once it has", async () => {
     const prompt = promptOf({
       id: first,
@@ -75,7 +101,7 @@ describe("the prompt of a Turn", () => {
     const again = prompt.read();
     const handedAgain = await again.next();
     prompt.claudeCodeStarted();
-    prompt.handIn({ id: second, text: "Next." });
+    prompt.handIn({ id: second, text: "Next.", images: [] });
     const next = await again.next();
     prompt.end();
 

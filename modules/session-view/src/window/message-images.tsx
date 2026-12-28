@@ -5,11 +5,15 @@ import type { ImageId, StoredImage } from "@dm-bench/core/shapes";
 import { TriangleAlertIcon } from "@dm-bench/ui/icons";
 import type { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
+import { createContext, useContext } from "react";
 
 import { notStoredText } from "./image-texts.ts";
 
 /** The address of a stored image in the page's own memory while it is shown, read from the Host. */
 export type ImageAt = (id: ImageId) => Atom.Atom<AsyncResult.AsyncResult<string, ImageFailure>>;
+
+/** How the shown Session reads its messages' images from the Host, for each message wherever it stands. */
+export const MessageImageReader = createContext<ImageAt | null>(null);
 
 const MessageImage = ({
   image,
@@ -50,16 +54,15 @@ const MessageImage = ({
 };
 
 /**
- * The images of a user's message, as Variant A draws them above its bubble: each up to 14 rem
- * high, read from the Host while it is shown.
+ * The images of a user's message, one that started its Turn or one sent into it, as Variant A
+ * draws them above its bubble: each up to 14 rem high, read from the Host while it is shown,
+ * as `MessageImageReader` reads them; none where nothing reads them.
  */
-export const MessageImages = ({
-  images,
-  imageAt,
-}: {
-  readonly images: ReadonlyArray<StoredImage>;
-  readonly imageAt: ImageAt;
-}) =>
-  images.map((image, place) => (
-    <MessageImage key={image.id} image={image} number={place + 1} imageAt={imageAt} />
-  ));
+export const MessageImages = ({ images }: { readonly images: ReadonlyArray<StoredImage> }) => {
+  const imageAt = useContext(MessageImageReader);
+  return imageAt === null
+    ? null
+    : images.map((image, place) => (
+        <MessageImage key={image.id} image={image} number={place + 1} imageAt={imageAt} />
+      ));
+};

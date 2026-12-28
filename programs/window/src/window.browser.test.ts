@@ -18,6 +18,8 @@ import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
+import { dataCarrying, pngOfSize } from "../test-support/files.ts";
+import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
 
 declare module "vite-plus/test/browser" {
@@ -5426,11 +5428,7 @@ describe("the fault boundary of a Background Task's card", () => {
 const imageDescribed = "image-described";
 const imageAlone = "image-alone";
 
-interface ImageFile {
-  readonly name: string;
-  readonly type: string;
-  readonly bytes: Uint8Array<ArrayBuffer>;
-}
+type ImageFile = FileHanded & { readonly type: string };
 
 /** The images of the recording's first message, as files the user would pick. */
 const imageFilesOf = async (recording: string): Promise<ReadonlyArray<ImageFile>> =>
@@ -5446,11 +5444,7 @@ const pickFiles = (view: Window | null, files: ReadonlyArray<ImageFile>) => {
   if (picker === null || picker === undefined) {
     throw new Error("The page has no file picker.");
   }
-  const picked = new DataTransfer();
-  for (const { bytes, name, type } of files) {
-    picked.items.add(new File([bytes], name, { type }));
-  }
-  picker.files = picked.files;
+  picker.files = dataCarrying(files).files;
   picker.dispatchEvent(new Event("change", { bubbles: true }));
 };
 
@@ -5660,5 +5654,270 @@ describe("images", () => {
 
     await expect.element(messageBoxIn(window)).toBeVisible();
     await expect.poll(() => attachButtonIn(window).query()).toBeNull();
+  });
+});
+
+const imageIntoTurn = "image-into-turn";
+
+/** Pastes into the message box as the system's paste does; whether the page took it in place of the paste. */
+const pasteInto = (view: Window | null, data: DataTransfer) => {
+  const box = view?.document.querySelector<HTMLTextAreaElement>(
+    `textarea[aria-label="${text("session.messageBox")}"]`,
+  );
+  if (box === null || box === undefined || view === null) {
+    throw new Error("The page has no message box.");
+  }
+  const paste = new ClipboardEvent("paste", {
+    clipboardData: data,
+    bubbles: true,
+    cancelable: true,
+  });
+  box.dispatchEvent(paste);
+  return paste.defaultPrevented;
+};
+
+/**
+ * Drags the files over the element and drops them there, as a drag from the Finder does;
+ * whether the page let the drop happen there, and whether it took the drop in place of opening
+ * the files.
+ */
+const dropOnto = (view: Window | null, target: Element | null | undefined, data: DataTransfer) => {
+  if (view === null || target === null || target === undefined) {
+    throw new Error("The page has no such place to drop onto.");
+  }
+  const over = new DragEvent("dragover", {
+    dataTransfer: data,
+    bubbles: true,
+    cancelable: true,
+  });
+  target.dispatchEvent(over);
+  const drop = new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true });
+  target.dispatchEvent(drop);
+  return { allowed: over.defaultPrevented, taken: drop.defaultPrevented };
+};
+
+const pngFileOfSize = (name: string, size: number): ImageFile => ({
+  name,
+  type: "image/png",
+  bytes: pngOfSize(size),
+});
+
+const notAttachedText = (
+  name: string,
+  reason:
+    | "session.image.typeNotTaken"
+    | "session.image.tooLarge"
+    | "session.image.tooMany"
+    | "session.image.tooLargeTogether"
+    | "session.image.imagesNotTaken",
+) => text("session.image.notAttached", { name, reason: text(reason) });
+
+const theCircle = async (recording = imageDescribed) => {
+  const [circle] = await imageFilesOf(recording);
+  if (circle === undefined) {
+    throw new Error("The recording holds no image.");
+  }
+  return circle;
+};
+
+describe("images by paste and by drop", () => {
+  it("attaches an image pasted into the message box in place of the paste, and leaves the text of a paste to the page, which pastes it as before, also beside an image", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+    const circle = await theCircle();
+
+    const textTaken = pasteInto(view(), dataCarrying([], "Just words."));
+    const imageTaken = pasteInto(view(), dataCarrying([circle]));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    const bothTaken = pasteInto(
+      view(),
+      dataCarrying([{ ...circle, name: "beside.png" }], "Words beside it."),
+    );
+
+    expect(textTaken).toBe(false);
+    expect(imageTaken).toBe(true);
+    expect(bothTaken).toBe(false);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+  });
+
+  it("says why a dropped file is not attached above the request card that stands in the message box's place", async () => {
+    const { playUntil, view, window } = await sessionInWindow({ recording: permissionAllowed });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await playUntil(requestWaiting);
+    await expect.element(requestCardIn(window)).toBeVisible();
+
+    const dropped = dropOnto(
+      view(),
+      view()?.document.querySelector(`[aria-label="${text("session.items")}"]`),
+      dataCarrying([
+        { name: "notes.png", type: "image/png", bytes: new TextEncoder().encode("Just words.") },
+      ]),
+    );
+
+    expect(dropped.taken).toBe(true);
+    await expect
+      .element(window.getByText(notAttachedText("notes.png", "session.image.typeNotTaken")))
+      .toBeVisible();
+    await expect.element(requestCardIn(window)).toBeVisible();
+  });
+
+  it("attaches image files dropped onto the main area, onto the Session's items and onto the message box, and the page opens none of them in its place", async () => {
+    const { view } = await sessionInWindow({ recording: imageDescribed });
+    const circle = await theCircle();
+    const doc = view()?.document;
+
+    const onItems = dropOnto(
+      view(),
+      doc?.querySelector(`[aria-label="${text("session.items")}"]`),
+      dataCarrying([circle]),
+    );
+    const onBox = dropOnto(
+      view(),
+      doc?.querySelector(`textarea[aria-label="${text("session.messageBox")}"]`),
+      dataCarrying([{ ...circle, name: "second.png" }]),
+    );
+    const ofText = dropOnto(
+      view(),
+      doc?.querySelector(`[aria-label="${text("session.items")}"]`),
+      dataCarrying([], "Just words."),
+    );
+
+    expect(onItems).toEqual({ allowed: true, taken: true });
+    expect(onBox).toEqual({ allowed: true, taken: true });
+    expect(ofText).toEqual({ allowed: false, taken: false });
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+  });
+
+  it("refuses a pasted and a dropped image where the Harness takes no images, with why above the message box", async () => {
+    const { view, window } = await sessionInWindow({ withoutCapabilities: true });
+    const circle = await theCircle();
+
+    pasteInto(view(), dataCarrying([circle]));
+    await expect
+      .element(window.getByText(notAttachedText(circle.name, "session.image.imagesNotTaken")))
+      .toBeVisible();
+    const dropped = dropOnto(
+      view(),
+      view()?.document.querySelector(`[aria-label="${text("session.items")}"]`),
+      dataCarrying([{ ...circle, name: "dropped.png" }]),
+    );
+
+    expect(dropped.taken).toBe(true);
+    await expect
+      .element(window.getByText(notAttachedText("dropped.png", "session.image.imagesNotTaken")))
+      .toBeVisible();
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+  });
+});
+
+describe("the refusals of a file, above the message box", () => {
+  it("refuses a file of a wrong type and one past 10 MiB, each with its reason, and attaches neither", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+
+    pickFiles(view(), [
+      { name: "notes.png", type: "image/png", bytes: new TextEncoder().encode("Just words.") },
+      pngFileOfSize("huge.png", 10 * 1024 * 1024 + 1),
+    ]);
+
+    await expect
+      .element(window.getByText(notAttachedText("notes.png", "session.image.typeNotTaken")))
+      .toBeVisible();
+    await expect
+      .element(window.getByText(notAttachedText("huge.png", "session.image.tooLarge")))
+      .toBeVisible();
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+  });
+
+  it("refuses a 21st image, and images past 80 MiB together, each with its reason, and attaches neither", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+    const circle = await theCircle();
+    holdStoring(view(), "wait");
+
+    pickFiles(
+      view(),
+      Array.from({ length: 20 }, (_, place) => ({ ...circle, name: `picture-${place + 1}.png` })),
+    );
+    await expect.poll(() => thumbnailsIn(view()).length).toBe(20);
+    pasteInto(view(), dataCarrying([{ ...circle, name: "picture-21.png" }]));
+
+    await expect
+      .element(window.getByText(notAttachedText("picture-21.png", "session.image.tooMany")))
+      .toBeVisible();
+    await expect.poll(() => thumbnailsIn(view())).toHaveLength(20);
+
+    const { view: second, window: secondWindow } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    holdStoring(second(), "wait");
+    pickFiles(
+      second(),
+      Array.from({ length: 8 }, (_, place) =>
+        pngFileOfSize(`large-${place + 1}.png`, 10 * 1024 * 1024),
+      ),
+    );
+    await expect.poll(() => thumbnailsIn(second()).length).toBe(8);
+    pickFiles(second(), [circle]);
+
+    await expect
+      .element(
+        secondWindow.getByText(notAttachedText(circle.name, "session.image.tooLargeTogether")),
+      )
+      .toBeVisible();
+    await expect.poll(() => thumbnailsIn(second())).toHaveLength(8);
+  });
+});
+
+describe("attached images and the Session", () => {
+  it("keeps the attached images with the Session across a switch to another Session and back", async () => {
+    const { address, host, sessionId, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    const circle = await theCircle();
+    const attachedIn = sessionId();
+    await startSessions(host, [site]);
+    pickFiles(view(), [circle]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+
+    await rowOfProject(window, "site").click();
+    await expect.poll(() => sessionIdIn(address())).not.toBe(attachedIn);
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+    await rowOfProject(window, "app").click();
+
+    await expect.poll(() => sessionIdIn(address())).toBe(attachedIn);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.element(window.getByRole("img", { name: circle.name })).toBeVisible();
+  });
+
+  it("sends an image into a running Turn as text goes in, shows it with its message, and the Model's answer to it", async () => {
+    const { all, playUntil, view, window } = await sessionInWindow({ recording: imageIntoTurn });
+    const [first = "", second = ""] = await commands.recordedMessages(imageIntoTurn);
+    await sendIn(window, first);
+    await playUntil(toolRunning);
+    await expect.element(window.getByRole("button", { name: text("session.stop") })).toBeVisible();
+
+    pickFiles(view(), await imageFilesOf(imageIntoTurn));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+    await sendIn(window, second);
+
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+    const saved = await playUntil(turnEnded);
+    const messages = userMessagesIn(saved);
+    expect(saved.turns).toHaveLength(1);
+    expect(
+      messages.map((item) =>
+        item.content._tag === "UserMessage"
+          ? [item.turnId, item.content.images.map(({ type }) => type)]
+          : undefined,
+      ),
+    ).toEqual([
+      [saved.turns[0]?.id, []],
+      [saved.turns[0]?.id, ["image/png"]],
+    ]);
+    await expect.poll(() => messageImagesIn(view()).length).toBe(1);
+    await expect.poll(() => all("[data-kind=UserMessage] [data-slot=bubble]")).toHaveLength(2);
+    await expect
+      .element(regionIn(window).getByText(/A solid red circle on a white background\./u))
+      .toBeVisible();
   });
 });

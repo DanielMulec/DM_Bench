@@ -26,7 +26,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop] [--image-while-running <file>]…] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -76,15 +76,16 @@ const RecordArguments = Schema.Struct({
   sendWhileRunning: Schema.optional(Schema.String),
   when: Schema.optional(Schema.Literals(["tool", "answer"])),
   thenStop: Schema.Boolean,
+  imagesWhileRunning: Schema.Array(Schema.String),
   awaitTitle: Schema.Boolean,
   awaitBackground: Schema.Boolean,
   images: Schema.Array(Schema.String),
 }).check(
   Schema.makeFilter(
-    ({ sendWhileRunning, thenStop, when }) =>
+    ({ imagesWhileRunning, sendWhileRunning, thenStop, when }) =>
       sendWhileRunning !== undefined ||
-      (when === undefined && !thenStop) ||
-      "--when and --then-stop go with --send-while-running",
+      (when === undefined && !thenStop && imagesWhileRunning.length === 0) ||
+      "--when, --then-stop and --image-while-running go with --send-while-running",
   ),
   Schema.makeFilter(
     ({ stopEachTask, stopTasks }) =>
@@ -129,6 +130,7 @@ const readArguments = Effect.try(() =>
       "send-while-running": { type: "string" },
       when: { type: "string" },
       "then-stop": { type: "boolean", default: false },
+      "image-while-running": { type: "string", multiple: true, default: [] },
       "await-title": { type: "boolean", default: false },
       "await-background": { type: "boolean", default: false },
       image: { type: "string", multiple: true, default: [] },
@@ -159,6 +161,7 @@ const readArguments = Effect.try(() =>
       sendWhileRunning: values["send-while-running"],
       when: values.when,
       thenStop: values["then-stop"],
+      imagesWhileRunning: values["image-while-running"],
       awaitTitle: values["await-title"],
       awaitBackground: values["await-background"],
       images: values.image,
@@ -167,14 +170,20 @@ const readArguments = Effect.try(() =>
   Effect.mapError(() => new Usage({ message: usage })),
 );
 
-const sentIntoOf = (
-  text: string | undefined,
-  when: "tool" | "answer" | undefined,
-  thenStop: boolean,
-): JourneyOptions["sendWhileRunning"] =>
-  text === undefined
+const sentIntoOf = (sent: {
+  readonly text: string | undefined;
+  readonly when: "tool" | "answer" | undefined;
+  readonly thenStop: boolean;
+  readonly images: ReadonlyArray<string>;
+}): JourneyOptions["sendWhileRunning"] =>
+  sent.text === undefined
     ? undefined
-    : { text, when: when === "answer" ? "answerStreams" : "toolRuns", thenStop };
+    : {
+        text: sent.text,
+        when: sent.when === "answer" ? "answerStreams" : "toolRuns",
+        thenStop: sent.thenStop,
+        ...(sent.images.length === 0 ? null : { images: sent.images }),
+      };
 
 const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
   sentInto === undefined
@@ -184,6 +193,9 @@ const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
           message: sentInto.text,
           once: sentInto.when === "toolRuns" ? "a tool call ran" : "the answer streamed",
           ...(sentInto.thenStop === true ? { thenStopped: true } : null),
+          ...(sentInto.images === undefined
+            ? null
+            : { images: sentInto.images.map((file) => basename(file)) }),
         },
       };
 
@@ -251,6 +263,7 @@ const program = Effect.gen(function* () {
     awaitBackground,
     awaitTitle,
     images,
+    imagesWhileRunning,
     loseConversation,
     messages,
     model,
@@ -269,7 +282,12 @@ const program = Effect.gen(function* () {
     when,
     words,
   } = yield* readArguments;
-  const sentInto = sentIntoOf(sendWhileRunning, when, thenStop);
+  const sentInto = sentIntoOf({
+    text: sendWhileRunning,
+    when,
+    thenStop,
+    images: imagesWhileRunning,
+  });
   const picks = picksOf({ model, effort: thinking });
   process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
   const entries: Array<Entry> = [];

@@ -30,6 +30,7 @@ import type { WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 import { CompactionLine } from "./compaction-line.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
+import { MessageImages } from "./message-images.tsx";
 import { DecisionView } from "./decision.tsx";
 import { itemData } from "./item-data.ts";
 import { TaskRow } from "./task-row.tsx";
@@ -348,7 +349,10 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
   }
 };
 
-/** A message the user sent into the Turn, as a bubble where it was sent, with a line that says so. */
+/**
+ * A message the user sent into the Turn, as a bubble where it was sent, with its images above
+ * it and a line that says so.
+ */
 export const SentInto = ({
   item,
   caption,
@@ -357,7 +361,12 @@ export const SentInto = ({
   readonly caption: string;
 }) =>
   item.content._tag === "UserMessage" ? (
-    <Bubble id={item.id} state={bubbleStateOf(item.closing)} sentInto={caption}>
+    <Bubble
+      id={item.id}
+      state={bubbleStateOf(item.closing)}
+      sentInto={caption}
+      images={<MessageImages images={item.content.images} />}
+    >
       {item.content.text}
     </Bubble>
   ) : null;

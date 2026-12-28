@@ -14,6 +14,7 @@ import { HarnessStarted, SessionSettings, TurnId, UserMessage } from "../shapes.
 import type { SessionId, SessionItemId } from "../shapes.ts";
 import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
+import { handedOf, storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { nameWhenQuiet, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
@@ -251,7 +252,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     content: new UserMessage({
       text: message.text,
       sentBy: windowAccess,
-      images: images.map(({ stored }) => stored),
+      images: storedOf(images),
     }),
   };
   const saved = yield* records
@@ -266,7 +267,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     message: {
       id: message.itemId,
       text: message.text,
-      images: images.map(({ handed }) => handed),
+      images: handedOf(images),
     },
     title,
     permissionMode: setTo.permissionMode,

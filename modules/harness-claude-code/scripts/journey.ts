@@ -150,8 +150,8 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       const host = yield* hostOn;
       const client = yield* connectToHost({ url: host.url, access });
       const hostImages = hostImagesOf({ url: host.url, access });
-      const imagesOf = (index: number) =>
-        Effect.forEach(index === 0 ? (options.images ?? []) : [], (file) =>
+      const storeImages = (files: ReadonlyArray<string>) =>
+        Effect.forEach(files, (file) =>
           Effect.map(
             hostImages.store(new Uint8Array(readFileSync(file))),
             (stored): string => stored.id,
@@ -199,7 +199,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
                   awaitTitle: rows.awaitTitle(),
                 }),
           ),
-        imagesOf,
+        storeImages,
       );
       if (options.awaitTitle === true) {
         yield* rows.awaitTitle();

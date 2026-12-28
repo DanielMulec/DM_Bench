@@ -742,10 +742,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 31);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.30`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 31, which knew no images sent into a running Turn",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.31",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 32);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.31`,
         );
       }),
   );

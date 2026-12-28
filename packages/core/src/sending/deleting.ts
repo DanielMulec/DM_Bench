@@ -1,6 +1,6 @@
 import { Effect, Fiber, FiberSet, Option } from "effect";
 
-import type { SessionId } from "../shapes.ts";
+import type { ImageId, SessionId } from "../shapes.ts";
 import { endStream, keepWhileRunning, stopGrace, stopOnce } from "./open-streams.ts";
 import type { OpenStream } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
@@ -38,11 +38,23 @@ const removeOnceStopped = (
         "The deleted Session's Harness Adapter did not stop what it ran in time; the Session is removed all the same.",
       );
     }
+    const files = yield* state.images.namedIn(sessionId);
     yield* Effect.uninterruptible(
       Effect.andThen(state.records.remove(sessionId), state.settings.gone(sessionId)),
     );
-    yield* state.snapshots.removeSnapshotsOf(folder, sessionId);
+    yield* removeWhatTheDeletedSessionLeftOutsideItsRecords(state, sessionId, folder, files);
   });
+
+const removeWhatTheDeletedSessionLeftOutsideItsRecords = (
+  state: SendingState,
+  sessionId: SessionId,
+  folder: string,
+  files: ReadonlyArray<ImageId>,
+) =>
+  Effect.andThen(
+    state.snapshots.removeSnapshotsOf(folder, sessionId),
+    state.images.removeUnnamed(files),
+  );
 
 const beginDelete = (state: SendingState, sessionId: SessionId) =>
   state.taking.withPermit(

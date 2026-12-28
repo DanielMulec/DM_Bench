@@ -4,9 +4,6 @@ import { Buffer } from "node:buffer";
 
 import { isUuid } from "./uuid.ts";
 
-/** A message handed to Claude Code: a Turn's, or one sent into a running Turn, which has no images. */
-type HandedMessage = Pick<TurnMessage, "id" | "text"> & Partial<Pick<TurnMessage, "images">>;
-
 // Claude works best when images come before text
 // (https://platform.claude.com/docs/en/build-with-claude/vision).
 const imageBlockOf = ({ bytes, type }: MessageImage) => ({
@@ -18,8 +15,8 @@ const imageBlockOf = ({ bytes, type }: MessageImage) => ({
   },
 });
 
-const contentOf = (message: HandedMessage): SDKUserMessage["message"]["content"] => {
-  const images = message.images ?? [];
+const contentOf = (message: TurnMessage): SDKUserMessage["message"]["content"] => {
+  const { images } = message;
   if (images.length === 0) {
     return message.text;
   }
@@ -27,7 +24,7 @@ const contentOf = (message: HandedMessage): SDKUserMessage["message"]["content"]
   return [...images.map(imageBlockOf), ...text];
 };
 
-const userMessageOf = (message: HandedMessage): SDKUserMessage => ({
+const userMessageOf = (message: TurnMessage): SDKUserMessage => ({
   type: "user",
   message: { role: "user", content: contentOf(message) },
   parent_tool_use_id: null,
@@ -44,7 +41,7 @@ const userMessageOf = (message: HandedMessage): SDKUserMessage => ({
  * over, and so no image's bytes. Each message goes in under its id, which Claude Code takes only
  * in the form of a UUID, as a Client makes it (#48).
  */
-export const promptOf = (first: HandedMessage) => {
+export const promptOf = (first: TurnMessage) => {
   const handed: Array<SDKUserMessage | undefined> = [userMessageOf(first)];
   let ended = false;
   let settled = false;
@@ -82,7 +79,7 @@ export const promptOf = (first: HandedMessage) => {
   }
   return {
     read: reader,
-    handIn: (message: HandedMessage) => {
+    handIn: (message: TurnMessage) => {
       handed.push(userMessageOf(message));
       wake();
     },

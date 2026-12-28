@@ -243,7 +243,7 @@ export const sendEach = Effect.fnUntraced(function* (
   ) => Effect.Effect<void, NoConversationNamed | PlatformError.PlatformError>,
   inWorkingFolder: () => ReadonlyArray<string>,
   betweenTurns: (conversationId: string | null) => Effect.Effect<void>,
-  imagesOf: (index: number) => Effect.Effect<ReadonlyArray<string>>,
+  storeImages: (files: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>,
 ) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -289,7 +289,7 @@ export const sendEach = Effect.fnUntraced(function* (
     }
     const messageId = SessionItemId.make(randomUUID());
     messageIds.push(messageId);
-    const images = yield* imagesOf(index);
+    const images = yield* storeImages(index === 0 ? (options.images ?? []) : []);
     yield* client.SendMessage({ sessionId, itemId: messageId, text, images });
     const last = index === messages.length - 1;
     const stopTurn = stopsTheTurn(options, index, last);
@@ -312,7 +312,12 @@ export const sendEach = Effect.fnUntraced(function* (
       }
       if (sendInto.when === "toolRuns" ? holds("ToolCall", true) : answering()) {
         sentIntoId = SessionItemId.make(randomUUID());
-        yield* client.SendMessage({ sessionId, itemId: sentIntoId, text: sendInto.text });
+        yield* client.SendMessage({
+          sessionId,
+          itemId: sentIntoId,
+          text: sendInto.text,
+          images: yield* storeImages(sendInto.images ?? []),
+        });
       }
     });
     const stopWhenDue = Effect.fnUntraced(function* () {

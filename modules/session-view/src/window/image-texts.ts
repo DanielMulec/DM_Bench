@@ -23,6 +23,7 @@ export const notStoredText = (why: NotStored): string => {
 
 const refusalTexts = {
   ...notStoredTexts,
+  imagesNotTaken: "session.image.imagesNotTaken",
   tooMany: "session.image.tooMany",
   tooLargeTogether: "session.image.tooLargeTogether",
   unreadable: "session.image.unreadable",

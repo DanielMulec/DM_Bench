@@ -201,9 +201,11 @@ export {
  * Harness Adapter declares in a Session's Working Folder, version 30 the images of a message:
  * storing an image and reading one over HTTP on the same port, the images a message names and
  * a user's message holds, the Capability for them, and the refusals of a message for them, version 31 the compaction as a kind of Session Item and
- * the refusal of a message that starts with a command DM Bench holds back.
+ * the refusal of a message that starts with a command DM Bench holds back, version 32 the
+ * images of a message sent into a running Turn, and the refusals of a message for an image
+ * whose bytes are no longer of the type it was stored as or pass 10 MiB.
  */
-export const connectionVersion = 31;
+export const connectionVersion = 32;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

@@ -76,11 +76,14 @@ export const recordedSettings = (
   return { permissionMode, plan, picks };
 };
 
-/** The images of the recording's first message: each one's type and its bytes in base64. */
+/**
+ * The images of the recording's first message that has any, as a message sent into a running
+ * Turn can be: each one's type and its bytes in base64.
+ */
 export const recordedImages = (
   recording: string,
 ): ReadonlyArray<{ readonly type: string; readonly base64: string }> =>
-  recordedImagesOf(recording)[0] ?? [];
+  recordedImagesOf(recording).find((images) => images.length > 0) ?? [];
 
 /** The message the user sent in the recording's first Turn. */
 export const recordedMessage = (recording: string): string => recordedMessages(recording)[0] ?? "";

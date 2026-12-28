@@ -36,12 +36,13 @@ import type {
   PanelOpening,
   ShownEntry,
 } from "../client.ts";
+import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
 import { BackgroundDock } from "./background-dock.tsx";
+import { BoxNotices } from "./box-notices.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
-import { MessageImages } from "./message-images.tsx";
-import type { ImageAt } from "./message-images.tsx";
+import { MessageImageReader, MessageImages } from "./message-images.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { openedAt, SessionColumns } from "./session-columns.tsx";
 import { useSlashMenu } from "./slash-menu.tsx";
@@ -54,20 +55,18 @@ const Entry = ({
   entry,
   harness,
   actions,
-  imageAt,
   onShowChanges,
 }: {
   readonly entry: ShownEntry;
   readonly harness: MainViewProps["harness"];
   readonly actions: NoticeActions;
-  readonly imageAt: ImageAt;
   readonly onShowChanges: (at: PanelOpening) => void;
 }) =>
   entry._tag === "Message" ? (
     <Bubble
       id={entry.id}
       state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}
-      images={<MessageImages images={entry.images} imageAt={imageAt} />}
+      images={<MessageImages images={entry.images} />}
     >
       {entry.text}
     </Bubble>
@@ -129,7 +128,6 @@ const failureOrNotReached = <E,>(
 
 const heldBecause = (
   draft: string,
-  withImages: boolean,
   running: boolean,
   harness: MainViewProps["harness"],
 ): string | undefined => {
@@ -138,9 +136,6 @@ const heldBecause = (
   }
   if (harness?.capabilities.includes("messageWhileTurnRuns") !== true) {
     return text("session.turnRunning");
-  }
-  if (withImages) {
-    return text("session.imagesWhileTurnRuns");
   }
   return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
 };
@@ -172,8 +167,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
     const [draft, setDraft] = useAtom(atoms.draft);
     const attached = useAtomValue(atoms.attached);
-    const refusedFiles = useAtomValue(atoms.refusedFiles);
-    const attach = useAtomSet(atoms.attach);
+    const refusals = useAtomValue(atoms.refusedFiles).map(refusedFileText);
+    const intake = useImageIntake(atoms, harness);
     const removeAttached = useAtomSet(atoms.removeAttached);
     const checkingFiles = useAtomValue(atoms.checkingFiles);
     const imagesReady = storedImagesOf(attached)._tag === "Some" && checkingFiles === 0;
@@ -186,7 +181,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
-    const held = heldBecause(draft, attached.length > 0, running, harness);
+    const held = heldBecause(draft, running, harness);
     const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
     const request = waiting[0];
@@ -314,85 +309,92 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
 
     return (
-      <SessionColumns head={head} atoms={atoms} harness={harness}>
-        <OpenTaskRows value={atoms.openTaskRows}>
-          <MessageScroller
-            aria-label={text("session.items")}
-            className="flex-1"
-            contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
-            jumpLabel={text("session.latest")}
-            followKey={`${sendAttempts} ${lastShownRequest ?? ""}`}
+      <ImageDropArea onDrop={intake.take}>
+        <SessionColumns head={head} atoms={atoms} harness={harness}>
+          <OpenTaskRows value={atoms.openTaskRows}>
+            <MessageImageReader value={atoms.image}>
+              <MessageScroller
+                aria-label={text("session.items")}
+                className="flex-1"
+                contentClassName="mx-auto flex w-full max-w-[46rem] flex-col gap-1 px-4 pt-3 pb-8 max-md:px-3"
+                jumpLabel={text("session.latest")}
+                followKey={`${sendAttempts} ${lastShownRequest ?? ""}`}
+              >
+                {shownSession(record, pending).map((entry) => (
+                  <Entry
+                    key={entry.id}
+                    entry={entry}
+                    harness={harness}
+                    actions={actions}
+                    onShowChanges={(at) => setPanelAt(openedAt(at))}
+                  />
+                ))}
+              </MessageScroller>
+            </MessageImageReader>
+          </OpenTaskRows>
+          <form
+            className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (requestOnTheCard === undefined) {
+                void submit();
+              }
+            }}
           >
-            {shownSession(record, pending).map((entry) => (
-              <Entry
-                key={entry.id}
-                entry={entry}
+            {failed === undefined ? null : (
+              <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
+                <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                {failedRequestText(failed)}
+              </p>
+            )}
+            {requestOnTheCard !== undefined ? (
+              <>
+                <BoxNotices notices={refusals} />
+                <div className="flex flex-col">
+                  {docked}
+                  <RequestCard
+                    key={requestOnTheCard.item.id}
+                    item={requestOnTheCard.item}
+                    request={requestOnTheCard.asked}
+                    subagentTask={
+                      requestOnTheCard.item.subagent === null
+                        ? null
+                        : subagentTask(record, requestOnTheCard.item)
+                    }
+                    waiting={waiting.length}
+                    busy={busyRequest === requestOnTheCard.item.id}
+                    onAnswer={(given) => void answer(requestOnTheCard.item, given)}
+                    onStop={() => void stopFrom(requestOnTheCard.item)}
+                  />
+                </div>
+              </>
+            ) : (
+              <MessageBox
+                docked={docked}
                 harness={harness}
-                actions={actions}
-                imageAt={atoms.image}
-                onShowChanges={(at) => setPanelAt(openedAt(at))}
+                draft={draft}
+                held={held}
+                heldBack={heldBack}
+                slashMenu={slashMenu}
+                attached={attached}
+                imagesReady={imagesReady}
+                notices={refusals}
+                onAttach={intake.take}
+                onPaste={intake.onPaste}
+                onRemoveAttached={removeAttached}
+                onDraft={setDraft}
+                onKeyDown={onKeyDown}
+                running={running}
+                tasksOpen={openTasks.length > 0}
+                onStop={() => void stop("NotStopped", stopTurn)}
+                settings={settings}
+                settling={settingsChangesUnderway > 0}
+                onSettings={(change) => void changeSettings(change)}
               />
-            ))}
-          </MessageScroller>
-        </OpenTaskRows>
-        <form
-          className="mx-auto flex w-full max-w-[46rem] shrink-0 flex-col gap-2 px-4 pb-3 max-md:px-2 max-md:pb-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (requestOnTheCard === undefined) {
-              void submit();
-            }
-          }}
-        >
-          {failed === undefined ? null : (
-            <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
-              <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-              {failedRequestText(failed)}
-            </p>
-          )}
-          {requestOnTheCard !== undefined ? (
-            <div className="flex flex-col">
-              {docked}
-              <RequestCard
-                key={requestOnTheCard.item.id}
-                item={requestOnTheCard.item}
-                request={requestOnTheCard.asked}
-                subagentTask={
-                  requestOnTheCard.item.subagent === null
-                    ? null
-                    : subagentTask(record, requestOnTheCard.item)
-                }
-                waiting={waiting.length}
-                busy={busyRequest === requestOnTheCard.item.id}
-                onAnswer={(given) => void answer(requestOnTheCard.item, given)}
-                onStop={() => void stopFrom(requestOnTheCard.item)}
-              />
-            </div>
-          ) : (
-            <MessageBox
-              docked={docked}
-              harness={harness}
-              draft={draft}
-              held={held}
-              heldBack={heldBack}
-              slashMenu={slashMenu}
-              attached={attached}
-              imagesReady={imagesReady}
-              notices={refusedFiles.map(refusedFileText)}
-              onAttach={attach}
-              onRemoveAttached={removeAttached}
-              onDraft={setDraft}
-              onKeyDown={onKeyDown}
-              running={running}
-              tasksOpen={openTasks.length > 0}
-              onStop={() => void stop("NotStopped", stopTurn)}
-              settings={settings}
-              settling={settingsChangesUnderway > 0}
-              onSettings={(change) => void changeSettings(change)}
-            />
-          )}
-        </form>
-      </SessionColumns>
+            )}
+          </form>
+        </SessionColumns>
+      </ImageDropArea>
     );
   };
 

@@ -132,15 +132,16 @@ interface AnswerRequest {
 
 /**
  * The user sent a further message while the Turn runs, which DM Bench saved open as a Session
- * Item of the Turn under the id its Client made. The Harness Adapter hands it to the Harness
- * under that id, with no priority of its own, also when the Harness has just reported the end
+ * Item of the Turn under the id its Client made, with its text and its images as a Turn's message
+ * has them. The Harness Adapter hands it to the Harness under that id, its images before its
+ * text as for a Turn's message, with no priority of its own, also when the Harness has just reported the end
  * of its work, as the Harness takes it next; it reports the message taken once the Harness
  * took it. DM Bench hands it over only where the Harness Adapter declares the Capability, and
  * never a second time.
  */
 interface SendMessage {
   readonly _tag: "SendMessage";
-  readonly message: { readonly id: SessionItemId; readonly text: string };
+  readonly message: TurnMessage;
 }
 
 /**

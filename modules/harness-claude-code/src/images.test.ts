@@ -32,6 +32,7 @@ import type { Entry } from "./recordings.ts";
 const access = Redacted.make("the-windows-access-for-this-test");
 const described = "image-described";
 const alone = "image-alone";
+const intoTurn = "image-into-turn";
 const folder = "/Users/someone/code/app";
 
 const throwawayFolder = Effect.gen(function* () {
@@ -168,6 +169,66 @@ describe("a message with an image, through Claude Code", () => {
           message?.content._tag === "UserMessage" ? message.content.text : null,
           "",
         );
+      }),
+  );
+
+  it.effect(
+    "sent into a running Turn is saved in that Turn with the image's id, type and size, handed to Claude Code as an image block before its text, and described by the Model",
+    () =>
+      Effect.gen(function* () {
+        const { entries, host } = yield* hostPlaying(intoTurn);
+        const client = yield* connect(host);
+        const project = yield* client.ProjectForFolder({ folder });
+        const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+        const { permissionMode, plan } = recordedSettings(intoTurn);
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode, plan });
+        const received = yield* follow(client, sessionId);
+        const [first = "", second = ""] = recordedMessages(intoTurn);
+        const [, images = []] = recordedImages(intoTurn);
+        yield* client.SendMessage({
+          sessionId,
+          itemId: SessionItemId.make(randomUUID()),
+          text: first,
+          images: [],
+        });
+        const before: Array<SessionUpdate> = [];
+        const toolRuns = () =>
+          before
+            .flatMap((update) => update.items)
+            .some((item) => item.content._tag === "ToolCall" && item.closing === null);
+        while (!toolRuns()) {
+          before.push(...(yield* Queue.clear(received)));
+          yield* TestClock.adjust("100 millis");
+        }
+        const stored = yield* Effect.forEach(images, ({ base64 }) =>
+          hostImagesOf({ url: host.url, access }).store(Buffer.from(base64, "base64")),
+        );
+        const sentId = SessionItemId.make(randomUUID());
+        yield* client.SendMessage({
+          sessionId,
+          itemId: sentId,
+          text: second,
+          images: stored.map(({ id }) => id),
+        });
+        const items = yield* playUntilEnded(received);
+
+        const sent = items.find((item) => item.id === sentId);
+        const runningTurn = before
+          .flatMap((update) => update.items)
+          .find((item) => item.content._tag === "ToolCall")?.turnId;
+        assert.deepStrictEqual(
+          sent?.content._tag === "UserMessage"
+            ? [sent.content.text, sent.content.images, sent.closing, sent.rawId]
+            : undefined,
+          [second, stored, "completed", sentId],
+        );
+        assert.strictEqual(sent?.turnId, runningTurn);
+        assert.deepStrictEqual(
+          stored.map(({ type }) => type),
+          ["image/png"],
+        );
+        assert.deepStrictEqual(blocksHanded(entries), [["text"], ["image", "text"]]);
+        assert.include(answerOf(items).toLowerCase(), "red circle");
       }),
   );
 });

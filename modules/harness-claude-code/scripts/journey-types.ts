@@ -74,12 +74,16 @@ export interface JourneyOptions {
    * ended, and waits for its processes to end on their own, before the Host stops.
    */
   readonly stopEachTask?: boolean;
-  /** A message sent into the first Turn while it runs; with `thenStop`, the Turn is stopped. */
+  /**
+   * A message sent into the first Turn while it runs, with the image files in `images`, each
+   * stored over HTTP as the Window does; with `thenStop`, the Turn is stopped.
+   */
   readonly sendWhileRunning?:
     | {
         readonly text: string;
         readonly when: "toolRuns" | "answerStreams";
         readonly thenStop?: boolean;
+        readonly images?: ReadonlyArray<string>;
       }
     | undefined;
   /** Takes the first Turn's conversation file from Claude Code before the second message. */

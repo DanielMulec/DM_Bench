@@ -29,7 +29,14 @@ import {
   workflowRunSeen,
 } from "./live-checks/background-subagents.ts";
 import { processChecks } from "./live-checks/check.ts";
-import { describeTheImage, imageChecks, imageOptions } from "./live-checks/images.ts";
+import {
+  describeTheImage,
+  imageChecks,
+  imageIntoTurnChecks,
+  imageIntoTurnOptions,
+  imageOptions,
+  runTheCommand,
+} from "./live-checks/images.ts";
 import type { Check } from "./live-checks/check.ts";
 import {
   allowedWrite,
@@ -164,6 +171,9 @@ const program = Effect.gen(function* () {
   const ownCommand = yield* Effect.scoped(liveJourney(agentSdk, ownCommandSent, ownCommandOptions));
   const imaged = yield* Effect.scoped(liveJourney(agentSdk, describeTheImage, imageOptions));
   const renamed = yield* Effect.scoped(liveJourney(agentSdk, renames, renameOptions));
+  const imagedIntoTurn = yield* Effect.scoped(
+    liveJourney(agentSdk, runTheCommand, imageIntoTurnOptions),
+  );
   const taskListsWritten = watchTaskLists();
   const todosSwitchedOn = yield* Effect.scoped(liveTodoJourney(agentSdk, true));
   const todosWithoutTheSwitch = yield* Effect.scoped(liveTodoJourney(agentSdk, false));
@@ -242,6 +252,10 @@ const program = Effect.gen(function* () {
     )),
     ...(yield* report("A message with an image of a red circle:", imageChecks(imaged))),
     ...(yield* report(
+      "The image of a red circle sent into a running Turn while its tool call runs:",
+      imageIntoTurnChecks(imagedIntoTurn),
+    )),
+    ...(yield* report(
       "The Slash Commands of a folder with a command of its own, and that command sent:",
       slashCommandChecks(ownCommand),
     )),
@@ -291,6 +305,7 @@ const program = Effect.gen(function* () {
     ...ownCommand.leftAfterStop,
     ...imaged.leftAfterStop,
     ...renamed.leftAfterStop,
+    ...imagedIntoTurn.leftAfterStop,
     ...todosSwitchedOn.leftAfterStop,
     ...todosWithoutTheSwitch.leftAfterStop,
   ]) {

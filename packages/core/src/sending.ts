@@ -29,7 +29,7 @@ import type {
 import { takeAnswer } from "./sending/answers.ts";
 import type { Answer } from "./sending/answers.ts";
 import { deleteSession } from "./sending/deleting.ts";
-import { readImagesOfMessage, refuseImagesWhileRunning } from "./sending/images.ts";
+import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import { nameWhenQuiet } from "./sending/naming.ts";
 import {
@@ -62,7 +62,7 @@ const clientMadeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  * Harness under that id, with what the Session is set to. The Turn runs on the Session's open
  * stream where that stream takes a next Turn, and else opens one. A further message, where the
  * Harness takes one while a Turn runs, is saved open in the running Turn and handed to its
- * stream directly: no queue, no Receipt and no list of work owed is kept for it. The message
+ * stream directly, with its images as a Turn's message has them: no queue, no Receipt and no list of work owed is kept for it. The message
  * that gives a Session its first title also starts the one title call that replaces it, beside
  * the Turn.
  *
@@ -80,11 +80,13 @@ export class Sending extends Context.Service<
   {
     /**
      * Sends the message, after the messages sent to its Session before it, its images read
-     * before the permit that orders every Session's messages. A message that was saved always
-     * starts its Turn or reaches the running one, also when its Client goes away meanwhile.
-     * A message that starts with a command DM Bench holds back, with the Slash Commands the
-     * Harness declares in the Session's folder as kept now, is refused and nothing of it saved
-     * (`heldBackCommandOf`).
+     * before the permit that orders every Session's messages and found still stored again while
+     * no stored file is removed, which lasts until the message is saved, so that no removal takes
+     * an image the message names; that wait comes before the permit.
+     * A message that was saved always starts its Turn or reaches the running one, also when its
+     * Client goes away meanwhile. A message that starts with a command DM Bench holds back, with
+     * the Slash Commands the Harness declares in the Session's folder as kept now, is refused and
+     * nothing of it saved (`heldBackCommandOf`).
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -130,8 +132,9 @@ export class Sending extends Context.Service<
      * title call ended, and once they and its name write are done, or the Host's limit for
      * them is up, it is removed as
      * `SessionRecords.remove` does, and nothing a Turn reports later is saved for it; then the
-     * refs of its Snapshots are removed from its Project's repository, once, a failure logged
-     * and the delete done all the same. A rename
+     * refs of its Snapshots are removed from its Project's repository and the files its messages
+     * named from the Data Folder, apart from a file a message of another Session names, once,
+     * a failure logged and the delete done all the same. A rename
      * and a telling that it was seen, which change its row alone, still reach it until it is
      * removed. It runs to its end, also when its Client goes away, unless the Host's stop ends
      * it. A second delete waits for the first; a Session the Host does not have is left alone.
@@ -226,11 +229,13 @@ export class Sending extends Context.Service<
         if (turnOpen) {
           yield* refuseWhileRunning(slot.value.adapter, message.text);
         }
-        yield* refuseImagesWhileRunning(named, turnOpen);
         return { harness: slot.value, folder: found.value.folder, turnOpen, images: named };
       });
 
-      const sendIntoRunningTurn = Effect.fnUntraced(function* (message: Message) {
+      const sendIntoRunningTurn = Effect.fnUntraced(function* (
+        message: Message,
+        named: ReadonlyArray<ImageOfMessage>,
+      ) {
         const stream = streams.get(message.sessionId);
         if (stream === undefined) {
           return false;
@@ -249,7 +254,11 @@ export class Sending extends Context.Service<
             turnId: last.started.id,
             closing: null,
             subagent: null,
-            content: new UserMessage({ text: message.text, sentBy: windowAccess }),
+            content: new UserMessage({
+              text: message.text,
+              sentBy: windowAccess,
+              images: storedOf(named),
+            }),
           })
           .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
         if (taking._tag === "requestOpen") {
@@ -258,7 +267,11 @@ export class Sending extends Context.Service<
         if (taking._tag === "saved") {
           yield* Queue.offer(stream.inputs, {
             _tag: "SendMessage",
-            message: { id: message.itemId, text: message.text },
+            message: {
+              id: message.itemId,
+              text: message.text,
+              images: handedOf(named),
+            },
           });
           yield* startTitleCall(state, message, taking.firstTitle);
         }
@@ -270,7 +283,7 @@ export class Sending extends Context.Service<
         named: ReadonlyArray<ImageOfMessage>,
       ) {
         const checked = yield* checkMessage(message, named);
-        if (checked.turnOpen && (yield* sendIntoRunningTurn(message))) {
+        if (checked.turnOpen && (yield* sendIntoRunningTurn(message, named))) {
           return;
         }
         const setTo = yield* settingsForTurn(state, message.sessionId);
@@ -310,7 +323,18 @@ export class Sending extends Context.Service<
               onNone: () => Effect.succeed([]),
               onSome: ({ adapter }) => readImagesOfMessage(images, adapter, message.images ?? []),
             }),
-            (named) => taking.withPermit(Effect.uninterruptible(take(message, named))),
+            (named) =>
+              Effect.flatMap(
+                images.keeping(
+                  storedOf(named).map(({ id }) => id),
+                  taking.withPermit(Effect.uninterruptible(take(message, named))),
+                ),
+                Option.match({
+                  onNone: () =>
+                    refuse("imageNotFound", "The Host no longer has an image of the message."),
+                  onSome: () => Effect.void,
+                }),
+              ),
           ),
         );
 

@@ -3,10 +3,11 @@ import type { HarnessDescription, SettingsChange, SettingsOfSession } from "@dm-
 import { Button } from "@dm-bench/ui/button";
 import { ArrowUpIcon, SquareIcon } from "@dm-bench/ui/icons";
 import { useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 
 import type { AttachedImage } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
+import { BoxNotices } from "./box-notices.tsx";
 import { AttachedThumbnails } from "./attached-thumbnails.tsx";
 import { HeldBackNotice } from "./held-back-notice.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
@@ -101,22 +102,14 @@ const AboveTheBox = ({
   return (
     <>
       {heldBack === null ? null : <HeldBackNotice command={heldBack} />}
-      {[...new Set(lines)].map((notice) => (
-        <p
-          key={notice}
-          role="status"
-          className="px-3 text-[13px] text-pretty text-muted-foreground"
-        >
-          {notice}
-        </p>
-      ))}
+      <BoxNotices notices={lines} />
     </>
   );
 };
 
 /**
  * The message box, with the controls of what the Session is set to, and, where the Harness takes
- * images, `+` to attach them and their thumbnails above the text. While a Turn runs, and only
+ * images, `+` to attach them and their thumbnails above the text; a paste goes to `onPaste`. While a Turn runs, and only
  * then, Stop shows. Send is disabled while nothing is written or attached, until the
  * `imagesReady`, while the message is `held` and while `settling`. While a Turn runs, what the
  * Session is set to is locked, and while only Background Tasks run (`tasksOpen`), the Harness
@@ -139,6 +132,7 @@ export const MessageBox = ({
   slashMenu,
   onDraft,
   onKeyDown,
+  onPaste,
   onRemoveAttached,
   onSettings,
   onStop,
@@ -165,6 +159,8 @@ export const MessageBox = ({
   readonly onAttach: (files: ReadonlyArray<File>) => void;
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** Takes a paste into the message box, which pastes text as before. */
+  readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   readonly onRemoveAttached: (key: string) => void;
   readonly onSettings: (change: SettingsChange) => void;
   readonly onStop: () => void;
@@ -208,6 +204,7 @@ export const MessageBox = ({
             value={draft}
             onChange={(event) => onDraft(event.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             className="field-sizing-content block max-h-[30dvh] min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/80"
           />
           <div

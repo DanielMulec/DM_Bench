@@ -1,5 +1,5 @@
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
-import { Effect, FileSystem, Layer, Option, Redacted, Schema } from "effect";
+import { Effect, FileSystem, Layer, Option, Redacted, Schedule, Schema } from "effect";
 import type { Scope } from "effect";
 import { Headers, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -79,6 +79,8 @@ export class HostStartRefused extends Schema.TaggedError<
 >()("HostStartRefused", {
   message: Schema.String,
 }) {}
+
+const unnamedFilesRemovedEvery = "1 day";
 
 // The Host is reachable from its own machine only (ADR 0014).
 const loopback = "127.0.0.1";
@@ -172,10 +174,12 @@ const serveConnection = Effect.fnUntraced(function* (
 
 /**
  * Starts the Host on a Data Folder and a port, which answers the Clients over one WebSocket
- * that carries Effect RPC (ADR 0008), and stores and serves images over HTTP on the same port. What the last run left open is closed before a Client
- * can connect: a cut Turn is not continued, and nothing is read back from the Harness's own
- * files; a cut Turn's second Snapshot and list of changes follow in the background. It runs
- * until the scope closes.
+ * that carries Effect RPC (ADR 0008), and stores and serves images over HTTP on the same port.
+ * What the last run left open is closed before a Client can connect: a cut Turn is not
+ * continued, and nothing is read back from the Harness's own files; a cut Turn's second
+ * Snapshot and list of changes follow in the background. The stored files that no saved
+ * message names and that are older than a day are removed before a Client can connect too, and
+ * again once a day while the Host runs. It runs until the scope closes.
  */
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
@@ -253,6 +257,13 @@ export const startHost = Effect.fn("startHost")(function* (
     Effect.provideContext(services),
   );
   yield* catchUpSecondSnapshots.pipe(Effect.provideContext(services), Effect.forkScoped);
+  const removeOldUnnamed = Effect.flatMap(StoredImages, (images) => images.removeOldUnnamed).pipe(
+    Effect.provideContext(services),
+  );
+  yield* removeOldUnnamed;
+  yield* Effect.schedule(removeOldUnnamed, Schedule.fixed(unnamedFilesRemovedEvery)).pipe(
+    Effect.forkScoped,
+  );
 
   const { connectionApp } = yield* serveConnection(accessFits).pipe(
     Effect.provideContext(services),

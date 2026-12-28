@@ -6,10 +6,11 @@
  */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, FileSystem, Option, Redacted, Stream } from "effect";
+import { Clock, Effect, Exit, Fiber, FileSystem, Option, Redacted, Stream } from "effect";
+import type { Duration } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -52,11 +53,13 @@ const answeredAndEnded: ReadonlyArray<HarnessReport> = [
 ];
 
 /**
- * A stand-in Harness Adapter that answers each Turn and notes its message and each title call.
- * Where it takes a message while a Turn runs, a Turn of images alone works until it takes one.
+ * A stand-in Harness Adapter that answers each Turn and notes its message, each message sent into
+ * a Turn and each title call. Where it takes a message while a Turn runs, a Turn of images alone
+ * works until it takes one.
  */
 const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]) => {
   const started: Array<TurnStart["message"]> = [];
+  const sentInto: Array<TurnStart["message"]> = [];
   const titleCalls: Array<string> = [];
   const waitsForWords = capabilities.includes("messageWhileTurnRuns");
   const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
@@ -71,6 +74,7 @@ const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]
         inputs.pipe(
           Stream.filter((input) => input._tag === "SendMessage"),
           Stream.take(1),
+          Stream.tap((input) => Effect.sync(() => sentInto.push(input.message))),
           Stream.flatMap((input) =>
             Stream.fromIterable<HarnessReport>([
               { _tag: "MessageTaken", id: input.message.id, rawId: null },
@@ -99,7 +103,7 @@ const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]
         }),
     },
   };
-  return { started, titleCalls, module };
+  return { started, sentInto, titleCalls, module };
 };
 
 const throwawayDataFolder = Effect.gen(function* () {
@@ -398,21 +402,32 @@ describe("the access of the images' HTTP requests", () => {
 
 describe("reading an image over HTTP", () => {
   it.effect(
-    "serves an image under the type of its bytes, with the header that keeps a browser from guessing",
+    "serves a PNG, a JPEG, a GIF and a WebP each under the type of its bytes, with the header that keeps a browser from guessing",
     () =>
       Effect.gen(function* () {
         const host = yield* hostOn(yield* throwawayDataFolder);
-        const stored = yield* imagesOf(host).store(gif());
+        const each = [
+          ["image/png", png()],
+          ["image/jpeg", jpeg()],
+          ["image/gif", gif()],
+          ["image/webp", webp()],
+        ] as const;
 
-        const read = yield* bare(host, "GET", `/images/${stored.id}`, {
-          [accessHeader]: Redacted.value(access),
-        });
+        for (const [type, bytes] of each) {
+          const stored = yield* imagesOf(host).store(bytes);
+          const read = yield* bare(host, "GET", `/images/${stored.id}`, {
+            [accessHeader]: Redacted.value(access),
+          });
+          const readBack = yield* imagesOf(host).read(stored.id);
 
-        assert.strictEqual(read.status, 200);
-        assert.strictEqual(read.headers["content-type"], "image/gif");
-        assert.strictEqual(read.headers["x-content-type-options"], "nosniff");
-        assert.strictEqual(read.headers["access-control-allow-origin"], "*");
-        assert.deepStrictEqual(new Uint8Array(read.body), gif());
+          assert.strictEqual(stored.type, type);
+          assert.strictEqual(read.status, 200);
+          assert.strictEqual(read.headers["content-type"], type);
+          assert.strictEqual(read.headers["x-content-type-options"], "nosniff");
+          assert.strictEqual(read.headers["access-control-allow-origin"], "*");
+          assert.deepStrictEqual(new Uint8Array(read.body), bytes);
+          assert.strictEqual(readBack.type, type);
+        }
       }),
   );
 
@@ -638,15 +653,11 @@ describe("a message with images", () => {
 
         yield* send(client, sessionId, "", [stored.id]);
         const titleWhileImagesAlone = yield* titleOf(client, sessionId);
-        const intoTurnWithImages = yield* Effect.exit(
-          send(client, sessionId, "More.", [stored.id]),
-        );
         const intoTurn = yield* Effect.exit(send(client, sessionId, "And these words.", []));
         yield* untilEnded(client, sessionId);
         yield* TestClock.adjust("1 minute");
 
         assert.isNull(titleWhileImagesAlone);
-        assert.strictEqual(refusalOf(intoTurnWithImages), "imagesWhileTurnRuns");
         assert.isTrue(Exit.isSuccess(intoTurn));
         assert.deepStrictEqual(harness.titleCalls, ["And these words."]);
         assert.strictEqual(yield* titleOf(client, sessionId), "A made title");
@@ -666,5 +677,280 @@ describe("a message with images", () => {
       assert.strictEqual(refusalOf(refused), "imagesNotTaken");
       assert.deepStrictEqual(harness.started, []);
     }),
+  );
+});
+
+describe("a message with images sent into a running Turn", () => {
+  it.effect(
+    "is saved in the running Turn with each image's id, type and size, and handed to the Harness Adapter with each image's type and bytes",
+    () =>
+      Effect.gen(function* () {
+        const harness = notingHarness(["images", "messageWhileTurnRuns"]);
+        const dataFolder = yield* throwawayDataFolder;
+        const host = yield* hostOn(dataFolder, [harness.module]);
+        const client = yield* connect(host);
+        const sessionId = yield* startSession(client);
+        const first = yield* imagesOf(host).store(png());
+        const intoTurn = [yield* imagesOf(host).store(jpeg()), yield* imagesOf(host).store(webp())];
+
+        yield* send(client, sessionId, "", [first.id]);
+        const sent = yield* Effect.exit(
+          send(client, sessionId, "This is what it printed.", ids(intoTurn)),
+        );
+        const whole = yield* untilEnded(client, sessionId);
+
+        assert.isTrue(Exit.isSuccess(sent));
+        const messages = whole.items.flatMap((item) =>
+          item.content._tag === "UserMessage"
+            ? [{ turnId: item.turnId, text: item.content.text, images: item.content.images }]
+            : [],
+        );
+        assert.deepStrictEqual(messages, [
+          { turnId: whole.turns[0]?.id ?? null, text: "", images: [first] },
+          {
+            turnId: whole.turns[0]?.id ?? null,
+            text: "This is what it printed.",
+            images: intoTurn,
+          },
+        ]);
+        assert.strictEqual(whole.turns.length, 1);
+        assert.deepStrictEqual(
+          harness.sentInto.map(({ images, text: said }) => [
+            said,
+            images.map(({ bytes, type }) => [type, [...bytes]]),
+          ]),
+          [
+            [
+              "This is what it printed.",
+              [
+                ["image/jpeg", [...jpeg()]],
+                ["image/webp", [...webp()]],
+              ],
+            ],
+          ],
+        );
+      }),
+  );
+});
+
+describe("the images of a message, checked again on their bytes as it is sent", () => {
+  it.effect(
+    "refuse the message, with its reason, when a file's bytes no longer tell a type DM Bench takes, and when a file has grown past 10 MiB",
+    () =>
+      Effect.gen(function* () {
+        const harness = notingHarness();
+        const dataFolder = yield* throwawayDataFolder;
+        const host = yield* hostOn(dataFolder, [harness.module]);
+        const client = yield* connect(host);
+        const sessionId = yield* startSession(client);
+        const changedType = yield* imagesOf(host).store(png());
+        const grown = yield* imagesOf(host).store(png());
+        writeFileSync(join(dataFolder, filesFolderName, changedType.id), text());
+        writeFileSync(join(dataFolder, filesFolderName, grown.id), png(10 * mebibyte + 1));
+
+        const wrongType = yield* Effect.exit(send(client, sessionId, "Look.", [changedType.id]));
+        const tooLarge = yield* Effect.exit(send(client, sessionId, "Look.", [grown.id]));
+
+        assert.deepStrictEqual(
+          [wrongType, tooLarge].map((exit) => refusalOf(exit)),
+          ["imageTypeNotTaken", "imageTooLarge"],
+        );
+        assert.deepStrictEqual((yield* wholeOf(client, sessionId)).items, []);
+        assert.deepStrictEqual(harness.started, []);
+      }),
+  );
+});
+
+const listedIds = (dataFolder: string) => listedIn(dataFolder).map((row) => String(row["id"]));
+
+/**
+ * Asks the Host for the image until it answers that it has none and no longer lists it: its
+ * listing goes after its file.
+ */
+const untilRemoved = Effect.fnUntraced(function* (
+  host: RunningHost,
+  dataFolder: string,
+  id: ImageId,
+) {
+  for (let asked = 0; asked < 500; asked += 1) {
+    const read = yield* Effect.flip(imagesOf(host).read(id)).pipe(Effect.option);
+    const notFound =
+      Option.isSome(read) && read.value._tag === "Refused" && read.value.reason === "notFound";
+    if (notFound && !listedIds(dataFolder).includes(id)) {
+      return;
+    }
+  }
+  assert.fail("The Host did not remove the image.");
+});
+
+describe("removing stored files", () => {
+  it.effect(
+    "removes the files a deleted Session's messages name, their files and listings, and leaves those another Session's messages name and those no message names yet",
+    () =>
+      Effect.gen(function* () {
+        const harness = notingHarness();
+        const dataFolder = yield* throwawayDataFolder;
+        const host = yield* hostOn(dataFolder, [harness.module]);
+        const client = yield* connect(host);
+        const deleted = yield* startSession(client);
+        const other = yield* startSession(client);
+        const onlyDeleted = yield* imagesOf(host).store(png());
+        const shared = yield* imagesOf(host).store(jpeg());
+        const onlyOther = yield* imagesOf(host).store(gif());
+        const unsent = yield* imagesOf(host).store(webp());
+        yield* send(client, deleted, "These.", [onlyDeleted.id, shared.id]);
+        yield* untilEnded(client, deleted);
+        yield* send(client, other, "And these.", [shared.id, onlyOther.id]);
+        yield* untilEnded(client, other);
+
+        yield* client.DeleteSession({ sessionId: deleted });
+
+        const kept = [shared.id, onlyOther.id, unsent.id];
+        assert.sameMembers(filesIn(dataFolder), kept);
+        assert.sameMembers(listedIds(dataFolder), kept);
+        const read = yield* imagesOf(host).read(shared.id);
+        assert.strictEqual(read.type, "image/jpeg");
+        const gone = yield* Effect.flip(imagesOf(host).read(onlyDeleted.id));
+        assert.deepInclude(gone, { _tag: "Refused", reason: "notFound" });
+      }),
+  );
+
+  it.effect(
+    "removes at the Host's start each file no saved message names once it is older than 24 hours, and keeps a file a message names",
+    () =>
+      Effect.gen(function* () {
+        const harness = notingHarness();
+        const dataFolder = yield* throwawayDataFolder;
+        const { named, unsent } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostOn(dataFolder, [harness.module]);
+            const client = yield* connect(host);
+            const sessionId = yield* startSession(client);
+            const sent = yield* imagesOf(host).store(png());
+            yield* send(client, sessionId, "This.", [sent.id]);
+            yield* untilEnded(client, sessionId);
+            return { named: sent, unsent: yield* imagesOf(host).store(jpeg()) };
+          }),
+        );
+        const restartAfter = (passed: Duration.Input) =>
+          Effect.andThen(TestClock.adjust(passed), Effect.scoped(hostOn(dataFolder)));
+
+        yield* restartAfter("23 hours");
+        const afterADayLess = filesIn(dataFolder);
+        yield* restartAfter("1 hour");
+        const atADay = filesIn(dataFolder);
+        yield* restartAfter("1 minute");
+
+        assert.sameMembers(afterADayLess, [named.id, unsent.id]);
+        assert.sameMembers(atADay, [named.id, unsent.id]);
+        assert.deepStrictEqual(filesIn(dataFolder), [named.id]);
+        assert.deepStrictEqual(listedIds(dataFolder), [named.id]);
+      }),
+  );
+
+  it.effect(
+    "removes once a day while the Host runs each file no saved message names once it is older than 24 hours, keeps a younger one and one a message names, and refuses a message that names a removed one",
+    () =>
+      Effect.gen(function* () {
+        const harness = notingHarness();
+        const dataFolder = yield* throwawayDataFolder;
+        const host = yield* hostOn(dataFolder, [harness.module]);
+        const client = yield* connect(host);
+        const sessionId = yield* startSession(client);
+        yield* TestClock.adjust("12 hours");
+        const named = yield* imagesOf(host).store(png());
+        const unsent = yield* imagesOf(host).store(gif());
+        yield* send(client, sessionId, "This.", [named.id]);
+        yield* untilEnded(client, sessionId);
+        yield* TestClock.adjust("14 hours");
+        const younger = yield* imagesOf(host).store(jpeg());
+
+        yield* TestClock.adjust("22 hours");
+        yield* untilRemoved(host, dataFolder, unsent.id);
+        const sentAfterTheRemoval = yield* Effect.exit(
+          send(client, sessionId, "Late.", [unsent.id]),
+        );
+
+        assert.strictEqual(refusalOf(sentAfterTheRemoval), "imageNotFound");
+        assert.sameMembers(filesIn(dataFolder), [named.id, younger.id]);
+        assert.sameMembers(listedIds(dataFolder), [named.id, younger.id]);
+        const read = yield* imagesOf(host).read(named.id);
+        assert.strictEqual(read.type, "image/png");
+      }),
+  );
+
+  it.effect(
+    "keeps each image a message names that is sent as the daily removal runs, and removes each the removal took before the message, which is then refused",
+    () =>
+      Effect.gen(function* () {
+        const harness = notingHarness();
+        const dataFolder = yield* throwawayDataFolder;
+        const host = yield* hostOn(dataFolder, [harness.module]);
+        const client = yield* connect(host);
+        const sessions = yield* Effect.forEach(Array.from({ length: 6 }), () =>
+          startSession(client),
+        );
+        const stored = yield* Effect.forEach(sessions, () => imagesOf(host).store(png()));
+        const witness = yield* imagesOf(host).store(gif());
+        yield* TestClock.adjust("1 day");
+        yield* TestClock.adjust("1439 minutes");
+
+        const sending = yield* Effect.forEach(sessions, (sessionId, place) =>
+          Effect.forkChild(
+            Effect.exit(send(client, sessionId, "This.", [stored[place]?.id ?? ""])),
+          ),
+        );
+        yield* TestClock.adjust("1 minute");
+        const exits = yield* Effect.forEach(sending, Fiber.join);
+        yield* untilRemoved(host, dataFolder, witness.id);
+        const sent = stored.filter((_, place) => Exit.isSuccess(exits[place] ?? Exit.fail(null)));
+        const refused = stored.filter((image) => !sent.includes(image));
+        yield* Effect.forEach(refused, ({ id }) => untilRemoved(host, dataFolder, id));
+        const named = yield* Effect.forEach(sessions, (sessionId) =>
+          Effect.map(wholeOf(client, sessionId), ({ items }) =>
+            items.flatMap((item) =>
+              item.content._tag === "UserMessage" ? item.content.images.map(({ id }) => id) : [],
+            ),
+          ),
+        );
+        const readBack = yield* Effect.forEach(sent, ({ id }) =>
+          Effect.map(imagesOf(host).read(id), ({ type }) => type),
+        );
+
+        assert.deepStrictEqual(
+          exits.flatMap((exit) => (Exit.isSuccess(exit) ? [] : [refusalOf(exit)])),
+          refused.map(() => "imageNotFound"),
+        );
+        assert.sameMembers(named.flat(), [...ids(sent)]);
+        assert.deepStrictEqual(
+          readBack,
+          sent.map(() => "image/png"),
+        );
+        assert.sameMembers(filesIn(dataFolder), [...ids(sent)]);
+        assert.sameMembers(listedIds(dataFolder), [...ids(sent)]);
+      }),
+  );
+
+  it.effect(
+    "removes a file the Host made in its folder of files and never listed once it is older than 24 hours, and keeps a younger one",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const folder = join(dataFolder, filesFolderName);
+        mkdirSync(folder, { recursive: true });
+        const old = randomUUID();
+        const young = randomUUID();
+        writeFileSync(join(folder, old), png());
+        utimesSync(join(folder, old), 0, 0);
+        yield* TestClock.adjust("25 hours");
+        const youngAt = (yield* Clock.currentTimeMillis) / 1000;
+        writeFileSync(join(folder, young), png());
+        utimesSync(join(folder, young), youngAt, youngAt);
+
+        yield* Effect.scoped(hostOn(dataFolder));
+
+        assert.deepStrictEqual(filesIn(dataFolder), [young]);
+        assert.deepStrictEqual(listedIds(dataFolder), []);
+      }),
   );
 });

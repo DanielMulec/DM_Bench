@@ -79,14 +79,14 @@ const english = {
     "Not sent: a Slash Command is not sent into a running Turn. Send it when the Turn has ended.",
   "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
   "session.refused.imagesNotTaken": "Not sent: the Harness takes no images.",
-  "session.refused.imagesWhileTurnRuns":
-    "Not sent: images are not sent into a running Turn. Send them when the Turn has ended.",
   "session.refused.imageNotFound": "Not sent: the Host no longer has an image of the message.",
+  "session.refused.imageTypeNotTaken":
+    "Not sent: an image of the message is no longer the PNG, JPEG, GIF or WebP image it was stored as.",
+  "session.refused.imageTooLarge":
+    "Not sent: an image of the message has grown larger than 10 MiB since it was stored.",
   "session.refused.tooManyImages": "Not sent: a message has 20 images at most.",
   "session.refused.imagesTooLarge":
     "Not sent: the images of a message are 80 MiB at most together.",
-  "session.imagesWhileTurnRuns":
-    "A Turn is running. A message with images stays here until the Turn has ended.",
   "session.attach": "Attach images",
   "session.attached": "Attached images",
   "session.attached.remove": "Remove {name}",
@@ -96,6 +96,7 @@ const english = {
   "session.image.tooLarge": "it is larger than 10 MiB",
   "session.image.tooMany": "a message has 20 images at most",
   "session.image.tooLargeTogether": "the images of a message are 80 MiB at most together",
+  "session.image.imagesNotTaken": "the Harness of this Session takes no images",
   "session.image.accessRefused": "the Host refused the access",
   "session.image.unreachable": "DM Bench cannot reach its Host",
   "session.image.notFound": "the Host has no such image",

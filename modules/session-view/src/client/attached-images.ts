@@ -26,10 +26,12 @@ export interface AttachedImage {
 }
 
 /**
- * Why a file was not attached: it is no image DM Bench takes, it passes 10 MiB, the message
- * would have more than 20 images, or they would pass 80 MiB together, or it could not be read.
+ * Why a file was not attached: the Harness takes no images, it is no image DM Bench takes, it
+ * passes 10 MiB, the message would have more than 20 images, or they would pass 80 MiB
+ * together, or it could not be read.
  */
 export type FileRefusal =
+  | "imagesNotTaken"
   | "typeNotTaken"
   | "tooLarge"
   | "tooMany"
@@ -41,6 +43,10 @@ export interface RefusedFile {
   readonly name: string;
   readonly reason: FileRefusal;
 }
+
+/** The files a paste or a drop brought where the Harness takes no images: each refused for it. */
+export const refusedWithoutImages = (files: ReadonlyArray<File>): ReadonlyArray<RefusedFile> =>
+  files.map(({ name }) => ({ name, reason: "imagesNotTaken" }));
 
 /** A picked file, with the type its first bytes tell, null for none DM Bench takes, or undefined when they could not be read. */
 interface PickedFile {
