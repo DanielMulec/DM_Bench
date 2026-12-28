@@ -1788,6 +1788,22 @@ describe("the Settings page, in Light and Dark", () => {
     await shoot(opened, "102-settings-page");
   });
 
+  it("the page with both switches off", async () => {
+    const { host, opened } = await threeProjects();
+    await askHost(host, (client) =>
+      client.ChangeBenchSettings({ notifications: false, projectTrust: false }),
+    );
+
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    await expect.element(switchIn(opened, "settings.notifications")).not.toBeChecked();
+    await expect.element(switchIn(opened, "settings.projectTrust")).not.toBeChecked();
+    await expect.element(switchIn(opened, "settings.projectTrust")).toBeEnabled();
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "104-settings-page-off");
+  });
+
   it("the soft message of a fault in the Settings page", async () => {
     shell.throwing = ["settingsPage"];
     const { opened } = await threeProjects();
