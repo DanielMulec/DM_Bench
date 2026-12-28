@@ -8,12 +8,12 @@ import {
 } from "@dm-bench/harness-claude-code/recordings";
 import type { SessionSettings } from "@dm-bench/core/shapes";
 import { Effect } from "effect";
-import { mkdtempSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const environmentAwayFromTheUsersHarnessFiles = () => ({
-  CLAUDE_CONFIG_DIR: join(mkdtempSync(join(tmpdir(), "dm-bench-tests-")), "no-claude-config"),
+  CLAUDE_CONFIG_DIR: join(tmpdir(), `dm-bench-tests-${randomUUID()}`, "no-claude-config"),
 });
 
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };

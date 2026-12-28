@@ -2,16 +2,30 @@
  * The guard that ends Claude Code's processes once the Host is gone: real processes, a `sleep`
  * standing in for a Claude Code process group and a Node process standing in for the Host.
  */
-import { assert, describe, it } from "@effect/vitest";
+import { afterEach, assert, describe, it } from "@effect/vitest";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { gatedStart, spawnGuarded, startOrphanGuard } from "./orphan-guard.ts";
+
+const markerFolders: Array<string> = [];
+
+afterEach(() => {
+  for (const folder of markerFolders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+const markerPath = (): string => {
+  const folder = mkdtempSync(join(tmpdir(), "dm-bench-gate-test-"));
+  markerFolders.push(folder);
+  return join(folder, "ran");
+};
 
 // A process in a group of its own that runs until it is signalled, as Claude Code's does.
 const sleeper = (): ChildProcess & { readonly pid: number } => {
@@ -55,7 +69,7 @@ describe("the guard of Claude Code's processes", () => {
   });
 
   it("runs nothing of a command whose gate never opens, as when the Host is killed before it opened it", async () => {
-    const marker = join(mkdtempSync(join(tmpdir(), "dm-bench-gate-test-")), "ran");
+    const marker = markerPath();
     const gated = spawn("/bin/sh", ["-c", gatedStart, "sh", "/usr/bin/touch", marker], {
       stdio: ["ignore", "ignore", "ignore", "pipe"],
     });
@@ -67,7 +81,7 @@ describe("the guard of Claude Code's processes", () => {
   });
 
   it("starts no command whose group a guard that is gone cannot answer for", async () => {
-    const marker = join(mkdtempSync(join(tmpdir(), "dm-bench-gate-test-")), "ran");
+    const marker = markerPath();
     const guard = startOrphanGuard();
     guard.end();
     await signalOf(guard.process);
