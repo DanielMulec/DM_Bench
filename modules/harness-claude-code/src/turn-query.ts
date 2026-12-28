@@ -165,6 +165,7 @@ const claudeCodeQuery = (
           ...modeOptions(start),
           ...pickedOptions(start.picks),
           canUseTool,
+          settingSources: ["user", "project", "local"],
           // An interrupt spares the background tasks only when Claude Code is told that DM Bench
           // stops each task itself (Agent SDK 0.3.357, `perTaskStopAffordance`; #63).
           perTaskStopAffordance: true,

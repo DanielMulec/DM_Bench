@@ -8,6 +8,16 @@ import {
 } from "@dm-bench/harness-claude-code/recordings";
 import type { SessionSettings } from "@dm-bench/core/shapes";
 import { Effect } from "effect";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * The environment of every test, under which a Harness Adapter finds none of the user's own files
+ * of its Harness: Claude Code's file in a folder that does not exist (#81).
+ */
+export const testsHarnessEnvironment = {
+  CLAUDE_CONFIG_DIR: join(tmpdir(), `dm-bench-tests-${process.pid}-no-claude-config`),
+};
 
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 

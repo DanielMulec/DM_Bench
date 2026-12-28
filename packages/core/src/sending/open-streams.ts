@@ -8,6 +8,7 @@ import type {
   StreamInput,
   TurnStart,
 } from "../harness-contract.ts";
+import { recordProjectTrust } from "../project-trust.ts";
 import type { OptionPicks, SessionId, SessionItemId, SessionSettings } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
 
@@ -378,7 +379,10 @@ export const runStream = (
     };
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
     yield* stream.turn.started.captureBefore(afterTheLast);
-    const reported = yield* adapter.runTurn(start, handedOver).pipe(
+    const reported = yield* Stream.fromEffectDrain(
+      recordProjectTrust(adapter, start.workingFolder),
+    ).pipe(
+      Stream.concat(Stream.suspend(() => adapter.runTurn(start, handedOver))),
       Stream.mapEffect(take),
       Stream.takeUntil(() => isOver(stream)),
       Stream.runDrain,

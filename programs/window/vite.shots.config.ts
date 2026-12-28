@@ -5,8 +5,12 @@ import type { BrowserCommandContext } from "vite-plus/test/node";
 import {
   buildBeforeJourneys,
   hostCommands,
+  testsHarnessEnvironment,
   windowPageForJourneys,
 } from "./test-support/journeys.ts";
+
+// No shot reads or writes the user's own files of a Harness (#81).
+Object.assign(process.env, testsHarnessEnvironment);
 
 const colourScheme = async ({ page }: BrowserCommandContext, scheme: "light" | "dark") => {
   await page.emulateMedia({ colorScheme: scheme });

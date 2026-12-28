@@ -7,8 +7,13 @@ import react from "@vitejs/plugin-react";
 import {
   buildBeforeJourneys,
   hostCommands,
+  testsHarnessEnvironment,
   windowPageForJourneys,
 } from "@dm-bench/window-program/journeys";
+
+// No test reads or writes the user's own files of a Harness (#81): the test processes and the
+// Hosts of the journeys inherit this environment.
+Object.assign(process.env, testsHarnessEnvironment);
 
 type Rules = NonNullable<OxlintConfig["rules"]>;
 

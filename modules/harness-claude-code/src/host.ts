@@ -23,6 +23,8 @@ import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
 import { harnessAnswerOf } from "./options.ts";
+import { hostFolders, trustRecorder } from "./project-trust.ts";
+import type { ClaudeCodeFolders } from "./project-trust.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
 import { Translation } from "./translation.ts";
@@ -412,6 +414,11 @@ const nameConversation =
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
   readonly sdk?: AgentSdk;
+  /**
+   * Where Claude Code keeps its file, in which the adapter records Project Trust: by the Host's
+   * home folder and `CLAUDE_CONFIG_DIR` unless named.
+   */
+  readonly folders?: ClaudeCodeFolders;
 }
 
 /** The Claude Code Harness Adapter, a Module that fills the Host's Slot for a Harness Adapter. */
@@ -430,6 +437,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
     runTurn: runTurn(sdk),
     makeTitle: makeTitle(sdk),
     nameConversation: nameConversation(sdk),
+    recordTrust: trustRecorder(options.folders ?? hostFolders),
   };
   return { id: "claude-code", harnessAdapter };
 };

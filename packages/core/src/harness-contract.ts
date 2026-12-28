@@ -348,6 +348,15 @@ export interface ConversationNotNamed {
   readonly message: string;
 }
 
+/**
+ * The Working Folder was not recorded as trusted in the Harness's own files. The words are for
+ * the log, the Harness Adapter's own.
+ */
+export interface TrustNotRecorded {
+  readonly _tag: "TrustNotRecorded";
+  readonly message: string;
+}
+
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
@@ -399,4 +408,10 @@ export interface HarnessAdapter {
   readonly nameConversation?: (
     naming: ConversationNaming,
   ) => Effect.Effect<void, ConversationNotNamed>;
+  /**
+   * Records a Working Folder as trusted in the Harness's own files, so that the folder's own
+   * settings count as in the terminal; without it DM Bench records nothing for the Harness.
+   * Interrupting it ends what it started within a limited time.
+   */
+  readonly recordTrust?: (workingFolder: string) => Effect.Effect<void, TrustNotRecorded>;
 }

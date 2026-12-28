@@ -15,6 +15,7 @@ import { SqlSchema } from "effect/sql";
 import { Database } from "./database/database.ts";
 import type { HarnessAnswer } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
+import { recordProjectTrust } from "./project-trust.ts";
 import { Projects } from "./projects.ts";
 import {
   HarnessDeclarations,
@@ -362,10 +363,14 @@ export class Settings extends Context.Service<
             return Effect.void;
           }
           asked.add(folder);
+          const { adapter } = slot.value;
           return FiberSet.run(
             asking,
-            Effect.flatMap(slot.value.adapter.askDeclarations(folder), (answer) =>
-              answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),
+            recordProjectTrust(adapter, folder).pipe(
+              Effect.andThen(() => adapter.askDeclarations(folder)),
+              Effect.flatMap((answer) =>
+                answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),
+              ),
             ),
           ).pipe(Effect.asVoid);
         });
