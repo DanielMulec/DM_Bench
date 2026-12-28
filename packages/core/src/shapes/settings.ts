@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 
-import { SlashCommand } from "./slash-commands.ts";
+import { SlashCommands } from "./slash-commands.ts";
 
 /**
  * DM Bench's own Permission Modes: how much a Harness may do without asking the user. Each
@@ -88,7 +88,7 @@ export class HarnessDeclarations extends Schema.Class<
   unsupportedModes: Schema.Array(PermissionMode).pipe(
     Schema.withConstructorDefault(Effect.succeed([])),
   ),
-  slashCommands: Schema.Array(SlashCommand).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+  slashCommands: SlashCommands.pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 }) {}
 
 /**

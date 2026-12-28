@@ -1,6 +1,7 @@
-import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport, TurnStart } from "@dm-bench/core/host";
+import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { HarnessAnswer, HarnessReport, TurnStart } from "@dm-bench/core/host";
 import { HarnessMissing } from "@dm-bench/core/shapes";
+import type { SlashCommand } from "@dm-bench/core/shapes";
 import { Deferred, Effect, Option, Queue, Schema, Stream } from "effect";
 
 import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
@@ -34,20 +35,45 @@ const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<Harnes
         } satisfies HarnessReport),
       );
 
-const withStartUpAnswerOnce = (running: AgentQuery) => {
-  let told = false;
-  return (reports: ReadonlyArray<HarnessReport>): Stream.Stream<HarnessReport> =>
+const isInit = (message: SDKMessage): boolean =>
+  message.type === "system" && message.subtype === "init";
+
+// Each Turn's start in a folder replaces what the Host keeps of what the Harness declares there
+// (#68), also a Turn on a process that runs already, which gives no start-up answer of its own:
+// Claude Code begins each of its turns with an `init`.
+const declarationsOf = (running: AgentQuery) => {
+  let answer: HarnessAnswer | undefined;
+  let changed: ReadonlyArray<SlashCommand> | undefined;
+  let turnsBegun = 0;
+  const declaredLast = (): ReadonlyArray<HarnessReport> => {
+    if (answer === undefined) {
+      return changed === undefined
+        ? []
+        : [{ _tag: "SlashCommandsChanged", slashCommands: changed }];
+    }
+    const slashCommands = changed ?? answer.slashCommands;
+    return [{ _tag: "HarnessAnswered", answer: { declare: answer.declare, slashCommands } }];
+  };
+  return (message: SDKMessage, reports: ReadonlyArray<HarnessReport>) =>
     Stream.unwrap(
-      Effect.map(running.startUpAnswer, (answer) => {
-        if (told || Option.isNone(answer)) {
-          return Stream.fromIterable(reports);
+      Effect.map(running.startUpAnswer, (startUp) => {
+        const declared: Array<HarnessReport> = [];
+        if (answer === undefined && Option.isSome(startUp)) {
+          answer = harnessAnswerOf(startUp.value);
+          declared.push({ _tag: "HarnessAnswered", answer });
         }
-        told = true;
-        const answered: HarnessReport = {
-          _tag: "HarnessAnswered",
-          answer: harnessAnswerOf(answer.value),
-        };
-        return Stream.fromIterable([answered, ...reports]);
+        const commands = changedSlashCommands(message);
+        if (Option.isSome(commands)) {
+          changed = commands.value;
+          declared.push({ _tag: "SlashCommandsChanged", slashCommands: changed });
+        }
+        if (isInit(message)) {
+          turnsBegun += 1;
+          if (turnsBegun > 1) {
+            declared.push(...declaredLast());
+          }
+        }
+        return Stream.fromIterable([...declared, ...reports]);
       }),
     );
 };
@@ -126,7 +152,7 @@ const claudeCodeQuery = (
         Effect.forever,
         Effect.forkScoped,
       );
-      const startedUp = withStartUpAnswerOnce(running);
+      const declaring = declarationsOf(running);
       const place =
         conversation !== null && "resumeSessionAt" in conversation
           ? conversation.resumeSessionAt
@@ -151,15 +177,11 @@ const claudeCodeQuery = (
             : Effect.void;
         }),
         Stream.flatMap((message) => {
-          const commands = changedSlashCommands(message);
-          if (Option.isSome(commands)) {
-            return startedUp([{ _tag: "SlashCommandsChanged", slashCommands: commands.value }]);
-          }
           const read = translation.read(message);
           if (read.some((report) => report._tag === "TurnStarted")) {
             harnessTurnBegan();
           }
-          const reports = startedUp(read);
+          const reports = declaring(message, read);
           const wait = translation.tasks.takeWaitBegun();
           return wait === null
             ? reports
@@ -184,8 +206,9 @@ const claudeCodeQuery = (
  * new conversation. Each stop interrupts the Turn that runs, without waiting for the interrupt
  * before. Once the query has ended, the stream is no longer held, and a Turn the user stopped
  * ends as interrupted. Claude Code's start-up answer is reported once, before the
- * reports of the first message after it, and each message that its commands changed as the
- * Slash Commands that changed.
+ * reports of the first message after it, each message that its commands changed as the Slash
+ * Commands that changed, and what the process declared last again as each further turn of it
+ * begins.
  */
 export const claudeCodeTurn = (
   sdk: AgentSdk,

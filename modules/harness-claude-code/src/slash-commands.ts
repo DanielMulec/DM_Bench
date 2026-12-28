@@ -1,4 +1,5 @@
-import { SlashCommand, slashCommandLimits, withinSlashCommandLimits } from "@dm-bench/core/shapes";
+import { withinSlashCommandLimits } from "@dm-bench/core/shapes";
+import type { SlashCommand } from "@dm-bench/core/shapes";
 import { Option, Schema } from "effect";
 
 import { ClaudeCodeCommand } from "./agent-sdk.ts";
@@ -11,16 +12,13 @@ export const slashCommandsOf = (
   commands: ReadonlyArray<ClaudeCodeCommand>,
 ): ReadonlyArray<SlashCommand> =>
   withinSlashCommandLimits(
-    commands.slice(0, slashCommandLimits.commands).map(
-      (command) =>
-        new SlashCommand({
-          name: command.name,
-          description: command.description ?? "",
-          argumentHint: command.argumentHint ?? "",
-          otherNames: command.aliases ?? [],
-          origin: command.builtin === true ? "harness" : "user",
-        }),
-    ),
+    commands.map((command) => ({
+      name: command.name,
+      description: command.description ?? "",
+      argumentHint: command.argumentHint ?? "",
+      otherNames: command.aliases ?? [],
+      origin: command.builtin === true ? "harness" : "user",
+    })),
   );
 
 const decodeCommandsChanged = Schema.decodeUnknownOption(

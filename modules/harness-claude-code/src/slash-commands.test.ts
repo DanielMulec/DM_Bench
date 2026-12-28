@@ -98,8 +98,14 @@ const startSession = (client: HostClient, inFolder = folder) =>
  */
 const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
+  const all: Array<SettingsOfSession> = [];
   yield* client.OpenSessionSettings({ sessionId }).pipe(
-    Stream.runForEach((settings) => Queue.offer(told, settings)),
+    Stream.runForEach((settings) =>
+      Effect.andThen(
+        Effect.sync(() => all.push(settings)),
+        Queue.offer(told, settings),
+      ),
+    ),
     Effect.forkScoped,
   );
   let last = yield* Queue.take(told);
@@ -109,16 +115,19 @@ const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionI
   });
   const step = Effect.andThen(TestClock.adjust("100 millis"), client.DescribeHost());
   const until = Effect.fnUntraced(function* (holds: (settings: SettingsOfSession) => boolean) {
-    for (let steps = 0; !holds(yield* latest); steps += 1) {
+    for (let steps = 0; ; steps += 1) {
+      const now = yield* latest;
+      if (holds(now)) {
+        return now;
+      }
       if (steps >= 600) {
         return yield* Effect.die(new Error("The settings did not come to the state awaited."));
       }
       yield* step;
     }
-    return yield* latest;
   });
   const afterAMinute = Effect.andThen(Effect.repeat(step, { times: 599 }), latest);
-  return { first: last, until, afterAMinute };
+  return { first: last, until, afterAMinute, all };
 });
 
 const declaresCommands = (settings: SettingsOfSession) =>
@@ -474,7 +483,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
   );
 
   it.effect(
-    "a Turn handed to a Claude Code process that runs already declares again what that process declared, in place of what another Session's Turn in the folder declared meanwhile",
+    "a Turn on a Claude Code process that runs already, the user's and one Claude Code starts by itself, declares again what that process declared, in place of what another Session's Turn in the folder declared meanwhile",
     () =>
       Effect.gen(function* () {
         // Two Sessions of one folder, each with a command in the background that keeps its
@@ -498,23 +507,32 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
 
         yield* send(client, first, startsTheCommand);
         yield* playUntilTheTurnEnded(client, first);
-        const afterTheFirst = yield* settings.until((told) =>
-          namesOf(told).includes("first-process"),
-        );
+        yield* settings.until((told) => namesOf(told).includes("first-process"));
         yield* send(client, second, startsTheCommand);
         yield* playUntilTheTurnEnded(client, second);
-        const afterTheSecond = yield* settings.until((told) =>
-          namesOf(told).includes("second-process"),
-        );
+        yield* settings.until((told) => namesOf(told).includes("second-process"));
         yield* send(client, first, meanwhile);
         yield* playUntilTheTurnEnded(client, first, 2);
-        const afterTheNext = yield* settings.until((told) =>
-          namesOf(told).includes("first-process"),
-        );
+        yield* settings.until((told) => namesOf(told).includes("first-process"));
+        yield* send(client, second, meanwhile);
+        yield* playUntilTheTurnEnded(client, second, 2);
+        // The commands end, and Claude Code starts a Turn by itself for each notice.
+        yield* playUntilTheTurnEnded(client, first, 3);
+        yield* playUntilTheTurnEnded(client, second, 3);
 
-        assert.deepStrictEqual(namesOf(afterTheFirst), ["first-process"]);
-        assert.deepStrictEqual(namesOf(afterTheSecond), ["second-process"]);
-        assert.deepStrictEqual(namesOf(afterTheNext), ["first-process"]);
+        // What the folder was told to hold, each time it changed.
+        const lists = settings.all
+          .map((told) => namesOf(told).join())
+          .filter((names, place, told) => names !== told[place - 1]);
+        assert.deepStrictEqual(lists, [
+          "",
+          "first-process",
+          "second-process",
+          "first-process",
+          "second-process",
+          "first-process",
+          "second-process",
+        ]);
         assert.strictEqual(started, 2);
       }),
   );

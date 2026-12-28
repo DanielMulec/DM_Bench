@@ -1305,7 +1305,7 @@ describe("the Window's states, in Light and Dark", () => {
 
     await box.fill("/");
     await expect.element(menu).toBeVisible();
-    await shoot(opened, "64-slash-menu-open");
+    await shoot(opened, "73-slash-menu-open");
 
     await box.fill("/con");
     await expect
@@ -1315,7 +1315,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("option", { selected: true }))
       .toHaveTextContent("/configkey=valueSet a setting by key");
-    await shoot(opened, "65-slash-menu-narrowed");
+    await shoot(opened, "74-slash-menu-narrowed");
 
     await box.fill("/no-such-command-here");
     await expect
@@ -1325,13 +1325,13 @@ describe("the Window's states, in Light and Dark", () => {
         ),
       )
       .toBeVisible();
-    await shoot(opened, "66-slash-menu-no-match");
+    await shoot(opened, "75-slash-menu-no-match");
 
     await box.fill("/scratch-greeting Ada");
     await userEvent.keyboard("{Enter}");
     await playUntil(host, id, turnEnded);
     await expect.element(opened.window.getByText("hello Ada")).toBeVisible();
     await expect.element(box).toHaveAttribute("placeholder", offered);
-    await shoot(opened, "67-slash-command-sent");
+    await shoot(opened, "76-slash-command-sent");
   });
 });
