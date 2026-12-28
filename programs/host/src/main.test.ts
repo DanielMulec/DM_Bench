@@ -14,7 +14,8 @@ import { DatabaseSync } from "node:sqlite";
 import { plainTextAnswer, recordedMessage } from "../test-support/modules.ts";
 
 const access = "the-windows-access-for-this-test";
-const printedWithin = "30 seconds";
+const printedWithin = "20 seconds";
+const testsTakeAtMost = 30_000;
 const main = join(import.meta.dirname, "main.ts");
 const preparedDatabase = join(
   import.meta.dirname,
@@ -86,30 +87,32 @@ const startProgram = Effect.fnUntraced(function* (
   child.stdout.on("data", (chunk: Buffer) => {
     output += chunk.toString();
   });
-  let exitCode: number | null | undefined;
-  void exited.then((code) => {
-    exitCode = code;
-  });
+  let closed = false;
+  const markClosed = () => {
+    closed = true;
+  };
+  child.once("close", markClosed).once("error", markClosed);
   const printed = (pattern: RegExp) =>
     Effect.callback<string, HostExited>((resume) => {
       const off = () => {
         child.stdout.off("data", look);
         child.stderr.off("data", look);
-        child.off("exit", look);
+        child.off("close", look);
+        child.off("error", look);
       };
       function look() {
         const found = pattern.exec(output)?.[0];
         if (found !== undefined) {
           off();
           resume(Effect.succeed(found));
-        } else if (exitCode !== undefined || child.exitCode !== null) {
+        } else if (closed) {
           off();
           resume(Effect.fail(new HostExited({ message: `The Host exited: ${output}` })));
         }
       }
       child.stdout.on("data", look);
       child.stderr.on("data", look);
-      child.once("exit", look);
+      child.once("close", look).once("error", look);
       look();
       return Effect.sync(off);
     }).pipe(
@@ -136,7 +139,7 @@ const startProgram = Effect.fnUntraced(function* (
   return { url, stop, endInput, printed };
 });
 
-describe("the Host program", () => {
+describe("the Host program", { timeout: testsTakeAtMost }, () => {
   it.effect(
     "starts on ~/.dmbench when no Data Folder is named, answers a Client and stops when told while it is connected",
     () =>

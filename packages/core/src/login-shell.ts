@@ -1,15 +1,10 @@
-import { Clock, Deferred, Duration, Effect, Fiber, Queue, Semaphore, Stream } from "effect";
-import type { Cause, Scope } from "effect";
+import { Clock, Duration, Effect, Fiber, Semaphore } from "effect";
+import type { Scope } from "effect";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import type {
-  AdapterHost,
-  EnvironmentMark,
-  HarnessAdapter,
-  StreamInput,
-} from "./harness-contract.ts";
+import type { AdapterHost, EnvironmentMark, HarnessAdapter } from "./harness-contract.ts";
 import { runLoginShell, takenWhereMissing } from "./login-shell/shell-run.ts";
 import type { Answer, Outcome } from "./login-shell/shell-run.ts";
 
@@ -61,26 +56,19 @@ const fallBack = (shell: LoginShell): ReadonlyArray<string> => {
     (folder) => !present.has(folder) && isFolder(folder),
   );
   if (added.length > 0) {
-    process.env["PATH"] = [...(path === undefined || path === "" ? [] : [path]), ...added].join(
-      delimiter,
-    );
+    process.env["PATH"] = [...(path === undefined ? [] : [path]), ...added].join(delimiter);
   }
   return added;
 };
 
-const outcomeLogged = (
+const takeAndLog = (
   shell: LoginShell,
   outcome: Outcome | undefined,
   milliseconds: number,
-  newest: boolean,
 ): Effect.Effect<void> => {
   if (outcome?._tag === "Answered") {
-    if (newest) {
-      takeAnswer(outcome.answer);
-    }
-    return Effect.logInfo(
-      `The login shell ${shell.program} answered in ${milliseconds} ms${newest ? "" : ", after a newer answer, which stays"}.`,
-    );
+    takeAnswer(outcome.answer);
+    return Effect.logInfo(`The login shell ${shell.program} answered in ${milliseconds} ms.`);
   }
   const added = fallBack(shell);
   const goingOn = `the Host goes on with its own PATH${added.length === 0 ? "" : ` and ${added.join(", ")}`}.`;
@@ -100,6 +88,8 @@ interface Capture {
 export interface ShellEnvironment extends AdapterHost {
   /** Ends once the first capture has, at once after it; the capture's limit bounds the wait. */
   readonly ready: Effect.Effect<void>;
+  /** `ready` while the first capture runs, else null. */
+  readonly readyWait: () => Effect.Effect<void> | null;
 }
 
 /** Starts the first capture in the background, in the scope, whose close ends every capture. */
@@ -107,27 +97,27 @@ export const startShellEnvironment = Effect.fnUntraced(function* (
   shell: LoginShell,
 ): Effect.fn.Return<ShellEnvironment, never, Scope.Scope> {
   const scope = yield* Effect.scope;
+  const lock = yield* Semaphore.make(1);
   let begun = 0;
   let newestEnded = 0;
-  let newestTaken = 0;
   let running: Capture | undefined;
   const capture = (number: number) =>
     Effect.gen(function* () {
       const began = yield* Clock.currentTimeMillis;
       const outcome = yield* runLoginShell(shell.program, loginShellLimit, scope);
       const milliseconds = (yield* Clock.currentTimeMillis) - began;
-      const newest = number > newestTaken;
-      if (outcome?._tag === "Answered" && newest) {
-        newestTaken = number;
-      }
-      yield* outcomeLogged(shell, outcome, milliseconds, newest);
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
+      yield* lock.withPermit(
+        Effect.suspend(() => {
+          const passedOver = number < newestEnded;
           newestEnded = Math.max(newestEnded, number);
+          return passedOver
+            ? Effect.logInfo(
+                `The login shell ${shell.program} ended after a newer capture, which stays.`,
+              )
+            : takeAndLog(shell, outcome, milliseconds);
         }),
-      ),
-    );
+      );
+    });
   const begin = Effect.uninterruptible(
     Effect.gen(function* () {
       begun += 1;
@@ -138,7 +128,6 @@ export const startShellEnvironment = Effect.fnUntraced(function* (
   );
   const first = yield* begin;
   const ready = Effect.asVoid(Fiber.await(first));
-  const lock = yield* Semaphore.make(1);
   const joined = (since: EnvironmentMark) =>
     lock.withPermit(
       Effect.uninterruptible(
@@ -154,7 +143,8 @@ export const startShellEnvironment = Effect.fnUntraced(function* (
     );
   return {
     ready,
-    environmentMark: Effect.sync(() => ({ capturesBegun: begun })),
+    readyWait: () => (first.pollUnsafe() === undefined ? ready : null),
+    environmentMark: () => ({ capturesBegun: begun }),
     refreshEnvironment: (since) =>
       Effect.andThen(
         ready,
@@ -165,42 +155,7 @@ export const startShellEnvironment = Effect.fnUntraced(function* (
   };
 });
 
-const stoppedBeforeItStarted = {
-  _tag: "TurnEnded",
-  reason: "interrupted",
-  message: null,
-  stopReason: null,
-  usage: null,
-} as const;
-
-const turnWhenReady =
-  (adapter: HarnessAdapter, ready: Effect.Effect<void>): HarnessAdapter["runTurn"] =>
-  (start, inputs) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const held = yield* Queue.unbounded<StreamInput, Cause.Done>();
-        const stopped = yield* Deferred.make<void>();
-        yield* inputs.pipe(
-          Stream.runForEach((input) =>
-            Effect.andThen(
-              Queue.offer(held, input),
-              input._tag === "StopTurn" ? Deferred.succeed(stopped, undefined) : Effect.void,
-            ),
-          ),
-          Effect.ensuring(Queue.end(held)),
-          Effect.forkScoped,
-        );
-        const readyFirst = yield* Effect.raceFirst(
-          Effect.as(ready, true),
-          Effect.as(Deferred.await(stopped), false),
-        );
-        return readyFirst
-          ? adapter.runTurn(start, Stream.fromQueue(held))
-          : Stream.make(stoppedBeforeItStarted);
-      }),
-    );
-
-/** A Turn stopped before the environment is ready ends as interrupted; its Harness never starts. */
+/** The adapter, asking what it offers and making titles only once the environment is ready. */
 export const startingWhenReady = (
   adapter: HarnessAdapter,
   environment: ShellEnvironment,
@@ -210,7 +165,6 @@ export const startingWhenReady = (
   return {
     ...adapter,
     askDeclarations: (folder) => Effect.andThen(ready, () => adapter.askDeclarations(folder)),
-    runTurn: turnWhenReady(adapter, ready),
     ...(makeTitle === undefined
       ? null
       : { makeTitle: (asked) => Effect.andThen(ready, () => makeTitle(asked)) }),

@@ -5,7 +5,7 @@ import type {
   SDKUserMessage,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AdapterHost } from "@dm-bench/core/host";
+import type { AdapterHost, EnvironmentMark } from "@dm-bench/core/host";
 import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -23,7 +23,11 @@ export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
 /** No `claude` is on the search path, so Claude Code is not installed or cannot be found. */
 export class ClaudeMissing extends Data.TaggedError("ClaudeMissing")<{
   readonly searched: ReadonlyArray<string>;
+  /** The Host's environment as the search read it, when the search was handed a way to read it. */
+  readonly searchedAt: EnvironmentMark | null;
 }> {}
+
+type MarkReader = () => EnvironmentMark | null;
 
 /** The options of a query; which Claude Code runs is the Agent SDK's to find. */
 type QueryOptions = Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
@@ -172,12 +176,13 @@ const isExecutable = (file: string): boolean => {
   }
 };
 
-const installedClaude = (searchPath: () => string | undefined) =>
+const installedClaude = (searchPath: () => string | undefined, markNow: MarkReader) =>
   Effect.suspend(() => {
+    const searchedAt = markNow();
     const searched = (searchPath() ?? "").split(delimiter).filter((folder) => folder.length > 0);
     const found = searched.map((folder) => join(folder, "claude")).find(isExecutable);
     return found === undefined
-      ? Effect.fail(new ClaudeMissing({ searched }))
+      ? Effect.fail(new ClaudeMissing({ searched, searchedAt }))
       : Effect.succeed(found);
   });
 
@@ -279,9 +284,9 @@ const withoutShadowedWarning = <A>(start: () => A): A => {
   }
 };
 
-const startQuery = (searchPath: () => string | undefined) =>
+const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =>
   Effect.fnUntraced(function* (params: QueryParams | OnceParams) {
-    const executable = yield* installedClaude(searchPath);
+    const executable = yield* installedClaude(searchPath, markNow);
     const claude = claudeProcess();
     const running = yield* Effect.acquireRelease(
       Effect.try({
@@ -356,8 +361,11 @@ const promptOfNoMessageOpenUntilScopeCloses = Effect.gen(function* () {
  * starts, never the copy the Agent SDK bundles. Closing a query's scope ends Claude Code in a
  * limited time and kills what it started that outlived it, as does killing the Host.
  */
-export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => {
-  const start = startQuery(searchPath);
+export const agentSdkSearching = (
+  searchPath: () => string | undefined,
+  markNow: MarkReader = () => null,
+): AgentSdk => {
+  const start = startQuery(searchPath, markNow);
   return {
     query: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery),
     queryOnce: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery.messages),
@@ -395,11 +403,14 @@ const onceMoreWhenMissing = <A, R>(
   host: AdapterHost,
   start: () => Effect.Effect<A, AgentSdkFailed | ClaudeMissing, R>,
 ): Effect.Effect<A, AgentSdkFailed | ClaudeMissing, R> =>
-  Effect.flatMap(host.environmentMark, (since) =>
-    start().pipe(
-      Effect.catchTag("ClaudeMissing", () => Effect.andThen(host.refreshEnvironment(since), start)),
-    ),
-  );
+  Effect.suspend(() => {
+    const before = host.environmentMark();
+    return start().pipe(
+      Effect.catchTag("ClaudeMissing", (missing) =>
+        Effect.andThen(host.refreshEnvironment(missing.searchedAt ?? before), start),
+      ),
+    );
+  });
 
 /**
  * The Agent SDK that, when a query or a start-up finds no `claude`, has the Host refresh its
@@ -410,6 +421,10 @@ export const refreshingWhenMissing = (sdk: AgentSdk, host: AdapterHost): AgentSd
   query: (params) => onceMoreWhenMissing(host, () => sdk.query(params)),
   startUp: (workingFolder) => onceMoreWhenMissing(host, () => sdk.startUp(workingFolder)),
 });
+
+/** The real Agent SDK, on the user's installed Claude Code, as found on the Host's `PATH`. */
+export const agentSdkOn = (host: AdapterHost): AgentSdk =>
+  agentSdkSearching(() => process.env["PATH"], host.environmentMark);
 
 /** The real Agent SDK, on the user's installed Claude Code, as found on the `PATH`. */
 export const agentSdk: AgentSdk = agentSdkSearching(() => process.env["PATH"]);

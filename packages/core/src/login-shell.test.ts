@@ -88,7 +88,7 @@ const refreshingHarness = (lookedUp: Deferred.Deferred<void>) => {
       Stream.merge(
         Stream.fromEffect(
           Effect.gen(function* () {
-            const mark = yield* host.environmentMark;
+            const mark = host.environmentMark();
             marked.push(mark.capturesBegun);
             yield* Deferred.await(lookedUp);
             yield* host.refreshEnvironment(mark);
@@ -196,7 +196,7 @@ describe("the login shell's capture at the Host", () => {
       }),
   );
 
-  it.effect("a Host whose start is refused before it listens asks no shell", () =>
+  it.effect("a Host refused for its access asks no shell", () =>
     Effect.gen(function* () {
       const folder = yield* throwawayFolder;
       const shell = standInShell(folder);

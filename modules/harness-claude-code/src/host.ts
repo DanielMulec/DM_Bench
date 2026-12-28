@@ -19,7 +19,7 @@ import type {
 import { Clock, Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { homedir } from "node:os";
 
-import { agentSdk, refreshingWhenMissing } from "./agent-sdk.ts";
+import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
@@ -425,7 +425,7 @@ export interface ClaudeCodeOptions {
 /** The Claude Code Harness Adapter, a Module that fills the Host's Slot for a Harness Adapter. */
 export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule => {
   const harnessAdapter = (host: AdapterHost): HarnessAdapter => {
-    const sdk = refreshingWhenMissing(options.sdk ?? agentSdk, host);
+    const sdk = refreshingWhenMissing(options.sdk ?? agentSdkOn(host), host);
     return {
       name: harnessName,
       // Claude Code takes a message handed in while it works at its next step, into its turn (#48).

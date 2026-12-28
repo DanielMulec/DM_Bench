@@ -28,6 +28,14 @@ export const turnsStopWithin = Duration.seconds(6);
 
 const textSaveInterval = Duration.millis(400);
 
+const stoppedBeforeTheHarness: HarnessReport = {
+  _tag: "TurnEnded",
+  reason: "interrupted",
+  message: null,
+  stopReason: null,
+  usage: null,
+};
+
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
 export interface StreamTurn {
   readonly started: StartedTurn;
@@ -36,6 +44,8 @@ export interface StreamTurn {
    * one to a Harness Request of a Background Task's subagent.
    */
   stopping: boolean;
+  /** Done once `stopping` is. */
+  readonly stopAsked: Deferred.Deferred<void>;
   /**
    * The user's message the Turn started with, until the Harness reports it taken; null for a
    * Turn the Harness started, and once it is taken.
@@ -227,6 +237,8 @@ export interface StreamRun {
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
   /** Runs a capture beside the stream, in the scope of what Sending runs. */
   readonly beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
+  /** The wait before the Harness may start, as the Slot says, or null once none is left. */
+  readonly harnessWait: () => Effect.Effect<void> | null;
   /** Whether Project Trust is on for the Project of the Working Folder. */
   readonly projectTrustOn: ProjectTrustOn;
   /**
@@ -385,7 +397,23 @@ export const runStream = (
     const reported = yield* Stream.fromEffectDrain(
       recordProjectTrust(adapter, start.workingFolder, beside, projectTrustOn),
     ).pipe(
-      Stream.concat(Stream.suspend(() => adapter.runTurn(start, handedOver))),
+      Stream.concat(
+        Stream.suspend(() => {
+          const wait = run.harnessWait();
+          return wait === null
+            ? adapter.runTurn(start, handedOver)
+            : Stream.unwrap(
+                Effect.raceFirst(wait, Deferred.await(stream.turn.stopAsked)).pipe(
+                  Effect.andThen(whileTaking(Effect.sync(() => stream.turn.stopping))),
+                  Effect.map((stopped) =>
+                    stopped
+                      ? Stream.make(stoppedBeforeTheHarness)
+                      : adapter.runTurn(start, handedOver),
+                  ),
+                ),
+              );
+        }),
+      ),
       Stream.mapEffect(take),
       Stream.takeUntil(() => isOver(stream)),
       Stream.runDrain,
@@ -428,6 +456,7 @@ export const stopOnce = (stream: StreamState) =>
   Effect.sync(() => {
     if (turnRuns(stream) && !stream.turn.stopping) {
       stream.turn.stopping = true;
+      Deferred.doneUnsafe(stream.turn.stopAsked, Effect.void);
       Queue.offerUnsafe(stream.inputs, { _tag: "StopTurn" });
     }
   });

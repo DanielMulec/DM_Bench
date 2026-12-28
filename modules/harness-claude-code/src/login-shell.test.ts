@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { agentSdk, claudeCodeAdapter } from "./host.ts";
+import { claudeCodeAdapter } from "./host.ts";
 import { withoutTitles } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -123,7 +123,6 @@ const hostWith = (folder: string, loginShell: LoginShell | undefined) =>
   Effect.gen(function* () {
     const configDir = folderIn(folder, "claude-config");
     const module = claudeCodeAdapter({
-      sdk: agentSdk,
       folders: { home: () => folder, configDir: () => configDir },
     });
     const host = yield* startHost({
@@ -216,7 +215,7 @@ describe("the login shell's environment", () => {
         const { folder, inherited, shell } = yield* standIns;
         yield* hostEnvironment({ PATH: inherited });
         const pids = join(folder, "pids");
-        const { described, running } = yield* Effect.scoped(
+        const { described, running, whileAnswering } = yield* Effect.scoped(
           Effect.gen(function* () {
             const client = yield* hostWith(
               folder,
@@ -226,12 +225,15 @@ describe("the login shell's environment", () => {
             );
             const described = yield* client.DescribeHost();
             yield* until(client, () => linesOf(pids).length === 2);
-            return { described, running: linesOf(pids).map(Number) };
+            const running = linesOf(pids).map(Number);
+            yield* client.DescribeHost();
+            return { described, running, whileAnswering: running.map((pid) => isRunning(pid)) };
           }),
         );
 
         assert.isNotNull(described.harness);
         assert.lengthOf(running, 2);
+        assert.deepStrictEqual(whileAnswering, [true, true]);
         assert.deepStrictEqual(
           running.map((pid) => isRunning(pid)),
           [false, false],
@@ -455,6 +457,7 @@ describe("the login shell's environment", () => {
           SSH_AUTH_SOCK: "",
         });
         const captured = folderIn(folder, "captured");
+        const tools = folderIn(folder, "tools");
         install(captured);
         const greeting = `/usr/bin/head -c 2000000 /dev/zero | /usr/bin/tr '\\0' 'x'\nprintf 'PATH=/printed/by/the/profile'`;
         const exported =
@@ -462,7 +465,7 @@ describe("the login shell's environment", () => {
         const client = yield* hostWith(
           folder,
           shell(
-            `${answering(`${captured}:${inherited}:/opt/tools:${inherited}`, `${greeting}\n${exported}`)}\necho 'PATH=/printed/after'`,
+            `${answering(`${captured}:${inherited}:${tools}:${inherited}`, `${greeting}\n${exported}`)}\necho 'PATH=/printed/after'`,
           ),
         );
         const sessionId = yield* sessionIn(client, folder);
@@ -473,7 +476,7 @@ describe("the login shell's environment", () => {
         assert.deepStrictEqual(claudeRan(), [
           {
             program: join(captured, "claude"),
-            PATH: `${captured}:${inherited}:/opt/tools:${other}`,
+            PATH: `${captured}:${inherited}:${tools}:${other}`,
             ELECTRON_RUN_AS_NODE: "unset",
             LANG: "de_AT.UTF-8",
             LC_ALL: "en_GB.UTF-8",
@@ -482,6 +485,38 @@ describe("the login shell's environment", () => {
           },
         ]);
       }),
+  );
+
+  it.effect("takes each of the other variables the Host has none of, and keeps those it has", () =>
+    Effect.gen(function* () {
+      const { claudeRan, folder, inherited, install, shell } = yield* standIns;
+      yield* hostEnvironment({ PATH: inherited, LC_ALL: "de_AT.UTF-8", LC_CTYPE: "" });
+      install(inherited);
+      const exported =
+        "LANG=en_GB.UTF-8 LC_ALL=en_GB.UTF-8 LC_CTYPE=en_US.UTF-8 SSH_AUTH_SOCK=/tmp/agent.sock; export LANG LC_ALL LC_CTYPE SSH_AUTH_SOCK";
+      const client = yield* hostWith(folder, shell(answering(inherited, exported)));
+      const sessionId = yield* sessionIn(client, folder);
+
+      yield* send(client, sessionId);
+      yield* endedTurn(client, sessionId);
+
+      assert.deepStrictEqual(
+        claudeRan().map(({ LANG, LC_ALL, LC_CTYPE, SSH_AUTH_SOCK }) => ({
+          LANG,
+          LC_ALL,
+          LC_CTYPE,
+          SSH_AUTH_SOCK,
+        })),
+        [
+          {
+            LANG: "en_GB.UTF-8",
+            LC_ALL: "de_AT.UTF-8",
+            LC_CTYPE: "",
+            SSH_AUTH_SOCK: "/tmp/agent.sock",
+          },
+        ],
+      );
+    }),
   );
 
   it.effect(
@@ -535,6 +570,25 @@ describe("the login shell's environment", () => {
           [[`${inherited}::${captured}`, "unset"]],
         );
       }),
+  );
+
+  it.effect("appends the fallback folders to an empty PATH of the Host's as it is", () =>
+    Effect.gen(function* () {
+      const { claudeRan, folder, install, shell } = yield* standIns;
+      yield* hostEnvironment({ PATH: "" });
+      const fallback = folderIn(folder, "fallback");
+      install(fallback);
+      const client = yield* hostWith(folder, shell("exit 3", [fallback]));
+      const sessionId = yield* sessionIn(client, folder);
+
+      yield* send(client, sessionId);
+      yield* endedTurn(client, sessionId);
+
+      assert.deepStrictEqual(
+        claudeRan().map((run) => run["PATH"]),
+        [`:${fallback}`],
+      );
+    }),
   );
 
   it.effect(

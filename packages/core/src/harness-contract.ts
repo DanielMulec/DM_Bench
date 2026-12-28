@@ -361,8 +361,8 @@ export interface EnvironmentMark {
 
 /** What the Host hands a Harness Adapter as the adapter fills its Slot. */
 export interface AdapterHost {
-  /** Taken before the Harness Adapter looks up the Harness's program on the Host's `PATH`. */
-  readonly environmentMark: Effect.Effect<EnvironmentMark>;
+  /** Read in the same step as the Harness Adapter's lookup of its program on the Host's `PATH`. */
+  readonly environmentMark: () => EnvironmentMark;
   /**
    * For a program that a lookup after `since` did not find: ends once a capture of the login
    * shell begun after `since` has gone into the environment the Host starts processes with,

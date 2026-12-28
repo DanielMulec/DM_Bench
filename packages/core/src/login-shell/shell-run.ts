@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 
 export const takenWhereMissing = ["LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"] as const;
 
-const wanted = new Set<string>(["PATH", ...takenWhereMissing]);
+const wanted: ReadonlyArray<string> = ["PATH", ...takenWhereMissing];
 
 /** The shell's `PATH` and whichever of `takenWhereMissing` it has set. */
 export type Answer = ReadonlyMap<string, string>;
@@ -17,7 +17,7 @@ export type Outcome =
 
 const failed = (reason: string): Outcome => ({ _tag: "Failed", reason });
 
-const frameLimit = 1024 * 1024;
+const frameLimit = 64 * 1024;
 const errorOutputKept = 2000;
 const endsAtMostAfterItsKill = Duration.seconds(1);
 
@@ -26,8 +26,10 @@ const linesOf = (id: string) => ({
   end: `\n__DM_BENCH_LOGIN_SHELL_END_${id}__\n`,
 });
 
+const recordsOfWanted = `for n in ${wanted.join(" ")}; do eval "s=\\\${$n+x} v=\\\${$n-}"; if [ -n "$s" ]; then printf "%s=%s\\0" "$n" "$v" || exit 1; fi; done`;
+
 const commandOf = (lines: ReturnType<typeof linesOf>) =>
-  `printf '%s' '${lines.start}'; /usr/bin/env -0 && printf '%s' '${lines.end}'`;
+  `printf '%s' '${lines.start}'; /bin/sh -c '${recordsOfWanted}' && printf '%s' '${lines.end}'`;
 
 type Frame =
   | { readonly _tag: "Before"; readonly tail: string }
@@ -48,28 +50,29 @@ const framed = (frame: Frame, text: string, lines: ReturnType<typeof linesOf>): 
   }
   const inside = `${frame.text}${text}`;
   const at = inside.indexOf(lines.end);
-  if (at !== -1) {
-    return { _tag: "Complete", body: inside.slice(0, at) };
+  const body = at === -1 ? inside : inside.slice(0, at);
+  if (Buffer.byteLength(body) > frameLimit + (at === -1 ? lines.end.length : 0)) {
+    return { _tag: "TooLarge" };
   }
-  return inside.length > frameLimit ? { _tag: "TooLarge" } : { _tag: "Inside", text: inside };
+  return at === -1 ? { _tag: "Inside", text: inside } : { _tag: "Complete", body };
 };
 
 const answerOf = (body: string): Outcome => {
   if (!body.endsWith("\0")) {
-    return failed("its answer does not end as `env -0` ends it");
+    return failed("its answer does not end with a NUL");
   }
   const answer = new Map<string, string>();
   const names = new Set<string>();
   for (const record of body.slice(0, -1).split("\0")) {
     const at = record.indexOf("=");
     const name = record.slice(0, Math.max(at, 0));
-    if (at < 1 || names.has(name)) {
-      return failed("its answer holds a record that is no single `NAME=value`");
+    if (at < 1 || names.has(name) || !wanted.includes(name)) {
+      return failed(
+        "its answer holds a record that is no single `NAME=value` of the variables asked",
+      );
     }
     names.add(name);
-    if (wanted.has(name)) {
-      answer.set(name, record.slice(at + 1));
-    }
+    answer.set(name, record.slice(at + 1));
   }
   return answer.has("PATH") ? { _tag: "Answered", answer } : failed("its answer holds no PATH");
 };
@@ -115,7 +118,7 @@ const answerOfRun = ({ child, lines }: Started): Effect.Effect<Outcome> =>
     };
     const answerOnceWhole = () => {
       if (frame._tag === "TooLarge") {
-        answer(failed(`its answer is longer than ${frameLimit} characters`));
+        answer(failed(`its answer is longer than ${frameLimit} bytes`));
       } else if (frame._tag === "Complete" && exitedWell) {
         answer(answerOf(frame.body));
       }

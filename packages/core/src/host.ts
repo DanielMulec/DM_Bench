@@ -52,7 +52,7 @@ export interface HostModule {
 }
 
 const noShell: AdapterHost = {
-  environmentMark: Effect.succeed({ capturesBegun: 0 }),
+  environmentMark: () => ({ capturesBegun: 0 }),
   refreshEnvironment: () => Effect.void,
 };
 
@@ -71,6 +71,7 @@ const harnessSlotOf = (
       Option.some({
         id: filling.id,
         adapter: environment === undefined ? adapter : startingWhenReady(adapter, environment),
+        readyWait: environment?.readyWait ?? (() => null),
       }),
     ),
     Effect.catch((error) =>

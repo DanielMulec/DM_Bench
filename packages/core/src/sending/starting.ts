@@ -1,12 +1,8 @@
 import { Clock, Deferred, Effect, Fiber, FiberSet, Option, Queue } from "effect";
 import { randomUUID } from "node:crypto";
 
-import type {
-  HarnessAdapter,
-  ResumedConversation,
-  StreamInput,
-  TurnStart,
-} from "../harness-contract.ts";
+import type { ResumedConversation, StreamInput, TurnStart } from "../harness-contract.ts";
+import type { SlotFilling } from "../harness-slot.ts";
 import { SessionRecords } from "../session-records.ts";
 import { Snapshots } from "../snapshots.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records/changes.ts";
@@ -38,8 +34,7 @@ export interface Message {
 export interface TurnToStart {
   readonly message: Message;
   readonly images: ReadonlyArray<ImageOfMessage>;
-  /** The Harness Adapter in the Slot, under its Module's id. */
-  readonly harness: { readonly id: string; readonly adapter: HarnessAdapter };
+  readonly harness: SlotFilling;
   readonly folder: string;
   readonly setTo: SessionSettings;
 }
@@ -106,6 +101,7 @@ const recordTurn = (
     (started): StreamTurn => ({
       started,
       stopping: false,
+      stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
       overtook: false,
     }),
@@ -171,6 +167,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       before === undefined ? Effect.void : Effect.suspend(() => Fiber.awaitAll(before.seconds)),
     whileTaking: (step) => taking.withPermit(step),
     beside: (capture) => FiberSet.run(running, capture),
+    harnessWait: harness.readyWait,
     projectTrustOn: state.projects.projectTrustOn,
     harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
     declared: (report) =>
