@@ -1166,14 +1166,14 @@ describe("the Window's states, in Light and Dark", () => {
     );
     await expect.element(opened.window.getByText("sleep 6", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "58-background-subagent-running-open");
+    await shoot(opened, "64-background-subagent-running-open");
     await playUntil(host, id, requestWaiting);
     await expect
       .element(
         requestCard(opened).getByText(text("session.subagent", { task: "Sleep then write a.txt" })),
       )
       .toBeVisible();
-    await shoot(opened, "59-background-subagent-request-no-turn-running");
+    await shoot(opened, "65-background-subagent-request-no-turn-running");
     await answerEach(
       host,
       id,
@@ -1185,7 +1185,7 @@ describe("the Window's states, in Light and Dark", () => {
       .toBeVisible();
     await expect.element(opened.window.getByText("written", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "60-background-subagent-reported-back-open");
+    await shoot(opened, "66-background-subagent-reported-back-open");
   });
 
   it("a subagent, a watch and a workflow run in the background: their rows running, and the list with each kind", async () => {
@@ -1202,7 +1202,7 @@ describe("the Window's states, in Light and Dark", () => {
         .element(opened.window.getByText(new RegExp(`^${text(kind)}`, "u")).first())
         .toBeVisible();
     }
-    await shoot(opened, "61-background-tasks-of-each-kind-running");
+    await shoot(opened, "67-background-tasks-of-each-kind-running");
     const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
     const line = dock.getByRole("button").first();
     await line.click();
@@ -1211,7 +1211,7 @@ describe("the Window's states, in Light and Dark", () => {
       .poll(() => opened.doc()?.querySelectorAll("[data-background-task] > svg").length)
       .toBe(3);
     await userEvent.unhover(line);
-    await shoot(opened, "62-background-tasks-of-each-kind-open");
+    await shoot(opened, "68-background-tasks-of-each-kind-open");
   });
 
   it("a watch and a workflow run that ended, each with the Turn after it", async () => {
@@ -1226,7 +1226,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(watched.opened.window.getByText(/^A watch reported back\. Worked for/u))
       .toBeVisible();
-    await shoot(watched.opened, "63-background-watch-reported-back");
+    await shoot(watched.opened, "69-background-watch-reported-back");
     await commands.endHosts();
     const running = "background-workflow-run";
     const { host, id, opened } = await oneSession(running, "A workflow of one small agent");
@@ -1243,7 +1243,7 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByText('Dynamic workflow "One small agent" completed'))
       .toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "64-background-workflow-run-reported-back-open");
+    await shoot(opened, "70-background-workflow-run-reported-back-open");
   });
 
   it("a subagent in the background stopped from the card of its request while no Turn runs", async () => {
@@ -1267,6 +1267,21 @@ describe("the Window's states, in Light and Dark", () => {
     await taskRow.click();
     await expect.element(opened.window.getByText("sleep 8", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "65-background-subagent-stopped-from-its-request");
+    await shoot(opened, "71-background-subagent-stopped-from-its-request");
+  });
+
+  it("the soft message of a fault in an opened Background Task's card", async () => {
+    shell.throwing = ["taskCard"];
+    const recording = "background-subagent-request";
+    const { host, id, opened } = await oneSession(recording, "Write a file after a sleep");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, turnEnded);
+    const taskRow = opened.window
+      .getByRole("region", { name: text("session.items") })
+      .getByRole("button", { name: /^Sleep then write a\.txt/u });
+    await taskRow.click();
+    await expect.element(opened.window.getByText(text("fault.taskCard"))).toBeVisible();
+    await userEvent.unhover(taskRow);
+    await shoot(opened, "72-fault-task-card");
   });
 });

@@ -1,6 +1,7 @@
 import { text } from "@dm-bench/core/texts";
 import type { ReactNode } from "react";
 import type { BackgroundTask, SessionItem } from "@dm-bench/core/shapes";
+import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
 import { Spinner } from "@dm-bench/ui/spinner";
 import {
   TraceCollapsible,
@@ -110,9 +111,16 @@ export const TaskRow = ({
         <StateMark closing={item.closing} />
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="m-0 gap-3 border-t border-l-0 px-3.5 py-3">
-        <Output>{task.asked}</Output>
-        {children}
-        <EndLine task={task} />
+        <ErrorBoundary
+          surface="taskCard"
+          message={text("fault.taskCard")}
+          detail={text("fault.goesOn")}
+          retry={text("fault.retry")}
+        >
+          <Output>{task.asked}</Output>
+          {children}
+          <EndLine task={task} />
+        </ErrorBoundary>
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );

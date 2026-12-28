@@ -297,6 +297,8 @@ export class BackgroundTasks {
     for (const task of message.tasks) {
       if (task.ambient === true) {
         this.#ambient.add(task.task_id);
+      } else {
+        this.#ambient.delete(task.task_id);
       }
     }
     this.#live = new Set(

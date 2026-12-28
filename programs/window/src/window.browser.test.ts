@@ -5106,3 +5106,26 @@ describe("the list of background tasks, with each kind", () => {
       .toEqual(["interrupted", "interrupted", "interrupted"]);
   });
 });
+
+describe("the fault boundary of a Background Task's card", () => {
+  it("a child that throws in an opened task card shows the soft message with Retry in the card, while the Session goes on; Retry draws the card's work again", async () => {
+    shell.throwing = ["taskCard"];
+    const { playUntil, window } = await sessionInWindow({ recording: backgroundCommand });
+    const [first = "", second = ""] = await commands.recordedMessages(backgroundCommand);
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+    await turnIn(window)
+      .getByRole("button", { name: /^Run sleep 8 in background/u })
+      .click();
+
+    const card = turnIn(window);
+    await expect.element(card.getByText(text("fault.taskCard"))).toBeVisible();
+    await sendIn(window, second);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+    await expect.element(regionIn(window).getByText("meanwhile", { exact: true })).toBeVisible();
+
+    shell.throwing.splice(0);
+    await card.getByRole("button", { name: text("fault.retry") }).click();
+    await expect.element(card.getByText("sleep 8", { exact: true })).toBeVisible();
+  });
+});

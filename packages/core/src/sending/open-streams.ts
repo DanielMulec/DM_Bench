@@ -79,6 +79,11 @@ export interface StreamState {
    * subagent reports is saved, whenever it arrives.
    */
   readonly subagents: Map<SessionItemId, SubagentOfTask>;
+  /**
+   * Each subagent the Harness reported work of, by the Session Item of the tool call that
+   * started it, with its parent's, or null for one the main agent started.
+   */
+  readonly parents: Map<SessionItemId, SessionItemId | null>;
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Completed when it is to end while no Turn runs on it. */
@@ -104,17 +109,27 @@ export const turnRuns = ({ turn }: StreamState): boolean =>
 
 /**
  * The Background Task whose subagent made the Session Item, with the Turn that holds it, by the
- * tool call that started that subagent or its parent; undefined for an item of the main agent
- * and of a subagent no Background Task started. Read under the permit of `taking`.
+ * tool call that started that subagent or one of its parents; undefined for an item of the main
+ * agent and of a subagent no Background Task started. Read under the permit of `taking`.
  */
 export const taskOfSubagent = (
   stream: StreamState,
   subagent: ItemReported["subagent"],
-): SubagentOfTask | undefined =>
-  subagent === null
-    ? undefined
-    : (stream.subagents.get(subagent.id) ??
-      (subagent.parent === null ? undefined : stream.subagents.get(subagent.parent)));
+): SubagentOfTask | undefined => {
+  const passed = new Set<SessionItemId>();
+  for (
+    let at = subagent === null ? null : subagent.id;
+    at !== null && !passed.has(at);
+    at = stream.parents.get(at) ?? null
+  ) {
+    passed.add(at);
+    const ofTask = stream.subagents.get(at);
+    if (ofTask !== undefined) {
+      return ofTask;
+    }
+  }
+  return undefined;
+};
 
 const isOver = (stream: StreamState): boolean =>
   stream.turn.started.cutByHost() ||
@@ -179,6 +194,36 @@ const noteHolder = (
     stream.subagents.set(call, { task: task.id, holder });
   }
 };
+
+const taskOfSubagentNoted = (
+  stream: StreamState,
+  report: ItemReported,
+  withTasks: boolean,
+): SubagentOfTask | undefined => {
+  if (report.subagent !== null) {
+    stream.parents.set(report.subagent.id, report.subagent.parent);
+  }
+  return withTasks ? taskOfSubagent(stream, report.subagent) : undefined;
+};
+
+const savedInTheTaskTurn = (
+  report: ItemReported,
+  { holder }: SubagentOfTask,
+): Effect.Effect<Effect.Effect<void>> => {
+  const saved = Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
+  return report.content._tag === "HarnessRequest"
+    ? Effect.as(saved, Effect.void)
+    : Effect.succeed(saved);
+};
+
+const opensARequestOfAnEndedTask = (
+  stream: StreamState,
+  report: ItemReported,
+  ofTask: SubagentOfTask,
+): boolean =>
+  report.content._tag === "HarnessRequest" &&
+  report.closing === null &&
+  !stream.tasks.has(ofTask.task);
 
 /** What runs a stream is handed by Sending. */
 export interface StreamRun {
@@ -282,19 +327,15 @@ export const runStream = (
             : Effect.logInfo("The Turn the Harness started by itself was passed over."),
       );
     const takeTask = (report: ItemReported) =>
-      Effect.flatMap(
-        whileTaking(
-          Effect.sync(() => {
-            const holder =
-              stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
-            noteHolder(stream, report, holder);
-            return holder;
-          }),
-        ),
-        (holder) =>
-          holder === undefined
+      whileTaking(
+        Effect.suspend(() => {
+          const holder =
+            stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
+          noteHolder(stream, report, holder);
+          return holder === undefined
             ? passedOver(report)
-            : Effect.andThen(holder.take(report), holder.save),
+            : Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
+        }),
       );
     const takeOfTurn = (report: HarnessReport): Effect.Effect<void> => {
       const { turn } = stream;
@@ -317,17 +358,14 @@ export const runStream = (
       Effect.flatten(
         whileTaking(
           Effect.suspend(() => {
-            const ofTask = withTasks ? taskOfSubagent(stream, report.subagent) : undefined;
-            if (ofTask === undefined || report.subagent === null) {
+            const ofTask = taskOfSubagentNoted(stream, report, withTasks);
+            if (ofTask === undefined) {
               return Effect.succeed(takeOfTurn(report));
             }
-            stream.subagents.set(report.subagent.id, ofTask);
-            const saved = Effect.uninterruptible(
-              Effect.andThen(ofTask.holder.take(report), ofTask.holder.save),
-            );
-            return report.content._tag === "HarnessRequest"
-              ? Effect.as(saved, Effect.void)
-              : Effect.succeed(saved);
+            if (opensARequestOfAnEndedTask(stream, report, ofTask)) {
+              return Effect.as(passedOver(report), Effect.void);
+            }
+            return savedInTheTaskTurn(report, ofTask);
           }),
         ),
       );
@@ -379,6 +417,7 @@ export const runStream = (
         stream.tasks.clear();
         stream.stopsHanded.clear();
         stream.subagents.clear();
+        stream.parents.clear();
         return run.hostStops() ? [] : [...open];
       }),
     );

@@ -7,24 +7,33 @@ const kinds = {
   command: {
     text: "session.task.command",
     reportedBack: "session.reportedBack.command",
+    after: "session.changes.after.command",
     Icon: SquareTerminalIcon,
   },
   subagent: {
     text: "session.task.subagent",
     reportedBack: "session.reportedBack.subagent",
+    after: "session.changes.after.subagent",
     Icon: BotIcon,
   },
   workflowRun: {
     text: "session.task.workflowRun",
     reportedBack: "session.reportedBack.workflowRun",
+    after: "session.changes.after.workflowRun",
     Icon: WorkflowIcon,
   },
-  watch: { text: "session.task.watch", reportedBack: "session.reportedBack.watch", Icon: EyeIcon },
+  watch: {
+    text: "session.task.watch",
+    reportedBack: "session.reportedBack.watch",
+    after: "session.changes.after.watch",
+    Icon: EyeIcon,
+  },
 } as const satisfies Record<
   BackgroundTaskKind,
   {
     readonly text: TextKey;
     readonly reportedBack: TextKey;
+    readonly after: TextKey;
     readonly Icon: typeof SquareTerminalIcon;
   }
 >;
@@ -46,3 +55,6 @@ export const KindIcon = ({
   const { Icon } = kinds[kind];
   return <Icon aria-hidden className={cn("shrink-0 text-muted-foreground", className)} />;
 };
+
+/** The diff panel's label of a Turn that a Background Task of the kind opened. */
+export const afterText = (kind: BackgroundTaskKind) => kinds[kind].after;

@@ -1,16 +1,8 @@
 import { text } from "@dm-bench/core/texts";
-import type { TextKey } from "@dm-bench/core/texts";
-import type {
-  BackgroundTaskKind,
-  ChangedTurn,
-  HarnessDescription,
-  TurnId,
-} from "@dm-bench/core/shapes";
+import type { ChangedTurn, HarnessDescription, TurnId } from "@dm-bench/core/shapes";
 import { Select } from "@dm-bench/ui/select";
 
-const afterTexts = {
-  command: "session.changes.after.command",
-} as const satisfies Record<BackgroundTaskKind, TextKey>;
+import { afterText } from "./task-kind.tsx";
 
 const turnLabel = (turn: ChangedTurn, harness: HarnessDescription | null): string => {
   const number = String(turn.number);
@@ -21,7 +13,7 @@ const turnLabel = (turn: ChangedTurn, harness: HarnessDescription | null): strin
       : text("session.changes.turnBegins", { number, begins: opening.begins });
   }
   if (opening.after !== null) {
-    return text(afterTexts[opening.after], { number });
+    return text(afterText(opening.after), { number });
   }
   return harness === null
     ? text("session.changes.wentOnByItselfUnnamed", { number })

@@ -156,16 +156,18 @@ const runTurn =
                 ? Effect.succeed<ModeOfNextTurn>({ _tag: "Taken" })
                 : setModeOfNextTurn(started, mode);
             return Effect.flatMap(set, (answer) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 if (!translation.runs(turn)) {
                   withheld = turn;
                 } else if (answer._tag === "NotTaken") {
                   withheld = turn;
                   report(translation.givenUp(turn, { words: answer.words }));
+                  return timeTheWaitBegun;
                 } else {
                   liveMode = mode;
                   handIn(next.message);
                 }
+                return Effect.void;
               }),
             );
           };

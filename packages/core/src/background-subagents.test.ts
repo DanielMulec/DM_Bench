@@ -121,7 +121,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
       case "asks":
         return [request(false)];
       case "ends":
-        return [subagentTask("completed"), { _tag: "StreamHeld", held: false }];
+        return [subagentTask("completed")];
     }
   };
   const onInput = (input: StreamInput): ReadonlyArray<HarnessReport> => {
@@ -360,6 +360,30 @@ describe("a subagent in the background behind the Host's connection", () => {
           harness.noted.filter((input) => input.startsWith("Stop")),
           ["StopTask"],
         );
+      }),
+  );
+
+  it.effect(
+    "a request its subagent opens once its task has ended is passed over, and a message is still taken",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* harnessWithASubagent();
+        const client = yield* connect(yield* hostWith(harness));
+        const project = yield* client.ProjectForFolder({ folder });
+        const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+        yield* send(client, sessionId, startsASubagent);
+        yield* until(client, sessionId, (whole) => whole.turns[0]?.end !== null);
+        yield* Queue.offer(harness.control, "ends");
+        yield* until(client, sessionId, (whole) => itemOf(whole, task)?.closing === "completed");
+        yield* Queue.offer(harness.control, "asks");
+        for (let asked = 0; asked < 100; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        yield* send(client, sessionId, keepsGoing);
+        const whole = yield* until(client, sessionId, (now) => now.turns.length === 2);
+
+        assert.isUndefined(itemOf(whole, subagentsRequest));
+        assert.include(harness.noted, "StartTurn");
       }),
   );
 });

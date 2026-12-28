@@ -98,18 +98,15 @@ const waitingStream = (
   if (notOfferedBecause !== undefined) {
     return refuseAnswer("answerNotOffered", notOfferedBecause);
   }
-  if (stream === undefined) {
+  if (stream === undefined || stream.phase !== "open") {
     return refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
   }
   const ofTask = taskOfSubagent(stream, item.subagent);
-  const ofAnOpenTask =
-    stream.phase === "open" &&
-    ofTask !== undefined &&
-    ofTask.holder.id === item.turnId &&
-    stream.tasks.has(ofTask.task);
-  const ofTheTurn =
-    turnRuns(stream) && stream.turn.started.id === item.turnId && !stream.turn.stopping;
-  return ofAnOpenTask || ofTheTurn
+  const waits =
+    ofTask === undefined
+      ? turnRuns(stream) && stream.turn.started.id === item.turnId && !stream.turn.stopping
+      : ofTask.holder.id === item.turnId && stream.tasks.has(ofTask.task);
+  return waits
     ? Effect.succeed(stream)
     : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
 };

@@ -251,6 +251,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
       tasks: new Map(),
       stopsHanded: new Set(),
       subagents: new Map(),
+      parents: new Map(),
       answered: new Set(),
       endNow: yield* Deferred.make<void>(),
       seconds: [],
