@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { installedApp } from "./installed-app.ts";
 
 /**
- * DM Bench's own folder inside the install folder. No entry the install or the Shell makes
- * directly in it has a name that ends in `.app`, so that macOS never finds a second app with the
- * Installed Copy's bundle id there.
+ * DM Bench's own folder inside the install folder. No entry made directly in it ends in `.app`,
+ * the suffix by which macOS takes a folder for an app: https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html
  */
 export const hiddenFolderName = ".dm-bench";
 
@@ -37,16 +36,24 @@ export const removeEmptyFolder = (folder: string): void => {
 
 // electron-builder writes the packaged app's Info.plist as XML, by the `plist` package's `build`:
 // https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/src/util/plist.ts
-const bundleIdOfPlist = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]*)<\/string>/u;
+const plistString = (plist: string, key: string): string | undefined =>
+  new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`, "u").exec(plist)?.[1];
 
-/** Whether the folder is a Mac app whose Info.plist names the Installed Copy's bundle id. */
+/** Whether the folder is a Mac app whose Info.plist names the Installed Copy's bundle id and whose executable is there. */
 export const isInstalledCopyBundle = (folder: string): boolean => {
   if (!isRealFolder(folder)) {
     return false;
   }
   try {
     const plist = readFileSync(join(folder, "Contents/Info.plist"), "utf8");
-    return bundleIdOfPlist.exec(plist)?.[1] === installedApp.bundleId;
+    const executable = plistString(plist, "CFBundleExecutable");
+    return (
+      plistString(plist, "CFBundleIdentifier") === installedApp.bundleId &&
+      executable !== undefined &&
+      !executable.includes("/") &&
+      lstatSync(join(folder, "Contents/MacOS", executable), { throwIfNoEntry: false })?.isFile() ===
+        true
+    );
   } catch {
     return false;
   }
@@ -83,7 +90,6 @@ export type Swap =
   | { readonly _tag: "MovedBack"; readonly reason: string }
   | { readonly _tag: "Stranded"; readonly reason: string; readonly oldCopy: string };
 
-/** Moves the app into the hidden folder and the new copy into the app's place. */
 export const swapIn = (given: {
   readonly app: string;
   readonly newCopy: string;

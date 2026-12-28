@@ -160,6 +160,21 @@ describe("the swap at quit", () => {
       ["an empty folder", () => mkdirSync(ready)],
       ["another app", () => putCopy(ready, "other", "com.example.other")],
       [
+        "a copy without its executable",
+        () => {
+          putCopy(ready, "new");
+          rmSync(join(ready, "Contents/MacOS/DM Bench"));
+        },
+      ],
+      [
+        "a copy whose executable is a folder",
+        () => {
+          putCopy(ready, "new");
+          rmSync(join(ready, "Contents/MacOS/DM Bench"));
+          mkdirSync(join(ready, "Contents/MacOS/DM Bench"));
+        },
+      ],
+      [
         "a copy without its Info.plist",
         () => {
           putCopy(ready, "new");
@@ -174,6 +189,16 @@ describe("the swap at quit", () => {
         unchanged();
       });
     }
+
+    it("when the hidden folder is a link to another folder, and says so", () => {
+      const elsewhere = join(root, "elsewhere");
+      renameSync(hidden, elsewhere);
+      symlinkSync(elsewhere, hidden);
+
+      expect(quit()).toBe(`${hidden} is no folder of DM Bench's own, and this quit swaps nothing.`);
+      expect(labelOf(app)).toBe("old");
+      expect(readdirSync(elsewhere)).toEqual(["ready"]);
+    });
 
     it("and throws nothing when the hidden folder cannot be read", () => {
       chmodSync(hidden, 0o000);

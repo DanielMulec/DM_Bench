@@ -148,6 +148,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
   let shownWindow: BrowserWindow | null = null;
   let frontAsked = false;
   let swapTried = false;
+  let cleanUpWaited = false;
   const bringBack = () => {
     if (!visible) {
       return;
@@ -183,6 +184,17 @@ export const runShell = (paths: ShellParts, version: string): void => {
       void host.stop().then(() => app.quit());
     }
   };
+  const quitOnceCleanedUp = (cleaning: Promise<void>) => {
+    if (cleanUpWaited) {
+      return;
+    }
+    cleanUpWaited = true;
+    report("waiting for the removal of the replaced copies before the quit ends.");
+    void Promise.race([cleaning, sleep(cleanUpWaitMillis, undefined, { ref: false })]).then(() => {
+      cleaningUp = undefined;
+      app.quit();
+    });
+  };
   app.on("will-quit", (event) => {
     if (runningHost !== null) {
       event.preventDefault();
@@ -191,12 +203,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
     }
     if (cleaningUp !== undefined) {
       event.preventDefault();
-      const waited = cleaningUp;
-      cleaningUp = undefined;
-      report("waiting for the removal of the replaced copies before the quit ends.");
-      void Promise.race([waited, sleep(cleanUpWaitMillis, undefined, { ref: false })]).then(() =>
-        app.quit(),
-      );
+      quitOnceCleanedUp(cleaningUp);
       return;
     }
     if (debuggingPort !== null) {

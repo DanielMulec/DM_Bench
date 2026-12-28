@@ -4,6 +4,7 @@ import {
   hiddenEntries,
   hiddenFolderName,
   isInstalledCopyBundle,
+  isRealFolder,
   isThere,
   reasonOf,
   swapFailureText,
@@ -34,6 +35,12 @@ const swapReadyIn = (given: {
   }
   const { app, hidden } = place;
   const ready = join(hidden, hiddenEntries.ready);
+  if (!isThere(hidden)) {
+    return undefined;
+  }
+  if (!isRealFolder(hidden)) {
+    return `${hidden} is no folder of DM Bench's own, and this quit swaps nothing.`;
+  }
   if (!isThere(ready)) {
     return undefined;
   }

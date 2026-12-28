@@ -357,6 +357,15 @@ describe("the install script", () => {
       expect(hiddenEntriesNow()).toEqual([]);
     });
 
+    it("puts a reason of several lines from the look for a running copy on the one last line", async () => {
+      const outcome = await install({
+        copyRuns: async () => failing("ps ended with 1:\n  line one\n  line two\n")(),
+      });
+
+      expect(outcome.lastLine).toContain("failed at placing: ps ended with 1: line one line two.");
+      expect(outcome.lastLine).not.toContain("\n");
+    });
+
     it("fails when it cannot tell whether the copy runs, and changes nothing", async () => {
       const outcome = await install({ copyRuns: async () => failing("ps failed")() });
 

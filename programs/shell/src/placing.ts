@@ -29,7 +29,13 @@ export const assertPlaceableIn = (installDir: string): void => {
 export type Placing =
   | { readonly _tag: "Placed" | "Swapped"; readonly app: string }
   | { readonly _tag: "Staged"; readonly ready: string }
-  | { readonly _tag: "Failed"; readonly failure: string; readonly left: ReadonlyArray<string> };
+  | {
+      readonly _tag: "Failed";
+      readonly failure: string;
+      readonly left: ReadonlyArray<string>;
+      /** A swap whose move back failed too left no copy in place. */
+      readonly stranded: boolean;
+    };
 
 export interface PlacingSteps {
   /** Fails when the complete copy is not what was packaged, such as a broken signature. */
@@ -45,6 +51,7 @@ interface Made {
   hidden?: string;
   /** Where the copy that waited was set aside, to be put back when placing fails. */
   retired?: string | undefined;
+  stranded?: boolean;
 }
 
 const removeEntirely = (path: string): void => {
@@ -140,6 +147,7 @@ const commit = async (
   }
   const swap = swapIn({ app: target, newCopy: complete, hidden });
   if (swap._tag !== "Swapped") {
+    made.stranded = swap._tag === "Stranded";
     throw new Error(swapFailureText(swap, target));
   }
   return { _tag: "Swapped", app: target };
@@ -203,7 +211,12 @@ export const placeCopy = async (options: {
     assertPlaceableIn(installDir);
     placing = await commit(target, hidden, complete, made, steps);
   } catch (error) {
-    return { _tag: "Failed", failure: reasonOf(error), left: rollBack(made, hidden) };
+    return {
+      _tag: "Failed",
+      failure: reasonOf(error),
+      left: rollBack(made, hidden),
+      stranded: made.stranded === true,
+    };
   }
   sayCommitted(placing, say);
   try {

@@ -8,6 +8,7 @@ export const putCopy = (folder: string, label: string, bundleId = "dev.dm-bench.
   writeFileSync(
     join(folder, "Contents/Info.plist"),
     `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n` +
+      `\t<key>CFBundleExecutable</key>\n\t<string>DM Bench</string>\n` +
       `\t<key>CFBundleIdentifier</key>\n\t<string>${bundleId}</string>\n</dict>\n</plist>\n`,
   );
 };

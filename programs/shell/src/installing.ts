@@ -53,10 +53,10 @@ const git = (checkout: string, args: ReadonlyArray<string>): string =>
     env: environmentForGit(),
   }).trim();
 
+const oneLine = (text: string): string => text.replaceAll(/\s*[\r\n]+\s*/gu, " ").trim();
+
 const reasonOf = (error: unknown): string =>
-  (error instanceof Error ? error.message : String(error))
-    .replaceAll(/\s*[\r\n]+\s*/gu, " ")
-    .trim();
+  oneLine(error instanceof Error ? error.message : String(error));
 
 const refused = (reason: string): InstallOutcome => ({
   exitCode: 2,
@@ -168,14 +168,21 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
   const output = join(runFolder, "package");
   const packaged = join(output, installedApp.folder);
   let current = "building";
-  const failedAt = (step: string, reason: string, left: ReadonlyArray<string>): InstallOutcome => ({
-    exitCode: 1,
-    lastLine:
-      `Not installed: DM Bench ${version} failed at ${step}: ${reason}. ` +
-      (left.length === 0
-        ? `${installDir} is as it was.`
-        : `${left.join(", ")} could not be removed from ${installDir}.`),
-  });
+  const failedAt = (
+    step: string,
+    reason: string,
+    left: ReadonlyArray<string>,
+    stranded = false,
+  ): InstallOutcome => {
+    const leftText =
+      left.length === 0 ? "" : ` ${left.join(", ")} could not be removed from ${installDir}.`;
+    return {
+      exitCode: 1,
+      lastLine:
+        `Not installed: DM Bench ${version} failed at ${step}: ${oneLine(reason)}.` +
+        (stranded || left.length > 0 ? leftText : ` ${installDir} is as it was.`),
+    };
+  };
   let outcome: InstallOutcome;
   try {
     await steps.build(builtApp);
@@ -196,7 +203,7 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
     const placing = await placeCopy({ packaged, installDir, steps, stopReason, say });
     outcome =
       placing._tag === "Failed"
-        ? failedAt(current, placing.failure, placing.left)
+        ? failedAt(current, placing.failure, placing.left, placing.stranded)
         : { exitCode: 0, lastLine: lastLineOf(version, placing) };
   } catch (error) {
     outcome = failedAt(current, reasonOf(error), []);
