@@ -75,7 +75,7 @@ if (typeof manifest !== "object" || manifest === null) {
 }
 writeFileSync(
   join(stage, "package.json"),
-  `${JSON.stringify({ ...manifest, version }, null, 2)}\n`,
+  `${JSON.stringify({ ...manifest, productName: installedApp.name, version }, null, 2)}\n`,
 );
 
 await build({
