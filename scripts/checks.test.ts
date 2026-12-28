@@ -28,16 +28,15 @@ afterEach(() => {
   }
 });
 
+const runsAtMost = 120_000;
+
 const filesOfWorkingTree = (): string => {
   const copy = mkdtempSync(join(tmpdir(), "dm-bench-checks-"));
   copies.push(copy);
   const files = execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-    {
-      cwd: repo,
-      encoding: "utf8",
-    },
+    { cwd: repo, encoding: "utf8", timeout: runsAtMost },
   )
     .split("\0")
     .filter((file) => file.length > 0 && existsSync(join(repo, file)));
@@ -131,6 +130,7 @@ const importCheck = (copy: string, env: Record<string, string> = {}) => {
     cwd: copy,
     encoding: "utf8",
     env: { ...process.env, ...env },
+    timeout: runsAtMost,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -497,10 +497,7 @@ const lint = (copy: string) => {
   const run = spawnSync(
     join(repo, "node_modules/.bin/effect-tsgo"),
     ["vp", "lint", "--format=unix"],
-    {
-      cwd: copy,
-      encoding: "utf8",
-    },
+    { cwd: copy, encoding: "utf8", timeout: runsAtMost },
   );
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -517,6 +514,9 @@ const fnAtomFile = (name: string) => `packages/core/src/${name}.ts`;
 
 const commentFile = (name: string) => `packages/core/src/comments-${name}.tsx`;
 const rawControlFile = (name: string) => `modules/session-view/src/window/raw-${name}.tsx`;
+const childFile = (name: string) => `scripts/child-${name}.test.ts`;
+const childRun = (options: string) =>
+  `import { execFileSync } from "node:child_process";\nexecFileSync("true", []${options});\n`;
 const effectFile = (name: string) => `modules/session-view/src/window/effect-${name}.tsx`;
 const colourFile = (name: string) => `modules/session-view/src/window/colour-${name}.tsx`;
 
@@ -690,7 +690,7 @@ describe("the lint", { timeout: 60_000 }, () => {
         ".",
         ":!scripts/checks.test.ts",
       ],
-      { cwd: repo, encoding: "utf8" },
+      { cwd: repo, encoding: "utf8", timeout: runsAtMost },
     );
 
     expect(found.stdout).toBe("");
@@ -984,6 +984,19 @@ describe("the lint", { timeout: 60_000 }, () => {
     expectRule(output, "no-raw-form-controls", libraryFile, { fails: {}, passes: inLibrary });
   });
 
+  it("fails a synchronous child process without a timeout, in the product and in a test", () => {
+    const fails = { none: childRun(""), noTimeout: childRun(', { encoding: "utf8" }') };
+    const passes = { timeout: childRun(", { timeout: 1000 }") };
+
+    const { output } = lintPlanted({
+      ...plantedCases(childFile, { ...fails, ...passes }),
+      "packages/core/src/child.ts": childRun(""),
+    });
+
+    expectRule(output, "require-sync-child-timeout", childFile, { fails, passes });
+    expect(reportsOn(output, "packages/core/src/child.ts")).toContain("require-sync-child-timeout");
+  });
+
   it("fails a React effect, by its name, under another name and through React's object, and passes a reasoned bridge", () => {
     const fails = {
       named:
@@ -1055,6 +1068,7 @@ const installCheck = (folder: string) => {
   const run = spawnSync(process.execPath, ["scripts/check-install.ts"], {
     cwd: folder,
     encoding: "utf8",
+    timeout: runsAtMost,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -1076,7 +1090,12 @@ describe("the install check", { timeout: 60_000 }, () => {
 });
 
 const git = (copy: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
-  spawnSync("git", args, { cwd: copy, encoding: "utf8", env: { ...process.env, ...env } });
+  spawnSync("git", args, {
+    cwd: copy,
+    encoding: "utf8",
+    env: { ...process.env, ...env },
+    timeout: runsAtMost,
+  });
 
 // Installing also installs the hooks, so its first commit already runs them.
 const repositoryOfWorkingTree = (): string => {
@@ -1087,6 +1106,7 @@ const repositoryOfWorkingTree = (): string => {
   const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
     cwd: copy,
     encoding: "utf8",
+    timeout: runsAtMost,
   });
   expect(installed.status, `${installed.stdout}${installed.stderr}`).toBe(0);
   git(copy, ["add", "--all"]);
@@ -1129,7 +1149,11 @@ const repositoryForTests = () => {
 };
 
 const unusedCheck = (copy: string) => {
-  const run = spawnSync("pnpm", ["run", "check:unused"], { cwd: copy, encoding: "utf8" });
+  const run = spawnSync("pnpm", ["run", "check:unused"], {
+    cwd: copy,
+    encoding: "utf8",
+    timeout: runsAtMost,
+  });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
@@ -1207,7 +1231,7 @@ const taggedExports = (folder: string) =>
       "*.cjs",
       ":!scripts/checks.test.ts",
     ],
-    { cwd: folder, encoding: "utf8" },
+    { cwd: folder, encoding: "utf8", timeout: runsAtMost },
   );
 
 describe("the check for unused code", { timeout: 120_000 }, () => {
@@ -1383,6 +1407,7 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
     const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
       cwd: worktree,
       encoding: "utf8",
+      timeout: runsAtMost,
     });
 
     const { output, status } = commit(worktree, change, ["--message", "Change the spacing"]);

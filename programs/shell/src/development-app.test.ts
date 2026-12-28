@@ -85,14 +85,14 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     copyFileSync("/usr/bin/true", electron);
     chmodSync(electron, 0o755);
     const plist = join(source, "Contents", "Info.plist");
-    execFileSync("plutil", ["-create", "xml1", plist]);
+    execFileSync("plutil", ["-create", "xml1", plist], toolLimit);
     for (const [key, value] of [
       ["CFBundleIdentifier", "com.github.Electron"],
       ["CFBundleExecutable", "Electron"],
       ["CFBundleName", "Electron"],
       ["CFBundlePackageType", "APPL"],
     ] as const) {
-      execFileSync("plutil", ["-insert", key, "-string", value, plist]);
+      execFileSync("plutil", ["-insert", key, "-string", value, plist], toolLimit);
     }
   });
 
@@ -114,7 +114,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     expect(plistValue(plist, "CFBundleDisplayName")).toBe(identity.name);
     expect(signature(bundle)).toContain(`Identifier=${identity.bundleId}`);
     expect(signature(bundle)).not.toContain("Info.plist=not bound");
-    const verified = spawnSync("codesign", ["--verify", "--deep", "--strict", bundle]);
+    const verified = spawnSync("codesign", ["--verify", "--deep", "--strict", bundle], toolLimit);
     expect(verified.status).toBe(0);
     expect(readlinkSync(join(bundle, "Contents", "Resources", "Current"))).toBe("A");
     expect(plistValue(join(source, "Contents", "Info.plist"), "CFBundleIdentifier")).toBe(
@@ -212,12 +212,11 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     const executables = new Set(results.map(({ output }) => output));
     expect(executables.size).toBe(1);
     const [executable = ""] = executables;
-    const verified = spawnSync("codesign", [
-      "--verify",
-      "--deep",
-      "--strict",
-      bundleOf(executable),
-    ]);
+    const verified = spawnSync(
+      "codesign",
+      ["--verify", "--deep", "--strict", bundleOf(executable)],
+      toolLimit,
+    );
     expect(verified.status).toBe(0);
     expect(readdirSync(cache)).toHaveLength(1);
   });

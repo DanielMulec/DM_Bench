@@ -829,8 +829,8 @@ describe("the lines of a Turn's changes", () => {
       // tells its process id through a named pipe, which the test reads without a clock.
       const wrapper = yield* throwawayFolder("dm-bench-snapshot-holding-git-");
       const told = join(wrapper, "told");
-      execFileSync("mkfifo", [told]);
-      const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+      execFileSync("mkfifo", [told], { timeout: 10_000 });
+      const realGit = execFileSync("which", ["git"], { encoding: "utf8", timeout: 10_000 }).trim();
 
       writeFileSync(
         join(wrapper, "git"),
@@ -896,7 +896,7 @@ describe("the lines of a Turn's changes", () => {
   );
 });
 
-const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+const realGit = execFileSync("which", ["git"], { encoding: "utf8", timeout: 10_000 }).trim();
 
 const logged: Array<string> = [];
 const loggedWhole: Array<ReadonlyArray<unknown>> = [];
@@ -936,7 +936,7 @@ const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect
 const gateIn = (wrapper: string) =>
   Effect.sync(() => {
     for (const pipe of ["told", "go"]) {
-      execFileSync("mkfifo", [join(wrapper, pipe)]);
+      execFileSync("mkfifo", [join(wrapper, pipe)], { timeout: 10_000 });
     }
     return {
       told: Effect.promise(() => readFile(join(wrapper, "told"), "utf8")),
@@ -1806,7 +1806,7 @@ describe("the `git` a capture runs", () => {
 
         const escaped = yield* withGit(escapingGit, (wrapper) =>
           Effect.gen(function* () {
-            execFileSync("mkfifo", [join(wrapper, "told")]);
+            execFileSync("mkfifo", [join(wrapper, "told")], { timeout: 10_000 });
             const run = yield* Scope.make();
             const client = yield* connect(
               yield* hostOn(dataFolder, replayRecording(plainTextAnswer)).pipe(Scope.provide(run)),

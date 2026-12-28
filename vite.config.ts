@@ -75,6 +75,8 @@ export default defineConfig({
       "dm-bench/no-harness-name": "error",
       // Every comment that switches off a rule says why.
       "dm-bench/require-suppression-reason": "error",
+      // Every synchronous child process has a limit: nothing interrupts a synchronous wait.
+      "dm-bench/require-sync-child-timeout": "error",
       // A function atom says whether its calls may overlap, since a new call by default
       // interrupts a request still on its way.
       "dm-bench/explicit-fn-concurrency": "error",

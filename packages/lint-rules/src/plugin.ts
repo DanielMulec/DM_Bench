@@ -7,6 +7,7 @@ import { noRawFormControls } from "./rules/no-raw-form-controls.ts";
 import { noRealTimeWaitInTests } from "./rules/no-real-time-wait-in-tests.ts";
 import { noUseEffect } from "./rules/no-use-effect.ts";
 import { requireSuppressionReason } from "./rules/require-suppression-reason.ts";
+import { requireSyncChildTimeout } from "./rules/require-sync-child-timeout.ts";
 import { restrictedComments } from "./rules/restricted-comments.ts";
 import { tokenColoursOnly } from "./rules/token-colours-only.ts";
 
@@ -16,6 +17,7 @@ export default definePlugin({
     "no-own-text-attribute": noOwnTextAttribute,
     "no-harness-name": noHarnessName,
     "require-suppression-reason": requireSuppressionReason,
+    "require-sync-child-timeout": requireSyncChildTimeout,
     "no-real-time-wait-in-tests": noRealTimeWaitInTests,
     "explicit-fn-concurrency": explicitFnConcurrency,
     "restricted-comments": restrictedComments,

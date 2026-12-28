@@ -202,6 +202,7 @@ const gitIn = (folder: string, ...args: ReadonlyArray<string>) =>
       GIT_COMMITTER_NAME: "Someone",
       GIT_COMMITTER_EMAIL: "someone@example.com",
     },
+    timeout: 30_000,
   });
 
 const repository = Effect.gen(function* () {

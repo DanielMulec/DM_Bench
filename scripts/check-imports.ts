@@ -59,7 +59,7 @@ const run = spawnSync(
     "json",
     "--no-progress",
   ],
-  { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 },
 );
 if (run.status === null || run.stdout.length === 0) {
   fail(`dependency-cruiser did not run:\n${run.stderr}`);
