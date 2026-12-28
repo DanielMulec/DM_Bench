@@ -7,9 +7,9 @@ import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 /**
  * Captures the second Snapshot of each ended Turn that lacks it, as a Turn the Host's stop or a
  * crash cut, one Turn after another, and saves it with the Turn's list of changes as a change
- * of its Session. A Turn whose first capture found no repository, no Git or no time gets none.
- * When the Session is deleted meanwhile, its Snapshots' refs are removed once more, so that the
- * ref just written does not stay. It is run beside the Host from its start.
+ * of its Session. A Turn whose first capture found no repository, no Git or no time gets none,
+ * and the ref of one is written only while its Session is there, in order with the removal of
+ * a deleted Session's refs. It is run beside the Host from its start.
  */
 export const catchUpSecondSnapshots = Effect.gen(function* () {
   const records = yield* SessionRecords;
@@ -23,13 +23,17 @@ export const catchUpSecondSnapshots = Effect.gen(function* () {
       continue;
     }
     const { folder } = found.value;
-    const after = yield* snapshots.capture({ folder, sessionId, turnId, side: "after" });
+    const place = { folder, sessionId, turnId, side: "after" } as const;
+    const stillThere = Effect.map(projects.session(sessionId), Option.isSome);
+    const captured = yield* snapshots.captureWhile(place, stillThere);
+    if (Option.isNone(captured)) {
+      continue;
+    }
+    const after = captured.value;
     const changes =
       after._tag === "SnapshotTaken" && before._tag === "SnapshotTaken"
         ? Option.getOrNull(yield* snapshots.changesBetween(folder, before, after))
         : null;
-    if (!(yield* records.saveSecondSnapshot(awaiting, after, changes))) {
-      yield* snapshots.removeSnapshotsOf(folder, sessionId);
-    }
+    yield* records.saveSecondSnapshot(awaiting, after, changes);
   }
 });

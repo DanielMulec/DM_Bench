@@ -5,7 +5,7 @@ import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { SessionId, TurnId } from "../shapes.ts";
-import { git, unreadable } from "./git.ts";
+import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitRun } from "./git.ts";
 import {
   filtersSwitchedOff,
@@ -91,11 +91,13 @@ const startFromRepositoryIndex = (repositoryIndex: string, index: string) =>
 // An entry marked "assume unchanged" is not checked by `git add`
 // (https://git-scm.com/docs/git-update-index#_using_assume_unchanged_bit); `ls-files -v` tags
 // it with a lower-case letter (https://git-scm.com/docs/git-ls-files#Documentation/git-ls-files.txt--v).
-const checkEveryTrackedFile = Effect.fnUntraced(function* (folder: string, run: GitRun) {
-  const listed = yield* git(folder, ["ls-files", "-v", "-z"], run);
-  const assumed = listed
-    .split("\0")
-    .flatMap((entry) => (/^[a-z] /u.test(entry) ? [entry.slice(2)] : []));
+const unmarkAssumedUnchanged = Effect.fnUntraced(function* (folder: string, run: GitRun) {
+  const listing = ["ls-files", "-v", "-z"];
+  const entries = yield* recordsOf(listing, yield* git(folder, listing, run), "\0");
+  if (entries.some((entry) => !/^\S .+$/su.test(entry))) {
+    return yield* unreadable(listing, entries.join("\0"));
+  }
+  const assumed = entries.flatMap((entry) => (/^[a-z] /u.test(entry) ? [entry.slice(2)] : []));
   if (assumed.length > 0) {
     yield* git(folder, ["update-index", "--no-assume-unchanged", "-z", "--stdin"], {
       ...run,
@@ -134,12 +136,12 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
       const { folder } = place;
       const repository = yield* repositoryOf(folder);
       const index = yield* ownIndexFor(indexFolder);
-      // Git rereads a file as it writes an index that holds it as new as the index itself
-      // (https://git-scm.com/docs/racy-git), so every run on the index switches the filters off.
+      // Git rereads a file through its filter also as it writes an index that holds the file
+      // as new as the index itself (https://git-scm.com/docs/racy-git).
       const run: GitRun = { index, config: yield* filtersSwitchedOff(folder) };
       if (yield* hasCommit(folder)) {
         yield* startFromRepositoryIndex(repository.index, index);
-        yield* checkEveryTrackedFile(folder, run);
+        yield* unmarkAssumedUnchanged(folder, run);
       }
       yield* git(folder, ["add", "--all", "--", "."], run);
       const tree = yield* treeOfFolder(folder, run, repository.prefix);
@@ -168,7 +170,13 @@ export const removeRefsOf = (folder: string, sessionId: SessionId) =>
     const listed = yield* git(folder, listing).pipe(
       Effect.catchIf(refusedAsOutsideAWorkTree, () => Effect.succeed("")),
     );
-    const refs = listed.split("\n").filter((ref) => ref.length > 0);
+    const refs = yield* recordsOf(listing, listed, "\n");
+    const ofTheSession = (ref: string) =>
+      ref.startsWith(refsOfSession(sessionId)) &&
+      /^[^/\s]+\/(?:before|after)$/u.test(ref.slice(refsOfSession(sessionId).length));
+    if (!refs.every(ofTheSession)) {
+      return yield* unreadable(listing, listed);
+    }
     if (refs.length > 0) {
       yield* git(folder, ["update-ref", "--no-deref", "--stdin"], {
         input: refs.map((ref) => `delete ${ref}\n`).join(""),

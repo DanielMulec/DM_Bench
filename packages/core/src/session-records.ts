@@ -3,7 +3,7 @@ import { Clock, Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from
 import { Database } from "./database/database.ts";
 import { Projects } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
-import { SessionId, SessionNotFound, TurnSnapshots, WholeSession } from "./shapes.ts";
+import { SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
 import type {
   SessionChange,
   SessionItem,
@@ -138,6 +138,7 @@ export class SessionRecords extends Context.Service<
     /**
      * Saves the second Snapshot of a Turn that awaited it, and the list of its changes, as one
      * change of its Session, unless the Turn has its second by now or is gone; whether it saved.
+     * It writes the second alone of the Turn's Snapshots.
      */
     readonly saveSecondSnapshot: (
       awaiting: AwaitingSecondSnapshot,
@@ -364,35 +365,26 @@ export class SessionRecords extends Context.Service<
       );
 
       const saveSecondSnapshot = (
-        { sessionId, snapshots, turnId }: AwaitingSecondSnapshot,
+        { sessionId, turnId }: AwaitingSecondSnapshot,
         after: SnapshotOutcome,
         changes: TurnChanges | null,
       ) =>
         savesInOrder.withPermit(
           projects.savingSession(
             sessionId,
-            sql
-              .withTransaction(
-                leftOpen.writeSecond(
-                  sessionId,
-                  turnId,
-                  new TurnSnapshots({ before: snapshots.before, after }),
-                  changes,
-                ),
-              )
-              .pipe(
-                Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () => Effect.succeed(false),
-                    onSome: (change) =>
-                      Effect.as(
-                        PubSub.publish(published, { _tag: "Changed", sessionId, change }),
-                        true,
-                      ),
-                  }),
-                ),
+            sql.withTransaction(leftOpen.writeSecond(sessionId, turnId, after, changes)).pipe(
+              Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => Effect.succeed(false),
+                  onSome: (change) =>
+                    Effect.as(
+                      PubSub.publish(published, { _tag: "Changed", sessionId, change }),
+                      true,
+                    ),
+                }),
               ),
+            ),
           ),
         );
 

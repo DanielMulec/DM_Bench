@@ -15,6 +15,23 @@ export class GitFailed extends Data.TaggedError("GitFailed")<{
 export const unreadable = (args: ReadonlyArray<string>, printed: string) =>
   new GitFailed({ args, missing: false, code: 0, stderr: `Unreadable output: ${printed}` });
 
+/**
+ * The records of what `git` printed, each ended by `end`, as a run with `-z` ends each with NUL;
+ * an output that does not end with `end` is refused whole.
+ */
+export const recordsOf = (
+  args: ReadonlyArray<string>,
+  printed: string,
+  end: "\0" | "\n",
+): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
+  if (printed === "") {
+    return Effect.succeed([]);
+  }
+  return printed.endsWith(end)
+    ? Effect.succeed(printed.slice(0, -1).split(end))
+    : Effect.fail(unreadable(args, printed));
+};
+
 // Every setting here keeps a capture from writing anything of the repository's but objects and
 // DM Bench's own ref: no hook runs (`update-ref` runs `reference-transaction`,
 // https://git-scm.com/docs/githooks#_reference_transaction), no reflog is written, no split

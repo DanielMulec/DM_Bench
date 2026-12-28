@@ -2,7 +2,7 @@ import { Data, Effect } from "effect";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
-import { git, unreadable } from "./git.ts";
+import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed } from "./git.ts";
 
 class NotARepository extends Data.TaggedError("NotARepository")<{
@@ -83,24 +83,27 @@ const filterSetting = /^filter\.(.+)\.(?:clean|smudge|process|required)$/u;
  * Working Folder runs no command of a filter's, such as Git LFS's, which writes into
  * `.git/lfs`. A file a filter would change is read as it is in the folder.
  */
-export const filtersSwitchedOff = (folder: string) =>
-  git(folder, ["config", "--null", "--get-regexp", String.raw`^filter\.`]).pipe(
+export const filtersSwitchedOff = (folder: string) => {
+  const listing = ["config", "--null", "--get-regexp", String.raw`^filter\.`];
+  return git(folder, listing).pipe(
     Effect.catchIf(
       (failed) => failed.code === 1,
       () => Effect.succeed(""),
     ),
-    Effect.map((printed) => {
-      const names = new Set(
-        printed.split("\0").flatMap((entry) => {
-          const key = entry.split("\n", 1)[0] ?? "";
-          const name = filterSetting.exec(key)?.[1];
-          return name === undefined ? [] : [name];
-        }),
+    Effect.flatMap((printed) => recordsOf(listing, printed, "\0")),
+    Effect.flatMap((entries) => {
+      const keys = entries.map((entry) => entry.split("\n", 1)[0] ?? "");
+      if (keys.some((key) => !key.startsWith("filter."))) {
+        return Effect.fail(unreadable(listing, entries.join("\0")));
+      }
+      const names = new Set(keys.flatMap((key) => filterSetting.exec(key)?.[1] ?? []));
+      return Effect.succeed(
+        [...names].flatMap((name): ReadonlyArray<readonly [string, string]> => [
+          [`filter.${name}.clean`, ""],
+          [`filter.${name}.process`, ""],
+          [`filter.${name}.required`, "false"],
+        ]),
       );
-      return [...names].flatMap((name): ReadonlyArray<readonly [string, string]> => [
-        [`filter.${name}.clean`, ""],
-        [`filter.${name}.process`, ""],
-        [`filter.${name}.required`, "false"],
-      ]);
     }),
   );
+};

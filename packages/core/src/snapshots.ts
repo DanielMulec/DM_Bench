@@ -1,4 +1,4 @@
-import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Result, Semaphore } from "effect";
+import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Semaphore } from "effect";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -61,17 +61,6 @@ const noSnapshotFor = (failure: CaptureFailure): NoSnapshot => {
   }
 };
 
-const taken = (place: SnapshotPlace, commit: Result.Result<string, CaptureFailure>) =>
-  Result.match(commit, {
-    onFailure: (failure) => Effect.succeed(noSnapshotFor(failure)),
-    onSuccess: (id) =>
-      pointRefAt(place, id).pipe(
-        Effect.as<SnapshotOutcome>(new SnapshotTaken({ commit: id })),
-        Effect.tapError(logFailure),
-        Effect.catch((error) => Effect.succeed(noSnapshotFor(error))),
-      ),
-  });
-
 const listBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
   changesBetween(folder, before, after).pipe(
     Effect.asSome,
@@ -122,11 +111,21 @@ export class Snapshots extends Context.Service<
     /**
      * Captures the Working Folder now, or tells why there is no Snapshot of it. A capture runs a
      * minute at most. A first Snapshot, of a Turn's side before, is waited for 5 seconds at
-     * most; one not captured by then goes on in the background without its ref, so that its
-     * objects are there for the next, and the Turn has none. After two such timeouts in a row
-     * in one folder, no first Snapshot is tried there for 5 minutes.
+     * most, and longer only once its ref is being written; one not captured by then goes on in
+     * the background and writes no ref, so that its objects are there for the next, and the
+     * Turn has none. After two such timeouts in a row in one folder, no first Snapshot is tried
+     * there for 5 minutes.
      */
     readonly capture: (place: SnapshotPlace) => Effect.Effect<SnapshotOutcome>;
+    /**
+     * Captures a second Snapshot as `capture` does, and writes its ref only while `wanted` holds
+     * once the capture is done, under the folder's permit, which a removal of refs takes too;
+     * none when it no longer did.
+     */
+    readonly captureWhile: (
+      place: SnapshotPlace,
+      wanted: Effect.Effect<boolean>,
+    ) => Effect.Effect<Option.Option<SnapshotOutcome>>;
     /**
      * Removes the refs of the Session's Snapshots from the folder's repository, after the
      * captures in the folder that run or wait; one that fails goes to the log.
@@ -166,7 +165,11 @@ export class Snapshots extends Context.Service<
           return made;
         };
 
-        const commitInTurn = (place: SnapshotPlace, physical: string) =>
+        const captured = (
+          place: SnapshotPlace,
+          physical: string,
+          mayPublish: Effect.Effect<boolean>,
+        ): Effect.Effect<Option.Option<SnapshotOutcome>> =>
           permitFor(physical).withPermit(
             commitOf(place, indexFolder).pipe(
               Effect.timeoutOrElse({
@@ -181,8 +184,18 @@ export class Snapshots extends Context.Service<
                     }),
                   ),
               }),
+              Effect.flatMap((commit) =>
+                Effect.flatMap(mayPublish, (publish) =>
+                  publish
+                    ? Effect.as(
+                        pointRefAt(place, commit),
+                        Option.some(new SnapshotTaken({ commit })),
+                      )
+                    : Effect.succeedNone,
+                ),
+              ),
               Effect.tapError(logFailure),
-              Effect.result,
+              Effect.catch((error) => Effect.succeedSome(noSnapshotFor(error))),
             ),
           );
 
@@ -193,12 +206,30 @@ export class Snapshots extends Context.Service<
             });
             return new NoSnapshot({ reason: "paused" });
           }
-          const capturing = yield* Effect.forkIn(commitInTurn(place, physical), background);
+          let claim: "waiting" | "gaveUp" | "publishing" = "waiting";
+          const publishing = Effect.sync(() => {
+            if (claim === "waiting") {
+              claim = "publishing";
+            }
+            return claim === "publishing";
+          });
+          const givenUp = Effect.sync(() => {
+            if (claim === "waiting") {
+              claim = "gaveUp";
+            }
+            return claim === "gaveUp";
+          });
+          const capturing = yield* Effect.forkIn(captured(place, physical, publishing), background);
           const waited = yield* Fiber.join(capturing).pipe(
-            Effect.flatMap((commit) => taken(place, commit)),
             Effect.timeoutOption(firstWaitsAtMost),
+            Effect.onInterrupt(() => Effect.asVoid(givenUp)),
           );
-          if (Option.isNone(waited)) {
+          const outcome = Option.isSome(waited)
+            ? waited.value
+            : (yield* givenUp)
+              ? Option.none()
+              : yield* Fiber.join(capturing);
+          if (Option.isNone(outcome)) {
             streaks.timedOut(physical, yield* Clock.currentTimeMillis);
             yield* Effect.logWarning("The first Snapshot was not captured in time.", {
               folder: place.folder,
@@ -206,15 +237,20 @@ export class Snapshots extends Context.Service<
             return new NoSnapshot({ reason: "timedOut" });
           }
           streaks.finished(physical);
-          return waited.value;
+          return outcome.value;
         });
 
         const captureOne = (place: SnapshotPlace): Effect.Effect<SnapshotOutcome> => {
           const physical = physicalPathOf(place.folder);
           return place.side === "before"
             ? captureFirst(place, physical)
-            : Effect.flatMap(commitInTurn(place, physical), (commit) => taken(place, commit));
+            : Effect.map(captured(place, physical, Effect.succeed(true)), (outcome) =>
+                Option.getOrElse(outcome, () => new NoSnapshot({ reason: "failed" })),
+              );
         };
+
+        const captureWhile = (place: SnapshotPlace, wanted: Effect.Effect<boolean>) =>
+          captured(place, physicalPathOf(place.folder), wanted);
 
         const removeSnapshotsOf = (folder: string, sessionId: SessionId) =>
           permitFor(physicalPathOf(folder)).withPermit(
@@ -227,6 +263,7 @@ export class Snapshots extends Context.Service<
 
         return Snapshots.of({
           capture: captureOne,
+          captureWhile,
           removeSnapshotsOf,
           changesBetween: listBetween,
           linesOf: linesOfTurn,

@@ -2,10 +2,12 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { SessionId, TurnId, TurnSnapshots } from "../shapes.ts";
+import { SessionId, SnapshotOutcome, TurnId, TurnSnapshots } from "../shapes.ts";
 import type { TurnChanges } from "../shapes.ts";
-import { encodeChanges, encodeSnapshots } from "./rows.ts";
+import { encodeChanges } from "./rows.ts";
 import type { RecordStatements } from "./statements.ts";
+
+const encodeOutcome = Schema.encodeSync(Schema.fromJsonString(SnapshotOutcome));
 
 /** An ended Turn whose first Snapshot was taken or tried, and whose second is not. */
 export interface AwaitingSecondSnapshot {
@@ -54,8 +56,8 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
     );
   });
 
-  // SQLite's `json_extract` gives SQL NULL for a JSON null and for a missing key
-  // (https://www.sqlite.org/json1.html#jex).
+  // SQLite's `json_extract` gives SQL NULL for a JSON null and for a missing key, and
+  // `json_set` replaces the one value at its path (https://www.sqlite.org/json1.html).
   const awaiting = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({
@@ -81,11 +83,12 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
   const writeSecond = Effect.fnUntraced(function* (
     sessionId: SessionId,
     turnId: TurnId,
-    snapshots: TurnSnapshots,
+    after: SnapshotOutcome,
     changes: TurnChanges | null,
   ) {
     const written = yield* sql<{ readonly id: string }>`
-      UPDATE turns SET snapshots = ${encodeSnapshots(snapshots)}, changes = ${encodeChanges(changes)}
+      UPDATE turns SET snapshots = json_set(snapshots, '$.after', json(${encodeOutcome(after)})),
+        changes = ${encodeChanges(changes)}
       WHERE session_id = ${sessionId} AND id = ${turnId} AND snapshots IS NOT NULL
         AND json_extract(snapshots, '$.after') IS NULL
       RETURNING id`;
