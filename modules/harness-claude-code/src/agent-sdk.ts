@@ -50,10 +50,28 @@ interface RenameParams {
 }
 
 /**
+ * A command Claude Code takes as `/name` at the start of a message, as its start-up answer and
+ * its message that the commands changed list it: its name, its description and the hint for
+ * its arguments, its other names, and whether it is Claude Code's own (`builtin`), which it
+ * leaves out for a command of the user's, a project's, a plugin's or an MCP server's. The
+ * Agent SDK's types give every command a description and a hint; one without is taken all the
+ * same, so that a command Claude Code lists otherwise costs none of the answer.
+ */
+export const ClaudeCodeCommand = Schema.Struct({
+  name: Schema.String,
+  description: Schema.optionalKey(Schema.String),
+  argumentHint: Schema.optionalKey(Schema.String),
+  aliases: Schema.optionalKey(Schema.Array(Schema.String)),
+  builtin: Schema.optionalKey(Schema.Boolean),
+});
+export type ClaudeCodeCommand = typeof ClaudeCodeCommand.Type;
+
+/**
  * What the Harness Adapter reads of Claude Code's start-up answer: the Models it offers, each
  * with Claude Code's own id and name of it, its thinking levels (Claude Code's effort levels)
- * and whether it reports that it can run Claude Code's auto mode. It is checked where it
- * enters, and the rest of the answer, such as the account, is left out there.
+ * and whether it reports that it can run Claude Code's auto mode; and the commands it takes in
+ * the folder it started in, which a recording made before DM Bench read them lacks. It is
+ * checked where it enters, and the rest of the answer, such as the account, is left out there.
  */
 export const StartUpAnswer = Schema.Struct({
   models: Schema.Array(
@@ -64,6 +82,7 @@ export const StartUpAnswer = Schema.Struct({
       supportsAutoMode: Schema.optionalKey(Schema.Boolean),
     }),
   ),
+  commands: Schema.optionalKey(Schema.Array(ClaudeCodeCommand)),
 });
 export type StartUpAnswer = typeof StartUpAnswer.Type;
 
@@ -110,10 +129,13 @@ export interface AgentSdk {
     params: QueryParams,
   ) => Effect.Effect<AgentQuery, AgentSdkFailed | ClaudeMissing, Scope.Scope>;
   /**
-   * Starts Claude Code with no message, so that it spends no usage, takes its start-up
-   * answer and ends it as a query is ended; interrupting it ends Claude Code the same way.
+   * Starts Claude Code in a working folder with no message, so that it spends no usage, takes
+   * its start-up answer and ends it as a query is ended; interrupting it ends Claude Code the
+   * same way.
    */
-  readonly startUp: Effect.Effect<StartUpAnswer, AgentSdkFailed | ClaudeMissing>;
+  readonly startUp: (
+    workingFolder: string,
+  ) => Effect.Effect<StartUpAnswer, AgentSdkFailed | ClaudeMissing>;
   /**
    * Starts Claude Code on one prompt, as `claude -p` runs it: the messages Claude Code delivers
    * for it, until it ends; closing the scope ends Claude Code, also while it starts.
@@ -340,15 +362,16 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
         try: () => renameSession(sessionId, title, { dir }),
         catch: failed,
       }),
-    startUp: Effect.scoped(
-      Effect.gen(function* () {
-        const { awaitStartUp } = yield* start({
-          prompt: yield* promptOfNoMessageOpenUntilScopeCloses,
-          options: {},
-        });
-        return yield* awaitStartUp;
-      }),
-    ),
+    startUp: (workingFolder) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { awaitStartUp } = yield* start({
+            prompt: yield* promptOfNoMessageOpenUntilScopeCloses,
+            options: { cwd: workingFolder },
+          });
+          return yield* awaitStartUp;
+        }),
+      ),
   };
 };
 

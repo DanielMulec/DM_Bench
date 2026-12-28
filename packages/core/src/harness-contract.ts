@@ -14,6 +14,7 @@ import type {
   PermissionMode,
   RequestAnswer,
   SessionItemId,
+  SlashCommand,
   StopReason,
   Todo,
   TurnEndReason,
@@ -79,11 +80,13 @@ export interface DeclaredOptions {
 }
 
 /**
- * What a Harness said it can be set to, as its Harness Adapter read it: for any picks, the
- * Harness Options it declares with them, as the Model picked decides the thinking levels.
+ * What a Harness said of itself in a Working Folder, as its Harness Adapter read it: for any
+ * picks, the Harness Options it declares with them, as the Model picked decides the thinking
+ * levels; and the Slash Commands it takes there, in its order, cut to `slashCommandLimits`.
  */
-export interface OptionsAnswer {
+export interface HarnessAnswer {
   readonly declare: (picks: OptionPicks) => DeclaredOptions;
+  readonly slashCommands: ReadonlyArray<SlashCommand>;
 }
 
 /**
@@ -234,12 +237,23 @@ interface TurnEnded {
 }
 
 /**
- * The Harness said at the Turn's start what it can be set to. It replaces what the Host kept,
- * so that what the Harness offers after a sign-in shows without a restart of the Host.
+ * The Harness said at the Turn's start what it can be set to and which Slash Commands it takes
+ * in the Turn's Working Folder. It replaces what the Host kept for that folder, so that what the
+ * Harness offers after a sign-in shows without a restart of the Host.
  */
-interface OptionsAnswered {
-  readonly _tag: "OptionsAnswered";
-  readonly answer: OptionsAnswer;
+interface HarnessAnswered {
+  readonly _tag: "HarnessAnswered";
+  readonly answer: HarnessAnswer;
+}
+
+/**
+ * The Slash Commands the Harness takes in the Working Folder of the stream changed, as when a
+ * file of a command was added there: all of them, in its order, cut to `slashCommandLimits`.
+ * They replace the ones the Host kept for that folder, whether or not a Turn runs.
+ */
+interface SlashCommandsChanged {
+  readonly _tag: "SlashCommandsChanged";
+  readonly slashCommands: ReadonlyArray<SlashCommand>;
 }
 
 /**
@@ -279,12 +293,14 @@ interface TurnOpenedBy {
 
 /** What a Harness reports of a Turn that runs on the stream. */
 export type TurnReport =
-  | OptionsAnswered
   | ResumePositionMoved
   | MessageTaken
   | ItemReported
   | TurnOpenedBy
   | TurnEnded;
+
+/** What a Harness reports of itself in the Working Folder of the stream. */
+export type DeclarationReport = HarnessAnswered | SlashCommandsChanged;
 
 /**
  * What a Harness reports along the stream a Turn's start opens. A Background Task is reported
@@ -296,7 +312,7 @@ export type TurnReport =
  * Background Tasks open, with what their subagents reported still open; the stream's end closes
  * them as cancelled, apart from the Host's stop, which leaves them to the Host's next start.
  */
-export type HarnessReport = TurnReport | StreamHeld | TurnStarted;
+export type HarnessReport = TurnReport | DeclarationReport | StreamHeld | TurnStarted;
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
@@ -359,12 +375,13 @@ export interface HarnessAdapter {
   /** Whether the Harness has Plan, under which it plans first and changes nothing. */
   readonly plan: boolean;
   /**
-   * Asks the Harness what it can be set to, without a message, so that it costs no usage;
-   * null when it cannot say, as when it is missing or gives no answer within a limited time.
-   * Interrupting it, as the Host's stop does, ends what it started within a limited time. The
-   * Host asks once in its run, when a Client first needs it, and never at its start.
+   * Asks the Harness, in a Working Folder, what it can be set to and which Slash Commands it
+   * takes there, without a message, so that it costs no usage; null when it cannot say, as when
+   * it is missing or gives no answer within a limited time. Interrupting it, as the Host's stop
+   * does, ends what it started within a limited time. The Host asks once in its run for each
+   * folder, when a Client first needs it, and never at its start.
    */
-  readonly askOptions: Effect.Effect<OptionsAnswer | null>;
+  readonly askDeclarations: (workingFolder: string) => Effect.Effect<HarnessAnswer | null>;
   /**
    * Starts a Turn and opens the stream of what the Harness reports, taking the `inputs` of the
    * Turn that runs on it. The stream may go on after the Turn's end, while the Harness Adapter

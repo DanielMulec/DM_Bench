@@ -159,7 +159,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         titleCallsMadeByAsked.set(key, place + 1);
         return Effect.map(titleCallFor(name, titleCalls, titleCall, place), playedTitleCall);
       }),
-    startUp:
+    startUp: () =>
       asked === undefined
         ? Effect.fail(
             new AgentSdkFailed({ message: `The recording ${name} holds no start-up answer.` }),

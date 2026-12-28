@@ -1265,7 +1265,7 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
 
 /** An Agent SDK whose Claude Code never gets started, as one that hangs at its start. */
 const neverStarting: AgentSdk = {
-  startUp: Effect.never,
+  startUp: () => Effect.never,
   query: () => Effect.never,
   queryOnce: () => Effect.never,
   renameSession: () => Effect.never,
@@ -2969,10 +2969,11 @@ const countingStartUps = (sdk: AgentSdk) => {
     query: sdk.query,
     renameSession: sdk.renameSession,
     queryOnce: sdk.queryOnce,
-    startUp: Effect.suspend(() => {
-      asked += 1;
-      return sdk.startUp;
-    }),
+    startUp: (workingFolder) =>
+      Effect.suspend(() => {
+        asked += 1;
+        return sdk.startUp(workingFolder);
+      }),
   };
   return { sdk: counting, asked: () => asked };
 };
@@ -3005,20 +3006,21 @@ const silentAtStartUp = (sdk: AgentSdk) => {
     query: sdk.query,
     renameSession: sdk.renameSession,
     queryOnce: sdk.queryOnce,
-    startUp: Effect.scoped(
-      Effect.andThen(
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            processes.started += 1;
-          }),
-          () =>
+    startUp: () =>
+      Effect.scoped(
+        Effect.andThen(
+          Effect.acquireRelease(
             Effect.sync(() => {
-              processes.ended += 1;
+              processes.started += 1;
             }),
+            () =>
+              Effect.sync(() => {
+                processes.ended += 1;
+              }),
+          ),
+          Effect.never,
         ),
-        Effect.never,
       ),
-    ),
   };
   return { sdk: silent, processes };
 };
@@ -4541,7 +4543,9 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
         );
         const asRecorded = yield* startSession(client, pickedModel);
         const other = yield* startSession(client, pickedModel, otherFolder);
+        // What the Harness declares is asked for each Working Folder.
         yield* (yield* followSettings(client, asRecorded)).until(declaresOptions);
+        yield* (yield* followSettings(client, other)).until(declaresOptions);
         const recordedModel = recordedStartOf(pickedModel)?.model ?? "";
         yield* client.ChangeSessionSettings({
           sessionId: asRecorded,

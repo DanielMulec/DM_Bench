@@ -6,13 +6,23 @@ import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
+import type { SlashMenu } from "./slash-menu.tsx";
 
-const placeholderOf = (harness: HarnessDescription | null, running: boolean): string => {
+const placeholderOf = (
+  harness: HarnessDescription | null,
+  running: boolean,
+  slashCommands: boolean,
+): string => {
   if (harness === null) {
     return text("session.messageBox");
   }
-  return running && harness.capabilities.includes("messageWhileTurnRuns")
-    ? text("session.messageBox.placeholderWhileWorking", { harness: harness.name })
+  if (running) {
+    return harness.capabilities.includes("messageWhileTurnRuns")
+      ? text("session.messageBox.placeholderWhileWorking", { harness: harness.name })
+      : text("session.messageBox.placeholder", { harness: harness.name });
+  }
+  return slashCommands
+    ? text("session.messageBox.placeholderWithSlashCommands", { harness: harness.name })
     : text("session.messageBox.placeholder", { harness: harness.name });
 };
 
@@ -80,13 +90,15 @@ const SendOrStop = ({
  * and while `settling`. While a Turn runs, what the Session is set to is locked, and while only
  * Background Tasks run (`tasksOpen`), the Harness Options, each with the reason on hover. Above
  * the box shows why the message is `held`, or else, once the user reaches for a locked control,
- * why it is locked, and below that what is `docked` onto the box.
+ * why it is locked, and below that what is `docked` onto the box, with the `slashMenu` above
+ * it while it is open.
  */
 export const MessageBox = ({
   docked,
   draft,
   harness,
   held,
+  slashMenu,
   onDraft,
   onKeyDown,
   onSettings,
@@ -102,6 +114,7 @@ export const MessageBox = ({
   readonly harness: HarnessDescription | null;
   /** Why the message is not sent now, when it is not. */
   readonly held: string | undefined;
+  readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly onSettings: (change: SettingsChange) => void;
@@ -132,12 +145,18 @@ export const MessageBox = ({
           {said}
         </p>
       )}
-      <div className="flex flex-col">
+      <div className="relative flex flex-col">
+        {slashMenu.menu}
         {docked}
         <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
           <textarea
             aria-label={text("session.messageBox")}
-            placeholder={placeholderOf(harness, running)}
+            {...slashMenu.field}
+            placeholder={placeholderOf(
+              harness,
+              running,
+              (settings?.declared.slashCommands.length ?? 0) > 0,
+            )}
             rows={1}
             value={draft}
             onChange={(event) => onDraft(event.target.value)}

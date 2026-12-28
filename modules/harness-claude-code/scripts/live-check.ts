@@ -44,6 +44,11 @@ import {
   sessionsAtOnceChecks,
 } from "./live-checks/sessions.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
+import {
+  ownCommandOptions,
+  ownCommandSent,
+  slashCommandChecks,
+} from "./live-checks/slash-commands.ts";
 import { taskStopChecks, taskStopOptions, taskStops } from "./live-checks/task-stops.ts";
 import { liveSnapshotJourney, snapshotChecks } from "./live-checks/snapshots.ts";
 import { conversationsOf, liveTodoJourney, todoListChecks } from "./live-checks/todo-list.ts";
@@ -154,6 +159,7 @@ const program = Effect.gen(function* () {
     ]),
   );
   const snapshotted = yield* Effect.scoped(liveSnapshotJourney(agentSdk));
+  const ownCommand = yield* Effect.scoped(liveJourney(agentSdk, ownCommandSent, ownCommandOptions));
   const taskListsWritten = watchTaskLists();
   const todosSwitchedOn = yield* Effect.scoped(liveTodoJourney(agentSdk, true));
   const todosWithoutTheSwitch = yield* Effect.scoped(liveTodoJourney(agentSdk, false));
@@ -231,6 +237,10 @@ const program = Effect.gen(function* () {
       snapshotChecks(snapshotted),
     )),
     ...(yield* report(
+      "The Slash Commands of a folder with a command of its own, and that command sent:",
+      slashCommandChecks(ownCommand),
+    )),
+    ...(yield* report(
       "A todo list, with the Host's own environment switching Claude Code's todo tools on:",
       todoListChecks(todosSwitchedOn),
     )),
@@ -269,6 +279,7 @@ const program = Effect.gen(function* () {
     ...deleted.leftAfterStop,
     ...cutTurns.flatMap(({ result }) => result.leftAtTheEnd),
     ...thought.leftAfterStop,
+    ...ownCommand.leftAfterStop,
     ...todosSwitchedOn.leftAfterStop,
     ...todosWithoutTheSwitch.leftAfterStop,
   ]) {

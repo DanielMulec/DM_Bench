@@ -75,6 +75,29 @@ export const tellWhatToRemove = Effect.fnUntraced(function* (left: {
   }
 });
 
+/**
+ * The command of the scratch folder's own that a journey with `ownCommand` writes into the
+ * folder's commands of Claude Code (`.claude/commands/`), under a name no command of the user's
+ * has: its name, the description and the hint for its arguments its file gives Claude Code, and
+ * what Claude Code is to do with it.
+ */
+export const foldersOwnCommand = {
+  name: "scratch-greeting",
+  description: "Greets someone by name, in one word and the name",
+  argumentHint: "<name>",
+  prompt: "Reply with the single word hello, then the name $ARGUMENTS, and nothing else.",
+} as const;
+
+const writeOwnCommand = (workingFolder: string) => {
+  const commands = join(workingFolder, ".claude", "commands");
+  mkdirSync(commands, { recursive: true });
+  const { argumentHint, description, name, prompt } = foldersOwnCommand;
+  writeFileSync(
+    join(commands, `${name}.md`),
+    `---\ndescription: ${description}\nargument-hint: ${argumentHint}\n---\n${prompt}\n`,
+  );
+};
+
 /** The file of the Project's own that the journey of a delete writes before the first message. */
 export const projectsOwnFile = "notes-of-the-project.txt";
 
@@ -90,8 +113,11 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
   const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  if (options.ownCommand === true) {
+    writeOwnCommand(workingFolder);
+  }
   if (options.askRules !== undefined) {
-    mkdirSync(join(workingFolder, ".claude"));
+    mkdirSync(join(workingFolder, ".claude"), { recursive: true });
     writeFileSync(
       join(workingFolder, ".claude", "settings.local.json"),
       JSON.stringify({ permissions: { ask: options.askRules } }),

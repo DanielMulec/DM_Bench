@@ -1,6 +1,7 @@
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from "effect";
 
 import type {
+  DeclarationReport,
   HarnessAdapter,
   HarnessReport,
   ItemReported,
@@ -237,6 +238,11 @@ export interface StreamRun {
    * the Host stops. Run under the permit of `taking`.
    */
   readonly harnessStarted: (task: SessionItemId | null) => Effect.Effect<StreamTurn | undefined>;
+  /**
+   * Takes what the Harness reported of itself in the stream's Working Folder, whether or not a
+   * Turn runs on the stream.
+   */
+  readonly declared: (report: DeclarationReport) => Effect.Effect<void>;
   /** Whether the Host stops. */
   readonly hostStops: () => boolean;
   /** Waits for the second Snapshots of the stream before it in the Session. */
@@ -245,7 +251,8 @@ export interface StreamRun {
 
 /**
  * Runs the stream: what the Harness Adapter reports is saved into the Turn that runs on it, and
- * what it reports while none runs is passed over. Text that streams is saved on a plain timer,
+ * what it reports while none runs is passed over, apart from what the Harness declares of
+ * itself in the folder, which is taken either way (`declared`). Text that streams is saved on a plain timer,
  * every 400 milliseconds in which it changed (ADR 0022). A change of whether the stream is held
  * is taken under `whileTaking`, so that no next Turn is handed over in between. The stream ends
  * once no Turn runs on it and it is not held or is ending, or the Host cut its Turn; the run
@@ -337,7 +344,7 @@ export const runStream = (
             : Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
         }),
       );
-    const takeOfTurn = (report: HarnessReport): Effect.Effect<void> => {
+    const takeOfTurn = (report: Exclude<HarnessReport, DeclarationReport>): Effect.Effect<void> => {
       const { turn } = stream;
       if (!turnRuns(stream) || report._tag === "StreamHeld" || report._tag === "TurnStarted") {
         return passedOver(report);
@@ -379,6 +386,9 @@ export const runStream = (
           );
         case "TurnStarted":
           return ofTasks(report, takeHarnessTurn(report.task));
+        case "HarnessAnswered":
+        case "SlashCommandsChanged":
+          return run.declared(report);
         case "ItemReported":
           return report.content._tag === "BackgroundTask"
             ? ofTasks(report, takeTask(report))

@@ -1,5 +1,5 @@
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import type { DeclaredOptions, OptionsAnswer } from "@dm-bench/core/host";
+import type { DeclaredOptions, HarnessAnswer } from "@dm-bench/core/host";
 import {
   HarnessOption,
   modelOption,
@@ -9,6 +9,7 @@ import {
 import type { OptionPicks, PermissionMode } from "@dm-bench/core/shapes";
 
 import type { StartUpAnswer } from "./agent-sdk.ts";
+import { slashCommandsOf } from "./slash-commands.ts";
 
 type Model = StartUpAnswer["models"][number];
 
@@ -35,12 +36,14 @@ const thinkingLevelsOf = (model: Model | undefined): ReadonlyArray<EffortLevel> 
  * Code's order under its names, and the thinking levels of the Model picked, or of Claude
  * Code's own when none is picked or the one picked is no longer offered, which is Default; a
  * Model without thinking levels has no thinking level option. "Approve for me" is not run by a
- * Model that does not report that it can run auto mode.
+ * Model that does not report that it can run auto mode. Beside them, the commands it takes in
+ * the folder it started in, as Slash Commands.
  */
-export const optionsAnswerOf = (answer: StartUpAnswer): OptionsAnswer => {
+export const harnessAnswerOf = (answer: StartUpAnswer): HarnessAnswer => {
   const models = answer.models.filter(({ value }) => value !== modelClaudeCodePicksItself);
   const onDefault = answer.models.find(({ value }) => value === modelClaudeCodePicksItself);
   return {
+    slashCommands: slashCommandsOf(answer.commands ?? []),
     declare: (picks: OptionPicks): DeclaredOptions => {
       const picked = picks[modelOption];
       const model = models.find(({ value }) => value === picked) ?? onDefault;

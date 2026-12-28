@@ -82,7 +82,7 @@ export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
     Option.match({
       onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
       onSome: (saved) =>
-        Effect.map(state.settings.declarations, (now) => now.settle(saved).settings),
+        Effect.map(state.settings.declarations(sessionId), (now) => now.settle(saved).settings),
     }),
   );
 
@@ -106,7 +106,7 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
       "A Background Task of the Session is open; its Harness Options can be changed once every task has ended.",
     );
   }
-  const now = yield* state.settings.declarations;
+  const now = yield* state.settings.declarations(change.sessionId);
   const { changed, saved } = withChange(current.value, change, now);
   const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks));
   if (notDeclared !== undefined) {

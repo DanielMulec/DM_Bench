@@ -2282,6 +2282,172 @@ describe("a message sent into a running Turn", () => {
   });
 });
 
+// The recording of a scratch folder with a command of its own: Claude Code's start-up answer
+// with its own commands and the folder's, and that command sent with a name.
+const slashCommands = "slash-commands";
+const foldersOwnCommand = "scratch-greeting";
+
+const slashMenuIn = (window: FrameLocator) =>
+  window.getByRole("listbox", { name: text("session.slashCommands") });
+
+// The names the menu lists, in its order, and the one that is active.
+const menuRowsIn = (all: (selector: string) => ReadonlyArray<Element>) => {
+  const rows = all("[role=option]");
+  return {
+    names: rows.map((row) => row.querySelector("span")?.textContent ?? ""),
+    active: rows.findIndex((row) => row.getAttribute("aria-selected") === "true"),
+  };
+};
+
+/**
+ * A Window with a new Session open in a folder whose Claude Code declares Slash Commands, once
+ * the Host told what the Harness declares there; with what it told.
+ */
+const sessionWithSlashCommands = async () => {
+  const opened = await sessionInWindow({ recording: slashCommands });
+  const told = await untilDeclared(opened.host, opened.sessionId());
+  const { harness } = await askHost(opened.host, (client) => client.DescribeHost());
+  const harnessName = harness?.name ?? "";
+  await expect
+    .element(messageBoxIn(opened.window))
+    .toHaveAttribute(
+      "placeholder",
+      text("session.messageBox.placeholderWithSlashCommands", { harness: harnessName }),
+    );
+  return { ...opened, told, harnessName };
+};
+
+const fontOfBubble = (all: (selector: string) => ReadonlyArray<Element>, message: string) => {
+  const bubble = all("[data-kind=UserMessage] [data-slot=bubble-content]").find(
+    (element) => element.textContent === message,
+  );
+  return bubble === undefined ? undefined : getComputedStyle(bubble).fontFamily;
+};
+
+describe("the menu of Slash Commands", () => {
+  it("opens on / at the start of a message in a new Session before its first message, with every command the Harness declares in the folder in its order, each row with /name, the hint for its arguments and its description, and the placeholder offers it while no Turn runs", async () => {
+    const { all, told, window } = await sessionWithSlashCommands();
+    const declared = told.declared.slashCommands;
+
+    await messageBoxIn(window).fill("/");
+
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    expect(menuRowsIn(all)).toEqual({
+      names: declared.map(({ name }) => `/${name}`),
+      active: 0,
+    });
+    const own = window.getByRole("option").filter({ hasText: `/${foldersOwnCommand}` });
+    // The name, the hint for its arguments and the description, in that order.
+    await expect
+      .element(own)
+      .toHaveTextContent(
+        `/${foldersOwnCommand}<name>Greets someone by name, in one word and the name (project)`,
+      );
+    expect(declared.map(({ origin }) => origin)).toContain("harness");
+
+    await messageBoxIn(window).fill("/compact now");
+
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    await messageBoxIn(window).fill("/Users/someone");
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    await messageBoxIn(window).fill("a /");
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+  });
+
+  it("narrows as the name is typed: names that begin with it first, other names among them, then names that contain it, then descriptions; with no match it says so, and Enter sends the message as typed, a name the menu does not hold, in the monospace font", async () => {
+    const { all, host, sessionId, window } = await sessionWithSlashCommands();
+
+    await messageBoxIn(window).fill("/SET");
+
+    // /config is also /settings, and /clear also /reset.
+    await expect
+      .poll(() => menuRowsIn(all).names.slice(0, 4))
+      .toEqual(["/config", "/clear", "/auto-mode-setup", "/goal"]);
+
+    await messageBoxIn(window).fill("/no-such-command-here");
+
+    await expect
+      .element(slashMenuIn(window))
+      .toHaveTextContent(text("session.slashCommands.noMatch", { typed: "no-such-command-here" }));
+    expect(menuRowsIn(all).names).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect
+      .poll(async () =>
+        userMessagesIn(await savedSession(host, sessionId())).map(({ content }) =>
+          content._tag === "UserMessage" ? content.text : "",
+        ),
+      )
+      .toEqual(["/no-such-command-here"]);
+    await expect.poll(() => fontOfBubble(all, "/no-such-command-here")).toContain("Mono");
+  });
+
+  it("moves with the arrows, wrapping around; Enter and Tab each write /name and a space in place of the word, close the menu and send nothing; a click picks a row", async () => {
+    const { all, host, sessionId, told, window } = await sessionWithSlashCommands();
+    const names = told.declared.slashCommands.map(({ name }) => name);
+
+    await messageBoxIn(window).fill("/");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(menuRowsIn(all).active).toBe(names.length - 1);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(menuRowsIn(all).active).toBe(1);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(messageBoxIn(window)).toHaveValue(`/${names[1] ?? ""} `);
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+
+    await messageBoxIn(window).fill("/greet");
+    await userEvent.keyboard("{Tab}");
+
+    await expect.element(messageBoxIn(window)).toHaveValue(`/${foldersOwnCommand} `);
+    await expect.element(messageBoxIn(window)).toHaveFocus();
+
+    await messageBoxIn(window).fill("/co");
+    await window.getByRole("option").filter({ hasText: "/context" }).click();
+
+    await expect.element(messageBoxIn(window)).toHaveValue("/context ");
+    await expect.element(messageBoxIn(window)).toHaveFocus();
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
+  });
+
+  it("Escape closes the menu until the word changes and stops no Turn; the command picked and sent is answered, its bubble in the monospace font", async () => {
+    const { all, harnessName, playUntil, window } = await sessionWithSlashCommands();
+    const [message = ""] = await commands.recordedMessages(slashCommands);
+
+    await messageBoxIn(window).fill("/scr");
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    await expect.element(messageBoxIn(window)).toHaveValue("/scr");
+    await userEvent.keyboard("a");
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    await userEvent.keyboard("{Backspace}{Enter}Ada");
+    await expect.element(messageBoxIn(window)).toHaveValue(message);
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    await expect
+      .element(messageBoxIn(window))
+      .toHaveAttribute(
+        "placeholder",
+        text("session.messageBox.placeholderWhileWorking", { harness: harnessName }),
+      );
+    await messageBoxIn(window).fill("/");
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    await messageBoxIn(window).fill("");
+
+    const saved = await playUntil(turnEnded);
+
+    expect(saved.turns.map((turn) => turn.end?.reason)).toEqual(["completed"]);
+    expect(answerOf(saved.items)?.content).toMatchObject({ text: "hello Ada" });
+    await expect.poll(() => fontOfBubble(all, message)).toContain("Mono");
+  });
+});
+
 /**
  * The Projects the sidebar shows, in its order: each by its folder's name, with the full path
  * on hover, and the ids of its Sessions in their order.

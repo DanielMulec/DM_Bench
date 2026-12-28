@@ -1,5 +1,6 @@
 import { text } from "@dm-bench/core/texts";
 import type { ItemClosing } from "@dm-bench/core/shapes";
+import { startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Bubble as BubbleShape, BubbleContent } from "@dm-bench/ui/bubble";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 
@@ -18,7 +19,8 @@ export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
 
 /**
  * A message of the user's, shown by its `state` as sending, saved, or never taken by the
- * Harness; one never taken says so in place of `sentInto`.
+ * Harness; one never taken says so in place of `sentInto`. A message that begins with a Slash
+ * Command is set in the monospace font.
  */
 export const Bubble = ({
   id,
@@ -50,7 +52,11 @@ export const Bubble = ({
           variant={state === "notTaken" ? "outline" : "muted"}
           className="group-data-[state=sending]/message:opacity-70"
         >
-          <BubbleContent>{children}</BubbleContent>
+          <BubbleContent
+            className={startsWithSlashCommand(children) ? "font-mono text-[13px]" : undefined}
+          >
+            {children}
+          </BubbleContent>
         </BubbleShape>
         {caption === undefined ? null : (
           <p className="max-w-[85%] px-1 text-right text-xs text-pretty text-muted-foreground">

@@ -8,8 +8,8 @@ import type {
   ConversationNotNamed,
   HarnessAdapter,
   HarnessReport,
+  HarnessAnswer,
   HostModule,
-  OptionsAnswer,
   TitleAsked,
   StreamInput,
   TitleNotMade,
@@ -22,7 +22,7 @@ import { agentSdk } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
-import { optionsAnswerOf } from "./options.ts";
+import { harnessAnswerOf } from "./options.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
 import { Translation } from "./translation.ts";
@@ -52,33 +52,36 @@ export const stopLimit = Duration.seconds(5);
 
 /**
  * How long Claude Code is given for its start-up answer when it is asked without a message;
- * after it, Claude Code is ended as a Turn's is, and no Harness Option is declared.
+ * after it, Claude Code is ended as a Turn's is, and no Harness Option and no Slash Command is
+ * declared.
  */
 export const startUpLimit = Duration.seconds(30);
 
-const askOptions = (sdk: AgentSdk): Effect.Effect<OptionsAnswer | null> =>
-  sdk.startUp.pipe(
-    Effect.timeoutOption(startUpLimit),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.as(
-            Effect.logWarning("Claude Code gave no start-up answer within the limit."),
-            null,
-          ),
-        onSome: (answer) => Effect.succeed(optionsAnswerOf(answer)),
-      }),
-    ),
-    Effect.catch((error) =>
-      Effect.as(
-        Effect.logWarning(
-          "Claude Code gave no start-up answer.",
-          error._tag === "ClaudeMissing" ? { searched: error.searched } : error.message,
-        ),
-        null,
+const askDeclarations =
+  (sdk: AgentSdk) =>
+  (workingFolder: string): Effect.Effect<HarnessAnswer | null> =>
+    sdk.startUp(workingFolder).pipe(
+      Effect.timeoutOption(startUpLimit),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.as(
+              Effect.logWarning("Claude Code gave no start-up answer within the limit."),
+              null,
+            ),
+          onSome: (answer) => Effect.succeed(harnessAnswerOf(answer)),
+        }),
       ),
-    ),
-  );
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(
+            "Claude Code gave no start-up answer.",
+            error._tag === "ClaudeMissing" ? { searched: error.searched } : error.message,
+          ),
+          null,
+        ),
+      ),
+    );
 
 // After the last Background Task ended, the stream waits this long for the Turn Claude Code
 // starts by itself for the task's notice, before it ends Claude Code's process (#63).
@@ -421,7 +424,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
     conversationRetentionSetting,
     permissionModes,
     plan: true,
-    askOptions: askOptions(sdk),
+    askDeclarations: askDeclarations(sdk),
     runTurn: runTurn(sdk),
     makeTitle: makeTitle(sdk),
     nameConversation: nameConversation(sdk),

@@ -2,6 +2,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 
+import type { StartUpAnswer } from "./agent-sdk.ts";
 import type { Entry } from "./recordings.ts";
 
 const kindsLeftOut = new Set([
@@ -72,12 +73,34 @@ const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
   return [withoutAccountFields(message)];
 };
 
+// Of a start-up answer's commands, Claude Code's own and those the scratch folder's own files
+// gave it, by their names; the user's own commands, skills and plugins are left out (#68).
+const withOnlyOwnCommands = (
+  answer: StartUpAnswer,
+  foldersOwnCommands: ReadonlySet<string>,
+): StartUpAnswer =>
+  answer.commands === undefined
+    ? answer
+    : {
+        ...answer,
+        commands: answer.commands.filter(
+          (command) => command.builtin === true || foldersOwnCommands.has(command.name),
+        ),
+      };
+
 /**
  * A line of a recording as it is written, of a message delivered to a query and of one
  * delivered to a title call alike: without what tells about this Mac's installation or account
- * and not about the scratch folder, as `recordings/README.md` lists it.
+ * and not about the scratch folder, as `recordings/README.md` lists it. Of the commands of a
+ * start-up answer it keeps Claude Code's own and the scratch folder's own commands named.
  */
-export const tidied = (entry: Entry): ReadonlyArray<object> => {
+export const tidied = (
+  entry: Entry,
+  foldersOwnCommands: ReadonlySet<string> = new Set(),
+): ReadonlyArray<object> => {
+  if ("startUp" in entry) {
+    return [{ t: entry.t, startUp: withOnlyOwnCommands(entry.startUp, foldersOwnCommands) }];
+  }
   if ("out" in entry) {
     return tidiedMessage(entry.out).map((out) => ({ t: entry.t, out }));
   }

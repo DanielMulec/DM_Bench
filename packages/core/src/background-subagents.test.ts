@@ -175,7 +175,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         conversationRetentionSetting: "keepFor",
         permissionModes: ["askForApproval", "fullAccess"] as const,
         plan: true,
-        askOptions: Effect.succeed(null),
+        askDeclarations: () => Effect.succeed(null),
         runTurn,
       },
     },

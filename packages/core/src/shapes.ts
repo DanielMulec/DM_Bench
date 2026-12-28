@@ -121,6 +121,11 @@ export {
   SettingsChange,
 } from "./shapes/settings.ts";
 export {
+  SlashCommand,
+  slashCommandLimits,
+  withinSlashCommandLimits,
+} from "./shapes/slash-commands.ts";
+export {
   SnapshotTaken,
   NoSnapshot,
   SnapshotOutcome,

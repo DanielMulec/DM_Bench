@@ -1,5 +1,7 @@
 import { Effect, Schema } from "effect";
 
+import { SlashCommand } from "./slash-commands.ts";
+
 /**
  * DM Bench's own Permission Modes: how much a Harness may do without asking the user. Each
  * Harness Adapter turns them into its Harness's own modes; the interface names them in its
@@ -68,10 +70,12 @@ export class SessionSettings extends Schema.Class<
 }) {}
 
 /**
- * What the Harness Adapter declares that a Session can be set to: its Permission Modes, in
- * its order, whether it has Plan, and the Harness Options for the Session's picks, with the
- * Permission Modes the Harness does not report it can run with them. With no Harness Adapter,
- * nothing is declared, and no Harness Option while the Harness has not said what it has.
+ * What the Harness Adapter declares for a Session: its Permission Modes, in its order, whether
+ * it has Plan, the Harness Options for the Session's picks, with the Permission Modes the
+ * Harness does not report it can run with them, and the Slash Commands the Harness takes in the
+ * Session's Working Folder, in the Harness's order. With no Harness Adapter, nothing is
+ * declared, and no Harness Option and no Slash Command while the Harness has not said what it
+ * has in that folder.
  */
 export class HarnessDeclarations extends Schema.Class<
   HarnessDeclarations,
@@ -84,6 +88,7 @@ export class HarnessDeclarations extends Schema.Class<
   unsupportedModes: Schema.Array(PermissionMode).pipe(
     Schema.withConstructorDefault(Effect.succeed([])),
   ),
+  slashCommands: Schema.Array(SlashCommand).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 }) {}
 
 /**

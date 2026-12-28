@@ -31,13 +31,14 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
       ),
     );
   }),
-  startUp: Effect.gen(function* () {
-    const clock = yield* Clock.Clock;
-    const started = clock.currentTimeMillisUnsafe();
-    const answer = yield* sdk.startUp;
-    entries.push({ t: clock.currentTimeMillisUnsafe() - started, startUp: answer });
-    return answer;
-  }),
+  startUp: (workingFolder) =>
+    Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
+      const started = clock.currentTimeMillisUnsafe();
+      const answer = yield* sdk.startUp(workingFolder);
+      entries.push({ t: clock.currentTimeMillisUnsafe() - started, startUp: answer });
+      return answer;
+    }),
   query: Effect.fnUntraced(function* (params: QueryParams) {
     const clock = yield* Clock.Clock;
     const started = clock.currentTimeMillisUnsafe();

@@ -161,7 +161,7 @@ const holdingHarness = () => {
         conversationRetentionSetting: "keepFor",
         permissionModes: ["askForApproval", "fullAccess"] as const,
         plan: false,
-        askOptions: Effect.succeed(null),
+        askDeclarations: () => Effect.succeed(null),
         runTurn,
         nameConversation: ({ name }: { readonly name: string }) =>
           Effect.sync(() => {

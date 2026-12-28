@@ -1284,4 +1284,44 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(taskRow);
     await shoot(opened, "72-fault-task-card");
   });
+
+  it("the menu of Slash Commands in a new Session: open, narrowed with a row moved to, with no match, and a Slash Command sent", async () => {
+    const recording = "slash-commands";
+    const host = await startHost({ recording });
+    const id = await startSession(host, app, recording);
+    const opened = openWindow(await addressOf(host, id));
+    const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
+    const { harness } = await askHost(host, (client) => client.DescribeHost());
+    const offered = text("session.messageBox.placeholderWithSlashCommands", {
+      harness: harness?.name ?? "",
+    });
+    // The Harness gives its start-up answer, with its Slash Commands, a while after it is asked.
+    for (let step = 0; step < 600 && box.query()?.getAttribute("placeholder") !== offered;) {
+      await commands.advanceClock(host.url, 100);
+      step += 1;
+    }
+    const menu = opened.window.getByRole("listbox", { name: text("session.slashCommands") });
+
+    await box.fill("/");
+    await expect.element(menu).toBeVisible();
+    await shoot(opened, "64-slash-menu-open");
+
+    await box.fill("/con");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(opened.window.getByRole("option", { selected: true }))
+      .toHaveTextContent("/configkey=valueSet a setting by key");
+    await shoot(opened, "65-slash-menu-narrowed");
+
+    await box.fill("/no-such-command-here");
+    await expect.element(menu.getByRole("status")).toBeVisible();
+    await shoot(opened, "66-slash-menu-no-match");
+
+    await box.fill("/scratch-greeting Ada");
+    await userEvent.keyboard("{Enter}");
+    await playUntil(host, id, turnEnded);
+    await expect.element(opened.window.getByText("hello Ada")).toBeVisible();
+    await expect.element(box).toHaveAttribute("placeholder", offered);
+    await shoot(opened, "67-slash-command-sent");
+  });
 });

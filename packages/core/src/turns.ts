@@ -7,7 +7,7 @@
 import { Clock, Effect, Exit, Option, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 
-import type { ItemReported, OptionsAnswer, TurnReport } from "./harness-contract.ts";
+import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
@@ -31,8 +31,6 @@ export interface TurnToRecord {
   readonly sessionId: SessionId;
   /** The folder the Harness works in, of which the Turn's Snapshots are captured. */
   readonly workingFolder: string;
-  /** Takes what the Harness said at the Turn's start that it can be set to. */
-  readonly optionsAnswered: (answer: OptionsAnswer) => Effect.Effect<void>;
   readonly turn: TurnWrite;
   readonly conversation: ConversationWrite;
   /** The user's message the Turn started with, as it was saved; null for a Turn the Harness started. */
@@ -367,8 +365,6 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const take = (report: TurnReport): Effect.Effect<void> => {
     switch (report._tag) {
-      case "OptionsAnswered":
-        return run.optionsAnswered(report.answer);
       case "ResumePositionMoved":
         return Effect.andThen(moveResumePosition(report.conversationId, report.position), save);
       case "MessageTaken": {

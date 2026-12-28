@@ -47,6 +47,8 @@ export interface JourneyOptions {
   readonly picks?: OptionPicks;
   /** Rules of Claude Code's own that ask about a tool, such as `Write`, in the scratch folder. */
   readonly askRules?: ReadonlyArray<string>;
+  /** Writes `foldersOwnCommand` into the scratch folder's commands before the Session opens. */
+  readonly ownCommand?: boolean;
   /** The replies to the Harness Requests in their order, the last for all the rest. */
   readonly replies?: ReadonlyArray<RequestReply>;
   /** The words of a denial or of keeping on planning, or the own answer to the last question. */

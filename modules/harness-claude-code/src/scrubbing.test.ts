@@ -21,6 +21,7 @@ const decodeAbout = Schema.decodeUnknownSync(
       about: Schema.Struct({
         claudeCode: Schema.optional(Schema.String),
         writtenByHand: Schema.optional(Schema.String),
+        foldersOwnCommands: Schema.optional(Schema.Array(Schema.String)),
       }),
     }),
   ),
@@ -76,6 +77,15 @@ const lineKindOf = (line: string): ReadonlyArray<string> => {
 const kindOf = (message: SDKMessage): string =>
   "subtype" in message ? `${message.type}/${String(message.subtype)}` : message.type;
 
+const aboutOf = (name: string) =>
+  decodeAbout(readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8").split("\n")[0] ?? "")
+    .about;
+
+// The commands the scratch folder's own files gave Claude Code, as the recording's `about`
+// names them.
+const foldersOwnCommandsOf = (name: string): ReadonlySet<string> =>
+  new Set(aboutOf(name).foldersOwnCommands ?? []);
+
 const recordings = readdirSync(recordingsFolder)
   .filter((file) => file.endsWith(".jsonl"))
   .map((file) => file.slice(0, -".jsonl".length));
@@ -88,8 +98,20 @@ describe("the committed recordings", () => {
   for (const name of recordings) {
     it(`${name} holds nothing the recorder leaves out`, () => {
       for (const entry of readRecording(name)) {
-        assert.deepStrictEqual(tidied(entry), [entry]);
+        assert.deepStrictEqual(tidied(entry, foldersOwnCommandsOf(name)), [entry]);
       }
+    });
+
+    it(`${name} holds none of the user's own commands, skills or plugins: of the commands in a start-up answer, only Claude Code's own and the scratch folder's own`, () => {
+      const own = foldersOwnCommandsOf(name);
+      const others = readRecording(name).flatMap((entry) =>
+        "startUp" in entry
+          ? (entry.startUp.commands ?? []).flatMap((command) =>
+              command.builtin === true || own.has(command.name) ? [] : [command.name],
+            )
+          : [],
+      );
+      assert.deepStrictEqual(others, []);
     });
 
     it(`${name} holds only kinds of messages whose scrubbing was looked at`, () => {
@@ -116,10 +138,7 @@ describe("the committed recordings", () => {
     });
 
     it(`${name} was made from the real Claude Code, or says that it was written by hand`, () => {
-      const [first = ""] = readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8").split(
-        "\n",
-      );
-      const { about } = decodeAbout(first);
+      const about = aboutOf(name);
       assert.notStrictEqual(about.claudeCode === undefined, about.writtenByHand === undefined);
     });
 
@@ -216,5 +235,28 @@ describe("what the recorder keeps of the account's limits", () => {
       ],
       [],
     );
+  });
+});
+
+describe("what the recorder keeps of the commands in a start-up answer", () => {
+  it("keeps Claude Code's own commands and the scratch folder's own named, and leaves out the user's commands, skills and plugins", () => {
+    const models = [{ value: "default", displayName: "Default" }];
+    const own = { name: "scratch-greeting", description: "Greets (project)", argumentHint: "" };
+    const compact = { name: "compact", description: "Compacts", argumentHint: "", builtin: true };
+    const users = [
+      { name: "code-review", description: "A skill of the user's", argumentHint: "" },
+      { name: "frontend-design:frontend-design", description: "A plugin's", argumentHint: "" },
+    ];
+
+    assert.deepStrictEqual(
+      tidied(
+        { t: 3, startUp: { models, commands: [own, compact, ...users] } },
+        new Set([own.name]),
+      ),
+      [{ t: 3, startUp: { models, commands: [own, compact] } }],
+    );
+    assert.deepStrictEqual(tidied({ t: 3, startUp: { models, commands: [own, ...users] } }), [
+      { t: 3, startUp: { models, commands: [] } },
+    ]);
   });
 });

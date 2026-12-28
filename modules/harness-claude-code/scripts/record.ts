@@ -14,6 +14,7 @@ import type { Entry } from "../src/recordings.ts";
 import { replacements, tidied } from "../src/scrubbing.ts";
 import {
   cheapestModel,
+  foldersOwnCommand,
   liveJourney,
   tellWhatToRemove,
   watchPlans,
@@ -25,7 +26,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -62,6 +63,7 @@ const RecordArguments = Schema.Struct({
   model: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),
   askRules: Schema.Array(Schema.String),
+  ownCommand: Schema.Boolean,
   stopFirstTurn: Schema.Boolean,
   stopLastTurn: Schema.Boolean,
   modeAfterFirst: Schema.optional(PermissionMode),
@@ -113,6 +115,7 @@ const readArguments = Effect.try(() =>
       model: { type: "string" },
       thinking: { type: "string" },
       ask: { type: "string", multiple: true, default: [] },
+      "own-command": { type: "boolean", default: false },
       "stop-first-turn": { type: "boolean", default: false },
       "stop-last-turn": { type: "boolean", default: false },
       "mode-after-first": { type: "string" },
@@ -141,6 +144,7 @@ const readArguments = Effect.try(() =>
       model: values.model,
       thinking: values.thinking,
       askRules: values.ask,
+      ownCommand: values["own-command"],
       stopFirstTurn: values["stop-first-turn"],
       stopLastTurn: values["stop-last-turn"],
       modeAfterFirst: values["mode-after-first"],
@@ -181,6 +185,7 @@ const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
       };
 
 const aboutTheRun = (run: {
+  readonly foldersOwnCommands: ReadonlyArray<string>;
   readonly stopFirstTurn: boolean;
   readonly stopLastTurn: boolean;
   readonly modeAfterFirst: PermissionMode | undefined;
@@ -191,6 +196,7 @@ const aboutTheRun = (run: {
   readonly titleCame: boolean;
   readonly awaitBackground: boolean;
 }) => ({
+  ...(run.foldersOwnCommands.length === 0 ? null : { foldersOwnCommands: run.foldersOwnCommands }),
   ...(run.stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
   ...(run.stopLastTurn ? { stoppedLast: "the last Turn, once it began" } : null),
   ...(run.modeAfterFirst === undefined
@@ -214,6 +220,9 @@ const aboutTheRun = (run: {
     ? { background: "the Host kept until the background work and the Turns it started ended" }
     : null),
 });
+
+const foldersOwnCommandsOf = (ownCommand: boolean): ReadonlyArray<string> =>
+  ownCommand ? [foldersOwnCommand.name] : [];
 
 const todoToolSwitchesSetOnlyInTheRecordersOwnEnvironment = [
   "CLAUDE_CODE_ENABLE_TODO_TOOLS",
@@ -239,6 +248,7 @@ const program = Effect.gen(function* () {
     messages,
     model,
     name,
+    ownCommand,
     permissionMode,
     plan,
     sendWhileRunning,
@@ -264,6 +274,7 @@ const program = Effect.gen(function* () {
       plan,
       ...(Object.keys(picks).length === 0 ? null : { picks }),
       ...(askRules.length === 0 ? null : { askRules }),
+      ownCommand,
       stopFirstTurn,
       stopLastTurn,
       ...(modeAfterFirst === undefined ? null : { modeAfterFirst }),
@@ -289,6 +300,7 @@ const program = Effect.gen(function* () {
     ),
   );
   const titleCame = titlesOf(result.rowsTold).length >= 2;
+  const foldersOwn = foldersOwnCommandsOf(ownCommand);
   const init = entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
       ? [entry.out]
@@ -302,6 +314,7 @@ const program = Effect.gen(function* () {
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
     ...aboutTheRun({
+      foldersOwnCommands: foldersOwn,
       stopFirstTurn,
       stopLastTurn,
       modeAfterFirst,
@@ -320,11 +333,12 @@ const program = Effect.gen(function* () {
     claudeCode: init?.claude_code_version ?? null,
   };
 
-  const lines = [{ about }, ...entries.flatMap(tidied)].map((line) =>
-    replacements(result.workingFolder).reduce(
-      (text, [path, replacement]) => text.replaceAll(path, replacement),
-      JSON.stringify(line),
-    ),
+  const lines = [{ about }, ...entries.flatMap((entry) => tidied(entry, new Set(foldersOwn)))].map(
+    (line) =>
+      replacements(result.workingFolder).reduce(
+        (text, [path, replacement]) => text.replaceAll(path, replacement),
+        JSON.stringify(line),
+      ),
   );
   const file = join(recordingsFolder, `${name}.jsonl`);
   writeFileSync(file, `${lines.join("\n")}\n`);

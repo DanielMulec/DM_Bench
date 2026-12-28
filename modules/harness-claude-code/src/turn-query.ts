@@ -5,8 +5,9 @@ import { Deferred, Effect, Option, Queue, Schema, Stream } from "effect";
 
 import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
 import { modeOptions, ReportedMode } from "./modes.ts";
-import { optionsAnswerOf, pickedOptions } from "./options.ts";
+import { harnessAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
+import { changedSlashCommands } from "./slash-commands.ts";
 import type { Translation } from "./translation.ts";
 
 const decodeModeReport = Schema.decodeUnknownOption(
@@ -43,8 +44,8 @@ const withStartUpAnswerOnce = (running: AgentQuery) => {
         }
         told = true;
         const answered: HarnessReport = {
-          _tag: "OptionsAnswered",
-          answer: optionsAnswerOf(answer.value),
+          _tag: "HarnessAnswered",
+          answer: harnessAnswerOf(answer.value),
         };
         return Stream.fromIterable([answered, ...reports]);
       }),
@@ -150,6 +151,10 @@ const claudeCodeQuery = (
             : Effect.void;
         }),
         Stream.flatMap((message) => {
+          const commands = changedSlashCommands(message);
+          if (Option.isSome(commands)) {
+            return startedUp([{ _tag: "SlashCommandsChanged", slashCommands: commands.value }]);
+          }
           const read = translation.read(message);
           if (read.some((report) => report._tag === "TurnStarted")) {
             harnessTurnBegan();
@@ -179,7 +184,8 @@ const claudeCodeQuery = (
  * new conversation. Each stop interrupts the Turn that runs, without waiting for the interrupt
  * before. Once the query has ended, the stream is no longer held, and a Turn the user stopped
  * ends as interrupted. Claude Code's start-up answer is reported once, before the
- * reports of the first message after it.
+ * reports of the first message after it, and each message that its commands changed as the
+ * Slash Commands that changed.
  */
 export const claudeCodeTurn = (
   sdk: AgentSdk,

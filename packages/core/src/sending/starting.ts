@@ -92,7 +92,6 @@ const recordTurn = (
     startTurn({
       sessionId,
       workingFolder: folder,
-      optionsAnswered: state.settings.answered,
       turn,
       conversation,
       message,
@@ -150,6 +149,10 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     whileTaking: (step) => taking.withPermit(step),
     beside: (capture) => FiberSet.run(running, capture),
     harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
+    declared: (report) =>
+      report._tag === "HarnessAnswered"
+        ? state.settings.answered(folder, report.answer)
+        : state.settings.slashCommandsChanged(folder, report.slashCommands),
     hostStops: () => state.hostStops,
   });
   const nameAfterStream = taking.withPermit(
