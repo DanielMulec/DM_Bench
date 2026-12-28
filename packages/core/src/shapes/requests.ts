@@ -3,7 +3,6 @@ import { SessionItemId } from "./ids.ts";
 import { PermissionAnswer, PlanAnswer, QuestionAnswers } from "./answers.ts";
 import type { RequestAnswer } from "./answers.ts";
 
-/** One line of a change to a file: kept as it was, added, or removed, with its text. */
 export class ChangedLine extends Schema.Class<ChangedLine, { readonly brand: unique symbol }>(
   "ChangedLine",
 )({
@@ -32,10 +31,9 @@ export class ChangeHunk extends Schema.Class<ChangeHunk, { readonly brand: uniqu
 }) {}
 
 /**
- * The change a tool call will make to one file, as runs of lines: the file's path as the tool
- * call names it, how many lines the whole change adds and removes, whether lines were left off
- * after the last run, as a long change is cut short, and whether the change is made at every
- * place in the file where its old lines stand, of which the runs show one.
+ * The change a tool call will make to one file, as runs of lines, its path as the tool call names
+ * it. `cut`: lines were left off after the last run; `everyOccurrence`: the change is made at
+ * every place in the file where its old lines stand, of which the runs show one.
  */
 export class FileChange extends Schema.Class<FileChange, { readonly brand: unique symbol }>(
   "FileChange",
@@ -62,8 +60,7 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
     /**
      * What the tool call will do, as the Harness gave it, such as the content a file write puts
      * in the file or a command in full, cut short with a mark when it is long; null when the
-     * Harness Adapter has nothing to show for the tool. A permission saved before it existed
-     * has none.
+     * Harness Adapter has nothing to show for the tool.
      */
     detail: Schema.NullOr(Schema.String).pipe(
       Schema.withDecodingDefaultKey(Effect.succeed(null)),
@@ -71,8 +68,7 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
     ),
     /**
      * The change the tool call will make to a file, line by line, cut short when long, when the
-     * tool writes or edits one file; null otherwise. A permission saved before it existed has
-     * none.
+     * tool writes or edits one file; null otherwise.
      */
     change: Schema.NullOr(FileChange).pipe(
       Schema.withDecodingDefaultKey(Effect.succeed(null)),
@@ -91,7 +87,6 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
   },
 ) {}
 
-/** One option of a question: what the user picks it by, and what it means. */
 export class QuestionOption extends Schema.Class<QuestionOption, { readonly brand: unique symbol }>(
   "QuestionOption",
 )({
@@ -103,9 +98,7 @@ export class QuestionOption extends Schema.Class<QuestionOption, { readonly bran
 export class AskedQuestion extends Schema.Class<AskedQuestion, { readonly brand: unique symbol }>(
   "AskedQuestion",
 )({
-  /** The question itself. */
   text: Schema.String,
-  /** A short header for it. */
   header: Schema.String,
   options: Schema.Array(QuestionOption),
   /** Whether several options may be picked. */
@@ -153,14 +146,12 @@ export class HarnessRequest extends Schema.TaggedClass<
   HarnessRequest,
   { readonly brand: unique symbol }
 >()("HarnessRequest", {
-  /** What the Harness asks, by variant. */
   request: Schema.Union([Permission, Question, PlanApproval]),
 }) {}
 
 /**
- * Whether the variant of a Harness Request takes an answer of that kind: a permission Allow
- * and Deny, a question its answers, a plan approval Approve and Keep planning. Whether the
- * answers fit a question's questions is checked beside it.
+ * Whether the variant of a Harness Request takes an answer of that kind. Whether the answers
+ * fit a question's questions is checked beside it.
  */
 export const takesKindOf = (request: HarnessRequest["request"], answer: RequestAnswer): boolean => {
   switch (request._tag) {

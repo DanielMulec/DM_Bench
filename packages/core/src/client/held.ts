@@ -31,7 +31,6 @@ export interface HeldProject {
   readonly folder: string;
 }
 
-/** A Session's row as the Client holds it. */
 export interface HeldSession {
   readonly ref: SessionRef;
   readonly project: ProjectRef;
@@ -82,17 +81,14 @@ const withoutHost = <A extends { readonly ref: { readonly hostId: HostId } }>(
   hostId: HostId,
 ): Array<[string, A]> => [...entries].filter(([, entry]) => entry.ref.hostId !== hostId);
 
-/** A Project's name: its folder's name. */
 export const folderNameOf = (project: HeldProject): string =>
   project.folder.split("/").findLast((part) => part !== "") ?? project.folder;
 
-/** A Project as a Host reported it, filed under that Host. */
 export const heldProjectOf = (
   hostId: HostId,
   project: { readonly id: ProjectId; readonly folder: string },
 ): HeldProject => ({ ref: { hostId, projectId: project.id }, folder: project.folder });
 
-/** A Session's row as a Host reported it, filed under that Host. */
 export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => ({
   ref: { hostId, sessionId: row.id },
   project: { hostId, projectId: row.projectId },
@@ -164,11 +160,9 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
 };
 
 /**
- * Holds a Session, and the Project, that the Host answered with, unless the list has already
- * told them, or told the Session gone, so that the list's own, maybe later, row is never
- * replaced by an older one. Such
- * a Project waits apart until the list tells it, so that it never takes the place of a
- * Project the Host added before it.
+ * Holds a Session, and its Project, that the Host answered with, unless the list has already
+ * told them or told the Session gone, so that the list's own row is never replaced by an older
+ * one. Such a Project waits apart until the list tells it, never ahead of one added before it.
  */
 export const holdAnswered = (
   held: Held,
@@ -229,7 +223,6 @@ export const stillOpen = (
     }),
   );
 
-/** A Project with its Sessions, as the sidebar lists them. */
 export interface ListedProject {
   readonly project: HeldProject;
   /** The Project's Sessions, the one with the newest activity first. */

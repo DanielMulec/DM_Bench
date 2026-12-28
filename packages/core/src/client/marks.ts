@@ -9,18 +9,9 @@ const endedUnseen = (session: HeldSession): boolean =>
   (session.lastSeen === null || DateTime.isGreaterThan(session.turnEnd.at, session.lastSeen));
 
 /**
- * The mark of a Session's row, if it has one, which the Client works out from the facts the
- * Host sent on the row, the first that applies:
- *
- * 1. waiting for the user while a Harness Request of the Session is open;
- * 2. working while a Turn of it runs;
- * 3. failed when its newest Turn that ended failed, or DM Bench's stop cut it, after the user
- *    last saw the Session;
- * 4. finished and unread when that Turn completed after the user last saw the Session;
- * 5. otherwise none.
- *
- * A Turn the user stopped leaves no mark. A Session the user sees now (`seenNow`), open in a
- * Window that is visible and in front, is seen: nothing in it is unread.
+ * The mark of a Session's row, worked out by the Client from the facts the Host sent on the row.
+ * `seenNow` is true while the Session is open in a Window that is visible and in front: nothing
+ * in it is unread then.
  */
 export const markOf = (session: HeldSession, seenNow: boolean): Option.Option<Mark> => {
   switch (session.state) {

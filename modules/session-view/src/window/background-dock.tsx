@@ -60,11 +60,9 @@ const TaskLine = ({
 };
 
 /**
- * The Session's open Background Tasks, docked above the message box while one is open, above the
- * todo list's line. Folded, as it is at first, it shows a spinner and the one task's title, or
- * how many run; opened, a row for each task with its kind, its title, how long it has run and
- * Stop, and Stop all in its head. A task whose stop was asked (`stopping`) reads "Stopping…"
- * until the Harness reports its end, which closes it and takes it off the list.
+ * The Session's open Background Tasks, docked above the message box and the todo list's line
+ * while one is open, folded at first. A task whose stop was asked (`stopping`) reads "Stopping…"
+ * until the Harness reports its end, which takes it off the list.
  */
 export const BackgroundDock = ({
   tasks,

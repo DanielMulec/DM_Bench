@@ -50,7 +50,6 @@ import type { QueuedNotification, Sighting } from "./window-notifying.ts";
 import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
 import type { Failure, WindowState } from "./window-state.ts";
 
-/** The connection to the Host, with the Host's id, and its images over HTTP. */
 export interface Connected {
   readonly client: HostClient;
   readonly hostId: HostId;
@@ -58,25 +57,9 @@ export interface Connected {
 }
 
 /**
- * The Window's state and what the frame of the interface does with it. It connects to the
- * Host the Shell names and follows its list of Projects and Sessions. The list's first update
- * opens the Session the page's address names, else the one the browser storage keeps for that
- * Host, else the one with the newest activity; a later update that takes the open Session
- * away, as its delete, here or by another Client, opens the next Session of its Project, with
- * no notice.
- *
- * While the Window is visible and in front, the Host is told that the open Session was seen:
- * when it is opened there, when the Window comes to the front with it open, and when its Turn
- * ends while it is shown there. A telling that does not reach the Host in time is not made
- * again.
- *
- * While notifications are on and the Window is not in front, each update of the list asks
- * for the system notifications it is worth. They are shown one at a time in the order asked,
- * without holding up the list, and of those that wait the newest are kept. One still waiting
- * when the Window comes to the front, notifications turn off or the connection is lost is not
- * shown: the sidebar's marks tell. A click on a notification opens the
- * Session its tag stands for, in its turn among what the user asked for, as the list holds it
- * then; a tag of a Session the list does not hold opens nothing.
+ * The Window's state and what the frame of the interface does with it. A system notification
+ * still waiting when the Window comes to the front, notifications turn off or the connection is
+ * lost is not shown: the sidebar's marks tell.
  */
 export class WindowClient extends Context.Service<
   WindowClient,
@@ -88,18 +71,15 @@ export class WindowClient extends Context.Service<
      */
     readonly inFront: SubscriptionRef.SubscriptionRef<boolean>;
     /**
-     * DM Bench's own settings, as the Host reported them last, or none while it has not; while
-     * the connection is lost they stay as reported last. Notifications count as on only while
-     * the Host has reported them on since the Window last connected, so none is shown while the
-     * connection is lost, and these settings never show them on before the Window takes them
-     * as on.
+     * DM Bench's own settings, as the Host reported them last, or none while it has not.
+     * Notifications count as on only while the Host has reported them on since the Window last
+     * connected, and these settings never show them on before the Window takes them as on.
      */
     readonly benchSettings: SubscriptionRef.SubscriptionRef<Option.Option<BenchSettings>>;
     /**
      * Asks the Host to change DM Bench's own settings, one change at a time in the order
      * asked, so that the refusal is about the last one answered. They show the change once the
-     * Host reports it; a change that does not reach the Host leaves them as they were, and the
-     * refusal says why.
+     * Host reports it.
      */
     readonly changeBenchSettings: (change: BenchSettingsChange) => Effect.Effect<void>;
     /** Lets the user pick a folder, and opens a new Session in its Project. */
@@ -111,26 +91,18 @@ export class WindowClient extends Context.Service<
     /**
      * Asks the Host to give the Session the title the user wrote, in turn with the other
      * renames and deletes and not behind a folder picker, so that the refusal is about the
-     * last one answered. The list shows the new title once the Host reports it; a rename the
-     * Host refuses or that does not reach it leaves the row as it was, and the refusal says
-     * why.
+     * last one answered. The list shows the new title once the Host reports it.
      */
     readonly rename: (ref: SessionRef, title: string) => Effect.Effect<void>;
     /**
      * Asks the Host to delete the Session, in turn with the other renames and deletes. The
-     * list shows it gone once the Host reports it, and the open Session gone opens its
-     * Project's next one; a delete that does not reach the Host leaves the row as it was, and
-     * the refusal says why.
+     * list shows it gone once the Host reports it.
      */
     readonly delete: (ref: SessionRef) => Effect.Effect<void>;
     /**
-     * Opens a Session the list holds in place of the open one, in its turn among what the user
-     * asked for, so that a Session still being started does not take the place of one opened
-     * later. It keeps the Session in the browser storage before it names it in the page's
-     * address, so that an address that cannot be changed does not keep it from being stored; a
-     * storage write that fails is only logged. It finishes both also when a later open
-     * interrupts it, so that of the opens that succeed the one opened last is named. A Session
-     * the list no longer holds when its turn comes is not opened.
+     * Opens a Session the list holds, in its turn among what the user asked for, so that a
+     * Session still being started does not take the place of one opened later. Of the opens
+     * that succeed, the one opened last is named in the browser storage and the page's address.
      */
     readonly open: (ref: SessionRef) => Effect.Effect<void>;
     /** The connection to the Host, once it is made; a Module reaches the Host through it. */

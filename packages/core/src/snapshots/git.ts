@@ -32,11 +32,9 @@ export const recordsOf = (
     : Effect.fail(unreadable(args, printed));
 };
 
-// Every setting here keeps a capture from writing anything of the repository's but objects and
-// DM Bench's own ref: no hook runs (`update-ref` runs `reference-transaction`,
-// https://git-scm.com/docs/githooks#_reference_transaction), no reflog is written, no split
-// index or file system monitor writes beside the index, no commit is signed, and no automatic
-// cleanup starts.
+// Every setting here keeps a capture to objects and DM Bench's own ref: no hook (`update-ref` runs
+// `reference-transaction`, https://git-scm.com/docs/githooks#_reference_transaction), no reflog,
+// no split index or file system monitor, no signed commit and no automatic cleanup.
 const settings = [
   "core.hooksPath=/dev/null",
   "core.quotepath=false",
@@ -220,11 +218,9 @@ const runGit = (
   );
 
 /**
- * Runs `git` in the folder with the arguments and answers what it printed. It is ended, with
- * every process of its process group, after a minute, when it prints more than 64 MB, or when
- * the caller is interrupted, and the run ends once it has, also while a process it started
- * holds its output open, or 5 seconds after it was ended at the latest. Of what it prints as
- * errors, the first 64 KB are kept.
+ * Runs `git` in the folder and answers what it printed, the first 64 KB of its errors kept. It is
+ * ended with its process group after a minute, past 64 MB printed or when the caller is
+ * interrupted, and the run ends once it has, or 5 seconds after it was ended at the latest.
  */
 export const git = (
   folder: string,

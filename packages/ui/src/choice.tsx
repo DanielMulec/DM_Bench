@@ -13,10 +13,6 @@ const cardClass =
 const markClass =
   "mt-0.5 flex size-4 shrink-0 items-center justify-center border border-input outline-none data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground dark:bg-input/30 dark:data-checked:bg-primary";
 
-/**
- * What every choice of a question is told: the element that names it, and the one that
- * describes it.
- */
 interface ChoiceProps {
   readonly labelledBy: string;
   readonly describedBy?: string | undefined;
@@ -26,7 +22,6 @@ interface ChoiceProps {
   readonly children: ReactNode;
 }
 
-/** A group of choices of which one is picked. */
 export const ChoiceRadioGroup = ({
   className,
   ...props
@@ -53,7 +48,6 @@ const ChoiceCard = ({
   </label>
 );
 
-/** A choice of a group of which one is picked. */
 export const ChoiceRadio = ({
   value,
   labelledBy,
@@ -78,7 +72,6 @@ export const ChoiceRadio = ({
   </ChoiceCard>
 );
 
-/** A choice of which several may be picked. */
 export const ChoiceCheckbox = ({
   checked,
   onCheckedChange,

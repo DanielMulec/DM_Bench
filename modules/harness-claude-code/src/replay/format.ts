@@ -117,7 +117,6 @@ const isAnswer = (value: unknown): value is PermissionResult | null =>
  */
 export interface Ask {
   readonly tool: string;
-  /** The input of the tool call, as Claude Code gives it. */
   readonly input: Parameters<CanUseTool>[1];
   readonly toolUseID: string;
   readonly agentID?: string;
@@ -224,7 +223,6 @@ export const recordedMessages = (name: string): ReadonlyArray<string> =>
       : content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
   );
 
-/** An image a recording was handed with a message: its type and its bytes in base64. */
 export interface RecordedImage {
   readonly type: string;
   readonly base64: string;

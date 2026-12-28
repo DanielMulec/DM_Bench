@@ -29,7 +29,6 @@ const ChangedTurnRow = Schema.Struct({
 
 const encodeChangedTurns = Schema.encodeSync(Schema.fromJsonString(ChangedTurns));
 
-/** Whether two lists of a Session's Turns that changed files hold the same. */
 export const sameChangedTurns = (a: ChangedTurns, b: ChangedTurns): boolean =>
   encodeChangedTurns(a) === encodeChangedTurns(b);
 

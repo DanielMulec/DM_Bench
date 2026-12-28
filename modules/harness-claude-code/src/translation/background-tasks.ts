@@ -120,19 +120,9 @@ const changed = (
   });
 
 /**
- * Claude Code's tasks along one stream, read into Background Tasks, and whether the stream is to
- * be held for them. Only work in the background counts, which the main agent started; Claude
- * Code names a command and a watch alike, and the tool call that started a task tells them apart
- * (#63). Claude Code's set of live tasks, which each of its messages for it replaces
- * (`background_tasks_changed`, Agent SDK 0.3.357), holds the stream; a task it marks as no
- * activity of its own (`ambient`) holds nothing and is not reported. Claude Code may start a
- * Turn of its own for the notice of each task that left that set, one after another, also for
- * two that ended in the same moment (`background-watch-and-commands.jsonl`): each such notice
- * holds the stream while a Turn runs, and once none runs and no task is live, for one wait, for
- * the Turn it opens, until a Turn begins or the wait is over. A Turn Claude Code starts answers
- * one notice; a Turn of the user's answers them all, as the tasks that ended before it open
- * none. A message about tasks that is not of the shape read here is passed over whole. A task's
- * start is the time `now` tells as its start is read.
+ * Claude Code's tasks along one stream, read into Background Tasks. Its live set, as each
+ * `background_tasks_changed` replaces it (Agent SDK 0.3.357), holds the stream; an `ambient` task
+ * is not reported. It may open a Turn per task's notice (`background-watch-and-commands.jsonl`).
  */
 export class BackgroundTasks {
   readonly #toolCalls: ToolCalls;
@@ -350,7 +340,7 @@ export class BackgroundTasks {
     this.#waitWhenQuiet();
   }
 
-  /** Ends the wait numbered `wait`, once its time is up, unless it has ended, and every notice owed. */
+  /** Ends the wait numbered `wait` at its time, unless it has ended, and every notice owed. */
   waitOver(wait: number): ReadonlyArray<HarnessReport> {
     if (this.#waiting === wait) {
       this.#waiting = null;

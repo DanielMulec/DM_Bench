@@ -15,7 +15,6 @@ export class HarnessMissing extends Schema.TaggedClass<
   { readonly brand: unique symbol }
 >()("HarnessMissing", {}) {}
 
-/** What stopped a Turn: the Harness is not signed in. */
 export class NotSignedIn extends Schema.TaggedClass<
   NotSignedIn,
   { readonly brand: unique symbol }
@@ -52,7 +51,6 @@ export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symb
   stopReason: Schema.NullOr(StopReason).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
 }) {}
 
-/** The Harness Conversation a Turn ran on. */
 export class TurnConversation extends Schema.Class<
   TurnConversation,
   { readonly brand: unique symbol }
@@ -66,8 +64,8 @@ export class TurnConversation extends Schema.Class<
 }) {}
 
 /**
- * The usage totals a Harness reported for a Turn (ADR 0026): the main agent's tokens, the
- * names of the Models that worked, and one figure for all other work, such as subagents.
+ * The usage totals a Harness reported for a Turn (ADR 0026). Every count of tokens but
+ * `otherTokens` is the main agent's.
  */
 export class TurnUsage extends Schema.Class<TurnUsage, { readonly brand: unique symbol }>(
   "TurnUsage",
@@ -105,7 +103,9 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
   snapshots: Schema.NullOr(TurnSnapshots).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
   /** The list of the Turn's changes, once both its Snapshots are there; null without it. */
   changes: Schema.NullOr(TurnChanges).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
-  /** How the Harness started the Turn by itself; null for a Turn a message of the user's started. */
+  /**
+   * How the Harness started the Turn by itself; null for a Turn a message of the user's started.
+   */
   harnessStarted: Schema.NullOr(HarnessStarted).pipe(
     Schema.withConstructorDefault(Effect.succeed(null)),
   ),

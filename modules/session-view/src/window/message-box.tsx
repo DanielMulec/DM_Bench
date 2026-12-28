@@ -108,16 +108,9 @@ const AboveTheBox = ({
 };
 
 /**
- * The message box, with the controls of what the Session is set to, and, where the Harness takes
- * images, `+` to attach them and their thumbnails above the text; a paste goes to `onPaste`. While a Turn runs, and only
- * then, Stop shows. Send is disabled while nothing is written or attached, until the
- * `imagesReady`, while the message is `held` and while `settling`. While a Turn runs, what the
- * Session is set to is locked, and while only Background Tasks run (`tasksOpen`), the Harness
- * Options, each with the reason on hover. Above the box shows the `alert`, then the notice
- * for a command DM Bench holds back, which the message then starts with (`heldBack`) and which
- * is not sent, or else why the message is `held`, or else, once the user reaches for a locked
- * control, why it is locked; then each of the `notices`, and below that what is `docked` onto
- * the box; the `slashMenu` stands above all of them while it is open.
+ * The message box. Send is disabled while nothing is written or attached, until `imagesReady`,
+ * while `held` and while `settling`; a running Turn locks what the Session is set to, and
+ * `tasksOpen` the Harness Options, each with the reason on hover.
  */
 export const MessageBox = ({
   alert,
@@ -155,14 +148,13 @@ export const MessageBox = ({
   /** The command DM Bench holds back that the message starts with, or null. */
   readonly heldBack: string | null;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
-  /** Whether every attached image is stored on the Host and no picked file is still being checked. */
+  /** Whether every attached image is stored and no picked file is still being checked. */
   readonly imagesReady: boolean;
   /** What else the user is told above the box, such as why a picked file was not attached. */
   readonly notices: ReadonlyArray<string>;
   readonly onAttach: (files: ReadonlyArray<File>) => void;
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  /** Takes a paste into the message box, which pastes text as before. */
   readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   readonly onRemoveAttached: (key: string) => void;
   readonly onSettings: (change: SettingsChange) => void;
@@ -172,7 +164,6 @@ export const MessageBox = ({
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
   readonly settling: boolean;
-  /** Whether a Background Task of the Session is open. */
   readonly tasksOpen: boolean;
 }) => {
   const empty = draft.trim().length === 0 && attached.length === 0;

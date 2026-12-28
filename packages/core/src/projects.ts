@@ -22,11 +22,9 @@ import { listStatements } from "./projects/statements.ts";
 import { fittedTitle } from "./titles.ts";
 
 /**
- * The Projects and their Sessions, as the Core keeps them in its database, and the list of
- * them that Clients subscribe to: a subscriber misses no change of the list and gets none
- * twice, and the save that starts or ends a Turn, or opens or closes a Harness Request, tells
- * the list. When the user last saw a Session is kept here too, by the Host's clock, and only
- * ever moves forward.
+ * The Projects and their Sessions in the Core's database, and their list that Clients subscribe
+ * to: a subscriber misses no change and gets none twice. When the user last saw a Session is kept
+ * here too, by the Host's clock, and only ever moves forward.
  */
 export class Projects extends Context.Service<
   Projects,
@@ -70,20 +68,15 @@ export class Projects extends Context.Service<
       to: string,
     ) => Effect.Effect<boolean>;
     /**
-     * Gives the Session the title the user wrote, with its whitespace collapsed and cut at
-     * 200 characters, marked as set by the user, and tells the list its row, also when the
-     * title stays the same. An empty title and a Session the Host does not have are refused,
-     * and the title stays as it was. A title call's answer that arrives after it is dropped,
-     * and one that arrived before it is replaced.
+     * Gives the Session the title the user wrote, its whitespace collapsed and cut at 200
+     * characters, marked as set by the user; an empty title is refused. A title call's answer
+     * that arrives after it is dropped, and one that arrived before it is replaced.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
-     * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later
-     * already or a Turn other than `endedTurn` is its newest that ended, and tells the list the
-     * row when that moved it. Of two tellings the later one stands, in whichever order they are
-     * saved. A telling that
-     * names the newest Turn that ended has seen its end, also an end set at a time the clock
-     * has not reached, as a Turn cut by the Host's stop can be given.
+     * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later or
+     * a Turn other than `endedTurn` is its newest that ended; of two tellings the later one stands.
+     * A telling naming the newest ended Turn has seen its end, also one set in the clock's future.
      */
     readonly seen: (
       sessionId: SessionId,

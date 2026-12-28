@@ -4,7 +4,7 @@ import { Option, Schema } from "effect";
 
 import type { ResultMessage } from "./usage.ts";
 
-// Claude Code's own rename command, under its name and its other name (`slash-commands.jsonl`, #72).
+// Claude Code's own rename command, under its two names (`slash-commands.jsonl`, #72).
 const renameCommand = /^\/(?:rename|name)(?:\s|$)/u;
 
 // Claude Code announces the conversation's title as each of its processes starts, and again as
@@ -44,11 +44,9 @@ export type RenameEnded =
 const nothing: RenameEnded = { _tag: "Nothing" };
 
 /**
- * The name Claude Code gives its conversation for a rename command the user sent: the title it
- * announces once the command began, the last one if it announces more, or, where it announces
- * none and its result says that the command ran, the title to be read from the conversation
- * afterwards. A title Claude Code announces at any other time, as when its process starts,
- * names nothing.
+ * The name Claude Code gives its conversation for the user's rename command: the last title it
+ * announces once the command began, or, with none and a result that says the command ran, the
+ * title to be read from the conversation after. A title announced at any other time names nothing.
  */
 export class Renaming {
   #asked: string | null = null;

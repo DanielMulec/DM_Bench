@@ -18,10 +18,9 @@ const namesConcurrent = (options: ESTree.Node | undefined): boolean =>
   );
 
 /**
- * A function atom (`Atom.fn(…)`, `<runtime>.fn(…)` and the curried `<runtime>.fn<Arg>()(…)`)
- * says whether its calls may overlap. By default a new call interrupts the one still running,
- * which silently cuts off a request to the Host on its way; each one names `concurrent: true`
- * to carry every call to its end, or `concurrent: false` to let the newest call win.
+ * A function atom (`Atom.fn(…)`, `<runtime>.fn(…)`, `<runtime>.fn<Arg>()(…)`) names `concurrent`.
+ * By default a new call interrupts the one still running, which silently cuts off a request to
+ * the Host on its way; `true` carries every call to its end, `false` lets the newest call win.
  */
 export const explicitFnConcurrency = defineRule({
   meta: {

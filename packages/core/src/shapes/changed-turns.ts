@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { TurnId } from "./ids.ts";
 import { BackgroundTaskKind } from "./items.ts";
 
-/** A Turn a message of the user's started, with how that message begins, cut short. */
 export class OpenedByMessage extends Schema.TaggedClass<
   OpenedByMessage,
   { readonly brand: unique symbol }
@@ -22,14 +21,13 @@ export class OpenedByHarness extends Schema.TaggedClass<
   after: Schema.NullOr(BackgroundTaskKind),
 }) {}
 
-/** A Turn whose list of changes names at least one file, with the totals over its changed files. */
+/** A Turn whose list of changes names at least one file. */
 export class ChangedTurn extends Schema.Class<ChangedTurn, { readonly brand: unique symbol }>(
   "ChangedTurn",
 )({
   id: TurnId,
   /** Its number in the Session, counted from 1 over every Turn in the order they started. */
   number: Schema.Int,
-  /** What started it: a message of the user's, or the Harness by itself. */
   opening: Schema.Union([OpenedByMessage, OpenedByHarness]),
   fileCount: Schema.Int,
   added: Schema.Int,

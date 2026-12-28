@@ -9,9 +9,8 @@ import type { SendingState } from "./state.ts";
 
 /**
  * Writes the Session's title into its newest Harness Conversation once the write on its way has
- * ended, unless the Harness Adapter cannot name one, the Session has an open stream, whose end
- * does it, or the Session is being deleted. While a write is queued, a further title change queues
- * none: the write takes the newest title. Run under the permit of `taking`.
+ * ended, unless the Harness Adapter cannot name one, an open stream's end does it, or the Session
+ * is being deleted; a queued write takes the newest title. Run under the permit of `taking`.
  */
 export const nameWhenQuiet = (state: SendingState, sessionId: SessionId) =>
   Effect.suspend(() => {

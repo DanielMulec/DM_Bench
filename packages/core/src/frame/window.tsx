@@ -352,8 +352,7 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
 /**
  * Shows the Window's interface in a page's root element, with the Modules of the program's
  * registering list, as Variant A of the session view's prototype draws it (#10), with no
- * `<style>` element of the shared library's parts. The Window connects to the Host the Shell's
- * channel names.
+ * `<style>` element of the shared library's parts.
  */
 export const mountWindow = (root: Element, modules: ReadonlyArray<WindowModule>): void => {
   const atoms = makeWindowAtoms(windowInPage);

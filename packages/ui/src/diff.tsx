@@ -5,7 +5,6 @@ import { cn } from "./class-names.ts";
 import { codeTokens, languageOfPath } from "./highlight.ts";
 import type { CodeToken } from "./highlight.ts";
 
-/** One line of a change: kept as it was, added, or removed. */
 interface DiffLine {
   readonly sign: " " | "+" | "-";
   readonly text: string;
@@ -142,10 +141,9 @@ const HunkLines = memo(function HunkLines({
 });
 
 /**
- * The lines of a change to the file at `path`, the code coloured by the file's language.
- * `lines` shortens a change well over that long to that many lines, under a button that opens
- * the rest: `showAll` gives its words from the count of all lines, `showLess` its words while
- * open. `cut` marks lines left off after the last run.
+ * The lines of a change to the file at `path`, the code coloured by the file's language. A change
+ * well over `lines` long shows that many, under a button that opens the rest; `cut` marks lines
+ * left off after the last run.
  */
 export const Diff = memo(function Diff({
   hunks,

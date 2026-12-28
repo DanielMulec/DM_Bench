@@ -17,7 +17,6 @@ import type { StreamState } from "./open-streams.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
-/** The user's answer to a Harness Request of a Session. */
 export interface Answer {
   readonly sessionId: SessionId;
   /** The Session Item of the request. */

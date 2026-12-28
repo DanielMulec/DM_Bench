@@ -3,7 +3,6 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { cn } from "./class-names.ts";
 import { CheckIcon, ChevronDownIcon } from "./icons.ts";
 
-/** One entry of a pick from a list: the value it stands for, and the words it shows. */
 interface SelectOption<V extends string> {
   readonly value: V;
   readonly label: string;

@@ -57,36 +57,17 @@ import type { SendingState } from "./sending/state.ts";
 const clientMadeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
 /**
- * Sending a message, directly: the Host saves the user's message as a Session Item under the
- * id its Client made, starts a Turn in the Project's folder and hands the message to the
- * Harness under that id, with what the Session is set to. The Turn runs on the Session's open
- * stream where that stream takes a next Turn, and else opens one. A further message, where the
- * Harness takes one while a Turn runs, is saved open in the running Turn and handed to its
- * stream directly, with its images as a Turn's message has them: no queue, no Receipt and no list of work owed is kept for it. The message
- * that gives a Session its first title also starts the one title call that replaces it, beside
- * the Turn.
- *
- * What a Session is set to, the writing of its title into its Harness Conversation and its
- * delete are changed here too, so that none of them crosses a message. A stream that waited
- * for the one before it does not start its Harness when, as it would start, the Host stops or
- * the Session is being deleted; a delete that begins after that stops its Turn.
- *
- * When the Host stops, each running Turn that no stop reached yet is stopped as the user stops
- * one, so that its Harness keeps that its work was stopped, and each open stream ends once no
- * Turn runs on it; the Host waits for the open streams and title calls a limited time only.
+ * Sending a message: the Host saves it under the id its Client made and hands it to a Turn on the
+ * Session's open stream, or to the running Turn directly, with no queue. What a Session is set to,
+ * its name write and its delete change here too, so that none of them crosses a message.
  */
 export class Sending extends Context.Service<
   Sending,
   {
     /**
-     * Sends the message, after the messages sent to its Session before it, its images read
-     * before the permit that orders every Session's messages and found still stored again while
-     * no stored file is removed, which lasts until the message is saved, so that no removal takes
-     * an image the message names; that wait comes before the permit.
-     * A message that was saved always starts its Turn or reaches the running one, also when its
-     * Client goes away meanwhile. A message that starts with a command DM Bench holds back, with
-     * the Slash Commands the Harness declares in the Session's folder as kept now, is refused and
-     * nothing of it saved (`heldBackCommandOf`).
+     * Sends the message after those sent to its Session before it; its images are found still
+     * stored and kept from removal until it is saved. A saved message starts or reaches a Turn,
+     * also when its Client goes away; one opening with a held-back command is refused unsaved.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -104,40 +85,23 @@ export class Sending extends Context.Service<
      * in the order they started, each once; the running Turn goes on.
      */
     readonly stopAllTasks: (sessionId: SessionId) => Effect.Effect<void>;
-    /** Hands the user's answer to the Turn that waits on the Harness Request. */
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
     /**
-     * Changes what the Session is set to, from its next Turn on; no Turn starts between the
-     * check and the save. It is refused while a Turn runs in the Session and for a value the
-     * Harness Adapter does not declare, as a Permission Mode the Harness cannot run with the
-     * picks the change makes. A change of the picks starts from the picks as the Client is
-     * shown them, each that is no longer declared on Default, puts each pick it leaves
-     * undeclared back on Default, as a thinking level the picked Model lacks, and saves a
-     * Permission Mode the Harness cannot run with them as the one it falls back to, as the
-     * Client is shown it. Any other change leaves the picks as saved, also one the Harness
-     * does not offer at the moment.
+     * Changes what the Session is set to from its next Turn on; refused while a Turn runs and for
+     * an undeclared value. A change of the picks puts each pick left undeclared on Default, and a
+     * Permission Mode the Harness cannot run with them on the fallback the Client is shown.
      */
     readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
     /**
-     * Renames the Session as `Projects.rename` does, and writes the new title into its newest
-     * Harness Conversation when the Session has no open stream, after the name write on its
-     * way; else once its open stream has ended. Both go to their end also when the Client goes
-     * away meanwhile.
+     * Renames the Session as `Projects.rename` does, and writes the title into its newest Harness
+     * Conversation once its open stream has ended and the name write on its way is done; both go
+     * to their end also when the Client goes away.
      */
     readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
     /**
-     * Deletes the Session: from its start on, a message, an answer and a change of what it is
-     * set to are refused as for a Session the Host does not have, and no name write of it
-     * starts; its running Turn is stopped, its open stream ended once no Turn runs on it, its
-     * title call ended, and once they and its name write are done, or the Host's limit for
-     * them is up, it is removed as
-     * `SessionRecords.remove` does, and nothing a Turn reports later is saved for it; then the
-     * refs of its Snapshots are removed from its Project's repository and the files its messages
-     * named from the Data Folder, apart from a file a message of another Session names, once,
-     * a failure logged and the delete done all the same. A rename
-     * and a telling that it was seen, which change its row alone, still reach it until it is
-     * removed. It runs to its end, also when its Client goes away, unless the Host's stop ends
-     * it. A second delete waits for the first; a Session the Host does not have is left alone.
+     * Deletes the Session: from its start, its messages, answers and changes are refused; once its
+     * Turn, stream, title call and name write end or reach the Host's limit, it is removed with its
+     * Snapshot refs and the files only it names. It runs to its end unless the Host's stop ends it.
      */
     readonly delete: (sessionId: SessionId) => Effect.Effect<void>;
   }

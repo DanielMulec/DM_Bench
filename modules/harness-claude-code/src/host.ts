@@ -40,7 +40,7 @@ export const installCommand = "curl -fsSL https://claude.ai/install.sh | bash";
 /** The command that signs Claude Code in; DM Bench never runs it. */
 export const signInCommand = "claude auth login";
 
-/** Claude Code's setting for how many days it keeps its conversations; DM Bench never changes it. */
+/** Claude Code's setting of the days it keeps its conversations; DM Bench never changes it. */
 export const conversationRetentionSetting = "cleanupPeriodDays";
 
 /**
@@ -242,12 +242,9 @@ const runTurn =
     });
 
 /**
- * How Claude Code answered the mode a next Turn on its process runs in, its plan mode or the
- * Session's Permission Mode, which the Harness Adapter sets before it hands in the Turn's
- * message where Claude Code last said it is in another: taken, or not, in Claude Code's words,
- * or with none when it gave no answer within `modeChangeLimit`. A Turn whose mode was not taken
- * fails, and neither its message nor one sent into it is handed in; nor are they once the Turn
- * was stopped while its mode was set.
+ * How Claude Code took the mode set before a next Turn's message is handed in; `words` is null
+ * when it gave no answer within `modeChangeLimit`. A Turn whose mode was not taken fails, and no
+ * message of it is handed in, as also once it was stopped while its mode was set.
  */
 type ModeOfNextTurn =
   | { readonly _tag: "Taken" }
@@ -297,10 +294,9 @@ const stopTaskWithinTheLimit = (
       );
 
 /**
- * How long Claude Code is given to set the mode of the Session's Permission Mode before an
- * approved plan is allowed; after it, or when Claude Code refuses, the plan is allowed all the
- * same, and Claude Code goes on in the mode it leaves its plan mode for, which asks at least
- * as much as the Session's (#46).
+ * How long Claude Code is given to set the Session's Permission Mode before an approved plan is
+ * allowed; after it, or on a refusal, the plan is allowed all the same, in the mode Claude Code
+ * leaves its plan mode for, which asks at least as much as the Session's (#46).
  */
 export const modeChangeLimit = Duration.seconds(5);
 

@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 /**
  * The most a Harness Adapter takes in of a Harness's Slash Commands: how many, and how many
- * characters a name, each other name too, a description and a hint for the arguments hold.
+ * characters each text holds.
  */
 export const slashCommandLimits = {
   commands: 1000,
@@ -15,11 +15,9 @@ const textOfAtMost = (characters: number) =>
   Schema.String.check(Schema.isMaxCodePoints(characters));
 
 /**
- * A Slash Command a Harness takes in a Working Folder, as its Harness Adapter declares it: its
- * name, without the slash, the description and the hint for its arguments in the Harness's
- * words, empty where it gives none, its other names, which run the same command, and whose it
- * is: the Harness's own, or the user's, as a project's or a plugin's. Each text is within
- * `slashCommandLimits`.
+ * A Slash Command a Harness takes in a Working Folder, as its Harness Adapter declares it, named
+ * without the slash, its texts in the Harness's words and empty where it gives none. One of a
+ * project or a plugin is the user's `origin`; its other names run the same command.
  */
 export class SlashCommand extends Schema.Class<SlashCommand, { readonly brand: unique symbol }>(
   "SlashCommand",

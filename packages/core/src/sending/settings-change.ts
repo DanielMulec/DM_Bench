@@ -7,7 +7,6 @@ import { endStream, endsWithTheChange } from "./open-streams.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
-/** A change of what a Session is set to, named by its Session. */
 export type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
 
 const whyUndeclared = (
@@ -122,12 +121,9 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
 });
 
 /**
- * Checks the change and saves it, uninterruptibly once it is checked. A change of the Harness
- * Options is refused while a Background Task of the Session is open, as its Harness runs with
- * the picks it was started with; the Permission Mode and Plan are taken, and the next Turn
- * carries them to the Harness. A change of the picks while the held stream waits after its
- * Background Tasks ended (`endsWithTheChange`) ends that stream at once, so that the next Turn
- * starts the Harness anew as the Session is set.
+ * Checks the change and saves it, uninterruptibly once checked. A change of the Harness Options is
+ * refused while a Background Task is open, as its Harness runs with the picks it started with; one
+ * while the held stream waits after its tasks (`endsWithTheChange`) ends that stream at once.
  */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
   state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change)));

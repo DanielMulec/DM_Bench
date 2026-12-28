@@ -1,4 +1,4 @@
-/** A file a journey hands the page, as the system's picker, clipboard or a drag from the Finder does. */
+/** A file a journey hands the page, as the system's picker, clipboard or a Finder drag does. */
 export interface FileHanded {
   readonly name: string;
   readonly bytes: Uint8Array<ArrayBuffer>;
@@ -18,7 +18,7 @@ export const dataCarrying = (files: ReadonlyArray<FileHanded>, plain?: string) =
   return data;
 };
 
-/** Bytes of that size that begin as a PNG's do, followed by zeros, which a browser draws as the PNG alone. */
+/** That many bytes that begin as a PNG's do, then zeros, which a browser draws as the PNG alone. */
 export const pngOfSize = (
   size: number,
   png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

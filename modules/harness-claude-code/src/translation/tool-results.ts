@@ -33,9 +33,8 @@ export interface ToolResult {
 }
 
 /**
- * The tool results Claude Code delivers in a user message. Claude Code gives a tool's
- * structured output on the user message that carries its result, in `tool_use_result` (#63),
- * so it is read
+ * The tool results Claude Code delivers in a user message. Claude Code gives a tool's structured
+ * output on the user message that carries its result, in `tool_use_result` (#63), so it is read
  * only where the message carries one result.
  */
 export const toolResultsOf = (message: UserMessage): ReadonlyArray<ToolResult> => {

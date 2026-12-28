@@ -132,11 +132,9 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown }: { readonly markd
 });
 
 /**
- * The text of an answer, drawn from its Markdown. HTML in the text passes an allow-list
- * cleaner, and no raw HTML is inserted. While the text is `arriving`, Markdown that has only
- * half arrived is drawn as if it were closed. Each block is drawn again only when its own
- * Markdown changes; that is not only the block still arriving, since a link definition that
- * arrives changes the Markdown of every block, and a text with footnotes is one block.
+ * The text of an answer, drawn from its Markdown; HTML in it passes an allow-list cleaner, and no
+ * raw HTML is inserted. While it is `arriving`, Markdown that has only half arrived is drawn as if
+ * it were closed.
  */
 export const AnswerText = ({
   text,
@@ -145,7 +143,6 @@ export const AnswerText = ({
   className,
 }: {
   readonly text: string;
-  /** Whether more of the text is still to come. */
   readonly arriving: boolean;
   /** Whether it is drawn a size smaller, as text inside the work of a Turn is. */
   readonly dense?: boolean;

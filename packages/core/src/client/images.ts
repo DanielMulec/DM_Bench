@@ -14,8 +14,8 @@ import type { ImageId, ImageRefusal } from "../shapes.ts";
 import type { HostAddress } from "./connection.ts";
 
 /**
- * Why an image was not stored or read: the Host refused it for a reason of its own, or it did
- * not reach the Host or answered in no form the Client reads; in the words they were reported in.
+ * Why an image was not stored or read, in the words it was reported in. `NotReached` also
+ * covers an answer in no form the Client reads.
  */
 export type ImageFailure =
   | { readonly _tag: "Refused"; readonly reason: ImageRefusal; readonly detail: string }
@@ -23,10 +23,9 @@ export type ImageFailure =
 
 /**
  * The images of a Host over HTTP on its port, each request with the Client's access in the
- * access header and never in an address: storing an image, and reading one by its id.
+ * access header and never in an address.
  */
 export interface HostImages {
-  /** Stores the bytes as an image, and answers how the Host stored it. */
   readonly store: (bytes: Uint8Array) => Effect.Effect<StoredImage, ImageFailure>;
   /** The image with that id, under the type the Host serves it with. */
   readonly read: (id: ImageId) => Effect.Effect<Blob, ImageFailure>;
@@ -58,7 +57,6 @@ const refusalOf = (response: HttpClientResponse.HttpClientResponse) =>
     ),
   );
 
-/** The images of the Host at that address, reached as a page or a program reaches it. */
 export const hostImagesOf = (address: HostAddress): HostImages => {
   const images = `${hostHttpOrigin(address.url)}${imagesPath}`;
   const withAccess = HttpClientRequest.setHeader(accessHeader, Redacted.value(address.access));

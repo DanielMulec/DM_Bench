@@ -65,7 +65,6 @@ export interface StreamState {
    * every Turn on it runs with, and the Permission Mode and Plan.
    */
   readonly setTo: SessionSettings;
-  /** The Turn that runs on it, or ran on it last. */
   turn: StreamTurn;
   /** Whether the Harness Adapter holds it open after a Turn's end. */
   held: boolean;
@@ -93,13 +92,11 @@ export interface StreamState {
   readonly seconds: Array<Fiber.Fiber<void>>;
 }
 
-/** A subagent of a Background Task: the task's Session Item, and the Turn that holds the task. */
 export interface SubagentOfTask {
   readonly task: SessionItemId;
   readonly holder: StartedTurn;
 }
 
-/** A Session's open stream, with the fiber that runs it until it has ended. */
 export interface OpenStream extends StreamState {
   readonly fiber: Fiber.Fiber<void>;
 }
@@ -148,11 +145,9 @@ const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
 };
 
 /**
- * Whether the stream takes the next Turn of its Session, set to `now`: it is open and held, no
- * Turn runs on it, and a Background Task of it is open, whose process the Turn then runs on with
- * the picks it was started with, or it was opened with the same picks of the Harness Options. A
- * next Turn's start carries the Permission Mode and Plan, which the Harness sets before it
- * takes the message. Read under the permit of `taking`.
+ * Whether the stream takes the Session's next Turn, set to `now`: it is open and held, no Turn
+ * runs on it, and a Background Task of it is open, whose process the Turn then runs on, or it
+ * opened with the same picks of the Harness Options. Read under the permit of `taking`.
  */
 export const takesNextTurn = (stream: StreamState, now: SessionSettings): boolean =>
   stream.phase === "open" &&
@@ -161,11 +156,9 @@ export const takesNextTurn = (stream: StreamState, now: SessionSettings): boolea
   (stream.tasks.size > 0 || samePicks(stream.setTo.picks, now.picks));
 
 /**
- * Whether a change of what the Session is set to ends its held stream at once: the Harness
- * Adapter declares the Capability for background tasks, no Turn runs on the stream and no
- * Background Task of it is open, as while the Harness Adapter waits after the last one ended,
- * and the Session's picks of the Harness Options are no longer those the stream was opened
- * with. Read under the permit of `taking`.
+ * Whether a change of what the Session is set to ends its held stream at once: the Harness Adapter
+ * declares background tasks, no Turn or Background Task of it is open, and the Session's picks of
+ * the Harness Options differ from the stream's. Read under the permit of `taking`.
  */
 export const endsWithTheChange = (
   stream: StreamState,
@@ -249,40 +242,15 @@ export interface StreamRun {
    * conversation.
    */
   readonly named: (name: string) => Effect.Effect<void>;
-  /** Whether the Host stops. */
   readonly hostStops: () => boolean;
   /** Waits for the second Snapshots of the stream before it in the Session. */
   readonly afterTheStreamBefore: Effect.Effect<void>;
 }
 
 /**
- * Runs the stream: what the Harness Adapter reports is saved into the Turn that runs on it, and
- * what it reports while none runs is passed over, apart from what the Harness declares of
- * itself in the folder and the name it gave its conversation for the user's rename command,
- * which are taken either way (`declared`, `named`). Text that streams is saved on a plain timer,
- * every 400 milliseconds in which it changed (ADR 0022). A change of whether the stream is held
- * is taken under `whileTaking`, so that no next Turn is handed over in between. The stream ends
- * once no Turn runs on it and it is not held or is ending, or the Host cut its Turn; the run
- * goes on until the Harness Adapter has stopped what it ran. Its phase then turns to ended
- * under `whileTaking`; a run interrupted until then saves what its Turn reported. When the
- * Turn on it has not ended, as when the Harness Adapter ended the stream before, or after it
- * was handed the next Turn, the Turn ends as `StartedTurn.afterTheHarness` says.
- *
- * With the Capability for background tasks, a Background Task is saved into the Turn that holds
- * it, whenever it is reported, and so is what its subagent reports, also after that Turn's end
- * and while another Turn runs, a Harness Request under `whileTaking`, so that no message is sent
- * past it; a Turn the Harness started by itself while the stream is open
- * and no Turn runs becomes the stream's Turn. Once the stream has ended, its Background Tasks
- * still open close as cancelled, unless the Host stops, whose next start closes them. A Turn
- * the Harness started by itself while a Turn DM Bench handed it was starting is passed over,
- * and so is its end, until the Harness took that Turn's message.
- *
- * Each Turn's first Snapshot is captured before its message reaches the Harness: the first
- * Turn's before the stream opens, a next Turn's before its start is handed over, a Turn the
- * Harness started as it is reported, each after the second Snapshot of the Turn before it, also
- * of the stream before, which it waits for within its own limit. A Turn's second Snapshot is
- * captured `beside` the stream once its end is saved, also when the stream ended before the
- * Turn's end, and may go on after the run.
+ * Runs the stream, saving what the Harness Adapter reports into the Turn that runs on it, and what
+ * a Background Task reports into the Turn holding it; streamed text is saved every 400 milliseconds
+ * in which it changed (ADR 0022). It ends when no Turn runs on it and it is not held, or is ending.
  */
 export const runStream = (
   stream: StreamState,

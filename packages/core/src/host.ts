@@ -41,7 +41,6 @@ export { titleInstruction } from "./titles.ts";
 export { nameLimit } from "./conversation-names.ts";
 export type * from "./harness-contract.ts";
 
-/** What a Module brings to the Host. The Core is handed its Modules as a list at start. */
 export interface HostModule {
   readonly id: string;
   /** Fills the Slot for a Harness Adapter, unless a Module before it in the list does. */
@@ -56,7 +55,6 @@ const harnessSlotOf = (modules: ReadonlyArray<HostModule>) =>
   );
 
 export interface HostOptions {
-  /** The folder in which the Host keeps DM Bench's records. */
   readonly dataFolder: string;
   /** The port on the loopback address; 0 lets the system pick a free one. */
   readonly port: number;
@@ -68,7 +66,6 @@ export interface HostOptions {
 }
 
 export interface RunningHost {
-  /** The address a Client connects to. */
   readonly url: string;
   readonly port: number;
 }
@@ -85,7 +82,6 @@ const unnamedFilesRemovedEvery = "1 day";
 // The Host is reachable from its own machine only (ADR 0014).
 const loopback = "127.0.0.1";
 
-/** The name of the Core's one database file in the Data Folder. */
 export const databaseFileName = "dm-bench.sqlite";
 
 // A WebSocket subprotocol allows these characters: https://www.rfc-editor.org/rfc/rfc6455#section-4.1
@@ -173,13 +169,9 @@ const serveConnection = Effect.fnUntraced(function* (
 });
 
 /**
- * Starts the Host on a Data Folder and a port, which answers the Clients over one WebSocket
- * that carries Effect RPC (ADR 0008), and stores and serves images over HTTP on the same port.
- * What the last run left open is closed before a Client can connect: a cut Turn is not
- * continued, and nothing is read back from the Harness's own files; a cut Turn's second
- * Snapshot and list of changes follow in the background. The stored files that no saved
- * message names and that are older than a day are removed before a Client can connect too, and
- * again once a day while the Host runs. It runs until the scope closes.
+ * Starts the Host: one WebSocket carrying Effect RPC (ADR 0008), and images over HTTP on its port.
+ * Before a Client can connect, it closes what the last run left open without continuing a cut
+ * Turn, and removes the stored files older than a day that no saved message names, then daily.
  */
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,

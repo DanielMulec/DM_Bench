@@ -1,7 +1,3 @@
-/**
- * What the Window's journeys need beside the browser: the build of the Window's interface,
- * served as the Shell loads it, and the real Hosts it connects to. Runs in Node.
- */
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import type { Plugin } from "vite-plus";
@@ -21,13 +17,10 @@ const contentTypes: Readonly<Record<string, string>> = {
   ".js": "text/javascript",
 };
 
-// The one stand-in: before the page's own script runs, the journey that holds the page in
-// a frame puts its stand-in for the Shell's channel where the Shell's preload would.
 const withShellStandIn = (html: string) =>
   html.replace("<head>", `<head>\n<script>window.parent.${installShellName}(window);</script>`);
 
-// The part of the Shell's content security policy on styles: the page's own stylesheets only.
-const stylePolicy = "style-src 'self'";
+const shellStylePolicy = "style-src 'self'";
 
 /**
  * Serves the build of the Window's interface under the path of its page, its page under the
@@ -53,7 +46,7 @@ export const windowPageForJourneys = (): Plugin => ({
           contentTypes[extname(file)] ?? "application/octet-stream",
         );
         if (pathname === windowPagePath) {
-          response.setHeader("Content-Security-Policy", stylePolicy);
+          response.setHeader("Content-Security-Policy", shellStylePolicy);
         }
         response.end(pathname === windowPagePath ? withShellStandIn(content.toString()) : content);
       }, next);

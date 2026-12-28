@@ -1,4 +1,7 @@
-/** The icons of the interface, from Lucide, as Variant A of the session view's prototype draws them (#10). */
+/**
+ * The icons of the interface, from Lucide, as Variant A of the session view's prototype draws
+ * them (#10).
+ */
 export {
   ArrowDownIcon,
   ArrowUpIcon,

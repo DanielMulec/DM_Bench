@@ -5,10 +5,8 @@ import type { ImageId, StoredImage } from "@dm-bench/core/shapes";
 import { Deferred, Effect, Option } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-/** Why an attached image is not stored: the Host refused it or was not reached, or its file could not be read. */
 export type NotStored = ImageFailure | { readonly _tag: "Unreadable" };
 
-/** How an attached image stands: on its way to the Host, stored there, or failed to reach it. */
 export type AttachedState =
   | { readonly _tag: "Uploading" }
   | { readonly _tag: "Stored"; readonly image: StoredImage }
@@ -25,11 +23,6 @@ export interface AttachedImage {
   readonly state: AttachedState;
 }
 
-/**
- * Why a file was not attached: the Harness takes no images, it is no image DM Bench takes, it
- * passes 10 MiB, the message would have more than 20 images, or they would pass 80 MiB
- * together, or it could not be read.
- */
 export type FileRefusal =
   | "imagesNotTaken"
   | "typeNotTaken"
@@ -38,7 +31,6 @@ export type FileRefusal =
   | "tooLargeTogether"
   | "unreadable";
 
-/** A file that was not attached, and why. */
 export interface RefusedFile {
   readonly name: string;
   readonly reason: FileRefusal;
@@ -48,13 +40,15 @@ export interface RefusedFile {
 export const refusedWithoutImages = (files: ReadonlyArray<File>): ReadonlyArray<RefusedFile> =>
   files.map(({ name }) => ({ name, reason: "imagesNotTaken" }));
 
-/** A picked file, with the type its first bytes tell, null for none DM Bench takes, or undefined when they could not be read. */
+/**
+ * A picked file, with the type its first bytes tell, null for none DM Bench takes, or undefined
+ * when they could not be read.
+ */
 interface PickedFile {
   readonly file: File;
   readonly type: ReturnType<typeof imageTypeOf> | undefined;
 }
 
-/** How many images the message holds, and how many bytes they hold together. */
 interface AttachmentBudget {
   readonly count: number;
   readonly bytes: number;
@@ -128,15 +122,9 @@ const giveUp = (images: ReadonlyArray<AttachedImage>) =>
   });
 
 /**
- * The atoms of a Session's attached images: `attached`, kept for the page's life with the
- * Session's unsent text; `refused`, the files the last pick did not attach; and `checking`, how
- * many picks are still being checked, while which the message is not sent. `attach` checks the
- * files picked against the limits and the images attached as they are then, shows each accepted
- * one at once from its local file and sends it to the Host, one request per image. `remove`
- * takes one out of the box and gives up its request on its way; `release` gives up those a
- * sent message took, and `putBack` puts them back into an empty box; what leaves the page gives
- * up its local file's address. `image` reads a stored image from the Host while it is shown,
- * and gives its address up after.
+ * The atoms of a Session's attached images, kept for the page's life with its unsent text. The
+ * message is not sent while `checking` counts a pick; each accepted image is shown at once from
+ * its local file and sent to the Host in a request of its own.
  */
 export const makeAttachedAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {
   const attached = Atom.keepAlive(Atom.make<ReadonlyArray<AttachedImage>>([]));

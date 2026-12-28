@@ -16,7 +16,7 @@ export const isImageId = Schema.is(ImageId);
 export const ImageType = Schema.Literals(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export type ImageType = typeof ImageType.Type;
 
-/** An image the Host stored: its id, its type as its bytes tell it, and its size in bytes. */
+/** An image the Host stored, with its type as its bytes tell it and its size in bytes. */
 export class StoredImage extends Schema.Class<StoredImage, { readonly brand: unique symbol }>(
   "StoredImage",
 )({
@@ -40,10 +40,9 @@ const startsWith = (bytes: Uint8Array, at: number, expected: ReadonlyArray<numbe
 const ascii = (text: string): ReadonlyArray<number> =>
   Array.from(text, (character) => character.charCodeAt(0));
 
-// The signatures of each format's first bytes: PNG (https://www.w3.org/TR/png-3/#5PNG-file-signature),
-// JPEG's start of image marker followed by a marker (ITU-T T.81, B.1.1.3), GIF87a and GIF89a
-// (https://www.w3.org/Graphics/GIF/spec-gif89a.txt, section 17), and WebP's RIFF container
-// (https://www.rfc-editor.org/rfc/rfc9649#section-2.5).
+// PNG (https://www.w3.org/TR/png-3/#5PNG-file-signature), JPEG's start of image marker and a
+// marker (ITU-T T.81, B.1.1.3), GIF87a and GIF89a (https://www.w3.org/Graphics/GIF/spec-gif89a.txt,
+// section 17), and WebP's RIFF container (https://www.rfc-editor.org/rfc/rfc9649#section-2.5).
 const signatures: ReadonlyArray<readonly [ImageType, (bytes: Uint8Array) => boolean]> = [
   ["image/png", (bytes) => startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
   ["image/jpeg", (bytes) => startsWith(bytes, 0, [0xff, 0xd8, 0xff])],
@@ -67,11 +66,6 @@ export const imageTypeOf = (firstBytes: Uint8Array): ImageType | null =>
 /** The path on the Host's port where an image is stored, and under which each is read by its id. */
 export const imagesPath = "/images";
 
-/**
- * The body of the Host's answer to an image it did not store or serve, with why: the request
- * had no valid access, the file is of a type DM Bench does not take, it passes 10 MiB, or no
- * image has that id.
- */
 export const ImageRefusal = Schema.Literals([
   "accessRefused",
   "typeNotTaken",

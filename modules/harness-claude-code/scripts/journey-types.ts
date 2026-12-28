@@ -62,10 +62,9 @@ export interface JourneyOptions {
   /** The Permission Mode the Session is set to once the first Turn has ended. */
   readonly modeAfterFirst?: PermissionMode;
   /**
-   * After the last message's Turn, stops the first open Background Task as the user does, waits
-   * for it to close and for a Turn Claude Code starts for it, then stops all the others with
-   * "Stop all", and waits for them to close, for the Turns Claude Code starts for them, and for
-   * its processes to end on their own, before the Host stops.
+   * After the last message's Turn, stops the first open Background Task as the user does, then the
+   * others with "Stop all", each time waiting for them to close and for the Turns Claude Code
+   * starts for them, then for its processes to end on their own, before the Host stops.
    */
   readonly stopTasks?: boolean;
   /**
@@ -97,10 +96,9 @@ export interface JourneyOptions {
   /** The image files the first message is sent with, each stored over HTTP as the Window does. */
   readonly images?: ReadonlyArray<string>;
   /**
-   * After the last message's Turn, waits until no Background Task is open and no Turn runs,
-   * once a Turn Claude Code started by itself has ended, or once a task was stopped, and then for
-   * Claude Code's processes to end on their own, before the Host stops, answering the Harness
-   * Requests that open meanwhile.
+   * After the last message's Turn, waits until no Background Task is open and no Turn runs, once a
+   * Turn Claude Code started by itself has ended or a task was stopped, then for Claude Code's
+   * processes to end on their own before the Host stops, answering Harness Requests meanwhile.
    */
   readonly awaitBackground?: boolean;
 }
@@ -125,8 +123,8 @@ export interface JourneyResult {
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
   /**
-   * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes still running a while after
-   * the background work and the Turns it started had ended, before the Host stopped.
+   * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes still running a
+   * while after the background work and the Turns it started had ended, before the Host stopped.
    */
   readonly leftAfterBackground: ReadonlyArray<string>;
   /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */

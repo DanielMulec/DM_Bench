@@ -61,7 +61,6 @@ export const openAtStart = (
     Option.orElse(() => Option.map(latestSession(held, hostId), (session) => session.ref)),
   );
 
-/** The open Session with its Project, when a Session is open. */
 export const openSession = (state: WindowState): Option.Option<OpenSession> => {
   if (state._tag !== "Connected") {
     return Option.none();

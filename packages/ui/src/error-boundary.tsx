@@ -7,9 +7,8 @@ import { TriangleAlertIcon } from "./icons.ts";
 
 /**
  * The name on the page's global object under which a journey of the Window lists the surfaces
- * that throw while they draw, before the page's own script runs, as it puts its stand-in for
- * the Shell's channel there. The Shell puts nothing there, so no user of DM Bench can make a
- * surface throw (#70).
+ * that throw while they draw, before the page's own script runs. The Shell puts nothing there,
+ * so no user of DM Bench can make a surface throw (#70).
  */
 export const surfacesThrowingName = "dmBenchSurfacesThrowing";
 
@@ -25,7 +24,6 @@ const ThrowsWhenListed = ({ surface }: { readonly surface: string }) => {
   return null;
 };
 
-/** What the soft message of a surface says, and what its controls do. */
 interface FaultWords {
   /** What went wrong, in the surface's words. */
   readonly message: string;
@@ -85,10 +83,9 @@ const SoftMessage = ({
 );
 
 /**
- * A runtime fault boundary around one surface of the interface (ADR 0031): what a part inside
- * it throws while it draws is logged and shows a soft message in the surface's place, with a
- * control that draws the surface again, and one that closes it where it can be closed. The
- * rest of the interface keeps working.
+ * A runtime fault boundary around one surface of the interface (ADR 0031): what a part inside it
+ * throws while it draws is logged and shows a soft message in the surface's place, with a control
+ * that draws the surface again, and one that closes it where it can be closed.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, Caught> {
   override state: Caught = { fault: undefined };

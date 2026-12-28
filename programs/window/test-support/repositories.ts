@@ -1,15 +1,8 @@
-/**
- * The Git repositories that the Window's journeys run their Turns in: each in a throwaway
- * folder that this file made, with the real `git`. The browser tests make, change and read them
- * through Vitest's browser commands, which run here, in Node.
- */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 
-// The journeys' own `git` names no repository of the program that runs them, as a hook that
-// runs them would, and reads neither the user's nor the system's settings.
 const gitEnvironment = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -28,10 +21,8 @@ const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
     timeout: 30_000,
   });
 
-// The repositories this file made; no other folder is changed or removed.
 const made = new Set<string>();
 
-/** What a journey does to a repository's files: writes each text, writes binary files, removes. */
 export interface FileChanges {
   readonly write?: Readonly<Record<string, string>>;
   /** Files written with bytes that make Git take them as binary. */
@@ -41,7 +32,6 @@ export interface FileChanges {
   readonly remove?: ReadonlyArray<string>;
 }
 
-// A path a journey names is refused unless it stays inside the repository.
 const inside = (folder: string, path: string): string => {
   const whole = resolve(folder, path);
   const gitFolder = join(folder, ".git");
@@ -82,10 +72,6 @@ const apply = (folder: string, changes: FileChanges) => {
   }
 };
 
-/**
- * A repository in a new throwaway folder, with the files written in its one commit; in a
- * folder of that name inside it when `name` is given, so that its Project has that name.
- */
 const makeRepository = (files: Readonly<Record<string, string>>, name?: string): string => {
   if (name !== undefined && !/^[\w.-]+$/u.test(name)) {
     throw new Error(`${name} is no name of one folder.`);
@@ -102,7 +88,6 @@ const makeRepository = (files: Readonly<Record<string, string>>, name?: string):
   return folder;
 };
 
-/** A new throwaway folder that is no Git repository, with the files written in it. */
 const makeFolder = (files: Readonly<Record<string, string>>): string => {
   const folder = mkdtempSync(join(tmpdir(), "dm-bench-window-folder-"));
   made.add(folder);
@@ -116,7 +101,6 @@ const refuseOtherFolder = (folder: string) => {
   }
 };
 
-/** How many of DM Bench's Snapshots the repository holds. */
 const snapshotsIn = (folder: string): number => {
   refuseOtherFolder(folder);
   return gitIn(folder, "for-each-ref", "--format=%(refname)", "refs/dm-bench/")
@@ -124,10 +108,6 @@ const snapshotsIn = (folder: string): number => {
     .filter((line) => line.length > 0).length;
 };
 
-/**
- * Removes DM Bench's refs of the repository's Snapshots by hand, as a user might, and gives
- * back each ref with the commit it pointed at.
- */
 const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string]> => {
   refuseOtherFolder(folder);
   const refs = gitIn(folder, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dm-bench/")
@@ -149,7 +129,6 @@ const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string
 const snapshotRef = /^refs\/dm-bench\/snapshots\/[\w-]+\/[\w-]+\/(?:before|after)$/u;
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
-/** Points each ref at its commit again, as `removeSnapshots` gave them back, in one step. */
 const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, string]>) => {
   refuseOtherFolder(folder);
   const wrong = refs.find(([ref, commit]) => !snapshotRef.test(ref) || !commitId.test(commit));
@@ -164,7 +143,6 @@ const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, 
   });
 };
 
-/** Makes a repository this file made a plain folder again, as a user who removed its `.git`. */
 const unmakeRepository = (folder: string) => {
   refuseOtherFolder(folder);
   rmSync(join(folder, ".git"), { recursive: true });

@@ -100,12 +100,9 @@ export const isImagesPath = (pathname: string): boolean =>
   pathname === imagesPath || pathname.startsWith(`${imagesPath}/`);
 
 /**
- * Answers the two HTTP requests on images: `POST /images` stores the body as an image and
- * answers with its id, type and size; `GET /images/<id>` serves the image with that id, under
- * the type the Host told from its bytes. Each is refused without valid access in the access
- * header before anything is read or written. A browser's cross-origin check is answered for
- * any origin, letting the access header through, and carries no access. A path, as written,
- * that is not an id the Host made is refused as no such image.
+ * Answers `POST /images`, which stores the body and answers its id, type and size, and `GET
+ * /images/<id>`; each is refused without valid access before anything is read or written, and a
+ * path, as written, that is not an id the Host made is refused as no such image.
  */
 export const answerImages = (
   request: HttpServerRequest.HttpServerRequest,

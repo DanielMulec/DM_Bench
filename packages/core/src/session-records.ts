@@ -34,7 +34,6 @@ export interface ConversationName {
   readonly nameWritten: string | null;
 }
 
-/** What a save did: the title the Session's first message gave it with it. */
 export interface Saved {
   /**
    * The title the save gave the Session from the first message it saved, or null when it gave
@@ -47,7 +46,6 @@ interface Written extends Saved {
   readonly change: SessionChange;
 }
 
-/** A saved change of a Session, or that the Session was deleted. */
 /**
  * A saved change of a Session, with the Session's Turns that changed files as the change left
  * them when it changed a Turn, or that the Session was deleted.
@@ -66,21 +64,17 @@ type Listed =
   | Extract<Published, { readonly _tag: "Gone" }>;
 
 /**
- * The Session Records as the Core keeps them in its database (ADRs 0004 and 0028): the Session
- * Items, the Turns and the Harness Conversations of each Session. Every save is one change of
- * its Session, numbered one more than the change before it, told to the Clients in the order
- * of the numbers.
+ * The Session Records in the Core's database (ADRs 0004 and 0028). Every save is one change of its
+ * Session, numbered one more than the change before it, told to the Clients in the order of the
+ * numbers.
  */
 export class SessionRecords extends Context.Service<
   SessionRecords,
   {
     /**
-     * Saves the changes as the Session's next change and tells the Clients after the save, also
-     * when the saver is interrupted: the Session's subscriptions, and the list when the save
-     * changed the Session's row. A user's message and the end of a Turn move the row's last
-     * activity, and the Session's first message gives it its title, unless it has one;
-     * streamed text changes neither. A Session that is gone, as one deleted meanwhile, takes
-     * nothing: the save saves nothing and tells no one.
+     * Saves the changes as the Session's next change and tells its subscriptions, and the list
+     * when its row changed, also when the saver is interrupted. A user's message and a Turn's end
+     * move the row's last activity. A Session deleted or gone meanwhile takes nothing.
      */
     readonly save: (sessionId: SessionId, changes: Changes) => Effect.Effect<Saved, ItemIdTaken>;
     /**
@@ -98,12 +92,9 @@ export class SessionRecords extends Context.Service<
       sessionId: SessionId,
     ) => Stream.Stream<ChangedTurns, SessionNotFound>;
     /**
-     * Removes the Session in one save, with its Session Items, its Turns, its Harness
-     * Conversations and its picks, and leaves a marker with its id and when it was deleted;
-     * the other Sessions stay as they are. The list is told that it is gone, and its
-     * subscriptions end with "not found", also when the remover is interrupted. A save, an open
-     * and a subscription to the list each see the Session whole or not at all. A Session that
-     * is not there is left alone.
+     * Removes the Session with all it holds in one save and leaves a marker of its id and deletion
+     * time; the list is told, and its subscriptions end with "not found", also when the remover is
+     * interrupted. A save, an open and a subscription to the list see it whole or not at all.
      */
     readonly remove: (sessionId: SessionId) => Effect.Effect<void>;
     /** The Session's newest Harness Conversation on that Harness, if it has one. */
@@ -127,7 +118,6 @@ export class SessionRecords extends Context.Service<
     readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
     /** Whether a Turn of the Session has not ended. */
     readonly hasOpenTurn: (sessionId: SessionId) => Effect.Effect<boolean>;
-    /** Whether a Harness Request of the Session is open. */
     readonly hasOpenRequest: (sessionId: SessionId) => Effect.Effect<boolean>;
     /**
      * The todos of the Session's newest todo list of the main agent in a Turn on the Harness
@@ -145,12 +135,9 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Closes what a run of the Host left open, as one change of each Session it touches: each
-     * open Session Item as cancelled, each open Turn as ended because DM Bench stopped. A Turn
-     * ends at the latest of its start, its Session's last change and just after the user last
-     * saw the Session, not at this start, so that the time DM Bench was not running does not
-     * count as the Turn's work and the user is told of the cut. The Session's last activity
-     * moves to the latest end, kept later than every Session's last activity so far.
+     * Closes what a run of the Host left open: each open Session Item as cancelled, each open Turn
+     * as ended because DM Bench stopped, at the latest of its start, its Session's last change and
+     * just after the user last saw it, so that the time DM Bench was not running is not its work.
      */
     readonly closeLeftOpen: Effect.Effect<void>;
     /**

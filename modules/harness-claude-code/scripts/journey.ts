@@ -78,8 +78,7 @@ export const tellWhatToRemove = Effect.fnUntraced(function* (left: {
 /**
  * The command of the scratch folder's own that a journey with `ownCommand` writes into the
  * folder's commands of Claude Code (`.claude/commands/`), under a name no command of the user's
- * has: its name, the description and the hint for its arguments its file gives Claude Code, and
- * what Claude Code is to do with it.
+ * has.
  */
 export const foldersOwnCommand = {
   name: "scratch-greeting",

@@ -100,10 +100,9 @@ const makeConnection = (db: DatabaseSync) => {
 };
 
 /**
- * Makes Effect's SQL client on an open database: the Core's one connection to its database
- * file. All access to the Core's database goes through it (ADR 0029), on the Host's own
- * thread, through Node's built-in `node:sqlite` (ADR 0028). The database is closed by whoever
- * opened it.
+ * The Core's one connection to its database file: all access to the database goes through it
+ * (ADR 0029), on the Host's own thread, through Node's `node:sqlite` (ADR 0028). The database is
+ * closed by whoever opened it.
  */
 export const makeSqlClient = Effect.fnUntraced(function* (db: DatabaseSync) {
   const connection = makeConnection(db);

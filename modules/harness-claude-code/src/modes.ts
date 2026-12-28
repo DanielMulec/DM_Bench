@@ -51,11 +51,8 @@ export const permissionModes: ReadonlyArray<PermissionMode> = [
 
 /**
  * The mode Claude Code starts or goes on in for a Turn: its plan mode when Plan is on, else the
- * Session's Permission Mode. Every process is started with the option that permits bypassing
- * its permissions, whatever mode it starts in, so that a Turn can go on under Full access once a
- * plan is approved, and a next Turn on the same process can be set to Full access, when the
- * Harness Adapter sets Claude Code to the Session's Permission Mode. A request Claude Code still
- * sends is asked like any other.
+ * Session's Permission Mode. Every process may bypass permissions, so that Full access can be set
+ * on it later, as once a plan is approved; a request Claude Code still sends is asked as any other.
  */
 export const modeOptions = (
   start: Pick<TurnStart, "permissionMode" | "plan">,

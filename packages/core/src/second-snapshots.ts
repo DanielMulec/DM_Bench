@@ -5,11 +5,9 @@ import { SessionRecords } from "./session-records.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 
 /**
- * Captures the second Snapshot of each Turn DM Bench's stop or a crash cut, which the Host's
- * start ended as cut, one Turn after another, and saves it with the Turn's list of changes as a change
- * of its Session. A Turn whose first capture found no repository, no Git or no time gets none,
- * and the ref of one is written only while its Session is there, in order with the removal of
- * a deleted Session's refs. It is run beside the Host from its start.
+ * Captures and saves the second Snapshot and list of changes of each Turn a stop or crash cut,
+ * one Turn after another. A Turn whose first capture found no repository, no Git or no time gets
+ * none; a ref is written only while its Session is there, in order with the removal of its refs.
  */
 export const catchUpSecondSnapshots = Effect.gen(function* () {
   const records = yield* SessionRecords;

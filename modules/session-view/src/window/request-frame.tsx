@@ -18,13 +18,11 @@ export interface RequestCardProps {
   readonly onStop: () => void;
 }
 
-/** The props of the card of one variant of a Harness Request. */
 export type CardProps<R> = Omit<RequestCardProps, "request"> & { readonly request: R };
 
 /** Words that say nothing are no words. */
 export const wordsOf = (words: string): string | null => (words.trim().length === 0 ? null : words);
 
-/** A field for the user's words that go with an answer. */
 export const WordsField = ({
   label,
   words,

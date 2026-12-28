@@ -54,12 +54,9 @@ const sumOf = (tokens: ModelTokens): number =>
   tokens.cacheCreationInputTokens;
 
 /**
- * The usage totals of a result (ADR 0026): the main agent's tokens as Claude Code counts them
- * for its main loop, the Models that worked, and the tokens of everything else they did.
- * `modelUsage` counts from the conversation's start, so when `carriesEarlierWork` (a resumed
- * conversation, or a result after the first) only the figures since the last result tell this
- * result's own. When Claude Code gives no such figures, the Models are those that answered in
- * it, `answeredBy`, and the other work is unknown.
+ * The usage totals of a result (ADR 0026). `modelUsage` counts from the conversation's start, so
+ * when `carriesEarlierWork` (a resumed conversation, or a result after the first) only the figures
+ * since the last result are its own; without them the Models are `answeredBy`, the rest unknown.
  */
 export const usageOf = (
   message: ResultMessage,

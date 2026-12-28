@@ -32,12 +32,9 @@ const thinkingLevelsOf = (model: Model | undefined): ReadonlyArray<EffortLevel> 
   (model?.supportedEffortLevels ?? []).filter(isEffortLevel);
 
 /**
- * What Claude Code's start-up answer declares for a Session's picks: the Models in Claude
- * Code's order under its names, and the thinking levels of the Model picked, or of Claude
- * Code's own when none is picked or the one picked is no longer offered, which is Default; a
- * Model without thinking levels has no thinking level option. "Approve for me" is not run by a
- * Model that does not report that it can run auto mode. Beside them, the commands it takes in
- * the folder it started in, as Slash Commands.
+ * What Claude Code's start-up answer declares for a Session's picks. The thinking levels are the
+ * picked Model's, or Default's when none is picked or the one picked is no longer offered; "Approve
+ * for me" is not run by a Model that does not report that it can run auto mode.
  */
 export const harnessAnswerOf = (answer: StartUpAnswer): HarnessAnswer => {
   const models = answer.models.filter(({ value }) => value !== modelClaudeCodePicksItself);

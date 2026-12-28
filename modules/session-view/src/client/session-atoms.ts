@@ -16,25 +16,19 @@ import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import type { AttachedImage } from "./attached-images.ts";
 import type { PendingMessage } from "./shown-session.ts";
 
-/**
- * Why a Client Request did not reach the Host: the Host refused the access, or it could not
- * be reached; in the words they were reported in.
- */
+/** Why a Client Request did not reach the Host, in the words it was reported in. */
 export type ConnectionFailure =
   | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
-/** Why a message was not sent: the Host refused it for a reason of its own, or it did not reach the Host. */
 export type NotSent =
   | { readonly _tag: "Refused"; readonly reason: SendRefusal }
   | ConnectionFailure;
 
-/** Why an answer was not given: the Host refused it for a reason of its own, or it did not reach the Host. */
 export type NotAnswered =
   | { readonly _tag: "Refused"; readonly reason: AnswerRefusal }
   | ConnectionFailure;
 
-/** Why a change of what the Session is set to was not made: the Host refused it, or it did not reach the Host. */
 export type NotChanged =
   | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
   | ConnectionFailure;
@@ -301,20 +295,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 };
 
 /**
- * The atoms of one open Session. `record`, `settings` and `changedTurns`, the Session's Turns
- * that changed files, are followed while the Session is shown; `draft` is kept for the page's
- * life, and so are its `attached` images, as `makeAttachedAtoms` says. `pending` holds every
- * message `send` was given on this page, with the images attached as it was given, also once
- * the Host saved it; `send` takes a message off it only when `SendMessage` fails or is cut
- * off, and then puts its text and images back together into a box that holds neither.
- * `send` takes the message as the box holds it, once every attached image is stored, and
- * empties the box. `stoppingTasks` holds every Background Task whose stop
- * `stopTask` or `stopAllTasks` asked for on this page, until the request that first asked for
- * it fails; a task the Harness has stopped is closed and shows no more. `panel` says where the diff panel stands, and
- * `todoListOpen` and `backgroundTasksOpen` whether the docked todo list and the docked list of
- * Background Tasks are opened, and `openTaskRows` which Background Tasks' rows are, all for the
- * page's life;
- * `changeLines` asks the Host for a Turn's lines while the panel shows them.
+ * The atoms of one open Session. `pending` keeps every message `send` was given on this page,
+ * also once the Host saved it, and puts one back into an empty box only when it failed to send.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

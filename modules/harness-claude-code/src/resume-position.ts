@@ -13,10 +13,9 @@ const decodeStartFailure = Schema.decodeUnknownOption(
 );
 
 /**
- * Whether the message is Claude Code's refusal to resume its conversation at `place`, which it
- * gives as an error result in these words, naming that place, before it starts the session
- * and takes any message (measured, with no `system/init` before it). Only these words prove
- * that Claude Code took none of the Turn's messages; any other failure is no refusal.
+ * Whether the message is Claude Code's refusal to resume its conversation at `place`: an error
+ * result in these words, before any `system/init` (measured). Only these words prove that Claude
+ * Code took none of the Turn's messages.
  */
 export const refusesPlace = (message: unknown, place: string | undefined): boolean =>
   place !== undefined &&
@@ -27,18 +26,9 @@ export const refusesPlace = (message: unknown, place: string | undefined): boole
   });
 
 /**
- * The place a later Turn of the conversation can resume at, as one Turn settles it: only at a
- * place Claude Code has settled in the conversation's own file; a Turn that settles none
- * leaves the place before it. Measured against Claude Code 2.1.358 on 27 December 2026 (#52):
- *
- * - Claude Code writes an assistant message to that file only once the Model's whole message
- *   has arrived. A message it delivered while the answer still streamed, such as a finished
- *   block of thinking, is missing from the file when its process ends before then, and a later
- *   resume at it is refused with "No message found with message.uuid of: …".
- * - It writes the user's message at once. A Turn cut before Claude Code answered leaves that
- *   message unanswered at the end of the file, and a resume there hands it to the Model again
- *   together with the next message, which then redoes the cut work.
- * - By the time it gives a result, it has written every message it delivered before it.
+ * The place a later Turn can resume at, or the one before when a Turn settles none. Claude Code
+ * 2.1.358 (#52) writes an assistant message to its file once whole, a user message at once, which
+ * a resume there hands the Model again, and by a result every message before it.
  */
 export class ResumePosition {
   #conversation: string | null = null;

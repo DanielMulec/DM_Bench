@@ -168,10 +168,9 @@ const withOnlyOwnCommands = (
       };
 
 /**
- * A line of a recording as it is written, of a message delivered to a query and of one
- * delivered to a title call alike: without what tells about this Mac's installation or account
- * and not about the scratch folder, as `recordings/README.md` lists it. Of the commands of a
- * start-up answer it keeps Claude Code's own and the scratch folder's own commands named.
+ * A line of a recording as it is written, of a message delivered to a query and of one delivered
+ * to a title call alike: without what tells about this Mac's installation or account and not about
+ * the scratch folder, as `recordings/README.md` lists it.
  */
 export const tidied = (
   entry: Entry,
@@ -196,11 +195,9 @@ export const projectFolderName = (workingFolder: string): string =>
   workingFolder.replaceAll(/[^a-zA-Z0-9]/gu, "-");
 
 /**
- * The paths that tell about this Mac, and what a recording says in their place: the scratch
- * folder's, also as Claude Code names its folder of a project after it, the folder that holds
- * it, which Claude Code names when a tool reaches out of the scratch folder, a folder Claude
- * Code was told to keep its own files in, Claude Code's folder for temporary files, which
- * holds the account's number, and the home folder.
+ * The paths that tell about this Mac, and what a recording says in their place. Claude Code names
+ * its folder of a project after the scratch folder, and the folder above it when a tool reaches out
+ * of it; its folder for temporary files holds the account's number.
  */
 export const replacements = (
   workingFolder: ReadonlyArray<string>,

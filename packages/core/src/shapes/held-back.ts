@@ -17,11 +17,8 @@ const isHeldBack = (name: string, declared: ReadonlyArray<SlashCommand>): boolea
 
 /**
  * The command DM Bench holds back that the message starts with, by its name without the slash,
- * or null when it starts with none: `/clear`, with or without words after it, always; and
- * `/new` and `/reset`, unless the Harness declares a command or skill of the user's own under
- * that name, among the Slash Commands it `declared`. A held-back command is neither sent nor
- * saved, since DM Bench cannot follow the fresh conversation it would start yet; a new Session
- * gives one.
+ * or null. A held-back command is neither sent nor saved, since DM Bench cannot follow the fresh
+ * conversation it would start yet; a new Session gives one.
  */
 export const heldBackCommandOf = (
   message: string,

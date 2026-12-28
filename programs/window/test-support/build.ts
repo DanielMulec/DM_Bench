@@ -1,6 +1,3 @@
-/**
- * Builds the Window's interface before its journeys run, so that they run the build.
- */
 import { join } from "node:path";
 import { build } from "vite-plus";
 

@@ -31,7 +31,6 @@ export class NoSnapshot extends Schema.TaggedClass<NoSnapshot, { readonly brand:
   },
 ) {}
 
-/** What a capture came to: a Snapshot, or why there is none. */
 export const SnapshotOutcome = Schema.Union([SnapshotTaken, NoSnapshot]);
 export type SnapshotOutcome = typeof SnapshotOutcome.Type;
 
@@ -46,7 +45,6 @@ export class TurnSnapshots extends Schema.Class<TurnSnapshots, { readonly brand:
   after: Schema.NullOr(SnapshotOutcome),
 }) {}
 
-/** How a Turn changed a file: it made it, it removed it, or it changed what it holds. */
 export const FileChangeKind = Schema.Literals(["new", "deleted", "changed"]);
 export type FileChangeKind = typeof FileChangeKind.Type;
 
@@ -83,17 +81,15 @@ export class TurnChanges extends Schema.Class<TurnChanges, { readonly brand: uni
 
 const FileLinesHeld = Schema.Literals(["whole", "cut", "leftOut", "binary", "unread"]);
 
-/** The lines of one file a Turn changed, as runs of lines with their line numbers. */
 export class FileLines extends Schema.Class<FileLines, { readonly brand: unique symbol }>(
   "FileLines",
 )({
   path: Schema.String,
   hunks: Schema.Array(ChangeHunk),
   /**
-   * How much of the file's lines the answer holds: all of them; the first of them, as the
-   * Host cut the file at its limit; none, as they did not fit the answer; none, as the file is
-   * binary; or none, as Git did not give them in a form the Host could read, which the log
-   * tells.
+   * How much of the file's lines the answer holds: `cut` as the Host cut the file at its limit,
+   * `leftOut` as they did not fit the answer, `unread` as Git did not give them in a form the
+   * Host could read, which the log tells.
    */
   held: FileLinesHeld,
 }) {}

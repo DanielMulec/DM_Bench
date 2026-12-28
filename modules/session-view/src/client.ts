@@ -1,4 +1,7 @@
-/** The session view's state half, in Effect atoms and with no React, for every interface (ADRs 0009 and 0012). */
+/**
+ * The session view's state half, in Effect atoms and with no React, for every interface
+ * (ADRs 0009 and 0012).
+ */
 export { refusedWithoutImages, storedImagesOf } from "./client/attached-images.ts";
 export type {
   AttachedImage,

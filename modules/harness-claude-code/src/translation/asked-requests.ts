@@ -14,7 +14,6 @@ import { Option, Schema } from "effect";
 /** What Claude Code tells when it asks whether a tool may run, as far as a request shows it. */
 export interface ToolAsk {
   readonly tool: string;
-  /** The input of the tool call, as Claude Code gives it. */
   readonly input: unknown;
   readonly toolUseID: string;
   /** Claude Code's own id of the ask. */
@@ -60,10 +59,9 @@ const decodeAskUserQuestionInput = Schema.decodeUnknownOption(
 const decodeExitPlanModeInput = Schema.decodeUnknownOption(Schema.Struct({ plan: Schema.String }));
 
 /**
- * The question or plan approval that Claude Code's ask about a tool is, when it is one; every
- * other ask, and a question that cannot be shown and answered, is a permission. Claude Code
- * takes the answers to a question under each question's text, and names an option by its
- * label, so a question whose texts or labels repeat cannot be answered.
+ * The question or plan approval that Claude Code's ask about a tool is; every other ask, and a
+ * question that cannot be shown and answered, is a permission. Claude Code takes answers by each
+ * question's text and an option by its label, so repeated texts or labels cannot be answered.
  */
 export const userRequestOf = (
   ask: ToolAsk,

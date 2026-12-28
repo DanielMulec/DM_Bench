@@ -61,11 +61,9 @@ const FileRow = ({ file, onOpen }: { readonly file: ChangedFile; readonly onOpen
 };
 
 /**
- * The card of the files a Turn changed, under its answer: how many and the lines added and
- * removed over all of them, with "Show changes", which opens the diff panel at every file,
- * then the first four files, each of which opens it at that file, and the rest behind "Show N
- * more"; and last, when the Turn changed more files than its list holds, how many it does not
- * list.
+ * The card of the files a Turn changed, under its answer: their counts with "Show changes", the
+ * first four files and the rest behind "Show N more", and last how many the Turn's list does not
+ * hold. Each file opens the diff panel at that file, and "Show changes" at every file.
  */
 export const ChangesCard = ({
   changes,

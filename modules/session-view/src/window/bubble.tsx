@@ -19,10 +19,9 @@ export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
   closing === "interrupted" ? "notTaken" : "saved";
 
 /**
- * A message of the user's, shown by its `state` as sending, saved, or never taken by the
- * Harness; one never taken says so in place of `sentInto`. A message that begins with a Slash
- * Command is set in the monospace font. Its `images` stand above the bubble, and a message
- * without text, or with whitespace alone, has no bubble.
+ * A message of the user's; one never taken by the Harness says so in place of `sentInto`. A
+ * message that begins with a Slash Command is set in the monospace font, and one without text, or
+ * with whitespace alone, has no bubble, only its `images`.
  */
 export const Bubble = ({
   id,

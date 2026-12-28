@@ -37,7 +37,6 @@ export interface CutJourneyOptions {
 }
 
 export interface CutJourneyResult {
-  /** When the task's Turn was cut. */
   readonly when: CutJourneyOptions["when"];
   /** The Session as the Host that started again held it, before the next message. */
   readonly cut: WholeSession | undefined;
@@ -313,11 +312,9 @@ const nextTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
 };
 
 /**
- * What the live check asks of a cut journey: the cut Turn was cut where it was meant to be, is
- * ended as cut where its last activity was saved, and no Claude Code process of it is left;
- * the next message's Turn completes on the same Harness Conversation, remembers the first
- * message, and neither runs a tool nor writes at length again, so that the cut work is not done
- * again.
+ * What the live check asks of a cut journey: the Turn was cut where meant, ended as cut where its
+ * last activity was saved, with no Claude Code process left; the next Turn completes on the same
+ * Harness Conversation, remembers the first message, and does not redo the cut work.
  */
 export const cutChecks = (result: CutJourneyResult): ReadonlyArray<Check> => [
   ...cutTurnChecks(result),

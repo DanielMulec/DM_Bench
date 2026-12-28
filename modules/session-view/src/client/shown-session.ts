@@ -10,7 +10,7 @@ import type {
 } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 
-/** A message the user sent, shown at once under the id the Client made for it, with its images. */
+/** A message the user sent, shown at once under the id the Client made for it. */
 export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
@@ -18,10 +18,8 @@ export interface PendingMessage {
 }
 
 /**
- * One row of a Turn's work: a Session Item, and for a tool call that started a subagent, or the
- * Background Task of a subagent, the rows of that subagent's work, its report apart, which the
- * task's end line shows. A tool call the Harness asked permission for carries that
- * permission, which is no row of its own: the tool call's row shows how it stands.
+ * One row of a Turn's work. A subagent's rows leave out its report, which the task's end line
+ * shows; a permission is no row of its own: its tool call's row shows how it stands.
  */
 export interface WorkRow {
   /**
@@ -36,12 +34,9 @@ export interface WorkRow {
 }
 
 /**
- * A Turn as the session view shows it. While it runs, everything it did so far is its work,
- * in the order it happened, the messages the user sent into it among it. Once it has ended,
- * the text at its end is its answer, the messages the user sent into it, the questions and
- * plans the user answered and the Harness's compactions of its conversation stay in sight, and
- * the rest is its work, which folds behind one line. The tool call with which the Harness asked a question or presented a plan is not
- * shown: its request is.
+ * A Turn as the session view shows it. While it runs, its work holds the messages the user sent
+ * into it too; once it has ended, its work folds behind one line. The tool call with which the
+ * Harness asked a question or presented a plan is not shown: its request is.
  */
 export interface ShownTurn {
   readonly _tag: "Turn";
@@ -54,11 +49,7 @@ export interface ShownTurn {
    * the todo list that follow each other with nothing between them are one row, the last.
    */
   readonly work: ReadonlyArray<WorkRow>;
-  /**
-   * Once the Turn has ended, what stays in sight when its work folds, in the order it
-   * happened: the messages the user sent into it, the questions and plan approvals the user
-   * answered, its Background Tasks and the compactions of the Harness Conversation.
-   */
+  /** Once the Turn has ended, what stays in sight when its work folds, in the order it happened. */
   readonly kept: ReadonlyArray<KeptItem>;
   /**
    * Once the Turn has ended, the main agent's text at its end; a subagent's work after it does
@@ -98,7 +89,6 @@ interface ShownMessage {
 
 export type ShownEntry = ShownMessage | ShownTurn;
 
-/** Whether a Turn has ended. */
 export const turnEnded = (turn: ShownTurn): boolean => (turn.turn?.end ?? null) !== null;
 
 /** How long a Turn that has ended worked, in milliseconds. */
@@ -305,7 +295,6 @@ export const todoListOf = (record: HeldRecord | undefined): ReadonlyArray<Todo> 
   return newest?.content._tag === "TodoList" ? newest.content.todos : [];
 };
 
-/** A Background Task that is open, with its Session Item. */
 export interface OpenTask {
   readonly item: SessionItem;
   readonly task: BackgroundTask;
@@ -362,11 +351,9 @@ const withItemlessTurnsAfterTheTurnBefore = (
 };
 
 /**
- * What the session view shows of a Session, in the order it happened, the messages still on
- * their way last: the user's messages, and each Turn with its work and its answer, a message
- * sent into a running Turn among its work, where it was sent, and a Turn the Harness started
- * by itself after the Turn before it. A Session Item of a kind this Client does not know is
- * left out.
+ * What the session view shows of a Session, in the order it happened, the messages still on their
+ * way last. A Turn the Harness started by itself follows the Turn before it; a Session Item of a
+ * kind this Client does not know is left out.
  */
 export const shownSession = (
   record: HeldRecord | undefined,

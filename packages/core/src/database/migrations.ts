@@ -31,10 +31,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`CREATE INDEX sessions_by_project ON sessions (project_id)`;
     }),
   },
-  /**
-   * `host`: the Host's own id, under which a Client files what it holds of this Host.
-   * `sessions.changed_at`: in milliseconds since 1970.
-   */
+  /** `sessions.changed_at`: in milliseconds since 1970. */
   {
     id: 2,
     name: "host-id-and-session-dates",

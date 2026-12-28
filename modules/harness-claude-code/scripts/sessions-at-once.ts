@@ -13,7 +13,7 @@ import { heldOf } from "./held.ts";
 import { claudeProcesses, isClaudeCodeItself, stillRunning } from "./processes.ts";
 
 export interface SessionsAtOnceResult {
-  /** For each Session, every update its stream delivered while the Host ran, the whole Session first. */
+  /** Per Session, each update its stream delivered while the Host ran, the whole Session first. */
   readonly updates: ReadonlyArray<ReadonlyArray<SessionUpdate>>;
   /** The `claude` processes, and those they started, when the most ran at once. */
   readonly runningTogether: ReadonlyArray<string>;

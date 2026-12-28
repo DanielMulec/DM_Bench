@@ -166,45 +166,7 @@ export {
   Turn,
 } from "./shapes/turns.ts";
 
-/**
- * The version of the connection. A Client and a Host of different versions refuse each other.
- * Version 2 brought the Host's id and the date of each Session's newest change, version 3 the
- * Session Records: opening a Session and sending a message, version 4 a Turn's usage totals,
- * the id of its Harness Conversation and the end of a Turn that DM Bench's stop cut, version 5
- * thinking, tool calls and the subagent of a Session Item, version 6 stopping a running Turn,
- * version 7 the Harness Request and answering it, version 8 what stopped a Turn and the
- * Harness's install command, sign-in command and setting for how long it keeps its
- * conversations, version 9 what a Session is set to: its Permission Mode and Plan, as a stream
- * of its own, and changing it, version 10 the Harness Request's question and plan approval
- * variants and their answers, version 11 the Harness Options: what the Harness Adapter
- * declares of them, the Session's picks, the Permission Modes the picks cannot run, and
- * picking, version 12 the Harness's Capabilities, a message sent into a running Turn, and the
- * refusal of a Slash Command while a Turn runs, version 13 the list of Projects and Sessions
- * as a subscription of its own, in place of the one-time listing, with each Session's title
- * and last activity, version 14 each Session's state on its row: working, waiting for the user
- * with its oldest open Harness Request, or idle, version 15 renaming a Session, version 16
- * how and when a Session's newest Turn ended and when the user last saw it, on its row, and
- * telling the Host that a Session was seen, version 17 DM Bench's own settings, with whether
- * notifications are on, as a subscription of their own, and changing one, version 18
- * deleting a Session, a Session gone from the list, and a Session's own subscription that
- * ends with "not found", version 19 the detail of a permission: what the tool call will do in
- * full, version 20 the change a permission's tool call will make to a file, line by line,
- * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes, version 22
- * the lines of a Turn's changes, version 23 the Background Task, the Capability for it, and a
- * Turn the Harness started by itself with the Background Task that opened it, version 24 the
- * todo list as a kind of Session Item, version 25 a first Snapshot that timed out, and one the
- * Host did not try, as why a Turn lacks one, version 26 stopping one Background Task and all of
- * a Session's, when a Background Task started, and the refusal of a change of the Harness
- * Options while one is open, version 27 the Session's Turns that changed files, as a
- * subscription of its own, and the list of a Turn's changes with their lines, version 28 the
- * Background Task's kinds subagent, workflow run and watch, version 29 the Slash Commands the
- * Harness Adapter declares in a Session's Working Folder, version 30 the images of a message:
- * storing an image and reading one over HTTP on the same port, the images a message names and
- * a user's message holds, the Capability for them, and the refusals of a message for them, version 31 the compaction as a kind of Session Item and
- * the refusal of a message that starts with a command DM Bench holds back, version 32 the
- * images of a message sent into a running Turn, and the refusals of a message for an image
- * whose bytes are no longer of the type it was stored as or pass 10 MiB.
- */
+/** The version of the connection: a Client and a Host of different versions refuse each other. */
 export const connectionVersion = 32;
 
 /** The path on the Host's port where the connection is opened. */
@@ -270,9 +232,8 @@ export const HostRpcs = RpcGroup.make(
   }),
   /**
    * Sends a message to a Session under an id its Client made, with the images the Host stored
-   * for it, by their ids in the order attached, none when not named; an id that names no image
-   * the Host stored is refused with the message. It starts a Turn with the message, or hands
-   * it to the Turn that runs, where the Harness takes a message while a Turn runs.
+   * for it, by their ids in the order attached. It starts a Turn with the message, or hands it
+   * to the Turn that runs, where the Harness takes a message while a Turn runs.
    */
   Rpc.make("SendMessage", {
     payload: {
@@ -329,10 +290,9 @@ export const HostRpcs = RpcGroup.make(
     error: RenameRefused,
   }),
   /**
-   * Tells the Host that the user sees the Session now, as the Client shows it: with the newest
-   * Turn that ended on its row, or none. The Host keeps it as when the Session was last seen,
-   * by its own clock, unless a newer Turn has ended meanwhile, which the user has not seen. It
-   * keeps no Receipt: telling it twice does no harm.
+   * Tells the Host that the user sees the Session now, with the newest Turn that ended on its
+   * row, or none. The Host keeps it as when the Session was last seen, by its own clock, unless
+   * a newer Turn has ended meanwhile. It keeps no Receipt: telling it twice does no harm.
    */
   Rpc.make("TellSessionSeen", {
     payload: { sessionId: SessionId, endedTurn: Schema.NullOr(TurnId) },
@@ -349,18 +309,15 @@ export const HostRpcs = RpcGroup.make(
    */
   Rpc.make("ChangeBenchSettings", { payload: BenchSettingsChange.fields }),
   /**
-   * Deletes the Session from DM Bench for good, once its running Turn is stopped and its
-   * Harness Adapter has stopped what it ran. It removes nothing from the Harness's own files
-   * and nothing from the Project's folder. A Session the Host does not have, also one deleted
-   * before, is no error: nothing is done. No Receipt is kept.
+   * Deletes the Session from DM Bench for good, once its running Turn and what its Harness
+   * Adapter ran are stopped; nothing of the Harness's own files or the Project's folder. A
+   * Session the Host does not have, also one deleted before, is no error. No Receipt is kept.
    */
   Rpc.make("DeleteSession", { payload: { sessionId: SessionId } }),
   /**
-   * The Session's Turns that changed files, each with its number, what started it and its
-   * totals, and whether its newest Turn lacked a Snapshot because the folder is no Git
-   * repository: complete at subscribe, and complete again, as it then stands, after saved
-   * changes that change it; a Client that falls behind gets the newest list, not each one
-   * between. It ends with "not found" when the Session is deleted.
+   * The Session's Turns that changed files, complete at subscribe and again, as it then stands,
+   * after saved changes that change it; a Client that falls behind gets the newest list, not
+   * each one between. It ends with "not found" when the Session is deleted.
    */
   Rpc.make("OpenChangedTurns", {
     payload: { sessionId: SessionId },
@@ -370,10 +327,8 @@ export const HostRpcs = RpcGroup.make(
   }),
   /**
    * The list of a Turn's changes as saved, with the lines of each file it holds, worked out
-   * from the Turn's two Snapshots each time it is asked. A file's lines are cut at 2,000 lines or 100,000
-   * characters; past 5 MB for the whole answer, the files after come without lines; a binary
-   * file comes without them. It answers that the changes are no longer available once the
-   * Turn's Snapshots are gone from the repository.
+   * from the Turn's two Snapshots each time it is asked. A file's lines are cut at 2,000 lines
+   * or 100,000 characters; past 5 MB for the whole answer, the files after come without lines.
    */
   Rpc.make("ChangesOfTurn", {
     payload: { sessionId: SessionId, turnId: TurnId },

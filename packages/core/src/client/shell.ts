@@ -4,9 +4,8 @@ import type { HostAddress } from "./connection.ts";
 
 /**
  * The channel between the Window and the Shell, as the Shell offers it to the Window's page.
- * It carries only what exists on the Host machine alone (ADR 0005). Nothing about a Project,
- * a Session or a Harness goes through it: a notification is a text the Client made and a tag
- * it hands back, and the Shell acts on neither.
+ * It carries only what exists on the Host machine alone (ADR 0005): a notification is a text
+ * the Client made and a tag it hands back, and the Shell acts on neither.
  */
 export interface ShellChannel {
   /** The Host's address, such as `ws://127.0.0.1:4100/connection`, with the Window's access. */
@@ -19,7 +18,6 @@ export interface ShellChannel {
    * at every change. It gives back what stops following.
    */
   readonly followWindowInFront: (listener: (inFront: unknown) => void) => () => void;
-  /** Shows a system notification, with the tag that a click on it hands back. */
   readonly showNotification: (notification: SystemNotification) => Promise<void>;
   /**
    * Follows the clicks on the system notifications the page asked for: the listener is told
@@ -29,7 +27,6 @@ export interface ShellChannel {
   readonly followNotificationClicks: (listener: (tag: unknown) => void) => () => void;
 }
 
-/** A system notification as the Client asks the Shell for it. */
 export const SystemNotification = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
@@ -38,7 +35,6 @@ export const SystemNotification = Schema.Struct({
 });
 export type SystemNotification = typeof SystemNotification.Type;
 
-/** Whether a told value is a system notification as the Client asks for one. */
 export const isSystemNotification = Schema.is(SystemNotification);
 
 /** The name under which the Shell offers its channel on the page's global object. */
@@ -75,7 +71,6 @@ const ask = <S extends Schema.Top, A>(schema: S, call: () => Promise<A>) =>
     ),
   );
 
-/** The Shell's channel as the Client's code uses it. */
 export class Shell extends Context.Service<
   Shell,
   {
@@ -99,7 +94,6 @@ export class Shell extends Context.Service<
 >()("dm-bench/core/client/Shell") {
   static readonly layer = (channel: ShellChannel) => Layer.succeed(Shell)(overChannel(channel));
 
-  /** The channel the Shell offers on the page's global object. */
   static readonly ofPage = Layer.sync(Shell)(() => {
     const offered: unknown = Object.getOwnPropertyDescriptor(globalThis, shellChannelName)?.value;
     return isShellChannel(offered) ? overChannel(offered) : withoutChannel;

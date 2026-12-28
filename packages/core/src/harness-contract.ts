@@ -1,7 +1,6 @@
 /**
  * The Harness Contract: what every Harness Adapter offers to the rest of DM Bench, whichever
- * Harness it drives (ADR 0003). It holds what the paths built so far use; each later spec
- * adds what it uses.
+ * Harness it drives (ADR 0003).
  */
 import type { Effect, Stream } from "effect";
 
@@ -37,10 +36,9 @@ export interface MessageImage {
 }
 
 /**
- * The user's message that starts a Turn, under the id of the Session Item its Client made: its
- * text, empty for a message of images alone, and its images in the order they were attached,
- * none where the Harness Adapter does not declare the Capability for images. The Harness is
- * handed the images as they are, before the text.
+ * The user's message that starts a Turn, under the id of the Session Item its Client made. Its
+ * text is empty for a message of images alone; its images, none without the Capability for
+ * images, are in the order attached, and the Harness is handed them as they are, before the text.
  */
 export interface TurnMessage {
   readonly id: SessionItemId;
@@ -53,7 +51,6 @@ export interface TurnMessage {
  * Harness Conversation or on one it resumes.
  */
 export interface TurnStart {
-  /** The folder the Harness works in. */
   readonly workingFolder: string;
   readonly message: TurnMessage;
   /** The Harness Conversation to resume, or null to start a new one. */
@@ -69,22 +66,21 @@ export interface TurnStart {
    * Adapter declares; a new Session is on Full access.
    */
   readonly permissionMode: PermissionMode;
-  /** Whether Plan is on in the Session; the Host turns it on only where the Harness Adapter declares Plan. */
+  /**
+   * Whether Plan is on in the Session; the Host turns it on only where the Harness Adapter
+   * declares Plan.
+   */
   readonly plan: boolean;
   /**
-   * The Session's picks of the Harness Options, by option; an option without a pick is on
-   * Default, for which the Harness is handed nothing. While the Harness Adapter has said what
-   * the Harness has, the Host hands only picks it declares, and the Session's saved picks as
-   * they are while it has not.
+   * The Session's picks of the Harness Options; an option without a pick is on Default, for
+   * which the Harness is handed nothing. Once the Harness Adapter has said what the Harness has,
+   * the Host hands only picks it declares; until then, the Session's saved picks as they are.
    */
   readonly picks: OptionPicks;
   /**
-   * The Session's todo list on the Harness Conversation the Turn runs on: the newest the Harness
-   * Adapter reported for the main agent in a Turn on it, empty while it reported none, as on a
-   * new conversation. A Harness can report a change to one todo, named by the id its Harness
-   * Adapter gave it, without the rest, also in a process started after a restart: the Harness
-   * Adapter reports the whole list after each change of it as a `TodoList` Session Item, and a
-   * todo the Harness reports as deleted leaves it.
+   * The newest todo list reported for the main agent on this Harness Conversation, empty while
+   * none was. A Harness can report a change to one todo without the rest, also after a restart;
+   * the Harness Adapter reports the whole list after each change, as a `TodoList` Session Item.
    */
   readonly todoList: ReadonlyArray<Todo>;
 }
@@ -117,27 +113,20 @@ interface StopTurn {
 }
 
 /**
- * The user answered a Harness Request of the Turn that runs on the stream, or one a Background
- * Task's subagent opened, whether or not a Turn runs, which is open and offers that answer. The
- * Harness goes on as the answer says, an approved plan in the Turn's Permission Mode and out of
- * its plan mode, and reports the request closed with the answer in it. The user's stop of the
- * Turn leaves a request of a Background Task's subagent open to its answer.
+ * The user answered an open Harness Request that offers that answer: of the running Turn, or of a
+ * Background Task's subagent, which a stop of the Turn leaves open. The Harness goes on as it says,
+ * an approved plan in the Turn's Permission Mode and out of plan mode, and reports it closed.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";
-  /** The Session Item of the request. */
   readonly request: SessionItemId;
   readonly answer: RequestAnswer;
 }
 
 /**
- * The user sent a further message while the Turn runs, which DM Bench saved open as a Session
- * Item of the Turn under the id its Client made, with its text and its images as a Turn's message
- * has them. The Harness Adapter hands it to the Harness under that id, its images before its
- * text as for a Turn's message, with no priority of its own, also when the Harness has just reported the end
- * of its work, as the Harness takes it next; it reports the message taken once the Harness
- * took it. DM Bench hands it over only where the Harness Adapter declares the Capability, and
- * never a second time.
+ * A further message while the Turn runs, saved open as a Session Item of the Turn, handed over
+ * once and only with the Capability. The Harness Adapter hands it on with no priority of its own,
+ * also just after the Harness reported its end, and reports it taken once the Harness took it.
  */
 interface SendMessage {
   readonly _tag: "SendMessage";
@@ -145,13 +134,9 @@ interface SendMessage {
 }
 
 /**
- * The user sent a message while no Turn runs on the stream, which the Harness Adapter holds
- * open after the end of the Turn before (`StreamHeld`); DM Bench saved it as the message of
- * the next Turn, under the id its Client made. The Harness starts that Turn on the stream, in
- * the same Harness Conversation and with the same picks of the Harness Options as the Turn
- * that opened the stream, and with the Session's title, Permission Mode, Plan and todo list as
- * they are now, set on the Harness before it is handed the message; it reports the message
- * taken once it took it, and the Turn's end as for any Turn.
+ * The user sent a message while no Turn runs on a held stream (`StreamHeld`). The Harness starts
+ * the next Turn on it, on the Harness Conversation and picks of the Turn that opened the stream,
+ * with the rest of the Session's settings as they are now, set before it is handed the message.
  */
 interface StartTurn extends Pick<
   TurnStart,
@@ -161,11 +146,9 @@ interface StartTurn extends Pick<
 }
 
 /**
- * The user stopped one open Background Task of the stream, by the id of its Session Item,
- * whether or not a Turn runs. The Harness stops that task alone, and leaves the Turn and the
- * other tasks running; it reports the task closed as interrupted once it has stopped. DM Bench
- * hands it over only where the Harness Adapter declares the Capability for background tasks,
- * and once for each task.
+ * The user stopped one open Background Task of the stream, whether or not a Turn runs. The Harness
+ * stops that task alone and reports it closed as interrupted once it has stopped. DM Bench hands
+ * it over only with the Capability for background tasks, and once for each task.
  */
 interface StopTask {
   readonly _tag: "StopTask";
@@ -174,23 +157,14 @@ interface StopTask {
 
 /**
  * What the stream a Turn's start opens takes from DM Bench, in the order DM Bench hands it
- * over. A Turn that runs on it takes three inputs: a further message, the answer to a Harness
- * Request, and a stop, which stops the Turn alone and leaves its Background Tasks running.
- * While no Turn runs on it, it takes the start of the next Turn. Whether or not a Turn runs, it
- * takes the stop of one Background Task.
+ * over.
  */
 export type StreamInput = SendMessage | StopTurn | AnswerRequest | StartTurn | StopTask;
 
 /**
- * The Harness Conversation the Turn runs on moved on: a later Turn resumes it at this
- * position. The position is the Harness's own; no code outside its Harness Adapter reads it. A
- * Harness Adapter reports only a position the Harness has settled, from which a later Turn goes
- * on without being refused and without doing again what a cut Turn left unanswered; the
- * conversation and the position are saved together, in one change. A Turn that settles no
- * position leaves the one before it, and a Session whose first Turn settled none starts a new
- * conversation with its next Turn. A conversation other than the one the Turn resumed, as when
- * the Harness started the Turn afresh, is a new Harness Conversation of the Session, which the
- * Turn ran on.
+ * A later Turn resumes the Harness Conversation at this position, which only its Harness Adapter
+ * reads: one the Harness has settled, from which a Turn goes on without being refused or redoing
+ * what a cut Turn left unanswered. Another conversation than the one resumed is a new one.
  */
 interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";
@@ -236,10 +210,9 @@ export interface ItemReported {
 }
 
 /**
- * The Harness ended its work. Only the end of the Harness's main agent counts; a subagent's
- * end does not. It ends the Turn, unless it completed the work while a message sent into the
- * Turn is still untaken: the Harness then takes that message next and reports another end,
- * whose usage counts from this one.
+ * The Harness's main agent ended its work; a subagent's end does not count. It ends the Turn,
+ * unless it completed while a message sent into the Turn is still untaken: the Harness then
+ * takes that message next and reports another end, whose usage counts from this one.
  */
 interface TurnEnded {
   readonly _tag: "TurnEnded";
@@ -276,10 +249,9 @@ interface SlashCommandsChanged {
 }
 
 /**
- * Whether the Harness Adapter holds the stream open after the end of the Turn on it, so that
- * the stream can carry a further Turn, as while a Background Task runs. A stream is not held until its Harness Adapter says so;
- * DM Bench ends a stream that is not held once no Turn runs on it. A Harness Adapter that says
- * it no longer holds the stream still carries the next Turn DM Bench handed it before.
+ * Whether the Harness Adapter holds the stream open after its Turn's end, as while a Background
+ * Task runs. A stream is not held until its Harness Adapter says so, and DM Bench ends it once no
+ * Turn runs on it and it is not held; one no longer held still carries a Turn handed it before.
  */
 interface StreamHeld {
   readonly _tag: "StreamHeld";
@@ -287,12 +259,9 @@ interface StreamHeld {
 }
 
 /**
- * The Harness started a Turn by itself, with no message of the user's, while no Turn runs on
- * the stream, as when a Background Task's end or notice set it to work: with that Background
- * Task, by the id of its Session Item, or null when the Harness did not tell which. What the
- * Harness reports after it belongs to that Turn, which ends as any Turn does. DM Bench takes it
- * only from a Harness Adapter that declares the Capability for background tasks, while the
- * stream is open and no Turn runs on it; else it passes it over.
+ * The Harness started a Turn by itself while no Turn runs on the stream, as when a Background
+ * Task's end or notice set it to work: that task, or null when the Harness did not tell which.
+ * DM Bench takes it only with the Capability for background tasks; else it passes it over.
  */
 interface TurnStarted {
   readonly _tag: "TurnStarted";
@@ -301,9 +270,8 @@ interface TurnStarted {
 
 /**
  * The Harness told, while a Turn it started by itself runs, which Background Task's end or
- * notice opened it, by the id of the task's Session Item, as when it did not tell at the Turn's
- * start. DM Bench takes it only for a Turn the Harness started by itself, which names that task
- * from then on.
+ * notice opened it, as when it did not tell at the Turn's start. DM Bench takes it only for a
+ * Turn the Harness started by itself, which names that task from then on.
  */
 interface TurnOpenedBy {
   readonly _tag: "TurnOpenedBy";
@@ -311,11 +279,9 @@ interface TurnOpenedBy {
 }
 
 /**
- * The Harness named its conversation as a rename command the user sent in the Turn told it: the
- * name it then gave the conversation, in its words. DM Bench takes it as the Session's title set
- * by the user and as the name last written into that Harness Conversation, so that it writes
- * nothing back. A Harness Adapter reports it only for a rename command the user sent; a name the
- * Harness announces at any other time renames nothing.
+ * The Harness named its conversation, in its words, as a rename command the user sent told it.
+ * DM Bench takes it as the Session's title set by the user and as the name last written into that
+ * Harness Conversation. It is reported only for a rename command the user sent.
  */
 interface ConversationNamed {
   readonly _tag: "ConversationNamed";
@@ -334,14 +300,9 @@ export type TurnReport =
 export type DeclarationReport = HarnessAnswered | SlashCommandsChanged;
 
 /**
- * What a Harness reports along the stream a Turn's start opens. A Background Task is reported
- * as a Session Item of the Turn that runs as it is first reported, only by a Harness Adapter
- * that declares the Capability for background tasks, and only while it is open or as it closes;
- * a later report of it belongs to that Turn, also after the Turn's end and while no Turn runs.
- * So does what the subagent of a Background Task reports, named by the tool call that started
- * that subagent (`toolCall`), a Harness Request among it. A Turn's end leaves its open
- * Background Tasks open, with what their subagents reported still open; the stream's end closes
- * them as cancelled, apart from the Host's stop, which leaves them to the Host's next start.
+ * What a Harness reports along the stream a Turn's start opens. A Background Task, and what its
+ * subagent reports, belongs to the Turn that runs when it is first reported, also after its end;
+ * the stream's end closes them as cancelled, apart from the Host's stop, which leaves them open.
  */
 export type HarnessReport =
   | TurnReport
@@ -368,7 +329,6 @@ export interface TitleNotMade {
   readonly message: string;
 }
 
-/** What naming an existing Harness Conversation is handed. */
 export interface ConversationNaming {
   /** The Harness's own id of the conversation, as it reported it. */
   readonly conversationId: string;
@@ -391,10 +351,9 @@ export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
   /**
-   * What the Harness can do. With `messageWhileTurnRuns`, the Host hands a message sent while
-   * a Turn runs to that Turn; without it, the Host refuses such a message. With
-   * `backgroundTasks`, the Host takes the Background Tasks and the Turns the Harness starts by
-   * itself, and hands it the user's stop of one task; without it, it passes them over.
+   * What the Harness can do. Without `messageWhileTurnRuns` the Host refuses a message sent
+   * while a Turn runs; without `backgroundTasks` it passes over the Background Tasks and the
+   * Turns the Harness starts by itself, and hands it no stop of one task.
    */
   readonly capabilities: ReadonlyArray<Capability>;
   /** The command that installs the Harness, which the interface shows when it is missing. */
@@ -412,43 +371,29 @@ export interface HarnessAdapter {
   readonly plan: boolean;
   /**
    * Asks the Harness, in a Working Folder, what it can be set to and which Slash Commands it
-   * takes there, without a message, so that it costs no usage; null when it cannot say, as when
-   * it is missing or gives no answer within a limited time. Interrupting it, as the Host's stop
-   * does, ends what it started within a limited time. The Host asks once in its run for each
-   * folder, when a Client first needs it, and never at its start.
+   * takes there, without a message, so that it costs no usage; null when it cannot say within a
+   * limited time. Interrupting it ends what it started within a limited time.
    */
   readonly askDeclarations: (workingFolder: string) => Effect.Effect<HarnessAnswer | null>;
   /**
-   * Starts a Turn and opens the stream of what the Harness reports, taking the `inputs` of the
-   * Turn that runs on it. The stream may go on after the Turn's end, while the Harness Adapter
-   * holds it open, and carry a further Turn, which a message sent meanwhile starts; DM Bench
-   * ends it once no Turn runs on it and it is not held. A Harness Request is reported as an
-   * open Session Item, and its Turn waits on it until its answer arrives among the inputs.
-   * Ending the stream, early or after a Turn ended, stops everything the Harness Adapter runs
-   * for it and waits a limited time for the Harness's processes to end. A stop ends the Turn
-   * that runs as interrupted within a limited time, also when it arrives before the Harness
-   * has started.
+   * Starts a Turn and opens the stream of what the Harness reports. Ending the stream stops all
+   * the Harness Adapter runs for it within a limited time; a stop ends the running Turn as
+   * interrupted within a limited time, also when it arrives before the Harness has started.
    */
   readonly runTurn: (
     start: TurnStart,
     inputs: Stream.Stream<StreamInput>,
   ) => Stream.Stream<HarnessReport>;
   /**
-   * Makes a title for a Session's first message, as the Harness's answer to the instruction;
-   * DM Bench cleans the answer. It runs beside the Session's Turn, never sees the Turn's
-   * answer, and keeps nothing of its own, such as a Harness Conversation. It is bounded in
-   * time: the Host gives it up at its limit, and interrupting it, as the Host's stop does, ends
-   * what it started within a limited time, also while it is starting. A Harness Adapter
-   * without it is a Harness that cannot make a title, and the Session keeps its first message,
-   * cut short.
+   * Makes a title for a Session's first message; without it the Session keeps that message, cut
+   * short. It runs beside the Turn, never sees its answer, keeps nothing such as a Harness
+   * Conversation, and once interrupted ends what it started within a limited time.
    */
   readonly makeTitle?: (asked: TitleAsked) => Effect.Effect<string, TitleNotMade>;
   /**
    * Writes a name into an existing Harness Conversation, where the Harness lists its
-   * conversations. DM Bench calls it only while the Session has no open stream, so that no
-   * process of the Harness has the conversation open. It is bounded in time: the Host gives it
-   * up at its limit. A Harness Adapter without it is a Harness whose conversations cannot be
-   * named, and DM Bench writes nothing into them.
+   * conversations; without it DM Bench writes nothing into them. DM Bench calls it only while
+   * the Session has no open stream, so that no process of the Harness has the conversation open.
    */
   readonly nameConversation?: (
     naming: ConversationNaming,

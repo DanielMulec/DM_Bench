@@ -16,7 +16,6 @@ export interface ImageOfMessage {
 export const storedOf = (images: ReadonlyArray<ImageOfMessage>): ReadonlyArray<StoredImage> =>
   images.map(({ stored }) => stored);
 
-/** The images of a message as its Harness is handed them. */
 export const handedOf = (images: ReadonlyArray<ImageOfMessage>): ReadonlyArray<MessageImage> =>
   images.map(({ handed }) => handed);
 
@@ -29,13 +28,9 @@ const notFound = (id: string) =>
   refuse("imageNotFound", `The Host has no image with the id ${id}.`);
 
 /**
- * The images a message names, in the order named, each read whole from the Host's files;
- * refused when the Harness takes no images, when there are more than 20, when an id names no
- * image the Host stored or whose file it cannot read, when they pass 80 MiB together, and, as
- * the limits are checked again on the bytes read, when a file's first bytes no longer tell the
- * type it was stored as, one DM Bench takes, or it has grown past 10 MiB. It reads no Session's
- * state, so it runs before the permit that orders the Sessions' messages, also for a message
- * sent into a running Turn.
+ * The images a message names, in order, read whole; refused when the Harness takes none, past 20
+ * images, 80 MiB together or 10 MiB in one, or for one not stored, unreadable or no longer of its
+ * stored type. It reads no Session's state, so it runs before the permit ordering the messages.
  */
 export const readImagesOfMessage = Effect.fnUntraced(function* (
   images: StoredImages["Service"],

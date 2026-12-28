@@ -8,7 +8,7 @@ import { ChangesControl } from "./changes-control.tsx";
 import { DiffPanel } from "./diff-panel.tsx";
 import { DiffPanelPlace } from "./diff-panel-place.tsx";
 
-/** Where the diff panel stands once it is opened at `opening`: each opening draws its parts anew. */
+/** Where the diff panel stands once opened at `opening`: each opening draws its parts anew. */
 export const openedAt =
   (opening: PanelOpening) =>
   (was: PanelAt | null): PanelAt => ({ ...opening, openings: (was?.openings ?? 0) + 1 });

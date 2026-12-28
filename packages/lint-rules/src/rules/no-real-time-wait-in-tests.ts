@@ -78,11 +78,9 @@ const objectAndNameCalled = (callee: ESTree.Node): { object: string; name: strin
 };
 
 /**
- * No test waits on real time, as a trial: in a test file or its support files (where the
- * lint's configuration turns it on), a wait on a real timer and a sleep on the live clock
- * fail. A test waits for the event itself or moves Effect's test clock. Polling for a state
- * of the page, which the Window's journeys do, is no such wait. A sleep that no call around it
- * puts on a clock counts as live unless the file moves Effect's test clock.
+ * No test waits on real time: a wait on a real timer and a sleep on the live clock fail; polling
+ * for a state of the page is no such wait. A sleep that no call around it puts on a clock counts
+ * as live unless the file moves Effect's test clock.
  */
 export const noRealTimeWaitInTests = defineRule({
   meta: {

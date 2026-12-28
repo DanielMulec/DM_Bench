@@ -1,11 +1,9 @@
 import { hostHttpOrigin } from "@dm-bench/core/shapes";
 
 /**
- * The content security policy of the interface: its own bundled scripts, styles, images and
- * fonts, the images it holds in the page's own memory, and its Host: the connection, and the
- * HTTP requests beside it on the same port. Nothing else loads, connects or frames. Its scripts
- * may compile WebAssembly, which the highlighter that colours code in an answer is written in;
- * that allows no `eval` of script.
+ * The content security policy of the interface: nothing loads, connects or frames but its own
+ * bundle, the images in the page's own memory, and its Host. `'wasm-unsafe-eval'` lets the code
+ * highlighter's WebAssembly compile, and allows no `eval` of script.
  */
 export const contentSecurityPolicy = (hostUrl: string): string => {
   const host = new URL(hostUrl);

@@ -13,7 +13,6 @@ export const interfaceScheme = "dm-bench";
 const interfaceHost = "window";
 const interfacePath = "/index.html";
 
-/** The address of the Window's interface. */
 export const interfaceUrl = `${interfaceScheme}://${interfaceHost}${interfacePath}`;
 
 const isInterface = (address: string): boolean => {

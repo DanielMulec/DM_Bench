@@ -63,7 +63,6 @@ export interface TitleToRead {
   readonly stopped: Promise<void>;
 }
 
-/** The kind of Turn that runs on the stream: one the user started, or one Claude Code did. */
 type RunningTurn = "user" | "harness";
 
 const opensATurn = (message: SDKMessage): boolean =>
@@ -72,17 +71,15 @@ const opensATurn = (message: SDKMessage): boolean =>
     message.parent_tool_use_id === null);
 
 /**
- * Reads Claude Code's messages along one stream into the reports of the Harness Contract: of the
- * Turn that opened it, whose user message has the id `messageId`, of each Turn started on it
- * after, and of the Turns Claude Code starts by itself while none runs. It passes over every
- * message it has no kind of Session Item for.
+ * Reads Claude Code's messages along one stream into reports of the Harness Contract: of the Turn
+ * whose user message has the id `messageId`, of each Turn after it, and of the Turns Claude Code
+ * starts by itself while none runs. It passes over a message with no kind of Session Item.
  */
 export class Translation {
   readonly #messageId: string;
   readonly #toolCalls = new ToolCalls();
   readonly #todos: TodoTracking;
   readonly #blocks: AssistantBlocks;
-  /** Claude Code's tasks along the stream, read into Background Tasks. */
   readonly tasks: BackgroundTasks;
   #turn: RunningTurn | null = "user";
   #openedBy: SessionItemId | null = null;
@@ -102,8 +99,8 @@ export class Translation {
   #stopAsked = Promise.withResolvers<void>();
 
   /**
-   * `resumed` tells whether the Turn resumed a Harness Conversation, `todoList` is the todo list
-   * the Turn was handed, and `now` the Harness Adapter's clock, in milliseconds since 1970.
+   * `resumed` tells whether the Turn resumed a Harness Conversation; `now` is the Harness Adapter's
+   * clock, in milliseconds since 1970.
    */
   constructor(
     messageId: string,
@@ -155,10 +152,8 @@ export class Translation {
   }
 
   /**
-   * Ends the Turn numbered `turn` as interrupted, unless that Turn has ended, as when Claude
-   * Code gave no result in time after the user's stop, or as failed in Claude Code's `words`,
-   * as when it did not take the mode a next Turn was to run in; the stream stays held for the
-   * tasks that still run.
+   * Ends the Turn numbered `turn` as interrupted, or as failed in Claude Code's `words`, unless
+   * that Turn has ended; the stream stays held for the tasks that still run.
    */
   givenUp(
     turn: number,
@@ -247,7 +242,6 @@ export class Translation {
     return [{ _tag: "TurnOpenedBy", task }];
   }
 
-  /** Whether the user stopped the Turn. */
   get isStopped(): boolean {
     return this.#stopped;
   }
@@ -266,10 +260,9 @@ export class Translation {
   }
 
   /**
-   * Opens the Harness Request for what Claude Code asked about a tool, from the agent that
-   * made the tool call it names: a question to the user, a plan approval, or a permission
-   * about that tool call. What it was asked is read from the ask itself, since an Allow runs
-   * the input of the ask.
+   * Opens the Harness Request for what Claude Code asked about a tool, from the agent that made
+   * the tool call it names. What it was asked is read from the ask itself, since an Allow runs the
+   * input of the ask.
    */
   requestOpened(ask: ToolAsk): { readonly item: ItemReported; readonly request: AskedRequest } {
     return this.#requests.opened(ask, this.#conversation);
@@ -290,17 +283,9 @@ export class Translation {
   }
 
   /**
-   * The reports of one message of Claude Code's. Claude Code hands back a copy of each user
-   * message it takes under the id it was handed in under (#38), and names one that gives no
-   * copy back, as one of blank text, as consumed in its result (#35). A message it makes up for
-   * an error, such as a missing sign-in, is no answer: its words end the Turn. It can give more
-   * than one result in a Turn, as `message-at-finish.jsonl` shows. A result it gives for a
-   * background task's notice is no result of the user's Turn: a process that resumes the
-   * conversation closes the tasks of the process before and gives such a result before it takes
-   * the user's message (`background-command-cut.jsonl`). With the query open after a result,
-   * Claude Code starts a turn by itself when a task ends, with an `init` of its own, and ends it
-   * with such a result (`background-command-finished.jsonl`): while no Turn runs, that `init`, or
-   * the main agent's first output, begins a Turn Claude Code started, which such a result ends.
+   * The reports of one message of Claude Code's. It hands back each user message it takes under
+   * its id (#38), but names one of blank text consumed in its result (#35). A Turn can get more
+   * than one result (`message-at-finish.jsonl`), a task's notice one (`background-command-*`).
    */
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
     const opened = this.#turn === null && opensATurn(message) ? this.#harnessTurnBegan() : [];

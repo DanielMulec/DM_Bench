@@ -1,8 +1,7 @@
 /**
- * Recording a Turn: what the Harness Adapter reports of it is saved into the Session Record,
- * and so is a further message the user sends into it. Text that streams is saved when the
- * stream it runs on asks (ADR 0022), and once more when its Session Item closes; each save is
- * one numbered change.
+ * Recording a Turn: what the Harness Adapter reports of it, and a further message the user sends
+ * into it, is saved into the Session Record. Streamed text is saved when its stream asks (ADR 0022)
+ * and once more when its Session Item closes; each save is one numbered change.
  */
 import { Clock, Effect, Exit, Option, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
@@ -29,11 +28,10 @@ import type {
 
 export interface TurnToRecord {
   readonly sessionId: SessionId;
-  /** The folder the Harness works in, of which the Turn's Snapshots are captured. */
   readonly workingFolder: string;
   readonly turn: TurnWrite;
   readonly conversation: ConversationWrite;
-  /** The user's message the Turn started with, as it was saved; null for a Turn the Harness started. */
+  /** The message the Turn started with, as saved; null for a Turn the Harness started. */
   readonly message: ItemWrite | null;
   /** What follows once the Harness reports a plan approval closed with the user's Approve. */
   readonly planApproved: Effect.Effect<void>;
@@ -68,9 +66,8 @@ const usageOfBothEnds = (before: TurnUsage | null, after: TurnUsage | null): Tur
       });
 
 /**
- * What saving a further message into a Turn came to: saved open in it, with the title it gave
- * the Session as its first message with words, or nothing saved, because the Turn has ended or
- * a Harness Request of it waits for its answer.
+ * What saving a further message into a Turn came to; a saved one has the title it gave the
+ * Session as its first message with words.
  */
 export type MessageTaking =
   | { readonly _tag: "saved"; readonly firstTitle: string | null }
@@ -81,24 +78,9 @@ export type MessageTaking =
 export interface StartedTurn {
   readonly id: TurnId;
   /**
-   * Saves what the Harness reported of the Turn. A Session Item is saved at once when it
-   * closes, and a Harness Request also when it opens, since the Turn waits on its answer. A
-   * resume position in a conversation other than the one the Turn resumed starts a new Harness
-   * Conversation of the Session, which the Turn runs on from then on, so that the Turns before
-   * keep theirs. The Turn's end is saved as soon as the Harness reports it, and closes every
-   * Session Item of it still open as interrupted, apart from a Background Task and the Session
-   * Items of an open Background Task's subagent, which stay open and are still taken after the
-   * end. A Background Task that closes closes its subagent's Session Items still open as
-   * interrupted.
-   *
-   * An end that completed the Harness's work while a message sent into the Turn is untaken is
-   * held up, as the Harness takes that message next; the end after it counts the usage of both:
-   * the figures of both, the Models of either, and other tokens unknown where either does not
-   * know them; where only one of the two reports usage, its usage.
-   *
-   * After the Host's stop reached the Turn, an end the Harness reports as interrupted is no end
-   * of the Turn's: what the Harness reported is saved with the usage it reported, and the Turn
-   * stays open, to be ended as cut at the Host's next start.
+   * Saves what the Harness reported of the Turn; its end closes its open Session Items as
+   * interrupted, apart from Background Tasks and their subagents' items. A resume position in
+   * another conversation starts a new Harness Conversation, so that the Turns before keep theirs.
    */
   readonly take: (report: TurnReport) => Effect.Effect<void>;
   /** Saves what changed of the Turn and its Session Items since the last save. */
@@ -110,29 +92,21 @@ export interface StartedTurn {
   /** The Harness Conversation the Turn runs on, as it stands. */
   readonly conversation: () => ConversationWrite;
   /**
-   * Ends the Turn once its stream ended before the Turn's end, as `reported` says. When the
-   * Harness Adapter stopped reporting without failing, the Turn ends at an end it held up, and
-   * the message never taken closes as interrupted; else it ends as failed with no message,
-   * since the message of a Turn's end is only ever the Harness's, and what went wrong is
-   * logged. After the Host's stop reached it, what it reported is saved and the Turn stays
-   * open, as when the stream was interrupted.
+   * Ends the Turn once its stream ended before the Turn's end, as `reported` says: at an end it
+   * held up when the Harness Adapter stopped without failing, else as failed with no message,
+   * since only the Harness writes an end's message. After the Host's stop it stays open.
    */
   readonly afterTheHarness: (reported: Exit.Exit<void>) => Effect.Effect<void>;
   /**
-   * Saves a further message of the user's open as a Session Item of the Turn, after what the
-   * Turn reported before it, unless the Turn has ended or a Harness Request of it waits for
-   * its answer: then it saves nothing. A message that is saved holds the Turn's end up until
-   * the Harness took it, unless the Turn ends otherwise than completed; it closes as completed
-   * once the Harness took it, and as interrupted when the Turn ended first.
+   * Saves a further message of the user's open in the Turn, after what it reported before, unless
+   * it has ended or a Harness Request of it waits. A saved one holds a completed end up until the
+   * Harness took it, then closes as completed, or as interrupted when the Turn ended first.
    */
   readonly saveMessage: (message: ItemWrite) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /**
-   * Hands the Turn the Host's stop with `handTheStop`, unless the Turn's end is saved already,
-   * as while its Harness Adapter stops what it ran, in one step with that check. The end the
-   * Harness reports as interrupted then is no end of the Turn's: what the Harness reports
-   * until then is saved, the place to resume its Harness Conversation at among it, and the
-   * Turn stays open, to be ended as cut at the Host's next start, as a Turn the stop did not
-   * reach in time is. Any other end the Harness reports is the Turn's own.
+   * Hands the Turn the Host's stop with `handTheStop`, in one step with the check that its end is
+   * not saved yet. The interrupted end that follows is no end of the Turn's: what the Harness
+   * reports is saved and the Turn stays open, to be ended as cut at the Host's next start.
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
   /**
@@ -142,17 +116,15 @@ export interface StartedTurn {
    */
   readonly closeTasks: Effect.Effect<void>;
   /**
-   * Captures the Turn's first Snapshot, or why it has none, to be saved with the Turn's next
-   * save, once `after` is done, which it waits for within the first Snapshot's limit. It runs
-   * before the Turn's message is handed to the Harness. A Snapshot of a Turn that is gone, as
-   * its Session was deleted, keeps no ref.
+   * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
+   * done within the first Snapshot's limit, before the message is handed to the Harness. A
+   * Snapshot of a Turn that is gone, as its Session was deleted, keeps no ref.
    */
   readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
   /**
-   * Once the Turn's end is saved, captures its second Snapshot and works out its list of
-   * changes, and saves both, uninterruptibly; once only. It captures nothing for a Turn the
-   * Host cut, which gets its second Snapshot at the Host's next start, nor for one whose first
-   * capture found no repository or no Git.
+   * Once the Turn's end is saved, captures its second Snapshot and list of changes and saves both,
+   * uninterruptibly, once only; nothing for a Turn the Host cut, captured at the Host's next start,
+   * nor for one whose first capture found no repository or no Git.
    */
   readonly captureAfter: Effect.Effect<void>;
 }

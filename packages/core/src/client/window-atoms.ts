@@ -10,10 +10,6 @@ import { Shell } from "./shell.ts";
 import { WindowClient } from "./window.ts";
 import { connecting } from "./window-state.ts";
 
-/**
- * The Window in a browser page, with the channel the Shell offers on that page, which also
- * shows its notifications.
- */
 export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
   Layer.provide(Notifier.ofShell),
   Layer.provide([Shell.ofPage, PageAddress.browser, BrowserStorage.browser]),
@@ -21,9 +17,8 @@ export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
 
 /**
  * The Window's state and what the user can ask of it, as Effect atoms, which the frame binds
- * to React (ADR 0012). They live as long as the page: what the user asked for runs to its end,
- * also when the control it was asked from is gone; of the opens, a later click wins.
- * `runtime` is the Window's runtime, on which a Module makes atoms of its own.
+ * to React (ADR 0012). What the user asked for runs to its end, also when the control it was
+ * asked from is gone. `runtime` is the Window's runtime, on which a Module makes atoms of its own.
  */
 export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
   const runtime = Atom.keepAlive(Atom.runtime(layer));

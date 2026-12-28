@@ -44,14 +44,9 @@ const cutTo = (text: string, length: number): string => cut(text, length).text;
 const collapsed = (text: string): string => text.replaceAll(/\s+/gu, " ").trim();
 
 /**
- * A Session's title is its name, never a Session Item. A Session without a title takes one
- * from its first message, cut short, and a moment later a title call replaces that with a
- * short title the Harness makes from the first message alone, once. A title the user set
- * stays: neither replaces it.
- *
- * The title a first message gives its Session: the message with its whitespace collapsed, cut
- * to 50 characters with an ellipsis; null for a message of whitespace alone. A character is
- * one as a reader sees it, so that a cut never splits one.
+ * The title a first message gives its untitled Session, until a title call replaces it once: the
+ * message, whitespace collapsed, cut to 50 characters as a reader sees them with an ellipsis; null
+ * for whitespace alone. A title the user set stays: neither replaces it.
  */
 export const firstTitle = (message: string): string | null => {
   const text = collapsed(message);
@@ -63,10 +58,9 @@ export const firstTitle = (message: string): string | null => {
 };
 
 /**
- * How a message begins, as the pick of a Turn shows it: its whitespace collapsed, and when it
- * is longer than 48 characters, cut after its last whole word within them and ended with an
- * ellipsis; a word longer than 48 characters by itself is cut at the 48th. Empty for a
- * message of whitespace alone. A character is one as a reader sees it.
+ * How a message begins, as the pick of a Turn shows it: whitespace collapsed, and past 48
+ * characters as a reader sees them, cut after its last whole word within them, or at the 48th in
+ * one long word, with an ellipsis. Empty for a message of whitespace alone.
  */
 export const beginningOf = (message: string): string => {
   const text = collapsed(message);
@@ -128,16 +122,9 @@ const emptyAnswer: TitleNotMade = {
 };
 
 /**
- * Makes a title for the first message through the Harness Adapter's title call: handed the
- * message alone, cut to 4,000 characters, with DM Bench's instruction. Its answer is cleaned:
- * its first line that is not empty, with a leading label such as `Title:` or `Shell command
- * title:` in any case and one pair of outer quotes taken off, the label inside the quotes or
- * outside them, and fitted as `fittedTitle` fits a title. A pair of quotes that closes inside
- * the line, as one that quotes two words, stays; an apostrophe between two letters closes none.
- * A call that
- * fails, also with an answer that is empty once cleaned, is tried three times, and the call is
- * given up 45 seconds after its first try began; none when no title was made, with the reason
- * in the log. Interrupting it ends the call as the Harness Adapter ends it.
+ * Makes a title of the first message alone, cut to 4,000 characters, with DM Bench's instruction:
+ * the answer's first non-empty line without a label such as `Title:` or one pair of outer quotes,
+ * fitted. A failed or empty call is tried three times within 45 seconds; none, logged, if all fail.
  */
 export const madeTitle = (
   makeTitle: NonNullable<HarnessAdapter["makeTitle"]>,

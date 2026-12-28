@@ -3,13 +3,9 @@ import type { TodoStatus } from "@dm-bench/core/shapes";
 import { Option, Schema } from "effect";
 
 /*
- * Claude Code keeps its todo list in one of two encodings, by `CLAUDE_CODE_ENABLE_TASKS`
- * (#63): the tools that create and update one todo, whose ids come in their results, and
- * `TodoWrite`, which writes the whole list in each call. Claude Code repairs some keys of a
- * call's input before it runs it without showing the repair in the stream, so what a call did
- * is read from its structured result, where it gives one
- * (https://code.claude.com/docs/en/agent-sdk/todo-tracking). The shapes are the Agent SDK's
- * `sdk-tools.d.ts` 0.3.357: `TaskCreateOutput`, `TaskUpdateOutput` and `TodoWriteOutput`.
+ * Claude Code keeps its todo list by `CLAUDE_CODE_ENABLE_TASKS` (#63) in tools that change one todo
+ * or in `TodoWrite`, and repairs some keys of a call's input unseen, so its structured result tells
+ * what it did (https://code.claude.com/docs/en/agent-sdk/todo-tracking, `sdk-tools.d.ts` 0.3.357).
  */
 
 const ClaudeStatus = Schema.Literals(["pending", "in_progress", "completed"]);

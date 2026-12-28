@@ -63,9 +63,7 @@ const menuValueOfPlace = (index: number) => `value-${index}`;
 
 interface PickerPillProps {
   readonly name: string;
-  /** The name of what is picked. */
   readonly picked: string;
-  /** What the pill shows. */
   readonly shown: string;
   readonly icon?: ReactNode;
   readonly lockedBecause: string | undefined;

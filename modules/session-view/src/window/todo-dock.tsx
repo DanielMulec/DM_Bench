@@ -10,10 +10,9 @@ const inProgressOrElseFirstOpen = (todos: ReadonlyArray<Todo>): Todo | undefined
   todos.find((todo) => todo.status === "open");
 
 /**
- * The Session's todo list, docked above the message box while a todo of it is not done.
- * Folded, as it is at first, it shows the current todo with its mark and how many are done;
- * opened, every todo, scrolling when long. `active` tells whether a Turn runs in the Session,
- * and `under` whether it stands under another line of the dock.
+ * The Session's todo list, docked above the message box while a todo of it is not done, folded
+ * at first to the current todo and how many are done. `active` tells whether a Turn runs in the
+ * Session, and `under` whether it stands under another line of the dock.
  */
 export const TodoDock = ({
   todos,

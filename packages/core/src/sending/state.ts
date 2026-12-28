@@ -10,7 +10,6 @@ import type { SessionId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 import type { OpenStream } from "./open-streams.ts";
 
-/** What the operations of Sending share: the services they use and what runs per Session. */
 export interface SendingState {
   readonly slot: HarnessSlot["Service"];
   readonly projects: Projects["Service"];
@@ -42,7 +41,6 @@ export interface SendingState {
   readonly titleCalls: Map<SessionId, Fiber.Fiber<void>>;
   /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
-  /** Whether the Host stops. */
   hostStops: boolean;
 }
 

@@ -120,10 +120,9 @@ const cutOf = (reading: Reading): PatchRead => ({
   runs: reading.runs.filter((run) => run.lines.length > 0),
 });
 
-// A run's head counts its lines on each side
-// (https://www.gnu.org/software/diffutils/manual/html_node/Detailed-Unified.html), and a patch
-// whose runs do not hold them is not read. A type change prints a patch that removes the file
-// and one that adds it (https://git-scm.com/docs/diff-format), whose runs follow each other.
+// A run's head counts its lines on each side, and a patch whose runs do not hold them is not read
+// (https://www.gnu.org/software/diffutils/manual/html_node/Detailed-Unified.html). A type change
+// prints a patch removing the file, then one adding it (https://git-scm.com/docs/diff-format).
 const readPatch = (patch: string, whole: boolean): PatchRead => {
   const printed = patch.split("\n");
   const last = printed.pop();
@@ -176,10 +175,9 @@ const patchOptions = [
   "--unified=3",
 ];
 
-// A literal pathspec names a file and everything under a folder of that name, as a Turn may
-// have put in the file's place (https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-exclude);
-// `diff-tree` prints a path from the repository's top, and reads a pathspec from the folder
-// it runs in unless it says `top`.
+// A literal pathspec names a file and all under a folder of that name, as a Turn may have put in
+// its place (https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-exclude); `top`
+// makes `diff-tree` read it from the repository's top, from which it prints paths.
 const onlyTheFile = (path: string) => [`:(top,literal)${path}`, `:(top,literal,exclude)${path}/`];
 
 // A binary file in the list has no counts (#63).

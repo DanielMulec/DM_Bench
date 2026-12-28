@@ -25,9 +25,8 @@ export const startsWithSlashCommand = (message: string): boolean =>
   slashCommandNameOf(message) !== undefined;
 
 /**
- * The Harness the Host drives, as its Harness Adapter describes it for the interface: its
- * name, its Capabilities, and the words the interface's notices need, which only the Harness
- * Adapter knows.
+ * The Harness the Host drives, as its Harness Adapter describes it for the interface, with the
+ * words the interface's notices need, which only the Harness Adapter knows.
  */
 export class HarnessDescription extends Schema.Class<
   HarnessDescription,
@@ -40,7 +39,6 @@ export class HarnessDescription extends Schema.Class<
   signInCommand: Schema.String,
   /** The name of the Harness's setting that decides how long it keeps its conversations. */
   conversationRetentionSetting: Schema.String,
-  /** What the Harness can do, as its Harness Adapter declares it. */
   capabilities: Schema.Array(Capability).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 }) {}
 

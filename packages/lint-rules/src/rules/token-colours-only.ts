@@ -85,10 +85,8 @@ const inClassNames = (node: ESTree.Node): boolean => {
 
 /**
  * The Window draws in Variant A's Light and Dark tokens (#10): outside `packages/ui`, a class
- * names a colour by its token (`bg-background`, `text-muted-foreground`, `border-destructive`),
- * never by a Tailwind palette colour or an arbitrary value, which would look the same in both.
- * It reads the strings of a `className`, of `cn`, `cva`, `clsx` and `twMerge`, and of a
- * variable or property whose name ends in `class`, `classes` or `className`.
+ * names a colour by its token (`bg-background`, `text-muted-foreground`), never by a Tailwind
+ * palette colour or an arbitrary value, which would look the same in both.
  */
 export const tokenColoursOnly = defineRule({
   meta: {

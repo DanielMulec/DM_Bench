@@ -34,7 +34,6 @@ export class KeepPlanning extends Schema.TaggedClass<
   words: Schema.NullOr(Schema.String),
 }) {}
 
-/** The answer to one question: the labels of the options the user picked. */
 export class PickedOptions extends Schema.TaggedClass<
   PickedOptions,
   { readonly brand: unique symbol }
@@ -50,7 +49,6 @@ export class OwnAnswer extends Schema.TaggedClass<OwnAnswer, { readonly brand: u
   },
 ) {}
 
-/** The answer to one question of a question request. */
 export const QuestionAnswer = Schema.Union([PickedOptions, OwnAnswer]);
 export type QuestionAnswer = typeof QuestionAnswer.Type;
 
@@ -65,11 +63,9 @@ export class QuestionAnswers extends Schema.TaggedClass<
   answers: Schema.Array(QuestionAnswer),
 }) {}
 
-/** The answers a permission offers. */
 export const PermissionAnswer = Schema.Union([Allow, Deny]);
 export type PermissionAnswer = typeof PermissionAnswer.Type;
 
-/** The answers a plan approval offers. */
 export const PlanAnswer = Schema.Union([Approve, KeepPlanning]);
 export type PlanAnswer = typeof PlanAnswer.Type;
 

@@ -1,8 +1,3 @@
-/**
- * The list that registers the Modules of the Hosts that tests run against: the Harness
- * Adapter plays a recording of the real Harness where its SDK would deliver the messages, or
- * finds its Harness missing.
- */
 import type { HostModule } from "@dm-bench/core/host";
 import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
 import {
@@ -14,14 +9,11 @@ import {
 import type { SessionSettings } from "@dm-bench/core/shapes";
 import { Effect } from "effect";
 
-/** A command of the user's own: its name, or its name and description. */
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 
 /**
  * The Modules of a test Host whose Harness answers with the recording of that name, and whose
- * start-up answer without a message lists, beside the recorded commands, a command of the
- * user's own for each of `usersOwnCommands`: under that name, or with that name and
- * description.
+ * start-up answer lists, beside the recorded commands, each of `usersOwnCommands`.
  */
 export const replayingHostModules = (
   recording: string,
@@ -64,16 +56,11 @@ export const missingHarnessModules = (): ReadonlyArray<HostModule> => [
   claudeCodeAdapter({ sdk: agentSdkSearching(() => "") }),
 ];
 
-/** The recording of a plain text answer in Markdown. */
 export const plainTextAnswer = "plain-text-answer";
 
-/** The messages the user sent in the recording, one per Turn, which a test sends to play it. */
 export { recordedMessages } from "@dm-bench/harness-claude-code/recordings";
 
-/**
- * What a Session is set to for the recording to play: the mode it was made in, and the picks
- * of Harness Options it was made with.
- */
+/** What a Session is set to for the recording to play, as it was when the recording was made. */
 export const recordedSettings = (
   recording: string,
 ): Pick<SessionSettings, "permissionMode" | "plan" | "picks"> => {

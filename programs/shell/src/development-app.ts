@@ -17,10 +17,9 @@ const shortHash = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 /**
- * The name and the bundle id of a checkout's Development Copy, a bundle id of its own for each
- * checkout. On a click macOS hands the notification to the process that showed it, but brings
- * to the front, or starts, the one app that Launch Services knows by the notification's bundle
- * id: with one bundle id for every checkout, that was another checkout's copy (#52).
+ * The name and the bundle id of a checkout's Development Copy, its own for each checkout. macOS
+ * hands a notification's click to the process that showed it, but brings to the front, or
+ * starts, the one app that Launch Services knows by the notification's bundle id (#52).
  */
 export const developmentAppIdentity = (
   checkout: string,
@@ -59,17 +58,13 @@ const isPermissionError = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "EPERM";
 
 /**
- * Returns the executable to start a checkout's Development Copy with: on macOS the one in
- * the Development Copy's own app, made first when needed; elsewhere, or when Electron is no
- * app bundle, Electron's own. macOS lets an app notify only under a bundle id that its code
- * signature names and binds, and the electron package's Electron.app is signed by its linker
- * alone, so macOS refuses its every notification (`UNErrorDomain` error 1) without asking
- * (#52).
+ * The executable of a checkout's Development Copy, on macOS in an app of its own, made when needed.
+ * macOS lets an app notify only under a bundle id its code signature binds; the electron package's
+ * Electron.app is signed by its linker alone, so each notification fails (`UNErrorDomain` 1) (#52).
  */
 export const developmentApp = (options: {
   /** The Electron executable as the electron package gives it. */
   readonly electron: string;
-  /** The checkout the Development Copy is started from. */
   readonly checkout: string;
   /** The folder to keep the app in, which holds nothing else. */
   readonly cache: string;

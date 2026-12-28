@@ -380,7 +380,7 @@ export const SubagentWork = ({
   readonly sentInto: string;
 }) => (rows.length === 0 ? null : <WorkRows rows={rows} sentInto={sentInto} />);
 
-/** The rows of a Turn's work; a row's `subagent` rows are drawn under it, marked as the subagent's. */
+/** The rows of a Turn's work, each with its `subagent` rows under it, marked as the subagent's. */
 export const WorkRows = ({
   rows,
   sentInto,

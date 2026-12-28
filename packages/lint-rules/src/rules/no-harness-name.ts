@@ -17,10 +17,9 @@ const harnessNamedIn = (text: string): string | undefined =>
   lowerCaseWordsOf(text).find((word) => named.has(word));
 
 /**
- * No code outside a Harness Adapter's package names a Harness (ADRs 0003 and 0031): not in a
- * name, a string, a text of the interface or an import path, also where camel case, capitals,
- * digits or an escape join the name to other words. The registering lists and the list of the
- * words are let off in the lint's configuration; comments may name a Harness.
+ * No code outside a Harness Adapter's package names a Harness (ADRs 0003 and 0031), also where
+ * camel case, capitals, digits or an escape join the name to other words. The registering lists
+ * and the list of the words are let off in the lint's configuration; comments may name a Harness.
  */
 export const noHarnessName = defineRule({
   meta: {

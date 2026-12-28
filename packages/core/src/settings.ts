@@ -43,11 +43,9 @@ type Published =
   | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
 /**
- * What the Host keeps of what the Harness declared in one Working Folder: its answer, the
- * newest that a Turn there brought, or the one asked without a message before any Turn did,
- * if any; the Slash Commands it takes there, those of the answer until the Harness reports
- * that they changed; and whether a Turn there declared them, so that an answer asked without a
- * message that comes later leaves them.
+ * What the Host keeps of what the Harness declared in one Working Folder: the newest answer a
+ * Turn there brought, or one asked without a message before any Turn did. An asked answer that
+ * comes later leaves the Slash Commands a Turn declared; they change when the Harness reports it.
  */
 interface KeptInFolder {
   readonly answer: Option.Option<HarnessAnswer>;
@@ -92,13 +90,9 @@ export interface Declarations {
   /** What the Harness Adapter declares for these picks as they are. */
   readonly declaredFor: (picks: OptionPicks) => HarnessDeclarations;
   /**
-   * The settings with each pick that is no longer declared back on Default and a Permission
-   * Mode the Harness cannot run with the picks left replaced by one it can, with what is
-   * declared for them. A pick left out can change what is declared, as the Model decides the
-   * thinking levels, so the picks are settled again until nothing more falls out. The
-   * Permission Mode that replaces one is the first of DM Bench's Permission Modes, from the one
-   * that asks the most to the one that asks the least, that is declared and that the Harness
-   * can run; with none such, it stays. With no answer of the Harness kept, they stay as saved.
+   * The settings with each undeclared pick back on Default, settled again until nothing more falls
+   * out, and a Permission Mode the Harness cannot run with them replaced by the first declared one
+   * it can, from the one that asks the most; with no answer of the Harness kept, all stay as saved.
    */
   readonly settle: (settings: SessionSettings) => SettingsOfSession;
 }
@@ -152,19 +146,9 @@ const declarationsOf = (
 };
 
 /**
- * What each Session is set to, as the Core keeps it with the Session in its database: its
- * Permission Mode, whether Plan is on, and its picks of the Harness Options, filed under the
- * Harness Adapter whose options they are. A Client gets it together with what the Harness
- * Adapter declares, as a stream of its own beside the Session Record, told again after each
- * change of either. It is no part of the Session Record and no change of it.
- *
- * What the Harness declares is kept per Working Folder, the folder of the Session's Project:
- * what it can be set to and the Slash Commands it takes there. It is asked of the Harness
- * Adapter once in the Host's run for each folder, when a Client first opens the settings of a
- * Session there, and kept for the run; the answer each Turn there brings replaces it, and so do
- * the Slash Commands the Harness reports changed there, and an asked answer that comes after a
- * Turn's is dropped. Saves and declarations are told one at a time, in the order they were
- * kept.
+ * What each Session is set to, kept with the Session but no part of its Session Record, and what
+ * the Harness declares per Working Folder: asked once a run per folder, replaced by each Turn's
+ * answer there. Saves and declarations are told one at a time, in the order they were kept.
  */
 export class Settings extends Context.Service<
   Settings,
@@ -186,11 +170,9 @@ export class Settings extends Context.Service<
      */
     readonly save: (sessionId: SessionId, settings: SessionSettings) => Effect.Effect<void>;
     /**
-     * What the Session is set to with what is declared, then again after every change of
-     * either, until `gone` ends it with "not found"; no save falls between the first and the
-     * later ones, and none comes twice. Opening it asks the Harness what it declares in the
-     * Session's Working Folder, once in the Host's run for that folder, without waiting for the
-     * answer; the Host's stop ends the asking.
+     * What the Session is set to with what is declared, then again after every change of either,
+     * until `gone` ends it with "not found"; none is missed or comes twice. Opening it asks the
+     * Harness, once in the Host's run per folder, without waiting; the Host's stop ends the asking.
      */
     readonly open: (sessionId: SessionId) => Stream.Stream<SettingsOfSession, SessionNotFound>;
     /**

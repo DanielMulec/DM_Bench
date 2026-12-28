@@ -15,7 +15,6 @@ import {
 export interface HostAddress {
   /** The address the Host gave out, such as `ws://127.0.0.1:4100/connection`. */
   readonly url: string;
-  /** The Client's access to that Host. */
   readonly access: Redacted.Redacted<string>;
 }
 

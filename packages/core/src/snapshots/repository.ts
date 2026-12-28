@@ -66,11 +66,9 @@ export const repositoryOf = (folder: string) =>
       : yield* unreadable(discovery, printed);
   });
 
-// A filter named in `.gitattributes` runs the command its `clean` or `process` setting names as
-// `git add` reads a file, and with neither set to a command none runs; one marked `required`
-// then fails the run (https://git-scm.com/docs/gitattributes#_filter). `git config --null`
-// ends each entry with NUL and puts a newline between its key and its value, and exits with 1
-// when no key matches (https://git-scm.com/docs/git-config#_options).
+// A `clean` or `process` command of a filter runs as `git add` reads a file, none when both are
+// empty, and a `required` one fails (https://git-scm.com/docs/gitattributes#_filter). `--null` ends
+// entries in NUL, keys in `\n`, and exits 1 on none (https://git-scm.com/docs/git-config#_options).
 const filterSetting = /^filter\.(.+)\.(?:clean|smudge|process|required)$/u;
 
 // A pathspec's `attr` magic matches a file by the value of its `filter` attribute, a value made

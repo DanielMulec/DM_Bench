@@ -10,10 +10,8 @@ import type { SystemNotification } from "./shell.ts";
 const showingLimit = Duration.seconds(5);
 
 /**
- * How the Client shows a system notification, and learns which one the user clicked: one
- * service, so that each Client shows a notification its own way, the Window through the
- * Shell's channel, a Remote later as it can. A notification's tag stands for the Session it is
- * about.
+ * How the Client shows a system notification, and learns which one the user clicked, so that
+ * each Client shows one its own way. A notification's tag stands for the Session it is about.
  */
 export class Notifier extends Context.Service<
   Notifier,
@@ -85,13 +83,9 @@ const reasonsToNotify = (
 };
 
 /**
- * The notifications an update of a Host's list asks for, with what was held before it and
- * the Harness Requests notified for so far, in two cases: the oldest open Harness Request of a
- * Session becomes one not notified for before, so each Harness Request gets one notification;
- * and a Session's newest Turn has a new end, as completed or as failed. None is asked for a
- * Turn the user stopped, a Turn DM Bench's stop cut, or a list that arrives whole, as at
- * connect and after a lost connection. It gives them with the Harness Requests notified for
- * then. Whether the user sees the Session now is the Window's to say.
+ * The notifications an update of a Host's list asks for, with the Harness Requests notified for
+ * then: one per Harness Request, none for a list that arrives whole, as at connect and after a
+ * lost connection. Whether the user sees the Session now is the Window's to say.
  */
 export const notificationsFor = (
   held: Held,

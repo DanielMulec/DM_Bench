@@ -26,7 +26,7 @@ import type { SendingState } from "./state.ts";
 // Until Pairing (ADR 0014), the Window's access is the only access.
 export const windowAccess = "window";
 
-/** A message of the user's, sent into a Session, with the ids of its images as its Client named them. */
+/** A message of the user's, with the ids of its images as its Client named them. */
 export interface Message {
   readonly sessionId: SessionId;
   readonly itemId: SessionItemId;
@@ -37,13 +37,10 @@ export interface Message {
 /** What a message that starts a Turn starts it with, as Sending checked it. */
 export interface TurnToStart {
   readonly message: Message;
-  /** The message's images, in their order. */
   readonly images: ReadonlyArray<ImageOfMessage>;
   /** The Harness Adapter in the Slot, under its Module's id. */
   readonly harness: { readonly id: string; readonly adapter: HarnessAdapter };
-  /** The Working Folder of the Session. */
   readonly folder: string;
-  /** What the Session is set to as its Turn starts. */
   readonly setTo: SessionSettings;
 }
 
@@ -214,13 +211,9 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
 });
 
 /**
- * Saves the user's message as the first Session Item of a new Turn and starts the Turn: on the
- * Session's open stream, where that stream takes it, and else on a stream of its own, opened on
- * the Session's newest Harness Conversation, or a new one, once the stream before it has ended.
- * A held stream that does not take the Turn, as one opened with other picks while no Background
- * Task of it is open (`takesNextTurn`), is ended. The
- * message that gives the Session its first title also starts the one title call that replaces
- * it, beside the Turn. Run under the permit of `taking`.
+ * Saves the user's message as the first Session Item of a new Turn and starts the Turn on the
+ * open stream that takes it (`takesNextTurn`), else on its own stream once the one before ended;
+ * a message giving the first title also starts the title call. Run under the permit of `taking`.
  */
 export const startTurnFor = Effect.fnUntraced(function* (
   state: SendingState,

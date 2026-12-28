@@ -133,7 +133,6 @@ const MenuRows = ({
     </Listbox>
   );
 
-/** What the message box takes of the menu: the menu while it is open, and its field's names. */
 export interface SlashMenu {
   /** The menu, drawn above the message box, or null while it is closed. */
   readonly menu: ReactNode;
@@ -151,14 +150,9 @@ export interface SlashMenu {
 }
 
 /**
- * The menu of the Slash Commands the Harness declares, which opens while the message begins
- * with `/` and its first word is still being typed. Typing narrows it, its first row active
- * when a name matches; arrow up and down move through it and wrap around, and while a name
- * matches the pointer makes the row under it active, until the word changes; Enter or Tab on
- * the active row, or a click on a row, writes `/name ` in place of the word and sends nothing;
- * Escape closes it until the word changes. While no row is active, as when only descriptions
- * match, Enter and Tab are the message box's, and Enter sends the message as typed. With no
- * command matching it says so, unless it is `quietWithoutMatch`.
+ * The menu of the Slash Commands the Harness declares. Enter or Tab on the active row, or a
+ * click on a row, writes `/name ` in place of the typed word and sends nothing; while no row is
+ * active, as when only descriptions match, Enter sends the message as typed.
  */
 export const useSlashMenu = ({
   commands,

@@ -9,10 +9,8 @@ import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitRun } from "./git.ts";
 import { filtersOf, refusedAsOutsideAWorkTree, repositoryOf } from "./repository.ts";
 
-/** Which end of a Turn a Snapshot is of. */
 export type TurnSide = "before" | "after";
 
-/** Where a Snapshot is captured: the Working Folder, and the Session and Turn it is of. */
 export interface SnapshotPlace {
   readonly folder: string;
   readonly sessionId: SessionId;
@@ -65,10 +63,9 @@ const ownIndexFor = (indexFolder: string) =>
 const isMissing = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
-// Git reuses the file dates a copy of the repository's index holds, so that it need not read
-// every tracked file again, and rechecks an entry as new as the index file itself
-// (https://git-scm.com/docs/racy-git); the copy is dated a second before its source, as T3 Code
-// dates its own (`references/t3code/apps/server/src/vcs/GitVcsDriver.ts:1891-1892`).
+// Git reuses the file dates a copy of the index holds and rechecks an entry as new as the index
+// file (https://git-scm.com/docs/racy-git); the copy is dated a second before its source, as T3
+// Code dates its own (`references/t3code/apps/server/src/vcs/GitVcsDriver.ts:1891-1892`).
 const startFromRepositoryIndex = (repositoryIndex: string, index: string) =>
   onIndexFile(index, async () => {
     try {
@@ -140,12 +137,9 @@ const dropConflictsLeft = Effect.fnUntraced(function* (top: string, run: GitRun)
 });
 
 /**
- * Captures the Working Folder as it is now, as a commit whose tree is the folder's: every file
- * under it that Git tracks or that is untracked and not ignored, a nested repository by its
- * commit, and nothing beside or above it; a file a configured filter takes as the index holds
- * it, where a pathspec can name the filter, and none still in conflict then. It writes Git objects and nothing else of the
- * repository's, runs no filter's command, and answers the commit; its index file of its own,
- * in `indexFolder`, is removed at its end, also when it fails.
+ * Captures the Working Folder as a commit of every file Git tracks or does not ignore under it, a
+ * nested repository by its commit and a filtered file as the index holds it. It writes only Git
+ * objects, runs no filter, and removes its index file in `indexFolder` at its end, also on failure.
  */
 export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
   Effect.scoped(

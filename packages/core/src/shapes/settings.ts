@@ -21,7 +21,6 @@ export const modelOption = "model";
 /** The id of the Harness Option for the thinking level, one of the two every Harness has. */
 export const thinkingLevelOption = "thinkingLevel";
 
-/** A value a Harness Option can take: its id and the name the Harness gives it. */
 export class OptionValue extends Schema.Class<OptionValue, { readonly brand: unique symbol }>(
   "OptionValue",
 )({
@@ -55,10 +54,6 @@ export class HarnessOption extends Schema.Class<HarnessOption, { readonly brand:
 export const OptionPicks = Schema.Record(Schema.String, Schema.String);
 export type OptionPicks = typeof OptionPicks.Type;
 
-/**
- * What a Session is set to: its Permission Mode, whether Plan is on, and its picks of the
- * Harness Options of its Harness.
- */
 export class SessionSettings extends Schema.Class<
   SessionSettings,
   { readonly brand: unique symbol }
@@ -70,12 +65,9 @@ export class SessionSettings extends Schema.Class<
 }) {}
 
 /**
- * What the Harness Adapter declares for a Session: its Permission Modes, in its order, whether
- * it has Plan, the Harness Options for the Session's picks, with the Permission Modes the
- * Harness does not report it can run with them, and the Slash Commands the Harness takes in the
- * Session's Working Folder, in the Harness's order. With no Harness Adapter, nothing is
- * declared, and no Harness Option and no Slash Command while the Harness has not said what it
- * has in that folder.
+ * What the Harness Adapter declares for a Session, each list in the Harness's order. With no
+ * Harness Adapter nothing is declared, and no Harness Option and no Slash Command while the
+ * Harness has not said what it has in the Session's Working Folder.
  */
 export class HarnessDeclarations extends Schema.Class<
   HarnessDeclarations,
@@ -84,7 +76,9 @@ export class HarnessDeclarations extends Schema.Class<
   permissionModes: Schema.Array(PermissionMode),
   plan: Schema.Boolean,
   options: Schema.Array(HarnessOption).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-  /** Of the declared Permission Modes, those the Harness does not report it can run with the picks. */
+  /**
+   * Of the declared Permission Modes, those the Harness does not report it can run with the picks.
+   */
   unsupportedModes: Schema.Array(PermissionMode).pipe(
     Schema.withConstructorDefault(Effect.succeed([])),
   ),
@@ -110,7 +104,9 @@ export class SettingsOfSession extends Schema.Class<
 export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand: unique symbol }>(
   "BenchSettings",
 )({
-  /** Whether a Client asks for a system notification when a Turn ends or a Harness Request waits. */
+  /**
+   * Whether a Client asks for a system notification when a Turn ends or a Harness Request waits.
+   */
   notifications: Schema.Boolean,
 }) {}
 
@@ -123,8 +119,7 @@ export type BenchSettingsChange = typeof BenchSettingsChange.Type;
 /**
  * A change of what a Session is set to; what it does not name stays as it is, unless it names
  * picks: then each pick no longer declared goes back on Default, and a Permission Mode the
- * Harness cannot run with the picks becomes the one it falls back to. A pick of null puts its
- * Harness Option back on Default.
+ * Harness cannot run with the picks becomes its fallback. A pick of null means Default.
  */
 export const SettingsChange = Schema.Struct({
   permissionMode: Schema.optionalKey(PermissionMode),

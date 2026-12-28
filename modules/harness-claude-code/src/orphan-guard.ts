@@ -32,11 +32,9 @@ const canUnref = (stream: object): stream is { readonly unref: () => void } =>
   "unref" in stream && typeof stream.unref === "function";
 
 /**
- * The guard of a run of the Host, which ends Claude Code's processes once the Host is gone,
- * however the Host ended. Measured against Claude Code 2.1.358 on 27 December 2026 (#52): when
- * the process that started Claude Code is killed in the middle of a Turn, Claude Code goes on
- * with the Turn to its end, running its tools unattended, and only then ends; its input ending
- * does not stop it.
+ * The guard of a run of the Host, which ends Claude Code's processes however the Host ended. On
+ * Claude Code 2.1.358 (#52), one whose starter is killed mid-Turn runs the Turn to its end, its
+ * tools unattended; its input ending does not stop it.
  */
 export interface OrphanGuard {
   /**
@@ -48,9 +46,7 @@ export interface OrphanGuard {
   readonly release: (group: number) => void;
   /** Ends the guard's input, as the Host's end does: it kills every group still watched. */
   readonly end: () => void;
-  /** Whether the guard runs and takes groups. */
   readonly runs: () => boolean;
-  /** The guard's own process. */
   readonly process: ChildProcess;
 }
 
@@ -135,7 +131,7 @@ export const startOrphanGuard = (): OrphanGuard => {
 
 let guardOfThisHost: OrphanGuard | undefined;
 
-/** The guard of this run of the Host, started the first time it is asked for and again when it is gone. */
+/** The guard of this run of the Host, started when first asked for and again once it is gone. */
 export const orphanGuard = (): OrphanGuard => {
   if (guardOfThisHost === undefined || !guardOfThisHost.runs()) {
     guardOfThisHost = startOrphanGuard();
@@ -145,10 +141,8 @@ export const orphanGuard = (): OrphanGuard => {
 
 /**
  * The start of a guarded process, for `sh -c` with the command and its arguments after it: it
- * reads one line, the gate, from its fourth descriptor, and only then becomes the command, as
- * the same process in the same group, with the gate closed. A gate that ends first, as when
- * the Host is killed before the guard answered or the guard did not answer, leaves it without
- * starting the command. The command's input waits in its pipe meanwhile.
+ * reads one line, the gate, from descriptor 3, and only then becomes the command in the same
+ * process and group. A gate that ends first, as when the Host is killed, starts nothing.
  */
 export const gatedStart = 'IFS= read -r gate <&3 || exit 1; exec 3<&-; exec "$@"';
 
@@ -166,10 +160,8 @@ const isGate = (
   typeof stream.destroy === "function";
 
 /**
- * Starts the command in a process group of its own and opens its gate once the guard answered
- * for the group, so that the command never runs unwatched; a guard that does not answer in
- * time leaves the gate shut, and the process ends without starting the command, which the
- * Host's log tells. What the caller writes to the process's input meanwhile waits for it. A
+ * Starts the command in a process group of its own, and opens its gate only once the guard
+ * answered for the group in time, else ends without starting it; input written meanwhile waits. A
  * process that did not start is returned as it is, and tells it by its error.
  */
 export const spawnGuarded = (

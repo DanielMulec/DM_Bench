@@ -38,7 +38,6 @@ const kinds = {
   }
 >;
 
-/** The text that names a kind of Background Task. */
 export const kindText = (kind: BackgroundTaskKind) => kinds[kind].text;
 
 /** The line a Turn folds behind that a Background Task of the kind opened. */

@@ -1,8 +1,7 @@
 /**
- * The Host program, a process of its own (ADR 0005):
- * `node main.ts --port <port> [--data-folder <folder>] [--stop-when-input-ends]`. With the last
- * switch it ends when its standard input ends: a Shell hands it a pipe there, which the system
- * closes however the Shell's process ended.
+ * The Host program, a process of its own (ADR 0005). With `--stop-when-input-ends` it ends when
+ * its standard input ends: a Shell hands it a pipe there, which the system closes however the
+ * Shell's process ended.
  */
 import { startHost } from "@dm-bench/core/host";
 import { NodeRuntime } from "@effect/platform-node";

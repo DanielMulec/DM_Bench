@@ -8,7 +8,6 @@ import { whileConnectionLost } from "./connection.ts";
  * later saved change applied in the order of its number.
  */
 export interface HeldRecord {
-  /** The number of the newest change applied. */
   readonly newestChange: number;
   /** The Session Items in their order. */
   readonly items: ReadonlyArray<SessionItem>;
@@ -40,10 +39,8 @@ type Step = { readonly _tag: "Held"; readonly held: HeldRecord } | { readonly _t
 const missed: Step = { _tag: "Missed" };
 
 /**
- * Follows a Session through `open`, which opens it on the Host: the record after the whole
- * Session and after each change. When a change is missed, the Session is opened afresh, and
- * so it is after the connection was lost, as soon as it is back; meanwhile the record stays
- * as it was.
+ * Follows a Session through `open`, which opens it on the Host. A missed change opens it
+ * afresh, and so does a lost connection as soon as it is back; meanwhile the record stays.
  */
 export const followSession = <E, R>(
   open: Stream.Stream<SessionUpdate, E, R>,

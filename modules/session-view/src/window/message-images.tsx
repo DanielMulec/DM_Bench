@@ -12,7 +12,7 @@ import { notStoredText } from "./image-texts.ts";
 /** The address of a stored image in the page's own memory while it is shown, read from the Host. */
 export type ImageAt = (id: ImageId) => Atom.Atom<AsyncResult.AsyncResult<string, ImageFailure>>;
 
-/** How the shown Session reads its messages' images from the Host, for each message wherever it stands. */
+/** How the shown Session reads its messages' images from the Host, wherever a message stands. */
 export const MessageImageReader = createContext<ImageAt | null>(null);
 
 const MessageImage = ({

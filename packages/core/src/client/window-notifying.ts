@@ -16,7 +16,6 @@ export interface Sighting {
   readonly endedTurn: TurnId | null;
 }
 
-/** What the user sees now, if anything: the Session the Window shows in front. */
 export const sightingNow = (state: WindowState, inFront: boolean): Option.Option<Sighting> =>
   Option.map(seenSession(state, inFront), (ref) => ({
     ref,
@@ -47,7 +46,6 @@ export const notifyingAfter = (was: Notifying, settings: BenchSettings): Notifyi
     : { run: Option.some(was.runsBegun + 1), runsBegun: was.runsBegun + 1 };
 };
 
-/** A notification waiting to be shown, with the run of notifications it was asked for in. */
 export interface QueuedNotification {
   readonly notification: SystemNotification;
   readonly run: number;

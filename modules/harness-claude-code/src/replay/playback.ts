@@ -61,10 +61,8 @@ const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
   )[0] ?? null;
 
 /**
- * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it:
- * Claude Code's id of the conversation, as the recording names it, or null when the recorded
- * query names none; the name; and whether a new conversation was started with it or it was
- * written into one later.
+ * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it; the
+ * conversation is null when the recorded query names none.
  */
 interface NameNoted {
   readonly conversation: string | null;
@@ -99,8 +97,8 @@ export interface PlaybackOptions {
 
 /**
  * An Agent SDK that plays the recording with that name, as "The form of a recording" in
- * `recordings/README.md` says, or as `playback` changes it. A test reads the names the Harness Adapter gave Claude Code's conversations from
- * here, never from Claude Code's files.
+ * `recordings/README.md` says, or as `playback` changes it. A test reads the names the Harness
+ * Adapter gave Claude Code's conversations from here, never from Claude Code's files.
  */
 export const replayRecording = (name: string, playback: PlaybackOptions = {}): Playback => {
   const recorded = recordedOf(readRecording(name));
@@ -136,7 +134,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
   );
   const foldersRunIn = new Map<string, Set<string | undefined>>();
   const titlesKept = new Map<string, string>();
-  // A query resumes at the id the test handed a user's message in under (`slash-rename.jsonl`, #72).
+  // A query resumes at the id a user's message was handed in under (`slash-rename.jsonl`, #72).
   const handedInAs = new Map<string, string>();
   const asPlayed = (start: QueryStart): QueryStart =>
     start.resumeSessionAt === null

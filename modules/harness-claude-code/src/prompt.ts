@@ -32,14 +32,9 @@ const userMessageOf = (message: TurnMessage): SDKUserMessage => ({
 });
 
 /**
- * The prompt Claude Code reads in a Turn: the Turn's message, then each message handed in while
- * the Turn runs, in their order, kept open until the Turn has ended. A message with images goes
- * in as an image block for each, its bytes as they are, then its text where it has any. Until
- * `claudeCodeStarted`, each `read` of it starts at the Turn's message, so that a query started again,
- * after Claude Code refused to start the first, is handed every message the first was handed,
- * none of which Claude Code took; once Claude Code has started, it keeps no message it handed
- * over, and so no image's bytes. Each message goes in under its id, which Claude Code takes only
- * in the form of a UUID, as a Client makes it (#48).
+ * The prompt Claude Code reads in a Turn, open until the Turn ends. Until `claudeCodeStarted`,
+ * each `read` starts at the Turn's message, for a query started again after a refusal; after it,
+ * no message is kept. Claude Code takes a message's id only as a UUID, as a Client makes it (#48).
  */
 export const promptOf = (first: TurnMessage) => {
   const handed: Array<SDKUserMessage | undefined> = [userMessageOf(first)];

@@ -37,13 +37,10 @@ export const addressOf = (ref: SessionRef): string => addressWithSession("", Opt
 export class PageAddress extends Context.Service<
   PageAddress,
   {
-    /** The Session the address names, if it names one. */
     readonly read: Effect.Effect<Option.Option<SessionRef>>;
-    /** Names the open Session in the address, in place of the one it named. */
     readonly show: (open: Option.Option<SessionRef>) => Effect.Effect<void>;
   }
 >()("dm-bench/core/client/PageAddress") {
-  /** The address of the browser page the Client runs in. */
   static readonly browser = Layer.sync(PageAddress)(() => ({
     read: Effect.sync(() => sessionInAddress(globalThis.location.search)),
     show: (open) =>

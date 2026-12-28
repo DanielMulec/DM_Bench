@@ -128,7 +128,6 @@ const conversationOptions = (start: TurnStart) =>
 
 /** What a stream of Claude Code's is run with beside its start. */
 export interface TurnControls {
-  /** Answers Claude Code's asks about a tool. */
   readonly canUseTool: CanUseTool;
   /**
    * The reports beside Claude Code's messages: of the Harness Requests as they open and close,
@@ -173,10 +172,9 @@ const claudeCodeQuery = (
           // A subagent's text and thinking arrive only with `forwardSubagentText`; its tool calls
           // and their results arrive without it (#39).
           forwardSubagentText: true,
-          /* Claude Code sends the user's message back under the id it was handed in under (#38),
-             and streams its thinking summarized, where under the Agent SDK it streams none of
-             its text; the Agent SDK's `thinking` option with a display would also pass
-             `--thinking=adaptive` over the user's own setting (#52). */
+          /* Claude Code sends the user's message back under its id (#38), and streams its thinking
+             summarized, where under the Agent SDK it streams none; the SDK's `thinking` option
+             with a display would pass `--thinking=adaptive` over the user's own setting (#52). */
           extraArgs: { "replay-user-messages": null, "thinking-display": "summarized" },
         },
       });
@@ -240,16 +238,9 @@ const claudeCodeQuery = (
   ).pipe(Stream.catch(notStarted));
 
 /**
- * Claude Code's stream as the Agent SDK runs it: the messages it delivers translated into the
- * reports of the Harness Contract, with the reports beside them. Its first Turn resumes its
- * Harness Conversation where DM Bench saw it last, and one that starts a conversation gives it
- * the Session's title. When Claude Code refuses to resume at that place, the Turn goes on in a
- * new conversation. Each stop interrupts the Turn that runs, without waiting for the interrupt
- * before. Once the query has ended, the stream is no longer held, and a Turn the user stopped
- * ends as interrupted. Claude Code's start-up answer is reported once, before the
- * reports of the first message after it, each message that its commands changed as the Slash
- * Commands that changed, and what the process declared last again as each further turn of it
- * begins.
+ * Claude Code's stream as the Agent SDK runs it, translated into reports of the Harness Contract.
+ * Its first Turn resumes where DM Bench saw the Harness Conversation last, or on a refusal goes
+ * on in a new one; a new conversation gets the Session's title. An interrupt waits on none before.
  */
 export const claudeCodeTurn = (
   sdk: AgentSdk,

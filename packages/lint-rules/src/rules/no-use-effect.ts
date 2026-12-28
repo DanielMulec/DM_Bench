@@ -35,11 +35,9 @@ const hookUsesThroughReact = (reference: ESTree.Node): ReadonlyArray<Ranged> => 
 };
 
 /**
- * The Client holds its state in Effect Atoms (ADR 0012), so no component keeps state in step
- * through a React effect. Each use of `useEffect`, `useLayoutEffect` or `useInsertionEffect`
- * from `react` fails: imported by name or under another name, or reached through the
- * package's default or namespace import, by a property or by destructuring. A bridge to the
- * DOM, a timer or the Shell says what it bridges in its switch-off.
+ * The Client holds its state in Effect Atoms (ADR 0012): each use of `useEffect`,
+ * `useLayoutEffect` or `useInsertionEffect` from `react` fails, however it is imported or reached.
+ * A bridge to the DOM, a timer or the Shell says what it bridges in its switch-off.
  */
 export const noUseEffect = defineRule({
   meta: {

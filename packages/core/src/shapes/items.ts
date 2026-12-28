@@ -11,8 +11,8 @@ export const ItemClosing = Schema.Literals(["completed", "failed", "interrupted"
 export type ItemClosing = typeof ItemClosing.Type;
 
 /**
- * A message the user sent, with the access that sent it: its text, empty for a message of
- * images alone, and its images, each as the Host stored it, in the order they were attached.
+ * A message the user sent, with the access that sent it. Its text is empty for a message of
+ * images alone, and its images are in the order they were attached.
  */
 export class UserMessage extends Schema.TaggedClass<
   UserMessage,
@@ -42,7 +42,6 @@ export class Thinking extends Schema.TaggedClass<Thinking, { readonly brand: uni
   },
 ) {}
 
-/** A tool call of a Harness: the tool, what it was asked, and its result once it has one. */
 export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: unique symbol }>()(
   "ToolCall",
   {
@@ -57,7 +56,6 @@ export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: uni
   },
 ) {}
 
-/** What kind of work a Background Task is: a command, a subagent, a workflow run or a watch. */
 export const BackgroundTaskKind = Schema.Literals(["command", "subagent", "workflowRun", "watch"]);
 export type BackgroundTaskKind = typeof BackgroundTaskKind.Type;
 
@@ -85,18 +83,16 @@ export class BackgroundTask extends Schema.TaggedClass<
   ranForMillis: Schema.NullOr(Schema.Finite),
   /**
    * When it started, by the Harness Adapter's clock as the Harness reported it started; null
-   * where that is not known, as for a task saved before DM Bench kept it.
+   * where that is not known.
    */
   startedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
 }) {}
 
-/** Whether a todo is open, in progress or done. */
 export const TodoStatus = Schema.Literals(["open", "inProgress", "done"]);
 export type TodoStatus = typeof TodoStatus.Type;
 
-/** One todo of a Harness's todo list. */
 export class Todo extends Schema.Class<Todo, { readonly brand: unique symbol }>("Todo")({
   /** The Harness Adapter's own text for the todo, which no other code reads. */
   id: Schema.String,
@@ -117,9 +113,8 @@ export class TodoList extends Schema.TaggedClass<TodoList, { readonly brand: uni
 ) {}
 
 /**
- * The Harness compacted its conversation: it replaced what came before with a summary of its own,
- * by the user's command or by itself, with the tokens the conversation held before and after,
- * where the Harness says them.
+ * The Harness compacted its conversation: it replaced what came before with a summary of its own.
+ * The tokens it held before and after are null where the Harness does not say them.
  */
 export class Compaction extends Schema.TaggedClass<Compaction, { readonly brand: unique symbol }>()(
   "Compaction",
@@ -197,7 +192,6 @@ export class SessionItem extends Schema.Class<SessionItem, { readonly brand: uni
   turnId: Schema.NullOr(TurnId),
   /** How it closed, or null while it is open. */
   closing: Schema.NullOr(ItemClosing),
-  /** Its place in the order of its Session's items. */
   position: Schema.Int,
   /** The subagent that made it, or null when the Harness's main agent or the user did. */
   subagent: Schema.NullOr(ItemSubagent),

@@ -16,7 +16,7 @@ const allowDrop = (event: DragEvent<HTMLDivElement>) => {
 
 const filesOf = (data: DataTransfer | null): ReadonlyArray<File> => [...(data?.files ?? [])];
 
-/** How images come into the message box, beside `+`: `take` for the files a paste or a drop brought. */
+/** How images come into the message box, beside `+`. */
 export interface ImageIntake {
   /**
    * Attaches the files where the Harness takes images, each checked as a pick through `+` is,
@@ -24,7 +24,7 @@ export interface ImageIntake {
    */
   readonly take: (files: ReadonlyArray<File>) => void;
   /**
-   * Takes a paste's files into the message box; its text, also beside files, pastes as before,
+   * Takes a paste's files into the message box; its text, also beside files, pastes as usual,
    * and a paste of files alone pastes nothing else.
    */
   readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;

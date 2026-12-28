@@ -108,11 +108,7 @@ export const backgroundSubagentChecks = (result: JourneyResult): ReadonlyArray<C
   ...reportedBack(result),
 ];
 
-/**
- * What the workflow run did, for the report: its Background Task's kind, title, closing and
- * Claude Code's line at its end, whether the Turn Claude Code started after it names it, and the
- * processes it left.
- */
+/** What the workflow run did, for the report. */
 export const workflowRunSeen = (result: JourneyResult) => {
   const { items, turns } = heldOf(result.updates);
   const task = taskOf(items);

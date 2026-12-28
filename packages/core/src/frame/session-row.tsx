@@ -26,7 +26,6 @@ import type { HeldSession, Mark } from "../client.ts";
 import type { HarnessDescription } from "../shapes.ts";
 import { text } from "../texts.ts";
 
-/** A Session's title, or for a Session without one, the interface's own words. */
 export const titleOf = (session: HeldSession): string => session.title ?? text("frame.untitled");
 
 const markTexts = {

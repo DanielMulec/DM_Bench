@@ -4,7 +4,7 @@ import type { SessionItemId } from "@dm-bench/core/shapes";
 
 import { toolItemId } from "./items.ts";
 
-/** A tool call as reported last: its Session Item, the call, and the subagent that made it. */
+/** A tool call as reported last. */
 export interface ReportedToolCall {
   readonly id: SessionItemId;
   readonly call: ToolCall;

@@ -18,7 +18,6 @@ import { Database } from "./database/database.ts";
 import { ImageId, imageLimits, imageTypeOf, isImageId, StoredImage } from "./shapes.ts";
 import type { ImageRefusal, ImageType, SessionId } from "./shapes.ts";
 
-/** The folder of the Data Folder in which the Host keeps the files it stored. */
 export const filesFolderName = "files";
 
 const unnamedFilesKeptFor = Duration.hours(24);
@@ -26,7 +25,6 @@ const unnamedFilesKeptFor = Duration.hours(24);
 const logFailure = (what: string) =>
   Effect.catchCause((cause: Cause.Cause<unknown>) => Effect.logWarning(what, cause));
 
-/** An image the Host did not store, and why: its type is not one DM Bench takes, or it is too large. */
 export class ImageNotStored extends Schema.TaggedError<
   ImageNotStored,
   { readonly brand: unique symbol }
@@ -42,14 +40,9 @@ export interface ImageBytes {
 }
 
 /**
- * The images the Host stored, each as a file in its folder of files inside the Data Folder,
- * under an id the Host made, and listed in the Core's database with its type, its size and
- * when it was stored. The file is written before the image is listed, so that an image listed
- * always has its file. A fault of the folder fails the request that met it, never the Host.
- * A file is removed before its listing, so that a file whose removal failed stays listed and is
- * tried again by the next removal of unnamed files; a removal that fails goes to the log, and the
- * other files are removed all the same. One removal runs at a time, and none while an image
- * is being stored.
+ * The images the Host stored, each a file in its folder of files under an id it made, listed in
+ * the Core's database. A file is written before its listing and removed before it; a folder fault
+ * fails the request that met it, never the Host. One removal runs at a time, none during a store.
  */
 export class StoredImages extends Context.Service<
   StoredImages,
@@ -61,27 +54,25 @@ export class StoredImages extends Context.Service<
     readonly store: (bytes: Uint8Array) => Effect.Effect<StoredImage, ImageNotStored>;
     /** The image with that id, none for an id the Host did not make or no longer lists. */
     readonly find: (id: string) => Effect.Effect<Option.Option<StoredImage>>;
-    /** The bytes of the image with that id, none for an id the Host did not make or no longer lists. */
+    /** The bytes of the image with that id, none where `find` finds none. */
     readonly read: (id: string) => Effect.Effect<Option.Option<ImageBytes>>;
-    /** The ids of the images the saved messages of the Session name; none, logged, where they cannot be read. */
+    /** The images the Session's saved messages name; none, logged, where they cannot be read. */
     readonly namedIn: (sessionId: SessionId) => Effect.Effect<ReadonlyArray<ImageId>>;
     /** Removes each of these images that no saved message names, its file and its listing. */
     readonly removeUnnamed: (ids: ReadonlyArray<ImageId>) => Effect.Effect<void>;
     /**
      * Runs `use` while no stored file is removed, once each of these images is still listed and
-     * has its file, and gives its result; none, without running it, when one has not. A message
-     * that names images is saved inside it, so that a removal sees the message or the message
-     * sees the image gone.
+     * has its file, and gives its result; none, without running it, when one has not. Saving a
+     * message inside it makes a removal see the message, or the message see the image gone.
      */
     readonly keeping: <A, E, R>(
       ids: ReadonlyArray<ImageId>,
       use: Effect.Effect<A, E, R>,
     ) => Effect.Effect<Option.Option<A>, E, R>;
     /**
-     * Removes every file in the folder of files that no saved message names and that is older
-     * than `unnamedFilesKeptFor` by the Host's clock: a listed one by when it was stored, and one
-     * the Host made and never listed, as when it stopped between writing it and listing it, by
-     * when the file was last written.
+     * Removes every file in the folder of files no saved message names and older than
+     * `unnamedFilesKeptFor` by the Host's clock: a listed one by when it was stored, and one the
+     * Host never listed, as when it stopped between writing and listing it, by its last write.
      */
     readonly removeOldUnnamed: Effect.Effect<void>;
   }

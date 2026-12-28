@@ -21,7 +21,6 @@ export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
 
 /** No `claude` is on the search path, so Claude Code is not installed or cannot be found. */
 export class ClaudeMissing extends Data.TaggedError("ClaudeMissing")<{
-  /** The folders that were searched. */
   readonly searched: ReadonlyArray<string>;
 }> {}
 
@@ -58,12 +57,9 @@ const decodeTitleKept = Schema.decodeUnknownOption(
 );
 
 /**
- * A command Claude Code takes as `/name` at the start of a message, as its start-up answer and
- * its message that the commands changed list it: its name, its description and the hint for
- * its arguments, its other names, and whether it is Claude Code's own (`builtin`), which it
- * leaves out for a command of the user's, a project's, a plugin's or an MCP server's. The
- * Agent SDK's types give every command a description and a hint; one without is taken all the
- * same, so that a command Claude Code lists otherwise costs none of the answer.
+ * A command Claude Code takes as `/name` at the start of a message. It leaves out `builtin` for a
+ * command of the user's, a project's, a plugin's or an MCP server's; a command with no description
+ * or hint is taken, though the Agent SDK's types give every command both.
  */
 export const ClaudeCodeCommand = Schema.Struct({
   name: Schema.String,
@@ -75,11 +71,8 @@ export const ClaudeCodeCommand = Schema.Struct({
 export type ClaudeCodeCommand = typeof ClaudeCodeCommand.Type;
 
 /**
- * What the Harness Adapter reads of Claude Code's start-up answer: the Models it offers, each
- * with Claude Code's own id and name of it, its thinking levels (Claude Code's effort levels)
- * and whether it reports that it can run Claude Code's auto mode; and the commands it takes in
- * the folder it started in, which a recording made before DM Bench read them lacks. It is
- * checked where it enters, and the rest of the answer, such as the account, is left out there.
+ * What the Harness Adapter reads of Claude Code's start-up answer; its effort levels are a Model's
+ * thinking levels. A recording made before DM Bench read `commands` lacks them.
  */
 export const StartUpAnswer = Schema.Struct({
   models: Schema.Array(
@@ -108,7 +101,6 @@ export interface AgentQuery {
    * its first message; none before, and none when it gave none that is read.
    */
   readonly startUpAnswer: Effect.Effect<Option.Option<StartUpAnswer>>;
-  /** The messages Claude Code delivers, in their order. */
   readonly messages: Stream.Stream<SDKMessage, AgentSdkFailed>;
   /**
    * Interrupts what Claude Code does, as a user's stop does: Claude Code records in its
@@ -361,10 +353,9 @@ const promptOfNoMessageOpenUntilScopeCloses = Effect.gen(function* () {
 });
 
 /**
- * The real Agent SDK, on the user's installed Claude Code, as found on the search path that
- * `searchPath` gives when a query starts, never the copy the Agent SDK bundles. Closing a
- * query's scope ends Claude Code within a limited time, also while it starts, and kills
- * whatever it started that outlived it; what it started ends also when the Host is killed.
+ * The real Agent SDK, on the user's installed Claude Code as found on `searchPath()` when a query
+ * starts, never the copy the Agent SDK bundles. Closing a query's scope ends Claude Code in a
+ * limited time and kills what it started that outlived it, as does killing the Host.
  */
 export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk => {
   const start = startQuery(searchPath);

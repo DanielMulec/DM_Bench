@@ -28,7 +28,6 @@ export class BrowserStorage extends Context.Service<
     readonly keepOpen: (ref: SessionRef) => Effect.Effect<void>;
   }
 >()("dm-bench/core/client/BrowserStorage") {
-  /** The local storage of the browser page the Client runs in. */
   static readonly browser = Layer.sync(BrowserStorage)(() => ({
     openSession: (hostId) =>
       Effect.try(() => globalThis.localStorage.getItem(entryOf(hostId))).pipe(

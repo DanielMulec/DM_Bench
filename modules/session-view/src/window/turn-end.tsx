@@ -165,11 +165,9 @@ const Notice = ({
 };
 
 /**
- * Why a Turn that did not complete ended, the Harness's own words beside DM Bench's: a notice
- * that names the way out, with its command ready to copy where there is one, when a known
- * reason stopped it and the Harness is described; otherwise the end as it is. A notice runs no
- * command and changes no setting, and nothing is sent again by itself. A completed Turn draws
- * nothing.
+ * Why a Turn that did not complete ended, the Harness's own words beside DM Bench's: for a known
+ * reason and a described Harness, a notice that names the way out; else the end as it is. A
+ * notice runs no command and changes no setting, and nothing is sent again by itself.
  */
 export const EndOfTurn = ({
   end,

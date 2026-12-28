@@ -9,7 +9,7 @@ import { useState } from "react";
 import { Frame } from "./request-frame.tsx";
 import type { CardProps } from "./request-frame.tsx";
 
-/** What the user has given a question so far: the options picked, and own words. */
+/** What the user has given a question so far. */
 interface QuestionDraft {
   readonly picked: ReadonlyArray<string>;
   readonly own: string;
@@ -71,7 +71,7 @@ interface QuestionFieldsProps {
   readonly question: AskedQuestion;
   /** The name of the question's options as one group, unique in the page. */
   readonly group: string;
-  /** Its place among the request's questions, from 1, and how many there are. */
+  /** Its place among the request's questions, from 1. */
   readonly number: number;
   readonly count: number;
   readonly draft: QuestionDraft;
