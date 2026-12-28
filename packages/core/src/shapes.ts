@@ -183,9 +183,10 @@ export {
  * a Session's, when a Background Task started, and the refusal of a change of the Harness
  * Options while one is open, version 27 the Session's Turns that changed files, as a
  * subscription of its own, and the list of a Turn's changes with their lines, version 28 the
- * Background Task's kinds subagent, workflow run and watch.
+ * Background Task's kinds subagent, workflow run and watch, version 29 the Slash Commands the
+ * Harness Adapter declares in a Session's Working Folder.
  */
-export const connectionVersion = 28;
+export const connectionVersion = 29;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

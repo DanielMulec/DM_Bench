@@ -1300,6 +1300,7 @@ describe("the Window's states, in Light and Dark", () => {
       await commands.advanceClock(host.url, 100);
       step += 1;
     }
+    await expect.element(box).toHaveAttribute("placeholder", offered);
     const menu = opened.window.getByRole("listbox", { name: text("session.slashCommands") });
 
     await box.fill("/");
@@ -1307,6 +1308,9 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "64-slash-menu-open");
 
     await box.fill("/con");
+    await expect
+      .element(menu.getByRole("option").first())
+      .toHaveTextContent("/contextShow current context usage");
     await userEvent.keyboard("{ArrowDown}");
     await expect
       .element(opened.window.getByRole("option", { selected: true }))
@@ -1314,7 +1318,13 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "65-slash-menu-narrowed");
 
     await box.fill("/no-such-command-here");
-    await expect.element(menu.getByRole("status")).toBeVisible();
+    await expect
+      .element(
+        opened.window.getByText(
+          text("session.slashCommands.noMatch", { typed: "no-such-command-here" }),
+        ),
+      )
+      .toBeVisible();
     await shoot(opened, "66-slash-menu-no-match");
 
     await box.fill("/scratch-greeting Ada");

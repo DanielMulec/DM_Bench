@@ -15,6 +15,7 @@ import { SqlSchema } from "effect/sql";
 import { Database } from "./database/database.ts";
 import type { HarnessAnswer } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
+import { Projects } from "./projects.ts";
 import {
   HarnessDeclarations,
   PermissionMode,
@@ -38,26 +39,27 @@ const PickRow = Schema.Struct({ option: Schema.String, value: Schema.String });
  */
 type Published =
   | { readonly _tag: "Saved"; readonly sessionId: SessionId; readonly settings: SessionSettings }
-  | { readonly _tag: "Declared"; readonly folder: string }
+  | { readonly _tag: "Declared"; readonly folder: string; readonly kept: KeptInFolder }
   | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
 /**
  * What the Host keeps of what the Harness declared in one Working Folder: its answer, the
  * newest that a Turn there brought, or the one asked without a message before any Turn did,
- * if any; and the Slash Commands it takes there, those of the answer until the Harness reports
- * that they changed.
+ * if any; the Slash Commands it takes there, those of the answer until the Harness reports
+ * that they changed; and whether a Turn there declared them, so that an answer asked without a
+ * message that comes later leaves them.
  */
 interface KeptInFolder {
   readonly answer: Option.Option<HarnessAnswer>;
   readonly slashCommands: ReadonlyArray<SlashCommand>;
+  readonly commandsByATurn: boolean;
 }
 
-const nothingKept: KeptInFolder = { answer: Option.none(), slashCommands: [] };
-
-const keptOf = (answer: HarnessAnswer): KeptInFolder => ({
-  answer: Option.some(answer),
-  slashCommands: answer.slashCommands,
-});
+const nothingKept: KeptInFolder = {
+  answer: Option.none(),
+  slashCommands: [],
+  commandsByATurn: false,
+};
 
 const settledPicks = (
   picks: OptionPicks,
@@ -214,6 +216,7 @@ export class Settings extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* Database;
       const slot = yield* HarnessSlot;
+      const projects = yield* Projects;
       const published = yield* PubSub.unbounded<Published>();
       const savesInOrder = yield* Semaphore.make(1);
       const kept = yield* Ref.make<ReadonlyMap<string, KeptInFolder>>(new Map());
@@ -232,17 +235,9 @@ export class Settings extends Context.Service<
         execute: (id) => sql`SELECT permission_mode, plan FROM sessions WHERE id = ${id}`,
       });
 
-      const folderRow = SqlSchema.findOneOption({
-        Request: SessionId,
-        Result: Schema.Struct({ folder: Schema.String }),
-        execute: (id) =>
-          sql`SELECT projects.folder FROM sessions JOIN projects ON projects.id = sessions.project_id
-              WHERE sessions.id = ${id}`,
-      });
-
       const folderOf = (sessionId: SessionId) =>
         Effect.map(
-          Effect.orDie(folderRow(sessionId)),
+          projects.session(sessionId),
           Option.map(({ folder }) => folder),
         );
 
@@ -279,19 +274,18 @@ export class Settings extends Context.Service<
           );
         }).pipe(sql.withTransaction, Effect.orDie);
 
-      const declarationsIn = (folder: Option.Option<string>) =>
+      const keptIn = (folder: Option.Option<string>) =>
         Effect.map(Ref.get(kept), (all) =>
-          declarationsOf(
-            fixed,
-            Option.match(folder, {
-              onNone: () => nothingKept,
-              onSome: (path) => all.get(path) ?? nothingKept,
-            }),
-          ),
+          Option.match(folder, {
+            onNone: () => nothingKept,
+            onSome: (path) => all.get(path) ?? nothingKept,
+          }),
         );
 
       const declarations = (sessionId: SessionId) =>
-        Effect.flatMap(folderOf(sessionId), declarationsIn);
+        Effect.map(Effect.flatMap(folderOf(sessionId), keptIn), (inFolder) =>
+          declarationsOf(fixed, inFolder),
+        );
 
       const writePicks = (sessionId: SessionId, picks: OptionPicks) =>
         Option.match(harness, {
@@ -350,19 +344,31 @@ export class Settings extends Context.Service<
                 return;
               }
               yield* Ref.set(kept, new Map(all).set(folder, changed));
-              yield* PubSub.publish(published, { _tag: "Declared", folder });
+              yield* PubSub.publish(published, { _tag: "Declared", folder, kept: changed });
             }),
           ),
         );
 
-      const keepAskedUnlessTurnAnswered = (folder: string, answer: HarnessAnswer) =>
-        keep(folder, (before) => (Option.isNone(before.answer) ? keptOf(answer) : undefined));
+      const keepAskedUnlessTurnDeclared = (folder: string, answer: HarnessAnswer) =>
+        keep(folder, (before) =>
+          Option.isSome(before.answer)
+            ? undefined
+            : {
+                answer: Option.some(answer),
+                slashCommands: before.commandsByATurn ? before.slashCommands : answer.slashCommands,
+                commandsByATurn: before.commandsByATurn,
+              },
+        );
 
       const answered = (folder: string, answer: HarnessAnswer) =>
-        keep(folder, () => keptOf(answer));
+        keep(folder, () => ({
+          answer: Option.some(answer),
+          slashCommands: answer.slashCommands,
+          commandsByATurn: true,
+        }));
 
       const slashCommandsChanged = (folder: string, slashCommands: ReadonlyArray<SlashCommand>) =>
-        keep(folder, (before) => ({ answer: before.answer, slashCommands }));
+        keep(folder, (before) => ({ answer: before.answer, slashCommands, commandsByATurn: true }));
 
       const askOnce = (folder: string) =>
         Effect.suspend(() => {
@@ -373,7 +379,7 @@ export class Settings extends Context.Service<
           return FiberSet.run(
             asking,
             Effect.flatMap(slot.value.adapter.askDeclarations(folder), (answer) =>
-              answer === null ? Effect.void : keepAskedUnlessTurnAnswered(folder, answer),
+              answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),
             ),
           ).pipe(Effect.asVoid);
         });
@@ -381,8 +387,15 @@ export class Settings extends Context.Service<
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const [subscription, first, folder] = yield* savesInOrder.withPermit(
-              Effect.all([PubSub.subscribe(published), of(sessionId), folderOf(sessionId)]),
+            const [subscription, first, folder, keptFirst] = yield* savesInOrder.withPermit(
+              Effect.flatMap(
+                Effect.all([PubSub.subscribe(published), of(sessionId), folderOf(sessionId)]),
+                ([subscribed, saved, inFolder]) =>
+                  Effect.map(
+                    keptIn(inFolder),
+                    (now) => [subscribed, saved, inFolder, now] as const,
+                  ),
+              ),
             );
             if (Option.isNone(first) || Option.isNone(folder)) {
               return yield* new SessionNotFound({ sessionId });
@@ -400,16 +413,22 @@ export class Settings extends Context.Service<
                   : Effect.succeed(entry),
               ),
               Stream.mapAccum(
-                () => first.value,
-                (settings, entry) => {
-                  const next = entry._tag === "Saved" ? entry.settings : settings;
+                () => ({ settings: first.value, inFolder: keptFirst }),
+                (now, entry) => {
+                  const next =
+                    entry._tag === "Saved"
+                      ? { settings: entry.settings, inFolder: now.inFolder }
+                      : { settings: now.settings, inFolder: entry.kept };
                   return [next, [next]] as const;
                 },
               ),
             );
-            return Stream.concat(Stream.succeed(first.value), later).pipe(
-              Stream.mapEffect((settings) =>
-                Effect.map(declarationsIn(folder), (now) => now.settle(settings)),
+            return Stream.concat(
+              Stream.succeed({ settings: first.value, inFolder: keptFirst }),
+              later,
+            ).pipe(
+              Stream.map(({ inFolder, settings }) =>
+                declarationsOf(fixed, inFolder).settle(settings),
               ),
             );
           }),

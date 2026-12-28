@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
-import type { SlashMenu } from "./slash-menu.tsx";
+import { useSlashMenu } from "./slash-menu.tsx";
 
 const placeholderOf = (
   harness: HarnessDescription | null,
@@ -90,15 +90,15 @@ const SendOrStop = ({
  * and while `settling`. While a Turn runs, what the Session is set to is locked, and while only
  * Background Tasks run (`tasksOpen`), the Harness Options, each with the reason on hover. Above
  * the box shows why the message is `held`, or else, once the user reaches for a locked control,
- * why it is locked, and below that what is `docked` onto the box, with the `slashMenu` above
- * it while it is open.
+ * why it is locked, and below that what is `docked` onto the box, with the menu of the Slash
+ * Commands the Harness declares above it while it is open, which takes the keys it handles
+ * before `onKeyDown`.
  */
 export const MessageBox = ({
   docked,
   draft,
   harness,
   held,
-  slashMenu,
   onDraft,
   onKeyDown,
   onSettings,
@@ -114,7 +114,6 @@ export const MessageBox = ({
   readonly harness: HarnessDescription | null;
   /** Why the message is not sent now, when it is not. */
   readonly held: string | undefined;
-  readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
   readonly onDraft: (draft: string) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   readonly onSettings: (change: SettingsChange) => void;
@@ -138,6 +137,8 @@ export const MessageBox = ({
   const controls =
     settings === undefined ? undefined : { shown: settings, lockedBecause, onChange: onSettings };
   const said = held ?? reachedLocked;
+  const slashCommands = settings?.declared.slashCommands ?? [];
+  const slashMenu = useSlashMenu({ commands: slashCommands, draft, onDraft });
   return (
     <>
       {said === undefined ? null : (
@@ -152,15 +153,15 @@ export const MessageBox = ({
           <textarea
             aria-label={text("session.messageBox")}
             {...slashMenu.field}
-            placeholder={placeholderOf(
-              harness,
-              running,
-              (settings?.declared.slashCommands.length ?? 0) > 0,
-            )}
+            placeholder={placeholderOf(harness, running, slashCommands.length > 0)}
             rows={1}
             value={draft}
             onChange={(event) => onDraft(event.target.value)}
-            onKeyDown={onKeyDown}
+            onKeyDown={(event) => {
+              if (!slashMenu.onKeyDown(event)) {
+                onKeyDown(event);
+              }
+            }}
             className="field-sizing-content block max-h-[30dvh] min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground/80"
           />
           <div

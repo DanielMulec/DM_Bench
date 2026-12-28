@@ -46,7 +46,7 @@ const english = {
   "session.messageBox.placeholder": "Message {harness}",
   "session.messageBox.placeholderWithSlashCommands": "Message {harness}, or / for a Slash Command",
   "session.slashCommands": "Slash Commands",
-  "session.slashCommands.noMatch": "No Slash Command matches /{typed}. Enter sends it as it is.",
+  "session.slashCommands.noMatch": "No Slash Command matches /{typed}.",
   "session.send": "Send",
   "session.stop": "Stop",
   "session.working": "Working…",

@@ -3,6 +3,9 @@ import type { ComponentProps } from "react";
 import { cn } from "./class-names.ts";
 import type { Styled } from "./class-names.ts";
 
+const surfaceClass =
+  "rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10";
+
 /**
  * A list of options drawn as a menu's entries, for a field that keeps the focus and moves the
  * active option itself, as a combobox does: the field names the list by its id and the active
@@ -12,10 +15,7 @@ export const Listbox = ({ className, ...props }: Styled<ComponentProps<"div">>) 
   <div
     role="listbox"
     data-slot="listbox"
-    className={cn(
-      "overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10",
-      className,
-    )}
+    className={cn("overflow-x-hidden overflow-y-auto overscroll-contain", surfaceClass, className)}
     {...props}
   />
 );
@@ -43,11 +43,15 @@ export const ListboxOption = ({
   />
 );
 
-/** What the list says in place of its options while it has none. */
+/**
+ * What stands in the list's place, in its look, while it has no option to offer; a reader of
+ * the page is told it as it shows.
+ */
 export const ListboxEmpty = ({ className, ...props }: Styled<ComponentProps<"p">>) => (
   <p
+    role="status"
     data-slot="listbox-empty"
-    className={cn("px-2 py-1.5 text-pretty text-muted-foreground", className)}
+    className={cn(surfaceClass, "px-3 py-2 text-pretty text-muted-foreground", className)}
     {...props}
   />
 );

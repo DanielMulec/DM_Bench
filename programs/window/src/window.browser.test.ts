@@ -2366,9 +2366,11 @@ describe("the menu of Slash Commands", () => {
 
     await messageBoxIn(window).fill("/no-such-command-here");
 
-    await expect
-      .element(slashMenuIn(window))
-      .toHaveTextContent(text("session.slashCommands.noMatch", { typed: "no-such-command-here" }));
+    const noMatch = window.getByText(
+      text("session.slashCommands.noMatch", { typed: "no-such-command-here" }),
+    );
+    await expect.element(noMatch).toBeVisible();
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
     expect(menuRowsIn(all).names).toEqual([]);
     await userEvent.keyboard("{Enter}");
 
@@ -2388,16 +2390,20 @@ describe("the menu of Slash Commands", () => {
     const names = told.declared.slashCommands.map(({ name }) => name);
 
     await messageBoxIn(window).fill("/");
+    await expect
+      .poll(() => menuRowsIn(all))
+      .toEqual({ names: names.map((name) => `/${name}`), active: 0 });
     await userEvent.keyboard("{ArrowUp}");
-    expect(menuRowsIn(all).active).toBe(names.length - 1);
+    await expect.poll(() => menuRowsIn(all).active).toBe(names.length - 1);
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
-    expect(menuRowsIn(all).active).toBe(1);
+    await expect.poll(() => menuRowsIn(all).active).toBe(1);
     await userEvent.keyboard("{Enter}");
 
     await expect.element(messageBoxIn(window)).toHaveValue(`/${names[1] ?? ""} `);
     await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
 
     await messageBoxIn(window).fill("/greet");
+    await expect.poll(() => menuRowsIn(all).names).toEqual([`/${foldersOwnCommand}`]);
     await userEvent.keyboard("{Tab}");
 
     await expect.element(messageBoxIn(window)).toHaveValue(`/${foldersOwnCommand} `);
@@ -2416,6 +2422,7 @@ describe("the menu of Slash Commands", () => {
     const [message = ""] = await commands.recordedMessages(slashCommands);
 
     await messageBoxIn(window).fill("/scr");
+    await expect.poll(() => menuRowsIn(all).names[0]).toBe(`/${foldersOwnCommand}`);
     await userEvent.keyboard("{Escape}");
 
     await expect.element(slashMenuIn(window)).not.toBeInTheDocument();

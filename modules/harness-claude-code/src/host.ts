@@ -19,6 +19,7 @@ import { Clock, Deferred, Duration, Effect, Option, Queue, Schema, Stream } from
 import { homedir } from "node:os";
 
 import { agentSdk } from "./agent-sdk.ts";
+import { declaredByTheProcess } from "./declared-again.ts";
 import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
@@ -93,6 +94,7 @@ const runTurn =
     Stream.suspend(() => {
       const { end, handIn, read } = promptOf(start.message);
       const waiting = new WaitingRequests();
+      const declared = declaredByTheProcess();
       return Stream.unwrap(
         Effect.gen(function* () {
           const clock = yield* Clock.Clock;
@@ -149,7 +151,7 @@ const runTurn =
             );
           });
           const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
-            report(translation.turnHandedIn(next.message.id));
+            report([...translation.turnHandedIn(next.message.id), ...declared.again()]);
             waiting.answerAgain();
             current = next;
             const turn = translation.turnNumber;
@@ -226,6 +228,7 @@ const runTurn =
           });
         }),
       ).pipe(
+        Stream.tap((reported) => Effect.sync(() => declared.seen(reported))),
         Stream.ensuring(
           Effect.sync(() => {
             waiting.abandonAll();

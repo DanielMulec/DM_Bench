@@ -86,6 +86,33 @@ const aboutOf = (name: string) =>
 const foldersOwnCommandsOf = (name: string): ReadonlySet<string> =>
   new Set(aboutOf(name).foldersOwnCommands ?? []);
 
+// What a start-up answer of a recording holds, and what each of its commands holds, as the
+// recording's README lists it (#68).
+const startUpFields = new Set(["models", "commands"]);
+const commandFields = new Set(["name", "description", "argumentHint", "aliases", "builtin"]);
+
+const decodeRawStartUp = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ startUp: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) }),
+  ),
+);
+
+const isArrayOf = Schema.is(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)));
+
+// The start-up answers of a recording as its file holds them, before the playback reads them.
+const rawStartUpsOf = (name: string) =>
+  readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8")
+    .split("\n")
+    .filter((line) => line.trim().length > 0)
+    .flatMap((line) => {
+      const { startUp } = decodeRawStartUp(line);
+      if (startUp === undefined) {
+        return [];
+      }
+      const commands = startUp["commands"];
+      return [{ fields: Object.keys(startUp), commands: isArrayOf(commands) ? commands : [] }];
+    });
+
 const recordings = readdirSync(recordingsFolder)
   .filter((file) => file.endsWith(".jsonl"))
   .map((file) => file.slice(0, -".jsonl".length));
@@ -102,15 +129,20 @@ describe("the committed recordings", () => {
       }
     });
 
-    it(`${name} holds none of the user's own commands, skills or plugins: of the commands in a start-up answer, only Claude Code's own and the scratch folder's own`, () => {
+    it(`${name} holds none of the user's own commands, skills or plugins: of the commands in a start-up answer, only Claude Code's own and the scratch folder's own, as the file holds them`, () => {
       const own = foldersOwnCommandsOf(name);
-      const others = readRecording(name).flatMap((entry) =>
-        "startUp" in entry
-          ? (entry.startUp.commands ?? []).flatMap((command) =>
-              command.builtin === true || own.has(command.name) ? [] : [command.name],
-            )
-          : [],
-      );
+      const others = rawStartUpsOf(name).flatMap(({ fields, commands }) => [
+        ...fields.filter((field) => !startUpFields.has(field)),
+        ...commands.flatMap((command) => {
+          const fieldsOf = Object.keys(command);
+          const ownOrClaudeCodes =
+            command["builtin"] === true ||
+            (typeof command["name"] === "string" && own.has(command["name"]));
+          return ownOrClaudeCodes && fieldsOf.every((field) => commandFields.has(field))
+            ? []
+            : [JSON.stringify(command)];
+        }),
+      ]);
       assert.deepStrictEqual(others, []);
     });
 

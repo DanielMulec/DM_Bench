@@ -1,4 +1,4 @@
-import { SlashCommand, withinSlashCommandLimits } from "@dm-bench/core/shapes";
+import { SlashCommand, slashCommandLimits, withinSlashCommandLimits } from "@dm-bench/core/shapes";
 import { Option, Schema } from "effect";
 
 import { ClaudeCodeCommand } from "./agent-sdk.ts";
@@ -11,7 +11,7 @@ export const slashCommandsOf = (
   commands: ReadonlyArray<ClaudeCodeCommand>,
 ): ReadonlyArray<SlashCommand> =>
   withinSlashCommandLimits(
-    commands.map(
+    commands.slice(0, slashCommandLimits.commands).map(
       (command) =>
         new SlashCommand({
           name: command.name,

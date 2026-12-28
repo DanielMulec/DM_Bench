@@ -21,11 +21,11 @@ import type {
 } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import type { ClaudeCodeCommand, StartUpAnswer } from "./agent-sdk.ts";
+import type { AgentQuery, ClaudeCodeCommand, StartUpAnswer } from "./agent-sdk.ts";
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
@@ -92,9 +92,9 @@ const startSession = (client: HostClient, inFolder = folder) =>
   });
 
 /**
- * A Client that follows the Session's settings: what it was told last, and the clock moved in
- * steps of 100 ms, with a request to the Host after each, until what it was told holds, for
- * at most a minute.
+ * A Client that follows the Session's settings: what it was told last once the clock moved in
+ * steps of 100 ms, with a request to the Host after each, until what it was told holds, for at
+ * most a minute, or for a whole minute.
  */
 const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
@@ -107,14 +107,18 @@ const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionI
     last = newer.at(-1) ?? last;
     return last;
   });
+  const step = Effect.andThen(TestClock.adjust("100 millis"), client.DescribeHost());
   const until = Effect.fnUntraced(function* (holds: (settings: SettingsOfSession) => boolean) {
-    for (let step = 0; step < 600 && !holds(yield* latest); step += 1) {
-      yield* TestClock.adjust("100 millis");
-      yield* client.DescribeHost();
+    for (let steps = 0; !holds(yield* latest); steps += 1) {
+      if (steps >= 600) {
+        return yield* Effect.die(new Error("The settings did not come to the state awaited."));
+      }
+      yield* step;
     }
     return yield* latest;
   });
-  return { first: last, until };
+  const afterAMinute = Effect.andThen(Effect.repeat(step, { times: 599 }), latest);
+  return { first: last, until, afterAMinute };
 });
 
 const declaresCommands = (settings: SettingsOfSession) =>
@@ -126,10 +130,11 @@ const send = (client: HostClient, sessionId: SessionId, text: string) =>
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-/** What the Session holds once its Turn has ended, the clock moved in steps of 100 ms. */
+/** What the Session holds once `turns` of its Turns have ended, the clock moved in steps of 100 ms. */
 const playUntilTheTurnEnded = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
+  turns = 1,
 ) {
   const queue = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -137,7 +142,12 @@ const playUntilTheTurnEnded = Effect.fnUntraced(function* (
     Effect.forkScoped,
   );
   const received: Array<SessionUpdate> = [];
-  const ended = () => received.some((update) => update.turns.some((turn) => turn.end !== null));
+  const ended = () =>
+    new Set(
+      received.flatMap((update) =>
+        update.turns.flatMap((turn) => (turn.end === null ? [] : [turn.id])),
+      ),
+    ).size >= turns;
   for (let step = 0; !ended(); step += 1) {
     if (step > 600) {
       return yield* Effect.die(new Error("The Turn did not end."));
@@ -180,6 +190,21 @@ const askedPerFolder = (
   };
   return { sdk: counting, asked };
 };
+
+// A command of the folder's own, and a query whose start-up answer lists only it.
+const ownOf = (name: string): ClaudeCodeCommand => ({
+  name,
+  description: "A command of the folder's own (project)",
+  argumentHint: "",
+});
+
+const listing = (running: AgentQuery, own: ClaudeCodeCommand): AgentQuery => ({
+  ...running,
+  startUpAnswer: Effect.map(
+    running.startUpAnswer,
+    Option.map((answer) => ({ ...answer, commands: [own] })),
+  ),
+});
 
 describe("the Slash Commands of a Working Folder with the Claude Code Harness Adapter", () => {
   it.effect(
@@ -358,6 +383,61 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
   );
 
   it.effect(
+    "an answer asked without a message that comes after a Turn reported its commands changed declares the Harness Options and leaves the commands",
+    () =>
+      Effect.gen(function* () {
+        const added: ClaudeCodeCommand = {
+          name: "scratch-farewell",
+          description: "Says goodbye (project)",
+          argumentHint: "<name>",
+        };
+        const playback = askedPerFolder({
+          // The Turn's process gives no start-up answer that is read, and reports a change.
+          edit: (lines) => [
+            ...lines.slice(0, -1).filter((line) => !("startUp" in line)),
+            {
+              t: 3926,
+              out: {
+                type: "system",
+                subtype: "commands_changed",
+                commands: [
+                  {
+                    name: added.name,
+                    description: "Says goodbye (project)",
+                    argumentHint: "<name>",
+                  },
+                ],
+                uuid: "00000000-0000-4000-8000-000000000068",
+                session_id: "a7a6c3d0-bbe5-4087-abbe-4e1a0d534a58",
+              } satisfies SDKMessage,
+            },
+            ...lines.slice(-1),
+          ],
+        });
+        const late = replayRecording(recording);
+        const client = yield* connectedOn({
+          ...playback.sdk,
+          // Asked without a message, Claude Code answers only after the Turn.
+          startUp: (workingFolder) =>
+            Effect.andThen(Effect.sleep("20 seconds"), late.startUp(workingFolder)),
+        });
+        const sessionId = yield* startSession(client);
+        const settings = yield* followSettings(client, sessionId);
+
+        yield* send(client, sessionId, ownCommandSent);
+        yield* playUntilTheTurnEnded(client, sessionId);
+        const changed = yield* settings.until((told) => namesOf(told).includes(added.name));
+        const afterTheAskedAnswer = yield* settings.until(
+          (told) => told.declared.options.length > 0,
+        );
+
+        assert.deepStrictEqual(changed.declared.options, []);
+        assert.deepStrictEqual(namesOf(changed), [added.name]);
+        assert.deepStrictEqual(namesOf(afterTheAskedAnswer), [added.name]);
+      }),
+  );
+
+  it.effect(
     "a list past the limits is cut to them where it enters: the first 1,000 commands, each name, other name and description cut at 200 characters, and each hint at 100",
     () =>
       Effect.gen(function* () {
@@ -393,6 +473,52 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
       }),
   );
 
+  it.effect(
+    "a Turn handed to a Claude Code process that runs already declares again what that process declared, in place of what another Session's Turn in the folder declared meanwhile",
+    () =>
+      Effect.gen(function* () {
+        // Two Sessions of one folder, each with a command in the background that keeps its
+        // process; each process lists a command of its own as it starts.
+        const background = "background-command-finished";
+        const [startsTheCommand = "", meanwhile = ""] = recordedMessages(background);
+        const played = replayRecording(background);
+        let started = 0;
+        const sdk: AgentSdk = {
+          ...played,
+          query: (params) =>
+            Effect.map(played.query(params), (running) => {
+              started += 1;
+              return listing(running, ownOf(started === 1 ? "first-process" : "second-process"));
+            }),
+        };
+        const client = yield* connectedOn(sdk);
+        const first = yield* startSession(client);
+        const second = yield* startSession(client);
+        const settings = yield* followSettings(client, first);
+
+        yield* send(client, first, startsTheCommand);
+        yield* playUntilTheTurnEnded(client, first);
+        const afterTheFirst = yield* settings.until((told) =>
+          namesOf(told).includes("first-process"),
+        );
+        yield* send(client, second, startsTheCommand);
+        yield* playUntilTheTurnEnded(client, second);
+        const afterTheSecond = yield* settings.until((told) =>
+          namesOf(told).includes("second-process"),
+        );
+        yield* send(client, first, meanwhile);
+        yield* playUntilTheTurnEnded(client, first, 2);
+        const afterTheNext = yield* settings.until((told) =>
+          namesOf(told).includes("first-process"),
+        );
+
+        assert.deepStrictEqual(namesOf(afterTheFirst), ["first-process"]);
+        assert.deepStrictEqual(namesOf(afterTheSecond), ["second-process"]);
+        assert.deepStrictEqual(namesOf(afterTheNext), ["first-process"]);
+        assert.strictEqual(started, 2);
+      }),
+  );
+
   it.effect("declares no Slash Command while Claude Code gives no start-up answer", () =>
     Effect.gen(function* () {
       const sdk = replayRecording(recording);
@@ -400,7 +526,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
       const sessionId = yield* startSession(client);
 
       const settings = yield* followSettings(client, sessionId);
-      const later = yield* settings.until(() => false);
+      const later = yield* settings.afterAMinute;
 
       assert.deepStrictEqual(later.declared.slashCommands, []);
     }),

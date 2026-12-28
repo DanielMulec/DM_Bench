@@ -40,7 +40,6 @@ import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { openedAt, SessionColumns } from "./session-columns.tsx";
-import { useSlashMenu } from "./slash-menu.tsx";
 import { OpenTaskRows } from "./task-rows-open.tsx";
 import { TodoDock } from "./todo-dock.tsx";
 import { TurnView } from "./turn.tsx";
@@ -277,15 +276,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       </>
     );
 
-    const slashMenu = useSlashMenu({
-      commands: settings?.declared.slashCommands ?? [],
-      draft,
-      onDraft: setDraft,
-    });
     const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (slashMenu.onKeyDown(event)) {
-        return;
-      }
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault();
         void submit();
@@ -352,7 +343,6 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               harness={harness}
               draft={draft}
               held={heldBecause(draft, running, harness)}
-              slashMenu={slashMenu}
               onDraft={setDraft}
               onKeyDown={onKeyDown}
               running={running}

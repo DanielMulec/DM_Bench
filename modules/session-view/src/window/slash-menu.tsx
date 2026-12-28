@@ -38,6 +38,8 @@ const matching = (
   return ranked.toSorted((a, b) => a.match - b.match).map(({ command }) => command);
 };
 
+const placedAboveTheBox = "absolute inset-x-0 bottom-full z-20 mb-2";
+
 const intoView = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: "nearest" });
 };
@@ -56,16 +58,18 @@ const MenuRows = ({
   readonly typed: string;
   readonly onPick: (command: SlashCommand) => void;
   readonly onPoint: (place: number) => void;
-}) => (
-  <Listbox
-    id={id}
-    aria-label={text("session.slashCommands")}
-    className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72"
-  >
-    {listed.length === 0 ? (
-      <ListboxEmpty role="status">{text("session.slashCommands.noMatch", { typed })}</ListboxEmpty>
-    ) : (
-      listed.map((command, place) => (
+}) =>
+  listed.length === 0 ? (
+    <ListboxEmpty className={placedAboveTheBox}>
+      {text("session.slashCommands.noMatch", { typed })}
+    </ListboxEmpty>
+  ) : (
+    <Listbox
+      id={id}
+      aria-label={text("session.slashCommands")}
+      className={`${placedAboveTheBox} max-h-72`}
+    >
+      {listed.map((command, place) => (
         <ListboxOption
           key={command.name}
           id={`${id}-${place}`}
@@ -74,7 +78,7 @@ const MenuRows = ({
           onClick={() => onPick(command)}
           onPointerMove={() => onPoint(place)}
         >
-          <span className="shrink-0 font-mono text-[13px] text-foreground">
+          <span className="max-w-1/2 shrink-0 truncate font-mono text-[13px] text-foreground">
             {slashed(command.name)}
           </span>
           {command.argumentHint === "" ? null : (
@@ -86,10 +90,9 @@ const MenuRows = ({
             {command.description}
           </span>
         </ListboxOption>
-      ))
-    )}
-  </Listbox>
-);
+      ))}
+    </Listbox>
+  );
 
 /** What the message box takes of the menu: the menu while it is open, and its field's names. */
 export interface SlashMenu {
@@ -174,8 +177,9 @@ export const useSlashMenu = ({
       />
     ),
     field: {
-      "aria-controls": id,
-      ...(picked === undefined ? null : { "aria-activedescendant": `${id}-${active}` }),
+      ...(picked === undefined
+        ? null
+        : { "aria-controls": id, "aria-activedescendant": `${id}-${active}` }),
       "aria-autocomplete": "list",
     },
     onKeyDown,

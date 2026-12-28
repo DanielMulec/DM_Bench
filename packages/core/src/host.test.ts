@@ -687,10 +687,29 @@ describe("the Host", () => {
         ]);
 
         assert.strictEqual(close.code, 4001);
-        assert.strictEqual(connectionVersion, 28);
         assert.include(
           close.reason,
           `connection version ${connectionVersion} and the Client offered dm-bench.27`,
+        );
+      }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 28, which knew no Slash Commands the Harness declares",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.28",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 29);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.28`,
         );
       }),
   );
