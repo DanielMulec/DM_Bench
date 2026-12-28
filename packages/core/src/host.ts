@@ -219,6 +219,7 @@ export const startHost = Effect.fn("startHost")(function* (
         OpenBenchSettings: () => benchSettings.open,
         ChangeBenchSettings: (change) => benchSettings.change(change),
         DeleteSession: ({ sessionId }) => sending.delete(sessionId),
+        OpenChangedTurns: ({ sessionId }) => records.openChangedTurns(sessionId),
         ChangesOfTurn: ({ sessionId, turnId }) => changeLines(sessionId, turnId),
       });
     }),

@@ -13,6 +13,7 @@ export {
   ClipboardListIcon,
   CopyIcon,
   EllipsisIcon,
+  FileDiffIcon,
   FileTextIcon,
   FolderIcon,
   FolderPlusIcon,

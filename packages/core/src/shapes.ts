@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
+import { ChangedTurns } from "./shapes/changed-turns.ts";
 import { HostDescription } from "./shapes/harness-description.ts";
 import { ProjectId, SessionId, SessionItemId, TurnId } from "./shapes/ids.ts";
 import { ListUpdate, SessionRow } from "./shapes/list.ts";
@@ -36,6 +37,12 @@ export {
   PlanAnswer,
   RequestAnswer,
 } from "./shapes/answers.ts";
+export {
+  OpenedByMessage,
+  OpenedByHarness,
+  ChangedTurn,
+  ChangedTurns,
+} from "./shapes/changed-turns.ts";
 export {
   Capability,
   startsWithSlashCommand,
@@ -169,9 +176,10 @@ export {
  * todo list as a kind of Session Item, version 25 a first Snapshot that timed out, and one the
  * Host did not try, as why a Turn lacks one, version 26 stopping one Background Task and all of
  * a Session's, when a Background Task started, and the refusal of a change of the Harness
- * Options while one is open.
+ * Options while one is open, version 27 the Session's Turns that changed files, as a
+ * subscription of its own.
  */
-export const connectionVersion = 26;
+export const connectionVersion = 27;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -305,6 +313,18 @@ export const HostRpcs = RpcGroup.make(
    * before, is no error: nothing is done. No Receipt is kept.
    */
   Rpc.make("DeleteSession", { payload: { sessionId: SessionId } }),
+  /**
+   * The Session's Turns that changed files, each with its number, what started it and its
+   * totals, and whether its newest Turn lacked a Snapshot because the folder is no Git
+   * repository; complete at subscribe and again whenever that changes. It ends with "not
+   * found" when the Session is deleted.
+   */
+  Rpc.make("OpenChangedTurns", {
+    payload: { sessionId: SessionId },
+    success: ChangedTurns,
+    error: SessionNotFound,
+    stream: true,
+  }),
   /**
    * The lines of each file the list of a Turn's changes holds, worked out from the Turn's two
    * Snapshots each time it is asked. A file's lines are cut at 2,000 lines or 100,000

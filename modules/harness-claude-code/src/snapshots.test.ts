@@ -17,7 +17,7 @@ import {
   SessionItemId,
   TurnId,
 } from "@dm-bench/core/shapes";
-import type { SessionUpdate, TurnChangeLines, Turn } from "@dm-bench/core/shapes";
+import type { ChangedTurns, SessionUpdate, TurnChangeLines, Turn } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -1524,9 +1524,45 @@ const sendWaitingForSnapshot = Effect.fnUntraced(function* (
 
 const backgroundCommand = "background-command-finished";
 
+/** Each Turn of the light list: its number, how its message begins or what it came after, and its totals. */
+const listedTurnsOf = (listed: ChangedTurns) =>
+  listed.turns.map((turn) => [
+    turn.number,
+    turn.opening._tag === "OpenedByMessage" ? turn.opening.begins : turn.opening.after,
+    turn.fileCount,
+    turn.added,
+    turn.removed,
+  ]);
+
+/** A Client that follows a Session's Turns that changed files, and what it received so far. */
+const followChangedTurns = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const received = yield* Queue.unbounded<ChangedTurns>();
+  yield* client.OpenChangedTurns({ sessionId }).pipe(
+    Stream.runForEach((listed) => Queue.offer(received, listed)),
+    Effect.forkScoped,
+  );
+  return received;
+});
+
+/** A next Turn of the recording in the Session, which changes the files with `change` once its first Snapshot is there. */
+const nextTurnChanging = Effect.fnUntraced(function* (
+  client: HostClient,
+  follower: Follower,
+  sessionId: SessionId,
+  folder: string,
+  change: () => void,
+) {
+  const count = turnsIn(follower.updates).size;
+  const [message = ""] = recordedMessages(plainTextAnswer);
+  yield* sendWaitingForSnapshot(client, sessionId, folder, message);
+  change();
+  yield* playUntil(follower, (updates) => turnsIn(updates).size === count + 1 && ended(updates));
+  yield* untilAfterSnapshot(follower);
+});
+
 describe("the Snapshots of a Turn the Harness started and of a deleted Session", () => {
   it.effect(
-    "a Turn Claude Code started by itself as a background command ended records two Snapshots and its list",
+    "a Turn Claude Code started by itself as a background command ended records two Snapshots and its list, and is among the Turns that changed files with what it came after",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
@@ -1560,6 +1596,11 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
         assert.strictEqual(started?.snapshots?.after?._tag, "SnapshotTaken");
         assert.deepStrictEqual(listOf(started), [["n.txt", "new", 1, 0]]);
         assert.deepStrictEqual(listOf(turns()[0]), []);
+        const listed = yield* client.OpenChangedTurns({ sessionId }).pipe(Stream.runHead);
+        assert.deepStrictEqual(
+          Option.map(listed, listedTurnsOf),
+          Option.some([[3, "command", 1, 1, 0]]),
+        );
       }),
   );
 
@@ -1827,6 +1868,104 @@ describe("the `git` a capture runs", () => {
         // The test ends the process it made leave the process group.
         assert.isAbove(escaped, 0);
         process.kill(escaped, "SIGKILL");
+      }),
+  );
+});
+
+describe("the Session's Turns that changed files", () => {
+  it.effect(
+    "gives at subscribe every Turn that changed files with its number, how its message begins and its totals, and the whole list again after a Turn that changed files",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        const client = yield* connect(
+          yield* hostOn(
+            yield* throwawayFolder("dm-bench-snapshot-data-"),
+            replayRecording(plainTextAnswer),
+          ),
+        );
+        const sessionId = yield* startSession(client, folder, plainTextAnswer);
+        const follower = yield* follow(client, sessionId);
+        // The recorded message, cut to 50 characters with an ellipsis.
+        const begins = 'Answer in Markdown and use no tools: a heading "Te…';
+        yield* nextTurnChanging(client, follower, sessionId, folder, () =>
+          writeFileSync(join(folder, "n.txt"), "new\nlines\n"),
+        );
+        yield* nextTurnChanging(client, follower, sessionId, folder, () => {});
+
+        const received = yield* followChangedTurns(client, sessionId);
+        const atSubscribe = yield* Queue.take(received);
+        yield* nextTurnChanging(client, follower, sessionId, folder, () => {
+          writeFileSync(join(folder, "a.txt"), "one\n2\nthree\n");
+          rmSync(join(folder, "c.txt"));
+        });
+        let after = yield* Queue.take(received);
+        while (after.turns.length < 2) {
+          after = yield* Queue.take(received);
+        }
+
+        assert.isFalse(atSubscribe.notARepository);
+        assert.deepStrictEqual(listedTurnsOf(atSubscribe), [[1, begins, 1, 2, 0]]);
+        assert.isFalse(after.notARepository);
+        assert.deepStrictEqual(listedTurnsOf(after), [
+          [1, begins, 1, 2, 0],
+          [3, begins, 2, 1, 3],
+        ]);
+        assert.deepStrictEqual(
+          after.turns.map((turn) => turn.id),
+          [...turnsIn(follower.updates).values()].flatMap((turn, at) =>
+            at === 1 ? [] : [turn.id],
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "says so when the Session's newest Turn lacked a Snapshot because the folder is no Git repository, and lists no Turn",
+    () =>
+      Effect.gen(function* () {
+        const plain = yield* throwawayFolder("dm-bench-snapshot-plain-");
+        const { client, sessionId } = yield* turnIn(
+          plain,
+          () => writeFileSync(join(plain, "n.txt"), "new\n"),
+          { listed: false },
+        );
+
+        const listed = yield* client.OpenChangedTurns({ sessionId }).pipe(Stream.runHead);
+
+        assert.deepStrictEqual(
+          Option.map(listed, (list) => [list.notARepository, listedTurnsOf(list)]),
+          Option.some([true, []]),
+        );
+      }),
+  );
+
+  it.effect(
+    "ends with not found when the Session is deleted, and refuses a Session it does not have",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        const { client, sessionId } = yield* turnIn(folder, () =>
+          writeFileSync(join(folder, "n.txt"), "new\n"),
+        );
+        const received = yield* Queue.unbounded<string>();
+        yield* client.OpenChangedTurns({ sessionId }).pipe(
+          Stream.runForEach((listed) => Queue.offer(received, `${listed.turns.length} listed`)),
+          Effect.catch((error) => Queue.offer(received, error._tag)),
+          Effect.forkScoped,
+        );
+        const first = yield* Queue.take(received);
+
+        yield* client.DeleteSession({ sessionId });
+        const last = yield* Queue.take(received);
+        const unknown = yield* client
+          .OpenChangedTurns({ sessionId: SessionId.make(randomUUID()) })
+          .pipe(Stream.runHead, Effect.flip);
+
+        assert.deepStrictEqual(
+          [first, last, unknown._tag],
+          ["1 listed", "SessionNotFound", "SessionNotFound"],
+        );
       }),
   );
 });

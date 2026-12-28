@@ -38,7 +38,7 @@ import { BackgroundDock } from "./background-dock.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { RequestCard } from "./request-card.tsx";
-import { SessionColumns } from "./session-columns.tsx";
+import { openedAt, SessionColumns } from "./session-columns.tsx";
 import { TodoDock } from "./todo-dock.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
@@ -154,7 +154,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
     const [draft, setDraft] = useAtom(atoms.draft);
-    const [panelAt, setPanelAt] = useAtom(atoms.panel);
+    const setPanelAt = useAtomSet(atoms.panel);
     const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
     const [tasksListOpen, setTasksListOpen] = useAtom(atoms.backgroundTasksOpen);
     const stoppingTasks = useAtomValue(atoms.stoppingTasks);
@@ -280,13 +280,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
 
     return (
-      <SessionColumns
-        head={head}
-        at={panelAt}
-        turns={record?.turns ?? []}
-        linesOf={atoms.changeLines}
-        onClose={() => setPanelAt(null)}
-      >
+      <SessionColumns head={head} atoms={atoms} turns={record?.turns ?? []} harness={harness}>
         <MessageScroller
           aria-label={text("session.items")}
           className="flex-1"
@@ -300,9 +294,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               entry={entry}
               harness={harness}
               actions={actions}
-              onShowChanges={(at) =>
-                setPanelAt((was) => ({ ...at, openings: (was?.openings ?? 0) + 1 }))
-              }
+              onShowChanges={(at) => setPanelAt(openedAt(at))}
             />
           ))}
         </MessageScroller>

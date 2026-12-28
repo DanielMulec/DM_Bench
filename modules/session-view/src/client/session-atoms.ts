@@ -218,6 +218,11 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
+  const changedTurns = runtime.atom(
+    Stream.unwrap(
+      Effect.map(connection, ({ client }) => client.OpenChangedTurns({ sessionId: ref.sessionId })),
+    ),
+  );
   const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
   const todoListOpen = Atom.keepAlive(Atom.make(false));
   const backgroundTasksOpen = Atom.keepAlive(Atom.make(false));
@@ -240,6 +245,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     answer,
     settings,
     changeSettings,
+    changedTurns,
     panel,
     todoListOpen,
     backgroundTasksOpen,
@@ -248,8 +254,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 };
 
 /**
- * The atoms of one open Session. `record` and `settings` are followed while the Session is
- * shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
+ * The atoms of one open Session. `record`, `settings` and `changedTurns`, the Session's Turns
+ * that changed files, are followed while the Session is shown; `draft` is kept for the page's life. `pending` holds every message `send` was given on
  * this page, also once the Host saved it; `send` takes a message off it only when
  * `SendMessage` fails or is cut off. `stoppingTasks` holds every Background Task whose stop
  * `stopTask` or `stopAllTasks` asked for on this page, until the request that first asked for

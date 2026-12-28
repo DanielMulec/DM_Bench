@@ -324,6 +324,45 @@ const newestList = (saved: Saved) =>
 const openTasks = (saved: Saved) =>
   saved.items.filter((item) => item.content._tag === "BackgroundTask" && item.closing === null);
 
+const changesControlIn = ({ window }: OpenedWindow) =>
+  window.getByRole("button", { name: text("session.changes.panel"), exact: true });
+
+/**
+ * A Session in a new repository named dm-bench whose two Turns each changed files, played until
+ * the second's list is saved, in a Window of that width.
+ */
+const twoTurnsChanging = async (width = 1440) => {
+  const recording = "second-turn";
+  const folder = await commands.makeRepository(
+    { "scripts/check-records.py": `${lines(40, "check")}\n` },
+    "dm-bench",
+  );
+  const host = await startHost({ recording });
+  const id = await startSession(host, folder, recording);
+  await rename(host, id, "Tests for the scripts and a docs site");
+  const opened = openWindow(await addressOf(host, id), 900, width);
+  const messages = await commands.recordedMessages(recording);
+  const changing: ReadonlyArray<FileChanges> = [
+    { write: { "scripts/check-records.py": `${lines(36, "check")}\n${lines(9, "fixed")}\n` } },
+    {
+      write: {
+        "scripts/tests/test_check_records.py": `${pythonTest}\n${lines(222, "    pass  #")}\n`,
+        "scripts/README.md": `${lines(70, "line")}\n`,
+      },
+    },
+  ];
+  for (const [at, changes] of changing.entries()) {
+    await sendTo(host, id, messages[at] ?? "");
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(2 * at + 1);
+    await commands.changeRepository(folder, changes);
+    await playUntil(host, id, (saved) => (saved.turns[at]?.changes ?? null) !== null);
+  }
+  await expect
+    .element(opened.window.getByRole("region", { name: "2 files changed" }))
+    .toBeVisible();
+  return { host, id, opened };
+};
+
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
     await startHost();
@@ -1038,5 +1077,60 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByRole("region", { name: "2 files changed" }))
       .toBeVisible();
     await shoot(opened, "52-changes-card-after-a-cut");
+  });
+
+  it("the Changes control disabled while the Session has no changes, and enabled once a Turn changed files", async () => {
+    const recording = "plain-text-answer";
+    const folder = await commands.makeRepository(
+      { "scripts/check-records.py": `${lines(40, "check")}\n` },
+      "dm-bench",
+    );
+    const host = await startHost({ recording });
+    const id = await startSession(host, folder, recording);
+    await rename(host, id, "Tests for the scripts and a docs site");
+    const opened = openWindow(await addressOf(host, id));
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+    await commands.changeRepository(folder, {
+      write: {
+        "scripts/tests/test_check_records.py": `${pythonTest}\n${lines(222, "    pass  #")}\n`,
+        "scripts/README.md": `${lines(70, "line")}\n`,
+      },
+    });
+    await playUntil(host, id, (saved) =>
+      saved.items.some((item) => item.content._tag === "AnswerText" && item.closing === null),
+    );
+    const control = changesControlIn(opened);
+    await expect.element(control).toBeDisabled();
+    await shoot(opened, "58-changes-control-disabled");
+    await playUntil(host, id, (saved) => (saved.turns[0]?.changes ?? null) !== null);
+    await expect.element(control).toBeEnabled();
+    await shoot(opened, "59-changes-control-enabled");
+    await control.click();
+    const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
+    await expect
+      .element(panel.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
+      .toBeVisible();
+    await userEvent.unhover(panel);
+    await shoot(opened, "60-changes-control-pressed");
+  });
+
+  it("the pick of Turns open in the diff panel's head, and the panel as a sheet in a narrow Window", async () => {
+    const wide = await twoTurnsChanging();
+    await changesControlIn(wide.opened).click();
+    const pick = wide.opened.window.getByRole("combobox", { name: text("session.changes.turn") });
+    await pick.click();
+    await expect.element(wide.opened.window.getByRole("option").first()).toBeVisible();
+    await shoot(wide.opened, "61-turn-pick-open");
+    await commands.endHosts();
+
+    const narrow = await twoTurnsChanging(1000);
+    await changesControlIn(narrow.opened).click();
+    const sheet = narrow.opened.window.getByRole("dialog", { name: text("session.changes.panel") });
+    await expect
+      .element(sheet.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
+      .toBeVisible();
+    await userEvent.unhover(sheet);
+    await shoot(narrow.opened, "62-changes-sheet");
   });
 });

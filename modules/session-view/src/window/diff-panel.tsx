@@ -1,6 +1,12 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { text } from "@dm-bench/core/texts";
-import type { FileLines, TurnChanges } from "@dm-bench/core/shapes";
+import type {
+  ChangedTurn,
+  FileLines,
+  HarnessDescription,
+  TurnChanges,
+  TurnId,
+} from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
 import { XIcon } from "@dm-bench/ui/icons";
@@ -9,6 +15,7 @@ import type { Atom } from "effect/reactivity";
 
 import type { PanelAt, SessionAtoms } from "../client.ts";
 import { DiffPanelFile } from "./diff-panel-file.tsx";
+import { TurnPick } from "./turn-pick.tsx";
 
 export type ChangeLinesAtom = ReturnType<SessionAtoms["changeLines"]>;
 
@@ -94,19 +101,27 @@ const PanelBody = ({
 };
 
 /**
- * The diff panel: its head, which reads "Changes" and closes it, over one part per file the
- * Turn changed, each with the lines the Host answers for it. It sits behind a fault boundary
- * of its own (ADR 0031), whose "Close" closes it.
+ * The diff panel: its head, which reads "Changes", picks another of the Session's Turns that
+ * changed files and closes it, over one part per file the Turn changed, each with the lines
+ * the Host answers for it. It sits behind a fault boundary of its own (ADR 0031), whose
+ * "Close" closes it.
  */
 export const DiffPanel = ({
   at,
   changes,
   lines,
+  turns,
+  harness,
+  onPick,
   onClose,
 }: {
   readonly at: PanelAt;
   readonly changes: TurnChanges;
   readonly lines: ChangeLinesAtom;
+  /** The Session's Turns that changed files, which the pick lists. */
+  readonly turns: ReadonlyArray<ChangedTurn>;
+  readonly harness: HarnessDescription | null;
+  readonly onPick: (turn: TurnId) => void;
   readonly onClose: () => void;
 }) => (
   <ErrorBoundary
@@ -119,7 +134,10 @@ export const DiffPanel = ({
   >
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-4">
-        <h2 className="text-sm font-medium">{text("session.changes.panel")}</h2>
+        <h2 className="shrink-0 text-sm font-medium">{text("session.changes.panel")}</h2>
+        {turns.length === 0 ? null : (
+          <TurnPick turns={turns} at={at.turnId} harness={harness} onPick={onPick} />
+        )}
         <Button
           variant="ghost"
           size="icon-sm"

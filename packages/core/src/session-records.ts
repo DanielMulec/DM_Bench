@@ -5,6 +5,7 @@ import { Projects } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
 import { SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
 import type {
+  ChangedTurns,
   SessionChange,
   SessionItem,
   SessionItemId,
@@ -15,6 +16,7 @@ import type {
   TurnChanges,
   TurnId,
 } from "./shapes.ts";
+import { changedTurnsStatements, sameChangedTurns } from "./session-records/changed-turns.ts";
 import { ItemIdTaken } from "./session-records/changes.ts";
 import type { Changes, ConversationWrite, ItemWrite } from "./session-records/changes.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
@@ -74,6 +76,13 @@ export class SessionRecords extends Context.Service<
      * the later changes, and none of those is one the whole Session already holds.
      */
     readonly open: (sessionId: SessionId) => Stream.Stream<SessionUpdate, SessionNotFound>;
+    /**
+     * The Session's Turns that changed files as saved, then again after each saved change that
+     * changes them, until the Session is deleted, which ends it with "not found".
+     */
+    readonly openChangedTurns: (
+      sessionId: SessionId,
+    ) => Stream.Stream<ChangedTurns, SessionNotFound>;
     /**
      * Removes the Session in one save, with its Session Items, its Turns, its Harness
      * Conversations and its picks, and leaves a marker with its id and when it was deleted;
@@ -156,6 +165,7 @@ export class SessionRecords extends Context.Service<
       const savesInOrder = yield* Semaphore.make(1);
       const statements = recordStatements(sql);
       const leftOpen = leftOpenStatements(sql, statements);
+      const { changedTurnsOf } = changedTurnsStatements(sql, statements);
 
       const rowChangeBeforeWriting = Effect.fnUntraced(function* (
         sessionId: SessionId,
@@ -339,6 +349,42 @@ export class SessionRecords extends Context.Service<
           }),
         );
 
+      const listedTurns = (sessionId: SessionId) =>
+        savesInOrder.withPermit(
+          Effect.flatMap(
+            changedTurnsOf(sessionId),
+            Option.match({
+              onNone: () => Effect.fail(new SessionNotFound({ sessionId })),
+              onSome: Effect.succeed,
+            }),
+          ),
+        );
+
+      const openChangedTurns = (
+        sessionId: SessionId,
+      ): Stream.Stream<ChangedTurns, SessionNotFound> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(published);
+            const first = yield* listedTurns(sessionId);
+            const later = Stream.fromSubscription(subscription).pipe(
+              Stream.filter(
+                (entry) =>
+                  entry.sessionId === sessionId &&
+                  (entry._tag === "Gone" || entry.change.turns.length > 0),
+              ),
+              Stream.mapEffect((entry) =>
+                entry._tag === "Gone"
+                  ? Effect.fail(new SessionNotFound({ sessionId }))
+                  : listedTurns(sessionId),
+              ),
+            );
+            return Stream.concat(Stream.succeed(first), later).pipe(
+              Stream.changesWith(sameChangedTurns),
+            );
+          }),
+        );
+
       const closeLeftOpen = Effect.gen(function* () {
         if ((yield* leftOpen.sessionRecordTables()).length < 2) {
           return;
@@ -391,6 +437,7 @@ export class SessionRecords extends Context.Service<
       return SessionRecords.of({
         save,
         open,
+        openChangedTurns,
         conversationOf,
         conversationNameOf,
         keepNameWritten,

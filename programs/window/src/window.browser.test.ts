@@ -39,6 +39,7 @@ declare module "vite-plus/test/browser" {
       hostId?: string,
     ) => Promise<{ readonly dataFolder: string; readonly hostId: string }>;
     makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
+    makeFolder: (files: Readonly<Record<string, string>>) => Promise<string>;
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
     snapshotsIn: (folder: string) => Promise<number>;
     removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
@@ -195,12 +196,12 @@ afterEach(async () => {
 // the one open, or beside it, as a second window of the same Host, which shares its browser
 // storage. A page loaded beside follows the Shell in place of the first one until that loads
 // again.
-const openWindow = (address = "", height = 600, { beside = false } = {}) => {
+const openWindow = (address = "", height = 600, { beside = false, width = "100%" } = {}) => {
   const frame = document.createElement("iframe");
   const testid = beside ? "window-beside" : "window";
   frame.src = `${windowPagePath}${address}`;
   frame.dataset["testid"] = testid;
-  frame.style.width = "100%";
+  frame.style.width = width;
   frame.style.height = `${height}px`;
   if (beside) {
     document.body.append(frame);
@@ -3840,12 +3841,16 @@ describe("the switch for notifications", () => {
  * of the recording changes the files as `changes` says once its first Snapshot is taken, and
  * plays on until the list of its changes is saved.
  */
-const turnChangingFiles = async (files: Readonly<Record<string, string>>, changes: FileChanges) => {
+const turnChangingFiles = async (
+  files: Readonly<Record<string, string>>,
+  changes: FileChanges,
+  { width = "100%" } = {},
+) => {
   const folder = await commands.makeRepository(files);
   const host = await startHost();
   const [session] = await startSessions(host, [folder]);
   const sessionId = () => session?.id ?? SessionId.make("");
-  const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900);
+  const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900, { width });
   await expect.element(messageBoxIn(opened.window)).toBeVisible();
   await setAsRecorded(host, sessionId(), opened.window);
   await sendIn(opened.window, await commands.recordedMessage());
@@ -3853,7 +3858,7 @@ const turnChangingFiles = async (files: Readonly<Record<string, string>>, change
   await commands.changeRepository(folder, changes);
   const playUntil = playUntilIn(host, sessionId);
   await playUntil((saved) => (saved.turns[0]?.changes ?? null) !== null);
-  return { ...opened, folder, host, playUntil };
+  return { ...opened, folder, host, playUntil, sessionId };
 };
 
 const changesCardIn = (window: FrameLocator, files: string | RegExp) =>
@@ -4137,6 +4142,198 @@ describe("the diff panel", () => {
 
     expect(panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
     expect(panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
+  });
+});
+
+// The "Changes" control at the right end of the Session's head.
+const changesControlIn = (window: FrameLocator) =>
+  window.getByRole("button", { name: text("session.changes.panel"), exact: true });
+
+const turnPickIn = (window: FrameLocator) =>
+  window.getByRole("combobox", { name: text("session.changes.turn") });
+
+const sheetIn = (window: FrameLocator) =>
+  window.getByRole("dialog", { name: text("session.changes.panel") });
+
+// A message as the pick shows how it begins: cut to 50 characters with an ellipsis.
+const turnLabel = (number: number, message: string) => {
+  const collapsed = message.replaceAll(/\s+/gu, " ").trim();
+  return text("session.changes.turnBegins", {
+    number: String(number),
+    begins: collapsed.length <= 50 ? collapsed : `${collapsed.slice(0, 50).trimEnd()}…`,
+  });
+};
+
+// The recording of two Turns, each answering its own message.
+const secondTurn = "second-turn";
+
+/**
+ * A Session in a repository whose first Turn changes `a.txt` and whose second changes `b.txt`
+ * and `c.txt`, both played until their lists are saved, with the two messages.
+ */
+const twoTurnsChangingFiles = async ({ width = "100%" } = {}) => {
+  const folder = await commands.makeRepository({ "a.txt": "a\n" });
+  const host = await startHost({ recording: secondTurn });
+  const [session] = await startSessions(host, [folder]);
+  const sessionId = () => session?.id ?? SessionId.make("");
+  const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900, { width });
+  await expect.element(messageBoxIn(opened.window)).toBeVisible();
+  await setAsRecorded(host, sessionId(), opened.window, secondTurn);
+  const messages = await commands.recordedMessages(secondTurn);
+  const playUntil = playUntilIn(host, sessionId);
+  const changing: ReadonlyArray<FileChanges> = [
+    { write: { "a.txt": "a\nb\n" } },
+    { write: { "b.txt": "b\n", "c.txt": "c\n" } },
+  ];
+  for (const [at, changes] of changing.entries()) {
+    await sendIn(opened.window, messages[at] ?? "");
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(2 * at + 1);
+    await commands.changeRepository(folder, changes);
+    await playUntil((saved) => (saved.turns[at]?.changes ?? null) !== null);
+  }
+  await expect.element(changesCardIn(opened.window, "2 files changed")).toBeVisible();
+  return { ...opened, folder, host, sessionId, messages };
+};
+
+describe("the Changes control and the pick of Turns", () => {
+  it("the control at the right end of the Session's head opens the panel at the newest Turn that changed files with every part open, shows as pressed, and closes it on the next click", async () => {
+    const { all, messages, window } = await twoTurnsChangingFiles();
+    const control = changesControlIn(window);
+    await expect.element(control).toBeEnabled();
+    await expect.element(control).toHaveAttribute("aria-pressed", "false");
+    // It stands in the Session's head, at its right end.
+    const box = control.element().getBoundingClientRect();
+    const head = all("header")[0]?.parentElement?.parentElement?.getBoundingClientRect();
+    expect([box.top >= 0, box.bottom <= 48, (head?.right ?? 0) - box.right]).toEqual([
+      true,
+      true,
+      16,
+    ]);
+
+    await control.click();
+
+    await expect.element(panelIn(window)).toBeVisible();
+    await expect.poll(() => panelPartsOf(all)).toEqual(["b.txt true", "c.txt true"]);
+    await expect.element(control).toHaveAttribute("aria-pressed", "true");
+    await expect.element(turnPickIn(window)).toHaveTextContent(turnLabel(2, messages[1] ?? ""));
+
+    await control.click();
+
+    await expect.poll(() => panelIn(window).query()).toBeNull();
+    await expect.element(control).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("the control is disabled in a Session without changes, and disabled with its reason on hover in a folder that is no Git repository", async () => {
+    const { window: unchanged } = await turnChangingFiles({ "a.txt": "a\n" }, {});
+    await expect.element(answerIn(unchanged)).toBeVisible();
+    await expect.element(changesControlIn(unchanged)).toBeDisabled();
+    await expect.element(changesControlIn(unchanged)).not.toHaveAttribute("aria-description");
+
+    const folder = await commands.makeFolder({ "a.txt": "a\n" });
+    const host = await startHost();
+    const [session] = await startSessions(host, [folder]);
+    const sessionId = () => session?.id ?? SessionId.make("");
+    const { window } = openWindow(addressOf(await hostIdOf(host), sessionId()), 900);
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await setAsRecorded(host, sessionId(), window);
+    await sendIn(window, await commands.recordedMessage());
+    await commands.changeRepository(folder, { write: { "a.txt": "a\nb\n" } });
+    await playUntilIn(
+      host,
+      sessionId,
+    )((saved) => saved.turns[0]?.end !== null && saved.turns.length === 1);
+
+    const reason = text("session.changes.noRepository");
+    await expect.element(changesControlIn(window)).toHaveAccessibleDescription(reason);
+    await expect.element(changesControlIn(window)).toBeDisabled();
+    // The reason shows on hover as the title of what holds the control, which takes the pointer
+    // while the disabled control does not.
+    expect(changesControlIn(window).element().parentElement?.getAttribute("title")).toBe(reason);
+  });
+
+  it("another Turn picked in the panel shows that Turn's files, with every part open", async () => {
+    const { all, messages, window } = await twoTurnsChangingFiles();
+    await changesCardIn(window, "2 files changed")
+      .getByRole("button", { name: /^c\.txt/u })
+      .click();
+    await expect.poll(() => panelPartsOf(all)).toEqual(["c.txt true", "b.txt false"]);
+
+    await turnPickIn(window).click();
+    const options = window.getByRole("option");
+    await expect
+      .poll(() => options.elements().map((option) => option.textContent))
+      .toEqual([turnLabel(1, messages[0] ?? ""), turnLabel(2, messages[1] ?? "")]);
+    await window.getByRole("option", { name: turnLabel(1, messages[0] ?? "") }).click();
+
+    await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
+    await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
+    await expect.element(turnPickIn(window)).toHaveTextContent(turnLabel(1, messages[0] ?? ""));
+  });
+
+  it("in a Window narrower than 1,100 pixels the panel opens as a sheet over the main area and closes from its control, and is a column again in a wider one", async () => {
+    const { all, window } = await twoTurnsChangingFiles({ width: "900px" });
+
+    await changesControlIn(window).click();
+
+    await expect.element(sheetIn(window)).toBeVisible();
+    expect(panelIn(window).query()).toBeNull();
+    await expect
+      .poll(() =>
+        all("[role=dialog] [data-file]").map(
+          (part) =>
+            `${part.getAttribute("data-file")} ${part.querySelector("button")?.getAttribute("aria-expanded")}`,
+        ),
+      )
+      .toEqual(["b.txt true", "c.txt true"]);
+    // Once it has slid in, it covers the main area from the Window's right edge, top to bottom.
+    await expect
+      .poll(() => {
+        const sheet = all("[role=dialog]")[0]?.getBoundingClientRect();
+        const main = all("main")[0]?.getBoundingClientRect();
+        return [
+          sheet?.right,
+          (sheet?.left ?? Infinity) <= (main?.left ?? 0),
+          sheet?.top,
+          sheet?.bottom,
+        ];
+      })
+      .toEqual([900, true, 0, 900]);
+
+    await sheetIn(window)
+      .getByRole("button", { name: text("session.changes.close") })
+      .click();
+
+    await expect.poll(() => sheetIn(window).query()).toBeNull();
+    await expect.element(changesControlIn(window)).toHaveAttribute("aria-pressed", "false");
+    await changesCardIn(window, "2 files changed")
+      .getByRole("button", { name: text("session.changes.show") })
+      .click();
+    await expect.element(sheetIn(window)).toBeVisible();
+    const frame = document.querySelector<HTMLIFrameElement>("iframe");
+    if (frame !== null) {
+      frame.style.width = "1200px";
+    }
+    await expect.element(panelIn(window)).toBeVisible();
+    await expect.poll(() => sheetIn(window).query()).toBeNull();
+  });
+
+  it("keeps the panel's Turn and file per Session across a switch to another Session and back", async () => {
+    const { address, all, folder, host, sessionId, window } = await twoTurnsChangingFiles();
+    await startSessions(host, [site]);
+    await changesCardIn(window, "1 file changed")
+      .getByRole("button", { name: /^a\.txt/u })
+      .click();
+    await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
+
+    await rowOfProject(window, "site").click();
+    await expect.poll(() => sessionIdIn(address())).not.toBe(sessionId());
+    await expect.poll(() => panelIn(window).query()).toBeNull();
+    await expect.element(changesControlIn(window)).toBeDisabled();
+    await rowOfProject(window, folder.split("/").at(-1) ?? "").click();
+
+    await expect.poll(() => sessionIdIn(address())).toBe(sessionId());
+    await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
+    await expect.element(changesControlIn(window)).toHaveAttribute("aria-pressed", "true");
   });
 });
 

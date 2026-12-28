@@ -102,6 +102,14 @@ const makeRepository = (files: Readonly<Record<string, string>>, name?: string):
   return folder;
 };
 
+/** A new throwaway folder that is no Git repository, with the files written in it. */
+const makeFolder = (files: Readonly<Record<string, string>>): string => {
+  const folder = mkdtempSync(join(tmpdir(), "dm-bench-window-folder-"));
+  made.add(folder);
+  apply(folder, { write: files });
+  return folder;
+};
+
 const refuseOtherFolder = (folder: string) => {
   if (!made.has(folder)) {
     throw new Error(`${folder} is no throwaway repository of these tests.`);
@@ -156,7 +164,7 @@ const restoreSnapshots = (folder: string, refs: ReadonlyArray<readonly [string, 
   });
 };
 
-/** Removes every repository this file made. */
+/** Removes every repository and folder this file made. */
 export const endRepositories = (): void => {
   for (const folder of made) {
     rmSync(folder, { recursive: true, force: true });
@@ -169,6 +177,7 @@ export const endRepositories = (): void => {
 export const repositoryCommands = {
   makeRepository: (_context: unknown, files: Readonly<Record<string, string>>, name?: string) =>
     makeRepository(files, name),
+  makeFolder: (_context: unknown, files: Readonly<Record<string, string>>) => makeFolder(files),
   changeRepository: (_context: unknown, folder: string, changes: FileChanges) => {
     refuseOtherFolder(folder);
     apply(folder, changes);
