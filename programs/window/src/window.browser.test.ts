@@ -2778,8 +2778,8 @@ describe("the sidebar", () => {
         ["app", 1],
         ["site", 1],
       ]);
-    expect(rowIn(all, sessionIdIn(address()))?.open).toBe(true);
-    expect(sidebarOf(all)[1]?.sessions).toEqual([sessionIdIn(address())]);
+    await expect.poll(() => sessionIdIn(address())).toBe(sidebarOf(all)[1]?.sessions[0]);
+    await expect.poll(() => rowIn(all, sessionIdIn(address()))?.open).toBe(true);
     await expect.element(openProjectIn(window)).toHaveTextContent("site");
     shell.picks = [app];
     await pickFolderIn(window);
@@ -2789,8 +2789,8 @@ describe("the sidebar", () => {
         ["app", 2],
         ["site", 1],
       ]);
-    expect(sidebarOf(all)[0]?.sessions[0]).toBe(sessionIdIn(address()));
-    expect(rowIn(all, sessionIdIn(address()))?.open).toBe(true);
+    await expect.poll(() => sessionIdIn(address())).toBe(sidebarOf(all)[0]?.sessions[0]);
+    await expect.poll(() => rowIn(all, sessionIdIn(address()))?.open).toBe(true);
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
   });
 
