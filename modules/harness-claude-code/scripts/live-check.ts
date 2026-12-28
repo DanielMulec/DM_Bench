@@ -19,6 +19,15 @@ import {
 } from "./journey.ts";
 import type { JourneyOptions } from "./journey-types.ts";
 import { backgroundChecks, backgroundCommand } from "./live-checks/background.ts";
+import {
+  backgroundSubagent,
+  backgroundSubagentChecks,
+  backgroundSubagentOptions,
+  workflowRun,
+  workflowRunChecks,
+  workflowRunOptions,
+  workflowRunSeen,
+} from "./live-checks/background-subagents.ts";
 import { processChecks } from "./live-checks/check.ts";
 import type { Check } from "./live-checks/check.ts";
 import {
@@ -126,6 +135,10 @@ const program = Effect.gen(function* () {
       awaitBackground: true,
     }),
   );
+  const subagent = yield* Effect.scoped(
+    liveJourney(agentSdk, backgroundSubagent, backgroundSubagentOptions),
+  );
+  const workflow = yield* Effect.scoped(liveJourney(agentSdk, workflowRun, workflowRunOptions));
   const stopEntries: Array<Entry> = [];
   const stoppedTasks = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, stopEntries), taskStops, taskStopOptions),
@@ -182,6 +195,14 @@ const program = Effect.gen(function* () {
       backgroundChecks(background),
     )),
     ...(yield* report(
+      "A subagent in the background that outlives its Turn, asks while no Turn runs, and reports back:",
+      backgroundSubagentChecks(subagent),
+    )),
+    ...(yield* report(
+      "A workflow run through the Agent SDK's Workflow tool:",
+      workflowRunChecks(workflow),
+    )),
+    ...(yield* report(
       "Two commands in the background stopped one by one, and the Permission Mode changed between two Turns while they ran:",
       taskStopChecks(stoppedTasks, stopEntries),
     )),
@@ -219,6 +240,7 @@ const program = Effect.gen(function* () {
     )),
   ];
   yield* titleCost(titled, titleEntries);
+  yield* Console.log(`What the workflow run did: ${JSON.stringify(workflowRunSeen(workflow))}`);
   yield* tellWhatToRemove({ plans: plansLeft, taskLists: taskListsLeft });
   for (const left of stoppedTurn.leftAfterTurnStop) {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);
@@ -236,6 +258,10 @@ const program = Effect.gen(function* () {
     ...sentInto.leftAfterStop,
     ...background.leftAfterBackground,
     ...background.leftAfterStop,
+    ...subagent.leftAfterBackground,
+    ...subagent.leftAfterStop,
+    ...workflow.leftAfterBackground,
+    ...workflow.leftAfterStop,
     ...stoppedTasks.leftAfterBackground,
     ...stoppedTasks.leftAfterStop,
     ...atOnce.leftAfterStop,

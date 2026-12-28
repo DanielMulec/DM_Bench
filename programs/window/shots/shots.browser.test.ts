@@ -1146,4 +1146,92 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(onPhone);
     await shoot(phone.opened, "63-changes-sheet-phone");
   });
+
+  it("a subagent in the background: open with its own rows while no Turn runs, its permission card then, and the Turn after it", async () => {
+    const recording = "background-subagent-request";
+    const { host, id, opened } = await oneSession(recording, "Write a file after a sleep");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, turnEnded);
+    const taskRow = opened.window
+      .getByRole("region", { name: text("session.items") })
+      .getByRole("button", { name: /^Sleep then write a\.txt/u });
+    await taskRow.click();
+    await playUntil(host, id, (saved) =>
+      saved.items.some(
+        (item) =>
+          item.subagent !== null &&
+          item.content._tag === "ToolCall" &&
+          item.content.tool === "Bash",
+      ),
+    );
+    await expect.element(opened.window.getByText("sleep 6", { exact: true })).toBeVisible();
+    await userEvent.unhover(taskRow);
+    await shoot(opened, "58-background-subagent-running-open");
+    await playUntil(host, id, requestWaiting);
+    await expect
+      .element(
+        requestCard(opened).getByText(text("session.subagent", { task: "Sleep then write a.txt" })),
+      )
+      .toBeVisible();
+    await shoot(opened, "59-background-subagent-request-no-turn-running");
+    await answerEach(
+      host,
+      id,
+      new Allow({}),
+      (saved) => saved.turns.length === 2 && turnEnded(saved),
+    );
+    await expect
+      .element(opened.window.getByText(/^A subagent reported back\. Worked for/u))
+      .toBeVisible();
+    await expect.element(opened.window.getByText("written", { exact: true })).toBeVisible();
+    await userEvent.unhover(taskRow);
+    await shoot(opened, "60-background-subagent-reported-back-open");
+  });
+
+  it("a subagent, a watch and a workflow run in the background: their rows running, and the list with each kind", async () => {
+    const recording = "background-tasks-of-each-kind-stopped";
+    const { host, id, opened } = await oneSession(recording, "A subagent, a watch and a workflow");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, (saved) => turnEnded(saved) && openTasks(saved).length === 3);
+    await expect.element(opened.window.getByText(/^Workflow run/u)).toBeVisible();
+    await shoot(opened, "61-background-tasks-of-each-kind-running");
+    const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
+    const line = dock.getByRole("button").first();
+    await line.click();
+    await expect.element(line).toHaveAttribute("aria-expanded", "true");
+    await userEvent.unhover(line);
+    await shoot(opened, "62-background-tasks-of-each-kind-open");
+  });
+
+  it("a watch and a workflow run that ended, each with the Turn after it", async () => {
+    const watching = "background-watch-and-commands";
+    const watched = await oneSession(watching, "Two sleeps and a watch");
+    await sendTo(watched.host, watched.id, await commands.recordedMessage(watching));
+    await playUntil(
+      watched.host,
+      watched.id,
+      (saved) => saved.turns.length === 4 && turnEnded(saved),
+    );
+    await expect
+      .element(watched.opened.window.getByText(/^A watch reported back\. Worked for/u))
+      .toBeVisible();
+    await shoot(watched.opened, "63-background-watch-reported-back");
+    await commands.endHosts();
+    const running = "background-workflow-run";
+    const { host, id, opened } = await oneSession(running, "A workflow of one small agent");
+    await sendTo(host, id, await commands.recordedMessage(running));
+    await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await expect
+      .element(opened.window.getByText(/^A workflow run reported back\. Worked for/u))
+      .toBeVisible();
+    const taskRow = opened.window
+      .getByRole("region", { name: text("session.items") })
+      .getByRole("button", { name: /^One small agent/u });
+    await taskRow.click();
+    await expect
+      .element(opened.window.getByText('Dynamic workflow "One small agent" completed'))
+      .toBeVisible();
+    await userEvent.unhover(taskRow);
+    await shoot(opened, "64-background-workflow-run-reported-back-open");
+  });
 });

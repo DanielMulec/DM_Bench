@@ -234,8 +234,9 @@ export class BackgroundTasks {
     if (seen === undefined) {
       return [];
     }
+    const summary = message.summary === seen.content.title ? undefined : message.summary;
     seen.content = changed(seen.content, {
-      activity: message.summary ?? message.description,
+      activity: summary ?? message.description,
       endLine: seen.content.endLine,
       ranForMillis: seen.content.ranForMillis,
     });

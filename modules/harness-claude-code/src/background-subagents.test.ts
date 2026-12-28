@@ -342,7 +342,50 @@ const bothCommandsEndingAtOnce: PlaybackOptions = {
   },
 };
 
+/** The recording with the watch marked by Claude Code as no activity of its own (`ambient`). */
+const withTheWatchAmbient: PlaybackOptions = {
+  edit: (lines) => {
+    const [, , watch = ""] = recordedTaskIds(watchAndCommands);
+    return lines.map((line): Played => {
+      if (!("out" in line) || line.out.type !== "system") {
+        return line;
+      }
+      if (line.out.subtype === "task_started" && line.out.task_id === watch) {
+        return { ...line, out: { ...line.out, ambient: true } };
+      }
+      if (line.out.subtype === "background_tasks_changed") {
+        const tasks = line.out.tasks.map((task) =>
+          task.task_id === watch ? { ...task, ambient: true } : task,
+        );
+        return { ...line, out: { ...line.out, tasks } };
+      }
+      return line;
+    });
+  },
+};
+
 describe("a watch, a workflow run and commands in the background in the Claude Code Harness Adapter", () => {
+  it.effect(
+    "a task Claude Code marks as no activity of its own is not reported, and its tool call stays a tool call",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(watchAndCommands, withTheWatchAmbient);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client, watchAndCommands);
+        yield* sendTheFirst(client, sessionId, watchAndCommands);
+        const held = yield* playUntil(client, sessionId, turnsEnded(4));
+
+        assert.deepStrictEqual(
+          tasksIn(held).map((task) => taskOf(task).kind),
+          ["command", "command"],
+        );
+        assert.strictEqual(
+          held.items.find((item) => toolOf(item) === "Monitor")?.closing,
+          "completed",
+        );
+      }),
+  );
+
   it.effect(
     "a watch is reported as a watch and a command as a command, by the tool call that started each, and the Turn after the watch's end names it",
     () =>

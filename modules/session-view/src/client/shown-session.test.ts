@@ -26,7 +26,7 @@ import type { ItemContent } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { shownSession, waitingRequests } from "./shown-session.ts";
+import { openTaskOf, shownSession, waitingRequests } from "./shown-session.ts";
 
 const turnId = TurnId.make("a-turn");
 const turn = (ended: boolean) =>
@@ -113,6 +113,27 @@ const startedTask = (closing: SessionItem["closing"]) =>
       toolCall: SessionItemId.make("the-bash"),
       activity: null,
       endLine: null,
+      ranForMillis: null,
+      startedAt: null,
+    }),
+  });
+
+// A subagent in the background that the tool call `the-agent` started.
+const backgroundSubagent = (closing: SessionItem["closing"]) =>
+  new SessionItem({
+    id: SessionItemId.make("the-subagent-task"),
+    rawId: "a-task",
+    turnId,
+    closing,
+    position: 2,
+    subagent: null,
+    content: new BackgroundTask({
+      kind: "subagent",
+      title: "Write a file",
+      asked: "Write a.txt",
+      toolCall: SessionItemId.make("the-agent"),
+      activity: null,
+      endLine: closing === null ? null : "written",
       ranForMillis: null,
       startedAt: null,
     }),
@@ -357,5 +378,54 @@ describe("what the session view shows", () => {
     expect(
       withMessage[2]?._tag === "Turn" ? withMessage[2].work.map((row) => row.item.id) : [],
     ).toEqual(["sent-into-it"]);
+  });
+
+  it("shows a background subagent's own rows on its task's card, running and once its Turn ended, its report once only, and names its task for a request it opened", () => {
+    const ofTheSubagent = new ItemSubagent({ id: SessionItemId.make("the-agent"), parent: null });
+    const write = item(
+      "the-write",
+      4,
+      new ToolCall({ tool: "Write", asked: "a.txt", result: null, refused: false }),
+      ofTheSubagent,
+    );
+    const report = item("the-report", 5, new AnswerText({ text: "written" }), ofTheSubagent);
+    const open = permission("the-request", 6, "the-write");
+    const asked = SessionItem.make({
+      id: open.id,
+      rawId: open.rawId,
+      turnId: open.turnId,
+      closing: open.closing,
+      position: open.position,
+      subagent: ofTheSubagent,
+      content: open.content,
+    });
+    const shownOf = (closing: SessionItem["closing"], ended: boolean) => {
+      const items = [message, agent, backgroundSubagent(closing), answer, write, report];
+      const [, shown] = shownSession({ newestChange: 6, items, turns: [turn(ended)] }, []);
+      if (shown?._tag !== "Turn") {
+        return undefined;
+      }
+      const onTheCard = ended
+        ? shown.kept.find((kept) => kept.item.id === "the-subagent-task")?.rows
+        : shown.work.find((row) => row.item.id === "the-subagent-task")?.subagent;
+      return {
+        work: shown.work.map((row) => row.item.id),
+        onTheCard: onTheCard?.map((row) => row.item.id),
+      };
+    };
+    const record = {
+      newestChange: 6,
+      items: [message, agent, backgroundSubagent(null), write, asked],
+      turns: [turn(true)],
+    };
+
+    expect(shownOf(null, false)).toEqual({
+      work: ["the-subagent-task", "the-answer"],
+      onTheCard: ["the-write", "the-report"],
+    });
+    expect(shownOf(null, true)).toEqual({ work: [], onTheCard: ["the-write", "the-report"] });
+    expect(shownOf("completed", true)).toEqual({ work: [], onTheCard: ["the-write"] });
+    expect(openTaskOf(record, asked)?.item.id).toBe("the-subagent-task");
+    expect(openTaskOf(record, permission("another-request", 7, "the-write"))).toBeUndefined();
   });
 });
