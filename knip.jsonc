@@ -7,6 +7,8 @@
   "includeEntryExports": true,
   // An entry or an exception that knip no longer needs fails the check too.
   "treatConfigHintsAsErrors": true,
+  // A tool of macOS itself, which knip does not know.
+  "ignoreBinaries": ["iconutil"],
   "ignoreIssues": {
     // pi calls the default export of each extension it loads. knip ignores an issue by file
     // and kind only, so this covers every export of these files, which hold that one alone.

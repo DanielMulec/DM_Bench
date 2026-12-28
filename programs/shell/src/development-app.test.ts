@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   statSync,
@@ -18,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { iconSources, writeAppIcon } from "./app-icon.ts";
 import { developmentApp, developmentAppIdentity } from "./development-app.ts";
 
 describe("the Development Copy's identity", () => {
@@ -59,6 +61,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
   let source = "";
   let electron = "";
   let cache = "";
+  let icon = "";
   const checkout = "/Users/someone/Projekte/DM_Bench-wt-test";
 
   // A stand-in for Electron.app as the electron package downloads it, with an executable
@@ -68,6 +71,8 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     source = join(folder, "Electron.app");
     electron = join(source, "Contents", "MacOS", "Electron");
     cache = join(folder, "cache");
+    icon = join(folder, "development.svg");
+    copyFileSync(iconSources.development, icon);
     mkdirSync(join(source, "Contents", "MacOS"), { recursive: true });
     mkdirSync(join(source, "Contents", "Resources", "A"), { recursive: true });
     writeFileSync(join(source, "Contents", "Resources", "A", "file.txt"), "a resource\n");
@@ -90,7 +95,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     rmSync(folder, { recursive: true, force: true });
   });
 
-  const start = () => developmentApp({ electron, checkout, cache });
+  const start = () => developmentApp({ electron, checkout, icon, cache });
 
   it("is a signed copy with the Development Copy's own bundle id, which is what macOS asks to notify for", () => {
     const executable = start();
@@ -109,6 +114,34 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     expect(readlinkSync(join(bundle, "Contents", "Resources", "Current"))).toBe("A");
     expect(plistValue(join(source, "Contents", "Info.plist"), "CFBundleIdentifier")).toBe(
       "com.github.Electron",
+    );
+  });
+
+  it("carries the icon drawn from the Development Copy's SVG, under its signature", () => {
+    const bundle = bundleOf(start());
+    const drawn = join(folder, "drawn.icns");
+    writeAppIcon(icon, drawn);
+
+    const iconFile = plistValue(join(bundle, "Contents", "Info.plist"), "CFBundleIconFile");
+    expect(readFileSync(join(bundle, "Contents", "Resources", iconFile))).toEqual(
+      readFileSync(drawn),
+    );
+    expect(spawnSync("codesign", ["--verify", "--deep", "--strict", bundle]).status).toBe(0);
+  });
+
+  it("is made again with the new icon when the icon's SVG changed, and the older copy goes", () => {
+    const older = start();
+    writeFileSync(icon, readFileSync(icon, "utf8").replace("#F2AF48", "#61B9EA"));
+
+    const bundle = bundleOf(start());
+
+    expect(bundle).not.toBe(bundleOf(older));
+    expect(existsSync(bundleOf(older))).toBe(false);
+    const drawn = join(folder, "drawn.icns");
+    writeAppIcon(icon, drawn);
+    const iconFile = plistValue(join(bundle, "Contents", "Info.plist"), "CFBundleIconFile");
+    expect(readFileSync(join(bundle, "Contents", "Resources", iconFile))).toEqual(
+      readFileSync(drawn),
     );
   });
 
@@ -149,7 +182,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
   it("is made whole once when several starts make it at the same time", async () => {
     const module = join(import.meta.dirname, "development-app.ts");
     const script = `import { developmentApp } from ${JSON.stringify(module)};
-      process.stdout.write(developmentApp(${JSON.stringify({ electron, checkout, cache })}));`;
+      process.stdout.write(developmentApp(${JSON.stringify({ electron, checkout, icon, cache })}));`;
     const starts = Array.from(
       { length: 4 },
       () =>
@@ -198,6 +231,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     const executable = developmentApp({
       electron: join(linked, "Contents", "MacOS", "Electron"),
       checkout,
+      icon,
       cache,
     });
 
@@ -212,7 +246,7 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
     mkdirSync(join(folder, "flat"));
     copyFileSync("/usr/bin/true", flat);
 
-    expect(developmentApp({ electron: flat, checkout, cache })).toBe(flat);
+    expect(developmentApp({ electron: flat, checkout, icon, cache })).toBe(flat);
     expect(existsSync(cache)).toBe(false);
   });
 });

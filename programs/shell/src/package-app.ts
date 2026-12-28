@@ -16,6 +16,7 @@ import { arch, platform, stderr, stdout } from "node:process";
 import { parseArgs } from "node:util";
 import { Arch, build, Platform } from "electron-builder";
 
+import { iconSources, writeAppIcon } from "./app-icon.ts";
 import { installedApp } from "./installed-app.ts";
 import { builtAppFiles } from "./parts.ts";
 import { isVersionStamp } from "./version-stamp.ts";
@@ -75,8 +76,10 @@ const electronVersion =
 const stage = join(output, "stage");
 const builderOutput = join(output, "electron-builder");
 const app = join(output, installedApp.folder);
+const icon = join(output, "icon.icns");
 
 mkdirSync(output, { recursive: true });
+writeAppIcon(iconSources.installed, icon);
 cpSync(builtApp, stage, { recursive: true });
 const manifest: unknown = JSON.parse(readFileSync(join(builtApp, "package.json"), "utf8"));
 if (typeof manifest !== "object" || manifest === null) {
@@ -103,6 +106,7 @@ await build({
     directories: { output: builderOutput },
     files: ["**/*"],
     mac: {
+      icon,
       identity: "-",
       hardenedRuntime: false,
       gatekeeperAssess: false,
@@ -123,6 +127,8 @@ if (packaged.length !== 1 || packagedBundle === undefined) {
 renameSync(join(packagedBundle.parentPath, packagedBundle.name), app);
 rmSync(builderOutput, { recursive: true, force: true });
 rmSync(stage, { recursive: true, force: true });
+const iconBytes = readFileSync(icon);
+rmSync(icon);
 
 const plist = join(app, "Contents/Info.plist");
 const plistValue = (key: string): string =>
@@ -141,6 +147,12 @@ const wrong = Object.entries(expected).filter(([key, value]) => plistValue(key) 
 if (wrong.length > 0) {
   throw new Error(
     `The packaged app's Info.plist holds ${wrong.map(([key]) => `${key} ${plistValue(key)}`).join(", ")}.`,
+  );
+}
+const packagedIcon = join(app, "Contents/Resources", plistValue("CFBundleIconFile"));
+if (!existsSync(packagedIcon) || !readFileSync(packagedIcon).equals(iconBytes)) {
+  throw new Error(
+    `The packaged app's icon ${packagedIcon} is not the one drawn from ${iconSources.installed}.`,
   );
 }
 execFileSync("codesign", ["--verify", "--deep", "--strict", app], {
@@ -181,5 +193,5 @@ if (missing.length > 0) {
 }
 stdout.write(
   `DM Bench ${version} packaged into ${app}: its Info.plist holds its name, bundle id and ` +
-    "version, its ad-hoc signature binds the bundle id and verifies, and it holds no node_modules.\n",
+    "version, it carries DM Bench's icon, its ad-hoc signature binds the bundle id and verifies, and it holds no node_modules.\n",
 );

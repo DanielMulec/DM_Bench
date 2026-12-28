@@ -6,12 +6,15 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+
+import { writeAppIcon } from "./app-icon.ts";
 
 const shortHash = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -36,7 +39,9 @@ export const developmentAppIdentity = (
   };
 };
 
-const copyRecipeVersion = 2;
+const copyRecipeVersion = 3;
+
+const iconFile = "dm-bench-development.icns";
 
 const appFolder = "DM Bench Development Copy.app";
 
@@ -66,10 +71,12 @@ export const developmentApp = (options: {
   /** The Electron executable as the electron package gives it. */
   readonly electron: string;
   readonly checkout: string;
+  /** The SVG to draw the app's icon from. */
+  readonly icon: string;
   /** The folder to keep the app in, which holds nothing else. */
   readonly cache: string;
 }): string => {
-  const { cache, checkout, electron } = options;
+  const { cache, checkout, electron, icon } = options;
   if (process.platform !== "darwin") {
     return electron;
   }
@@ -85,13 +92,14 @@ export const developmentApp = (options: {
       source,
       executable: [statSync(electron).mtimeMs, statSync(electron).size],
       plist: statSync(sourcePlist).mtimeMs,
+      icon: shortHash(readFileSync(icon, "utf8")),
       ...identity,
     }),
   );
   const kept = join(cache, madeFrom);
   const executable = join(kept, appFolder, "Contents", "MacOS", basename(electron));
   if (!existsSync(executable)) {
-    makeCopy({ source, identity, building: `${kept}.building-${process.pid}`, kept });
+    makeCopy({ source, identity, icon, building: `${kept}.building-${process.pid}`, kept });
     if (!existsSync(executable)) {
       throw new Error(`The Development Copy's app in ${kept} is damaged: delete that folder.`);
     }
@@ -103,10 +111,11 @@ export const developmentApp = (options: {
 const makeCopy = (options: {
   readonly source: string;
   readonly identity: { readonly name: string; readonly bundleId: string };
+  readonly icon: string;
   readonly building: string;
   readonly kept: string;
 }): void => {
-  const { building, identity, kept, source } = options;
+  const { building, icon, identity, kept, source } = options;
   rmSync(building, { recursive: true, force: true });
   try {
     const bundle = join(building, appFolder);
@@ -122,9 +131,11 @@ const makeCopy = (options: {
       ["CFBundleIdentifier", identity.bundleId],
       ["CFBundleName", identity.name],
       ["CFBundleDisplayName", identity.name],
+      ["CFBundleIconFile", iconFile],
     ] as const) {
       setPlistString(plist, key, value);
     }
+    writeAppIcon(icon, join(bundle, "Contents", "Resources", iconFile));
     execFileSync("codesign", ["--force", "--deep", "--sign", "-", bundle], {
       stdio: "pipe",
       timeout: toolLimits.codesign,

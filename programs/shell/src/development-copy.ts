@@ -6,6 +6,7 @@ import { exit, stdout } from "node:process";
 import { parseArgs } from "node:util";
 import { build } from "vite-plus";
 
+import { iconSources } from "./app-icon.ts";
 import { developmentApp } from "./development-app.ts";
 
 const { values } = parseArgs({
@@ -29,6 +30,7 @@ if (typeof electron !== "string") {
 const executable = developmentApp({
   electron,
   checkout,
+  icon: iconSources.development,
   cache: join(shellFolder, "node_modules/.cache/development-copy"),
 });
 
