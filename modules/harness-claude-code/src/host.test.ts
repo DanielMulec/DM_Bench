@@ -2923,6 +2923,7 @@ const pickNoting = (sdk: AgentSdk) => {
 
 const silentAtStartUp = (sdk: AgentSdk) => {
   const processes = { started: 0, ended: 0 };
+  const began = Deferred.makeUnsafe<void>();
   const silent: AgentSdk = {
     query: sdk.query,
     renameSession: sdk.renameSession,
@@ -2934,6 +2935,7 @@ const silentAtStartUp = (sdk: AgentSdk) => {
           Effect.acquireRelease(
             Effect.sync(() => {
               processes.started += 1;
+              Deferred.doneUnsafe(began, Effect.void);
             }),
             () =>
               Effect.sync(() => {
@@ -2944,7 +2946,7 @@ const silentAtStartUp = (sdk: AgentSdk) => {
         ),
       ),
   };
-  return { sdk: silent, processes };
+  return { sdk: silent, processes, started: Deferred.await(began) };
 };
 
 const newSession = (client: HostClient) =>
@@ -3520,6 +3522,8 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         );
         const sessionId = yield* newSession(client);
         const settings = yield* followSettings(client, sessionId);
+        // Project Trust is recorded first, on the real file system.
+        yield* silent.started;
         yield* TestClock.adjust(Duration.subtract(startUpLimit, Duration.millis(1)));
         const beforeTheLimit = { ...silent.processes };
         yield* TestClock.adjust("1 millis");
@@ -3540,6 +3544,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         Effect.gen(function* () {
           const client = yield* connect(yield* hostOn(dataFolder, { sdk: silent.sdk }));
           yield* followSettings(client, yield* newSession(client));
+          yield* silent.started;
           return { ...silent.processes };
         }),
       );

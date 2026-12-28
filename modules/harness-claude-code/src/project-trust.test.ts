@@ -187,11 +187,15 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
 
 const endOf = (update: SessionUpdate) => update.turns[0]?.end ?? null;
 
-const sleepDueWithin = (millis: number) =>
+// A sleep for `millis` that began at this instant, as a lock retry's does; the Turn's own
+// sleeps, seen before, do not count even when they fall due as soon.
+const sleepBegunFor = (seen: Set<unknown>, millis: number) =>
   TestClock.testClockWith((clock) =>
     Effect.sync(() => {
       const { sleeps, timestamp } = clock.stateUnsafe();
-      return sleeps.some(([at]) => at <= timestamp + millis);
+      const begun = sleeps.some(([at, latch]) => !seen.has(latch) && at === timestamp + millis);
+      sleeps.forEach(([, latch]) => seen.add(latch));
+      return begun;
     }),
   );
 
@@ -230,11 +234,12 @@ const untilQueried = Effect.fnUntraced(function* (
   atLockWait: () => void = () => {},
 ) {
   let moves = 0;
+  const seen = new Set<unknown>();
   for (let asked = 0; !(yield* Deferred.isDone(watched.trustedAtFirstQuery)); asked += 1) {
     if (asked > 100_000) {
       return yield* Effect.die(new Error("The query did not begin."));
     }
-    if (yield* sleepDueWithin(100)) {
+    if (yield* sleepBegunFor(seen, 100)) {
       if (moves === 0) {
         atLockWait();
       }
