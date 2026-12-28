@@ -2324,8 +2324,6 @@ const sessionWithSlashCommands = async () => {
   return { ...opened, told, harnessName };
 };
 
-// Whether the menu of Slash Commands and the element `above` are both in the page, the menu
-// ending above it.
 const menuEndsAbove = (all: (selector: string) => ReadonlyArray<Element>, above: string) => {
   const menu = all(`[role=listbox][aria-label="${text("session.slashCommands")}"]`)[0];
   const under = all(above)[0];
@@ -2457,7 +2455,7 @@ describe("the menu of Slash Commands", () => {
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
   });
 
-  it("a word only descriptions hold lists their commands with no row active: Enter sends the message as typed and Tab leaves it as typed; a row arrowed to or clicked is picked, and the row arrowed to is let go when the word changes", async () => {
+  it("a word only descriptions hold lists their commands with no row active, also under the pointer: Enter sends the message as typed and Tab leaves it as typed; a row arrowed to or clicked is picked, and the row arrowed to is let go when the word changes", async () => {
     const { all, host, sessionId, told, window } = await sessionWithSlashCommands();
     const names = onlyDescriptionsHold(told.declared.slashCommands, "conversation");
     expect(names).toEqual(["/compact", "/rename"]);
@@ -2493,6 +2491,8 @@ describe("the menu of Slash Commands", () => {
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
 
     await typedAndNoneActive();
+    await userEvent.hover(window.getByRole("option").filter({ hasText: "/rename" }));
+    await expect.poll(() => menuRowsIn(all).active).toBe(-1);
     await userEvent.keyboard("{Enter}");
 
     await expect.element(messageBoxIn(window)).toHaveValue("");

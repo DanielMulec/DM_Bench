@@ -96,7 +96,7 @@ const MenuRows = ({
   readonly active: number | undefined;
   readonly typed: string;
   readonly onPick: (command: SlashCommand) => void;
-  readonly onPoint: (place: number) => void;
+  readonly onPoint: ((place: number) => void) | undefined;
 }) =>
   listed.length === 0 ? (
     <ListboxEmpty className={placedAboveTheBox}>
@@ -115,7 +115,7 @@ const MenuRows = ({
           active={place === active}
           ref={place === active ? intoView : undefined}
           onClick={() => onPick(command)}
-          onPointerMove={() => onPoint(place)}
+          onPointerMove={onPoint === undefined ? undefined : () => onPoint(place)}
         >
           <span className="max-w-1/2 shrink-0 truncate font-mono text-[13px] text-foreground">
             {slashed(command.name)}
@@ -153,9 +153,9 @@ export interface SlashMenu {
 /**
  * The menu of the Slash Commands the Harness declares, which opens while the message begins
  * with `/` and its first word is still being typed. Typing narrows it, its first row active
- * when a name matches; arrow up and down move through it and wrap around, and the pointer
- * makes the row under it active, until the word changes; Enter or Tab on the active row, or a
- * click on a row, writes `/name ` in place of the word and sends nothing;
+ * when a name matches; arrow up and down move through it and wrap around, and while a name
+ * matches the pointer makes the row under it active, until the word changes; Enter or Tab on
+ * the active row, or a click on a row, writes `/name ` in place of the word and sends nothing;
  * Escape closes it until the word changes. While no row is active, as when only descriptions
  * match, Enter and Tab are the message box's, and Enter sends the message as typed. With no
  * command matching it says so, unless it is `quietWithoutMatch`.
@@ -221,7 +221,7 @@ export const useSlashMenu = ({
         active={active}
         typed={typed}
         onPick={pick}
-        onPoint={choose}
+        onPoint={matched.byName ? choose : undefined}
       />
     ),
     field: {
