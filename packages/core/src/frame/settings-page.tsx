@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
-import { ErrorBoundary, throwWhenListed } from "@dm-bench/ui/error-boundary";
+import { throwWhenListed } from "@dm-bench/ui/error-boundary";
 import { FolderIcon, LockIcon, XIcon } from "@dm-bench/ui/icons";
 import { Switch } from "@dm-bench/ui/switch";
 import { Option } from "effect";
@@ -129,12 +129,15 @@ interface SettingsPageProps {
   readonly project: Option.Option<HeldProject>;
 }
 
-const SettingsBody = ({
-  atoms,
-  at,
-  project,
-  title,
-}: SettingsPageProps & { readonly title: string }) => {
+export const settingsTitleOf = (at: SettingsAt): string =>
+  text(at._tag === "Project" ? "frame.projectSettings" : "frame.settings");
+
+/**
+ * The Settings page, which the frame sets inside the main area's fault boundary: DM Bench's own
+ * settings, or one Project's. A switch shows what the Host reported last, so a change that did
+ * not reach the Host leaves it as it was, and the Window's refusal says why.
+ */
+export const SettingsPage = ({ atoms, at, project }: SettingsPageProps) => {
   throwWhenListed("settingsPage");
   const close = useAtomSet(atoms.closeSettings);
   const reported = AsyncResult.getOrElse(useAtomValue(atoms.benchSettings), () => Option.none());
@@ -152,7 +155,7 @@ const SettingsBody = ({
   return (
     <>
       <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{settingsTitleOf(at)}</h1>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -170,29 +173,5 @@ const SettingsBody = ({
         </div>
       </div>
     </>
-  );
-};
-
-/**
- * The Settings page in the main area, inside its fault boundary: DM Bench's own settings, or one
- * Project's. A switch shows what the Host reported last, so a change that did not reach the Host
- * leaves it as it was, and the Window's refusal says why.
- */
-export const SettingsPage = (props: SettingsPageProps) => {
-  const close = useAtomSet(props.atoms.closeSettings);
-  const title = text(props.at._tag === "Project" ? "frame.projectSettings" : "frame.settings");
-  return (
-    <main aria-label={title} className="flex min-h-0 flex-1 flex-col">
-      <ErrorBoundary
-        surface="mainArea"
-        message={text("fault.settingsPage")}
-        detail={text("fault.goesOn")}
-        retry={text("fault.retry")}
-        close={{ label: text("fault.close"), onClose: () => close() }}
-        className="flex-1"
-      >
-        <SettingsBody {...props} title={title} />
-      </ErrorBoundary>
-    </main>
   );
 };

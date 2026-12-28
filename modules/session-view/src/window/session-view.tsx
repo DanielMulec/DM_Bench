@@ -151,7 +151,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     ),
   );
 
-  const SessionView = ({ open, harness, head }: MainViewProps) => {
+  const SessionView = ({ open, harness, head, covered }: MainViewProps) => {
     const atoms = atomsOf(open.session.ref);
     const record = AsyncResult.getOrElse(useAtomValue(atoms.record), () => undefined);
     const pending = useAtomValue(atoms.pending);
@@ -187,7 +187,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const request = waiting[0];
     const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
-    if (request !== undefined && request.id !== lastShownRequest) {
+    if (!covered && request !== undefined && request.id !== lastShownRequest) {
       setLastShownRequest(request.id);
     }
 
@@ -318,7 +318,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     return (
       <ImageDropArea onDrop={intake.take}>
-        <SessionColumns head={head} atoms={atoms} harness={harness}>
+        <SessionColumns head={head} atoms={atoms} harness={harness} covered={covered}>
           <OpenTaskRows value={atoms.openTaskRows}>
             <MessageImageReader value={atoms.image}>
               <MessageScroller

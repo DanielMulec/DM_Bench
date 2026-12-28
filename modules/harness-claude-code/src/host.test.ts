@@ -5173,7 +5173,6 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
             migrations: coreMigrations.slice(0, 9),
           }),
         ).pipe(
-          // The Project and the Session as that DM Bench saved them.
           Effect.map(() => {
             const projectId = randomUUID();
             const id = SessionId.make(randomUUID());

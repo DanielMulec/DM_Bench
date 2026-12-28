@@ -2,7 +2,7 @@ import { RegistryProvider, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
 import { cn } from "@dm-bench/ui/class-names";
 import { ErrorBoundary } from "@dm-bench/ui/error-boundary";
-import { FolderIcon, FolderPlusIcon, TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
+import { FolderIcon, FolderPlusIcon } from "@dm-bench/ui/icons";
 import { NoStyleElements } from "@dm-bench/ui/no-style-elements";
 import {
   Sidebar as SidebarFrame,
@@ -13,7 +13,7 @@ import {
 } from "@dm-bench/ui/sidebar";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, useState } from "react";
+import { StrictMode } from "react";
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -32,17 +32,16 @@ import type {
   Held,
   ListedProject,
   OpenSession,
-  Problem,
   SessionRef,
   SettingsAt,
   WindowAtoms,
-  WindowState,
 } from "../client.ts";
 import type { HarnessDescription } from "../shapes.ts";
 import { text } from "../texts.ts";
 import { ProjectLabel } from "./project-label.tsx";
+import { problemText, Refusal } from "./refusal.tsx";
 import { SessionRow, titleOf } from "./session-row.tsx";
-import { SettingsPage } from "./settings-page.tsx";
+import { SettingsPage, settingsTitleOf } from "./settings-page.tsx";
 import { SidebarFoot } from "./sidebar-foot.tsx";
 import { mainViewOf } from "./slots.ts";
 import type { MainViewProps, WindowModule } from "./slots.ts";
@@ -52,55 +51,6 @@ interface FrameProps {
   /** What fills the Slot for the view in the main area, if a Module fills it. */
   readonly MainView: ComponentType<MainViewProps> | undefined;
 }
-
-const renameRefusalTexts = {
-  titleEmpty: "problem.renameRefused.titleEmpty",
-  sessionNotFound: "problem.renameRefused.sessionNotFound",
-} as const;
-
-const problemText = (problem: Problem): string => {
-  switch (problem._tag) {
-    case "NoShellChannel":
-      return text("problem.noShellChannel");
-    case "ShellFailed":
-      return text("problem.shellFailed", { detail: problem.detail });
-    case "HostRefused":
-      return text("problem.hostRefused", { detail: problem.detail });
-    case "ProjectGone":
-      return text("problem.projectGone");
-    case "RenameRefused":
-      return text(renameRefusalTexts[problem.reason]);
-    case "HostUnreachable":
-      return text("problem.hostUnreachable", { detail: problem.detail });
-  }
-};
-
-const Refusal = ({ state }: { readonly state: WindowState }) => {
-  const [dismissed, setDismissed] = useState<Problem | undefined>(undefined);
-  if (state._tag !== "Connected" || Option.isNone(state.refusal)) {
-    return null;
-  }
-  const problem = state.refusal.value;
-  return problem === dismissed ? null : (
-    <div
-      role="alert"
-      className="fixed top-14 left-1/2 z-40 flex w-max max-w-[min(34rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-2.5 rounded-xl border border-destructive/30 bg-popover py-2 pr-2 pl-3.5 text-sm text-popover-foreground shadow-lg"
-    >
-      <TriangleAlertIcon aria-hidden className="mt-1 size-4 shrink-0 text-destructive" />
-      <p className="min-w-0 flex-1 py-0.5 text-pretty">{problemText(problem)}</p>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="mt-0.5"
-        aria-label={text("frame.dismiss")}
-        title={text("frame.dismiss")}
-        onClick={() => setDismissed(problem)}
-      >
-        <XIcon />
-      </Button>
-    </div>
-  );
-};
 
 const PickFolder = ({
   atoms,
@@ -216,10 +166,12 @@ const SessionFrame = ({
   MainView,
   open,
   harness,
+  covered,
 }: {
   readonly MainView: FrameProps["MainView"];
   readonly open: OpenSession;
   readonly harness: HarnessDescription | null;
+  readonly covered: boolean;
 }) => {
   const head = (
     <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
@@ -244,7 +196,11 @@ const SessionFrame = ({
         retry={text("fault.retry")}
         className="flex-1"
       >
-        {MainView === undefined ? head : <MainView open={open} harness={harness} head={head} />}
+        {MainView === undefined ? (
+          head
+        ) : (
+          <MainView open={open} harness={harness} head={head} covered={covered} />
+        )}
       </ErrorBoundary>
     </main>
   );
@@ -271,6 +227,7 @@ const Status = ({ children }: { readonly children: string }) => (
 const Frame = ({ atoms, MainView }: FrameProps) => {
   const state = AsyncResult.getOrElse(useAtomValue(atoms.state), () => connecting);
   const inFront = AsyncResult.getOrElse(useAtomValue(atoms.inFront), () => false);
+  const closeSettings = useAtomSet(atoms.closeSettings);
   const open = openSession(state);
   const body = () => {
     switch (state._tag) {
@@ -310,7 +267,12 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
                 )}
               >
                 {Option.isSome(open) ? (
-                  <SessionFrame MainView={MainView} open={open.value} harness={state.harness} />
+                  <SessionFrame
+                    MainView={MainView}
+                    open={open.value}
+                    harness={state.harness}
+                    covered={Option.isSome(state.settings)}
+                  />
                 ) : (
                   <NoSessionOpen />
                 )}
@@ -318,9 +280,21 @@ const Frame = ({ atoms, MainView }: FrameProps) => {
               {Option.match(state.settings, {
                 onNone: () => null,
                 onSome: (at) => (
-                  <div className="absolute inset-0 flex flex-col bg-background">
-                    <SettingsPage atoms={atoms} at={at} project={projectOf(state.held, at)} />
-                  </div>
+                  <main
+                    aria-label={settingsTitleOf(at)}
+                    className="absolute inset-0 flex flex-col bg-background"
+                  >
+                    <ErrorBoundary
+                      surface="mainArea"
+                      message={text("fault.settingsPage")}
+                      detail={text("fault.goesOn")}
+                      retry={text("fault.retry")}
+                      close={{ label: text("fault.close"), onClose: () => closeSettings() }}
+                      className="flex-1"
+                    >
+                      <SettingsPage atoms={atoms} at={at} project={projectOf(state.held, at)} />
+                    </ErrorBoundary>
+                  </main>
                 ),
               })}
             </div>

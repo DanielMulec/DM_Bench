@@ -9,6 +9,7 @@ import type {
   TurnStart,
 } from "../harness-contract.ts";
 import { recordProjectTrust } from "../project-trust.ts";
+import type { ProjectTrustOn } from "../project-trust.ts";
 import type { OptionPicks, SessionId, SessionItemId, SessionSettings } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
 
@@ -227,7 +228,7 @@ export interface StreamRun {
   /** Runs a capture beside the stream, in the scope of what Sending runs. */
   readonly beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
   /** Whether Project Trust is on for the Project of the Working Folder. */
-  readonly projectTrustOn: Parameters<typeof recordProjectTrust>[3];
+  readonly projectTrustOn: ProjectTrustOn;
   /**
    * Saves a Turn the Harness started by itself, opened by the Background Task named or by none,
    * on the stream's Harness Conversation, and answers it, unless the Session is being deleted or

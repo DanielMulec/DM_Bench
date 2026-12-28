@@ -4,6 +4,11 @@ import type { HarnessAdapter } from "./harness-contract.ts";
 
 const trustLimit = Duration.millis(1500);
 
+/** Whether Project Trust is on for the Project of a Working Folder. */
+export type ProjectTrustOn = (
+  workingFolder: string,
+) => Effect.Effect<boolean, { readonly message: string }>;
+
 /** Runs an effect beside the caller, in a scope that the Host's stop closes. */
 export type RunBeside = (effect: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
 
@@ -55,7 +60,7 @@ export const recordProjectTrust = (
   adapter: HarnessAdapter,
   workingFolder: string,
   beside: RunBeside,
-  switchedOn: (workingFolder: string) => Effect.Effect<boolean, { readonly message: string }>,
+  switchedOn: ProjectTrustOn,
 ): Effect.Effect<void> => {
   const { recordTrust } = adapter;
   if (recordTrust === undefined) {

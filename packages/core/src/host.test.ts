@@ -74,7 +74,6 @@ const throwawayDataFolder = Effect.gen(function* () {
 const hostOn = (dataFolder: string, options: Partial<HostOptions> = {}) =>
   startHost({ dataFolder, port: 0, access, modules: [], ...options });
 
-/** A Project for the folder, saved as a DM Bench of the first `migrations` saved it. */
 const projectSavedBy = (dataFolder: string, migrations: number, folder: string) =>
   Effect.gen(function* () {
     yield* Effect.scoped(hostOn(dataFolder, { migrations: coreMigrations.slice(0, migrations) }));

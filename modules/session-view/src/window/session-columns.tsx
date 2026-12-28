@@ -22,11 +22,13 @@ export const SessionColumns = ({
   head,
   atoms,
   harness,
+  covered,
   children,
 }: {
   readonly head: ReactNode;
   readonly atoms: SessionAtoms;
   readonly harness: HarnessDescription | null;
+  readonly covered: boolean;
   readonly children: ReactNode;
 }) => {
   const [at, setAt] = useAtom(atoms.panel);
@@ -49,7 +51,7 @@ export const SessionColumns = ({
         </div>
         {children}
       </div>
-      <DiffPanelPlace at={at} onClose={close}>
+      <DiffPanelPlace at={at} covered={covered} onClose={close}>
         {(shown) => (
           <DiffPanel
             at={shown}

@@ -13,10 +13,13 @@ import { useWideWindow } from "./wide-window.ts";
  */
 export const DiffPanelPlace = ({
   at,
+  covered,
   onClose,
   children,
 }: {
   readonly at: PanelAt | null;
+  /** Whether the Settings page covers the view; the sheet stays closed while it does. */
+  readonly covered: boolean;
   readonly onClose: () => void;
   readonly children: (at: PanelAt) => ReactNode;
 }) => {
@@ -38,7 +41,7 @@ export const DiffPanelPlace = ({
   const shown = at ?? last;
   return (
     <Sheet
-      open={at !== null}
+      open={at !== null && !covered}
       onClose={onClose}
       title={text("session.changes.panel")}
       description={text("session.changes.sheet")}

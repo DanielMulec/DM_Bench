@@ -10,6 +10,11 @@ export interface MainViewProps {
   readonly harness: HarnessDescription | null;
   /** The Session's head, with its title and Project, which the view sets atop its column. */
   readonly head: ReactNode;
+  /**
+   * Whether the Settings page covers the view, which stays drawn beneath it: the view then
+   * opens nothing over the Window and keeps where the user had scrolled to.
+   */
+  readonly covered: boolean;
 }
 
 export interface WindowServices {

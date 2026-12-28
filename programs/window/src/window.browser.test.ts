@@ -4396,16 +4396,15 @@ describe("the Settings page", () => {
     await playUntil(turnEnded);
     await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(300);
     scrollListTo(list(), 40);
+    await expect.poll(() => list()?.scrollTop).toBe(40);
     await expect
       .element(window.getByRole("button", { name: text("session.latest") }))
       .toBeVisible();
-    const scrolledTo = list()?.scrollTop;
 
     await openSettingsIn(window);
     await closeSettingsIn(window);
 
-    expect(scrolledTo).toBe(40);
-    await expect.poll(() => list()?.scrollTop).toBe(scrolledTo);
+    await expect.poll(() => list()?.scrollTop).toBe(40);
     await expect
       .element(window.getByRole("button", { name: text("session.latest") }))
       .toBeVisible();
@@ -4959,6 +4958,25 @@ describe("the Changes control and the pick of Turns", () => {
     }
     await expect.element(panelIn(window)).toBeVisible();
     await expect.poll(() => sheetIn(window).query()).toBeNull();
+  });
+
+  it("keeps the sheet closed while the Settings page covers the Session, also once the Window narrows, and shows it again when the page closes", async () => {
+    const { view, window } = await twoTurnsChangingFiles({ width: "1200px" });
+    await changesControlIn(window).click();
+    await expect.element(panelIn(window)).toBeVisible();
+    await openSettingsIn(window);
+
+    const frame = document.querySelector<HTMLIFrameElement>("iframe");
+    if (frame !== null) {
+      frame.style.width = "900px";
+    }
+    await expect.poll(() => view()?.innerWidth).toBe(900);
+    await notificationsSwitchIn(window).click();
+    await expectSwitchShows(window, false);
+    await expect.poll(() => sheetIn(window).query()).toBeNull();
+
+    await window.getByRole("button", { name: text("settings.close") }).click();
+    await expect.element(sheetIn(window)).toBeVisible();
   });
 
   it("keeps the panel's Turn and file per Session across a switch to another Session and back", async () => {
