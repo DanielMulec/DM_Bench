@@ -2,6 +2,9 @@ packages:
   - "packages/*"
   - "modules/*"
   - "programs/*"
+# electron-builder's installer for Windows, which DM Bench does not build.
+allowBuilds:
+  electron-winstaller: false
 # pnpm refuses a package version younger than three days (in minutes), as a trial.
 minimumReleaseAge: 4320
 # The versions the mechanical-checks probe of 25 December 2026 ran, younger than three days on 26 December.

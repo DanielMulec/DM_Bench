@@ -20,6 +20,7 @@ import {
   secureShell,
   windowPreferences,
 } from "./safety.ts";
+import { commitOfStamp } from "./version-stamp.ts";
 
 const report = (line: string) => {
   stderr.write(`DM Bench Shell: ${line}\n`);
@@ -29,7 +30,8 @@ const report = (line: string) => {
  * Starts the Shell on the Data Folder its command line names. It ends with 1 also when the Host
  * it stopped did not end with 0.
  */
-export const runShell = (paths: ShellParts): void => {
+export const runShell = (paths: ShellParts, version: string): void => {
+  app.setAboutPanelOptions({ applicationVersion: version, version: commitOfStamp(version) ?? "" });
   const dataFolder = app.commandLine.getSwitchValue("data-folder");
   if (!isAbsolute(dataFolder)) {
     report("name the Data Folder with --data-folder=<absolute path>.");

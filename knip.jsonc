@@ -26,8 +26,9 @@
       ],
     },
     "programs/shell": {
-      // The entry of the Shell's bundle in the built app, which the build names by its path.
-      "entry": ["src/built-main.ts"],
+      // The entry of the Shell's bundle in the built app, which the build names by its path, and
+      // the packaging that the install script starts by its path.
+      "entry": ["src/built-main.ts", "src/package-app.ts"],
     },
     "programs/window": {
       // `pnpm shots` runs Vitest on a configuration of its own, through vite-plus, which knip

@@ -5,6 +5,7 @@ import { stdout } from "node:process";
 import { build } from "vite-plus";
 
 import { builtAppFiles } from "./parts.ts";
+import { versionOfPackage } from "./version-stamp.ts";
 
 const shellFolder = join(import.meta.dirname, "..");
 const checkout = join(shellFolder, "../..");
@@ -72,7 +73,17 @@ await bundleInOneFile(join(shellFolder, "src/built-main.ts"), builtAppFiles.shel
 await bundleInOneFile(hostProgram, builtAppFiles.hostProgram, []);
 writeFileSync(
   join(appFolder, "package.json"),
-  `${JSON.stringify({ name: "dm-bench", private: true, type: "module", main: builtAppFiles.shell }, null, 2)}\n`,
+  `${JSON.stringify(
+    {
+      name: "dm-bench",
+      version: versionOfPackage(join(checkout, "package.json")),
+      private: true,
+      type: "module",
+      main: builtAppFiles.shell,
+    },
+    null,
+    2,
+  )}\n`,
 );
 
 const missing = Object.values(builtAppFiles).filter((file) => !existsSync(join(appFolder, file)));
