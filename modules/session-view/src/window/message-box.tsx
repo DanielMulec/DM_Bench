@@ -116,8 +116,8 @@ const AboveTheBox = ({
  * Options, each with the reason on hover. Above the box shows the notice for a command DM
  * Bench holds back, which the message then starts with (`heldBack`) and which is not sent, or
  * else why the message is `held`, or else, once the user reaches for a locked control, why it
- * is locked; then each of the `notices`, and below that what is `docked` onto the box, with the
- * `slashMenu` above it while it is open.
+ * is locked; then each of the `notices`, and below that what is `docked` onto the box; the
+ * `slashMenu` stands above all of them while it is open.
  */
 export const MessageBox = ({
   attached,
@@ -185,10 +185,10 @@ export const MessageBox = ({
   const said = held ?? reachedLocked;
 
   return (
-    <>
+    <div className="relative flex flex-col gap-2">
+      {slashMenu.menu}
       <AboveTheBox heldBack={heldBack} said={said} notices={notices} />
-      <div className="relative flex flex-col">
-        {slashMenu.menu}
+      <div className="flex flex-col">
         {docked}
         <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
           <AttachedThumbnails images={attached} onRemove={onRemoveAttached} />
@@ -240,6 +240,6 @@ export const MessageBox = ({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };

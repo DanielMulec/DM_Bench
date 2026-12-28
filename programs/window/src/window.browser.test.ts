@@ -2601,22 +2601,28 @@ describe("the commands DM Bench holds back", () => {
     expect(heldBackNoticeIn(withOwn.window, "new").query()).toBeNull();
   });
 
-  it("keeps /clear and /new in the message box with their notice on Enter, the menu closed though a command's description holds the word", async () => {
-    const opened = await sessionInWindow({
+  it("keeps /clear and /new in the message box with their notice on Enter while the menu lists, with no row active and above the notice, a command whose description holds the word", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow({
       recording: slashCommands,
       usersOwnCommands: [
         { name: "wayfinder", description: "Plan a route until the destination is clear" },
       ],
     });
-    const { host, sessionId, window } = opened;
     const told = await untilDeclared(host, sessionId());
-    expect(onlyDescriptionsHold(told.declared.slashCommands, "clear")).toEqual(["/wayfinder"]);
-    expect(onlyDescriptionsHold(told.declared.slashCommands, "new")).toContain("/init");
+    await messageBoxIn(window).fill("/wayf");
+    await expect.poll(() => menuRowsIn(all).names).toEqual(["/wayfinder"]);
+    const edges = (selector: string) => {
+      const box = all(selector)[0]?.getBoundingClientRect();
+      return { top: box?.top ?? 0, bottom: box?.bottom ?? 0 };
+    };
 
     for (const command of ["clear", "new"]) {
+      const names = onlyDescriptionsHold(told.declared.slashCommands, command);
+      expect(names.length).toBeGreaterThan(0);
       await messageBoxIn(window).fill(`/${command}`);
+      await expect.poll(() => menuRowsIn(all)).toEqual({ names, active: -1 });
       await expect.element(heldBackNoticeIn(window, command)).toBeVisible();
-      await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+      expect(edges("[role=listbox]").bottom).toBeLessThanOrEqual(edges("[data-held-back]").top);
       await userEvent.keyboard("{Enter}");
 
       await expect.element(messageBoxIn(window)).toHaveValue(`/${command}`);
@@ -4655,9 +4661,26 @@ describe("the Changes control and the pick of Turns", () => {
         look: lookOf(),
       }))
       .toEqual({ hovered: true, moving: 0, look: resting });
-    await changesControlIn(window).click({ force: true });
+    // Held down under the pointer it stays where it was.
+    const top = control.getBoundingClientRect().top;
+    await userEvent.pointer({ target: changesControlIn(window), keys: "[MouseLeft>]" });
+    try {
+      await expect
+        .poll(() => ({
+          pressed: control.matches(":active"),
+          moving: control.getAnimations().length,
+          top: control.getBoundingClientRect().top,
+        }))
+        .toEqual({ pressed: true, moving: 0, top });
+    } finally {
+      await userEvent.pointer("[/MouseLeft]");
+    }
     await expect.poll(() => sheetIn(window).query() ?? panelIn(window).query()).toBeNull();
+    // Tab reaches it from the control before it.
     control.focus();
+    await userEvent.tab({ shift: true });
+    await expect.element(changesControlIn(window)).not.toHaveFocus();
+    await userEvent.tab();
     await expect.element(changesControlIn(window)).toHaveFocus();
   });
 
@@ -4709,13 +4732,13 @@ describe("the Changes control and the pick of Turns", () => {
     }
     const refused: Array<string> = [];
     page.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(event.violatedDirective);
+      refused.push(`${event.violatedDirective} ${event.disposition}`);
     });
     const probe = page.createElement("style");
     probe.textContent = "a {}";
     page.head.append(probe);
     probe.remove();
-    await expect.poll(() => refused).toEqual(["style-src-elem"]);
+    await expect.poll(() => refused).toEqual(["style-src-elem enforce"]);
     refused.length = 0;
     await changesControlIn(window).click();
 

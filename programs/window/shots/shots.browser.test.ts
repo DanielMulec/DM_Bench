@@ -1668,7 +1668,7 @@ describe("the Window's states, in Light and Dark", () => {
     }
   });
 
-  it("a command DM Bench holds back, with its notice above the message box", async () => {
+  it("a command DM Bench holds back, with its notice above the message box, and with the menu above the notice", async () => {
     const recording = "slash-commands";
     const { host, id, opened } = await oneSession(recording, "Tidy the sensor readings");
     const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
@@ -1682,6 +1682,15 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByText(text("session.commandHeldBack", { command: "clear" })))
       .toBeVisible();
     await shoot(opened, "84-command-held-back");
+
+    await box.fill("/new");
+    await expect
+      .element(opened.window.getByText(text("session.commandHeldBack", { command: "new" })))
+      .toBeVisible();
+    await expect
+      .poll(() => opened.doc()?.querySelector("[role=option] span")?.textContent)
+      .toBe("/init");
+    await shoot(opened, "96-command-held-back-beside-the-menu");
   });
 
   it("the line across the conversation where the Harness compacted it, and what /context printed", async () => {

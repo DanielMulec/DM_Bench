@@ -294,7 +294,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     const slashMenu = useSlashMenu({
       commands: declaredCommands.filter((command) => listedInTheMenu(command, declaredCommands)),
-      quietWithoutNameMatch: heldBack !== null,
+      quietWithoutMatch: heldBack !== null,
       draft,
       onDraft: setDraft,
     });

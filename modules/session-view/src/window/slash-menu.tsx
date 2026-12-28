@@ -158,20 +158,19 @@ export interface SlashMenu {
  * click on a row, writes `/name ` in place of the word and sends nothing;
  * Escape closes it until the word changes. While no row is active, as when only descriptions
  * match, Enter and Tab are the message box's, and Enter sends the message as typed. With no
- * command matching it says so. While it is `quietWithoutNameMatch`, it opens only when a name
- * matches.
+ * command matching it says so, unless it is `quietWithoutMatch`.
  */
 export const useSlashMenu = ({
   commands,
   draft,
   onDraft,
-  quietWithoutNameMatch,
+  quietWithoutMatch,
 }: {
   readonly commands: ReadonlyArray<SlashCommand>;
   readonly draft: string;
   readonly onDraft: (draft: string) => void;
-  /** Whether the menu stays closed while no command's name matches, as beside another notice. */
-  readonly quietWithoutNameMatch: boolean;
+  /** Whether the menu stays closed while no command matches, as beside another notice. */
+  readonly quietWithoutMatch: boolean;
 }): SlashMenu => {
   const id = useId();
   const [closedAt, setClosedAt] = useState<string | undefined>(undefined);
@@ -184,8 +183,8 @@ export const useSlashMenu = ({
     setChosen(undefined);
   }
   const matched = typed === undefined ? { listed: [], byName: false } : matching(commands, typed);
-  const { listed, byName } = matched;
-  if (typed === undefined || (quietWithoutNameMatch && !byName)) {
+  const { listed } = matched;
+  if (typed === undefined || (quietWithoutMatch && listed.length === 0)) {
     return { menu: null, field: { "aria-autocomplete": "list" }, onKeyDown: () => false };
   }
   const active = chosenElseFirstNameMatch(chosen, typed, matched);
