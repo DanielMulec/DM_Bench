@@ -1,0 +1,267 @@
+/**
+ * What Claude Code's own commands come to, behind the Host's connection: a real Host on a
+ * throwaway Data Folder with the Claude Code Harness Adapter and recordings of the real Claude
+ * Code running `/rename`, `/context`, `/compact` and a command it does not run here, played where
+ * the Agent SDK would deliver its messages. Time passes on the test clock only, apart from the
+ * connection's own pings and time limits.
+ */
+import { connectToHost } from "@dm-bench/core/client";
+import type { HostClient } from "@dm-bench/core/client";
+import { startHost } from "@dm-bench/core/host";
+import type { RunningHost } from "@dm-bench/core/host";
+import { SessionItemId } from "@dm-bench/core/shapes";
+import type { SessionId, SessionItem, WholeSession } from "@dm-bench/core/shapes";
+import { NodeFileSystem } from "@effect/platform-node";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
+
+import { claudeCodeAdapter } from "./host.ts";
+import type { AgentSdk } from "./host.ts";
+import { recordedMessages, replayRecording } from "./recordings.ts";
+import type { PlaybackOptions } from "./replay/playback.ts";
+import type { Played } from "./replay/recorded.ts";
+
+const access = Redacted.make("the-windows-access-for-this-test");
+
+const throwawayDataFolder = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-commands-test-" });
+}).pipe(Effect.provide(NodeFileSystem.layer));
+
+// The connection's pings and time limits run on real time, as they do in the Window.
+const connectedOn = (sdk: AgentSdk) =>
+  Effect.gen(function* () {
+    const host: RunningHost = yield* startHost({
+      dataFolder: yield* throwawayDataFolder,
+      port: 0,
+      access,
+      modules: [claudeCodeAdapter({ sdk })],
+    });
+    return yield* TestClock.withLive(connectToHost({ url: host.url, access }));
+  });
+
+const startSession = Effect.fnUntraced(function* (client: HostClient) {
+  const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+  const { id } = yield* client.StartSession({ projectId: project.id });
+  return id;
+});
+
+const wholeOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSession({ sessionId }).pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
+  );
+
+/** The Session once `turns` of its Turns have ended, the clock moved in steps of 100 ms. */
+const untilEnded = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  turns: number,
+) {
+  for (let step = 0; step <= 600; step += 1) {
+    const whole: WholeSession = yield* wholeOf(client, sessionId);
+    if (whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null)) {
+      return whole;
+    }
+    yield* TestClock.adjust("100 millis");
+  }
+  return assert.fail(`The Session did not hold ${turns} ended Turns.`);
+});
+
+// The Session's title, as the complete list tells it to a new subscriber.
+const listedTitle = (client: HostClient, sessionId: SessionId) =>
+  client.OpenList().pipe(
+    Stream.runHead,
+    Effect.map((head) =>
+      Option.isSome(head) && head.value._tag === "WholeList"
+        ? head.value.projects
+            .flatMap(({ sessions }) => sessions)
+            .find((row) => row.id === sessionId)?.title
+        : undefined,
+    ),
+  );
+
+/**
+ * Plays the recording through its messages in a new Session, each sent once the Turn before has
+ * ended, with the title the list tells after each Turn; the Session, and the names the Harness
+ * Adapter gave Claude Code's conversations, once the last Turn has ended and a minute more.
+ */
+const played = Effect.fnUntraced(function* (recording: string, playback: PlaybackOptions = {}) {
+  const sdk = replayRecording(recording, playback);
+  const client = yield* connectedOn(sdk);
+  const sessionId = yield* startSession(client);
+  const titles: Array<string | null | undefined> = [];
+  for (const [place, text] of recordedMessages(recording).entries()) {
+    yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
+    yield* untilEnded(client, sessionId, place + 1);
+    titles.push(yield* listedTitle(client, sessionId));
+  }
+  yield* TestClock.adjust("1 minute");
+  return { whole: yield* wholeOf(client, sessionId), titles, names: sdk.names };
+});
+
+// Claude Code's message that announces the conversation's title, which the Agent SDK 0.3.357's
+// types do not name (`slash-rename.jsonl`).
+const isTitleAnnounced = (entry: Played): boolean =>
+  "out" in entry &&
+  entry.out.type === "system" &&
+  String(entry.out.subtype) === "session_title_changed";
+
+/** The query's lines with each title Claude Code announced in place of the recorded one. */
+const titlesAnnouncedAs = (title: string) => (lines: ReadonlyArray<Played>) =>
+  lines.map((entry) =>
+    "out" in entry && isTitleAnnounced(entry) ? { ...entry, out: { ...entry.out, title } } : entry,
+  );
+
+const answersOf = (whole: WholeSession, turn: number): ReadonlyArray<string> =>
+  whole.items.flatMap((item: SessionItem) =>
+    item.turnId === whole.turns[turn]?.id && item.content._tag === "AnswerText"
+      ? [item.content.text]
+      : [],
+  );
+
+/**
+ * The query's lines with each result without the figures per Model since the result before, as
+ * a Claude Code that gives none: the Models of a resumed conversation's Turn are then the ones
+ * that answered in it.
+ */
+const withoutFiguresSinceTheLastResult = (lines: ReadonlyArray<Played>) =>
+  lines.map((entry): Played => {
+    if (!("out" in entry) || entry.out.type !== "result") {
+      return entry;
+    }
+    const { model_usage_since_last_result: _sinceLast, ...result } = {
+      model_usage_since_last_result: undefined,
+      ...entry.out,
+    };
+    return { ...entry, out: result };
+  });
+
+describe("Claude Code's /rename", () => {
+  it.effect(
+    "gives the Session the name Claude Code reports for it, also the one it makes for a /rename without a name, and writes no name back into the conversation",
+    () =>
+      Effect.gen(function* () {
+        const { names, titles } = yield* played("slash-rename");
+
+        assert.deepStrictEqual(titles, [
+          "Reply with the single word ok.",
+          "Lighthouse notes",
+          "lighthouse-notes",
+        ]);
+        assert.deepStrictEqual(
+          names.map(({ how, name }) => [how, name]),
+          [["startedWith", "Reply with the single word ok."]],
+        );
+      }),
+  );
+
+  it.effect(
+    "renames nothing with a title Claude Code announces at any other time, as its process starts",
+    () =>
+      Effect.gen(function* () {
+        const { names, titles } = yield* played("slash-rename", {
+          edit: (lines, query) =>
+            query === 0 ? titlesAnnouncedAs("A title of its own")(lines) : lines,
+        });
+
+        assert.deepStrictEqual(titles, [
+          "Reply with the single word ok.",
+          "Lighthouse notes",
+          "lighthouse-notes",
+        ]);
+        assert.notInclude(
+          names.map(({ name }) => name),
+          "A title of its own",
+        );
+      }),
+  );
+
+  it.effect(
+    "reads the conversation's title afterwards where Claude Code ran the command and announced none",
+    () =>
+      Effect.gen(function* () {
+        const { titles } = yield* played("slash-rename", {
+          edit: (lines, query) =>
+            query === 1 ? lines.filter((entry) => !isTitleAnnounced(entry)) : lines,
+        });
+
+        assert.deepStrictEqual(titles.slice(0, 2), [
+          "Reply with the single word ok.",
+          "Lighthouse notes",
+        ]);
+      }),
+  );
+});
+
+describe("what a command prints", () => {
+  it.effect(
+    "is the Turn's answer in Claude Code's words, and the stand-in Model name it comes under is no Model of the Turn",
+    () =>
+      Effect.gen(function* () {
+        const { whole } = yield* played("slash-context");
+        const noFigures = yield* played("slash-rename", {
+          edit: (lines, query) => (query === 2 ? withoutFiguresSinceTheLastResult(lines) : lines),
+        });
+
+        assert.match(answersOf(whole, 0).join(""), /^## Context Usage\n/u);
+        assert.deepStrictEqual(
+          [whole.turns[0]?.end?.reason, whole.turns[0]?.usage?.models],
+          ["completed", []],
+        );
+        assert.deepStrictEqual(
+          [answersOf(noFigures.whole, 2), noFigures.whole.turns[2]?.usage?.models],
+          [["Session renamed to: lighthouse-notes"], []],
+        );
+        assert.notInclude(JSON.stringify(whole.turns), "<synthetic>");
+      }),
+  );
+
+  it.effect("gives Claude Code's own words for a command it does not run here", () =>
+    Effect.gen(function* () {
+      const { whole } = yield* played("slash-unavailable");
+
+      assert.deepStrictEqual(answersOf(whole, 0), ["/help isn't available in this environment."]);
+      assert.deepStrictEqual(
+        [whole.turns[0]?.end?.reason, whole.turns[0]?.end?.message, whole.turns[0]?.usage?.models],
+        ["completed", null, []],
+      );
+    }),
+  );
+});
+
+describe("Claude Code's /compact", () => {
+  it.effect(
+    "is saved as a compaction of the conversation, by the user, with the tokens before and after, and the next Turn goes on in the same conversation",
+    () =>
+      Effect.gen(function* () {
+        const { whole } = yield* played("slash-compact");
+        const compactions = whole.items.flatMap((item) =>
+          item.content._tag === "Compaction"
+            ? [{ turn: whole.turns.findIndex((turn) => turn.id === item.turnId), item }]
+            : [],
+        );
+
+        assert.deepStrictEqual(
+          compactions.map(({ item, turn }) => [turn, item.closing]),
+          [[1, "completed"]],
+        );
+        const content = compactions[0]?.item.content;
+        assert.deepStrictEqual(
+          content?._tag === "Compaction"
+            ? [content.by, content.tokensBefore, content.tokensAfter]
+            : [],
+          ["user", 24_722, 8538],
+        );
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.end?.reason),
+          ["completed", "completed", "completed"],
+        );
+        assert.deepStrictEqual(answersOf(whole, 2), ["ok"]);
+        assert.strictEqual(new Set(whole.turns.map((turn) => turn.conversation.id)).size, 1);
+      }),
+  );
+});

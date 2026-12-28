@@ -29,7 +29,8 @@ export class SessionNotFound extends Schema.TaggedError<
  * Session and the Harness takes no message while one runs, a Turn is running and the message
  * starts with a Slash Command, or the Session already holds a Session Item with its
  * id; or for its images: the Harness takes none, a Turn is running, an id names no image the
- * Host stored, the message has more than 20, or they pass 80 MiB together.
+ * Host stored, the message has more than 20, or they pass 80 MiB together; or it starts with a
+ * command DM Bench holds back (`heldBackCommandOf`).
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -44,6 +45,7 @@ export const SendRefusal = Schema.Literals([
   "imageNotFound",
   "tooManyImages",
   "imagesTooLarge",
+  "commandHeldBack",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
 

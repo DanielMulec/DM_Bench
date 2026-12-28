@@ -3,6 +3,12 @@ import { TurnUsage } from "@dm-bench/core/shapes";
 
 export type ResultMessage = Extract<SDKMessage, { type: "result" }>;
 
+/**
+ * The name Claude Code gives as the Model of what a command prints, which no Model wrote
+ * (`slash-context.jsonl`): it is never one of a Turn's Models.
+ */
+export const standInModel = "<synthetic>";
+
 interface ModelTokens {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -37,7 +43,7 @@ const modelsOf = (
   return perModel === null
     ? null
     : Object.entries(perModel).flatMap(([model, tokens]: [string, unknown]) =>
-        isModelTokens(tokens) ? [[model, tokens] as const] : [],
+        isModelTokens(tokens) && model !== standInModel ? [[model, tokens] as const] : [],
       );
 };
 

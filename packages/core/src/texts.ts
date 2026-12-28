@@ -59,6 +59,8 @@ const english = {
   "session.tool.unfinished": "Did not finish",
   "session.tool.noResult": "No result.",
   "session.subagent": "Subagent: {task}",
+  "session.compacted": "Context compacted",
+  "session.compactedTokens": "Context compacted, {before} → {after} tokens",
   "session.todoList": "Todo list",
   "session.todoList.updated": "Updated the todo list",
   "session.todoList.done": "{done} of {total}",
@@ -101,6 +103,10 @@ const english = {
   "session.image.unreadable": "it could not be read",
   "session.message.image": "Image {number} of the message",
   "session.message.imageNotShown": "The image could not be shown: {reason}.",
+  "session.refused.commandHeldBack":
+    "Not sent: this command is not available in DM Bench yet. A new Session gives a fresh conversation.",
+  "session.commandHeldBack":
+    "/{command} is not available in DM Bench yet. A new Session gives a fresh conversation.",
   "session.notSent.unreachable":
     "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
   "session.turnRunning": "A Turn is running. You can send your message when it has ended.",

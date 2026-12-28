@@ -190,6 +190,7 @@ const askedPerFolder = (
     query: sdk.query,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     startUp: (workingFolder) =>
       Effect.suspend(() => {
         asked.push(workingFolder);

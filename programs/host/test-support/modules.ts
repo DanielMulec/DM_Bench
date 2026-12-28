@@ -12,11 +12,30 @@ import {
   replayRecording,
 } from "@dm-bench/harness-claude-code/recordings";
 import type { SessionSettings } from "@dm-bench/core/shapes";
+import { Effect } from "effect";
 
-/** The Modules of a test Host whose Harness answers with the recording of that name. */
-export const replayingHostModules = (recording: string): ReadonlyArray<HostModule> => [
-  claudeCodeAdapter({ sdk: replayRecording(recording) }),
-];
+/**
+ * The Modules of a test Host whose Harness answers with the recording of that name, and whose
+ * start-up answer without a message lists, beside the recorded commands, a command of the
+ * user's own under each name of `usersOwnCommands`.
+ */
+export const replayingHostModules = (
+  recording: string,
+  usersOwnCommands: ReadonlyArray<string> = [],
+): ReadonlyArray<HostModule> => {
+  const sdk = replayRecording(recording);
+  const own = usersOwnCommands.map((name) => ({
+    name,
+    description: `The user's own ${name}`,
+    argumentHint: "",
+  }));
+  const startUp: typeof sdk.startUp = (workingFolder) =>
+    Effect.map(sdk.startUp(workingFolder), (answer) => ({
+      ...answer,
+      commands: [...(answer.commands ?? []), ...own],
+    }));
+  return [claudeCodeAdapter({ sdk: own.length === 0 ? sdk : { ...sdk, startUp } })];
+};
 
 /**
  * The Modules of a test Host whose Harness answers with the recording of that name, and whose

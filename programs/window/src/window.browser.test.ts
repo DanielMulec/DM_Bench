@@ -2330,9 +2330,9 @@ const fontOfBubble = (all: (selector: string) => ReadonlyArray<Element>, message
 };
 
 describe("the menu of Slash Commands", () => {
-  it("opens on / at the start of a message in a new Session before its first message, with every command the Harness declares in the folder in its order, each row with /name, the hint for its arguments and its description, and the placeholder offers it while no Turn runs", async () => {
+  it("opens on / at the start of a message in a new Session before its first message, with every command the Harness declares in the folder in its order but those DM Bench holds back, each row with /name, the hint for its arguments and its description, and the placeholder offers it while no Turn runs", async () => {
     const { all, told, window } = await sessionWithSlashCommands();
-    const declared = told.declared.slashCommands;
+    const declared = told.declared.slashCommands.filter(({ name }) => name !== "clear");
 
     await messageBoxIn(window).fill("/");
 
@@ -2364,10 +2364,10 @@ describe("the menu of Slash Commands", () => {
 
     await messageBoxIn(window).fill("/SET");
 
-    // /config is also /settings, and /clear also /reset.
+    // /config is also /settings; /clear, also /reset, is held back.
     await expect
-      .poll(() => menuRowsIn(all).names.slice(0, 4))
-      .toEqual(["/config", "/clear", "/auto-mode-setup", "/goal"]);
+      .poll(() => menuRowsIn(all).names.slice(0, 3))
+      .toEqual(["/config", "/auto-mode-setup", "/goal"]);
 
     await messageBoxIn(window).fill("/no-such-command-here");
 
@@ -2392,7 +2392,9 @@ describe("the menu of Slash Commands", () => {
 
   it("moves with the arrows, wrapping around; Enter and Tab each write /name and a space in place of the word, close the menu and send nothing; a click picks a row", async () => {
     const { all, host, sessionId, told, window } = await sessionWithSlashCommands();
-    const names = told.declared.slashCommands.map(({ name }) => name);
+    const names = told.declared.slashCommands
+      .map(({ name }) => name)
+      .filter((name) => name !== "clear");
 
     await messageBoxIn(window).fill("/");
     await expect
@@ -2457,6 +2459,95 @@ describe("the menu of Slash Commands", () => {
     expect(saved.turns.map((turn) => turn.end?.reason)).toEqual(["completed"]);
     expect(answerOf(saved.items)?.content).toMatchObject({ text: "hello Ada" });
     await expect.poll(() => fontOfBubble(all, message)).toContain("Mono");
+  });
+});
+
+const heldBackNoticeIn = (window: FrameLocator, command: string) =>
+  window.getByText(text("session.commandHeldBack", { command }));
+
+describe("the commands DM Bench holds back", () => {
+  it("keeps /clear in the message box with its notice, also with words after it, sends and saves nothing, and shows nothing in the conversation", async () => {
+    const { all, host, sessionId, window } = await sessionWithSlashCommands();
+
+    await sendIn(window, "/clear");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("/clear");
+    await expect.element(heldBackNoticeIn(window, "clear")).toBeVisible();
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+
+    await sendIn(window, "/clear and start over");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("/clear and start over");
+    await expect.element(heldBackNoticeIn(window, "clear")).toBeVisible();
+    await commands.advanceClock(host.url, 1000);
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
+    expect(all("[data-kind=UserMessage]")).toEqual([]);
+
+    await messageBoxIn(window).fill("/clearly not held back");
+
+    await expect.element(heldBackNoticeIn(window, "clear")).not.toBeInTheDocument();
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+  });
+
+  it("leaves /clear, /new and /reset out of the menu, and lists a /new of the user's own", async () => {
+    const held = await sessionWithSlashCommands();
+    await messageBoxIn(held.window).fill("/");
+    await expect.poll(() => menuRowsIn(held.all).names).toContain("/compact");
+    const names = menuRowsIn(held.all).names;
+    expect(names).not.toContain("/clear");
+    expect(names).not.toContain("/new");
+    expect(names).not.toContain("/reset");
+    await messageBoxIn(held.window).fill("/new");
+    await expect.element(heldBackNoticeIn(held.window, "new")).toBeVisible();
+
+    const opened = await sessionInWindow({ recording: slashCommands, usersOwnCommands: ["new"] });
+    await untilDeclared(opened.host, opened.sessionId());
+    await messageBoxIn(opened.window).fill("/");
+    await expect.poll(() => menuRowsIn(opened.all).names).toContain("/new");
+    expect(menuRowsIn(opened.all).names).not.toContain("/clear");
+    expect(menuRowsIn(opened.all).names).not.toContain("/reset");
+    await messageBoxIn(opened.window).fill("/new");
+    await expect.element(heldBackNoticeIn(opened.window, "new")).not.toBeInTheDocument();
+    await expect.element(sendButtonIn(opened.window)).toBeEnabled();
+  });
+});
+
+describe("the Harness's own commands in the session view", () => {
+  it("/rename changes the title in the sidebar and above the conversation without a reload", async () => {
+    const { all, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "slash-rename",
+    });
+    const [first = "", rename = ""] = await commands.recordedMessages("slash-rename");
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+    await expect.poll(() => rowIn(all, sessionId())?.title).toBe(cutShort(first));
+
+    await sendIn(window, rename);
+    await playUntil((saved) => allTurnsEnded(saved) && saved.turns.length === 2);
+
+    await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Lighthouse notes");
+    await expect.element(headIn(window)).toHaveTextContent("Lighthouse notes");
+    await expect
+      .element(regionIn(window).getByText("Session renamed to: Lighthouse notes"))
+      .toBeVisible();
+  });
+
+  it("draws a line across the conversation after /compact, also after a reload", async () => {
+    const { playUntil, reload, window } = await sessionInWindow({ recording: "slash-compact" });
+    const [first = "", compact = ""] = await commands.recordedMessages("slash-compact");
+    await sendIn(window, first);
+    await playUntil(turnEnded);
+    // Enter would pick /compact in the menu, which Escape closes.
+    await messageBoxIn(window).fill(compact);
+    await userEvent.keyboard("{Escape}{Enter}");
+    await playUntil((saved) => allTurnsEnded(saved) && saved.turns.length === 2);
+    const line = regionIn(window).getByText(
+      text("session.compactedTokens", { before: "25k", after: "8.5k" }),
+    );
+
+    await expect.element(line).toBeVisible();
+    await reload();
+    await expect.element(line).toBeVisible();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   startOf,
   titleCallFor,
   titleCallOf,
+  titlesAnnounced,
 } from "./recorded.ts";
 import type { Played } from "./recorded.ts";
 
@@ -134,10 +135,29 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
     queries.flatMap(({ entries }) => conversationOf(entries) ?? []),
   );
   const foldersRunIn = new Map<string, Set<string | undefined>>();
+  const titlesKept = new Map<string, string>();
+  // A query resumes at the id the test handed a user's message in under (`slash-rename.jsonl`, #72).
+  const handedInAs = new Map<string, string>();
+  const asPlayed = (start: QueryStart): QueryStart =>
+    start.resumeSessionAt === null
+      ? start
+      : {
+          ...start,
+          resumeSessionAt: handedInAs.get(start.resumeSessionAt) ?? start.resumeSessionAt,
+        };
+  const keepTitleOf = (place: number) => {
+    const asRecorded = recorded.queries[place]?.entries ?? [];
+    const conversation = conversationOf(asRecorded);
+    const title = titlesAnnounced(asRecorded).at(-1);
+    if (conversation !== null && title !== undefined) {
+      titlesKept.set(conversation, title);
+    }
+  };
   return {
     names,
     namesUpTo,
     queries: () => ({ ...counted }),
+    readTitle: ({ sessionId }) => Effect.sync(() => titlesKept.get(sessionId) ?? null),
     renameSession: ({ dir, sessionId, title }) =>
       Effect.suspend(() => {
         const folders = foldersRunIn.get(sessionId);
@@ -149,6 +169,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           );
         }
         note({ conversation: sessionId, name: title, how: "written" });
+        titlesKept.set(sessionId, title);
         return Effect.void;
       }),
     queryOnce: (params: OnceParams) =>
@@ -167,15 +188,17 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         : Effect.as(Effect.sleep(Duration.millis(asked.t)), asked.startUp),
     query: Effect.fnUntraced(function* ({ options, prompt }: QueryParams) {
       const start = startOf(options);
-      const entries = queries.find(
-        (recorded) => startMatchedOn(recorded.start) === startMatchedOn(start),
-      )?.entries;
+      const place = queries.findIndex(
+        (recorded) => startMatchedOn(asPlayed(recorded.start)) === startMatchedOn(start),
+      );
+      const entries = queries[place]?.entries;
       if (entries === undefined) {
         return yield* new AgentSdkFailed({
           message: `The recording ${name} has no query that resumes ${JSON.stringify(start)}.`,
         });
       }
       counted.started += 1;
+      keepTitleOf(place);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           counted.ended += 1;
@@ -226,7 +249,12 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
                 }),
               );
             }
-            return Effect.sync(() => replace(recorded.uuid, message?.uuid));
+            return Effect.sync(() => {
+              replace(recorded.uuid, message?.uuid);
+              if (recorded.uuid !== undefined && message?.uuid !== undefined) {
+                handedInAs.set(recorded.uuid, message.uuid);
+              }
+            });
           },
         );
       const answeredLater = new Set(

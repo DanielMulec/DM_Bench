@@ -44,6 +44,7 @@ import {
   rememberingIn,
   sessionsAtOnceChecks,
 } from "./live-checks/sessions.ts";
+import { renameChecks, renameOptions, renames } from "./live-checks/renames.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
 import {
   ownCommandOptions,
@@ -162,6 +163,7 @@ const program = Effect.gen(function* () {
   const snapshotted = yield* Effect.scoped(liveSnapshotJourney(agentSdk));
   const ownCommand = yield* Effect.scoped(liveJourney(agentSdk, ownCommandSent, ownCommandOptions));
   const imaged = yield* Effect.scoped(liveJourney(agentSdk, describeTheImage, imageOptions));
+  const renamed = yield* Effect.scoped(liveJourney(agentSdk, renames, renameOptions));
   const taskListsWritten = watchTaskLists();
   const todosSwitchedOn = yield* Effect.scoped(liveTodoJourney(agentSdk, true));
   const todosWithoutTheSwitch = yield* Effect.scoped(liveTodoJourney(agentSdk, false));
@@ -244,6 +246,10 @@ const program = Effect.gen(function* () {
       slashCommandChecks(ownCommand),
     )),
     ...(yield* report(
+      "Claude Code's /rename with a name and without one:",
+      yield* renameChecks(renamed),
+    )),
+    ...(yield* report(
       "A todo list, with the Host's own environment switching Claude Code's todo tools on:",
       todoListChecks(todosSwitchedOn),
     )),
@@ -284,6 +290,7 @@ const program = Effect.gen(function* () {
     ...thought.leftAfterStop,
     ...ownCommand.leftAfterStop,
     ...imaged.leftAfterStop,
+    ...renamed.leftAfterStop,
     ...todosSwitchedOn.leftAfterStop,
     ...todosWithoutTheSwitch.leftAfterStop,
   ]) {

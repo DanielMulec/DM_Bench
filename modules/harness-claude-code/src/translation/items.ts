@@ -21,6 +21,10 @@ export const todoListItemId = (conversation: string, toolUseId: string): Session
 export const requestItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("request", conversation, toolUseId);
 
+/** A compaction's Session Item: by Claude Code's id of the boundary it wrote. */
+export const compactionItemId = (conversation: string, boundary: string): SessionItemId =>
+  itemId("compaction", conversation, boundary);
+
 /** A Background Task's Session Item: by Claude Code's own id of the task. */
 export const taskItemId = (conversation: string, taskId: string): SessionItemId =>
   itemId("task", conversation, taskId);

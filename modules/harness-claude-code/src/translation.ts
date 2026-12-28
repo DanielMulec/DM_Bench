@@ -1,6 +1,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
 import {
+  Compaction,
   ConversationGone,
   NotSignedIn,
   SessionItemId,
@@ -15,18 +16,20 @@ import type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
 import { AssistantBlocks } from "./translation/assistant-blocks.ts";
 import type { AssistantMessage } from "./translation/assistant-blocks.ts";
 import { BackgroundTasks, isTaskMessage } from "./translation/background-tasks.ts";
-import { itemReported, todoListItemId } from "./translation/items.ts";
+import { compactionItemId, itemReported, todoListItemId } from "./translation/items.ts";
 import { OpenRequests } from "./translation/open-requests.ts";
+import { Renaming } from "./translation/renaming.ts";
 import { TodoTracking } from "./translation/todo-list.ts";
 import { ToolCalls } from "./translation/tool-calls.ts";
 import { resultText, toolResultsOf } from "./translation/tool-results.ts";
 import type { ToolResult, UserMessage } from "./translation/tool-results.ts";
-import { usageOf } from "./translation/usage.ts";
+import { standInModel, usageOf } from "./translation/usage.ts";
 import type { ResultMessage } from "./translation/usage.ts";
 
 export type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
 
 type RateLimitEvent = Extract<SDKMessage, { type: "rate_limit_event" }>;
+type CompactBoundary = Extract<SDKMessage, { type: "system"; subtype: "compact_boundary" }>;
 
 const decodeRejectedLimit = Schema.decodeUnknownOption(
   Schema.Struct({ status: Schema.Literal("rejected"), resetsAt: Schema.Finite }),
@@ -75,6 +78,8 @@ export class Translation {
   readonly #untakenMessages = new Set<string>();
   #resultsGiven = 0;
   readonly #position = new ResumePosition();
+  readonly #renaming = new Renaming();
+  #titleToRead: string | null = null;
 
   /**
    * `resumed` tells whether the Turn resumed a Harness Conversation, `todoList` is the todo list
@@ -154,6 +159,24 @@ export class Translation {
     const held = this.#beginTurn("user");
     this.#untakenMessages.add(id);
     return held;
+  }
+
+  /**
+   * Notes the user's message that the Turn begun last starts with, which may be a rename
+   * command, under its id.
+   */
+  messageHandedIn(message: { readonly id: string; readonly text: string }): void {
+    this.#renaming.handedIn(message);
+  }
+
+  /**
+   * The conversation whose title is to be read, once, as when Claude Code ran the user's rename
+   * command and announced no title for it; null when none is.
+   */
+  takeTitleToRead(): string | null {
+    const conversation = this.#titleToRead;
+    this.#titleToRead = null;
+    return conversation;
   }
 
   /** The number of the Turn begun last on the stream. */
@@ -263,6 +286,7 @@ export class Translation {
   }
 
   #reportsOf(message: SDKMessage): ReadonlyArray<HarnessReport> {
+    this.#renaming.read(message);
     if (isTaskMessage(message)) {
       return this.tasks.read(message, this.#conversation);
     }
@@ -290,6 +314,7 @@ export class Translation {
           ...this.#openerNamedBy(message),
           ...this.#takenWithoutCopy(message),
           ...this.#position.settled(message.subtype === "success" && !message.is_error),
+          ...this.#renamed(message),
           this.#ended(this.#result(message)),
         ];
       case "rate_limit_event":
@@ -312,7 +337,26 @@ export class Translation {
     if (message.subtype === "init") {
       this.#position.named(message.session_id);
     }
-    return [];
+    return message.subtype === "compact_boundary" ? [this.#compacted(message)] : [];
+  }
+
+  #compacted(message: CompactBoundary): HarnessReport {
+    const { post_tokens: after, pre_tokens: before, trigger } = message.compact_metadata;
+    const compaction = new Compaction({
+      by: trigger === "manual" ? "user" : "harness",
+      tokensBefore: Number.isInteger(before) ? before : null,
+      tokensAfter: after !== undefined && Number.isInteger(after) ? after : null,
+    });
+    const id = compactionItemId(this.#conversation, message.uuid);
+    return itemReported(id, message.uuid, null, compaction, "completed");
+  }
+
+  #renamed(message: ResultMessage): ReadonlyArray<HarnessReport> {
+    const ended = this.#renaming.ended(message);
+    if (ended._tag === "ReadTitle") {
+      this.#titleToRead = this.#conversation;
+    }
+    return ended._tag === "Named" ? [ended.report] : [];
   }
 
   #user(message: UserMessage): ReadonlyArray<HarnessReport> {
@@ -363,7 +407,7 @@ export class Translation {
       this.#madeUpError(message);
       return [];
     }
-    if (message.parent_tool_use_id === null) {
+    if (message.parent_tool_use_id === null && message.message.model !== standInModel) {
       this.#answeredBy.add(message.message.model);
     }
     return this.#blocks.delivered(message, this.#conversation);

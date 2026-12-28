@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Duration, Effect, Stream } from "effect";
+import { Duration, Effect, Option, Schema, Stream } from "effect";
 
 import { SessionSettings } from "@dm-bench/core/shapes";
 
@@ -203,3 +203,23 @@ export const recordedSettings = (name: string): SessionSettings => {
   }
   return found;
 };
+
+// Claude Code keeps the title it announces in the conversation's file (`slash-rename.jsonl`, #72).
+const decodeTitleAnnounced = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("system"),
+    subtype: Schema.Literal("session_title_changed"),
+    title: Schema.String,
+  }),
+);
+
+/** The titles Claude Code announced in a query's lines, in their order. */
+export const titlesAnnounced = (entries: ReadonlyArray<Played>): ReadonlyArray<string> =>
+  entries.flatMap((entry) =>
+    "out" in entry
+      ? Option.match(decodeTitleAnnounced(entry.out), {
+          onNone: () => [],
+          onSome: ({ title }) => [title],
+        })
+      : [],
+  );

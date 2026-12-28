@@ -309,6 +309,18 @@ interface TurnOpenedBy {
   readonly task: SessionItemId;
 }
 
+/**
+ * The Harness named its conversation as a rename command the user sent in the Turn told it: the
+ * name it then gave the conversation, in its words. DM Bench takes it as the Session's title set
+ * by the user and as the name last written into that Harness Conversation, so that it writes
+ * nothing back. A Harness Adapter reports it only for a rename command the user sent; a name the
+ * Harness announces at any other time renames nothing.
+ */
+interface ConversationNamed {
+  readonly _tag: "ConversationNamed";
+  readonly name: string;
+}
+
 /** What a Harness reports of a Turn that runs on the stream. */
 export type TurnReport =
   | ResumePositionMoved
@@ -330,7 +342,12 @@ export type DeclarationReport = HarnessAnswered | SlashCommandsChanged;
  * Background Tasks open, with what their subagents reported still open; the stream's end closes
  * them as cancelled, apart from the Host's stop, which leaves them to the Host's next start.
  */
-export type HarnessReport = TurnReport | DeclarationReport | StreamHeld | TurnStarted;
+export type HarnessReport =
+  | TurnReport
+  | DeclarationReport
+  | StreamHeld
+  | TurnStarted
+  | ConversationNamed;
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the

@@ -117,6 +117,21 @@ export class TodoList extends Schema.TaggedClass<TodoList, { readonly brand: uni
 ) {}
 
 /**
+ * The Harness compacted its conversation: it replaced what came before with a summary of its own,
+ * by the user's command or by itself, with the tokens the conversation held before and after,
+ * where the Harness says them.
+ */
+export class Compaction extends Schema.TaggedClass<Compaction, { readonly brand: unique symbol }>()(
+  "Compaction",
+  {
+    /** Whether the user's command compacted it, or the Harness did by itself. */
+    by: Schema.Literals(["user", "harness"]),
+    tokensBefore: Schema.NullOr(Schema.Int),
+    tokensAfter: Schema.NullOr(Schema.Int),
+  },
+) {}
+
+/**
  * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
  * kept by the tag of its kind. No view draws it.
  */
@@ -135,6 +150,7 @@ const knownKinds = [
   HarnessRequest,
   BackgroundTask,
   TodoList,
+  Compaction,
 ] as const;
 
 const knownTags: ReadonlySet<string> = new Set([

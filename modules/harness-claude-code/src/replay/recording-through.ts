@@ -18,6 +18,7 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
         entries.push({ named: { conversation: params.sessionId, name: params.title } });
       }),
     ),
+  readTitle: (params) => sdk.readTitle(params),
   queryOnce: Effect.fnUntraced(function* (params: OnceParams) {
     const clock = yield* Clock.Clock;
     const started = clock.currentTimeMillisUnsafe();

@@ -102,6 +102,7 @@ const runTurn =
             start.todoList,
             () => clock.currentTimeMillisUnsafe(),
           );
+          translation.messageHandedIn(start.message);
           const scope = yield* Effect.scope;
           const stops = yield* Queue.unbounded<void>();
           const started = yield* Deferred.make<AgentQuery>();
@@ -154,6 +155,7 @@ const runTurn =
           });
           const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
             report(translation.turnHandedIn(next.message.id));
+            translation.messageHandedIn(next.message);
             waiting.answerAgain();
             current = next;
             const turn = translation.turnNumber;

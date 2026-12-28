@@ -171,6 +171,7 @@ const noting = (sdk: AgentSdk, refused?: string, words?: string) => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.gen(function* () {
         const { resume, resumeSessionAt, title } = params.options;

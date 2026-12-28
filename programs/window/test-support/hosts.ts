@@ -42,6 +42,11 @@ export interface HostOptions {
   readonly harnessMissing?: boolean;
   /** Whether the Harness Adapter declares no Capability, as one that takes no message while a Turn runs. */
   readonly withoutCapabilities?: boolean;
+  /**
+   * The names of the commands of the user's own that the Harness lists beside the recorded ones
+   * where it is asked without a message; none when not named.
+   */
+  readonly usersOwnCommands?: ReadonlyArray<string>;
   /** The port, as an earlier Host had it, so that its Clients find this one; a free one when not named. */
   readonly port?: number;
   /** The Window's access, as an earlier Host had it; a new one when not named. */
@@ -95,7 +100,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
               ? []
               : options.withoutCapabilities === true
                 ? replayingHostModulesWithoutCapabilities(recording)
-                : replayingHostModules(recording),
+                : replayingHostModules(recording, options.usersOwnCommands),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);

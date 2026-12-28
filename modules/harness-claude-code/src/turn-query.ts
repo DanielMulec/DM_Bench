@@ -2,7 +2,7 @@ import type { CanUseTool, SDKMessage, SDKUserMessage } from "@anthropic-ai/claud
 import type { HarnessAnswer, HarnessReport, TurnStart } from "@dm-bench/core/host";
 import { HarnessMissing } from "@dm-bench/core/shapes";
 import type { SlashCommand } from "@dm-bench/core/shapes";
-import { Deferred, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 
 import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
 import { modeOptions, ReportedMode } from "./modes.ts";
@@ -54,7 +54,7 @@ const declarationsOf = (running: AgentQuery) => {
     const slashCommands = changed ?? answer.slashCommands;
     return [{ _tag: "HarnessAnswered", answer: { declare: answer.declare, slashCommands } }];
   };
-  return (message: SDKMessage, reports: ReadonlyArray<HarnessReport>) =>
+  return (message: SDKMessage, reports: Stream.Stream<HarnessReport>) =>
     Stream.unwrap(
       Effect.map(running.startUpAnswer, (startUp) => {
         const declared: Array<HarnessReport> = [];
@@ -73,9 +73,45 @@ const declarationsOf = (running: AgentQuery) => {
             declared.push(...declaredLast());
           }
         }
-        return Stream.fromIterable([...declared, ...reports]);
+        return Stream.concat(Stream.fromIterable(declared), reports);
       }),
     );
+};
+
+const titleReadLimit = Duration.seconds(5);
+
+// Where Claude Code ran the user's rename command and announced no name, the name is read from
+// the conversation's file before the Turn's end (#72).
+const withTitleRead = (
+  sdk: AgentSdk,
+  start: TurnStart,
+  conversation: string | null,
+  reports: ReadonlyArray<HarnessReport>,
+): Stream.Stream<HarnessReport> => {
+  if (conversation === null) {
+    return Stream.fromIterable(reports);
+  }
+  const named = sdk.readTitle({ sessionId: conversation, dir: start.workingFolder }).pipe(
+    Effect.timeoutOption(titleReadLimit),
+    Effect.map((title): ReadonlyArray<HarnessReport> =>
+      Option.match(Option.flatMap(title, Option.fromNullishOr), {
+        onNone: () => [],
+        onSome: (name) => [{ _tag: "ConversationNamed", name }],
+      }),
+    ),
+    Effect.catch((error) =>
+      Effect.as(
+        Effect.logWarning("Claude Code's title was not read.", error.message),
+        [] satisfies ReadonlyArray<HarnessReport>,
+      ),
+    ),
+  );
+  const end = reports.findIndex((report) => report._tag === "TurnEnded");
+  const at = end === -1 ? reports.length : end;
+  return Stream.fromIterable(reports.slice(0, at)).pipe(
+    Stream.concat(Stream.fromIterableEffect(named)),
+    Stream.concat(Stream.fromIterable(reports.slice(at))),
+  );
 };
 
 const conversationOptions = (start: TurnStart) =>
@@ -181,7 +217,10 @@ const claudeCodeQuery = (
           if (read.some((report) => report._tag === "TurnStarted")) {
             harnessTurnBegan();
           }
-          const reports = declaring(message, read);
+          const reports = declaring(
+            message,
+            withTitleRead(sdk, start, translation.takeTitleToRead(), read),
+          );
           const wait = translation.tasks.takeWaitBegun();
           return wait === null
             ? reports

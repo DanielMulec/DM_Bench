@@ -1532,6 +1532,51 @@ describe("the Window's states, in Light and Dark", () => {
       await commands.endHosts();
     }
   });
+
+  it("a command DM Bench holds back, with its notice above the message box", async () => {
+    const recording = "slash-commands";
+    const { host, id, opened } = await oneSession(recording, "Tidy the sensor readings");
+    const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
+    await sendTo(host, id, "/scratch-greeting Ada");
+    await playUntil(host, id, turnEnded);
+    await expect.element(opened.window.getByText("hello Ada")).toBeVisible();
+
+    await box.fill("/clear");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(opened.window.getByText(text("session.commandHeldBack", { command: "clear" })))
+      .toBeVisible();
+    await shoot(opened, "84-command-held-back");
+  });
+
+  it("the line across the conversation where the Harness compacted it, and what /context printed", async () => {
+    const compacted = await oneSession("slash-compact", "Reading the sensor log");
+    const [first = "", compact = "", after = ""] = await commands.recordedMessages("slash-compact");
+    for (const [place, message] of [first, compact, after].entries()) {
+      await sendTo(compacted.host, compacted.id, message);
+      await playUntil(
+        compacted.host,
+        compacted.id,
+        (saved) => turnEnded(saved) && saved.turns.length === place + 1,
+      );
+    }
+    await expect
+      .element(
+        compacted.window.getByText(
+          text("session.compactedTokens", { before: "25k", after: "8.5k" }),
+        ),
+      )
+      .toBeVisible();
+    await shoot(compacted.opened, "85-compaction-line");
+
+    const context = await oneSession("slash-context", "How full is the context");
+    await sendTo(context.host, context.id, "/context");
+    await playUntil(context.host, context.id, turnEnded);
+    await expect
+      .element(context.window.getByRole("heading", { name: "Context Usage" }))
+      .toBeVisible();
+    await shoot(context.opened, "86-command-printed");
+  });
 });
 
 /** A picture drawn in the page, as a screenshot of a page with a heading and lines of text. */

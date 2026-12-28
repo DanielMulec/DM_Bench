@@ -28,6 +28,7 @@ import {
 import { isDecision } from "../client.ts";
 import type { WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
+import { CompactionLine } from "./compaction-line.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { DecisionView } from "./decision.tsx";
 import { itemData } from "./item-data.ts";
@@ -340,6 +341,8 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
       );
     case "TodoList":
       return <TodoListRow item={item} list={item.content} />;
+    case "Compaction":
+      return <CompactionLine compaction={item.content} />;
     case "OtherKind":
       return null;
   }

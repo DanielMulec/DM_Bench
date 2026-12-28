@@ -991,6 +991,7 @@ const watchedSdk = (sdk: AgentSdk) => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.gen(function* () {
         const running = yield* sdk.query(params);
@@ -1034,6 +1035,7 @@ const neverStopping = (sdk: AgentSdk, toldToStop: Deferred.Deferred<void>): Agen
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   query: (params) =>
     Effect.tap(sdk.query(params), () =>
       Effect.addFinalizer(() =>
@@ -1246,6 +1248,7 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   query: (params) =>
     Effect.gen(function* () {
       const running = yield* sdk.query(params);
@@ -1269,6 +1272,7 @@ const neverStarting: AgentSdk = {
   query: () => Effect.never,
   queryOnce: () => Effect.never,
   renameSession: () => Effect.never,
+  readTitle: () => Effect.never,
 };
 
 const stoppedTurn = "stopped-turn";
@@ -1550,6 +1554,7 @@ const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   query: (params) => {
     const { canUseTool } = params.options;
     return sdk.query(
@@ -1592,6 +1597,7 @@ const askingAhead = (recording: string): AgentSdk => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.gen(function* () {
         const { canUseTool } = params.options;
@@ -2033,6 +2039,7 @@ const modeNoting = (sdk: AgentSdk) => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -2773,6 +2780,7 @@ const deafToModeChange = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   query: (params) =>
     Effect.map(sdk.query(params), (running) => ({
       ...running,
@@ -2789,6 +2797,7 @@ const askingWithInput = (
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   query: (params) => {
     const { canUseTool } = params.options;
     return sdk.query(
@@ -2968,6 +2977,7 @@ const countingStartUps = (sdk: AgentSdk) => {
   const counting: AgentSdk = {
     query: sdk.query,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     queryOnce: sdk.queryOnce,
     startUp: (workingFolder) =>
       Effect.suspend(() => {
@@ -2985,6 +2995,7 @@ const pickNoting = (sdk: AgentSdk) => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -3005,6 +3016,7 @@ const silentAtStartUp = (sdk: AgentSdk) => {
   const silent: AgentSdk = {
     query: sdk.query,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     queryOnce: sdk.queryOnce,
     startUp: () =>
       Effect.scoped(
@@ -3419,6 +3431,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         startUp: replayRecording(pickedModel).startUp,
         queryOnce: played.queryOnce,
         renameSession: played.renameSession,
+        readTitle: played.readTitle,
         query: ({ options: { effort, model, ...options }, prompt }) =>
           Effect.andThen(
             Effect.sync(() => handed.push({ model, effort })),
@@ -3474,6 +3487,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
           startUp: replayRecording(plainTextAnswer).startUp,
           query: replayRecording(notSignedIn).query,
           renameSession: replayRecording(notSignedIn).renameSession,
+          readTitle: replayRecording(notSignedIn).readTitle,
           queryOnce: replayRecording(notSignedIn).queryOnce,
         };
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
@@ -3502,6 +3516,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         startUp: replayRecording(pickedModel).startUp,
         query: replayRecording(notSignedIn).query,
         renameSession: replayRecording(notSignedIn).renameSession,
+        readTitle: replayRecording(notSignedIn).readTitle,
         queryOnce: replayRecording(notSignedIn).queryOnce,
       };
       const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
@@ -3754,6 +3769,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
           startUp: played.startUp,
           queryOnce: played.queryOnce,
           renameSession: played.renameSession,
+          readTitle: played.readTitle,
           query: (params) => {
             async function* prompt() {
               for await (const message of params.prompt) {
@@ -4332,6 +4348,7 @@ const ownConversations = (recording: string) => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.gen(function* () {
         const { resume } = params.options;
@@ -4379,6 +4396,7 @@ const startsNoting = () => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.andThen(
         Effect.sync(() =>
@@ -4682,6 +4700,7 @@ const notingTitleCalls = (sdk: AgentSdk) => {
     startUp: sdk.startUp,
     query: sdk.query,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     queryOnce: (params) =>
       Effect.flatMap(Clock.currentTimeMillis, (at) => {
         asked.push({ at, params });
@@ -4699,6 +4718,7 @@ const answeringTitles = (sdk: AgentSdk, answer: () => string): AgentSdk => ({
   startUp: sdk.startUp,
   query: sdk.query,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   queryOnce: () =>
     Effect.sync(() => {
       const text = answer();
@@ -4731,6 +4751,7 @@ const silentTitleCalls = (
     startUp: sdk.startUp,
     query: sdk.query,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     queryOnce: () =>
       Effect.gen(function* () {
         yield* Effect.acquireRelease(
@@ -4755,6 +4776,7 @@ const gatedTitleCalls = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk
   startUp: sdk.startUp,
   query: sdk.query,
   renameSession: sdk.renameSession,
+  readTitle: sdk.readTitle,
   queryOnce: (params) => Effect.andThen(Deferred.await(gate), sdk.queryOnce(params)),
 });
 
@@ -5545,6 +5567,7 @@ const endingWhenTold = (
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) =>
       Effect.suspend(() => {
         const gate = gates[started] ?? null;
@@ -5583,6 +5606,7 @@ const failingNames = (
     startUp: sdk.startUp,
     query: sdk.query,
     queryOnce: sdk.queryOnce,
+    readTitle: sdk.readTitle,
     renameSession: (params) =>
       Effect.suspend(() => {
         writes.tried += 1;
@@ -5612,6 +5636,7 @@ const namingWhenTold = (
     startUp: sdk.startUp,
     query: sdk.query,
     queryOnce: sdk.queryOnce,
+    readTitle: sdk.readTitle,
     renameSession: (params) =>
       Effect.suspend(() => {
         tried += 1;

@@ -11,7 +11,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { modeOptions } from "./modes.ts";
 import { readRecording, recordedSettings, recordingsFolder } from "./recordings.ts";
-import { leakedPaths, tidied } from "./scrubbing.ts";
+import { leakedPaths, printedContextKept, summaryLeftOut, tidied } from "./scrubbing.ts";
 
 // The first line of a recording: the version of Claude Code it was made from, or how and why
 // it was written by hand.
@@ -38,6 +38,7 @@ const lookedAtKinds = new Set([
   "result/success",
   "stream_event",
   "system/background_tasks_changed",
+  "system/compact_boundary",
   "system/init",
   "system/session_title_changed",
   "system/status",
@@ -198,6 +199,10 @@ describe("the committed recordings", () => {
       assert.strictEqual(modeOptions(recordedSettings(name)).permissionMode, reported[0]?.[0]);
     });
 
+    it(`${name} names none of the account's MCP tools`, () => {
+      assert.notInclude(readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8"), "mcp__");
+    });
+
     it(`${name} names no path of the Mac it was made on`, () => {
       assert.deepStrictEqual(
         leakedPaths(readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8")),
@@ -290,5 +295,133 @@ describe("what the recorder keeps of the commands in a start-up answer", () => {
     assert.deepStrictEqual(tidied({ t: 3, startUp: { models, commands: [own, ...users] } }), [
       { t: 3, startUp: { models, commands: [] } },
     ]);
+  });
+});
+
+// What `/context` printed, in the form of `slash-context.jsonl` before the recorder cut it.
+const printedContext = [
+  "## Context Usage",
+  "",
+  "**Model:** claude-haiku-5-5  ",
+  "**Tokens:** 30.8k / 1m (3%)",
+  "",
+  "### Estimated usage by category",
+  "",
+  "| Category | Tokens | Percentage |",
+  "|----------|--------|------------|",
+  "| Messages | 5.5k | 0.6% |",
+  "",
+  "### MCP Tools",
+  "",
+  "| Tool | Server | Tokens |",
+  "|------|--------|--------|",
+  "| mcp__someones_server__read | someones_server | 152 |",
+  "",
+  "### Skills",
+  "",
+  "| Skill | Source | Tokens |",
+  "|-------|--------|--------|",
+  "| someones-skill | User | ~310 |",
+].join("\n");
+
+const printedContextCut = printedContext.slice(0, printedContext.indexOf("\n\n### MCP Tools"));
+
+const synthetic = (text: string, extra: object): SDKMessage => ({
+  type: "assistant",
+  message: {
+    id: "a-local-command",
+    type: "message",
+    role: "assistant",
+    model: "<synthetic>",
+    content: [{ type: "text", text, citations: null }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: {
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation: null,
+      server_tool_use: null,
+      service_tier: null,
+      inference_geo: null,
+      fallback_credit: null,
+      iterations: null,
+      output_tokens_details: null,
+      speed: null,
+    },
+    container: null,
+    context_management: null,
+    diagnostics: null,
+    stop_details: null,
+  },
+  parent_tool_use_id: null,
+  uuid: "00000000-0000-4000-8000-000000000001",
+  session_id: "a-conversation",
+  ...extra,
+});
+
+const user = (content: string, extra: object): SDKMessage => ({
+  type: "user",
+  message: { role: "user", content },
+  parent_tool_use_id: null,
+  session_id: "a-conversation",
+  ...extra,
+});
+
+describe("what the recorder keeps of what a command prints", () => {
+  it("keeps of what /context printed its totals and its usage by category, and leaves out the account's MCP tools, skills, agents and memory files", () => {
+    const usage = { model: "claude-haiku-5-5", total_tokens: 30_779, categories: [] };
+
+    assert.strictEqual(printedContextKept(printedContext), printedContextCut);
+    assert.deepStrictEqual(
+      tidied({
+        t: 4,
+        out: synthetic(printedContext, {
+          local_command_source: `<local-command-stdout>${printedContext}</local-command-stdout>`,
+          context_usage: { ...usage, mcp_tools: [{ name: "mcp__someones_server__read" }] },
+        }),
+      }),
+      [
+        {
+          t: 4,
+          out: synthetic(printedContextCut, {
+            local_command_source: `<local-command-stdout>${printedContextCut}</local-command-stdout>`,
+            context_usage: usage,
+          }),
+        },
+      ],
+    );
+  });
+
+  it("leaves out the summary Claude Code writes as it compacts, and the reports of the hooks that ran after it", () => {
+    const hooks =
+      ' PostCompact [if [ -f "${HOME-}/.someones-hook.sh" ]; then sh it; fi] completed successfully: {}';
+
+    assert.deepStrictEqual(
+      [
+        ...tidied({
+          t: 5,
+          out: user("Summary: the user's e-mail is someone@example.com", { isSynthetic: true }),
+        }),
+        ...tidied({
+          t: 6,
+          out: user(`<local-command-stdout>Compacted${hooks}</local-command-stdout>`, {
+            isReplay: true,
+            local_command_run: { command: "compact", args: "" },
+          }),
+        }),
+      ],
+      [
+        { t: 5, out: user(summaryLeftOut, { isSynthetic: true }) },
+        {
+          t: 6,
+          out: user("<local-command-stdout>Compacted</local-command-stdout>", {
+            isReplay: true,
+            local_command_run: { command: "compact", args: "" },
+          }),
+        },
+      ],
+    );
   });
 });

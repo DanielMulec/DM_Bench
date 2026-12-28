@@ -56,6 +56,85 @@ const isStreamedToolInputPiece = (message: SDKMessage): boolean =>
   message.event.type === "content_block_delta" &&
   message.event.delta.type === "input_json_delta";
 
+// `/context` prints the conversation's totals and its usage by category, and then lists the
+// account's MCP tools, skills, agents and memory files (`slash-context.jsonl`, #72).
+const contextHeadings = new Set(["## Context Usage", "### Estimated usage by category"]);
+
+/** What `/context` printed, without the sections that list what the account has. */
+export const printedContextKept = (printed: string): string =>
+  printed
+    .split(/\n(?=#{2,3} )/u)
+    .filter((section) => contextHeadings.has(section.split("\n", 1)[0]?.trim() ?? ""))
+    .join("\n")
+    .trimEnd();
+
+const contextUsageFieldsKept = new Set([
+  "model",
+  "total_tokens",
+  "raw_max_tokens",
+  "percentage",
+  "categories",
+]);
+
+/**
+ * The words that stand in a recording for the summary Claude Code writes as it compacts its
+ * conversation, which retells what its system context holds of the account.
+ */
+export const summaryLeftOut =
+  "The summary Claude Code wrote as it compacted, left out by the recorder.";
+
+// `/compact` prints `Compacted`, then each hook's report (`slash-compact.jsonl`, #72).
+const hookReports = / \w+(?::\w+)? \[[\s\S]*?(?=<\/local-command-stdout>|$)/u;
+
+const printedKept = (stdout: string): string =>
+  `<local-command-stdout>${printedContextKept(
+    stdout.replace(/^<local-command-stdout>/u, "").replace(/<\/local-command-stdout>$/u, ""),
+  )}</local-command-stdout>`;
+
+const withPrintedContextKept = (message: SDKMessage): object => {
+  if (message.type === "result") {
+    return "local_command" in message &&
+      message.local_command === "context" &&
+      message.subtype === "success"
+      ? { ...message, result: printedContextKept(message.result) }
+      : message;
+  }
+  if (message.type !== "assistant" || !("context_usage" in message)) {
+    return message;
+  }
+  const usage: unknown = message.context_usage;
+  const source: unknown = "local_command_source" in message ? message.local_command_source : null;
+  return {
+    ...message,
+    message: {
+      ...message.message,
+      content: message.message.content.map((block) =>
+        block.type === "text" ? { ...block, text: printedContextKept(block.text) } : block,
+      ),
+    },
+    context_usage:
+      typeof usage === "object" && usage !== null
+        ? Object.fromEntries(
+            Object.entries(usage).filter(([key]) => contextUsageFieldsKept.has(key)),
+          )
+        : usage,
+    ...(typeof source === "string" ? { local_command_source: printedKept(source) } : null),
+  };
+};
+
+const withUsersCopiesTidied = (message: SDKMessage): SDKMessage => {
+  if (message.type !== "user") {
+    return message;
+  }
+  if ("isSynthetic" in message && message.isSynthetic === true) {
+    return { ...message, message: { ...message.message, content: summaryLeftOut } };
+  }
+  const { content } = message.message;
+  return "local_command_run" in message && typeof content === "string"
+    ? { ...message, message: { ...message.message, content: content.replace(hookReports, "") } }
+    : message;
+};
+
 const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
   const kind = kindOf(message);
   if (kindsLeftOut.has(kind) || kindsLeftOut.has(message.type)) {
@@ -70,7 +149,7 @@ const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
   if (kind === "system/init") {
     return [Object.fromEntries(Object.entries(message).filter(([key]) => initFieldsKept.has(key)))];
   }
-  return [withoutAccountFields(message)];
+  return [withoutAccountFields(withPrintedContextKept(withUsersCopiesTidied(message)))];
 };
 
 // Of a start-up answer's commands, Claude Code's own and those the scratch folder's own files

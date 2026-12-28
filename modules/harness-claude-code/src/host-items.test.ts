@@ -169,6 +169,7 @@ const notingQueries = (sdk: AgentSdk) => {
     startUp: sdk.startUp,
     queryOnce: sdk.queryOnce,
     renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
     query: (params) => {
       asked.push(params);
       return sdk.query(params);

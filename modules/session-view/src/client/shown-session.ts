@@ -38,9 +38,9 @@ export interface WorkRow {
 /**
  * A Turn as the session view shows it. While it runs, everything it did so far is its work,
  * in the order it happened, the messages the user sent into it among it. Once it has ended,
- * the text at its end is its answer, the messages the user sent into it and the questions and
- * plans the user answered stay in sight, and the rest is its work, which folds behind one
- * line. The tool call with which the Harness asked a question or presented a plan is not
+ * the text at its end is its answer, the messages the user sent into it, the questions and
+ * plans the user answered and the Harness's compactions of its conversation stay in sight, and
+ * the rest is its work, which folds behind one line. The tool call with which the Harness asked a question or presented a plan is not
  * shown: its request is.
  */
 export interface ShownTurn {
@@ -56,8 +56,8 @@ export interface ShownTurn {
   readonly work: ReadonlyArray<WorkRow>;
   /**
    * Once the Turn has ended, what stays in sight when its work folds, in the order it
-   * happened: the messages the user sent into it, and the questions and plan approvals the
-   * user answered.
+   * happened: the messages the user sent into it, the questions and plan approvals the user
+   * answered, its Background Tasks and the compactions of the Harness Conversation.
    */
   readonly kept: ReadonlyArray<KeptItem>;
   /**
@@ -74,8 +74,8 @@ export interface ShownTurn {
 
 /**
  * A Session Item of a Turn that stays in sight when its work folds: a message the user sent
- * into the Turn, a question or a plan approval the user answered, with who asked it, or a
- * Background Task the Turn started, running or ended.
+ * into the Turn, a question or a plan approval the user answered, with who asked it, a
+ * Background Task the Turn started, running or ended, or a compaction of the conversation.
  */
 export interface KeptItem {
   readonly item: SessionItem;
@@ -253,7 +253,11 @@ const shownTurn = (
   const answer = ended ? answerOf(shown) : [];
   const stays = ended
     ? shown.filter(
-        (item) => item.content._tag === "UserMessage" || isDecision(item) || isTask(item),
+        (item) =>
+          item.content._tag === "UserMessage" ||
+          item.content._tag === "Compaction" ||
+          isDecision(item) ||
+          isTask(item),
       )
     : [];
   const work = shown.filter((item) => !answer.includes(item) && !stays.includes(item));

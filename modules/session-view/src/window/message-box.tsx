@@ -8,6 +8,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import type { AttachedImage } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { AttachedThumbnails } from "./attached-thumbnails.tsx";
+import { HeldBackNotice } from "./held-back-notice.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
 
@@ -87,16 +88,43 @@ const SendOrStop = ({
   </>
 );
 
+const AboveTheBox = ({
+  heldBack,
+  said,
+  notices,
+}: {
+  readonly heldBack: string | null;
+  readonly said: string | undefined;
+  readonly notices: ReadonlyArray<string>;
+}) => {
+  const lines = heldBack !== null || said === undefined ? notices : [said, ...notices];
+  return (
+    <>
+      {heldBack === null ? null : <HeldBackNotice command={heldBack} />}
+      {[...new Set(lines)].map((notice) => (
+        <p
+          key={notice}
+          role="status"
+          className="px-3 text-[13px] text-pretty text-muted-foreground"
+        >
+          {notice}
+        </p>
+      ))}
+    </>
+  );
+};
+
 /**
  * The message box, with the controls of what the Session is set to, and, where the Harness takes
  * images, `+` to attach them and their thumbnails above the text. While a Turn runs, and only
  * then, Stop shows. Send is disabled while nothing is written or attached, until the
  * `imagesReady`, while the message is `held` and while `settling`. While a Turn runs, what the
  * Session is set to is locked, and while only Background Tasks run (`tasksOpen`), the Harness
- * Options, each with the reason on hover. Above the box shows why the message is `held`, or
- * else, once the user reaches for a locked control, why it is locked, then each of the
- * `notices`, and below that what is `docked` onto the box, with the `slashMenu` above it while
- * it is open.
+ * Options, each with the reason on hover. Above the box shows the notice for a command DM
+ * Bench holds back, which the message then starts with (`heldBack`) and which is not sent, or
+ * else why the message is `held`, or else, once the user reaches for a locked control, why it
+ * is locked; then each of the `notices`, and below that what is `docked` onto the box, with the
+ * `slashMenu` above it while it is open.
  */
 export const MessageBox = ({
   attached,
@@ -104,6 +132,7 @@ export const MessageBox = ({
   draft,
   harness,
   held,
+  heldBack,
   imagesReady,
   notices,
   onAttach,
@@ -126,6 +155,8 @@ export const MessageBox = ({
   readonly harness: HarnessDescription | null;
   /** Why the message is not sent now, when it is not. */
   readonly held: string | undefined;
+  /** The command DM Bench holds back that the message starts with, or null. */
+  readonly heldBack: string | null;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
   /** Whether every attached image is stored on the Host and no picked file is still being checked. */
   readonly imagesReady: boolean;
@@ -159,15 +190,7 @@ export const MessageBox = ({
 
   return (
     <>
-      {[...new Set([...(said === undefined ? [] : [said]), ...notices])].map((notice) => (
-        <p
-          key={notice}
-          role="status"
-          className="px-3 text-[13px] text-pretty text-muted-foreground"
-        >
-          {notice}
-        </p>
-      ))}
+      <AboveTheBox heldBack={heldBack} said={said} notices={notices} />
       <div className="relative flex flex-col">
         {slashMenu.menu}
         {docked}
@@ -211,7 +234,9 @@ export const MessageBox = ({
               <SendOrStop
                 empty={empty}
                 running={running}
-                sendable={!empty && imagesReady && held === undefined && !settling}
+                sendable={
+                  !empty && imagesReady && heldBack === null && held === undefined && !settling
+                }
                 onStop={onStop}
               />
             </div>

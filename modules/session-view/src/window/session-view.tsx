@@ -11,7 +11,7 @@ import type {
   SessionItemId,
   SettingsChange,
 } from "@dm-bench/core/shapes";
-import { startsWithSlashCommand } from "@dm-bench/core/shapes";
+import { heldBackCommandOf, listedInTheMenu, startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -196,10 +196,14 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       setLastShownRequest(request.id);
     }
 
+    const declaredCommands = settings?.declared.slashCommands ?? [];
+    const heldBack = heldBackCommandOf(draft, declaredCommands);
+
     const submit = async () => {
       const staysInTheMessageBox =
         (draft.trim().length === 0 && attached.length === 0) ||
         !imagesReady ||
+        heldBack !== null ||
         held !== undefined ||
         settingsChangesUnderway > 0;
       if (staysInTheMessageBox) {
@@ -294,7 +298,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     );
 
     const slashMenu = useSlashMenu({
-      commands: settings?.declared.slashCommands ?? [],
+      commands:
+        heldBack === null
+          ? declaredCommands.filter((command) => listedInTheMenu(command, declaredCommands))
+          : [],
       draft,
       onDraft: setDraft,
     });
@@ -369,6 +376,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               harness={harness}
               draft={draft}
               held={held}
+              heldBack={heldBack}
               slashMenu={slashMenu}
               attached={attached}
               imagesReady={imagesReady}

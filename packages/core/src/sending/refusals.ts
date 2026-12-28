@@ -2,8 +2,14 @@ import { Effect } from "effect";
 
 import type { HarnessAdapter } from "../harness-contract.ts";
 import type { ItemIdTaken } from "../session-records/changes.ts";
-import { AnswerRefused, SendRefused, SettingsRefused, startsWithSlashCommand } from "../shapes.ts";
-import type { AnswerRefusal, SendRefusal, SettingsRefusal } from "../shapes.ts";
+import {
+  AnswerRefused,
+  heldBackCommandOf,
+  SendRefused,
+  SettingsRefused,
+  startsWithSlashCommand,
+} from "../shapes.ts";
+import type { AnswerRefusal, SendRefusal, SettingsRefusal, SlashCommand } from "../shapes.ts";
 
 export const refuse = (reason: SendRefusal, message: string) =>
   Effect.fail(new SendRefused({ reason, message }));
@@ -40,4 +46,18 @@ export const refuseWhileRunning = (adapter: HarnessAdapter, text: string) => {
         "A Turn is running in the Session; a message that starts with a Slash Command can be sent when it has ended.",
       )
     : Effect.void;
+};
+
+/**
+ * Refuses a message that starts with a command DM Bench holds back, with the Slash Commands the
+ * Harness `declared` in the Session's folder.
+ */
+export const refuseHeldBack = (text: string, declared: ReadonlyArray<SlashCommand>) => {
+  const heldBack = heldBackCommandOf(text, declared);
+  return heldBack === null
+    ? Effect.void
+    : refuse(
+        "commandHeldBack",
+        `/${heldBack} is not available in DM Bench yet; a new Session gives a fresh conversation.`,
+      );
 };

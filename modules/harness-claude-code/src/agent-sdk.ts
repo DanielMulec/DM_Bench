@@ -1,4 +1,4 @@
-import { query, renameSession } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionInfo, query, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Options,
   SDKMessage,
@@ -45,6 +45,14 @@ interface RenameParams {
   readonly sessionId: string;
   /** The name, which Claude Code shows where it lists its conversations. */
   readonly title: string;
+  /** The folder the conversation worked in, in whose project Claude Code keeps it. */
+  readonly dir: string;
+}
+
+/** One of Claude Code's conversations, in the folder it worked in. */
+interface ConversationParams {
+  /** Claude Code's id of the conversation. */
+  readonly sessionId: string;
   /** The folder the conversation worked in, in whose project Claude Code keeps it. */
   readonly dir: string;
 }
@@ -153,6 +161,12 @@ export interface AgentSdk {
    * Claude Code's. It fails when Claude Code keeps no such conversation for the folder.
    */
   readonly renameSession: (params: RenameParams) => Effect.Effect<void, AgentSdkFailed>;
+  /**
+   * Reads the title Claude Code keeps for one of its conversations, as its own `/rename` or a
+   * name written into it set it, from the conversation's file, with no process of Claude Code's;
+   * null when it keeps none, or no such conversation.
+   */
+  readonly readTitle: (params: ConversationParams) => Effect.Effect<string | null, AgentSdkFailed>;
 }
 
 const failed = (cause: unknown) =>
@@ -362,6 +376,11 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
         try: () => renameSession(sessionId, title, { dir }),
         catch: failed,
       }),
+    readTitle: ({ dir, sessionId }) =>
+      Effect.tryPromise({
+        try: () => getSessionInfo(sessionId, { dir }),
+        catch: failed,
+      }).pipe(Effect.map((info) => info?.customTitle ?? null)),
     startUp: (workingFolder) =>
       Effect.scoped(
         Effect.gen(function* () {

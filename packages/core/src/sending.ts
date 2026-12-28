@@ -40,7 +40,13 @@ import {
   turnRuns,
   turnsStopWithin,
 } from "./sending/open-streams.ts";
-import { refuse, refuseRequestOpen, refuseTaken, refuseWhileRunning } from "./sending/refusals.ts";
+import {
+  refuse,
+  refuseHeldBack,
+  refuseRequestOpen,
+  refuseTaken,
+  refuseWhileRunning,
+} from "./sending/refusals.ts";
 import { settingsForTurn, takeSettings } from "./sending/settings-change.ts";
 import type { ChangeOfSession } from "./sending/settings-change.ts";
 import { startTitleCall, startTurnFor, windowAccess } from "./sending/starting.ts";
@@ -76,6 +82,9 @@ export class Sending extends Context.Service<
      * Sends the message, after the messages sent to its Session before it, its images read
      * before the permit that orders every Session's messages. A message that was saved always
      * starts its Turn or reaches the running one, also when its Client goes away meanwhile.
+     * A message that starts with a command DM Bench holds back, with the Slash Commands the
+     * Harness declares in the Session's folder as kept now, is refused and nothing of it saved
+     * (`heldBackCommandOf`).
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -206,6 +215,10 @@ export class Sending extends Context.Service<
         if (Option.isNone(found)) {
           return yield* refuse("sessionNotFound", "The Host has no such Session.");
         }
+        yield* refuseHeldBack(
+          message.text,
+          (yield* settings.declarations(message.sessionId)).slashCommands,
+        );
         if (yield* records.hasOpenRequest(message.sessionId)) {
           return yield* refuseRequestOpen;
         }

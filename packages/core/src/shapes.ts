@@ -73,6 +73,7 @@ export {
   TodoStatus,
   Todo,
   TodoList,
+  Compaction,
   OtherKind,
   ItemContent,
   ItemSubagent,
@@ -137,6 +138,7 @@ export {
   slashCommandLimits,
   withinSlashCommandLimits,
 } from "./shapes/slash-commands.ts";
+export { heldBackCommandOf, listedInTheMenu } from "./shapes/held-back.ts";
 export {
   SnapshotTaken,
   NoSnapshot,
@@ -198,9 +200,10 @@ export {
  * Background Task's kinds subagent, workflow run and watch, version 29 the Slash Commands the
  * Harness Adapter declares in a Session's Working Folder, version 30 the images of a message:
  * storing an image and reading one over HTTP on the same port, the images a message names and
- * a user's message holds, the Capability for them, and the refusals of a message for them.
+ * a user's message holds, the Capability for them, and the refusals of a message for them, version 31 the compaction as a kind of Session Item and
+ * the refusal of a message that starts with a command DM Bench holds back.
  */
-export const connectionVersion = 30;
+export const connectionVersion = 31;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

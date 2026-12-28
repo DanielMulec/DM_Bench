@@ -11,6 +11,7 @@ import { turnEnded } from "../client.ts";
 import type { KeptItem, PanelOpening, ShownTurn } from "../client.ts";
 import { DecisionView } from "./decision.tsx";
 import { ChangesCard } from "./changes-card.tsx";
+import { CompactionLine } from "./compaction-line.tsx";
 import { duration } from "./duration.ts";
 import { useNowEachSecond } from "./now.tsx";
 import { TaskRow } from "./task-row.tsx";
@@ -50,6 +51,8 @@ const KeptInSight = ({
           <SubagentWork rows={kept.rows} sentInto={sentInto} />
         </TaskRow>
       );
+    case "Compaction":
+      return <CompactionLine compaction={kept.item.content} />;
     default:
       return <DecisionView {...kept} />;
   }

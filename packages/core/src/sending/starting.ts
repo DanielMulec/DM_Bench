@@ -12,6 +12,7 @@ import { Snapshots } from "../snapshots.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records/changes.ts";
 import { HarnessStarted, SessionSettings, TurnId, UserMessage } from "../shapes.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
+import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { nameWhenQuiet, titleCall } from "./naming.ts";
@@ -137,6 +138,26 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
   return yield* recordTurn(state, sessionId, folder, turn, conversation, null);
 });
 
+// The name the Harness gave its conversation for the user's rename command is the Session's
+// title as the user's and the name last written into that conversation, so nothing is written
+// back (#72).
+const takeName = (state: SendingState, stream: StreamState, sessionId: SessionId, name: string) =>
+  Effect.uninterruptible(
+    Effect.suspend(() => {
+      const title = fittedTitle(name);
+      if (title === null) {
+        return Effect.logInfo("The Harness named its conversation with no words; nothing changed.");
+      }
+      const conversation = stream.turn.started.conversation().id;
+      return state.projects.rename(sessionId, title).pipe(
+        Effect.andThen(state.records.keepNameWritten(conversation, title)),
+        Effect.catchTag("RenameRefused", (refused) =>
+          Effect.logInfo("The name the Harness gave was not taken.", refused.message),
+        ),
+      );
+    }),
+  );
+
 const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   state: SendingState,
   stream: StreamState,
@@ -157,6 +178,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       report._tag === "HarnessAnswered"
         ? state.settings.answered(folder, report.answer)
         : state.settings.slashCommandsChanged(folder, report.slashCommands),
+    named: (name) => takeName(state, stream, sessionId, name),
     hostStops: () => state.hostStops,
   });
   const nameAfterStream = taking.withPermit(

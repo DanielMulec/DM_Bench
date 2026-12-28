@@ -723,12 +723,31 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.strictEqual(connectionVersion, 30);
       assert.include(
         close.reason,
         `connection version ${connectionVersion} and the Client offered dm-bench.29`,
       );
     }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 30, which knew neither the compaction nor the refusal of a command DM Bench holds back",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.30",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 31);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.30`,
+        );
+      }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>
