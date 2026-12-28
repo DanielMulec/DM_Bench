@@ -211,7 +211,7 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
     second: () => second,
     module: {
       id: "tasking",
-      harnessAdapter: {
+      harnessAdapter: () => ({
         name: "A Harness that runs commands in the background",
         capabilities,
         installCommand: "install it",
@@ -221,7 +221,7 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
         plan: true,
         askDeclarations: () => Effect.succeed(null),
         runTurn,
-      },
+      }),
     },
   };
 });

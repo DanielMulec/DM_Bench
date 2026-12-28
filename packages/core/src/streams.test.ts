@@ -128,7 +128,7 @@ const holdingHarness = () => {
     noted,
     module: {
       id: "holding",
-      harnessAdapter: {
+      harnessAdapter: () => ({
         name: "A Harness that holds its stream",
         capabilities: [],
         installCommand: "install it",
@@ -142,7 +142,7 @@ const holdingHarness = () => {
           Effect.sync(() => {
             noted.push(`named ${name}`);
           }),
-      },
+      }),
     },
   };
 };

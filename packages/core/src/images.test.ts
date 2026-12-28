@@ -78,7 +78,7 @@ const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]
     });
   const module: HostModule = {
     id: "noting",
-    harnessAdapter: {
+    harnessAdapter: () => ({
       name: "A Harness that notes what it is handed",
       capabilities,
       installCommand: "install it",
@@ -93,7 +93,7 @@ const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]
           titleCalls.push(message);
           return "A made title";
         }),
-    },
+    }),
   };
   return { started, sentInto, titleCalls, module };
 };

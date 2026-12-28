@@ -6,7 +6,7 @@ import { WholeList } from "@dm-bench/core/shapes";
 import type { ListUpdate } from "@dm-bench/core/shapes";
 import { Data, Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -39,14 +39,36 @@ const migrationsIn = (database: string): ReadonlyArray<number> => {
 
 class HostExited extends Data.TaggedError("HostExited")<{ readonly message: string }> {}
 
+// Stands in for the user's login shell: it notes each run and answers with the test's own PATH.
+const standInShell = (home: string) => {
+  const shell = join(home, "stand-in-shell");
+  writeFileSync(
+    shell,
+    `#!/bin/sh\necho run >> '${join(home, "login-shell-runs")}'\nexec /bin/sh -c "$2"\n`,
+    { mode: 0o755 },
+  );
+  return shell;
+};
+
+const loginShellRuns = (home: string): number => {
+  const runs = join(home, "login-shell-runs");
+  return existsSync(runs) ? readFileSync(runs, "utf8").split("\n").filter(Boolean).length : 0;
+};
+
 const startProgram = Effect.fnUntraced(function* (
   home: string,
   switches: ReadonlyArray<string> = [],
 ) {
+  const env = {
+    HOME: home,
+    PATH: process.env["PATH"] ?? "",
+    SHELL: standInShell(home),
+    DM_BENCH_HOST_ACCESS: access,
+  };
   const child = yield* Effect.acquireRelease(
     Effect.sync(() =>
       spawn(process.execPath, [main, "--port", "0", ...switches], {
-        env: { HOME: home, PATH: process.env["PATH"] ?? "", DM_BENCH_HOST_ACCESS: access },
+        env,
         stdio: ["pipe", "pipe", "pipe"],
       }),
     ),
@@ -60,18 +82,25 @@ const startProgram = Effect.fnUntraced(function* (
   child.stderr.on("data", (chunk: Buffer) => {
     output += chunk.toString();
   });
-  const url = yield* Effect.callback<string, HostExited>((resume) => {
-    child.stdout.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
-      const found = /ws:\/\/\S+/u.exec(output)?.[0];
-      if (found !== undefined) {
-        resume(Effect.succeed(found));
-      }
-    });
-    void exited.then((code) =>
-      resume(Effect.fail(new HostExited({ message: `The Host exited with ${code}: ${output}` }))),
-    );
+  child.stdout.on("data", (chunk: Buffer) => {
+    output += chunk.toString();
   });
+  const printed = (pattern: RegExp) =>
+    Effect.callback<string, HostExited>((resume) => {
+      const look = () => {
+        const found = pattern.exec(output)?.[0];
+        if (found !== undefined) {
+          resume(Effect.succeed(found));
+        }
+      };
+      child.stdout.on("data", look);
+      look();
+      void exited.then((code) =>
+        resume(Effect.fail(new HostExited({ message: `The Host exited with ${code}: ${output}` }))),
+      );
+      return Effect.sync(() => child.stdout.off("data", look));
+    });
+  const url = yield* printed(/ws:\/\/\S+/u);
   const stop = Effect.andThen(
     Effect.sync(() => child.kill("SIGTERM")),
     Effect.promise(() => exited),
@@ -80,7 +109,7 @@ const startProgram = Effect.fnUntraced(function* (
     Effect.sync(() => child.stdin.end()),
     Effect.promise(() => exited),
   );
-  return { url, stop, endInput };
+  return { url, stop, endInput, printed };
 });
 
 describe("the Host program", () => {
@@ -126,6 +155,21 @@ describe("the Host program", () => {
   );
 
   it.effect(
+    "asks the login shell that SHELL names as it starts, and its log says that the shell answered",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* throwawayHome;
+        const { printed, stop } = yield* startProgram(home);
+
+        const answered = yield* printed(/The login shell .* answered in \d+ ms\./u);
+        yield* stop;
+
+        assert.include(answered, join(home, "stand-in-shell"));
+        assert.strictEqual(loginShellRuns(home), 1);
+      }),
+  );
+
+  it.effect(
     "started with --no-modules, registers no Module and still opens a Session of the prepared data",
     () =>
       Effect.gen(function* () {
@@ -151,6 +195,7 @@ describe("the Host program", () => {
 
         assert.deepStrictEqual(savedBefore, [1, 2, 3, 4, 5]);
         assert.isNull(described.harness);
+        assert.strictEqual(loginShellRuns(home), 0);
         const whole = Option.getOrThrow(opened);
         if (whole._tag !== "WholeSession") {
           return assert.fail(`The Session opened with ${whole._tag}`);

@@ -2,7 +2,7 @@
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { databaseFileName, startHost } from "@dm-bench/core/host";
-import type { HostModule, RunningHost } from "@dm-bench/core/host";
+import type { HarnessAdapter, HostModule, RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -226,13 +226,20 @@ const untilSleepDueAt = Effect.fnUntraced(function* (client: HostClient, millis:
   }
 });
 
+const withAdapter = (
+  module: HostModule,
+  change: (adapter: HarnessAdapter) => HarnessAdapter,
+): HostModule => {
+  const { harnessAdapter } = module;
+  return harnessAdapter === undefined
+    ? module
+    : { ...module, harnessAdapter: (host) => change(harnessAdapter(host)) };
+};
+
 const withRecordTrust = (
   module: HostModule,
-  recordTrust: NonNullable<NonNullable<HostModule["harnessAdapter"]>["recordTrust"]>,
-): HostModule =>
-  module.harnessAdapter === undefined
-    ? module
-    : { ...module, harnessAdapter: { ...module.harnessAdapter, recordTrust } };
+  recordTrust: NonNullable<HarnessAdapter["recordTrust"]>,
+): HostModule => withAdapter(module, (adapter) => ({ ...adapter, recordTrust }));
 
 const untilQueried = Effect.fnUntraced(function* (
   client: HostClient,
@@ -807,13 +814,9 @@ describe("Project Trust for Claude Code", () => {
       const folders = yield* claudeCodeFolders();
       const project = yield* throwawayFolder("dm-bench-trust-project-");
       const watched = yield* sdkThatObservesTrust(folders.file, project);
-      const client = yield* hostWith(folders, watched.sdk, (module) => {
-        if (module.harnessAdapter === undefined) {
-          return module;
-        }
-        const { recordTrust: _recorded, ...adapter } = module.harnessAdapter;
-        return { ...module, harnessAdapter: adapter };
-      });
+      const client = yield* hostWith(folders, watched.sdk, (module) =>
+        withAdapter(module, ({ recordTrust: _recorded, ...adapter }) => adapter),
+      );
       const sessionId = yield* sendIn(client, project);
 
       yield* Deferred.await(watched.trustedAtFirstQuery);

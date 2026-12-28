@@ -7,7 +7,7 @@ import {
   startHost,
   titleInstruction,
 } from "@dm-bench/core/host";
-import type { HostModule, RunningHost } from "@dm-bench/core/host";
+import type { HarnessAdapter, HostModule, RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
   Approve,
@@ -145,26 +145,24 @@ const hostOn = (
   });
 };
 
-const withoutNaming = (module: HostModule): HostModule => {
-  if (module.harnessAdapter === undefined) {
-    return module;
-  }
-  const { nameConversation: _named, ...adapter } = module.harnessAdapter;
-  return { ...module, harnessAdapter: adapter };
+const withAdapter = (
+  module: HostModule,
+  change: (adapter: HarnessAdapter) => HarnessAdapter,
+): HostModule => {
+  const { harnessAdapter } = module;
+  return harnessAdapter === undefined
+    ? module
+    : { ...module, harnessAdapter: (host) => change(harnessAdapter(host)) };
 };
 
-const withoutTitles = (module: HostModule): HostModule => {
-  if (module.harnessAdapter === undefined) {
-    return module;
-  }
-  const { makeTitle: _made, ...adapter } = module.harnessAdapter;
-  return { ...module, harnessAdapter: adapter };
-};
+const withoutNaming = (module: HostModule): HostModule =>
+  withAdapter(module, ({ nameConversation: _named, ...adapter }) => adapter);
+
+const withoutTitles = (module: HostModule): HostModule =>
+  withAdapter(module, ({ makeTitle: _made, ...adapter }) => adapter);
 
 const withoutCapabilities = (module: HostModule): HostModule =>
-  module.harnessAdapter === undefined
-    ? module
-    : { ...module, harnessAdapter: { ...module.harnessAdapter, capabilities: [] } };
+  withAdapter(module, (adapter) => ({ ...adapter, capabilities: [] }));
 
 // The connection's pings and its time limits run on real time, as they do in the Window, so
 // that moving the test clock on does not time the connection out.

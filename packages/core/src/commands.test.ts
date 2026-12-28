@@ -66,7 +66,7 @@ const namingHarness = (
     noted,
     module: {
       id: "naming",
-      harnessAdapter: {
+      harnessAdapter: () => ({
         name: "A Harness that names its conversations",
         capabilities: [],
         installCommand: "install it",
@@ -85,7 +85,7 @@ const namingHarness = (
           Effect.sync(() => {
             noted.push(`named ${name}`);
           }),
-      },
+      }),
     },
   };
 };

@@ -354,6 +354,16 @@ export interface TrustNotRecorded {
   readonly message: string;
 }
 
+/** What the Host hands a Harness Adapter as the adapter fills its Slot. */
+export interface AdapterHost {
+  /**
+   * For a Harness's program that was not found: the Host asks the user's login shell once more
+   * and takes its answer into the environment it starts processes with, then ends; at once on a
+   * Host that asks no shell.
+   */
+  readonly searchAgain: Effect.Effect<void>;
+}
+
 export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;

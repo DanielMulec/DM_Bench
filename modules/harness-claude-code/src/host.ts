@@ -4,6 +4,7 @@
  * stores or forwards a credential (ADR 0017).
  */
 import type {
+  AdapterHost,
   ConversationNaming,
   ConversationNotNamed,
   HarnessAdapter,
@@ -18,7 +19,7 @@ import type {
 import { Clock, Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 import { homedir } from "node:os";
 
-import { agentSdk } from "./agent-sdk.ts";
+import { agentSdk, searchingAgain } from "./agent-sdk.ts";
 import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
@@ -423,21 +424,23 @@ export interface ClaudeCodeOptions {
 
 /** The Claude Code Harness Adapter, a Module that fills the Host's Slot for a Harness Adapter. */
 export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule => {
-  const sdk = options.sdk ?? agentSdk;
-  const harnessAdapter: HarnessAdapter = {
-    name: harnessName,
-    // Claude Code takes a message handed in while it works at its next step, into its turn (#48).
-    capabilities: ["messageWhileTurnRuns", "backgroundTasks", "images"],
-    installCommand,
-    signInCommand,
-    conversationRetentionSetting,
-    permissionModes,
-    plan: true,
-    askDeclarations: askDeclarations(sdk),
-    runTurn: runTurn(sdk),
-    makeTitle: makeTitle(sdk),
-    nameConversation: nameConversation(sdk),
-    recordTrust: trustRecorder(options.folders ?? hostFolders),
+  const harnessAdapter = (host: AdapterHost): HarnessAdapter => {
+    const sdk = searchingAgain(options.sdk ?? agentSdk, host.searchAgain);
+    return {
+      name: harnessName,
+      // Claude Code takes a message handed in while it works at its next step, into its turn (#48).
+      capabilities: ["messageWhileTurnRuns", "backgroundTasks", "images"],
+      installCommand,
+      signInCommand,
+      conversationRetentionSetting,
+      permissionModes,
+      plan: true,
+      askDeclarations: askDeclarations(sdk),
+      runTurn: runTurn(sdk),
+      makeTitle: makeTitle(sdk),
+      nameConversation: nameConversation(sdk),
+      recordTrust: trustRecorder(options.folders ?? hostFolders),
+    };
   };
   return { id: "claude-code", harnessAdapter };
 };

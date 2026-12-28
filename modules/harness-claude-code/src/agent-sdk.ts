@@ -390,5 +390,26 @@ export const agentSdkSearching = (searchPath: () => string | undefined): AgentSd
   };
 };
 
+const onceMoreWhenMissing = <A, E extends { readonly _tag: string }, R>(
+  again: Effect.Effect<void>,
+  start: () => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.catchIf(
+    start(),
+    (error) => error._tag === "ClaudeMissing",
+    () => Effect.andThen(again, start),
+  );
+
+/**
+ * The Agent SDK that, when it finds no `claude`, has `again` search for it and looks once more,
+ * before it reports Claude Code missing.
+ */
+export const searchingAgain = (sdk: AgentSdk, again: Effect.Effect<void>): AgentSdk => ({
+  ...sdk,
+  query: (params) => onceMoreWhenMissing(again, () => sdk.query(params)),
+  startUp: (workingFolder) => onceMoreWhenMissing(again, () => sdk.startUp(workingFolder)),
+  queryOnce: (params) => onceMoreWhenMissing(again, () => sdk.queryOnce(params)),
+});
+
 /** The real Agent SDK, on the user's installed Claude Code, as found on the `PATH`. */
 export const agentSdk: AgentSdk = agentSdkSearching(() => process.env["PATH"]);

@@ -12,10 +12,12 @@ import { makeChangeLines } from "./change-lines.ts";
 import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
-import type { HarnessAdapter } from "./harness-contract.ts";
+import type { AdapterHost, HarnessAdapter } from "./harness-contract.ts";
 import { makeHostHttpServer } from "./host-http-server.ts";
 import { HostIdentity } from "./host-identity.ts";
 import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
+import { startingWhenReady, startShellEnvironment } from "./login-shell.ts";
+import type { LoginShell, ShellEnvironment } from "./login-shell.ts";
 import { Projects } from "./projects.ts";
 import { catchUpSecondSnapshots } from "./second-snapshots.ts";
 import { HarnessSlot } from "./harness-slot.ts";
@@ -39,20 +41,32 @@ import {
 export { coreMigrations } from "./database/migrations.ts";
 export { titleInstruction } from "./titles.ts";
 export { nameLimit } from "./conversation-names.ts";
+export { loginShellLimit, usersLoginShell } from "./login-shell.ts";
+export type { LoginShell } from "./login-shell.ts";
 export type * from "./harness-contract.ts";
 
 export interface HostModule {
   readonly id: string;
   /** Fills the Slot for a Harness Adapter, unless a Module before it in the list does. */
-  readonly harnessAdapter?: HarnessAdapter;
+  readonly harnessAdapter?: (host: AdapterHost) => HarnessAdapter;
 }
 
-const harnessSlotOf = (modules: ReadonlyArray<HostModule>) =>
-  Option.fromUndefinedOr(
-    modules.flatMap(({ harnessAdapter, id }) =>
-      harnessAdapter === undefined ? [] : [{ id, adapter: harnessAdapter }],
-    )[0],
-  );
+const harnessSlotOf = (
+  modules: ReadonlyArray<HostModule>,
+  environment: ShellEnvironment | undefined,
+) => {
+  const filling = modules.flatMap(({ harnessAdapter, id }) =>
+    harnessAdapter === undefined ? [] : [{ id, harnessAdapter }],
+  )[0];
+  if (filling === undefined) {
+    return Option.none();
+  }
+  const adapter = filling.harnessAdapter({ searchAgain: environment?.searchAgain ?? Effect.void });
+  return Option.some({
+    id: filling.id,
+    adapter: environment === undefined ? adapter : startingWhenReady(adapter, environment),
+  });
+};
 
 export interface HostOptions {
   readonly dataFolder: string;
@@ -63,6 +77,11 @@ export interface HostOptions {
   readonly modules: ReadonlyArray<HostModule>;
   /** The numbered list that tells the data's format; a newer DM Bench has a longer one. */
   readonly migrations?: ReadonlyArray<Migration>;
+  /**
+   * The shell the Host asks for its environment in the background as it starts, which a
+   * Harness waits for before its first start; none starts each Harness at once.
+   */
+  readonly loginShell?: LoginShell;
 }
 
 export interface RunningHost {
@@ -176,6 +195,11 @@ const serveConnection = Effect.fnUntraced(function* (
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
 ): Effect.fn.Return<RunningHost, HostStartRefused, Scope.Scope | FileSystem.FileSystem> {
+  // Electron runs as plain Node under it (https://www.electronjs.org/docs/latest/api/environment-variables#electron_run_as_node),
+  // so an Electron app a Harness starts would too.
+  delete process.env["ELECTRON_RUN_AS_NODE"];
+  const environment =
+    options.loginShell === undefined ? undefined : yield* startShellEnvironment(options.loginShell);
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(options.dataFolder, { recursive: true, mode: 0o700 }).pipe(
     Effect.mapError(
@@ -243,7 +267,10 @@ export const startHost = Effect.fn("startHost")(function* (
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),
-      Layer.provide([database, Layer.succeed(HarnessSlot)(harnessSlotOf(options.modules))]),
+      Layer.provide([
+        database,
+        Layer.succeed(HarnessSlot)(harnessSlotOf(options.modules, environment)),
+      ]),
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 

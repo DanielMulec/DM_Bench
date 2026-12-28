@@ -157,7 +157,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
     control,
     module: {
       id: "subagents",
-      harnessAdapter: {
+      harnessAdapter: () => ({
         name: "A Harness with subagents in the background",
         capabilities: ["messageWhileTurnRuns", "backgroundTasks"] as const,
         installCommand: "install it",
@@ -167,7 +167,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         plan: true,
         askDeclarations: () => Effect.succeed(null),
         runTurn,
-      },
+      }),
     },
   };
 });

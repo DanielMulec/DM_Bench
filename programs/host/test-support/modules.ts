@@ -52,7 +52,7 @@ export const replayingHostModulesWithoutCapabilities = (
   replayingHostModules(recording).map(({ harnessAdapter, id }) =>
     harnessAdapter === undefined
       ? { id }
-      : { id, harnessAdapter: { ...harnessAdapter, capabilities: [] } },
+      : { id, harnessAdapter: (host) => ({ ...harnessAdapter(host), capabilities: [] }) },
   );
 
 /**

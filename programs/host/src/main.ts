@@ -3,7 +3,7 @@
  * its standard input ends: a Shell hands it a pipe there, which the system closes however the
  * Shell's process ended.
  */
-import { startHost } from "@dm-bench/core/host";
+import { startHost, usersLoginShell } from "@dm-bench/core/host";
 import { NodeRuntime } from "@effect/platform-node";
 import { Console, Effect, Redacted, Runtime, Schema } from "effect";
 import { homedir } from "node:os";
@@ -50,7 +50,9 @@ const readStart = Effect.try({
       dataFolder: values["data-folder"] ?? join(homedir(), ".dmbench"),
       port,
       access: Redacted.make(access),
-      modules: values["no-modules"] ? [] : hostModules,
+      ...(values["no-modules"]
+        ? { modules: [] }
+        : { modules: hostModules, loginShell: usersLoginShell() }),
       stopWhenInputEnds: values["stop-when-input-ends"],
     };
   },
