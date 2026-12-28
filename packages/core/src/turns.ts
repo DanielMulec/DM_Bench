@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 
 import type { ItemReported, OptionsAnswer, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
-import { Snapshots } from "./snapshots.ts";
+import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
 import type {
   ConversationWrite,
@@ -18,14 +18,7 @@ import type {
   TurnWrite,
 } from "./session-records/changes.ts";
 import { TurnSnapshots, TurnUsage } from "./shapes.ts";
-import type {
-  SessionId,
-  SessionItemId,
-  SnapshotOutcome,
-  StopReason,
-  TurnEndReason,
-  TurnId,
-} from "./shapes.ts";
+import type { SessionId, SessionItemId, StopReason, TurnEndReason, TurnId } from "./shapes.ts";
 
 export interface TurnToRecord {
   readonly sessionId: SessionId;
@@ -151,9 +144,6 @@ export interface StartedTurn {
 }
 
 const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
-
-const secondIsWorthTrying = (before: SnapshotOutcome | undefined): before is SnapshotOutcome =>
-  before !== undefined && (before._tag === "SnapshotTaken" || before.reason === "failed");
 
 /** Starts recording a Turn, from the moment its message is saved. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {

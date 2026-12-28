@@ -1,9 +1,18 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import type { SessionId } from "../shapes.ts";
+import { SessionId, TurnId, TurnSnapshots } from "../shapes.ts";
+import type { TurnChanges } from "../shapes.ts";
+import { encodeChanges, encodeSnapshots } from "./rows.ts";
 import type { RecordStatements } from "./statements.ts";
+
+/** An ended Turn whose first Snapshot was taken or tried, and whose second is not. */
+export interface AwaitingSecondSnapshot {
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId;
+  readonly snapshots: TurnSnapshots;
+}
 
 export const leftOpenStatements = (sql: Database["Service"], statements: RecordStatements) => {
   const sessionsLeftOpen = SqlSchema.findAll({
@@ -45,5 +54,45 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
     );
   });
 
-  return { sessionsLeftOpen, sessionRecordTables, closeSession };
+  // SQLite's `json_extract` gives SQL NULL for a JSON null and for a missing key
+  // (https://www.sqlite.org/json1.html#jex).
+  const awaiting = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({
+      session_id: SessionId,
+      id: TurnId,
+      snapshots: Schema.fromJsonString(TurnSnapshots),
+    }),
+    execute: () =>
+      sql`SELECT session_id, id, snapshots FROM turns
+          WHERE end_reason IS NOT NULL AND snapshots IS NOT NULL
+            AND json_extract(snapshots, '$.after') IS NULL
+          ORDER BY started_at, rowid`,
+  });
+
+  const awaitingSecond = Effect.map(awaiting(), (rows) =>
+    rows.map((row): AwaitingSecondSnapshot => ({
+      sessionId: row.session_id,
+      turnId: row.id,
+      snapshots: row.snapshots,
+    })),
+  );
+
+  const writeSecond = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    turnId: TurnId,
+    snapshots: TurnSnapshots,
+    changes: TurnChanges | null,
+  ) {
+    const written = yield* sql<{ readonly id: string }>`
+      UPDATE turns SET snapshots = ${encodeSnapshots(snapshots)}, changes = ${encodeChanges(changes)}
+      WHERE session_id = ${sessionId} AND id = ${turnId} AND snapshots IS NOT NULL
+        AND json_extract(snapshots, '$.after') IS NULL
+      RETURNING id`;
+    return written.length === 0
+      ? Option.none()
+      : Option.some(yield* statements.nextChange(sessionId, [], [turnId]));
+  });
+
+  return { sessionsLeftOpen, sessionRecordTables, closeSession, awaitingSecond, writeSecond };
 };

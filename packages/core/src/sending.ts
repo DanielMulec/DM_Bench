@@ -105,7 +105,9 @@ export class Sending extends Context.Service<
      * starts; its running Turn is stopped, its open stream ended once no Turn runs on it, its
      * title call ended, and once they and its name write are done, or the Host's limit for
      * them is up, it is removed as
-     * `SessionRecords.remove` does, and nothing a Turn reports later is saved for it. A rename
+     * `SessionRecords.remove` does, and nothing a Turn reports later is saved for it; then the
+     * refs of its Snapshots are removed from its Project's repository, once, a failure logged
+     * and the delete done all the same. A rename
      * and a telling that it was seen, which change its row alone, still reach it until it is
      * removed. It runs to its end, also when its Client goes away, unless the Host's stop ends
      * it. A second delete waits for the first; a Session the Host does not have is left alone.

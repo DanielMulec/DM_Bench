@@ -611,12 +611,31 @@ describe("the Host", () => {
       ]);
 
       assert.strictEqual(close.code, 4001);
-      assert.strictEqual(connectionVersion, 24);
       assert.include(
         close.reason,
         `connection version ${connectionVersion} and the Client offered dm-bench.23`,
       );
     }),
+  );
+
+  it.effect(
+    "refuses a Client of connection version 24, which knew no first Snapshot that timed out or was not tried",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+
+        const close = yield* closeOfBareSocket(host.url, [
+          "dm-bench.24",
+          `${accessProtocolPrefix}${Redacted.value(access)}`,
+        ]);
+
+        assert.strictEqual(close.code, 4001);
+        assert.strictEqual(connectionVersion, 25);
+        assert.include(
+          close.reason,
+          `connection version ${connectionVersion} and the Client offered dm-bench.24`,
+        );
+      }),
   );
 
   it.effect("accepts a Client that offers its own version among others", () =>

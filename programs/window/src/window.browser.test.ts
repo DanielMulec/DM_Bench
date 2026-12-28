@@ -3931,6 +3931,50 @@ describe("the card of the files a Turn changed", () => {
     await expect.poll(() => fileRowsOf(all, "1 file changed")).toEqual(["a.txt+1"]);
   });
 
+  it("ends the card of a Turn that changed more files than its list holds with how many it does not list", async () => {
+    const written = Object.fromEntries(
+      Array.from({ length: 203 }, (_, at) => [`f${String(at).padStart(3, "0")}.txt`, "x\n"]),
+    );
+    const { all, window } = await turnChangingFiles({ "a.txt": "a\n" }, { write: written });
+    const head = "203 files changed";
+    const card = changesCardIn(window, head);
+
+    await expect.element(card).toBeVisible();
+    expect(all(`section[aria-label="${head}"] > *`).at(-1)?.textContent).toBe(
+      text("session.changes.notListed", { count: "3" }),
+    );
+    await card
+      .getByRole("button", { name: text("session.changes.showMore", { count: "196" }) })
+      .click();
+    await expect.poll(() => fileRowsOf(all, head).length).toBe(200);
+    expect(fileRowsOf(all, head).at(-1)).toBe("f199.txtnew+1");
+    expect(all(`section[aria-label="${head}"] > *`).at(-1)?.textContent).toBe(
+      text("session.changes.notListed", { count: "3" }),
+    );
+  });
+
+  it("shows the card of a Turn the Host's stop cut once the Host is back", async () => {
+    const folder = await commands.makeRepository({ "a.txt": "a\n" });
+    const host = await startHost();
+    const [session] = await startSessions(host, [folder]);
+    const sessionId = () => session?.id ?? SessionId.make("");
+    const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900);
+    await expect.element(messageBoxIn(opened.window)).toBeVisible();
+    await setAsRecorded(host, sessionId(), opened.window);
+    await sendIn(opened.window, await commands.recordedMessage());
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+    await commands.changeRepository(folder, { write: { "a.txt": "a\nb\n" } });
+    await playUntilIn(host, sessionId)(answerArriving);
+
+    await commands.stopHost(host.url);
+    await startHost({ dataFolder: host.dataFolder });
+    const again = openWindow("", 900);
+
+    await expect.element(regionIn(again.window).getByText(text("session.turn.cut"))).toBeVisible();
+    await expect.element(changesCardIn(again.window, "1 file changed")).toBeVisible();
+    await expect.poll(() => fileRowsOf(again.all, "1 file changed")).toEqual(["a.txt+1"]);
+  });
+
   it("shows no card under a Turn that changed nothing", async () => {
     const { reload, window } = await turnChangingFiles({ "a.txt": "a\n" }, {});
 

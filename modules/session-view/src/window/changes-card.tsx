@@ -59,11 +59,20 @@ const FileRow = ({ file, onOpen }: { readonly file: ChangedFile; readonly onOpen
   );
 };
 
+const NotListed = ({ count }: { readonly count: number }) => (
+  <p className="flex min-h-9 items-center justify-center border-t px-3.5 text-xs text-muted-foreground">
+    {count === 1
+      ? text("session.changes.oneNotListed")
+      : text("session.changes.notListed", { count: String(count) })}
+  </p>
+);
+
 /**
  * The card of the files a Turn changed, under its answer: how many and the lines added and
  * removed over all of them, with "Show changes", which opens the diff panel at every file,
  * then the first four files, each of which opens it at that file, and the rest behind "Show N
- * more".
+ * more"; and last, when the Turn changed more files than its list holds, how many it does not
+ * list.
  */
 export const ChangesCard = ({
   changes,
@@ -112,6 +121,9 @@ export const ChangesCard = ({
                 count: String(files.length - filesBeforeShowMore),
               })}
         </Button>
+      ) : null}
+      {changes.fileCount > files.length ? (
+        <NotListed count={changes.fileCount - files.length} />
       ) : null}
     </section>
   );

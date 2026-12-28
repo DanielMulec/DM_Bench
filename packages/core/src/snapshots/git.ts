@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Data, Duration, Effect, Option } from "effect";
 import { spawn } from "node:child_process";
 
 /** `git` did not run, ended in failure, or printed what DM Bench cannot read. */
@@ -10,6 +10,10 @@ export class GitFailed extends Data.TaggedError("GitFailed")<{
   readonly code: number | null;
   readonly stderr: string;
 }> {}
+
+/** That `git` ran and printed what DM Bench cannot read. */
+export const unreadable = (args: ReadonlyArray<string>, printed: string) =>
+  new GitFailed({ args, missing: false, code: 0, stderr: `Unreadable output: ${printed}` });
 
 // Every setting here keeps a capture from writing anything of the repository's but objects and
 // DM Bench's own ref: no hook runs (`update-ref` runs `reference-transaction`,
@@ -34,7 +38,21 @@ const benchIdentity = { name: "DM Bench", email: "dm-bench@localhost" };
 // another repository would otherwise capture that one.
 const namesARepositoryOfTheCallers = (name: string) => name.startsWith("GIT_");
 
-const environment = (index: string | undefined) => ({
+// Git reads settings from `GIT_CONFIG_COUNT` and the numbered `GIT_CONFIG_KEY_<n>` and
+// `GIT_CONFIG_VALUE_<n>`, a key whole without splitting it at `=` as `-c` does
+// (https://git-scm.com/docs/git-config#Documentation/git-config.txt-GITCONFIGCOUNT).
+const settingsInEnvironment = (
+  config: ReadonlyArray<readonly [string, string]>,
+): Record<string, string> =>
+  Object.fromEntries<string>([
+    ["GIT_CONFIG_COUNT", String(config.length)],
+    ...config.flatMap(([key, value], at): ReadonlyArray<readonly [string, string]> => [
+      [`GIT_CONFIG_KEY_${at}`, key],
+      [`GIT_CONFIG_VALUE_${at}`, value],
+    ]),
+  ]);
+
+const environment = (run: GitRun) => ({
   ...Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) => !namesARepositoryOfTheCallers(name) && name !== "LC_ALL",
@@ -46,11 +64,14 @@ const environment = (index: string | undefined) => ({
   GIT_COMMITTER_NAME: benchIdentity.name,
   GIT_COMMITTER_EMAIL: benchIdentity.email,
   GIT_TERMINAL_PROMPT: "0",
-  ...(index === undefined ? null : { GIT_INDEX_FILE: index }),
+  ...(run.index === undefined ? null : { GIT_INDEX_FILE: run.index }),
+  ...(run.config === undefined ? null : settingsInEnvironment(run.config)),
 });
 
 const outputLimit = 64 * 1024 * 1024;
+const errorOutputKept = 64 * 1024;
 const runsAtMost = "1 minute";
+const endsAtMostAfterItsKill = Duration.seconds(5);
 
 /** What one `git` run is handed beside its arguments. */
 export interface GitRun {
@@ -58,6 +79,8 @@ export interface GitRun {
   readonly index?: string;
   /** What it reads on its standard input. */
   readonly input?: string;
+  /** Settings for this run alone, each a key and its value, beside the ones every run has. */
+  readonly config?: ReadonlyArray<readonly [string, string]>;
 }
 
 /** What a run printed, and whether that is all of it or it was ended once it printed enough. */
@@ -74,12 +97,13 @@ const runGit = (
 ): Effect.Effect<Printed, GitFailed> =>
   Effect.callback<Printed, GitFailed>((resume) => {
     const child = spawn("git", ["-C", folder, ...settings, ...args], {
-      env: environment(run.index),
+      env: environment(run),
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const out: Array<Buffer> = [];
     const err: Array<Buffer> = [];
+    let errPrinted = 0;
     let printed = 0;
     let ended = false;
     let printedEnough = false;
@@ -93,7 +117,11 @@ const runGit = (
         }
       }
     };
+    // A process ended by a signal emits `exit` also while a process it started holds its
+    // output open, and `close` only once that output closed
+    // (https://nodejs.org/api/child_process.html#event-exit).
     const exited = new Promise<void>((settled) => {
+      child.once("exit", () => settled());
       child.once("close", () => settled());
       child.once("error", () => settled());
     });
@@ -107,7 +135,12 @@ const runGit = (
         endAll();
       }
     });
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (errPrinted < errorOutputKept) {
+        err.push(chunk.subarray(0, errorOutputKept - errPrinted));
+        errPrinted += chunk.length;
+      }
+    });
     child.stdin.on("error", () => {});
     child.stdin.end(run.input ?? "");
     let answered = false;
@@ -138,7 +171,21 @@ const runGit = (
     return Effect.promise(() => {
       endAll();
       return exited;
-    });
+    }).pipe(
+      Effect.timeoutOption(endsAtMostAfterItsKill),
+      Effect.flatMap(
+        Option.match({
+          onSome: () => Effect.void,
+          onNone: () => Effect.logWarning("A git DM Bench ended did not end in time.", { args }),
+        }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }),
+      ),
+    );
   }).pipe(
     Effect.timeoutOrElse({
       duration: runsAtMost,
@@ -150,7 +197,8 @@ const runGit = (
 /**
  * Runs `git` in the folder with the arguments and answers what it printed. It is ended, with
  * every process it started, after a minute, when it prints more than 64 MB, or when the caller
- * is interrupted, and the run ends only once it has.
+ * is interrupted, and the run ends once it has, or 5 seconds after it was ended at the latest.
+ * Of what it prints as errors, the first 64 KB are kept.
  */
 export const git = (
   folder: string,

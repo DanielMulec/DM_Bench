@@ -2,7 +2,13 @@ import { Schema } from "effect";
 import { TurnId } from "./ids.ts";
 import { ChangeHunk } from "./requests.ts";
 
-const whyNoSnapshot = Schema.Literals(["notARepository", "gitMissing", "failed"]);
+const whyNoSnapshot = Schema.Literals([
+  "notARepository",
+  "gitMissing",
+  "failed",
+  "timedOut",
+  "paused",
+]);
 
 /** A Snapshot DM Bench captured: the commit in the Project's Git repository that holds it. */
 export class SnapshotTaken extends Schema.TaggedClass<
@@ -17,8 +23,9 @@ export class NoSnapshot extends Schema.TaggedClass<NoSnapshot, { readonly brand:
   "NoSnapshot",
   {
     /**
-     * Why: the Working Folder is no Git repository, no `git` was found on the Host machine, or
-     * the capture failed, which the log tells.
+     * Why: the Working Folder is no Git repository, no `git` was found on the Host machine, the
+     * capture failed, which the log tells, a first Snapshot was not captured within 5 seconds,
+     * or none was tried, as the folder's last two timed out.
      */
     reason: whyNoSnapshot,
   },

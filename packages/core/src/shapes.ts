@@ -166,9 +166,10 @@ export {
  * version 21 a Turn's Snapshots, or why it lacks them, and the list of its changes, version 22
  * the lines of a Turn's changes, version 23 the Background Task, the Capability for it, and a
  * Turn the Harness started by itself with the Background Task that opened it, version 24 the
- * todo list as a kind of Session Item.
+ * todo list as a kind of Session Item, version 25 a first Snapshot that timed out, and one the
+ * Host did not try, as why a Turn lacks one.
  */
-export const connectionVersion = 24;
+export const connectionVersion = 25;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

@@ -28,6 +28,7 @@ const endRunning = ({ naming, stream, titleCall }: RunningForSession): Effect.Ef
 const removeOnceStopped = (
   state: SendingState,
   sessionId: SessionId,
+  folder: string,
   runningThen: RunningForSession,
 ) =>
   Effect.gen(function* () {
@@ -40,6 +41,7 @@ const removeOnceStopped = (
     yield* Effect.uninterruptible(
       Effect.andThen(state.records.remove(sessionId), state.settings.gone(sessionId)),
     );
+    yield* state.snapshots.removeSnapshotsOf(folder, sessionId);
   });
 
 const beginDelete = (state: SendingState, sessionId: SessionId) =>
@@ -50,7 +52,8 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
         if (onItsWay !== undefined) {
           return Option.some(onItsWay);
         }
-        if (Option.isNone(yield* state.projects.session(sessionId))) {
+        const found = yield* state.projects.session(sessionId);
+        if (Option.isNone(found)) {
           return Option.none<Fiber.Fiber<void>>();
         }
         const stream = state.streams.get(sessionId);
@@ -60,7 +63,7 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
         }
         const removal = yield* FiberSet.run(
           state.running,
-          removeOnceStopped(state, sessionId, {
+          removeOnceStopped(state, sessionId, found.value.folder, {
             stream,
             titleCall: state.titleCalls.get(sessionId),
             naming: state.namings.get(sessionId),

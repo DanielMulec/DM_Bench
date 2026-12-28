@@ -1,25 +1,39 @@
-import { Context, Effect, Layer, Option, Semaphore } from "effect";
+import { Clock, Context, Duration, Effect, Fiber, Layer, Option, Result, Semaphore } from "effect";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { ChangesUnavailable, NoSnapshot } from "./shapes.ts";
+import { ChangesUnavailable, NoSnapshot, SnapshotTaken } from "./shapes.ts";
 import type {
   ChangedFile,
   SessionId,
   SnapshotOutcome,
-  SnapshotTaken,
   TurnChangeLines,
   TurnChanges,
   TurnId,
 } from "./shapes.ts";
-import { capture, changesBetween, refOf } from "./snapshots/capture.ts";
+import { commitOf, pointRefAt, refOf, removeRefsOf } from "./snapshots/capture.ts";
 import type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
-import { git } from "./snapshots/git.ts";
+import { git, GitFailed } from "./snapshots/git.ts";
 import { linesBetween } from "./snapshots/lines.ts";
+import { changesBetween } from "./snapshots/list.ts";
+import { makeTimeoutStreaks } from "./snapshots/timeouts.ts";
 
 export type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
 
 const snapshotIndexFolder = "snapshot-indexes";
+
+// A Turn waits for its first Snapshot 5 seconds at most, and a capture may finish in the
+// background within a minute (#63).
+const firstWaitsAtMost = Duration.seconds(5);
+const captureRunsAtMost = Duration.minutes(1);
+
+/** Whether a Turn's second Snapshot is worth capturing after its first came to `before`. */
+export const secondIsWorthTrying = (
+  before: SnapshotOutcome | null | undefined,
+): before is SnapshotOutcome =>
+  before !== null &&
+  before !== undefined &&
+  (before._tag === "SnapshotTaken" || before.reason === "failed");
 
 const physicalPathOf = (folder: string): string => {
   try {
@@ -28,6 +42,35 @@ const physicalPathOf = (folder: string): string => {
     return folder;
   }
 };
+
+type CaptureFailure = Effect.Error<ReturnType<typeof commitOf>>;
+
+const logFailure = (failure: CaptureFailure) =>
+  failure._tag === "NotARepository"
+    ? Effect.logDebug("No Snapshot: the folder is no Git repository.", failure)
+    : Effect.logWarning("A Snapshot could not be captured.", failure);
+
+const noSnapshotFor = (failure: CaptureFailure): NoSnapshot => {
+  switch (failure._tag) {
+    case "NotARepository":
+      return new NoSnapshot({ reason: "notARepository" });
+    case "GitFailed":
+      return new NoSnapshot({ reason: failure.missing ? "gitMissing" : "failed" });
+    case "IndexFileFailed":
+      return new NoSnapshot({ reason: "failed" });
+  }
+};
+
+const taken = (place: SnapshotPlace, commit: Result.Result<string, CaptureFailure>) =>
+  Result.match(commit, {
+    onFailure: (failure) => Effect.succeed(noSnapshotFor(failure)),
+    onSuccess: (id) =>
+      pointRefAt(place, id).pipe(
+        Effect.as<SnapshotOutcome>(new SnapshotTaken({ commit: id })),
+        Effect.tapError(logFailure),
+        Effect.catch((error) => Effect.succeed(noSnapshotFor(error))),
+      ),
+  });
 
 const listBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
   changesBetween(folder, before, after).pipe(
@@ -76,8 +119,19 @@ const linesOfTurn = (turn: TurnOfFolder, files: ReadonlyArray<ChangedFile>) =>
 export class Snapshots extends Context.Service<
   Snapshots,
   {
-    /** Captures the Working Folder now, or tells why there is no Snapshot of it. */
+    /**
+     * Captures the Working Folder now, or tells why there is no Snapshot of it. A capture runs a
+     * minute at most. A first Snapshot, of a Turn's side before, is waited for 5 seconds at
+     * most; one not captured by then goes on in the background without its ref, so that its
+     * objects are there for the next, and the Turn has none. After two such timeouts in a row
+     * in one folder, no first Snapshot is tried there for 5 minutes.
+     */
     readonly capture: (place: SnapshotPlace) => Effect.Effect<SnapshotOutcome>;
+    /**
+     * Removes the refs of the Session's Snapshots from the folder's repository, after the
+     * captures in the folder that run or wait; one that fails goes to the log.
+     */
+    readonly removeSnapshotsOf: (folder: string, sessionId: SessionId) => Effect.Effect<void>;
     /** The list of changes from one Snapshot to the other, none when Git could not tell it. */
     readonly changesBetween: (
       folder: string,
@@ -97,11 +151,12 @@ export class Snapshots extends Context.Service<
   static readonly layer = (dataFolder: string) =>
     Layer.effect(
       Snapshots,
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        const background = yield* Effect.scope;
         const indexFolder = join(resolve(dataFolder), snapshotIndexFolder);
         const inOrder = new Map<string, Semaphore.Semaphore>();
-        const permitFor = (folder: string) => {
-          const physical = physicalPathOf(folder);
+        const streaks = makeTimeoutStreaks();
+        const permitFor = (physical: string) => {
           const known = inOrder.get(physical);
           if (known !== undefined) {
             return known;
@@ -111,31 +166,68 @@ export class Snapshots extends Context.Service<
           return made;
         };
 
-        const captureOne = (place: SnapshotPlace): Effect.Effect<SnapshotOutcome> =>
-          permitFor(place.folder).withPermit(
-            capture(place, indexFolder).pipe(
-              Effect.catchTags({
-                NotARepository: (outside) =>
-                  Effect.as(
-                    Effect.logDebug("No Snapshot: the folder is no Git repository.", outside),
-                    new NoSnapshot({ reason: "notARepository" }),
-                  ),
-                GitFailed: (failed) =>
-                  Effect.as(
-                    Effect.logWarning("A Snapshot could not be captured.", failed),
-                    new NoSnapshot({ reason: failed.missing ? "gitMissing" : "failed" }),
-                  ),
-                IndexFileFailed: (failed) =>
-                  Effect.as(
-                    Effect.logWarning("A Snapshot could not be captured.", failed),
-                    new NoSnapshot({ reason: "failed" }),
+        const commitInTurn = (place: SnapshotPlace, physical: string) =>
+          permitFor(physical).withPermit(
+            commitOf(place, indexFolder).pipe(
+              Effect.timeoutOrElse({
+                duration: captureRunsAtMost,
+                orElse: () =>
+                  Effect.fail(
+                    new GitFailed({
+                      args: [],
+                      missing: false,
+                      code: null,
+                      stderr: "Ran a minute.",
+                    }),
                   ),
               }),
+              Effect.tapError(logFailure),
+              Effect.result,
+            ),
+          );
+
+        const captureFirst = Effect.fnUntraced(function* (place: SnapshotPlace, physical: string) {
+          if (streaks.paused(physical, yield* Clock.currentTimeMillis)) {
+            yield* Effect.logInfo("No first Snapshot tried: the folder's last ones timed out.", {
+              folder: place.folder,
+            });
+            return new NoSnapshot({ reason: "paused" });
+          }
+          const capturing = yield* Effect.forkIn(commitInTurn(place, physical), background);
+          const waited = yield* Fiber.join(capturing).pipe(
+            Effect.flatMap((commit) => taken(place, commit)),
+            Effect.timeoutOption(firstWaitsAtMost),
+          );
+          if (Option.isNone(waited)) {
+            streaks.timedOut(physical, yield* Clock.currentTimeMillis);
+            yield* Effect.logWarning("The first Snapshot was not captured in time.", {
+              folder: place.folder,
+            });
+            return new NoSnapshot({ reason: "timedOut" });
+          }
+          streaks.finished(physical);
+          return waited.value;
+        });
+
+        const captureOne = (place: SnapshotPlace): Effect.Effect<SnapshotOutcome> => {
+          const physical = physicalPathOf(place.folder);
+          return place.side === "before"
+            ? captureFirst(place, physical)
+            : Effect.flatMap(commitInTurn(place, physical), (commit) => taken(place, commit));
+        };
+
+        const removeSnapshotsOf = (folder: string, sessionId: SessionId) =>
+          permitFor(physicalPathOf(folder)).withPermit(
+            removeRefsOf(folder, sessionId).pipe(
+              Effect.catchTag("GitFailed", (failed) =>
+                Effect.logWarning("The refs of a deleted Session's Snapshots stay.", failed),
+              ),
             ),
           );
 
         return Snapshots.of({
           capture: captureOne,
+          removeSnapshotsOf,
           changesBetween: listBetween,
           linesOf: linesOfTurn,
         });

@@ -3,7 +3,7 @@ import { Clock, Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from
 import { Database } from "./database/database.ts";
 import { Projects } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
-import { SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
+import { SessionId, SessionNotFound, TurnSnapshots, WholeSession } from "./shapes.ts";
 import type {
   SessionChange,
   SessionItem,
@@ -11,11 +11,14 @@ import type {
   SessionUpdate,
   Todo,
   Turn,
+  SnapshotOutcome,
+  TurnChanges,
   TurnId,
 } from "./shapes.ts";
 import { ItemIdTaken } from "./session-records/changes.ts";
 import type { Changes, ConversationWrite, ItemWrite } from "./session-records/changes.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
+import type { AwaitingSecondSnapshot } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
 import { recordStatements } from "./session-records/statements.ts";
 
@@ -127,6 +130,20 @@ export class SessionRecords extends Context.Service<
      * moves to the latest end, kept later than every Session's last activity so far.
      */
     readonly closeLeftOpen: Effect.Effect<void>;
+    /**
+     * Every ended Turn with a first Snapshot, or one tried, and no second, as a Turn the Host's
+     * stop cut, in the order of their starts.
+     */
+    readonly awaitingSecondSnapshot: Effect.Effect<ReadonlyArray<AwaitingSecondSnapshot>>;
+    /**
+     * Saves the second Snapshot of a Turn that awaited it, and the list of its changes, as one
+     * change of its Session, unless the Turn has its second by now or is gone; whether it saved.
+     */
+    readonly saveSecondSnapshot: (
+      awaiting: AwaitingSecondSnapshot,
+      after: SnapshotOutcome,
+      changes: TurnChanges | null,
+    ) => Effect.Effect<boolean>;
   }
 >()("dm-bench/core/SessionRecords") {
   static readonly layer = Layer.effect(
@@ -342,6 +359,43 @@ export class SessionRecords extends Context.Service<
         }
       }).pipe(Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die));
 
+      const awaitingSecondSnapshot = leftOpen.awaitingSecond.pipe(
+        Effect.catchTag(["SqlError", "SchemaError"], Effect.die),
+      );
+
+      const saveSecondSnapshot = (
+        { sessionId, snapshots, turnId }: AwaitingSecondSnapshot,
+        after: SnapshotOutcome,
+        changes: TurnChanges | null,
+      ) =>
+        savesInOrder.withPermit(
+          projects.savingSession(
+            sessionId,
+            sql
+              .withTransaction(
+                leftOpen.writeSecond(
+                  sessionId,
+                  turnId,
+                  new TurnSnapshots({ before: snapshots.before, after }),
+                  changes,
+                ),
+              )
+              .pipe(
+                Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.succeed(false),
+                    onSome: (change) =>
+                      Effect.as(
+                        PubSub.publish(published, { _tag: "Changed", sessionId, change }),
+                        true,
+                      ),
+                  }),
+                ),
+              ),
+          ),
+        );
+
       return SessionRecords.of({
         save,
         open,
@@ -354,6 +408,8 @@ export class SessionRecords extends Context.Service<
         item,
         turn,
         closeLeftOpen,
+        awaitingSecondSnapshot,
+        saveSecondSnapshot,
         remove,
       });
     }),

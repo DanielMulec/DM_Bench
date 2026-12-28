@@ -934,4 +934,22 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(line);
     await shoot(opened, "50-todo-list-open-long");
   });
+
+  it("the card of a Turn that changed more files than its list holds", async () => {
+    const fixtures = Object.fromEntries(
+      Array.from({ length: 212 }, (_, at) => [
+        `tests/fixtures/case-${String(at + 1).padStart(3, "0")}.json`,
+        `${lines(3, "{}")}\n`,
+      ]),
+    );
+    const { opened } = await turnChanging(
+      { "README.md": "# Fixtures\n" },
+      { write: fixtures },
+      "Fixtures for every parser case",
+    );
+    const notListed = opened.window.getByText(text("session.changes.notListed", { count: "12" }));
+    await expect.element(notListed).toBeVisible();
+    await userEvent.unhover(notListed);
+    await shoot(opened, "51-changes-card-not-listed");
+  });
 });

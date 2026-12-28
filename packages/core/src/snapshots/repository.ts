@@ -1,0 +1,106 @@
+import { Data, Effect } from "effect";
+import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
+
+import { git, unreadable } from "./git.ts";
+import type { GitFailed } from "./git.ts";
+
+class NotARepository extends Data.TaggedError("NotARepository")<{
+  readonly folder: string;
+}> {}
+
+/** Where a Working Folder stands in the Git repository it belongs to. */
+interface RepositoryOfFolder {
+  /** The repository's own index file of the work tree, as an absolute path. */
+  readonly index: string;
+  /** The Working Folder's path from the work tree's top, ending in `/`; empty at the top. */
+  readonly prefix: string;
+}
+
+/** Whether `git` refused the folder as no folder of a repository's work tree, or as missing. */
+export const refusedAsOutsideAWorkTree = (failed: GitFailed) =>
+  failed.code === 128 &&
+  (failed.stderr.includes("not a git repository") || failed.stderr.includes("cannot change to"));
+
+// `rev-parse` prints one line for each option in their order; `--show-prefix` an empty one at
+// the work tree's top (https://git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---show-prefix).
+const discovery = [
+  "rev-parse",
+  "--is-inside-work-tree",
+  "--show-prefix",
+  "--path-format=absolute",
+  "--git-path",
+  "index",
+];
+
+/**
+ * Finds the repository from the Working Folder, so that a subfolder of a work tree and a linked
+ * worktree are found as they are.
+ */
+export const repositoryOf = (folder: string) =>
+  Effect.gen(function* () {
+    if (!existsSync(folder)) {
+      return yield* new NotARepository({ folder });
+    }
+    const printed = yield* git(folder, discovery).pipe(
+      Effect.catchIf(refusedAsOutsideAWorkTree, () => Effect.fail(new NotARepository({ folder }))),
+    );
+    const lines = printed.split("\n");
+    const [inside, prefix, index, rest] = lines;
+    if (inside === "false") {
+      return yield* new NotARepository({ folder });
+    }
+    return inside === "true" &&
+      prefix !== undefined &&
+      (prefix === "" || prefix.endsWith("/")) &&
+      index !== undefined &&
+      isAbsolute(index) &&
+      rest === "" &&
+      lines.length === 4
+      ? ({ index, prefix } satisfies RepositoryOfFolder)
+      : yield* unreadable(discovery, printed);
+  });
+
+/** Whether the repository has a commit `HEAD` points at. */
+export const hasCommit = (folder: string) =>
+  git(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).pipe(
+    Effect.as(true),
+    Effect.catchIf(
+      (failed) => failed.code === 1,
+      () => Effect.succeed(false),
+    ),
+  );
+
+// A filter named in `.gitattributes` runs the command its `clean` or `process` setting names as
+// `git add` reads a file, and with neither set to a command none runs; one marked `required`
+// then fails the run (https://git-scm.com/docs/gitattributes#_filter). `git config --null`
+// ends each entry with NUL and puts a newline between its key and its value, and exits with 1
+// when no key matches (https://git-scm.com/docs/git-config#_options).
+const filterSetting = /^filter\.(.+)\.(?:clean|smudge|process|required)$/u;
+
+/**
+ * The settings that switch off every filter configured for the repository, so that reading the
+ * Working Folder runs no command of a filter's, such as Git LFS's, which writes into
+ * `.git/lfs`. A file a filter would change is read as it is in the folder.
+ */
+export const filtersSwitchedOff = (folder: string) =>
+  git(folder, ["config", "--null", "--get-regexp", String.raw`^filter\.`]).pipe(
+    Effect.catchIf(
+      (failed) => failed.code === 1,
+      () => Effect.succeed(""),
+    ),
+    Effect.map((printed) => {
+      const names = new Set(
+        printed.split("\0").flatMap((entry) => {
+          const key = entry.split("\n", 1)[0] ?? "";
+          const name = filterSetting.exec(key)?.[1];
+          return name === undefined ? [] : [name];
+        }),
+      );
+      return [...names].flatMap((name): ReadonlyArray<readonly [string, string]> => [
+        [`filter.${name}.clean`, ""],
+        [`filter.${name}.process`, ""],
+        [`filter.${name}.required`, "false"],
+      ]);
+    }),
+  );

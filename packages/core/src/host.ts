@@ -16,6 +16,7 @@ import { coreMigrations } from "./database/migrations.ts";
 import type { HarnessAdapter } from "./harness-contract.ts";
 import { HostIdentity } from "./host-identity.ts";
 import { Projects } from "./projects.ts";
+import { catchUpSecondSnapshots } from "./second-snapshots.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
 import { SessionRecords } from "./session-records.ts";
@@ -165,7 +166,8 @@ const serveConnection = Effect.fnUntraced(function* (
  * Starts the Host on a Data Folder and a port, which answers the Clients over one WebSocket
  * that carries Effect RPC (ADR 0008). What the last run left open is closed before a Client
  * can connect: a cut Turn is not continued, and nothing is read back from the Harness's own
- * files. It runs until the scope closes.
+ * files; a cut Turn's second Snapshot and list of changes follow in the background. It runs
+ * until the scope closes.
  */
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
@@ -227,7 +229,7 @@ export const startHost = Effect.fn("startHost")(function* (
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
       Layer.provide([Sending.layer, HostIdentity.layer, BenchSettingsStore.layer]),
-      Layer.provide(Snapshots.layer(options.dataFolder)),
+      Layer.provideMerge(Snapshots.layer(options.dataFolder)),
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),
@@ -238,6 +240,7 @@ export const startHost = Effect.fn("startHost")(function* (
   yield* Effect.flatMap(SessionRecords, (records) => records.closeLeftOpen).pipe(
     Effect.provideContext(services),
   );
+  yield* catchUpSecondSnapshots.pipe(Effect.provideContext(services), Effect.forkScoped);
 
   const { connectionApp } = yield* serveConnection(accessFits).pipe(
     Effect.provideContext(services),

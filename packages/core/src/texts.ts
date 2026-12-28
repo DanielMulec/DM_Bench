@@ -177,6 +177,8 @@ const english = {
   "session.changes.binary": "binary",
   "session.changes.showMore": "Show {count} more",
   "session.changes.showLess": "Show less",
+  "session.changes.oneNotListed": "1 more changed file is not listed",
+  "session.changes.notListed": "{count} more changed files are not listed",
   "session.changes.show": "Show changes",
   "session.changes.panel": "Changes",
   "session.changes.close": "Close changes",
