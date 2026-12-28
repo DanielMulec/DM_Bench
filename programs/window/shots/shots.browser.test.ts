@@ -1100,6 +1100,7 @@ describe("the Window's states, in Light and Dark", () => {
     await playUntil(host, id, (saved) =>
       saved.items.some((item) => item.content._tag === "AnswerText" && item.closing === null),
     );
+    await expect.element(opened.window.getByRole("heading", { name: "Teas" })).toBeVisible();
     const control = changesControlIn(opened);
     await expect.element(control).toBeDisabled();
     await shoot(opened, "58-changes-control-disabled");
@@ -1132,5 +1133,17 @@ describe("the Window's states, in Light and Dark", () => {
       .toBeVisible();
     await userEvent.unhover(sheet);
     await shoot(narrow.opened, "62-changes-sheet");
+    await commands.endHosts();
+
+    const phone = await twoTurnsChanging(412);
+    await changesControlIn(phone.opened).click();
+    const onPhone = phone.opened.window.getByRole("dialog", {
+      name: text("session.changes.panel"),
+    });
+    await expect
+      .element(onPhone.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
+      .toBeVisible();
+    await userEvent.unhover(onPhone);
+    await shoot(phone.opened, "63-changes-sheet-phone");
   });
 });

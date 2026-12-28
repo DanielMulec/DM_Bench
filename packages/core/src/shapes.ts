@@ -177,7 +177,7 @@ export {
  * Host did not try, as why a Turn lacks one, version 26 stopping one Background Task and all of
  * a Session's, when a Background Task started, and the refusal of a change of the Harness
  * Options while one is open, version 27 the Session's Turns that changed files, as a
- * subscription of its own.
+ * subscription of its own, and the list of a Turn's changes with their lines.
  */
 export const connectionVersion = 27;
 
@@ -316,8 +316,9 @@ export const HostRpcs = RpcGroup.make(
   /**
    * The Session's Turns that changed files, each with its number, what started it and its
    * totals, and whether its newest Turn lacked a Snapshot because the folder is no Git
-   * repository; complete at subscribe and again whenever that changes. It ends with "not
-   * found" when the Session is deleted.
+   * repository: complete at subscribe, and complete again, as it then stands, after saved
+   * changes that change it; a Client that falls behind gets the newest list, not each one
+   * between. It ends with "not found" when the Session is deleted.
    */
   Rpc.make("OpenChangedTurns", {
     payload: { sessionId: SessionId },
@@ -326,8 +327,8 @@ export const HostRpcs = RpcGroup.make(
     stream: true,
   }),
   /**
-   * The lines of each file the list of a Turn's changes holds, worked out from the Turn's two
-   * Snapshots each time it is asked. A file's lines are cut at 2,000 lines or 100,000
+   * The list of a Turn's changes as saved, with the lines of each file it holds, worked out
+   * from the Turn's two Snapshots each time it is asked. A file's lines are cut at 2,000 lines or 100,000
    * characters; past 5 MB for the whole answer, the files after come without lines; a binary
    * file comes without them. It answers that the changes are no longer available once the
    * Turn's Snapshots are gone from the repository.

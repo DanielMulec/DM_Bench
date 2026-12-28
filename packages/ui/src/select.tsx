@@ -4,8 +4,8 @@ import { cn } from "./class-names.ts";
 import { CheckIcon, ChevronDownIcon } from "./icons.ts";
 
 /** One entry of a pick from a list: the value it stands for, and the words it shows. */
-export interface SelectOption {
-  readonly value: string;
+interface SelectOption<V extends string> {
+  readonly value: V;
   readonly label: string;
 }
 
@@ -14,18 +14,18 @@ export interface SelectOption {
  * words, dimmed and cut to the width, with a chevron at the end, which opens the list in a
  * layer below it; the picked entry has a check mark. It takes the room its place gives it.
  */
-export const Select = ({
+export const Select = <V extends string>({
   label,
   value,
   options,
   onPick,
   className,
 }: {
-  /** Its name, which a screen reader reads. */
+  /** Its name, which a screen reader reads, for the pick and for its list. */
   readonly label: string;
-  readonly value: string;
-  readonly options: ReadonlyArray<SelectOption>;
-  readonly onPick: (value: string) => void;
+  readonly value: V;
+  readonly options: ReadonlyArray<SelectOption<V>>;
+  readonly onPick: (value: V) => void;
   readonly className?: string;
 }) => (
   <SelectPrimitive.Root
@@ -62,7 +62,7 @@ export const Select = ({
           data-slot="select-content"
           className="max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none transition-[opacity,scale] duration-100 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0"
         >
-          <SelectPrimitive.List>
+          <SelectPrimitive.List aria-label={label}>
             {options.map((option) => (
               <SelectPrimitive.Item
                 key={option.value}

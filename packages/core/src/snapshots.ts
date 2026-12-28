@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 
 import { ChangesUnavailable } from "./shapes.ts";
 import type {
-  ChangedFile,
   SessionId,
   SnapshotOutcome,
   SnapshotTaken,
@@ -60,13 +59,13 @@ const stillThere = (turn: TurnOfFolder, side: TurnSide) => {
   );
 };
 
-const linesOfTurn = (turn: TurnOfFolder, files: ReadonlyArray<ChangedFile>) =>
+const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
   Effect.gen(function* () {
     const unavailable = new ChangesUnavailable({ turnId: turn.turnId });
     if (!(yield* stillThere(turn, "before")) || !(yield* stillThere(turn, "after"))) {
       return yield* unavailable;
     }
-    return yield* linesBetween(turn.folder, turn.before, turn.after, files);
+    return yield* linesBetween(turn.folder, turn.before, turn.after, changes);
   });
 
 /**
@@ -106,12 +105,12 @@ export class Snapshots extends Context.Service<
       after: SnapshotTaken,
     ) => Effect.Effect<Option.Option<TurnChanges>>;
     /**
-     * The lines of each of the files from the Turn's Snapshot before to the one after, or that
-     * they are no longer available, as the Turn's refs are gone.
+     * The list with the lines of each of its files from the Turn's Snapshot before to the one
+     * after, or that they are no longer available, as the Turn's refs are gone.
      */
     readonly linesOf: (
       turn: TurnOfFolder,
-      files: ReadonlyArray<ChangedFile>,
+      changes: TurnChanges,
     ) => Effect.Effect<TurnChangeLines, ChangesUnavailable>;
   }
 >()("dm-bench/core/Snapshots") {

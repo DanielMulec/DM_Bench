@@ -1,7 +1,11 @@
 import { text } from "@dm-bench/core/texts";
 import type { TextKey } from "@dm-bench/core/texts";
-import { TurnId } from "@dm-bench/core/shapes";
-import type { BackgroundTaskKind, ChangedTurn, HarnessDescription } from "@dm-bench/core/shapes";
+import type {
+  BackgroundTaskKind,
+  ChangedTurn,
+  HarnessDescription,
+  TurnId,
+} from "@dm-bench/core/shapes";
 import { Select } from "@dm-bench/ui/select";
 
 const afterTexts = {
@@ -41,7 +45,7 @@ export const TurnPick = ({
     label={text("session.changes.turn")}
     value={at}
     options={turns.map((turn) => ({ value: turn.id, label: turnLabel(turn, harness) }))}
-    onPick={(picked) => onPick(TurnId.make(picked))}
+    onPick={onPick}
     className="flex-1"
   />
 );

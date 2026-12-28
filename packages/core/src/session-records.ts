@@ -77,8 +77,9 @@ export class SessionRecords extends Context.Service<
      */
     readonly open: (sessionId: SessionId) => Stream.Stream<SessionUpdate, SessionNotFound>;
     /**
-     * The Session's Turns that changed files as saved, then again after each saved change that
-     * changes them, until the Session is deleted, which ends it with "not found".
+     * The Session's Turns that changed files as saved, then again, as they then stand, after
+     * saved changes that change them, until the Session is deleted, which ends it with "not
+     * found".
      */
     readonly openChangedTurns: (
       sessionId: SessionId,

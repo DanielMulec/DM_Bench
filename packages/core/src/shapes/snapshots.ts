@@ -98,11 +98,15 @@ export class FileLines extends Schema.Class<FileLines, { readonly brand: unique 
   held: FileLinesHeld,
 }) {}
 
-/** The lines of each file the list of a Turn's changes holds, in the list's order. */
+/**
+ * The list of a Turn's changes as saved, with the lines of each file it holds, in the list's
+ * order.
+ */
 export class TurnChangeLines extends Schema.Class<
   TurnChangeLines,
   { readonly brand: unique symbol }
 >("TurnChangeLines")({
+  changes: TurnChanges,
   files: Schema.Array(FileLines),
 }) {}
 

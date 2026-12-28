@@ -672,7 +672,7 @@ const numbered = (count: number, line: (at: number) => string) =>
 
 describe("the lines of a Turn's changes", () => {
   it.effect(
-    "come for a new, a changed and a deleted file with their line numbers, and without lines for a binary one",
+    "come for a new, a changed and a deleted file with their line numbers, and without lines for a binary one, with the Turn's list as saved",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository({
@@ -718,6 +718,7 @@ describe("the lines of a Turn's changes", () => {
           },
           { path: "n.txt", held: "whole", hunks: [[0, 1, ["+new", "+lines"]]] },
         ]);
+        assert.deepStrictEqual(answer.changes, turn?.changes);
       }),
   );
 
@@ -1886,8 +1887,8 @@ describe("the Session's Turns that changed files", () => {
         );
         const sessionId = yield* startSession(client, folder, plainTextAnswer);
         const follower = yield* follow(client, sessionId);
-        // The recorded message, cut to 50 characters with an ellipsis.
-        const begins = 'Answer in Markdown and use no tools: a heading "Te…';
+        // The recorded message's first 48 characters.
+        const begins = 'Answer in Markdown and use no tools: a heading "';
         yield* nextTurnChanging(client, follower, sessionId, folder, () =>
           writeFileSync(join(folder, "n.txt"), "new\nlines\n"),
         );
@@ -1899,13 +1900,14 @@ describe("the Session's Turns that changed files", () => {
           writeFileSync(join(folder, "a.txt"), "one\n2\nthree\n");
           rmSync(join(folder, "c.txt"));
         });
-        let after = yield* Queue.take(received);
-        while (after.turns.length < 2) {
-          after = yield* Queue.take(received);
-        }
+        // The saves of the third Turn's start and end leave the list as it was, so the next
+        // list is the one its own list of changes gives.
+        const after = yield* Queue.take(received);
+        const more = yield* Queue.clear(received);
 
         assert.isFalse(atSubscribe.notARepository);
         assert.deepStrictEqual(listedTurnsOf(atSubscribe), [[1, begins, 1, 2, 0]]);
+        assert.deepStrictEqual(more, []);
         assert.isFalse(after.notARepository);
         assert.deepStrictEqual(listedTurnsOf(after), [
           [1, begins, 1, 2, 0],

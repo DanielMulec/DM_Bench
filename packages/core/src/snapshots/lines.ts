@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 
 import { ChangedLine, ChangeHunk, FileLines, TurnChangeLines } from "../shapes.ts";
-import type { ChangedFile, SnapshotTaken } from "../shapes.ts";
+import type { ChangedFile, SnapshotTaken, TurnChanges } from "../shapes.ts";
 import { gitReadingAtMost } from "./git.ts";
 import type { Printed } from "./git.ts";
 
@@ -9,7 +9,7 @@ import type { Printed } from "./git.ts";
 const linesPerFile = 2000;
 const charactersPerFile = 100_000;
 const bytesPerAnswer = 5 * 1024 * 1024;
-const bytesOfTheAnswerBesideItsFiles = 64;
+const bytesOfTheAnswerBesideItsLists = 64;
 // A character takes at most 4 bytes in UTF-8 (https://www.rfc-editor.org/rfc/rfc3629#section-3),
 // so this much of a patch holds every line one file's limits keep, with the heads around them.
 const bytesOfPatchRead = 4 * charactersPerFile + linesPerFile * 64 + 64 * 1024;
@@ -227,10 +227,10 @@ const linesOfFile = (folder: string, between: ReadonlyArray<string>, file: Chang
 const encodedBytesOf = (file: FileLines) => Buffer.byteLength(JSON.stringify(file)) + 1;
 
 // An answer is cut at 5 MB, and the files after that come without lines (#63).
-const answerWithin = (leftOut: ReadonlyArray<FileLines>) => {
+const answerWithin = (changes: TurnChanges, leftOut: ReadonlyArray<FileLines>) => {
   let bytes = leftOut.reduce(
     (sum, file) => sum + encodedBytesOf(file),
-    bytesOfTheAnswerBesideItsFiles,
+    bytesOfTheAnswerBesideItsLists + Buffer.byteLength(JSON.stringify(changes)),
   );
   let full = false;
   return {
@@ -248,21 +248,23 @@ const answerWithin = (leftOut: ReadonlyArray<FileLines>) => {
 };
 
 /**
- * The lines of each listed file from the Snapshot `before` to the Snapshot `after`, in the
- * list's order, cut at the limits for a file and, in its encoding, for the whole answer.
+ * The list with the lines of each file it holds from the Snapshot `before` to the Snapshot
+ * `after`, in the list's order, cut at the limits for a file and, in its encoding, for the
+ * whole answer.
  */
 export const linesBetween = (
   folder: string,
   before: SnapshotTaken,
   after: SnapshotTaken,
-  files: ReadonlyArray<ChangedFile>,
+  changes: TurnChanges,
 ) =>
   Effect.gen(function* () {
+    const { files } = changes;
     const between = [before.commit, after.commit];
     const leftOut = files.map((file) =>
       withoutLines(file.path, file.lines === null ? "binary" : "leftOut"),
     );
-    const answer = answerWithin(leftOut);
+    const answer = answerWithin(changes, leftOut);
     const held: Array<FileLines> = [];
     for (let at = 0; at < files.length; at += filesAtOnce) {
       const without = leftOut.slice(at, at + filesAtOnce);
@@ -275,5 +277,5 @@ export const linesBetween = (
           );
       held.push(...read.map((file, offset) => answer.keep(file, without[offset] ?? file)));
     }
-    return new TurnChangeLines({ files: held });
+    return new TurnChangeLines({ changes, files: held });
   });

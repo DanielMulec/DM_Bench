@@ -2,7 +2,7 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { firstTitle } from "../titles.ts";
+import { beginningOf } from "../titles.ts";
 import {
   BackgroundTask,
   ChangedTurn,
@@ -11,18 +11,19 @@ import {
   OpenedByHarness,
   OpenedByMessage,
   SessionItemId,
-  TurnChanges,
   TurnId,
   TurnSnapshots,
   UserMessage,
 } from "../shapes.ts";
-import type { SessionId, SnapshotOutcome } from "../shapes.ts";
+import type { BackgroundTaskKind, SessionId, SnapshotOutcome } from "../shapes.ts";
 import type { RecordStatements } from "./statements.ts";
 
-const TurnOfList = Schema.Struct({
+const ChangedTurnRow = Schema.Struct({
   id: TurnId,
-  snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)),
-  changes: Schema.NullOr(Schema.fromJsonString(TurnChanges)),
+  number: Schema.Int,
+  file_count: Schema.Int,
+  added: Schema.Int,
+  removed: Schema.Int,
   harness_started: Schema.NullOr(Schema.fromJsonString(HarnessStarted)),
 });
 
@@ -37,96 +38,84 @@ const notARepository = (outcome: SnapshotOutcome | null | undefined): boolean =>
 
 /** Reads the light list of a Session's Turns that changed files from the Session Record. */
 export const changedTurnsStatements = (sql: Database["Service"], statements: RecordStatements) => {
-  const turnsOf = SqlSchema.findAll({
+  const changedTurns = SqlSchema.findAll({
     Request: Schema.String,
-    Result: TurnOfList,
+    Result: ChangedTurnRow,
     execute: (sessionId) =>
-      sql`SELECT id, snapshots, changes, harness_started FROM turns
-          WHERE session_id = ${sessionId} ORDER BY started_at, rowid`,
+      sql`SELECT id, number, file_count, added, removed, harness_started FROM (
+            SELECT id, harness_started,
+              ROW_NUMBER() OVER (ORDER BY started_at, rowid) AS number,
+              json_extract(changes, '$.fileCount') AS file_count,
+              json_extract(changes, '$.added') AS added,
+              json_extract(changes, '$.removed') AS removed
+            FROM turns WHERE session_id = ${sessionId})
+          WHERE file_count > 0 ORDER BY number`,
   });
 
-  const messagesOf = SqlSchema.findAll({
-    Request: Schema.Struct({ sessionId: Schema.String, turns: Schema.Array(Schema.String) }),
+  const firstMessages = SqlSchema.findAll({
+    Request: Schema.String,
     Result: Schema.Struct({ turn_id: TurnId, content: Schema.fromJsonString(UserMessage) }),
-    execute: ({ sessionId, turns }) =>
-      sql`SELECT turn_id, content FROM session_items
-          WHERE session_id = ${sessionId} AND kind = ${UserMessage.identifier}
-            AND turn_id IN ${sql.in(turns)}
-          ORDER BY position`,
+    execute: (sessionId) =>
+      sql`SELECT i.turn_id, i.content FROM session_items i JOIN turns t ON t.id = i.turn_id
+          WHERE i.session_id = ${sessionId} AND i.kind = ${UserMessage.identifier}
+            AND t.harness_started IS NULL AND json_extract(t.changes, '$.fileCount') > 0
+            AND i.position = (SELECT MIN(m.position) FROM session_items m
+              WHERE m.session_id = i.session_id AND m.turn_id = i.turn_id
+                AND m.kind = ${UserMessage.identifier})`,
   });
 
-  const tasksOf = SqlSchema.findAll({
-    Request: Schema.Struct({ sessionId: Schema.String, ids: Schema.Array(Schema.String) }),
+  const tasks = SqlSchema.findAll({
+    Request: Schema.String,
     Result: Schema.Struct({ id: SessionItemId, content: Schema.fromJsonString(BackgroundTask) }),
-    execute: ({ ids, sessionId }) =>
+    execute: (sessionId) =>
       sql`SELECT id, content FROM session_items
-          WHERE session_id = ${sessionId} AND kind = ${BackgroundTask.identifier}
-            AND id IN ${sql.in(ids)}`,
+          WHERE session_id = ${sessionId} AND kind = ${BackgroundTask.identifier}`,
   });
 
-  const firstMessages = Effect.fnUntraced(function* (
-    sessionId: SessionId,
-    turns: ReadonlyArray<TurnId>,
-  ) {
-    const first = new Map<TurnId, string>();
-    if (turns.length === 0) {
-      return first;
-    }
-    for (const row of yield* messagesOf({ sessionId, turns })) {
-      if (!first.has(row.turn_id)) {
-        first.set(row.turn_id, row.content.text);
-      }
-    }
-    return first;
+  const newestSnapshots = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)) }),
+    execute: (sessionId) =>
+      sql`SELECT snapshots FROM turns WHERE session_id = ${sessionId}
+          ORDER BY started_at DESC, rowid DESC LIMIT 1`,
   });
 
-  const taskKinds = Effect.fnUntraced(function* (
-    sessionId: SessionId,
-    ids: ReadonlyArray<SessionItemId>,
-  ) {
-    const rows = ids.length === 0 ? [] : yield* tasksOf({ sessionId, ids });
-    return new Map(rows.map((row) => [row.id, row.content.kind]));
-  });
+  const openingOf = (
+    row: typeof ChangedTurnRow.Type,
+    messages: ReadonlyMap<TurnId, string>,
+    kinds: ReadonlyMap<SessionItemId, BackgroundTaskKind>,
+  ) =>
+    row.harness_started === null
+      ? new OpenedByMessage({ begins: beginningOf(messages.get(row.id) ?? "") })
+      : new OpenedByHarness({
+          after:
+            row.harness_started.task === null
+              ? null
+              : (kinds.get(row.harness_started.task) ?? null),
+        });
 
   const changedTurnsOf = Effect.fnUntraced(
     function* (sessionId: SessionId) {
       if (!(yield* statements.sessionHere(sessionId))) {
         return Option.none<ChangedTurns>();
       }
-      const all = yield* turnsOf(sessionId);
-      const changed = all.flatMap((turn, at) =>
-        turn.changes !== null && turn.changes.fileCount > 0
-          ? [{ turn, changes: turn.changes, number: at + 1 }]
-          : [],
+      const rows = yield* changedTurns(sessionId);
+      const messages = new Map(
+        (yield* firstMessages(sessionId)).map((row) => [row.turn_id, row.content.text]),
       );
-      const messages = yield* firstMessages(
-        sessionId,
-        changed.flatMap(({ turn }) => (turn.harness_started === null ? [turn.id] : [])),
-      );
-      const kinds = yield* taskKinds(
-        sessionId,
-        changed.flatMap(({ turn }) => turn.harness_started?.task ?? null ?? []),
-      );
-      const newest = all.at(-1)?.snapshots;
+      const kinds = new Map((yield* tasks(sessionId)).map((row) => [row.id, row.content.kind]));
+      const newest = Option.getOrUndefined(yield* newestSnapshots(sessionId))?.snapshots;
       return Option.some(
         new ChangedTurns({
-          turns: changed.map(
-            ({ changes, number, turn }) =>
+          turns: rows.map(
+            (row) =>
               new ChangedTurn({
-                id: turn.id,
-                number,
-                opening:
-                  turn.harness_started === null
-                    ? new OpenedByMessage({ begins: firstTitle(messages.get(turn.id) ?? "") ?? "" })
-                    : new OpenedByHarness({
-                        after:
-                          turn.harness_started.task === null
-                            ? null
-                            : (kinds.get(turn.harness_started.task) ?? null),
-                      }),
-                fileCount: changes.fileCount,
-                added: changes.added,
-                removed: changes.removed,
+                id: row.id,
+                number: row.number,
+                opening: openingOf(row, messages, kinds),
+                fileCount: row.file_count,
+                added: row.added,
+                removed: row.removed,
               }),
           ),
           notARepository: notARepository(newest?.before) || notARepository(newest?.after),

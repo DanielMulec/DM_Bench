@@ -5,8 +5,8 @@ import { FileDiffIcon } from "@dm-bench/ui/icons";
 
 /**
  * The "Changes" control at the right end of the Session's head: disabled while the Session has
- * no Turn that changed files, with the reason on hover when its folder is no Git repository,
- * and pressed while the diff panel is open.
+ * no Turn that changed files, and in a folder that is no Git repository, where it says why on
+ * hover and on focus; pressed while the diff panel is open.
  */
 export const ChangesControl = ({
   listed,
@@ -18,23 +18,21 @@ export const ChangesControl = ({
   readonly pressed: boolean;
   readonly onToggle: () => void;
 }) => {
-  const disabled = (listed?.turns.length ?? 0) === 0;
-  const reason =
-    disabled && listed?.notARepository === true ? text("session.changes.noRepository") : undefined;
+  const reason = listed?.notARepository === true ? text("session.changes.noRepository") : undefined;
   return (
-    <span title={reason} className="flex shrink-0">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-muted-foreground max-md:size-10"
-        disabled={disabled}
-        aria-pressed={pressed}
-        aria-description={reason}
-        onClick={onToggle}
-      >
-        <FileDiffIcon aria-hidden />
-        <span className="max-md:sr-only">{text("session.changes.panel")}</span>
-      </Button>
-    </span>
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-muted-foreground data-disabled:opacity-50 max-md:size-10"
+      disabled={reason !== undefined || (listed?.turns.length ?? 0) === 0}
+      focusableWhenDisabled={reason !== undefined}
+      aria-pressed={pressed}
+      aria-description={reason}
+      title={reason}
+      onClick={onToggle}
+    >
+      <FileDiffIcon aria-hidden />
+      <span className="max-md:sr-only">{text("session.changes.panel")}</span>
+    </Button>
   );
 };

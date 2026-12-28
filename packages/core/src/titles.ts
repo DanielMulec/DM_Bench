@@ -4,6 +4,8 @@ import type { HarnessAdapter, TitleNotMade } from "./harness-contract.ts";
 
 const firstTitleLength = 50;
 
+const beginningLength = 48;
+
 const titleMessageLength = 4000;
 
 const maxTitleLength = 200;
@@ -59,6 +61,13 @@ export const firstTitle = (message: string): string | null => {
   const kept = cut(text, firstTitleLength);
   return kept.cut ? `${kept.text.trimEnd()}…` : text;
 };
+
+/**
+ * How a message begins, as the pick of a Turn shows it: its whitespace collapsed, its first 48
+ * characters, as Variant A cuts it (#10); empty for a message of whitespace alone.
+ */
+export const beginningOf = (message: string): string =>
+  cutTo(collapsed(message), beginningLength).trimEnd();
 
 /**
  * The text as a title the user set or a title call made: its whitespace collapsed, cut at 200

@@ -65,15 +65,7 @@ const filesInOrder = (changes: TurnChanges, first: string | null) =>
     ? changes.files
     : [...changes.files].sort((a, b) => Number(b.path === first) - Number(a.path === first));
 
-const PanelBody = ({
-  at,
-  changes,
-  lines,
-}: {
-  readonly at: PanelAt;
-  readonly changes: TurnChanges;
-  readonly lines: ChangeLinesAtom;
-}) => {
+const PanelBody = ({ at, lines }: { readonly at: PanelAt; readonly lines: ChangeLinesAtom }) => {
   const result = useAtomValue(lines);
   const retry = useAtomRefresh(lines);
   if (result.waiting || AsyncResult.isInitial(result)) {
@@ -88,7 +80,7 @@ const PanelBody = ({
       key={at.openings}
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]"
     >
-      {filesInOrder(changes, at.file).map((file) => (
+      {filesInOrder(result.value.changes, at.file).map((file) => (
         <DiffPanelFile
           key={file.path}
           file={file}
@@ -102,13 +94,12 @@ const PanelBody = ({
 
 /**
  * The diff panel: its head, which reads "Changes", picks another of the Session's Turns that
- * changed files and closes it, over one part per file the Turn changed, each with the lines
- * the Host answers for it. It sits behind a fault boundary of its own (ADR 0031), whose
- * "Close" closes it.
+ * changed files and closes it, over one part per file the Turn changed, each with the lines,
+ * as the Host answers the Turn's list with them. It sits behind a fault boundary of its own
+ * (ADR 0031), whose "Close" closes it.
  */
 export const DiffPanel = ({
   at,
-  changes,
   lines,
   turns,
   harness,
@@ -116,7 +107,6 @@ export const DiffPanel = ({
   onClose,
 }: {
   readonly at: PanelAt;
-  readonly changes: TurnChanges;
   readonly lines: ChangeLinesAtom;
   /** The Session's Turns that changed files, which the pick lists. */
   readonly turns: ReadonlyArray<ChangedTurn>;
@@ -135,9 +125,9 @@ export const DiffPanel = ({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-4">
         <h2 className="shrink-0 text-sm font-medium">{text("session.changes.panel")}</h2>
-        {turns.length === 0 ? null : (
+        {turns.some((turn) => turn.id === at.turnId) ? (
           <TurnPick turns={turns} at={at.turnId} harness={harness} onPick={onPick} />
-        )}
+        ) : null}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -149,7 +139,7 @@ export const DiffPanel = ({
           <XIcon />
         </Button>
       </div>
-      <PanelBody at={at} changes={changes} lines={lines} />
+      <PanelBody at={at} lines={lines} />
     </div>
   </ErrorBoundary>
 );

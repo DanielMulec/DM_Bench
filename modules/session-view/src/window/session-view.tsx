@@ -280,7 +280,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
 
     return (
-      <SessionColumns head={head} atoms={atoms} turns={record?.turns ?? []} harness={harness}>
+      <SessionColumns head={head} atoms={atoms} harness={harness}>
         <MessageScroller
           aria-label={text("session.items")}
           className="flex-1"
