@@ -1,35 +1,27 @@
-import {
-  constants,
-  cpSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-} from "node:fs";
+import { constants, cpSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import {
   hiddenEntries,
   hiddenFolderName,
-  removeReplacedCopies,
-  replacedSlotIn,
+  isInstalledCopyBundle,
+  isThere,
+  reasonOf,
+  removeEmptyFolder,
+  retireReady,
+  swapFailureText,
   swapIn,
 } from "./hidden-folder.ts";
 import { installedApp } from "./installed-app.ts";
+import { removeReplacedCopies } from "./replaced-copies.ts";
 
-const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-
-/** Fails without touching anything when the install folder holds something by the copy's name that is no folder. */
+/** Fails without touching anything unless the copy's place is free or holds an Installed Copy. */
 export const assertPlaceableIn = (installDir: string): void => {
   const target = join(installDir, installedApp.folder);
-  const entry = lstatSync(target, { throwIfNoEntry: false });
-  if (entry !== undefined && !entry.isDirectory()) {
-    throw new Error(`${target} is there and is no app's folder; nothing was changed`);
+  if (isThere(target) && !isInstalledCopyBundle(target)) {
+    throw new Error(
+      `${target} is there and is no app with the bundle id ${installedApp.bundleId}; nothing was changed`,
+    );
   }
 };
 
@@ -48,6 +40,13 @@ export interface PlacingSteps {
   readonly forget: (app: string) => Promise<string | undefined>;
 }
 
+interface Made {
+  copy?: string | undefined;
+  hidden?: string;
+  /** Where the copy that waited was set aside, to be put back when placing fails. */
+  retired?: string | undefined;
+}
+
 const removeEntirely = (path: string): void => {
   try {
     rmSync(path, { recursive: true, force: true });
@@ -56,27 +55,27 @@ const removeEntirely = (path: string): void => {
   }
 };
 
-const removeIfEmpty = (folder: string): void => {
-  try {
-    rmdirSync(folder);
-  } catch {
-    return;
+const rollBack = (made: Made, hidden: string): ReadonlyArray<string> => {
+  const left: Array<string> = [];
+  if (made.retired !== undefined) {
+    try {
+      renameSync(made.retired, join(hidden, hiddenEntries.ready));
+    } catch {
+      left.push(made.retired);
+    }
   }
-};
-
-const rollBack = (made: {
-  readonly copy?: string | undefined;
-  readonly hidden?: string | undefined;
-}): ReadonlyArray<string> => {
   if (made.copy !== undefined) {
     removeEntirely(made.copy);
   }
   if (made.hidden !== undefined) {
-    removeIfEmpty(made.hidden);
+    removeEmptyFolder(made.hidden);
   }
-  return [made.copy, made.hidden].filter(
-    (entry): entry is string => entry !== undefined && isThere(entry),
-  );
+  return [
+    ...left,
+    ...[made.copy, made.hidden].filter(
+      (entry): entry is string => entry !== undefined && isThere(entry),
+    ),
+  ];
 };
 
 const moveOntoFreeName = (from: string, to: string): void => {
@@ -84,71 +83,88 @@ const moveOntoFreeName = (from: string, to: string): void => {
   try {
     renameSync(from, to);
   } catch (error) {
-    removeIfEmpty(to);
+    removeEmptyFolder(to);
     throw error;
   }
 };
 
-const stageInPlaceOfAnyWaiting = (
+const copyToComplete = async (
+  packaged: string,
   hidden: string,
-  complete: string,
-  say: (line: string) => void,
-): string => {
-  const ready = join(hidden, hiddenEntries.ready);
-  let setAside: string | undefined;
-  if (isThere(ready)) {
-    setAside = replacedSlotIn(hidden);
-    renameSync(ready, setAside);
-  }
-  try {
-    moveOntoFreeName(complete, ready);
-  } catch (error) {
-    if (setAside !== undefined) {
-      renameSync(setAside, ready);
-    }
-    throw error;
-  }
-  if (setAside !== undefined) {
-    say(`Replaced the copy that waited before; it is at ${setAside} until it is removed.`);
-  }
-  return ready;
-};
-
-const setAsideWaitingCopyOlderThanSwapped = (hidden: string, say: (line: string) => void): void => {
-  const ready = join(hidden, hiddenEntries.ready);
-  if (!isThere(ready)) {
-    return;
-  }
-  try {
-    const slot = replacedSlotIn(hidden);
-    renameSync(ready, slot);
-    say(`Set aside the copy that waited before, at ${slot}, so that no quit swaps it in.`);
-  } catch (error) {
-    say(`Could not set aside the copy that waited before in ${ready}: ${reasonOf(error)}`);
-  }
-};
-
-const removeReplacedCopiesSayingFailures = async (
-  hidden: string,
+  made: Made,
   steps: PlacingSteps,
   say: (line: string) => void,
-): Promise<void> => {
-  try {
-    for (const line of await removeReplacedCopies(hidden, {
-      stillRuns: steps.copyRuns,
-      forget: steps.forget,
-    })) {
-      say(line);
-    }
-  } catch (error) {
-    say(`Could not remove the replaced copies in ${hidden}: ${reasonOf(error)}`);
+): Promise<string> => {
+  const unfinished = mkdtempSync(join(hidden, hiddenEntries.unfinishedPrefix));
+  made.copy = unfinished;
+  say(`Copying the packaged app into ${unfinished}.`);
+  cpSync(packaged, unfinished, {
+    recursive: true,
+    // Electron's frameworks hold relative links (#52).
+    verbatimSymlinks: true,
+    mode: constants.COPYFILE_FICLONE,
+  });
+  say("Checking the copy.");
+  await steps.checkCopy(unfinished);
+  const complete = join(
+    hidden,
+    `${hiddenEntries.completePrefix}${basename(unfinished).slice(hiddenEntries.unfinishedPrefix.length)}`,
+  );
+  if (isThere(complete)) {
+    throw new Error(`${complete} is there already`);
+  }
+  renameSync(unfinished, complete);
+  made.copy = complete;
+  say(`The copy is complete in ${complete}.`);
+  return complete;
+};
+
+const commit = async (
+  target: string,
+  hidden: string,
+  complete: string,
+  made: Made,
+  steps: PlacingSteps,
+): Promise<Exclude<Placing, { _tag: "Failed" }>> => {
+  const placeIsFree = !isThere(target);
+  const runs = !placeIsFree && (await steps.copyRuns(target));
+  made.retired = retireReady(hidden);
+  if (placeIsFree) {
+    moveOntoFreeName(complete, target);
+    return { _tag: "Placed", app: target };
+  }
+  if (runs) {
+    const ready = join(hidden, hiddenEntries.ready);
+    renameSync(complete, ready);
+    return { _tag: "Staged", ready };
+  }
+  const swap = swapIn({ app: target, newCopy: complete, hidden });
+  if (swap._tag !== "Swapped") {
+    throw new Error(swapFailureText(swap, target));
+  }
+  return { _tag: "Swapped", app: target };
+};
+
+const sayCommitted = (
+  placing: Exclude<Placing, { _tag: "Failed" }>,
+  say: (line: string) => void,
+) => {
+  switch (placing._tag) {
+    case "Placed":
+      say(`Moved the copy into place as ${placing.app}.`);
+      return;
+    case "Staged":
+      say(`The copy waits in ${placing.ready}, since a copy runs.`);
+      return;
+    case "Swapped":
+      say(`Swapped the copy into place as ${placing.app}.`);
   }
 };
 
 /**
- * Places the packaged app: into an empty place, by a swap with a copy that does not run, or
- * beside a running copy to wait for its quit. When it fails, it removes what it made, and names
- * what it could not remove.
+ * Places the packaged app: into a free place, by a swap with a copy that does not run, or beside
+ * a running copy to wait for its quit. When it fails, the install folder is as it was, apart from
+ * what it names as left.
  */
 export const placeCopy = async (options: {
   readonly packaged: string;
@@ -162,7 +178,8 @@ export const placeCopy = async (options: {
   const hidden = join(installDir, hiddenFolderName);
   const target = join(installDir, installedApp.folder);
   const hiddenEntry = lstatSync(hidden, { throwIfNoEntry: false });
-  const made: { copy?: string | undefined; hidden?: string } = {};
+  const made: Made = {};
+  let placing: Exclude<Placing, { _tag: "Failed" }>;
   try {
     assertPlaceableIn(installDir);
     if (hiddenEntry !== undefined && !hiddenEntry.isDirectory()) {
@@ -172,28 +189,7 @@ export const placeCopy = async (options: {
       mkdirSync(hidden);
       made.hidden = hidden;
     }
-    await removeReplacedCopiesSayingFailures(hidden, steps, say);
-    const unfinished = mkdtempSync(join(hidden, hiddenEntries.unfinishedPrefix));
-    made.copy = unfinished;
-    say(`Copying the packaged app into ${unfinished}.`);
-    cpSync(packaged, unfinished, {
-      recursive: true,
-      // Electron's frameworks hold relative links (#52).
-      verbatimSymlinks: true,
-      mode: constants.COPYFILE_FICLONE,
-    });
-    say("Checking the copy.");
-    await steps.checkCopy(unfinished);
-    const complete = join(
-      hidden,
-      `${hiddenEntries.completePrefix}${basename(unfinished).slice(hiddenEntries.unfinishedPrefix.length)}`,
-    );
-    if (isThere(complete)) {
-      throw new Error(`${complete} is there already`);
-    }
-    renameSync(unfinished, complete);
-    made.copy = complete;
-    say(`The copy is complete in ${complete}.`);
+    const complete = await copyToComplete(packaged, hidden, made, steps, say);
     const forgetting = await steps.forget(packaged);
     if (forgetting !== undefined) {
       say(forgetting);
@@ -205,32 +201,23 @@ export const placeCopy = async (options: {
       throw new Error(stopped);
     }
     assertPlaceableIn(installDir);
-    if (!isThere(target)) {
-      moveOntoFreeName(complete, target);
-      say(`Moved the copy into place as ${target}.`);
-      return { _tag: "Placed", app: target };
-    }
-    if (await steps.copyRuns(target)) {
-      say(`${target} is running.`);
-      const ready = stageInPlaceOfAnyWaiting(hidden, complete, say);
-      made.copy = undefined;
-      await removeReplacedCopiesSayingFailures(hidden, steps, say);
-      return { _tag: "Staged", ready };
-    }
-    const swap = swapIn({ app: target, newCopy: complete, hidden });
-    if (swap._tag === "Failed") {
-      throw new Error(swap.reason);
-    }
-    made.copy = undefined;
-    say(`Swapped the copy into place as ${target}.`);
-    setAsideWaitingCopyOlderThanSwapped(hidden, say);
-    await removeReplacedCopiesSayingFailures(hidden, steps, say);
-    return { _tag: "Swapped", app: target };
+    placing = await commit(target, hidden, complete, made, steps);
   } catch (error) {
-    return {
-      _tag: "Failed",
-      failure: reasonOf(error),
-      left: rollBack(made),
-    };
+    return { _tag: "Failed", failure: reasonOf(error), left: rollBack(made, hidden) };
   }
+  sayCommitted(placing, say);
+  try {
+    const lines = await removeReplacedCopies({
+      app: target,
+      hidden,
+      stillRuns: steps.copyRuns,
+      forget: steps.forget,
+    });
+    for (const line of lines) {
+      say(line);
+    }
+  } catch (error) {
+    say(`Could not remove the replaced copies in ${hidden}: ${reasonOf(error)}`);
+  }
+  return placing;
 };

@@ -6,7 +6,7 @@ import { stdout } from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 
-import { forgetApp } from "./hidden-folder.ts";
+import { forgetApp } from "./replaced-copies.ts";
 import { installCopy } from "./installing.ts";
 import type { InstallOutcome } from "./installing.ts";
 import { processRunsIn } from "./running-copy.ts";

@@ -5,6 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { stderr } from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { bringToFront } from "./bring-to-front.ts";
 import { channelMessages } from "./channel-names.ts";
@@ -41,6 +42,8 @@ const startSwitches = (): StartSwitches => ({
     ? app.commandLine.getSwitchValue("remote-debugging-port")
     : undefined,
 });
+
+const cleanUpWaitMillis = 10_000;
 
 const shellLine = (line: string) => `DM Bench Shell: ${line}\n`;
 const reportToStderr = (line: string) => stderr.write(shellLine(line));
@@ -104,14 +107,21 @@ export const runShell = (paths: ShellParts, version: string): void => {
   for (const problem of log.startProblems) {
     report(problem);
   }
-  void cleanUpAtStart({ packaged: app.isPackaged, executable: process.execPath }).then(
-    (lines) => {
-      for (const line of lines) {
-        report(line);
-      }
-    },
-    (error: unknown) => report(`the replaced copies could not be removed: ${reasonOf(error)}`),
-  );
+  let cleaningUp: Promise<void> | undefined = cleanUpAtStart({
+    packaged: app.isPackaged,
+    executable: process.execPath,
+  })
+    .then(
+      (lines) => {
+        for (const line of lines) {
+          report(line);
+        }
+      },
+      (error: unknown) => report(`the replaced copies could not be removed: ${reasonOf(error)}`),
+    )
+    .finally(() => {
+      cleaningUp = undefined;
+    });
   secureShell();
   protocol.registerSchemesAsPrivileged([interfaceSchemeSettings]);
   if (debuggingPort !== null) {
@@ -177,6 +187,16 @@ export const runShell = (paths: ShellParts, version: string): void => {
     if (runningHost !== null) {
       event.preventDefault();
       stopTheHostOnceThenQuit(runningHost);
+      return;
+    }
+    if (cleaningUp !== undefined) {
+      event.preventDefault();
+      const waited = cleaningUp;
+      cleaningUp = undefined;
+      report("waiting for the removal of the replaced copies before the quit ends.");
+      void Promise.race([waited, sleep(cleanUpWaitMillis, undefined, { ref: false })]).then(() =>
+        app.quit(),
+      );
       return;
     }
     if (debuggingPort !== null) {

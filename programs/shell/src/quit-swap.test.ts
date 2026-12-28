@@ -1,25 +1,19 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { labelOf, putCopy } from "../test-support/app-copies.ts";
 import { cleanUpAtStart, swapAtQuit } from "./quit-swap.ts";
-
-const putCopy = (folder: string, label: string) => {
-  mkdirSync(join(folder, "Contents/MacOS"), { recursive: true });
-  writeFileSync(join(folder, "Contents/MacOS/DM Bench"), label);
-};
-const labelOf = (folder: string) => readFileSync(join(folder, "Contents/MacOS/DM Bench"), "utf8");
 
 describe("the swap at quit", () => {
   let root = "";
@@ -87,8 +81,8 @@ describe("the swap at quit", () => {
     expect(labelOf(ready)).toBe("new");
     expect(entries()).toEqual(["ready"]);
     expect(line).toBe(
-      `the new copy in ${ready} was not swapped in, and the old copy stays: ${ready} could not be ` +
-        "moved into place: EXDEV: the second rename failed; the old copy was moved back.",
+      `the new copy in ${ready} was not swapped in: the old copy was moved back into its place: ` +
+        `${ready} could not be moved into place: EXDEV: the second rename failed.`,
     );
   });
 
@@ -103,8 +97,12 @@ describe("the swap at quit", () => {
     });
 
     expect(existsSync(app)).toBe(false);
-    expect(line).toMatch(
-      /moving the old copy back failed too, and it is at .*\/replaced-[^/]+: EIO\.$/u,
+    const [replaced] = entries().filter((name) => name.startsWith("replaced-"));
+    expect(labelOf(join(hidden, replaced ?? ""))).toBe("old");
+    expect(line).toBe(
+      `the new copy in ${ready} was not swapped in: no copy is at ${app}, and the old copy is kept ` +
+        `at ${join(hidden, replaced ?? "")}: ${ready} could not be moved into place: EIO; moving ` +
+        "the old copy back failed: EIO.",
     );
   });
 
@@ -118,8 +116,8 @@ describe("the swap at quit", () => {
     expect(labelOf(app)).toBe("old");
     expect(entries()).toEqual(["ready"]);
     expect(line).toBe(
-      `the new copy in ${ready} was not swapped in, and the old copy stays: ${app} could not be ` +
-        "moved aside: EACCES: permission denied.",
+      `the new copy in ${ready} was not swapped in: the old copy stays as it was: ${app} could ` +
+        "not be moved aside: EACCES: permission denied.",
     );
   });
 
@@ -151,11 +149,41 @@ describe("the swap at quit", () => {
       expect(entries()).toEqual(["new-b", "new.unfinished-a"]);
     });
 
-    it("when the copy that waits is a link", () => {
-      rmSync(ready, { recursive: true });
-      putCopy(join(root, "elsewhere"), "elsewhere");
-      symlinkSync(join(root, "elsewhere"), ready);
-      expect(quit()).toBeUndefined();
+    for (const [what, make] of [
+      [
+        "a link",
+        () => {
+          putCopy(join(root, "elsewhere"), "elsewhere");
+          symlinkSync(join(root, "elsewhere"), ready);
+        },
+      ],
+      ["an empty folder", () => mkdirSync(ready)],
+      ["another app", () => putCopy(ready, "other", "com.example.other")],
+      [
+        "a copy without its Info.plist",
+        () => {
+          putCopy(ready, "new");
+          rmSync(join(ready, "Contents/Info.plist"));
+        },
+      ],
+    ] as const) {
+      it(`when what waits is ${what}, and says so`, () => {
+        rmSync(ready, { recursive: true });
+        make();
+        expect(quit()).toBe(`${ready} is no complete Installed Copy, and this quit swaps nothing.`);
+        unchanged();
+      });
+    }
+
+    it("and throws nothing when the hidden folder cannot be read", () => {
+      chmodSync(hidden, 0o000);
+      try {
+        expect(quit()).toMatch(
+          /^the swap at quit stopped before it moved anything: EACCES: permission denied, lstat /u,
+        );
+      } finally {
+        chmodSync(hidden, 0o700);
+      }
       unchanged();
     });
 
@@ -209,6 +237,16 @@ describe("the swap at quit", () => {
         `Removed the replaced copy ${join(hidden, "replaced-a")}.`,
       ]);
       expect(entries()).toEqual(["ready"]);
+    });
+
+    it("keeps the replaced copies while no Installed Copy is in its own app's place", async () => {
+      putCopy(join(hidden, "replaced-a"), "a");
+      rmSync(app, { recursive: true });
+
+      expect(
+        await cleanUpAtStart({ packaged: true, executable, forget: async () => undefined }),
+      ).toEqual([`Kept the replaced copies in ${hidden}: no Installed Copy is at ${app}.`]);
+      expect(entries()).toEqual(["ready", "replaced-a"]);
     });
 
     it("removes nothing for a Shell that is not packaged", async () => {

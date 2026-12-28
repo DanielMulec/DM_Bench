@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { labelOf, putCopy } from "../test-support/app-copies.ts";
 import { installCopy } from "./installing.ts";
 import type { InstallSteps } from "./installing.ts";
 import { hiddenFolderName } from "./hidden-folder.ts";
@@ -40,12 +40,6 @@ const namesIn = (folder: string): ReadonlyArray<string> =>
 const packagedPath =
   /\/scratch\/dm-bench-installed-copy-[^/]+\/package\/DM Bench\.app\/Contents\/MacOS\/DM Bench$/u;
 
-const putCopy = (folder: string, label: string) => {
-  mkdirSync(join(folder, "Contents/MacOS"), { recursive: true });
-  writeFileSync(join(folder, "Contents/MacOS/DM Bench"), label);
-};
-const labelOf = (folder: string) => readFileSync(join(folder, "Contents/MacOS/DM Bench"), "utf8");
-
 describe("the install script", () => {
   let root = "";
   let checkout = "";
@@ -66,9 +60,7 @@ describe("the install script", () => {
     },
     package: async (_builtApp, stamp, output) => {
       ran.push(`package ${stamp}`);
-      const macOS = join(output, "DM Bench.app/Contents/MacOS");
-      mkdirSync(macOS, { recursive: true });
-      writeFileSync(join(macOS, "DM Bench"), stamp);
+      putCopy(join(output, "DM Bench.app"), stamp);
     },
     launchTest: async (executable) => {
       ran.push(`launch test ${executable}`);
@@ -150,6 +142,7 @@ describe("the install script", () => {
       ".dm-bench",
       "DM Bench.app",
       "DM Bench.app/Contents",
+      "DM Bench.app/Contents/Info.plist",
       "DM Bench.app/Contents/MacOS",
       "DM Bench.app/Contents/MacOS/DM Bench",
       "Other.app",
@@ -184,6 +177,34 @@ describe("the install script", () => {
       "new.unfinished/kept",
       "new/kept",
     ]);
+  });
+
+  it("sets aside a copy that waited when it places a first copy, so that no quit swaps it in", async () => {
+    putCopy(join(hidden(), "ready"), "waited");
+
+    const outcome = await install();
+
+    expect(outcome.exitCode).toBe(0);
+    expect(labelOf(target())).toBe(version);
+    expect(hiddenEntriesNow()).toEqual([]);
+  });
+
+  describe("refuses, and changes nothing, beside a folder by the copy's name that is no Installed Copy", () => {
+    for (const [what, make] of [
+      ["another app", () => putCopy(target(), "other", "com.example.other")],
+      ["an empty folder", () => mkdirSync(target())],
+    ] as const) {
+      it(what, async () => {
+        make();
+        const before = namesIn(installDir);
+
+        const outcome = await install();
+
+        expect(outcome.exitCode).toBe(2);
+        expect(outcome.lastLine).toContain("is no app with the bundle id dev.dm-bench.app");
+        expect(namesIn(installDir)).toEqual(before);
+      });
+    }
   });
 
   describe("beside a copy that is there", () => {
@@ -237,7 +258,7 @@ describe("the install script", () => {
       expect(hiddenEntriesNow()).toEqual([]);
     });
 
-    it("removes replaced copies before it places, but none a process runs in", async () => {
+    it("removes replaced copies once it has placed, but none a process runs in", async () => {
       putCopy(join(hidden(), "replaced-gone"), "gone");
       putCopy(join(hidden(), "replaced-running"), "running");
       running.add(join(hidden(), "replaced-running"));
@@ -247,9 +268,63 @@ describe("the install script", () => {
 
       expect(
         said.indexOf(`Removed the replaced copy ${join(hidden(), "replaced-gone")}.`),
-      ).toBeLessThan(said.findIndex((line) => line.startsWith("Copying the packaged app")));
-      expect(forgotten[0]).toBe(join(hidden(), "replaced-gone"));
+      ).toBeGreaterThan(said.findIndex((line) => line.startsWith("The copy waits in")));
+      expect(forgotten).toEqual([
+        expect.stringMatching(/\/package\/DM Bench\.app$/u),
+        join(hidden(), "replaced-gone"),
+      ]);
       expect(hiddenEntriesNow()).toEqual(["ready", "replaced-running"]);
+    });
+
+    it("removes no replaced copy when placing fails", async () => {
+      putCopy(join(hidden(), "replaced-earlier"), "earlier");
+      putCopy(join(hidden(), "ready"), "waited");
+      const before = namesIn(installDir);
+
+      const outcome = await install({
+        checkCopy: async () => failing("the signature is broken")(),
+      });
+
+      expect(outcome.lastLine.endsWith(`. ${installDir} is as it was.`)).toBe(true);
+      expect(namesIn(installDir)).toEqual(before);
+    });
+
+    it("fails, and puts back the copy that waited, when the swap fails", async () => {
+      putCopy(join(hidden(), "ready"), "waited");
+      const before = namesIn(installDir);
+
+      const outcome = await install({
+        copyRuns: async () => {
+          chmodSync(installDir, 0o500);
+          return false;
+        },
+      });
+      chmodSync(installDir, 0o700);
+
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.lastLine).toContain("could not be moved aside");
+      expect(labelOf(join(hidden(), "ready"))).toBe("waited");
+      expect(namesIn(installDir)).toEqual(before);
+    });
+
+    it("fails, and changes nothing, when the copy that waited cannot be set aside", async () => {
+      running.add(target());
+      putCopy(join(hidden(), "ready"), "waited");
+
+      const outcome = await install({
+        copyRuns: async (app) => {
+          chmodSync(hidden(), 0o500);
+          return running.has(app);
+        },
+      });
+      chmodSync(hidden(), 0o700);
+
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.lastLine).toContain(
+        `failed at placing: the copy that waited in ${join(hidden(), "ready")} could not be set aside:`,
+      );
+      expect(labelOf(join(hidden(), "ready"))).toBe("waited");
+      expect(labelOf(target())).toBe("old");
     });
 
     it("names no entry of the hidden folder with .app while it swaps or stages", async () => {
@@ -273,7 +348,10 @@ describe("the install script", () => {
 
       expect(outcome.exitCode).toBe(1);
       expect(outcome.lastLine).toMatch(
-        new RegExp(`failed at placing: ${target()} could not be moved aside: EACCES`, "u"),
+        new RegExp(
+          `failed at placing: the old copy stays as it was: ${target()} could not be moved aside: EACCES`,
+          "u",
+        ),
       );
       expect(labelOf(target())).toBe("old");
       expect(hiddenEntriesNow()).toEqual([]);
@@ -337,7 +415,7 @@ describe("the install script", () => {
 
       expect(outcome).toEqual({
         exitCode: 2,
-        lastLine: `Not installed: ${join(installDir, "DM Bench.app")} is there and is no app's folder; nothing was changed.`,
+        lastLine: `Not installed: ${join(installDir, "DM Bench.app")} is there and is no app with the bundle id dev.dm-bench.app; nothing was changed.`,
       });
       expect(ran).toEqual([]);
       expect(namesIn(installDir)).toEqual(["DM Bench.app", "Other.app"]);

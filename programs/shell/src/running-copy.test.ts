@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { constants, copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
+import { constants, copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { processRunsIn } from "./running-copy.ts";
+
+const childLimitMillis = 10_000;
 
 describe.runIf(process.platform === "darwin")("the look for a running copy on macOS", () => {
   let root = "";
@@ -17,12 +19,13 @@ describe.runIf(process.platform === "darwin")("the look for a running copy on ma
   });
 
   afterEach(async () => {
-    if (child !== undefined && child.exitCode === null && child.signalCode === null) {
-      const ended = once(child, "exit");
-      child.kill("SIGKILL");
+    const started = child;
+    child = undefined;
+    if (started?.pid !== undefined && started.exitCode === null && started.signalCode === null) {
+      const ended = once(started, "exit", { signal: AbortSignal.timeout(childLimitMillis) });
+      started.kill("SIGKILL");
       await ended;
     }
-    child = undefined;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -32,10 +35,12 @@ describe.runIf(process.platform === "darwin")("the look for a running copy on ma
     mkdirSync(macOS, { recursive: true });
     mkdirSync(join(root, "DM Bench.app.old"));
     copyFileSync(process.execPath, join(macOS, "node"), constants.COPYFILE_FICLONE);
-    child = spawn(join(macOS, "node"), ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
-    await once(child, "spawn");
+    child = spawn(join(macOS, "node"), ["-e", "setTimeout(() => {}, 30_000)"], {
+      stdio: "ignore",
+    });
+    await once(child, "spawn", { signal: AbortSignal.timeout(childLimitMillis) });
 
-    await expect.poll(() => processRunsIn(copy)).toBe(true);
+    await expect.poll(() => processRunsIn(copy), { timeout: childLimitMillis }).toBe(true);
     expect(await processRunsIn(join(root, "DM Bench.app.old"))).toBe(false);
     expect(await processRunsIn(root)).toBe(true);
   });
