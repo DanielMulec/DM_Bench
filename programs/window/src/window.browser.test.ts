@@ -2324,6 +2324,18 @@ const sessionWithSlashCommands = async () => {
   return { ...opened, told, harnessName };
 };
 
+// Whether the menu of Slash Commands and the element `above` are both in the page, the menu
+// ending above it.
+const menuEndsAbove = (all: (selector: string) => ReadonlyArray<Element>, above: string) => {
+  const menu = all(`[role=listbox][aria-label="${text("session.slashCommands")}"]`)[0];
+  const under = all(above)[0];
+  return (
+    menu !== undefined &&
+    under !== undefined &&
+    menu.getBoundingClientRect().bottom <= under.getBoundingClientRect().top
+  );
+};
+
 // The names of the declared commands whose description holds `word` and whose names do not.
 const onlyDescriptionsHold = (
   commands: ReadonlyArray<{
@@ -2493,6 +2505,19 @@ describe("the menu of Slash Commands", () => {
       .toEqual(["/conversation"]);
   });
 
+  it("stands above why the last request failed", async () => {
+    const { all, host, window } = await sessionWithSlashCommands();
+    await commands.stopHost(host.url);
+    await planSwitchIn(window).click();
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notChanged.unreachable"));
+
+    await messageBoxIn(window).fill("/co");
+
+    await expect.poll(() => menuEndsAbove(all, "[role=alert]")).toBe(true);
+  });
+
   it("Escape closes the menu until the word changes and stops no Turn; the command picked and sent is answered, its bubble in the monospace font", async () => {
     const { all, harnessName, playUntil, window } = await sessionWithSlashCommands();
     const [message = ""] = await commands.recordedMessages(slashCommands);
@@ -2611,10 +2636,6 @@ describe("the commands DM Bench holds back", () => {
     const told = await untilDeclared(host, sessionId());
     await messageBoxIn(window).fill("/wayf");
     await expect.poll(() => menuRowsIn(all).names).toEqual(["/wayfinder"]);
-    const edges = (selector: string) => {
-      const box = all(selector)[0]?.getBoundingClientRect();
-      return { top: box?.top ?? 0, bottom: box?.bottom ?? 0 };
-    };
 
     for (const command of ["clear", "new"]) {
       const names = onlyDescriptionsHold(told.declared.slashCommands, command);
@@ -2622,7 +2643,7 @@ describe("the commands DM Bench holds back", () => {
       await messageBoxIn(window).fill(`/${command}`);
       await expect.poll(() => menuRowsIn(all)).toEqual({ names, active: -1 });
       await expect.element(heldBackNoticeIn(window, command)).toBeVisible();
-      expect(edges("[role=listbox]").bottom).toBeLessThanOrEqual(edges("[data-held-back]").top);
+      await expect.poll(() => menuEndsAbove(all, "[data-held-back]")).toBe(true);
       await userEvent.keyboard("{Enter}");
 
       await expect.element(messageBoxIn(window)).toHaveValue(`/${command}`);

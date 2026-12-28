@@ -113,13 +113,14 @@ const AboveTheBox = ({
  * then, Stop shows. Send is disabled while nothing is written or attached, until the
  * `imagesReady`, while the message is `held` and while `settling`. While a Turn runs, what the
  * Session is set to is locked, and while only Background Tasks run (`tasksOpen`), the Harness
- * Options, each with the reason on hover. Above the box shows the notice for a command DM
- * Bench holds back, which the message then starts with (`heldBack`) and which is not sent, or
- * else why the message is `held`, or else, once the user reaches for a locked control, why it
- * is locked; then each of the `notices`, and below that what is `docked` onto the box; the
- * `slashMenu` stands above all of them while it is open.
+ * Options, each with the reason on hover. Above the box shows the `alert`, then the notice
+ * for a command DM Bench holds back, which the message then starts with (`heldBack`) and which
+ * is not sent, or else why the message is `held`, or else, once the user reaches for a locked
+ * control, why it is locked; then each of the `notices`, and below that what is `docked` onto
+ * the box; the `slashMenu` stands above all of them while it is open.
  */
 export const MessageBox = ({
+  alert,
   attached,
   docked,
   draft,
@@ -141,6 +142,8 @@ export const MessageBox = ({
   settling,
   tasksOpen,
 }: {
+  /** What stands first above the box, such as why the last request failed. */
+  readonly alert: ReactNode;
   /** The images attached to the message, in the order attached. */
   readonly attached: ReadonlyArray<AttachedImage>;
   /** What stands right atop the box, such as the Session's todo list. */
@@ -187,6 +190,7 @@ export const MessageBox = ({
   return (
     <div className="relative flex flex-col gap-2">
       {slashMenu.menu}
+      {alert}
       <AboveTheBox heldBack={heldBack} said={said} notices={notices} />
       <div className="flex flex-col">
         {docked}

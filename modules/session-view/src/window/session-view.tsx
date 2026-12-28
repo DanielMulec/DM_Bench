@@ -292,6 +292,14 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       </>
     );
 
+    const failedAlert =
+      failed === undefined ? null : (
+        <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          {failedRequestText(failed)}
+        </p>
+      );
+
     const slashMenu = useSlashMenu({
       commands: declaredCommands.filter((command) => listedInTheMenu(command, declaredCommands)),
       quietWithoutMatch: heldBack !== null,
@@ -341,14 +349,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               }
             }}
           >
-            {failed === undefined ? null : (
-              <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
-                <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                {failedRequestText(failed)}
-              </p>
-            )}
             {requestOnTheCard !== undefined ? (
               <>
+                {failedAlert}
                 <BoxNotices notices={refusals} />
                 <div className="flex flex-col">
                   {docked}
@@ -370,6 +373,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
               </>
             ) : (
               <MessageBox
+                alert={failedAlert}
                 docked={docked}
                 harness={harness}
                 draft={draft}
