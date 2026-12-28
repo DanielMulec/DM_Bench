@@ -6,7 +6,9 @@
     "check": "pnpm run check:static && pnpm run check:unused && pnpm run test",
     "check:static": "node scripts/check-install.ts && effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts",
     "check:unused": "knip",
+    "build": "node programs/shell/src/build-app.ts",
     "dev": "node programs/shell/src/development-copy.ts",
+    "launch-test": "node scripts/launch-test.ts",
     "prepare": "effect-tsgo vp config --no-agent && playwright install --only-shell chromium",
     "test": "effect-tsgo vp test run && node --test .pi/extensions/*/*.test.ts",
     "shots": "effect-tsgo vp test run --config programs/window/vite.shots.config.ts"

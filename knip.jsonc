@@ -25,6 +25,10 @@
         "@earendil-works/pi-coding-agent",
       ],
     },
+    "programs/shell": {
+      // The entry of the Shell's bundle in the built app, which the build names by its path.
+      "entry": ["src/built-main.ts"],
+    },
     "programs/window": {
       // `pnpm shots` runs Vitest on a configuration of its own, through vite-plus, which knip
       // does not read in the root's scripts.

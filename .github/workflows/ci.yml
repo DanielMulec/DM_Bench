@@ -1,5 +1,6 @@
 # Runs the same as `pnpm check` on every push and pull request, on the Node that
-# package.json pins and pnpm fetches at install.
+# package.json pins and pnpm fetches at install; then builds DM Bench and starts the built app
+# on the prepared data (#80).
 name: CI
 
 on:
@@ -24,3 +25,25 @@ jobs:
       - name: Scripts run on the pinned Node
         run: test "$(pnpm exec node --version)" = "v24.24.0"
       - run: pnpm check
+      - run: pnpm build
+      - name: The launch test's virtual display
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # The electron package downloads its binary at the first `require`, which prints to stdout.
+      - name: The launch test, on plain Electron
+        timeout-minutes: 5
+        env:
+          TMPDIR: ${{ runner.temp }}/launch-test
+        run: |
+          mkdir -p "$TMPDIR"
+          cd programs/shell
+          pnpm exec node -e 'require("electron")' > /dev/null
+          electron="$(pnpm exec node -p 'require("electron")')"
+          cd ../..
+          xvfb-run -a pnpm launch-test --executable "$electron" --app dist/app
+      - name: Keep what a failed launch test left
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: launch-test
+          path: ${{ runner.temp }}/launch-test
+          if-no-files-found: ignore

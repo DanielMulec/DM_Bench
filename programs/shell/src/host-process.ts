@@ -17,6 +17,8 @@ export interface HostStart {
   readonly program: string;
   readonly dataFolder: string;
   readonly access: string;
+  /** Starts the Host with no Module, so that no Harness starts and none of its files is written. */
+  readonly noModules: boolean;
 }
 
 const hostStopGraceMilliseconds = 30_000;
@@ -31,7 +33,15 @@ const wholeAddressLine = /listening on (ws:\/\/\S+)\r?\n/u;
 export const startHostProcess = (start: HostStart): HostProcess => {
   const child = spawn(
     process.execPath,
-    [start.program, "--port", "0", "--data-folder", start.dataFolder, "--stop-when-input-ends"],
+    [
+      start.program,
+      "--port",
+      "0",
+      "--data-folder",
+      start.dataFolder,
+      "--stop-when-input-ends",
+      ...(start.noModules ? ["--no-modules"] : []),
+    ],
     {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", DM_BENCH_HOST_ACCESS: start.access },
       stdio: ["pipe", "pipe", "pipe"],

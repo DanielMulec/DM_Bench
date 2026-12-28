@@ -66,11 +66,16 @@ export const windowPreferences = (preload: string): WebPreferences => ({
 });
 
 /**
- * Settings that hold for the whole Shell, made before it is ready: every page sandboxed,
- * and each new page's navigation and windows kept to the interface.
+ * Settings that hold for the whole Shell, made before it is ready: every page sandboxed unless
+ * `--no-sandbox` turns Chromium's sandbox off, and each new page's navigation and windows kept
+ * to the interface.
  */
 export const secureShell = (): void => {
-  app.enableSandbox();
+  // Under `enableSandbox`, Electron 45.8.2's helper processes do not take `--no-sandbox` and end
+  // where the sandbox cannot run, as on Linux as root (#80).
+  if (!app.commandLine.hasSwitch("no-sandbox")) {
+    app.enableSandbox();
+  }
   app.on("web-contents-created", (_event, contents) => {
     keepToInterface(contents);
   });

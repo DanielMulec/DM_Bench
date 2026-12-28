@@ -32,6 +32,7 @@ const readStart = Effect.try({
     const { values } = parseArgs({
       options: {
         "data-folder": { type: "string" },
+        "no-modules": { type: "boolean", default: false },
         port: { type: "string" },
         "stop-when-input-ends": { type: "boolean", default: false },
       },
@@ -49,6 +50,7 @@ const readStart = Effect.try({
       dataFolder: values["data-folder"] ?? join(homedir(), ".dmbench"),
       port,
       access: Redacted.make(access),
+      modules: values["no-modules"] ? [] : hostModules,
       stopWhenInputEnds: values["stop-when-input-ends"],
     };
   },
@@ -66,7 +68,7 @@ const inputEnds = Effect.callback<void>((resume) => {
 
 const program = Effect.gen(function* () {
   const { stopWhenInputEnds, ...start } = yield* readStart;
-  const host = yield* startHost({ ...start, modules: hostModules });
+  const host = yield* startHost(start);
   yield* Console.log(`DM Bench Host on ${start.dataFolder}, listening on ${host.url}`);
   return yield* stopWhenInputEnds ? inputEnds : Effect.never;
 }).pipe(
