@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { stderr } from "node:process";
 
+import { bringToFront } from "./bring-to-front.ts";
 import { channelMessages } from "./channel-names.ts";
 import { contentSecurityPolicy } from "./content-security-policy.ts";
 import { chromiumDebuggingPort } from "./debugging-port.ts";
@@ -13,7 +14,7 @@ import { isHostEndedEarly, startHostProcess } from "./host-process.ts";
 import type { HostProcess } from "./host-process.ts";
 import { serveInterface } from "./interface.ts";
 import { startLogFile } from "./log-file.ts";
-import { bringToFront, showNotifications } from "./notifications.ts";
+import { showNotifications } from "./notifications.ts";
 import type { ShellParts } from "./parts.ts";
 import {
   assertFromInterface,
@@ -34,11 +35,16 @@ const startSwitches = (): StartSwitches => ({
     : undefined,
   visible: app.commandLine.hasSwitch("visible"),
   hidden: app.commandLine.hasSwitch("hidden"),
-  debuggingPort: app.commandLine.hasSwitch("remote-debugging-port"),
+  debuggingPort: app.commandLine.hasSwitch("remote-debugging-port")
+    ? app.commandLine.getSwitchValue("remote-debugging-port")
+    : undefined,
 });
 
-const said = (line: string) => `DM Bench Shell: ${line}\n`;
-const sayBeforeTheLog = (line: string) => stderr.write(said(line));
+const shellLine = (line: string) => `DM Bench Shell: ${line}\n`;
+const reportToStderr = (line: string) => stderr.write(shellLine(line));
+
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 /**
  * Starts the Shell as `decideStart` decides from its command line. It ends with 1 also when the
@@ -52,7 +58,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
     switches: startSwitches(),
   });
   if (decided._tag === "Refused") {
-    sayBeforeTheLog(decided.reason);
+    reportToStderr(decided.reason);
     process.exit(2);
   }
   const { dataFolder, debuggingPort, visible } = decided;
@@ -61,27 +67,40 @@ export const runShell = (paths: ShellParts, version: string): void => {
   // Chromium writes the debugging port it opened into its browser storage (#41).
   const chromiumPortFile = join(dataFolder, "window", "DevToolsActivePort");
 
-  mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
+  try {
+    mkdirSync(dataFolder, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    const reason = `The Data Folder ${dataFolder} could not be made: ${reasonOf(error)}`;
+    reportToStderr(reason);
+    if (visible) {
+      dialog.showErrorBox(
+        startFailureTitle,
+        startFailureText({ reason, lastWords: undefined, version, log: undefined }),
+      );
+    }
+    process.exit(1);
+  }
   // The single instance lock is per `userData` folder:
   // https://www.electronjs.org/docs/latest/api/app#apprequestsingleinstancelockadditionaldata
   app.setPath("userData", join(dataFolder, "window"));
   const theOnlyShellOnThisDataFolder = app.requestSingleInstanceLock();
   if (!theOnlyShellOnThisDataFolder) {
-    sayBeforeTheLog(`a Shell already runs on ${dataFolder}.`);
+    reportToStderr(`a Shell already runs on ${dataFolder}.`);
     process.exit(1);
   }
-  const log = startLogFile(dataFolder, sayBeforeTheLog);
+  const log = startLogFile(dataFolder, reportToStderr);
   const report = (line: string) => {
-    stderr.write(said(line));
-    log.write(said(line));
+    const written = shellLine(line);
+    stderr.write(written);
+    log.write(written);
   };
   report(`DM Bench ${version} starts on ${dataFolder}, process ${process.pid}.`);
   secureShell();
   protocol.registerSchemesAsPrivileged([interfaceSchemeSettings]);
   rmSync(debuggingPortFile, { force: true });
   rmSync(chromiumPortFile, { force: true });
-  if (debuggingPort && !app.commandLine.hasSwitch("remote-debugging-port")) {
-    app.commandLine.appendSwitch("remote-debugging-port", "0");
+  if (debuggingPort !== null) {
+    app.commandLine.appendSwitch("remote-debugging-port", String(debuggingPort));
   }
   if (!visible) {
     app.dock?.hide();
@@ -130,7 +149,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
   app.on("window-all-closed", () => app.quit());
 
   const startShell = async () => {
-    if (debuggingPort) {
+    if (debuggingPort !== null) {
       writeFileSync(debuggingPortFile, `${await chromiumDebuggingPort(chromiumPortFile)}\n`);
     }
     refuseRequests(session.defaultSession);
@@ -230,7 +249,7 @@ export const runShell = (paths: ShellParts, version: string): void => {
     .whenReady()
     .then(startShell)
     .catch((error: unknown) => {
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = reasonOf(error);
       const lastWords = isHostEndedEarly(error) ? error.lastWords : undefined;
       quitAsFailed(
         reason,

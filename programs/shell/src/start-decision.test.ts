@@ -6,19 +6,33 @@ import type { StartSwitches } from "./start-decision.ts";
 const home = "/Users/someone-in-a-test";
 const named = "/tmp/a-throwaway-data-folder";
 
+type WindowAndPortSwitches = Omit<StartSwitches, "dataFolder">;
+
 const flags = [false, true] as const;
-const everySwitchCombination: ReadonlyArray<Omit<StartSwitches, "dataFolder">> = flags.flatMap(
-  (visible) =>
-    flags.flatMap((hidden) => flags.map((debuggingPort) => ({ visible, hidden, debuggingPort }))),
-);
-const nameOf = (switches: Omit<StartSwitches, "dataFolder">) =>
-  Object.entries(switches)
-    .filter(([, given]) => given)
-    .map(([name]) => name)
-    .join(", ") || "no switch";
+const portsAsked = [undefined, "0", "9222"] as const;
+const everySwitchCombination: ReadonlyArray<readonly [string, WindowAndPortSwitches]> =
+  flags.flatMap((visible) =>
+    flags.flatMap((hidden) =>
+      portsAsked.map((debuggingPort) => {
+        const switches = { visible, hidden, debuggingPort };
+        const name =
+          [
+            visible ? "--visible" : "",
+            hidden ? "--hidden" : "",
+            debuggingPort === undefined ? "" : `--remote-debugging-port=${debuggingPort}`,
+          ]
+            .filter((given) => given !== "")
+            .join(" ") || "no switch";
+        return [name, switches] as const;
+      }),
+    ),
+  );
+
+const askedPort = (switches: WindowAndPortSwitches) =>
+  switches.debuggingPort === undefined ? undefined : Number(switches.debuggingPort);
 
 describe("a start of a packaged Shell", () => {
-  it.each(everySwitchCombination.map((switches) => [nameOf(switches), switches] as const))(
+  it.each(everySwitchCombination)(
     "with %s and no Data Folder named starts on .dmbench in the handed-in home folder",
     (_name, switches) => {
       expect(
@@ -27,12 +41,12 @@ describe("a start of a packaged Shell", () => {
         _tag: "Start",
         dataFolder: `${home}/.dmbench`,
         visible: !switches.hidden,
-        debuggingPort: switches.debuggingPort,
+        debuggingPort: askedPort(switches) ?? null,
       });
     },
   );
 
-  it.each(everySwitchCombination.map((switches) => [nameOf(switches), switches] as const))(
+  it.each(everySwitchCombination)(
     "with %s starts on the Data Folder it is given",
     (_name, switches) => {
       expect(
@@ -41,7 +55,7 @@ describe("a start of a packaged Shell", () => {
         _tag: "Start",
         dataFolder: named,
         visible: !switches.hidden,
-        debuggingPort: switches.debuggingPort,
+        debuggingPort: askedPort(switches) ?? null,
       });
     },
   );
@@ -52,7 +66,12 @@ describe("a start of a packaged Shell", () => {
         decideStart({
           packaged: true,
           home: notAbsolute,
-          switches: { dataFolder: undefined, visible: false, hidden: false, debuggingPort: false },
+          switches: {
+            dataFolder: undefined,
+            visible: false,
+            hidden: false,
+            debuggingPort: undefined,
+          },
         }),
       ).toMatchObject({ _tag: "Refused", reason: expect.stringContaining("home folder") });
     }
@@ -60,7 +79,7 @@ describe("a start of a packaged Shell", () => {
 });
 
 describe("a start of a Shell from a checkout", () => {
-  it.each(everySwitchCombination.map((switches) => [nameOf(switches), switches] as const))(
+  it.each(everySwitchCombination)(
     "with %s starts on the Data Folder it is given, hidden unless asked, with a debugging port",
     (_name, switches) => {
       expect(
@@ -69,12 +88,12 @@ describe("a start of a Shell from a checkout", () => {
         _tag: "Start",
         dataFolder: named,
         visible: switches.visible && !switches.hidden,
-        debuggingPort: true,
+        debuggingPort: askedPort(switches) ?? 0,
       });
     },
   );
 
-  it.each(everySwitchCombination.map((switches) => [nameOf(switches), switches] as const))(
+  it.each(everySwitchCombination)(
     "with %s and no Data Folder named is refused",
     (_name, switches) => {
       expect(
@@ -87,21 +106,41 @@ describe("a start of a Shell from a checkout", () => {
   );
 });
 
-describe("a named Data Folder", () => {
+describe("a switch's value", () => {
   it.each(
     flags.flatMap((packaged) =>
       ["", "relative/data", "./data"].map((dataFolder) => [packaged, dataFolder] as const),
     ),
-  )("that is no absolute path is refused, packaged %s: %j", (packaged, dataFolder) => {
+  )(
+    "of --data-folder that is no absolute path is refused, packaged %s: %j",
+    (packaged, dataFolder) => {
+      expect(
+        decideStart({
+          packaged,
+          home,
+          switches: { dataFolder, visible: false, hidden: false, debuggingPort: undefined },
+        }),
+      ).toEqual({
+        _tag: "Refused",
+        reason: `--data-folder names no absolute path: "${dataFolder}".`,
+      });
+    },
+  );
+
+  it.each(
+    flags.flatMap((packaged) =>
+      ["", "abc", "-1", "65536", "123456", "80.5"].map((port) => [packaged, port] as const),
+    ),
+  )("of --remote-debugging-port that is no port is refused, packaged %s: %j", (packaged, port) => {
     expect(
       decideStart({
         packaged,
         home,
-        switches: { dataFolder, visible: false, hidden: false, debuggingPort: false },
+        switches: { dataFolder: named, visible: false, hidden: false, debuggingPort: port },
       }),
     ).toEqual({
       _tag: "Refused",
-      reason: `--data-folder names no absolute path: "${dataFolder}".`,
+      reason: `--remote-debugging-port names no port from 0 to 65535: "${port}".`,
     });
   });
 });

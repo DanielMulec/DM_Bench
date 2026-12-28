@@ -1,23 +1,14 @@
 import { isSystemNotification } from "@dm-bench/core/client";
 import type { SystemNotification } from "@dm-bench/core/client";
-import { app, ipcMain, Notification } from "electron";
+import { ipcMain, Notification } from "electron";
 import type { BrowserWindow } from "electron";
 
+import { bringToFront } from "./bring-to-front.ts";
 import { channelMessages } from "./channel-names.ts";
 import { assertFromInterface } from "./safety.ts";
 
 // Electron tells no click on a notification it no longer holds (#60).
 const newestNotificationsKept = 32;
-
-/** Shows the Window and brings it to the front, also from behind another app. */
-export const bringToFront = (window: BrowserWindow): void => {
-  if (window.isMinimized()) {
-    window.restore();
-  }
-  window.show();
-  app.focus({ steal: true });
-  window.focus();
-};
 
 /**
  * Shows the system notifications the Window's page asks for, acting on neither their text nor

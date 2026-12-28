@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -35,7 +36,7 @@ describe("the log file in the Data Folder", () => {
 
     expect(log.file).toBe(join(dataFolder, logFileNames.current));
     expect(read(logFileNames.current)).toBe("DM Bench Shell: a line\nDM Bench Host: a line\n");
-    expect(statSync(log.file).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dataFolder, logFileNames.current)).mode & 0o777).toBe(0o600);
     expect(readdirSync(dataFolder)).toEqual([logFileNames.current]);
     expect(troubles).toEqual([]);
   });
@@ -74,6 +75,34 @@ describe("the log file in the Data Folder", () => {
     const log = startLogFile(missing, trouble);
     log.write("a line\n");
 
+    expect(log.file).toBeUndefined();
     expect(troubles).toEqual([expect.stringContaining("no log is kept")]);
+  });
+
+  it("keeps a start going with no log, and without waiting, when the file is a named pipe", () => {
+    mkdirSync(join(dataFolder, logFileNames.previous));
+    writeFileSync(join(dataFolder, logFileNames.previous, "inside"), "");
+    execFileSync("mkfifo", [join(dataFolder, logFileNames.current)]);
+
+    const log = startLogFile(dataFolder, trouble);
+    log.write("a line\n");
+
+    expect(log.file).toBeUndefined();
+    expect(troubles).toEqual([
+      expect.stringContaining("the log of the run before stays in"),
+      expect.stringContaining("no log is kept"),
+    ]);
+  });
+
+  it("keeps a start going with no log when the file is a folder", () => {
+    mkdirSync(join(dataFolder, logFileNames.previous));
+    writeFileSync(join(dataFolder, logFileNames.previous, "inside"), "");
+    mkdirSync(join(dataFolder, logFileNames.current));
+
+    const log = startLogFile(dataFolder, trouble);
+    log.write("a line\n");
+
+    expect(log.file).toBeUndefined();
+    expect(troubles.at(-1)).toContain("no log is kept");
   });
 });

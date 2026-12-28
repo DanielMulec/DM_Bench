@@ -89,11 +89,14 @@ export const startHostProcess = (start: HostStart): HostProcess => {
     child.once("close", () => settle());
     child.once("error", () => settle());
   });
-  let beforeAddress: { printed: Buffer; readUntilAddress: string } | null = {
-    printed: Buffer.alloc(0),
-    readUntilAddress: "",
-  };
-  const keepLastWords = (chunk: Buffer) => {
+  let beforeAddress: {
+    printed: Buffer;
+    readUntilAddress: string;
+    exited: boolean;
+  } | null = { printed: Buffer.alloc(0), readUntilAddress: "", exited: false };
+  const printed = (chunk: Buffer, to: NodeJS.WritableStream) => {
+    to.write(chunk);
+    start.log(chunk);
     if (beforeAddress !== null) {
       const joined = Buffer.concat([beforeAddress.printed, chunk]);
       beforeAddress.printed = joined.subarray(Math.max(0, joined.length - lastWordsBytes));
@@ -101,10 +104,8 @@ export const startHostProcess = (start: HostStart): HostProcess => {
   };
   const address = new Promise<string>((resolve, reject) => {
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout.write(chunk);
-      start.log(chunk);
-      keepLastWords(chunk);
-      if (beforeAddress === null) {
+      printed(chunk, stdout);
+      if (beforeAddress === null || beforeAddress.exited) {
         return;
       }
       beforeAddress.readUntilAddress += chunk.toString();
@@ -115,19 +116,23 @@ export const startHostProcess = (start: HostStart): HostProcess => {
       }
     });
     void ended.then(async (code) => {
+      if (beforeAddress === null) {
+        return;
+      }
+      beforeAddress.exited = true;
       await Promise.race([
         outputRead,
         sleep(lastOutputWaitMilliseconds, undefined, { ref: false }),
       ]);
-      const lastWords = beforeAddress === null ? "" : beforeAddress.printed.toString();
-      reject(new HostEndedEarly(code, lastNonEmptyLinesOf(lastWords, lastWordsLines)));
+      reject(
+        new HostEndedEarly(
+          code,
+          lastNonEmptyLinesOf(beforeAddress.printed.toString(), lastWordsLines),
+        ),
+      );
     });
   });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr.write(chunk);
-    start.log(chunk);
-    keepLastWords(chunk);
-  });
+  child.stderr.on("data", (chunk: Buffer) => printed(chunk, stderr));
 
   const stop = async () => {
     child.stdin.end();

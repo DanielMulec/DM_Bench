@@ -1,13 +1,12 @@
 import { isAbsolute, join } from "node:path";
 
-/** The switches on the Shell's command line that a start decides on. */
 export interface StartSwitches {
   /** The value of `--data-folder`; undefined when the switch is not given. */
   readonly dataFolder: string | undefined;
   readonly visible: boolean;
   readonly hidden: boolean;
-  /** Whether `--remote-debugging-port` is given, the switch Chromium opens its port on. */
-  readonly debuggingPort: boolean;
+  /** The value of `--remote-debugging-port`, Chromium's own switch; undefined when not given. */
+  readonly debuggingPort: string | undefined;
 }
 
 export type StartDecision =
@@ -16,17 +15,16 @@ export type StartDecision =
       readonly _tag: "Start";
       readonly dataFolder: string;
       readonly visible: boolean;
-      /** Whether the Shell opens a debugging port and writes it into the Data Folder. */
-      readonly debuggingPort: boolean;
+      /** The port Chromium is to open, 0 for one of its choosing; null for none. */
+      readonly debuggingPort: number | null;
     };
 
 const installedDataFolder = ".dmbench";
 
-/**
- * What a start of the Shell does: a packaged Shell starts on `~/.dmbench` with its Window shown
- * and no debugging port unless its switches say otherwise; a Shell from a checkout has to be
- * given its Data Folder, stays hidden unless asked and always opens a debugging port.
- */
+const portValue = /^\d{1,5}$/u;
+
+const refused = (reason: string): StartDecision => ({ _tag: "Refused", reason });
+
 export const decideStart = (given: {
   readonly packaged: boolean;
   readonly home: string;
@@ -35,27 +33,25 @@ export const decideStart = (given: {
   const { home, packaged, switches } = given;
   const named = switches.dataFolder;
   if (named !== undefined && !isAbsolute(named)) {
-    return {
-      _tag: "Refused",
-      reason: `--data-folder names no absolute path: "${named}".`,
-    };
+    return refused(`--data-folder names no absolute path: "${named}".`);
   }
   if (named === undefined && !packaged) {
-    return {
-      _tag: "Refused",
-      reason: "name the Data Folder with --data-folder=<absolute path>.",
-    };
+    return refused("name the Data Folder with --data-folder=<absolute path>.");
   }
   if (named === undefined && !isAbsolute(home)) {
-    return {
-      _tag: "Refused",
-      reason: `the home folder is no absolute path: "${home}"; name the Data Folder with --data-folder=<absolute path>.`,
-    };
+    return refused(
+      `the home folder is no absolute path: "${home}"; name the Data Folder with --data-folder=<absolute path>.`,
+    );
   }
+  const askedPort = switches.debuggingPort;
+  if (askedPort !== undefined && (!portValue.test(askedPort) || Number(askedPort) > 65_535)) {
+    return refused(`--remote-debugging-port names no port from 0 to 65535: "${askedPort}".`);
+  }
+  const defaultPort = packaged ? null : 0;
   return {
     _tag: "Start",
     dataFolder: named ?? join(home, installedDataFolder),
     visible: !switches.hidden && (packaged || switches.visible),
-    debuggingPort: !packaged || switches.debuggingPort,
+    debuggingPort: askedPort === undefined ? defaultPort : Number(askedPort),
   };
 };
