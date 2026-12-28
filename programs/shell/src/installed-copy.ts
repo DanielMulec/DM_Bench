@@ -1,10 +1,10 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stdout } from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 
 import { installCopy } from "./installing.ts";
 import type { InstallOutcome } from "./installing.ts";
@@ -12,8 +12,11 @@ import type { InstallOutcome } from "./installing.ts";
 const checkout = join(import.meta.dirname, "../../..");
 const minute = 60_000;
 const stepLimits = { build: 10 * minute, package: 10 * minute, launchTest: 10 * minute } as const;
-const afterTermMillis = 30_000;
+const launchTestStepLimitMillis = 60_000;
+const afterTermMillis = launchTestStepLimitMillis + 10_000;
 const afterKillMillis = 10_000;
+
+const execFileWithin = promisify(execFile);
 
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -138,9 +141,8 @@ const install = async (): Promise<InstallOutcome> => {
           ["--executable", executable],
           stepLimits.launchTest,
         ),
-      checkCopy: (copy) => {
-        execFileSync("codesign", ["--verify", "--deep", "--strict", copy], {
-          stdio: "pipe",
+      checkCopy: async (copy) => {
+        await execFileWithin("codesign", ["--verify", "--deep", "--strict", copy], {
           timeout: 2 * minute,
           killSignal: "SIGKILL",
         });

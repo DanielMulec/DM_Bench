@@ -6,12 +6,12 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  lstatSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { arch, platform, stderr, stdout } from "node:process";
 import { parseArgs } from "node:util";
 import { Arch, build, Platform } from "electron-builder";
@@ -38,11 +38,19 @@ if (!isVersionStamp(version)) {
 if (!isAbsolute(builtApp) || !existsSync(join(builtApp, "package.json"))) {
   refuse(`${builtApp} is no built app named by an absolute path.`);
 }
+const fromApp = relative(builtApp, output);
+const fromOutput = relative(output, builtApp);
+const isInside = (fromFolder: string) =>
+  fromFolder === "" || (!isAbsolute(fromFolder) && fromFolder.split(sep)[0] !== "..");
 if (
   !isAbsolute(output) ||
-  (existsSync(output) && (!statSync(output).isDirectory() || readdirSync(output).length > 0))
+  lstatSync(output, { throwIfNoEntry: false }) !== undefined ||
+  isInside(fromApp) ||
+  isInside(fromOutput)
 ) {
-  refuse(`${output} is no absolute path to an empty or missing folder.`);
+  refuse(
+    `${output} is no absolute path to a folder that is not there yet, apart from ${builtApp}.`,
+  );
 }
 if (platform !== "darwin" || (arch !== "arm64" && arch !== "x64")) {
   refuse(`The Installed Copy is built on a Mac only, not on ${platform} ${arch}.`);

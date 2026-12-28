@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -13,8 +14,9 @@ import { basename, join } from "node:path";
 import { installedApp } from "./installed-app.ts";
 
 /**
- * DM Bench's own folder inside the install folder. No entry directly in it has a name that ends
- * in `.app`, so that macOS never finds a second app with the Installed Copy's bundle id there.
+ * DM Bench's own folder inside the install folder. No entry the install makes directly in it has
+ * a name that ends in `.app`, so that macOS never finds a second app with the Installed Copy's
+ * bundle id there.
  */
 export const hiddenFolderName = ".dm-bench";
 
@@ -35,52 +37,80 @@ export const assertNoCopyIn = (installDir: string): void => {
   }
 };
 
-const removedEntirely = (path: string): boolean => {
+/** The copy in place, or why placing failed and what of its own it left in the install folder. */
+export type Placing =
+  | { readonly placed: string }
+  | { readonly failure: string; readonly left: ReadonlyArray<string> };
+
+const isEmptyFolder = (path: string): boolean => {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  return entry !== undefined && entry.isDirectory() && readdirSync(path).length === 0;
+};
+
+const removeEntirely = (path: string): void => {
   try {
     rmSync(path, { recursive: true, force: true });
-    return true;
   } catch {
-    return false;
+    return;
   }
 };
 
-const removedIfEmpty = (folder: string): boolean => {
+const removeIfEmpty = (folder: string): void => {
   try {
     rmdirSync(folder);
-    return true;
   } catch {
-    return false;
+    return;
   }
 };
 
-/**
- * Leaves the install folder as it was when it fails: it removes only the entries it made, and
- * the hidden folder only when it made it and it is empty again.
- */
-export const placeFirstCopy = (options: {
+const rollBack = (made: {
+  readonly target: string | undefined;
+  readonly copy: string | undefined;
+  readonly hidden: string | undefined;
+}): ReadonlyArray<string> => {
+  if (made.target !== undefined) {
+    removeIfEmpty(made.target);
+  }
+  if (made.copy !== undefined) {
+    removeEntirely(made.copy);
+  }
+  if (made.hidden !== undefined) {
+    removeIfEmpty(made.hidden);
+  }
+  return [
+    ...(made.target !== undefined && isEmptyFolder(made.target) ? [made.target] : []),
+    ...[made.copy, made.hidden].filter(
+      (entry): entry is string => entry !== undefined && isThere(entry),
+    ),
+  ];
+};
+
+/** When it fails, it removes what it made, and names what it could not remove. */
+export const placeFirstCopy = async (options: {
   readonly packaged: string;
   readonly installDir: string;
   /** Fails when the complete copy is not what was packaged, such as a broken signature. */
-  readonly checkCopy: (copy: string) => void;
-  /** Why the install was asked to stop, once it was. */
+  readonly checkCopy: (copy: string) => Promise<void>;
+  /** No copy is moved into place once this names a reason. */
   readonly stopReason: () => string | undefined;
   readonly say: (line: string) => void;
-}): string => {
+}): Promise<Placing> => {
   const { checkCopy, installDir, packaged, say, stopReason } = options;
-  assertNoCopyIn(installDir);
   const hidden = join(installDir, hiddenFolderName);
   const target = join(installDir, installedApp.folder);
   const hiddenEntry = lstatSync(hidden, { throwIfNoEntry: false });
-  if (hiddenEntry !== undefined && !hiddenEntry.isDirectory()) {
-    throw new Error(`${hidden} is no folder`);
-  }
-  const madeHidden = hiddenEntry === undefined;
-  const madeEntries: Array<string> = [];
-  let claimedTarget = false;
+  const made: { target?: string; copy?: string; hidden?: string } = {};
   try {
-    mkdirSync(hidden, { recursive: true });
+    assertNoCopyIn(installDir);
+    if (hiddenEntry !== undefined && !hiddenEntry.isDirectory()) {
+      throw new Error(`${hidden} is no folder`);
+    }
+    if (hiddenEntry === undefined) {
+      mkdirSync(hidden);
+      made.hidden = hidden;
+    }
     const unfinished = mkdtempSync(join(hidden, unfinishedPrefix));
-    madeEntries.push(unfinished);
+    made.copy = unfinished;
     say(`Copying the packaged app into ${unfinished}.`);
     cpSync(packaged, unfinished, {
       recursive: true,
@@ -89,10 +119,13 @@ export const placeFirstCopy = (options: {
       mode: constants.COPYFILE_FICLONE,
     });
     say("Checking the copy.");
-    checkCopy(unfinished);
+    await checkCopy(unfinished);
     const complete = join(hidden, `new-${basename(unfinished).slice(unfinishedPrefix.length)}`);
+    if (isThere(complete)) {
+      throw new Error(`${complete} is there already`);
+    }
     renameSync(unfinished, complete);
-    madeEntries.push(complete);
+    made.copy = complete;
     say(`The copy is complete in ${complete}.`);
     rmSync(packaged, { recursive: true, force: true });
     say(`Removed the packaged app ${packaged}.`);
@@ -100,26 +133,15 @@ export const placeFirstCopy = (options: {
     if (stopped !== undefined) {
       throw new Error(stopped);
     }
-    // `mkdir` fails on any entry of that name, and `rename` replaces an empty folder only:
-    // https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html
     mkdirSync(target);
-    claimedTarget = true;
+    made.target = target;
     renameSync(complete, target);
     say(`Moved the copy into place as ${target}.`);
-    return target;
+    return { placed: target };
   } catch (error) {
-    if (claimedTarget) {
-      removedIfEmpty(target);
-    }
-    const left = madeEntries.filter((entry) => !removedEntirely(entry));
-    if (madeHidden) {
-      removedIfEmpty(hidden);
-    }
-    if (left.length > 0) {
-      throw new Error(`${reasonOf(error)}; and ${left.join(", ")} could not be removed`, {
-        cause: error,
-      });
-    }
-    throw error;
+    return {
+      failure: reasonOf(error),
+      left: rollBack({ target: made.target, copy: made.copy, hidden: made.hidden }),
+    };
   }
 };

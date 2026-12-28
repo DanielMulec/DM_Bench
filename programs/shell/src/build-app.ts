@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { isAbsolute, join, relative } from "node:path";
 import { stderr, stdout } from "node:process";
@@ -13,8 +13,13 @@ const checkout = join(shellFolder, "../..");
 const windowFolder = join(checkout, "programs/window");
 const hostProgram = join(checkout, "programs/host/src/main.ts");
 const { values } = parseArgs({ options: { output: { type: "string" } }, strict: true });
-if (values.output !== undefined && !isAbsolute(values.output)) {
-  stderr.write(`Name the folder to build into by an absolute path, not ${values.output}.\n`);
+if (
+  values.output !== undefined &&
+  (!isAbsolute(values.output) || lstatSync(values.output, { throwIfNoEntry: false }) !== undefined)
+) {
+  stderr.write(
+    `Name a folder to build into that is not there yet, by an absolute path, not ${values.output}.\n`,
+  );
   process.exit(2);
 }
 const appFolder = values.output ?? join(checkout, "dist/app");

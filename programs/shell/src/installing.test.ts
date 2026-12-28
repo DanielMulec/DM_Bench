@@ -64,7 +64,7 @@ describe("the install script", () => {
     launchTest: async (executable) => {
       ran.push(`launch test ${executable}`);
     },
-    checkCopy: () => {
+    checkCopy: async () => {
       ran.push("check copy");
     },
   };
@@ -154,7 +154,7 @@ describe("the install script", () => {
     }
     const before = namesIn(installDir);
 
-    await install({ checkCopy: failing("the copy's signature is broken") });
+    await install({ checkCopy: async () => failing("the copy's signature is broken")() });
     expect(namesIn(installDir)).toEqual(before);
 
     expect((await install()).exitCode).toBe(0);
@@ -244,7 +244,6 @@ describe("the install script", () => {
 
     for (const [where, folder] of [
       ["is the folder the install builds in", () => scratch],
-      ["lies inside the folder the install builds in", () => join(scratch, "inner")],
       ["holds the folder the install builds in", () => root],
     ] as const) {
       it(where, async () => {
@@ -259,6 +258,80 @@ describe("the install script", () => {
         expect(namesIn(installDir)).toEqual(before);
       });
     }
+  });
+
+  it("refuses a folder to build in inside the install folder whose name starts with ..", async () => {
+    scratch = join(installDir, "..scratch");
+    mkdirSync(scratch);
+    const before = namesIn(installDir);
+
+    const outcome = await install();
+
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.lastLine).toContain("lie one inside the other");
+    expect(namesIn(installDir)).toEqual(before);
+  });
+
+  it("places a copy into a folder beside the one it builds in", async () => {
+    installDir = join(scratch, "Applications");
+    mkdirSync(installDir);
+
+    expect((await install()).exitCode).toBe(0);
+    expect(namesIn(scratch).filter((name) => name.startsWith("dm-bench-installed-copy-"))).toEqual(
+      [],
+    );
+  });
+
+  it("stamps the checkout's own commit whatever repository the environment names to Git", async () => {
+    const other = join(root, "other");
+    mkdirSync(other);
+    git(other, "init", "--quiet");
+    git(other, "commit", "--quiet", "--allow-empty", "-m", "Other");
+    const saved = { dir: process.env["GIT_DIR"], tree: process.env["GIT_WORK_TREE"] };
+    process.env["GIT_DIR"] = join(other, ".git");
+    process.env["GIT_WORK_TREE"] = other;
+    try {
+      await install();
+    } finally {
+      for (const [name, value] of [
+        ["GIT_DIR", saved.dir],
+        ["GIT_WORK_TREE", saved.tree],
+      ] as const) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+    }
+
+    expect(said[0]).toContain(`at commit ${commit}.`);
+  });
+
+  it("puts a reason of several lines on the one last line", async () => {
+    const outcome = await install({
+      launchTest: async () => failing("the app did not start:\n  line one\n  line two\n")(),
+    });
+
+    expect(outcome.lastLine).toContain(
+      "failed at the launch test on the packaged app: the app did not start: line one line two.",
+    );
+    expect(outcome.lastLine).not.toContain("\n");
+  });
+
+  it("names what it could not remove instead of saying the install folder is as it was", async () => {
+    const outcome = await install({
+      checkCopy: async (copy) => {
+        chmodSync(dirname(copy), 0o500);
+        throw new Error("the copy's signature is broken");
+      },
+    });
+
+    chmodSync(join(installDir, hiddenFolderName), 0o700);
+    expect(outcome.exitCode).toBe(1);
+    expect(outcome.lastLine).toMatch(
+      /failed at placing: the copy's signature is broken\. .*\/\.dm-bench\/new\.unfinished-[^/,]+, .*\/\.dm-bench could not be removed from /u,
+    );
   });
 
   describe("fails a step, says which and why, and leaves the install folder as it was", () => {
@@ -289,7 +362,7 @@ describe("the install script", () => {
       },
       {
         at: "placing",
-        steps: { checkCopy: failing("the copy's signature is broken") },
+        steps: { checkCopy: async () => failing("the copy's signature is broken")() },
         reason: /the copy's signature is broken/u,
       },
     ];
@@ -314,7 +387,7 @@ describe("the install script", () => {
       const before = namesIn(installDir);
 
       const outcome = await install({
-        checkCopy: () => {
+        checkCopy: async () => {
           stopReason = "stopped by SIGINT";
         },
       });
@@ -366,7 +439,7 @@ describe("the install script", () => {
 
     it("at placing, when something took the copy's name while it was copied", async () => {
       const outcome = await install({
-        checkCopy: () => {
+        checkCopy: async () => {
           writeFileSync(join(installDir, "DM Bench.app"), "someone else's");
         },
       });

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import { installedApp } from "./installed-app.ts";
 import { assertNoCopyIn, placeFirstCopy } from "./placing.ts";
@@ -8,14 +8,13 @@ import { versionOfPackage, versionStamp } from "./version-stamp.ts";
 
 /** The steps of an install that start programs of their own. */
 export interface InstallSteps {
-  /** Builds the checkout into the folder for the built app. */
   readonly build: (builtApp: string) => Promise<void>;
   /** Packages the built app as `DM Bench.app` into the output folder, under the version. */
   readonly package: (builtApp: string, version: string, output: string) => Promise<void>;
   /** Starts the executable on prepared data and fails when the app does not work. */
   readonly launchTest: (executable: string) => Promise<void>;
   /** Fails when a copy of the packaged app is not what was packaged. */
-  readonly checkCopy: (copy: string) => void;
+  readonly checkCopy: (copy: string) => Promise<void>;
 }
 
 export interface InstallRequest {
@@ -26,9 +25,8 @@ export interface InstallRequest {
   /** Milliseconds since 1970, for the version stamp. */
   readonly now: number;
   readonly steps: InstallSteps;
-  /** Why the install was asked to stop, once it was; no copy is moved into place after that. */
+  /** No copy is moved into place once this names a reason. */
   readonly stopReason: () => string | undefined;
-  /** Writes one line of what the install does. */
   readonly say: (line: string) => void;
 }
 
@@ -42,16 +40,24 @@ export interface InstallOutcome {
 const gitLimitMillis = 30_000;
 const fullCommit = /^[0-9a-f]{40}$/u;
 
+// `GIT_DIR`, `GIT_WORK_TREE` and the like would name another repository than `-C` does:
+// https://git-scm.com/docs/git#_environment_variables
+const environmentForGit = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+
 const git = (checkout: string, args: ReadonlyArray<string>): string =>
   execFileSync("git", ["-C", checkout, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout: gitLimitMillis,
     killSignal: "SIGKILL",
+    env: environmentForGit(),
   }).trim();
 
 const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+  (error instanceof Error ? error.message : String(error))
+    .replaceAll(/\s*[\r\n]+\s*/gu, " ")
+    .trim();
 
 const refused = (reason: string): InstallOutcome => ({
   exitCode: 2,
@@ -86,21 +92,25 @@ const checkoutToBuild = (
 };
 
 const isWithin = (path: string, folder: string): boolean => {
-  const fromFolder = relative(folder, path);
-  return !fromFolder.startsWith("..") && !isAbsolute(fromFolder);
+  const fromFolder = relative(realpathSync(folder), realpathSync(path));
+  return fromFolder === "" || (!isAbsolute(fromFolder) && fromFolder.split(sep)[0] !== "..");
 };
 
-const checkInstallDir = (installDir: string, scratch: string): void => {
+const overlapOf = (installDir: string, folder: string): Error =>
+  new Error(
+    `the install folder ${installDir} and the folder ${folder} the install builds in ` +
+      "lie one inside the other",
+  );
+
+const refuseOverlap = (installDir: string, folder: string): void => {
+  if (isWithin(folder, installDir) || isWithin(installDir, folder)) {
+    throw overlapOf(installDir, folder);
+  }
+};
+
+const checkInstallDir = (installDir: string): void => {
   if (!isAbsolute(installDir) || !existsSync(installDir) || !statSync(installDir).isDirectory()) {
     throw new Error(`the install folder ${installDir} is no folder named by an absolute path`);
-  }
-  const install = realpathSync(installDir);
-  const scratchFolder = realpathSync(scratch);
-  if (isWithin(scratchFolder, install) || isWithin(install, scratchFolder)) {
-    throw new Error(
-      `the install folder ${installDir} and the folder ${scratch} the install builds in ` +
-        "lie one inside the other",
-    );
   }
   assertNoCopyIn(installDir);
 };
@@ -109,7 +119,11 @@ const removeRunFolder = (runFolder: string, say: (line: string) => void): void =
   try {
     rmSync(runFolder, { recursive: true, force: true });
   } catch (error) {
-    say(`Could not remove ${runFolder}: ${reasonOf(error)}`);
+    try {
+      say(`Could not remove ${runFolder}: ${reasonOf(error)}`);
+    } catch {
+      return;
+    }
   }
 };
 
@@ -120,7 +134,10 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
   let commit: string;
   let runFolder: string;
   try {
-    checkInstallDir(installDir, scratch);
+    checkInstallDir(installDir);
+    if (isWithin(scratch, installDir)) {
+      throw overlapOf(installDir, scratch);
+    }
     const buildSource = checkoutToBuild(checkout);
     commit = buildSource.commit;
     version = versionStamp({
@@ -128,8 +145,8 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
       time: request.now,
       commit,
     });
-    runFolder = mkdtempSync(join(scratch, "dm-bench-installed-copy-"));
     say(`Building DM Bench ${version} from ${buildSource.source} at commit ${commit}.`);
+    runFolder = mkdtempSync(join(scratch, "dm-bench-installed-copy-"));
   } catch (error) {
     return refused(reasonOf(error));
   }
@@ -138,6 +155,14 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
   const output = join(runFolder, "package");
   const packaged = join(output, installedApp.folder);
   let current = "building";
+  const failedAt = (step: string, reason: string, left: ReadonlyArray<string>): InstallOutcome => ({
+    exitCode: 1,
+    lastLine:
+      `Not installed: DM Bench ${version} failed at ${step}: ${reason}. ` +
+      (left.length === 0
+        ? `${installDir} is as it was.`
+        : `${left.join(", ")} could not be removed from ${installDir}.`),
+  });
   let outcome: InstallOutcome;
   try {
     await steps.build(builtApp);
@@ -153,22 +178,21 @@ export const installCopy = async (request: InstallRequest): Promise<InstallOutco
     current = "the launch test on the packaged app";
     await steps.launchTest(join(packaged, "Contents/MacOS", installedApp.name));
     current = "placing";
-    checkInstallDir(installDir, scratch);
-    const placed = placeFirstCopy({
+    checkInstallDir(installDir);
+    refuseOverlap(installDir, runFolder);
+    const placing = await placeFirstCopy({
       packaged,
       installDir,
       checkCopy: steps.checkCopy,
       stopReason,
       say,
     });
-    outcome = { exitCode: 0, lastLine: `DM Bench ${version} is in place: ${placed}.` };
+    outcome =
+      "placed" in placing
+        ? { exitCode: 0, lastLine: `DM Bench ${version} is in place: ${placing.placed}.` }
+        : failedAt(current, placing.failure, placing.left);
   } catch (error) {
-    outcome = {
-      exitCode: 1,
-      lastLine:
-        `Not installed: DM Bench ${version} failed at ${current}: ${reasonOf(error)}. ` +
-        `${installDir} is as it was.`,
-    };
+    outcome = failedAt(current, reasonOf(error), []);
   }
   removeRunFolder(runFolder, say);
   return outcome;
