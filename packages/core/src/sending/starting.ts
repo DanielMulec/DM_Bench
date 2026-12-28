@@ -103,7 +103,6 @@ const recordTurn = (
     ),
     (started): StreamTurn => ({
       started,
-      answered: new Set<SessionItemId>(),
       stopping: false,
       untakenStart: message?.id ?? null,
       overtook: false,
@@ -251,6 +250,8 @@ export const startTurnFor = Effect.fnUntraced(function* (
       phase: "open",
       tasks: new Map(),
       stopsHanded: new Set(),
+      subagents: new Map(),
+      answered: new Set(),
       endNow: yield* Deferred.make<void>(),
       seconds: [],
     };

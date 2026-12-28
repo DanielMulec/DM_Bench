@@ -13,21 +13,20 @@ import type {
   HarnessRequest,
   RequestAnswer,
   SessionId,
+  SessionItem,
   SessionRow,
   SessionUpdate,
   SettingsOfSession,
 } from "@dm-bench/core/shapes";
 import { Clock, Data, Duration, Effect, Option, Queue, Stream } from "effect";
-import type { PlatformError } from "effect";
+import type { PlatformError, Scope } from "effect";
 import { randomUUID } from "node:crypto";
 
 import { startUpLimit } from "../src/host.ts";
 import type { DeleteSeen, JourneyOptions, RequestReply } from "./journey-types.ts";
+import { heldOf } from "./held.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
-
-class TooFewTasksToStopOneThenTheOthers extends Data.TaggedError(
-  "TooFewTasksToStopOneThenTheOthers",
-)<{ readonly tasksOpen: number }> {}
+import { stopEachTaskInTurn, stopTheFirstTaskThenTheOthersWithStopAll } from "./stopping-tasks.ts";
 
 /**
  * The first Turn named no Harness Conversation, or none by a UUID, so there is no file of it
@@ -39,7 +38,7 @@ export class NoConversationNamed extends Data.TaggedError("NoConversationNamed")
 }> {}
 
 const answerFor = (
-  reply: Exclude<RequestReply, "stop">,
+  reply: Exclude<RequestReply, "stop" | "stopTask">,
   request: HarnessRequest["request"],
   words: string | null,
 ): RequestAnswer => {
@@ -68,12 +67,6 @@ const answerFor = (
     }
   }
 };
-
-/** What the Session's stream has delivered so far, by id. */
-export const heldOf = (updates: ReadonlyArray<SessionUpdate>) => ({
-  items: new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item])),
-  turns: new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn])),
-});
 
 /** Opens the Session's settings and waits for Claude Code's start-up answer, a limited time. */
 export const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
@@ -154,24 +147,40 @@ export const deleteNow = Effect.fnUntraced(function* (client: HostClient, sessio
   return { runningAtDelete, leftAtAnswer, listed, opened } satisfies DeleteSeen;
 });
 
+const openTaskWhoseSubagentMade = (items: ReadonlyMap<string, SessionItem>, item: SessionItem) =>
+  [...items.values()].find(
+    (task) =>
+      task.content._tag === "BackgroundTask" &&
+      task.closing === null &&
+      task.content.toolCall !== null &&
+      (task.content.toolCall === item.subagent?.id ||
+        task.content.toolCall === item.subagent?.parent),
+  );
+
 const replyTo = (
   client: HostClient,
   sessionId: SessionId,
-  itemId: SessionItemId,
+  item: SessionItem,
   request: HarnessRequest["request"],
   reply: RequestReply | undefined,
   { replyAfter, words }: JourneyOptions,
+  items: ReadonlyMap<string, SessionItem>,
 ) => {
+  const task = openTaskWhoseSubagentMade(items, item);
   const answer =
     reply === undefined
       ? Effect.void
       : reply === "stop"
         ? client.StopTurn({ sessionId })
-        : client.AnswerRequest({
-            sessionId,
-            itemId,
-            answer: answerFor(reply, request, words ?? null),
-          });
+        : reply === "stopTask"
+          ? task === undefined
+            ? Effect.logWarning("No open Background Task asked; nothing was stopped.")
+            : client.StopBackgroundTask({ sessionId, itemId: task.id })
+          : client.AnswerRequest({
+              sessionId,
+              itemId: item.id,
+              answer: answerFor(reply, request, words ?? null),
+            });
   return replyAfter === undefined
     ? answer
     : Effect.sleep(replyAfter).pipe(
@@ -182,58 +191,6 @@ const replyTo = (
       );
 };
 
-// How long the journey gives Claude Code, after a task's stop, to start a Turn of its own for
-// the task's notice, as it did within 14 milliseconds of a task's end (#71), and to end its
-// process after the wait for one (#63).
-const noticeTurnWithin = Duration.seconds(12);
-
-const stopTheFirstTaskThenTheOthersWithStopAll = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  received: Queue.Queue<SessionUpdate>,
-  updates: Array<SessionUpdate>,
-) {
-  const tasksOpen = () =>
-    [...heldOf(updates).items.values()].filter(
-      (item) => item.content._tag === "BackgroundTask" && item.closing === null,
-    );
-  const turnsEnded = () => [...heldOf(updates).turns.values()].every((turn) => turn.end !== null);
-  const takeUntil = (done: () => boolean) =>
-    Effect.gen(function* () {
-      while (!done()) {
-        updates.push(yield* Queue.take(received));
-      }
-    }).pipe(Effect.timeout("3 minutes"));
-  const takeFor = Effect.fnUntraced(function* (within: Duration.Duration) {
-    const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
-    for (
-      let now = yield* Clock.currentTimeMillis;
-      now < until;
-      now = yield* Clock.currentTimeMillis
-    ) {
-      const next = yield* Queue.take(received).pipe(Effect.timeoutOption(until - now));
-      if (Option.isSome(next)) {
-        updates.push(next.value);
-      }
-    }
-  });
-  const [first, ...others] = tasksOpen();
-  if (first === undefined || others.length === 0) {
-    return yield* new TooFewTasksToStopOneThenTheOthers({ tasksOpen: tasksOpen().length });
-  }
-  yield* client.StopBackgroundTask({ sessionId, itemId: first.id });
-  yield* takeUntil(() => !tasksOpen().some((task) => task.id === first.id));
-  if (tasksOpen().length !== others.length) {
-    return yield* new TooFewTasksToStopOneThenTheOthers({ tasksOpen: tasksOpen().length });
-  }
-  yield* takeFor(Duration.seconds(3));
-  yield* takeUntil(turnsEnded);
-  yield* client.StopAllBackgroundTasks({ sessionId });
-  yield* takeUntil(() => tasksOpen().length === 0);
-  yield* takeFor(noticeTurnWithin);
-  yield* takeUntil(turnsEnded);
-});
-
 const stopsTheTurn = (options: JourneyOptions, index: number, last: boolean): boolean =>
   (index === 0 && options.stopFirstTurn === true) || (last && options.stopLastTurn === true);
 
@@ -243,25 +200,31 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
   options: JourneyOptions,
   received: Queue.Queue<SessionUpdate>,
   updates: Array<SessionUpdate>,
+  replyToEachOpenRequest: () => Effect.Effect<void, unknown, Scope.Scope>,
 ) {
   if (options.stopTasks === true) {
     yield* stopTheFirstTaskThenTheOthersWithStopAll(client, sessionId, received, updates);
     return yield* awaitGone(claudeProcesses());
   }
+  if (options.stopEachTask === true) {
+    yield* stopEachTaskInTurn(client, sessionId, received, updates);
+    return yield* awaitGone(claudeProcesses());
+  }
   if (options.awaitBackground === true) {
     const quiet = () => {
       const { items, turns } = heldOf(updates);
+      const tasks = [...items.values()].filter((item) => item.content._tag === "BackgroundTask");
       return (
-        [...turns.values()].some((turn) => turn.harnessStarted !== null && turn.end !== null) &&
+        ([...turns.values()].some((turn) => turn.harnessStarted !== null && turn.end !== null) ||
+          tasks.some((task) => task.closing === "interrupted")) &&
         [...turns.values()].every((turn) => turn.end !== null) &&
-        [...items.values()].every(
-          (item) => item.content._tag !== "BackgroundTask" || item.closing !== null,
-        )
+        tasks.every((task) => task.closing !== null)
       );
     };
     yield* Effect.gen(function* () {
       while (!quiet()) {
         updates.push(yield* Queue.take(received));
+        yield* replyToEachOpenRequest();
       }
     }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
     return yield* awaitGone(claudeProcesses());
@@ -301,6 +264,20 @@ export const sendEach = Effect.fnUntraced(function* (
     inWorkingFolderAtReplies.push(inWorkingFolder());
     return reply;
   };
+  const answered = new Set<SessionItemId>();
+  const replyToEachOpenRequest = Effect.fnUntraced(function* () {
+    const { items } = heldOf(updates);
+    for (const item of items.values()) {
+      if (
+        item.content._tag === "HarnessRequest" &&
+        item.closing === null &&
+        !answered.has(item.id)
+      ) {
+        answered.add(item.id);
+        yield* replyTo(client, sessionId, item, item.content.request, nextReply(), options, items);
+      }
+    }
+  });
   for (const [index, text] of messages.entries()) {
     if (index === 1) {
       const [first] = heldOf(updates).turns.values();
@@ -318,19 +295,6 @@ export const sendEach = Effect.fnUntraced(function* (
     const stopAfterSending = sendInto?.thenStop === true;
     const cutWhileStreaming = last && options.cutLastTurn !== undefined;
     let stopped = false;
-    const answered = new Set<SessionItemId>();
-    const replyToEachOpenRequest = Effect.fnUntraced(function* () {
-      for (const item of heldOf(updates).items.values()) {
-        if (
-          item.content._tag === "HarnessRequest" &&
-          item.closing === null &&
-          !answered.has(item.id)
-        ) {
-          answered.add(item.id);
-          yield* replyTo(client, sessionId, item.id, item.content.request, nextReply(), options);
-        }
-      }
-    });
     const holds = (kind: "AnswerText" | "ToolCall", open: boolean) => {
       const { items } = heldOf(updates);
       const turnId = items.get(messageId)?.turnId;
@@ -380,6 +344,7 @@ export const sendEach = Effect.fnUntraced(function* (
     options,
     received,
     updates,
+    replyToEachOpenRequest,
   );
   return {
     leftAfterBackground,

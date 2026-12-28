@@ -12,8 +12,19 @@ import type {
 } from "@dm-bench/core/shapes";
 import type { Duration, Effect } from "effect";
 
-/** How the journey answers a Harness Request; `pick` picks each question's first options. */
-export type RequestReply = "allow" | "deny" | "approve" | "keepPlanning" | "pick" | "stop";
+/**
+ * How the journey answers a Harness Request; `pick` picks each question's first options, `stop`
+ * stops the Turn and `stopTask` the Background Task whose subagent asked, as Stop on its card
+ * does.
+ */
+export type RequestReply =
+  | "allow"
+  | "deny"
+  | "approve"
+  | "keepPlanning"
+  | "pick"
+  | "stop"
+  | "stopTask";
 
 /** What the journey hands what it does between the first Turn and the second. */
 export interface BetweenTurns {
@@ -55,6 +66,12 @@ export interface JourneyOptions {
    * its processes to end on their own, before the Host stops.
    */
   readonly stopTasks?: boolean;
+  /**
+   * After the last message's Turn, stops each open Background Task in the order they started,
+   * each with its own Stop once the one before it closed and the Turns Claude Code started for it
+   * ended, and waits for its processes to end on their own, before the Host stops.
+   */
+  readonly stopEachTask?: boolean;
   /** A message sent into the first Turn while it runs; with `thenStop`, the Turn is stopped. */
   readonly sendWhileRunning?:
     | {
@@ -73,8 +90,9 @@ export interface JourneyOptions {
   readonly awaitTitle?: boolean;
   /**
    * After the last message's Turn, waits until no Background Task is open and no Turn runs,
-   * once a Turn Claude Code started by itself has ended, and then for Claude Code's processes
-   * to end on their own, before the Host stops.
+   * once a Turn Claude Code started by itself has ended, or once a task was stopped, and then for
+   * Claude Code's processes to end on their own, before the Host stops, answering the Harness
+   * Requests that open meanwhile.
    */
   readonly awaitBackground?: boolean;
 }
@@ -99,7 +117,7 @@ export interface JourneyResult {
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
   /**
-   * With `awaitBackground` or `stopTasks`, the `claude` processes still running a while after
+   * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes still running a while after
    * the background work and the Turns it started had ended, before the Host stopped.
    */
   readonly leftAfterBackground: ReadonlyArray<string>;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { projectFolderName } from "../../src/scrubbing.ts";
 import { projectsOwnFile } from "../journey.ts";
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import type { SessionsAtOnceResult } from "../sessions-at-once.ts";
 import { streamChecks, textOf } from "./check.ts";

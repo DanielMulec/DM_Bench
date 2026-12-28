@@ -13,7 +13,7 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
-import { heldOf } from "./journey-steps.ts";
+import { heldOf } from "./held.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 
 const markerFile = "redo-marker.txt";

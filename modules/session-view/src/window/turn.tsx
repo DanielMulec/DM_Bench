@@ -17,7 +17,7 @@ import { TaskRow } from "./task-row.tsx";
 import { EndOfTurn } from "./turn-end.tsx";
 import { turnSummary } from "./turn-summary.ts";
 import type { NoticeActions } from "./turn-end.tsx";
-import { AnswerTextItem, SentInto, WorkRows } from "./work-rows.tsx";
+import { AnswerTextItem, SentInto, SubagentWork, WorkRows } from "./work-rows.tsx";
 
 export type { NoticeActions } from "./turn-end.tsx";
 
@@ -45,7 +45,11 @@ const KeptInSight = ({
     case "UserMessage":
       return <SentInto item={kept.item} caption={sentInto} />;
     case "BackgroundTask":
-      return <TaskRow item={kept.item} task={kept.item.content} />;
+      return (
+        <TaskRow item={kept.item} task={kept.item.content}>
+          <SubagentWork rows={kept.rows} sentInto={sentInto} />
+        </TaskRow>
+      );
     default:
       return <DecisionView {...kept} />;
   }

@@ -9,7 +9,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
-import { heldOf } from "./journey-steps.ts";
+import { heldOf } from "./held.ts";
 import { claudeProcesses, isClaudeCodeItself, stillRunning } from "./processes.ts";
 
 export interface SessionsAtOnceResult {

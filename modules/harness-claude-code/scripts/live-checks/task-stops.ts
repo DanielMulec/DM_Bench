@@ -1,7 +1,7 @@
 import type { SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 
 import type { Entry } from "../../src/recordings.ts";
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
 import { streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";

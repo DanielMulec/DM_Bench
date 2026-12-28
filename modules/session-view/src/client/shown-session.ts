@@ -16,8 +16,9 @@ export interface PendingMessage {
 }
 
 /**
- * One row of a Turn's work: a Session Item, and for a tool call that started a subagent, the
- * rows of that subagent's work. A tool call the Harness asked permission for carries that
+ * One row of a Turn's work: a Session Item, and for a tool call that started a subagent, or the
+ * Background Task of a subagent, the rows of that subagent's work, its report apart, which the
+ * task's end line shows. A tool call the Harness asked permission for carries that
  * permission, which is no row of its own: the tool call's row shows how it stands.
  */
 export interface WorkRow {
@@ -78,6 +79,8 @@ export interface KeptItem {
   readonly item: SessionItem;
   /** What the subagent that asked was asked to do, or null when the main agent or the user did. */
   readonly subagentTask: string | null;
+  /** For a Background Task that is a subagent's, that subagent's rows; none otherwise. */
+  readonly rows: ReadonlyArray<WorkRow>;
 }
 
 /** A message of the user: saved, or still on its way under the id its Client made. */
@@ -103,21 +106,43 @@ export const workedFor = (turn: Turn): number =>
 
 const isKnown = (item: SessionItem): boolean => item.content._tag !== "OtherKind";
 
-const workRowsOf = (
-  subagent: string | null,
-  bySubagent: ReadonlyMap<string | null, ReadonlyArray<SessionItem>>,
-  permissions: ReadonlyMap<string, SessionItem>,
-  keys: ReadonlyMap<string, string>,
-): ReadonlyArray<WorkRow> =>
-  (bySubagent.get(subagent) ?? []).map((item) => ({
-    key: keys.get(item.id) ?? item.id,
+const subagentStartedBy = (item: SessionItem): string =>
+  item.content._tag === "BackgroundTask" && item.content.toolCall !== null
+    ? item.content.toolCall
+    : item.id;
+
+interface Grouping {
+  readonly bySubagent: ReadonlyMap<string | null, ReadonlyArray<SessionItem>>;
+  readonly permissions: ReadonlyMap<string, SessionItem>;
+  readonly keys: ReadonlyMap<string, string>;
+}
+
+const isReportOnTheEndLine = (row: SessionItem, task: SessionItem): boolean =>
+  task.content._tag === "BackgroundTask" &&
+  task.content.endLine !== null &&
+  row.content._tag === "AnswerText" &&
+  row.content.text.trim() === task.content.endLine.trim();
+
+const subagentRowsOf = (item: SessionItem, grouping: Grouping): ReadonlyArray<WorkRow> => {
+  const started = subagentStartedBy(item);
+  if (!grouping.bySubagent.has(started)) {
+    return [];
+  }
+  const rows = workRowsOf(started, grouping);
+  const last = rows.at(-1);
+  return last !== undefined && isReportOnTheEndLine(last.item, item) ? rows.slice(0, -1) : rows;
+};
+
+const workRowsOf = (subagent: string | null, grouping: Grouping): ReadonlyArray<WorkRow> =>
+  (grouping.bySubagent.get(subagent) ?? []).map((item) => ({
+    key: grouping.keys.get(item.id) ?? item.id,
     item,
-    subagent: bySubagent.has(item.id) ? workRowsOf(item.id, bySubagent, permissions, keys) : [],
-    permission: permissions.get(item.id) ?? null,
+    subagent: subagentRowsOf(item, grouping),
+    permission: grouping.permissions.get(item.id) ?? null,
   }));
 
-const groupedBySubagent = (work: ReadonlyArray<SessionItem>) => {
-  const ids = new Set<string>(work.map((item) => item.id));
+const groupedBySubagent = (work: ReadonlyArray<SessionItem>, tasks: ReadonlyArray<SessionItem>) => {
+  const ids = new Set<string>([...work, ...tasks].map(subagentStartedBy));
   const grouped = new Map<string | null, Array<SessionItem>>();
   for (const item of work) {
     const subagent = item.subagent === null || !ids.has(item.subagent.id) ? null : item.subagent.id;
@@ -229,13 +254,22 @@ const shownTurn = (
       )
     : [];
   const work = shown.filter((item) => !answer.includes(item) && !stays.includes(item));
-  const kept = stays.map((item) => ({ item, subagentTask: subagentTaskIn(items, item) }));
+  const grouping = {
+    bySubagent: groupedBySubagent(work, stays.filter(isTask)),
+    permissions,
+    keys: runs,
+  };
+  const kept = stays.map((item) => ({
+    item,
+    subagentTask: subagentTaskIn(items, item),
+    rows: isTask(item) ? subagentRowsOf(item, grouping) : [],
+  }));
   const opener = turn?.harnessStarted?.task ?? null;
   return {
     _tag: "Turn",
     id,
     turn,
-    work: workRowsOf(null, groupedBySubagent(work), permissions, runs),
+    work: workRowsOf(null, grouping),
     kept,
     answer,
     openedBy: opener === null ? null : (all.find((item) => item.id === opener) ?? null),
@@ -277,6 +311,28 @@ export const openTasksOf = (record: HeldRecord | undefined): ReadonlyArray<OpenT
       ? [{ item, task: item.content }]
       : [],
   );
+
+/**
+ * The open Background Task whose subagent made the Session Item, as a Harness Request its
+ * subagent opened, also through a subagent of its own; undefined for one of the main agent.
+ */
+export const openTaskOf = (
+  record: HeldRecord | undefined,
+  item: SessionItem,
+): OpenTask | undefined => {
+  const items = record?.items ?? [];
+  const passed = new Set<string>();
+  for (let subagent = item.subagent; subagent !== null && !passed.has(subagent.id);) {
+    passed.add(subagent.id);
+    const started = subagent.id;
+    const task = openTasksOf(record).find(({ task }) => task.toolCall === started);
+    if (task !== undefined) {
+      return task;
+    }
+    subagent = items.find((other) => other.id === started)?.subagent ?? null;
+  }
+  return undefined;
+};
 
 /** What the subagent that made a Session Item was asked to do, or null for the main agent. */
 export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>

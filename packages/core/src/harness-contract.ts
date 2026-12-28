@@ -96,10 +96,11 @@ interface StopTurn {
 }
 
 /**
- * The user answered a Harness Request of the Turn that runs on the stream, which is open and
- * offers that answer. The Harness goes on as the answer says, an approved plan in the Turn's
- * Permission Mode and out of its plan mode, and reports the request closed with the answer in
- * it.
+ * The user answered a Harness Request of the Turn that runs on the stream, or one a Background
+ * Task's subagent opened, whether or not a Turn runs, which is open and offers that answer. The
+ * Harness goes on as the answer says, an approved plan in the Turn's Permission Mode and out of
+ * its plan mode, and reports the request closed with the answer in it. The user's stop of the
+ * Turn leaves a request of a Background Task's subagent open to its answer.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";
@@ -278,8 +279,10 @@ export type TurnReport =
  * as a Session Item of the Turn that runs as it is first reported, only by a Harness Adapter
  * that declares the Capability for background tasks, and only while it is open or as it closes;
  * a later report of it belongs to that Turn, also after the Turn's end and while no Turn runs.
- * A Turn's end leaves its open Background Tasks open; the stream's end closes them as
- * cancelled, apart from the Host's stop, which leaves them to the Host's next start.
+ * So does what the subagent of a Background Task reports, named by the tool call that started
+ * that subagent (`toolCall`), a Harness Request among it. A Turn's end leaves its open
+ * Background Tasks open, with what their subagents reported still open; the stream's end closes
+ * them as cancelled, apart from the Host's stop, which leaves them to the Host's next start.
  */
 export type HarnessReport = TurnReport | StreamHeld | TurnStarted;
 

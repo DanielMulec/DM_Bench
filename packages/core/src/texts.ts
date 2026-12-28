@@ -210,6 +210,9 @@ const english = {
   "fault.retry": "Retry",
   "fault.close": "Close",
   "session.task.command": "Background command",
+  "session.task.subagent": "Subagent",
+  "session.task.workflowRun": "Workflow run",
+  "session.task.watch": "Watch",
   "session.task.doing": "{kind}: {activity}",
   "session.task.ranFor": "{kind} in {duration}",
   "session.task.running": "Running",
@@ -225,6 +228,9 @@ const english = {
   "session.backgroundTasks.notStopped.unreachable":
     "Not stopped: DM Bench cannot reach its Host. Stop the task again when it is back.",
   "session.reportedBack.command": "A background command finished. Worked for {duration}",
+  "session.reportedBack.subagent": "A subagent reported back. Worked for {duration}",
+  "session.reportedBack.workflowRun": "A workflow run reported back. Worked for {duration}",
+  "session.reportedBack.watch": "A watch reported back. Worked for {duration}",
   "session.wentOnByItself": "{harness} went on by itself. Worked for {duration}",
   "session.wentOnByItselfUnnamed": "The Harness went on by itself. Worked for {duration}",
 } as const;

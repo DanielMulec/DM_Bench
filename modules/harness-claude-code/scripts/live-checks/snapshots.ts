@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../../src/host.ts";
 import type { AgentSdk } from "../../src/host.ts";
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import { claudeProcesses } from "../processes.ts";
 import type { Check } from "./check.ts";
 

@@ -1,10 +1,13 @@
 import type { BackgroundTaskKind } from "@dm-bench/core/shapes";
 import type { TextKey } from "@dm-bench/core/texts";
 import { cn } from "@dm-bench/ui/class-names";
-import { SquareTerminalIcon } from "@dm-bench/ui/icons";
+import { BotIcon, EyeIcon, SquareTerminalIcon, WorkflowIcon } from "@dm-bench/ui/icons";
 
 const kinds = {
   command: { text: "session.task.command", Icon: SquareTerminalIcon },
+  subagent: { text: "session.task.subagent", Icon: BotIcon },
+  workflowRun: { text: "session.task.workflowRun", Icon: WorkflowIcon },
+  watch: { text: "session.task.watch", Icon: EyeIcon },
 } as const satisfies Record<
   BackgroundTaskKind,
   { readonly text: TextKey; readonly Icon: typeof SquareTerminalIcon }

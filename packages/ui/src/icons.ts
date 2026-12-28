@@ -13,6 +13,7 @@ export {
   ClipboardListIcon,
   CopyIcon,
   EllipsisIcon,
+  EyeIcon,
   FileDiffIcon,
   FileTextIcon,
   FolderIcon,
@@ -28,6 +29,7 @@ export {
   SquareTerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  WorkflowIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";

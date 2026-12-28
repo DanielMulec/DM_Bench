@@ -160,7 +160,7 @@ const AnsweredPlan = ({ approval }: { readonly approval: PlanApproval }) => {
  * the subagent that asked when `subagentTask` names one. A permission, or an item that is no
  * Harness Request, draws nothing.
  */
-export const DecisionView = ({ item, subagentTask }: KeptItem) => {
+export const DecisionView = ({ item, subagentTask }: Omit<KeptItem, "rows">) => {
   if (item.content._tag !== "HarnessRequest" || item.content.request._tag === "Permission") {
     return null;
   }

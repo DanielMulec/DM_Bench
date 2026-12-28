@@ -25,7 +25,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop]] [--await-title] [--await-background] <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -34,9 +34,18 @@ const repliesByAnswerName = {
   "keep-planning": "keepPlanning",
   pick: "pick",
   stop: "stop",
+  "stop-task": "stopTask",
 } as const satisfies Record<string, RequestReply>;
 
-const Reply = Schema.Literals(["allow", "deny", "approve", "keep-planning", "pick", "stop"]);
+const Reply = Schema.Literals([
+  "allow",
+  "deny",
+  "approve",
+  "keep-planning",
+  "pick",
+  "stop",
+  "stop-task",
+]);
 
 const answersThatTakeWords: ReadonlySet<string> = new Set(["deny", "keep-planning", "pick"]);
 
@@ -57,6 +66,7 @@ const RecordArguments = Schema.Struct({
   stopLastTurn: Schema.Boolean,
   modeAfterFirst: Schema.optional(PermissionMode),
   stopTasks: Schema.Boolean,
+  stopEachTask: Schema.Boolean,
   loseConversation: Schema.Boolean,
   answers: Schema.Array(Reply),
   words: Schema.optional(Schema.String),
@@ -102,6 +112,7 @@ const readArguments = Effect.try(() =>
       "stop-last-turn": { type: "boolean", default: false },
       "mode-after-first": { type: "string" },
       "stop-tasks": { type: "boolean", default: false },
+      "stop-each-task": { type: "boolean", default: false },
       "lose-conversation": { type: "boolean", default: false },
       answer: { type: "string", multiple: true, default: [] },
       words: { type: "string" },
@@ -129,6 +140,7 @@ const readArguments = Effect.try(() =>
       stopLastTurn: values["stop-last-turn"],
       modeAfterFirst: values["mode-after-first"],
       stopTasks: values["stop-tasks"],
+      stopEachTask: values["stop-each-task"],
       loseConversation: values["lose-conversation"],
       answers: values.answer,
       words: values.words,
@@ -168,6 +180,7 @@ const aboutTheRun = (run: {
   readonly stopLastTurn: boolean;
   readonly modeAfterFirst: PermissionMode | undefined;
   readonly stopTasks: boolean;
+  readonly stopEachTask: boolean;
   readonly loseConversation: boolean;
   readonly sentInto: JourneyOptions["sendWhileRunning"];
   readonly titleCame: boolean;
@@ -183,6 +196,9 @@ const aboutTheRun = (run: {
         tasksStopped:
           "the first open Background Task after the last Turn, then the others with Stop all",
       }
+    : null),
+  ...(run.stopEachTask
+    ? { tasksStopped: "each open Background Task after the last Turn, one after another" }
     : null),
   ...(run.loseConversation
     ? { lost: "the Harness Conversation's own file, before the second message" }
@@ -225,6 +241,7 @@ const program = Effect.gen(function* () {
     stopLastTurn,
     modeAfterFirst,
     stopTasks,
+    stopEachTask,
     thenStop,
     thinking,
     when,
@@ -246,6 +263,7 @@ const program = Effect.gen(function* () {
       stopLastTurn,
       ...(modeAfterFirst === undefined ? null : { modeAfterFirst }),
       stopTasks,
+      stopEachTask,
       loseConversation,
       replies: answers.map((answer) => repliesByAnswerName[answer]),
       ...(words === undefined ? null : { words }),
@@ -283,6 +301,7 @@ const program = Effect.gen(function* () {
       stopLastTurn,
       modeAfterFirst,
       stopTasks,
+      stopEachTask,
       loseConversation,
       sentInto,
       titleCame,

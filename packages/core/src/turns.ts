@@ -18,7 +18,14 @@ import type {
   TurnWrite,
 } from "./session-records/changes.ts";
 import { TurnSnapshots, TurnUsage } from "./shapes.ts";
-import type { SessionId, SessionItemId, StopReason, TurnEndReason, TurnId } from "./shapes.ts";
+import type {
+  ItemClosing,
+  SessionId,
+  SessionItemId,
+  StopReason,
+  TurnEndReason,
+  TurnId,
+} from "./shapes.ts";
 
 export interface TurnToRecord {
   readonly sessionId: SessionId;
@@ -77,8 +84,10 @@ export interface StartedTurn {
    * resume position in a conversation other than the one the Turn resumed starts a new Harness
    * Conversation of the Session, which the Turn runs on from then on, so that the Turns before
    * keep theirs. The Turn's end is saved as soon as the Harness reports it, and closes every
-   * Session Item of it still open as interrupted, apart from a Background Task, which stays
-   * open and is still taken after the end.
+   * Session Item of it still open as interrupted, apart from a Background Task and the Session
+   * Items of an open Background Task's subagent, which stay open and are still taken after the
+   * end. A Background Task that closes closes its subagent's Session Items still open as
+   * interrupted.
    *
    * An end that completed the Harness's work while a message sent into the Turn is untaken is
    * held up, as the Harness takes that message next; the end after it counts the usage of both:
@@ -125,8 +134,9 @@ export interface StartedTurn {
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
   /**
-   * Closes the Turn's Background Tasks that are still open as cancelled, and saves them, as when
-   * the stream they ran on has ended. A Turn's end leaves them open.
+   * Closes the Turn's Background Tasks that are still open as cancelled, with their subagents'
+   * Session Items still open, and saves them, as when the stream they ran on has ended. A Turn's
+   * end leaves them open.
    */
   readonly closeTasks: Effect.Effect<void>;
   /**
@@ -146,6 +156,28 @@ export interface StartedTurn {
 }
 
 const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
+
+const toolCallOfTask = (item: ItemWrite): SessionItemId | null =>
+  item.content._tag === "BackgroundTask" ? item.content.toolCall : null;
+
+const isWorkOfSubagentStartedBy = (
+  calls: ReadonlySet<SessionItemId>,
+  item: ItemWrite,
+  items: ReadonlyMap<SessionItemId, ItemWrite>,
+): boolean => {
+  const passed = new Set<SessionItemId>();
+  for (let subagent = item.subagent; subagent !== null;) {
+    if (calls.has(subagent.id)) {
+      return true;
+    }
+    if (passed.has(subagent.id)) {
+      return false;
+    }
+    passed.add(subagent.id);
+    subagent = items.get(subagent.id)?.subagent ?? null;
+  }
+  return false;
+};
 
 /** Starts recording a Turn, from the moment its message is saved. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
@@ -203,13 +235,29 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       (item) => item.content._tag === "UserMessage" && item.closing === null,
     );
 
-  const closeTurn = (ending: TurnEnding, at: number) => {
+  const closeOpen = (closing: ItemClosing, closes: (item: ItemWrite) => boolean) => {
     for (const item of items.values()) {
-      if (item.closing === null && !isTask(item)) {
-        items.set(item.id, { ...item, closing: "interrupted" });
+      if (item.closing === null && closes(item)) {
+        items.set(item.id, { ...item, closing });
         changedItems.add(item.id);
       }
     }
+  };
+
+  const openTaskCalls = (): ReadonlySet<SessionItemId> =>
+    new Set(
+      [...items.values()].flatMap((item) => {
+        const call = item.closing === null ? toolCallOfTask(item) : null;
+        return call === null ? [] : [call];
+      }),
+    );
+
+  const closeTurn = (ending: TurnEnding, at: number) => {
+    const tasksGoOn = openTaskCalls();
+    closeOpen(
+      "interrupted",
+      (item) => !isTask(item) && !isWorkOfSubagentStartedBy(tasksGoOn, item, items),
+    );
     turn = {
       ...turn,
       end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
@@ -276,6 +324,29 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
+  const subagentOfTaskEnds = (task: ItemWrite) =>
+    Effect.sync(() => {
+      const call = task.closing === null ? null : toolCallOfTask(task);
+      const ended = new Set(call === null ? [] : [call]);
+      closeOpen("interrupted", (open) => isWorkOfSubagentStartedBy(ended, open, items));
+    });
+
+  const takeItem = (report: ItemReported): Effect.Effect<void> => {
+    const item = {
+      id: report.id,
+      rawId: report.rawId,
+      turnId: turn.id,
+      closing: report.closing,
+      subagent: report.subagent,
+      content: report.content,
+    };
+    if (report.closing === null && report.content._tag !== "HarnessRequest") {
+      return change(item);
+    }
+    const saved = Effect.andThen(Effect.andThen(subagentOfTaskEnds(item), change(item)), save);
+    return approvesPlan(report) ? Effect.andThen(saved, run.planApproved) : saved;
+  };
+
   const take = (report: TurnReport): Effect.Effect<void> => {
     switch (report._tag) {
       case "OptionsAnswered":
@@ -290,22 +361,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         const taken = change({ ...message, rawId: report.rawId, closing: "completed" });
         return message.closing === null ? Effect.andThen(taken, save) : taken;
       }
-      case "ItemReported": {
-        const item = {
-          id: report.id,
-          rawId: report.rawId,
-          turnId: turn.id,
-          closing: report.closing,
-          subagent: report.subagent,
-          content: report.content,
-        };
-        const savedAtOnce = report.closing !== null || report.content._tag === "HarnessRequest";
-        if (!savedAtOnce) {
-          return change(item);
-        }
-        const saved = Effect.andThen(change(item), save);
-        return approvesPlan(report) ? Effect.andThen(saved, run.planApproved) : saved;
-      }
+      case "ItemReported":
+        return takeItem(report);
       case "TurnEnded":
         return end(report);
     }
@@ -384,12 +441,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const closeTasks = saving.withPermit(
     Effect.suspend(() => {
-      for (const item of items.values()) {
-        if (item.closing === null && isTask(item)) {
-          items.set(item.id, { ...item, closing: "cancelled" });
-          changedItems.add(item.id);
-        }
-      }
+      const cut = openTaskCalls();
+      closeOpen("cancelled", (item) => isTask(item) || isWorkOfSubagentStartedBy(cut, item, items));
       return saveChanged;
     }),
   );

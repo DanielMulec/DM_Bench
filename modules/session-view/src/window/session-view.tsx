@@ -21,6 +21,7 @@ import {
   makeSessionAtoms,
   openTasksOf,
   shownSession,
+  openTaskOf,
   subagentTask,
   todoListOf,
   turnRunning,
@@ -238,9 +239,11 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     const stopFrom = (item: SessionItem) =>
       busyUnlessItFailed(item, async () => {
-        const stopped = await stopTurn();
+        const task = openTaskOf(record, item)?.item.id;
+        const stopped = await (task === undefined ? stopTurn() : stopTask(task));
+        const what = task === undefined ? "NotStopped" : "TaskNotStopped";
         return Exit.isFailure(stopped)
-          ? { _tag: "NotStopped", why: failureOrNotReached(stopped) }
+          ? { _tag: what, why: failureOrNotReached(stopped) }
           : undefined;
       });
 

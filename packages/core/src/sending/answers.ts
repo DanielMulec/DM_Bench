@@ -12,7 +12,7 @@ import type {
   SessionItemId,
 } from "../shapes.ts";
 import { refuseAnswer } from "./refusals.ts";
-import { turnRuns } from "./open-streams.ts";
+import { holderOfSubagent, turnRuns } from "./open-streams.ts";
 import type { StreamState } from "./open-streams.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -88,7 +88,7 @@ const waitingStream = (
   if (item?.content._tag !== "HarnessRequest") {
     return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
   }
-  if (item.closing !== null || stream?.turn.answered.has(item.id) === true) {
+  if (item.closing !== null || stream?.answered.has(item.id) === true) {
     return refuseAnswer(
       "requestNotOpen",
       "The Harness Request is no longer open, so it takes no answer.",
@@ -98,12 +98,15 @@ const waitingStream = (
   if (notOfferedBecause !== undefined) {
     return refuseAnswer("answerNotOffered", notOfferedBecause);
   }
-  return stream === undefined ||
-    !turnRuns(stream) ||
-    stream.turn.started.id !== item.turnId ||
-    stream.turn.stopping
-    ? refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.")
-    : Effect.succeed(stream);
+  if (stream === undefined || stream.phase === "ended") {
+    return refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
+  }
+  const ofTask = holderOfSubagent(stream, item.subagent)?.id === item.turnId;
+  const ofTheTurn =
+    turnRuns(stream) && stream.turn.started.id === item.turnId && !stream.turn.stopping;
+  return ofTask || ofTheTurn
+    ? Effect.succeed(stream)
+    : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
 };
 
 const handAnswer = Effect.fnUntraced(function* (
@@ -119,7 +122,7 @@ const handAnswer = Effect.fnUntraced(function* (
     state.streams.get(sessionId),
     answer,
   );
-  stream.turn.answered.add(itemId);
+  stream.answered.add(itemId);
   yield* Queue.offer(stream.inputs, {
     _tag: "AnswerRequest",
     request: itemId,

@@ -1,4 +1,5 @@
 import { text } from "@dm-bench/core/texts";
+import type { ReactNode } from "react";
 import type { BackgroundTask, SessionItem } from "@dm-bench/core/shapes";
 import { Spinner } from "@dm-bench/ui/spinner";
 import {
@@ -7,6 +8,7 @@ import {
   TraceCollapsibleTrigger,
 } from "@dm-bench/ui/trace";
 
+import { AnswerText } from "./answer-text.tsx";
 import { duration } from "./duration.ts";
 import { itemData } from "./item-data.ts";
 import { KindIcon, kindText } from "./task-kind.tsx";
@@ -57,17 +59,32 @@ const Output = ({ children }: { readonly children: string }) => (
   </pre>
 );
 
+const EndLine = ({ task }: { readonly task: BackgroundTask }) => {
+  if (task.endLine === null) {
+    return null;
+  }
+  return task.kind === "subagent" ? (
+    <AnswerText text={task.endLine} arriving={false} dense className="border-t pt-3" />
+  ) : (
+    <Output>{task.endLine}</Output>
+  );
+};
+
 /**
  * A Background Task's row, in the place of the tool call that started it, as Variant A draws a
  * subagent's card: its kind's icon, its title, what kind of work it is and what it does now or,
- * once it ended, how long it ran, and how it stands. Opened, it shows what it was asked and the Harness's line at its end.
+ * once it ended, how long it ran, and how it stands. Opened, it shows what it was asked, a
+ * subagent's own rows (`children`), and the Harness's line at its end, a subagent's report in
+ * Markdown.
  */
 export const TaskRow = ({
   item,
   task,
+  children,
 }: {
   readonly item: SessionItem;
   readonly task: BackgroundTask;
+  readonly children?: ReactNode;
 }) => (
   <TraceCollapsible
     {...itemData(item)}
@@ -89,7 +106,8 @@ export const TaskRow = ({
     </TraceCollapsibleTrigger>
     <TraceCollapsibleContent className="m-0 gap-3 border-t border-l-0 px-3.5 py-3">
       <Output>{task.asked}</Output>
-      {task.endLine === null ? null : <Output>{task.endLine}</Output>}
+      {children}
+      <EndLine task={task} />
     </TraceCollapsibleContent>
   </TraceCollapsible>
 );

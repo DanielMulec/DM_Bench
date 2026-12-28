@@ -245,6 +245,14 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           waiting.abort.abort();
         }
       });
+      const giveUpAsksOf = (agentId: string) =>
+        Effect.sync(() => {
+          for (const waiting of asksWaitingByToolUse.values()) {
+            if (waiting.recorded.ask.agentID === agentId) {
+              waiting.abort.abort();
+            }
+          }
+        });
       yield* Effect.addFinalizer(() => giveUpAsks);
       const ask = (recorded: { readonly ask: Ask; readonly answer: PermissionResult | null }) =>
         Effect.suspend(() => {
@@ -381,7 +389,8 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           ),
         ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
-        stopTask: (taskId: string) => call({ stopTask: taskId }),
+        stopTask: (taskId: string) =>
+          Effect.andThen(call({ stopTask: taskId }), giveUpAsksOf(taskId)),
       } satisfies AgentQuery;
     }),
   };

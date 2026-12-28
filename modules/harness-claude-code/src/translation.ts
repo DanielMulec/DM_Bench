@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport, ItemReported } from "@dm-bench/core/host";
+import type { HarnessReport, ItemReported, SubagentOfItem } from "@dm-bench/core/host";
 import {
   ConversationGone,
   NotSignedIn,
@@ -163,6 +163,7 @@ export class Translation {
   #turnOver(): void {
     this.#turn = null;
     this.#untakenMessages.clear();
+    this.tasks.turnEnded();
   }
 
   #beginTurn(turn: RunningTurn): ReadonlyArray<HarnessReport> {
@@ -174,7 +175,7 @@ export class Translation {
     this.#madeUpErrorWords = null;
     this.#signInFailed = false;
     this.#rejectedLimitResetsAt = null;
-    return this.tasks.turnBegan();
+    return this.tasks.turnBegan(turn);
   }
 
   #harnessTurnBegan(): ReadonlyArray<HarnessReport> {
@@ -208,6 +209,11 @@ export class Translation {
    */
   requestOpened(ask: ToolAsk): { readonly item: ItemReported; readonly request: AskedRequest } {
     return this.#requests.opened(ask, this.#conversation);
+  }
+
+  /** Whether a subagent in the background made what Claude Code reported of `subagent`. */
+  inBackground(subagent: SubagentOfItem | null): boolean {
+    return this.tasks.inBackground(subagent);
   }
 
   /**

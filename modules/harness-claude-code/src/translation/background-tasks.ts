@@ -1,7 +1,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport } from "@dm-bench/core/host";
+import type { HarnessReport, SubagentOfItem } from "@dm-bench/core/host";
 import { BackgroundTask } from "@dm-bench/core/shapes";
-import type { ItemClosing, SessionItemId } from "@dm-bench/core/shapes";
+import type { BackgroundTaskKind, ItemClosing, SessionItemId } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 
 import { itemReported, taskItemId } from "./items.ts";
@@ -14,6 +14,7 @@ const TaskStarted = Schema.Struct({
   description: Schema.String,
   is_backgrounded: Schema.optional(Schema.Boolean),
   task_type: Schema.optional(Schema.String),
+  prompt: Schema.optional(Schema.String),
   ambient: Schema.optional(Schema.Boolean),
 });
 const TaskUpdated = Schema.Struct({
@@ -34,6 +35,7 @@ const TaskNotification = Schema.Struct({
   reason: Schema.optional(Schema.String),
   summary: Schema.String,
   duration_ms: Schema.optional(Schema.Finite),
+  usage: Schema.optional(Schema.Struct({ duration_ms: Schema.Finite })),
 });
 const LiveTasks = Schema.Struct({
   subtype: Schema.Literal("background_tasks_changed"),
@@ -81,6 +83,28 @@ const closingOf = (status: typeof TaskNotification.Type.status): ItemClosing => 
 
 const askedLength = 200;
 
+// Claude Code gives a command and a watch the one type `local_bash`, so the tool call that
+// started a task tells them apart (Agent SDK 0.3.357: `sdk.d.ts:7643`, `sdk-tools.d.ts:2950`,
+// `sdk-tools.d.ts:4366`; #63).
+const kindOf = (taskType: string | undefined, tool: string): BackgroundTaskKind | null => {
+  switch (taskType) {
+    case "local_bash":
+      return tool === "Bash" ? "command" : tool === "Monitor" ? "watch" : null;
+    case "local_agent":
+      return tool === "Agent" || tool === "Task" ? "subagent" : null;
+    case "local_workflow":
+      return tool === "Workflow" ? "workflowRun" : null;
+    default:
+      return null;
+  }
+};
+
+// Claude Code tells whether a task started in the background for a command and a subagent
+// alone (`is_backgrounded`, `sdk.d.ts:7631`); a Monitor call and a Workflow call return as their
+// task starts (`sdk-tools.d.ts:4322`, `sdk-tools.d.ts:4366`; #63).
+const backgroundFromStart = (kind: BackgroundTaskKind, told: boolean | undefined): boolean =>
+  kind === "watch" || kind === "workflowRun" || told === true;
+
 const changed = (
   task: BackgroundTask,
   change: Pick<BackgroundTask, "activity" | "endLine" | "ranForMillis">,
@@ -96,20 +120,27 @@ const changed = (
 
 /**
  * Claude Code's tasks along one stream, read into Background Tasks, and whether the stream is to
- * be held for them. Only work in the background counts; Claude Code names a command and a watch
- * alike, and the tool call that started a task tells them apart (#63), so a command is a
- * `local_bash` task that a Bash call started. Claude Code's set of live tasks, which each of its
- * messages for it replaces (`background_tasks_changed`, Agent SDK 0.3.357), holds the stream; a
- * task it marks as no activity of its own (`ambient`) holds nothing and is not reported. After
- * the last live task ended, the stream is held for one wait, for the Turn the task's notice
- * opens, until a Turn begins or the wait is over. A message about tasks that is not of the shape
- * read here is passed over whole. A task's start is the time `now` tells as its start is read.
+ * be held for them. Only work in the background counts, which the main agent started; Claude
+ * Code names a command and a watch alike, and the tool call that started a task tells them apart
+ * (#63). Claude Code's set of live tasks, which each of its messages for it replaces
+ * (`background_tasks_changed`, Agent SDK 0.3.357), holds the stream; a task it marks as no
+ * activity of its own (`ambient`) holds nothing and is not reported. Claude Code may start a
+ * Turn of its own for the notice of each task that left that set, one after another, also for
+ * two that ended in the same moment (`background-watch-and-commands.jsonl`): each such notice
+ * holds the stream while a Turn runs, and once none runs and no task is live, for one wait, for
+ * the Turn it opens, until a Turn begins or the wait is over. A Turn Claude Code starts answers
+ * one notice; a Turn of the user's answers them all, as the tasks that ended before it open
+ * none. A message about tasks that is not of the shape read here is passed over whole. A task's
+ * start is the time `now` tells as its start is read.
  */
 export class BackgroundTasks {
   readonly #toolCalls: ToolCalls;
   readonly #now: () => number;
   readonly #seen = new Map<string, SeenTask>();
+  readonly #subagentsInBackground = new Set<SessionItemId>();
   #live: ReadonlySet<string> = new Set();
+  #noticesOwed = 0;
+  #turnRuns = true;
   #waits = 0;
   #waiting: number | null = null;
   #waitToTime: number | null = null;
@@ -125,6 +156,20 @@ export class BackgroundTasks {
   /** Claude Code's id of the task in the background reported under `id`, while it runs. */
   taskIdOf(id: SessionItemId): string | undefined {
     return [...this.#seen].find(([, seen]) => seen.id === id && seen.background)?.[0];
+  }
+
+  /**
+   * Whether a subagent in the background made what Claude Code reported of `subagent`, also
+   * through a subagent of its own.
+   */
+  inBackground(subagent: SubagentOfItem | null): boolean {
+    if (subagent === null) {
+      return false;
+    }
+    if (subagent.parent !== null && this.#subagentsInBackground.has(subagent.parent)) {
+      this.#subagentsInBackground.add(subagent.id);
+    }
+    return this.#subagentsInBackground.has(subagent.id);
   }
 
   /** The reports of one message of Claude Code's about its tasks. */
@@ -151,21 +196,20 @@ export class BackgroundTasks {
   #started(message: typeof TaskStarted.Type, conversation: string): ReadonlyArray<HarnessReport> {
     const call =
       message.tool_use_id === undefined ? undefined : this.#toolCalls.get(message.tool_use_id);
-    if (
-      message.ambient === true ||
-      message.task_type !== "local_bash" ||
-      call?.call.tool !== "Bash" ||
-      call.subagent !== null
-    ) {
+    const kind = call === undefined ? null : kindOf(message.task_type, call.call.tool);
+    if (message.ambient === true || call === undefined || kind === null || call.subagent !== null) {
       return [];
     }
     this.#seen.set(message.task_id, {
       id: taskItemId(conversation, message.task_id),
-      background: message.is_backgrounded === true,
+      background: backgroundFromStart(kind, message.is_backgrounded),
       content: new BackgroundTask({
-        kind: "command",
+        kind,
         title: message.description,
-        asked: call.call.asked.slice(0, askedLength),
+        asked: (kind === "subagent" ? (message.prompt ?? call.call.asked) : call.call.asked).slice(
+          0,
+          askedLength,
+        ),
         toolCall: call.id,
         activity: null,
         endLine: null,
@@ -206,7 +250,7 @@ export class BackgroundTasks {
     seen.content = changed(seen.content, {
       activity: seen.content.activity,
       endLine: message.summary.trim().length > 0 ? message.summary : null,
-      ranForMillis: message.duration_ms ?? null,
+      ranForMillis: message.duration_ms ?? message.usage?.duration_ms ?? null,
     });
     const reports = this.#reported(message.task_id, closingOf(message.status));
     this.#seen.delete(message.task_id);
@@ -218,22 +262,36 @@ export class BackgroundTasks {
 
   #reported(taskId: string, closing: ItemClosing | null): ReadonlyArray<HarnessReport> {
     const seen = this.#seen.get(taskId);
+    const call = seen?.content.kind === "subagent" ? seen.content.toolCall : null;
+    if (seen?.background === true && call !== null) {
+      this.#subagentsInBackground.add(call);
+    }
     return seen?.background === true
       ? [itemReported(seen.id, taskId, null, seen.content, closing)]
       : [];
   }
 
   #liveChanged(message: typeof LiveTasks.Type): ReadonlyArray<HarnessReport> {
-    const before = this.#live.size;
+    const before = this.#live;
     this.#live = new Set(
       message.tasks.flatMap((task) => (task.ambient === true ? [] : [task.task_id])),
     );
-    if (before > 0 && this.#live.size === 0) {
+    this.#noticesOwed += [...before].filter((task) => !this.#live.has(task)).length;
+    this.#waitWhenQuiet();
+    return this.#heldNow();
+  }
+
+  #waitWhenQuiet(): void {
+    if (
+      !this.#turnRuns &&
+      this.#live.size === 0 &&
+      this.#noticesOwed > 0 &&
+      this.#waiting === null
+    ) {
       this.#waits += 1;
       this.#waiting = this.#waits;
       this.#waitToTime = this.#waits;
     }
-    return this.#heldNow();
   }
 
   /** The wait that began since this was asked last, to be timed, or null when none did. */
@@ -243,17 +301,32 @@ export class BackgroundTasks {
     return wait;
   }
 
-  /** Ends the wait, as a Turn begins; the tasks that ended before it open none. */
-  turnBegan(): ReadonlyArray<HarnessReport> {
+  /**
+   * Ends the wait, as a Turn begins: one Claude Code started answers one notice owed, and one of
+   * the user's every notice, as the tasks that ended before it open none.
+   */
+  turnBegan(by: "user" | "harness"): ReadonlyArray<HarnessReport> {
     this.#waiting = null;
+    this.#turnRuns = true;
+    this.#noticesOwed = by === "harness" ? Math.max(0, this.#noticesOwed - 1) : 0;
     this.#endedSinceTurnBegan.length = 0;
     return this.#heldNow();
   }
 
-  /** Ends the wait numbered `wait`, once its time is up, unless it has ended. */
+  /**
+   * Notes that the Turn ended: a wait begins while a notice is owed and no task is live. The
+   * stream stays held as it was, since an owed notice held it while the Turn ran.
+   */
+  turnEnded(): void {
+    this.#turnRuns = false;
+    this.#waitWhenQuiet();
+  }
+
+  /** Ends the wait numbered `wait`, once its time is up, unless it has ended, and every notice owed. */
   waitOver(wait: number): ReadonlyArray<HarnessReport> {
     if (this.#waiting === wait) {
       this.#waiting = null;
+      this.#noticesOwed = 0;
     }
     return this.#heldNow();
   }
@@ -275,7 +348,10 @@ export class BackgroundTasks {
   }
 
   #heldNow(): ReadonlyArray<HarnessReport> {
-    const held = !this.#released && (this.#live.size > 0 || this.#waiting !== null);
+    const held =
+      !this.#released &&
+      (this.#live.size > 0 ||
+        (this.#noticesOwed > 0 && (this.#turnRuns || this.#waiting !== null)));
     if (held === this.#held) {
       return [];
     }

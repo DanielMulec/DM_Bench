@@ -1,7 +1,7 @@
 import { modelOption } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
 
 export type Check = readonly [description: string, passed: boolean];

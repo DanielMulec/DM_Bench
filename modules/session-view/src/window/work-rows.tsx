@@ -333,7 +333,11 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
     case "UserMessage":
       return <SentInto item={item} caption={sentInto} />;
     case "BackgroundTask":
-      return <TaskRow item={item} task={item.content} />;
+      return (
+        <TaskRow item={item} task={item.content}>
+          <SubagentWork rows={row.subagent} sentInto={sentInto} />
+        </TaskRow>
+      );
     case "TodoList":
       return <TodoListRow item={item} list={item.content} />;
     case "OtherKind":
@@ -354,6 +358,15 @@ export const SentInto = ({
       {item.content.text}
     </Bubble>
   ) : null;
+
+/** A Background Task's subagent's own rows, on its card; nothing while it has none. */
+export const SubagentWork = ({
+  rows,
+  sentInto,
+}: {
+  readonly rows: ReadonlyArray<WorkRow>;
+  readonly sentInto: string;
+}) => (rows.length === 0 ? null : <WorkRows rows={rows} sentInto={sentInto} />);
 
 /** The rows of a Turn's work; a row's `subagent` rows are drawn under it, marked as the subagent's. */
 export const WorkRows = ({

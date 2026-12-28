@@ -28,9 +28,10 @@ const textSaveInterval = Duration.millis(400);
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
 export interface StreamTurn {
   readonly started: StartedTurn;
-  /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
-  readonly answered: Set<SessionItemId>;
-  /** Whether the user's stop was handed to the Turn, after which it takes no answer. */
+  /**
+   * Whether the user's stop was handed to the Turn, after which it takes no answer, apart from
+   * one to a Harness Request of a Background Task's subagent.
+   */
   stopping: boolean;
   /**
    * The user's message the Turn started with, until the Harness reports it taken; null for a
@@ -72,6 +73,14 @@ export interface StreamState {
   readonly tasks: Map<SessionItemId, StartedTurn>;
   /** Its open Background Tasks whose stop was handed over, which is handed once for each. */
   readonly stopsHanded: Set<SessionItemId>;
+  /**
+   * The subagents of its Background Tasks, and their own subagents, by the Session Item of the
+   * tool call that started each, with the Turn that holds the task, into which what a subagent
+   * reports is saved, whenever it arrives.
+   */
+  readonly subagents: Map<SessionItemId, StartedTurn>;
+  /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
+  readonly answered: Set<SessionItemId>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
   /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
@@ -86,6 +95,20 @@ export interface OpenStream extends StreamState {
 /** Whether a Turn runs on the stream: one that has not ended and that the Host did not cut. */
 export const turnRuns = ({ turn }: StreamState): boolean =>
   !turn.started.ended() && !turn.started.cutByHost();
+
+/**
+ * The Turn that holds the Background Task whose subagent made the Session Item, by the tool
+ * call that started that subagent or its parent; undefined for an item of the main agent and
+ * of a subagent no Background Task started. Read under the permit of `taking`.
+ */
+export const holderOfSubagent = (
+  stream: StreamState,
+  subagent: ItemReported["subagent"],
+): StartedTurn | undefined =>
+  subagent === null
+    ? undefined
+    : (stream.subagents.get(subagent.id) ??
+      (subagent.parent === null ? undefined : stream.subagents.get(subagent.parent)));
 
 const isOver = (stream: StreamState): boolean =>
   stream.turn.started.cutByHost() ||
@@ -134,6 +157,23 @@ export const endsWithTheChange = (
   stream.tasks.size === 0 &&
   !samePicks(stream.setTo.picks, now.picks);
 
+const noteHolder = (
+  stream: StreamState,
+  task: ItemReported,
+  holder: StartedTurn | undefined,
+): void => {
+  if (holder !== undefined && task.closing === null) {
+    stream.tasks.set(task.id, holder);
+  } else {
+    stream.tasks.delete(task.id);
+    stream.stopsHanded.delete(task.id);
+  }
+  const call = task.content._tag === "BackgroundTask" ? task.content.toolCall : null;
+  if (holder !== undefined && call !== null) {
+    stream.subagents.set(call, holder);
+  }
+};
+
 /** What runs a stream is handed by Sending. */
 export interface StreamRun {
   /** Runs a step under the permit of `taking`. */
@@ -164,7 +204,8 @@ export interface StreamRun {
  * was handed the next Turn, the Turn ends as `StartedTurn.afterTheHarness` says.
  *
  * With the Capability for background tasks, a Background Task is saved into the Turn that holds
- * it, whenever it is reported, and a Turn the Harness started by itself while the stream is open
+ * it, whenever it is reported, and so is what its subagent reports, also after that Turn's end
+ * and while another Turn runs; a Turn the Harness started by itself while the stream is open
  * and no Turn runs becomes the stream's Turn. Once the stream has ended, its Background Tasks
  * still open close as cancelled, unless the Host stops, whose next start closes them. A Turn
  * the Harness started by itself while a Turn DM Bench handed it was starting is passed over,
@@ -239,12 +280,7 @@ export const runStream = (
           Effect.sync(() => {
             const holder =
               stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
-            if (holder !== undefined && report.closing === null) {
-              stream.tasks.set(report.id, holder);
-            } else {
-              stream.tasks.delete(report.id);
-              stream.stopsHanded.delete(report.id);
-            }
+            noteHolder(stream, report, holder);
             return holder;
           }),
         ),
@@ -270,6 +306,22 @@ export const runStream = (
     };
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
+    const takeOfSubagent = (report: ItemReported) =>
+      Effect.flatMap(
+        whileTaking(
+          Effect.sync(() => {
+            const holder = withTasks ? holderOfSubagent(stream, report.subagent) : undefined;
+            if (holder !== undefined && report.subagent !== null) {
+              stream.subagents.set(report.subagent.id, holder);
+            }
+            return holder;
+          }),
+        ),
+        (holder) =>
+          holder === undefined
+            ? takeOfTurn(report)
+            : Effect.andThen(holder.take(report), holder.save),
+      );
     const take = (report: HarnessReport): Effect.Effect<void> => {
       switch (report._tag) {
         case "StreamHeld":
@@ -283,7 +335,7 @@ export const runStream = (
         case "ItemReported":
           return report.content._tag === "BackgroundTask"
             ? ofTasks(report, takeTask(report))
-            : takeOfTurn(report);
+            : takeOfSubagent(report);
         default:
           return takeOfTurn(report);
       }
@@ -317,6 +369,7 @@ export const runStream = (
         const open = new Set(stream.tasks.values());
         stream.tasks.clear();
         stream.stopsHanded.clear();
+        stream.subagents.clear();
         return run.hostStops() ? [] : [...open];
       }),
     );

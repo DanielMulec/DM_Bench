@@ -49,8 +49,8 @@ export class ToolCall extends Schema.TaggedClass<ToolCall, { readonly brand: uni
   },
 ) {}
 
-/** What kind of work a Background Task is: a command, in this DM Bench. */
-export const BackgroundTaskKind = Schema.Literals(["command"]);
+/** What kind of work a Background Task is: a command, a subagent, a workflow run or a watch. */
+export const BackgroundTaskKind = Schema.Literals(["command", "subagent", "workflowRun", "watch"]);
 export type BackgroundTaskKind = typeof BackgroundTaskKind.Type;
 
 /**

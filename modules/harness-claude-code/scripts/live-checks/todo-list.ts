@@ -4,7 +4,7 @@ import { Effect, Stream } from "effect";
 import type { AgentSdk } from "../../src/host.ts";
 import { carriesTodoList } from "../../src/translation/todo-list.ts";
 import { liveJourney } from "../journey.ts";
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { completedTurn, processChecks } from "./check.ts";
 import type { Check } from "./check.ts";

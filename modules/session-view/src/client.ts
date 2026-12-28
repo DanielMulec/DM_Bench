@@ -11,6 +11,7 @@ export type {
 } from "./client/session-atoms.ts";
 export {
   isDecision,
+  openTaskOf,
   openTasksOf,
   shownSession,
   subagentTask,

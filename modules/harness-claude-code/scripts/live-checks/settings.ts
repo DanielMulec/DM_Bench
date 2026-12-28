@@ -1,7 +1,7 @@
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 
 import { cheapestModel } from "../journey.ts";
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { completedTurn, processChecks, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";

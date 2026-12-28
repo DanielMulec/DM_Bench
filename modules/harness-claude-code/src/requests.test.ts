@@ -33,6 +33,7 @@ const askedAsTheToolCallIsRead = async (
       toolCallRead: () => read.promise,
       requestOpened: (ask) => translation.requestOpened(ask),
       requestClosed: (toolUseId, answer) => translation.requestClosed(toolUseId, answer),
+      inBackground: () => false,
     },
     waiting,
     (report) => reports.push(report),

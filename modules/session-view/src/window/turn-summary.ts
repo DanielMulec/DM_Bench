@@ -7,6 +7,9 @@ import { duration } from "./duration.ts";
 
 const reportedBackTexts = {
   command: "session.reportedBack.command",
+  subagent: "session.reportedBack.subagent",
+  workflowRun: "session.reportedBack.workflowRun",
+  watch: "session.reportedBack.watch",
 } as const satisfies Record<BackgroundTaskKind, string>;
 
 /**

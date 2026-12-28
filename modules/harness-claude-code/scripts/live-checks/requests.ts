@@ -1,4 +1,4 @@
-import { heldOf } from "../journey-steps.ts";
+import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { completedTurn, processChecks, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
