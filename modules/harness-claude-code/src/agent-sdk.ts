@@ -70,15 +70,13 @@ export const ClaudeCodeCommand = Schema.Struct({
 });
 export type ClaudeCodeCommand = typeof ClaudeCodeCommand.Type;
 
-/**
- * What the Harness Adapter reads of Claude Code's start-up answer; its effort levels are a Model's
- * thinking levels, and `commands` is absent from a recording that holds none.
- */
+/** What the Harness Adapter reads of Claude Code's start-up answer. */
 export const StartUpAnswer = Schema.Struct({
   models: Schema.Array(
     Schema.Struct({
       value: Schema.String,
       displayName: Schema.String,
+      /** The Model's thinking levels. */
       supportedEffortLevels: Schema.optionalKey(Schema.Array(Schema.String)),
       supportsAutoMode: Schema.optionalKey(Schema.Boolean),
     }),

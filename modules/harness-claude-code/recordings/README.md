@@ -65,15 +65,13 @@ One JSON object per line; `t` is milliseconds since its query or title call star
 
 ## Playback, and what a test does for it
 
-- A query plays the recorded query whose `query` line, its `title` aside, is the same, and fails without one: set the Session to `recordedSettings` first. A resume at the user's message matches by the id the test handed it in under.
-- It plays every line of the query, past a result, while the Harness Adapter keeps the query open, and ends where it ended; `edit` changes its lines, `waitsAtItsEnd` keeps it waiting as Claude Code's process does, and `queries` counts the queries started and ended.
-- An `in` waits for the message, fails on other text and takes the test's id: send the recorded messages in order.
-- An `ask` with `answered` waits for the answer, fails on another, and puts the test's words into what follows: give the recorded answers.
+- A query plays the recorded query that started with the same fields, `title` aside, and fails without one: set the Session to `recordedSettings` first. A recorded `resumeSessionAt` at a handed-in message matches the id the test handed that message in under.
+- It plays every line of the query, past a result, while the Harness Adapter keeps the query open, and ends where it ended; `edit` changes its lines, as to add a `system/commands_changed` in the Agent SDK's shape, which no recording holds; `waitsAtItsEnd` keeps it waiting as Claude Code's process does, and `queries` counts the queries started and ended.
+- An `in` waits for the message, fails on other text and takes the test's id; an `ask` with `answered` waits for the answer, fails on another, and puts the test's words into what follows: send the recorded messages and give the recorded answers, in order.
 - A `call` waits for that call and fails on another, or on an answer before a recorded mode change: make the recorded calls in order. An interrupt with none still recorded ends the playback at once, as the Host's stop does; an interrupt gives up every waiting ask (for a background subagent's open ask, not run), and a task's stop its subagent's asks.
 - The Host's stop waits on Effect's clock: a test that ends while a recorded interrupt is still to come moves the clock while its Host stops, or ends that Turn first.
-- A title call plays a recorded one that asked the same, the second the second and then the last, and fails without one, so the Session keeps its first message cut short.
-- The start-up answer plays at its time where recorded; asked for one without a message where none is, the playback fails.
-- Asked for a conversation's title, it answers the last title Claude Code announced in that conversation's queries so far, or the last name written into it. It notes each name written (`names`, `namesUpTo`), into a conversation the recording holds and in a folder a query ran it in, or any folder where none did; another fails in Claude Code's words.
+- The start-up answer plays at its time where recorded, and fails where none is. A title call plays a recorded one that asked the same, the second the second and then the last, and fails without one, so the Session keeps its first message cut short.
+- Asked for a conversation's title, it answers the last title Claude Code announced in that conversation's queries so far, or the last name written into it. It notes each name the Harness Adapter gives (`names`, `namesUpTo`): the `title` of a query that starts a conversation, under Claude Code's id as the recorded query names it, and each name written later, into a conversation the recording holds, in a folder a query ran it in or any folder where none did; another fails in Claude Code's words.
 
 ## Making a recording
 
@@ -94,18 +92,14 @@ CLAUDE_CODE_ENABLE_TODO_TOOLS=1 again todo-list-tasks --mode fullAccess
 
 - `--ask <rule>` writes Claude Code's own rule into `.claude/settings.local.json`; `--own-command` writes `/scratch-greeting` into `.claude/commands/`.
 - `--answer` answers the first Harness Request as the first says, the next as the next, the rest as the last; `pick` takes the first option of each question (two where several are allowed) and `--words` as the own answer to the last; `stop-task` stops the asking subagent's task.
-- `--send-while-running` sends into the first Turn once a tool runs, or `--when answer` once its answer streams; `--then-stop` then stops that Turn.
-- `--stop-tasks` stops the first open task, then the rest with "Stop all", and fails with fewer than two open; `--stop-each-task` stops each in the order they started; `--await-background` keeps the Host until no task is open, no Turn runs and the process has ended.
+- Each message is sent once the Turn before has ended. `--send-while-running` sends into the first Turn once a tool runs, or `--when answer` once its answer streams; `--then-stop` then stops that Turn once the Host saved the message, not waiting for Claude Code to take it.
+- `--stop-tasks` stops the first open task, then the rest with "Stop all", and fails with fewer than two open; `--stop-each-task` stops each in the order they started; `--await-background` keeps the Host, 3 minutes at most, until no task is open and no Turn runs. Each then waits up to 15 seconds for Claude Code's processes to end.
 - `--await-title` keeps the Host up to a minute for the title; `--lose-conversation` moves the first Turn's conversation file away before the second message.
 - A `CLAUDE_CONFIG_DIR` of a new, empty folder runs Claude Code not signed in; remove that folder afterwards. The todo tools' switches go in the recorder's environment, never the Harness Adapter's, with `CLAUDE_CODE_TASK_LIST_ID` unset.
 - `red-circle.png` is 64 × 64 pixels and 206 bytes, as a recording holds an image's bytes twice.
 
 The recorder keeps what concerns the scratch folder: it leaves out the account's usage and limits but a rejecting one's status, kind and reset time, the hooks that ran (`system/hook_*`), `system/commands_changed`, the user's own commands, `credential_expires_at`, every `system/init` field but the id, folder, Model, mode, version and sign-in kind, and `input_json_delta`; of `/context` it keeps the totals and categories, puts a stand-in for `/compact`'s summary, and cuts hooks' reports from what a command printed. Paths become `/scratch/work`, `/scratch`, `/Users/someone`, `/Users/someone/.claude` and `/tmp/claude-someone`. `src/scrubbing.ts` holds the rules, and `pnpm check` fails on a recording that still holds any of it.
 
-After making one:
-
-1. Read it through: it holds only what Claude Code said about the scratch folder. Ask for nothing that brings other people's pages into it.
-2. Remove the plan files and task lists the recorder names in `~/.claude/plans/` and `~/.claude/tasks/`.
-3. Run `pnpm check`, which may need new text, times or ids in a test, and add the recording to the table with its options.
+After making one, read it through: it holds only what Claude Code said about the scratch folder, so ask for nothing that brings other people's pages into it. Remove the plan files and task lists the recorder names in `~/.claude/plans/` and `~/.claude/tasks/`. Run `pnpm check`, which may need new text, times or ids in a test, and add the recording to the table with its options.
 
 When Claude Code changes the form of its messages, make the recordings again and run `pnpm run live-check` (always on `haiku`), which drives the real Claude Code through the paths in `scripts/live-checks/` and checks that no `claude` process is left; remove the plan files and task lists it names. It and the recordings with Harness Requests need a Claude Code whose own settings do not allow Write in a new folder.

@@ -1,9 +1,7 @@
 /**
  * The Window's journeys: the Window's page in real Chromium, connected to a real Host on a
  * throwaway Data Folder, whose Harness plays a recording of the real Harness on a clock the
- * journey moves. The one stand-in is the Shell's channel, which names the Host, answers
- * the folder picker with the folders a test chose, tells whether the Window is in front, as
- * the test says, notes each system notification the page asks for and clicks one.
+ * journey moves. The one stand-in is the Shell's channel.
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/core/client";
@@ -69,7 +67,6 @@ const permissionDenied = "permission-denied";
 const permissionStopped = "permission-stopped";
 const subagentRequests = "subagent-requests";
 
-// The stand-in for the Shell's channel. The Window is in front unless a test says otherwise.
 const shell: {
   host: RunningHost | undefined;
   picks: Array<string>;
@@ -77,7 +74,6 @@ const shell: {
   inFront: boolean;
   /** The page's listeners to whether the Window is in front. */
   following: Set<(inFront: unknown) => void>;
-  /** Each system notification the page asked for, in the order asked. */
   notifications: Array<SystemNotification>;
   /** The page's listeners to clicks on a notification. */
   clicking: Set<(tag: unknown) => void>;
@@ -87,12 +83,13 @@ const shell: {
   storageBreaks: boolean;
   /** What the folder picker waits on before it answers. */
   picking: Promise<void>;
-  /** How many times the page asked the folder picker. */
   pickerAsked: number;
   /** The surfaces that throw while they draw, as the page reads them on each draw. */
   throwing: Array<string>;
   /** Each directive of the page's security policy that refused something, and how. */
   refused: Array<string>;
+  /** How many style elements were put into the page, which the policy refuses. */
+  styleElements: number;
 } = {
   host: undefined,
   picks: [],
@@ -107,6 +104,7 @@ const shell: {
   pickerAsked: 0,
   throwing: [],
   refused: [],
+  styleElements: 0,
 };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
@@ -117,10 +115,7 @@ const setInFront = (inFront: boolean) => {
   }
 };
 
-/**
- * Clicks a notification the page asked for, as the Shell hands the click on: it brings the
- * Window to the front first, then tells the page the notification's tag.
- */
+/** As the Shell hands a click on: the Window comes to the front before the page hears of it. */
 const clickNotification = (notification: SystemNotification) => {
   setInFront(true);
   for (const listener of shell.clicking) {
@@ -170,6 +165,13 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   child.document.addEventListener("securitypolicyviolation", (event) => {
     shell.refused.push(`${event.violatedDirective} ${event.disposition}`);
   });
+  new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        shell.styleElements += node.nodeName === "STYLE" ? 1 : 0;
+      }
+    }
+  }).observe(child.document, { childList: true, subtree: true });
   // As a browser whose storage is turned off answers every use of it.
   if (shell.storageBreaks) {
     Object.defineProperty(child, "localStorage", {
@@ -186,9 +188,8 @@ const startHost = async (options?: HostOptions) => {
 };
 
 afterEach(async () => {
-  const styleElements = [...document.querySelectorAll("iframe")].flatMap((frame) => [
-    ...(frame.contentDocument?.querySelectorAll("style") ?? []),
-  ]);
+  const { styleElements } = shell;
+  shell.styleElements = 0;
   document.body.replaceChildren();
   const refused = shell.refused.splice(0);
   shell.host = undefined;
@@ -207,16 +208,14 @@ afterEach(async () => {
   shell.throwing = [];
   await commands.endHosts();
   // The journeys serve the page under the Shell's style policy (#63).
-  expect({ refused, styleElements: styleElements.length }).toEqual({
+  expect({ refused, styleElements }).toEqual({
     refused: [],
     styleElements: 0,
   });
 });
 
-// Opens the Window's page in a frame of the test's page, at the address given: in place of
-// the one open, or beside it, as a second window of the same Host, which shares its browser
-// storage. A page loaded beside follows the Shell in place of the first one until that loads
-// again.
+// A page opened `beside` is a second window of the same Host, which shares its browser storage;
+// it follows the Shell in place of the first one until that loads again.
 const openWindow = (address = "", height = 600, { beside = false, width = "100%" } = {}) => {
   const frame = document.createElement("iframe");
   const testid = beside ? "window-beside" : "window";
@@ -232,11 +231,8 @@ const openWindow = (address = "", height = 600, { beside = false, width = "100%"
   const window = page.frameLocator(page.getByTestId(testid));
   return {
     window,
-    /** The page's own window, once it has loaded. */
     view: () => frame.contentWindow,
-    /** The query of the page's address. */
     address: () => frame.contentWindow?.location.search ?? "",
-    /** The Session Items the page shows, each with its id and on which side it stands. */
     items: () =>
       [...(frame.contentDocument?.querySelectorAll<HTMLElement>("[data-item-id]") ?? [])].map(
         (element) => ({
@@ -245,17 +241,12 @@ const openWindow = (address = "", height = 600, { beside = false, width = "100%"
           text: element.textContent,
         }),
       ),
-    /** The elements of the page that a selector names. */
     all: (selector: string) => [...(frame.contentDocument?.querySelectorAll(selector) ?? [])],
     /** The text the page shows for the answer, as a reader sees it. */
     shownAnswer: () => {
       const answer = frame.contentDocument?.querySelector<HTMLElement>("[data-kind=AnswerText]");
       return answer === null || answer === undefined ? null : answer.innerText;
     },
-    /**
-     * The Session Items of a Turn's work the page draws: each with its id, its kind, its state,
-     * the subagent it is from, its text, and whether it can be seen.
-     */
     rows: () =>
       [
         ...(frame.contentDocument?.querySelectorAll<HTMLElement>(
@@ -269,15 +260,11 @@ const openWindow = (address = "", height = 600, { beside = false, width = "100%"
         text: element.innerText,
         visible: element.checkVisibility(),
       })),
-    /** The list of the Session's items, which scrolls. */
     list: () =>
       frame.contentDocument?.querySelector<HTMLElement>(
         `[aria-label="${text("session.items")}"]`,
       ) ?? undefined,
-    /**
-     * Records the user's messages the page shows from now on, as the page changes: each time,
-     * the id and the state of every bubble.
-     */
+    /** Records the user's messages the page shows from now on, as the page changes. */
     watchBubbles: () => {
       const seen: Array<ReadonlyArray<string>> = [];
       const observer = new MutationObserver(() => {
@@ -311,7 +298,6 @@ const openWindow = (address = "", height = 600, { beside = false, width = "100%"
       });
       return seen;
     },
-    /** Reloads the page and waits until the new page has loaded. */
     reload: () =>
       new Promise<void>((resolve) => {
         frame.addEventListener("load", () => resolve(), { once: true });
@@ -328,7 +314,6 @@ const askHost = <A, E>(host: RunningHost, ask: (client: HostClient) => Effect.Ef
     ),
   );
 
-// The complete list, as the Host tells it at a subscribe.
 const listOf = async (host: RunningHost) => {
   const head = await askHost(host, (client) => client.OpenList().pipe(Stream.runHead));
   return head._tag === "Some" && head.value._tag === "WholeList" ? head.value.projects : [];
@@ -370,7 +355,6 @@ const openProjectIn = (window: FrameLocator) =>
 const sidebarIn = (window: FrameLocator) =>
   window.getByRole("navigation", { name: text("frame.sidebar") });
 
-// The control in the sidebar that starts a new Session in the Project of that folder's name.
 const newSessionIn = (window: FrameLocator, project: string) =>
   sidebarIn(window).getByRole("button", { name: text("frame.newSessionIn", { project }) });
 
@@ -511,7 +495,6 @@ describe("the Window", () => {
 const messageBoxIn = (window: FrameLocator) =>
   window.getByRole("textbox", { name: text("session.messageBox") });
 
-// The pill of a setting in the message box, by the setting's name, which opens its menu.
 const pickerIn = (window: FrameLocator, option: string) =>
   window.getByRole("button", {
     name: new RegExp(`^${text("session.option.picked", { option, value: "" })}`, "u"),
@@ -519,24 +502,17 @@ const pickerIn = (window: FrameLocator, option: string) =>
 
 const permissionModeIn = (window: FrameLocator) => pickerIn(window, text("session.permissionMode"));
 
-// What the pill of a setting is named once that value is picked.
 const pickedIn = (option: string, value: string) =>
   text("session.option.picked", { option, value });
 
-// What the Permission Mode's pill is named with that mode picked.
 const modePicked = (mode: PermissionMode) =>
   pickedIn(text("session.permissionMode"), text(`session.permissionMode.${mode}`));
 
-// Picks a value in the menu that a setting's pill opens.
 const pickIn = async (window: FrameLocator, picker: Locator, value: string) => {
   await picker.click();
   await window.getByRole("menuitemradio", { name: value, exact: true }).click();
 };
 
-/**
- * The entries of the menu that a setting's pill opens, in their order, each with its name,
- * whether it is greyed out and why; the menu closes again.
- */
 const entriesIn = async (all: (selector: string) => ReadonlyArray<Element>, picker: Locator) => {
   await picker.click();
   await expect.poll(() => all("[role=menuitemradio]").length).toBeGreaterThan(0);
@@ -572,7 +548,6 @@ const sendIn = async (window: FrameLocator, text: string) => {
 const sessionIdIn = (address: string) =>
   SessionId.make(new URLSearchParams(address).get("session") ?? "");
 
-// The Session as the Host saved it.
 const savedSession = async (host: RunningHost, sessionId: SessionId) => {
   const head = await askHost(host, (client) =>
     client.OpenSession({ sessionId }).pipe(Stream.runHead),
@@ -583,11 +558,6 @@ const savedSession = async (host: RunningHost, sessionId: SessionId) => {
 const answerOf = (items: ReadonlyArray<SessionItem>) =>
   items.find((item) => item.content._tag === "AnswerText");
 
-/**
- * A Window with a new Session open in the Project for `app`, on a Host of its own. The Session
- * is set to the mode the recording was made in, as another Client sets it, so that the
- * recording plays.
- */
 const sessionInWindow = async (options?: HostOptions, height?: number) => {
   const host = await startHost(options);
   const opened = openWindow("", height);
@@ -604,10 +574,7 @@ const sessionInWindow = async (options?: HostOptions, height?: number) => {
 
 type SavedSession = NonNullable<Awaited<ReturnType<typeof savedSession>>>;
 
-/**
- * Sets a Session to the mode the recording was made in, as another Client sets it, so that
- * the recording plays, and waits until the Window shows it so.
- */
+/** Sets a Session to the mode the recording was made in, as another Client sets it, so it plays. */
 const setAsRecorded = async (
   host: RunningHost,
   sessionId: SessionId,
@@ -625,10 +592,6 @@ const setAsRecorded = async (
     .toHaveAccessibleName(modePicked(settings.permissionMode));
 };
 
-/**
- * Moves the Host's clock in steps of 100 ms until `done` holds of the Session as saved, and
- * after each step hands the Session as saved to `onStep`.
- */
 const playUntilIn =
   (host: RunningHost, sessionId: () => SessionId) =>
   async (
@@ -648,7 +611,6 @@ const playUntilIn =
     }
   };
 
-// What the Session is set to, with what is declared, as the Host tells it now.
 const settingsTold = async (host: RunningHost, sessionId: SessionId) => {
   const head = await askHost(host, (client) =>
     client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead),
@@ -659,10 +621,6 @@ const settingsTold = async (host: RunningHost, sessionId: SessionId) => {
   return head.value;
 };
 
-/**
- * Moves the Host's clock in steps of 100 ms until the Harness has said what it can be set to
- * and the Host declares its Harness Options, for at most a minute; what the Host tells then.
- */
 const untilDeclared = async (host: RunningHost, sessionId: SessionId) => {
   for (let step = 0; step < 600; step += 1) {
     const told = await settingsTold(host, sessionId);
@@ -680,7 +638,6 @@ const turnEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknow
 const answerArriving = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   answerOf(saved.items)?.closing === null;
 
-/** The answer as the page draws it. */
 const answerIn = (window: FrameLocator) =>
   window
     .getByRole("region", { name: text("session.items") })
@@ -844,7 +801,7 @@ describe("the session view", () => {
 
     await playUntil(turnEnded);
 
-    // The Harness was not signed in: the notice says so, with the command to run.
+    // The Harness was not signed in.
     await expect
       .element(
         regionIn(window).getByText(text("session.notice.notSignedIn", { harness: harness.name })),
@@ -884,8 +841,6 @@ describe("the session view", () => {
     await sendIn(window, task);
 
     await expect.element(stopButtonIn(window)).toBeVisible();
-    // In Send's place while nothing is written, and beside Send, in the message box, once
-    // something is.
     expect(sendButtonIn(window).query()).toBeNull();
     await messageBoxIn(window).fill(next);
     const buttonNamed = (name: string) =>
@@ -960,7 +915,6 @@ const userMessagesIn = (saved: { readonly items: ReadonlyArray<SessionItem> } | 
 const allTurnsEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
   saved.turns.length > 0 && saved.turns.every((turn) => turn.end !== null);
 
-/** The Harness of the Host, as its Harness Adapter describes it. */
 const harnessOf = async (host: RunningHost) => {
   const { harness } = await askHost(host, (client) => client.DescribeHost());
   if (harness === null) {
@@ -977,7 +931,6 @@ const requestCardIn = (window: FrameLocator) =>
 const buttonIn = (window: FrameLocator, name: Parameters<typeof text>[0]) =>
   window.getByRole("button", { name: text(name), exact: true });
 
-/** Denies, in the page, the Harness Request the page shows, as the user does, when it shows one. */
 const denyingIn = (window: FrameLocator) => async () => {
   const deny = buttonIn(window, "session.request.deny").query();
   if (deny !== null && !deny.hasAttribute("disabled")) {
@@ -988,7 +941,6 @@ const denyingIn = (window: FrameLocator) => async () => {
 const turnIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.items") });
 
-// The line of a running Turn: that it works, then for how long.
 const workingLineIn = (window: FrameLocator) =>
   turnIn(window).getByText(
     new RegExp(
@@ -997,7 +949,6 @@ const workingLineIn = (window: FrameLocator) =>
     ),
   );
 
-// How long a Turn that has ended worked, as the page says it.
 const workedDurationOf = (turn: Turn | undefined) => {
   const millis =
     turn?.end === null || turn === undefined
@@ -1006,7 +957,6 @@ const workedDurationOf = (turn: Turn | undefined) => {
   return text("duration.seconds", { seconds: String(Math.round(millis / 1000)) });
 };
 
-// The line of a Turn that has ended, as the page draws it for the Turn as saved.
 const workedLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }) =>
   text("session.workedFor", { duration: workedDurationOf(saved.turns[0]) });
 
@@ -1192,7 +1142,6 @@ describe("the answer in the session view", () => {
       }
     };
 
-    // While text streams, after each saved step the list shows its end.
     let followed = 0;
     await playUntil(
       (saved) => answerArriving(saved) && scrolls() && followed >= 2,
@@ -1213,7 +1162,6 @@ describe("the answer in the session view", () => {
     const again = shownHeight();
     await playUntil((saved) => shownHeight() > again || turnEnded(saved));
 
-    // It grew after the user was back at the end, and the list moved to the new end.
     expect(shownHeight()).toBeGreaterThan(again);
     await expect.poll(atEnd).toBe(true);
   });
@@ -1228,7 +1176,7 @@ describe("the answer in the session view", () => {
     await playUntil(answerArriving);
     await stopButtonIn(window).click();
     await playUntil(turnEnded);
-    // The answer, one number a line, is taller than the list; near its end no button leads back.
+    // The answer, one number a line, is taller than the list.
     await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(300);
     expect(latest.query()).toBeNull();
 
@@ -1270,15 +1218,12 @@ describe("the answer in the session view", () => {
   });
 });
 
-// How far a scrolling list stands from its end.
 const fromTheEndOf = (scroller: HTMLElement | undefined) =>
   scroller === undefined ? 0 : scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
-// How far a scrolling list scrolls from its top to its end.
 const scrollRangeOf = (scroller: HTMLElement | undefined) =>
   scroller === undefined ? 0 : scroller.scrollHeight - scroller.clientHeight;
 
-// Scrolls a list as the user does.
 const scrollListTo = (scroller: HTMLElement | undefined, top: number) => {
   if (scroller !== undefined) {
     scroller.scrollTop = top;
@@ -1312,7 +1257,6 @@ describe("a Harness Request in the session view", () => {
     // Nothing goes on while the request waits.
     const waiting = await playUntil(requestWaiting);
     expect(turnEnded(waiting)).toBe(false);
-    // The tool call's row says that it waits for the user, and the request is no row of its own.
     const asked = toolCallIn(waiting.items, "Write");
     await expect.poll(() => rows().find((row) => row.id === asked?.id)?.state).toBe("waiting");
     expect(rows().find((row) => row.id === asked?.id)?.text).toContain(
@@ -1329,7 +1273,6 @@ describe("a Harness Request in the session view", () => {
     expect(write?.closing).toBe("completed");
     await window.getByRole("button", { name: workedLineFor(finished) }).click();
     await expect.poll(() => rows().find((row) => row.id === write?.id)?.state).toBe("completed");
-    // The answered permission is not drawn: its tool call shows what happened.
     expect(rows().filter((row) => row.kind === "HarnessRequest")).toEqual([]);
   });
 
@@ -1384,7 +1327,6 @@ describe("a Harness Request in the session view", () => {
     await expect.poll(() => rows().find((row) => row.id === asked)?.visible).toBe(true);
     expect(rows().find((row) => row.id === asked)).toMatchObject({ state: "unfinished" });
     expect(rows().find((row) => row.id === asked)?.text).toContain(text("session.tool.unfinished"));
-    // The request is no row of its own beside its tool call.
     expect(rows().filter((row) => row.kind === "HarnessRequest")).toEqual([]);
   });
 
@@ -1451,7 +1393,6 @@ describe("a Harness Request in the session view", () => {
       .element(card.getByText(text("session.subagent", { task: "Write a.txt file" })))
       .toBeVisible();
     await expect.element(card.getByText("/scratch/work/a.txt", { exact: true })).toBeVisible();
-    // The card says that another waits after it.
     await expect
       .element(card.getByText(text("session.request.position", { position: "1", count: "2" })))
       .toBeVisible();
@@ -1531,14 +1472,11 @@ describe("questions and plan approvals in the session view", () => {
     await expect.element(numbered("1")).toBeVisible();
     await expect.element(questionIn("Which drink would you like?")).toBeVisible();
     await expect.element(card.getByText("A cup of tea")).toBeVisible();
-    // The other questions wait for their turn.
     expect(questionIn("Which snacks would you like?").query()).toBeNull();
     expect(buttonIn(window, "session.request.previous").query()).toBeNull();
     expect(buttonIn(window, "session.request.sendAnswers").query()).toBeNull();
     const next = buttonIn(window, "session.request.next");
-    // The options of a question that still wants an answer it was asked for.
     const marked = () => all("[data-slot=choice][data-invalid]").length;
-    // Next without an answer stays on the question, and marks its options.
     await next.click();
     await expect.element(numbered("1")).toBeVisible();
     await expect.poll(marked).toBe(2);
@@ -1551,8 +1489,6 @@ describe("questions and plan approvals in the session view", () => {
     await next.click();
     await expect.element(numbered("2")).toBeVisible();
     await expect.element(card.getByText("A slice of cake")).toBeVisible();
-    // A question that allows one option offers it as one choice of a group, one that allows
-    // several as boxes to tick.
     await expect.element(optionIn(window, "Biscuits", "checkbox")).toBeVisible();
     await optionIn(window, "Biscuits", "checkbox").click();
     await optionIn(window, "Fruit", "checkbox").click();
@@ -1563,7 +1499,6 @@ describe("questions and plan approvals in the session view", () => {
     await expect.element(numbered("3")).toBeVisible();
     const send = buttonIn(window, "session.request.sendAnswers");
     await optionIn(window, "Mug", "radio").click();
-    // An own answer takes the place of the option picked.
     await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
     await expect.element(optionIn(window, "Mug", "radio")).not.toBeChecked();
     // Previous goes back with the answers given kept; words of whitespace alone are no answer.
@@ -1594,7 +1529,6 @@ describe("questions and plan approvals in the session view", () => {
         ),
       )
       .toBeVisible();
-    // The question stays in the conversation with the answers given, outside the folded work.
     const decision = decisionIn(
       window,
       text("session.request.questions", { headers: "Drink, Snacks, Cup" }),
@@ -1607,7 +1541,6 @@ describe("questions and plan approvals in the session view", () => {
         }),
       )
       .toBeVisible();
-    // Each question shows the options it offered, the ones picked ticked, or the own answer.
     await expect
       .poll(() =>
         all("[data-chosen]")
@@ -1671,14 +1604,12 @@ describe("questions and plan approvals in the session view", () => {
     await expect
       .element(card.getByRole("heading", { name: text("session.request.approvePlan") }))
       .toBeVisible();
-    // The plan's Markdown is drawn: its headings are headings, its code is code.
     await expect.element(card.getByRole("heading", { name: "Steps" })).toBeVisible();
     await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
     expect(card.element().textContent).not.toContain("## Steps");
 
     await buttonIn(window, "session.request.approve").click();
 
-    // The request closes and the message box comes back with Plan off, while the Turn goes on.
     await expect.poll(() => requestCardIn(window).query()).toBeNull();
     await expect.element(planSwitchIn(window)).not.toBeChecked();
     const finished = await playUntil(turnEnded);
@@ -1758,7 +1689,6 @@ const conversationGone = "conversation-gone";
 const resetsAt = Date.UTC(2026, 11, 27, 6);
 const hour = 60 * 60 * 1000;
 
-/** The notices the page shows, each with what stopped its Turn and its paragraphs. */
 const noticesIn = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("[data-stop-reason]").map((notice) => ({
     stop: notice.getAttribute("data-stop-reason"),
@@ -1788,7 +1718,6 @@ describe("the notices of a Turn that a known reason stopped", () => {
         },
       ]);
     expect(regionIn(window).getByText(text("session.turn.failedWithoutWords")).query()).toBeNull();
-    // What stopped the Turn is there after a reload and after the Host started again.
     const shown = noticesIn(all);
     const hostId = await hostIdOf(host);
     await commands.stopHost(host.url);
@@ -1869,7 +1798,6 @@ describe("the notices of a Turn that a known reason stopped", () => {
     expect(address()).toBe(addressOf(await hostIdOf(host), projects[0]?.sessions[1] ?? ""));
     await expect.element(messageBoxIn(window)).toBeVisible();
     expect(noticesIn(all)).toEqual([]);
-    // The old Session stays as it was, readable.
     const reopened = openWindow(oldAddress);
     await expect.element(regionIn(reopened.window).getByText("ok", { exact: true })).toBeVisible();
     await expect.poll(() => noticesIn(reopened.all)).toEqual([notice, notice]);
@@ -1877,7 +1805,6 @@ describe("the notices of a Turn that a known reason stopped", () => {
   });
 });
 
-// The Permission Modes, as the picker offers them, and their names in the interface.
 const permissionModes = ["askForApproval", "acceptEdits", "approveForMe", "fullAccess"] as const;
 
 const settingsOfSession = async (host: RunningHost, sessionId: SessionId) => {
@@ -1951,7 +1878,6 @@ describe("the Permission Mode and Plan in the message box", () => {
     await expect.element(planSwitchIn(window)).toBeDisabled();
     await expect.element(permissionModeIn(window)).toHaveAccessibleDescription(reason);
     await expect.element(planSwitchIn(window)).toHaveAccessibleDescription(reason);
-    // Reaching for a greyed-out control says why above the message box.
     expect(window.getByText(reason).query()).toBeNull();
     await planSwitchIn(window).click({ force: true });
     await expect.element(window.getByRole("status")).toHaveTextContent(reason);
@@ -2004,21 +1930,17 @@ const modelIn = (window: FrameLocator) => pickerIn(window, text("session.model")
 
 const thinkingLevelIn = (window: FrameLocator) => pickerIn(window, text("session.thinkingLevel"));
 
-// What the Model's and the thinking level's pills are named with that value picked.
 const modelPicked = (value: string) => pickedIn(text("session.model"), value);
 const levelPicked = (value: string) => pickedIn(text("session.thinkingLevel"), value);
 
-// The names the menu of a setting's pill offers, in their order.
 const offeredIn = async (all: (selector: string) => ReadonlyArray<Element>, picker: Locator) =>
   (await entriesIn(all, picker)).map(({ name }) => name);
 
-// The names of the values the Host declares for a Harness Option, in their order.
 const declaredNames = (
   told: Awaited<ReturnType<typeof settingsTold>>,
   option: "model" | "thinkingLevel",
 ) => told.declared.options.find(({ id }) => id === option)?.values.map(({ name }) => name) ?? [];
 
-// The interface's own words for the thinking levels Harnesses share, by their id.
 const levelWords: Readonly<Record<string, string>> = {
   low: text("session.thinkingLevel.low"),
   medium: text("session.thinkingLevel.medium"),
@@ -2034,7 +1956,6 @@ const shownLevels = (told: Awaited<ReturnType<typeof settingsTold>>) =>
     .find(({ id }) => id === "thinkingLevel")
     ?.values.map(({ id, name }) => levelWords[id] ?? name) ?? [];
 
-// The name the Host declares for a value of a Harness Option.
 const nameOf = (
   told: Awaited<ReturnType<typeof settingsTold>>,
   option: "model" | "thinkingLevel",
@@ -2059,7 +1980,6 @@ describe("the Model and the thinking level in the message box", () => {
     const onDefault = text("session.option.default");
     await expect.element(modelIn(window)).toHaveAccessibleName(modelPicked(onDefault));
     await expect.element(thinkingLevelIn(window)).toHaveAccessibleName(levelPicked(onDefault));
-    // While Default is picked, each pill shows its setting's name.
     await expect
       .element(modelIn(window))
       .toHaveTextContent(text("session.option.defaultOf", { option: text("session.model") }));
@@ -2077,9 +1997,6 @@ describe("the Model and the thinking level in the message box", () => {
     expect(declaredNames(told, "model").length).toBeGreaterThan(1);
   });
 
-  // A Model without thinking levels has no thinking level picker, and the level picked before
-  // goes back to Default; "Approve for me" is greyed out with the reason for a Model that does
-  // not report that it can run it.
   it('offers the thinking levels of the picked Model, and greys out "Approve for me" for a Model that cannot run it', async () => {
     const host = await startHost({ recording: pickedModel });
     const { address, all, window } = openWindow();
@@ -2094,7 +2011,6 @@ describe("the Model and the thinking level in the message box", () => {
     const { picks } = await commands.recordedSettings(pickedModel);
     const withoutLevels = picks["model"] ?? "";
     const withoutLevelsName = nameOf(told, "model", withoutLevels);
-    // "Approve for me" as the Permission Mode's menu offers it.
     const approveForMe = async () =>
       (await entriesIn(all, permissionModeIn(window))).find(
         ({ name }) => name === text("session.permissionMode.approveForMe"),
@@ -2199,14 +2115,12 @@ const messageNotTaken = "message-not-taken";
 const toolRunning = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   saved.items.some((item) => item.content._tag === "ToolCall" && item.closing === null);
 
-// The bubble of the user's message with that id, as the Window's page draws it.
 const bubbleOf = (id: string | undefined) =>
   document
     .querySelector<HTMLIFrameElement>("[data-testid=window]")
     ?.contentDocument?.querySelector<HTMLElement>(`[data-align=end][data-item-id="${id ?? ""}"]`) ??
   undefined;
 
-// Whether the Turn that holds the bubble of that message runs or has ended, as drawn.
 const turnStateAround = (id: string | undefined) =>
   bubbleOf(id)?.closest("[data-turn]")?.getAttribute("data-state");
 
@@ -2232,7 +2146,6 @@ describe("a message sent into a running Turn", () => {
     expect(saved).toHaveLength(2);
     const sentInto = saved[1];
     expect(sentInto?.turnId).toBe(running.turns[0]?.id);
-    // Where it was sent: in the running Turn, after the tool call that ran.
     await expect.poll(() => bubbleOf(sentInto?.id)?.dataset["state"]).toBe("saved");
     const toolRow = all(`[data-item-id="${tool?.id ?? ""}"]`)[0];
     expect(turnStateAround(sentInto?.id)).toBe("running");
@@ -2312,7 +2225,6 @@ const foldersOwnCommand = "scratch-greeting";
 const slashMenuIn = (window: FrameLocator) =>
   window.getByRole("listbox", { name: text("session.slashCommands") });
 
-// The names the menu lists, in its order, and the one that is active.
 const menuRowsIn = (all: (selector: string) => ReadonlyArray<Element>) => {
   const rows = all("[role=option]");
   return {
@@ -2321,10 +2233,6 @@ const menuRowsIn = (all: (selector: string) => ReadonlyArray<Element>) => {
   };
 };
 
-/**
- * A Window with a new Session open in a folder whose Claude Code declares Slash Commands, once
- * the Host told what the Harness declares there; with what it told.
- */
 const sessionWithSlashCommands = async () => {
   const opened = await sessionInWindow({ recording: slashCommands });
   const told = await untilDeclared(opened.host, opened.sessionId());
@@ -2349,7 +2257,6 @@ const menuEndsAbove = (all: (selector: string) => ReadonlyArray<Element>, above:
   );
 };
 
-// The names of the declared commands whose description holds `word` and whose names do not.
 const onlyDescriptionsHold = (
   commands: ReadonlyArray<{
     readonly name: string;
@@ -2709,10 +2616,6 @@ describe("the Harness's own commands in the session view", () => {
   });
 });
 
-/**
- * The Projects the sidebar shows, in its order: each by its folder's name, with the full path
- * on hover, and the ids of its Sessions in their order.
- */
 const sidebarOf = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("[data-project]").map((project) => {
     const label = project.querySelector("span");
@@ -2725,7 +2628,6 @@ const sidebarOf = (all: (selector: string) => ReadonlyArray<Element>) =>
     };
   });
 
-// A Session's row in the sidebar: its title and whether it is marked as open.
 const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: string) => {
   const row = all(`[data-session="${sessionId}"]`)[0];
   return row === undefined
@@ -2741,12 +2643,9 @@ const rowIn = (all: (selector: string) => ReadonlyArray<Element>, sessionId: str
 const titleCall = "title-call";
 const madeTitle = "Cat Who Learned to Bake Bread";
 
-// The open Session's title above the main area.
 const headIn = (window: FrameLocator) =>
   window.getByRole("banner").getByRole("heading", { level: 1 });
 
-// The first message cut short, as a title: its whitespace collapsed, cut to 50 characters
-// with an ellipsis.
 const cutShort = (message: string) => {
   const collapsed = message.replaceAll(/\s+/gu, " ").trim();
   return collapsed.length <= 50 ? collapsed : `${collapsed.slice(0, 50).trimEnd()}…`;
@@ -2932,11 +2831,9 @@ describe("the sidebar", () => {
   });
 });
 
-// The link of the one Session of the Project of that folder's name, in the sidebar.
 const rowOfProject = (window: FrameLocator, project: string) =>
   sidebarIn(window).getByRole("list", { name: project }).getByRole("link");
 
-// The mark of the one Session of that Project, by its text for a screen reader.
 const markOfProject = (
   window: FrameLocator,
   project: string,
@@ -2947,8 +2844,6 @@ const markOfProject = (
     | "frame.mark.finishedUnread",
 ) => rowOfProject(window, project).getByRole("img", { name: text(mark), exact: true });
 
-// The marks the sidebar shows, by the id of their Session: each mark's kind, its text for a
-// screen reader and its text on hover.
 const marksOf = (all: (selector: string) => ReadonlyArray<Element>) => {
   const marks: Record<string, ReadonlyArray<string | null | undefined>> = {};
   for (const row of all("[data-session]")) {
@@ -2964,11 +2859,6 @@ const marksOf = (all: (selector: string) => ReadonlyArray<Element>) => {
   return marks;
 };
 
-/**
- * A Window with a Session open in the Project for `app` and set as recorded, and a second
- * Session started by picking the folder `site` in the sidebar and set as recorded, which is
- * open then.
- */
 const twoSessionsInWindow = async (options?: HostOptions) => {
   const opened = await sessionInWindow(options);
   const inApp = opened.sessionId();
@@ -2982,7 +2872,6 @@ const twoSessionsInWindow = async (options?: HostOptions) => {
   return { ...opened, inApp, inSite };
 };
 
-// Opens the one Session of the Project from the sidebar and waits until it is open.
 const switchTo = async (window: FrameLocator, project: string) => {
   await rowOfProject(window, project).click();
   await expect.element(openProjectIn(window)).toHaveTextContent(project);
@@ -2995,8 +2884,7 @@ const textOfAnswer = (items: ReadonlyArray<SessionItem>) => {
 
 const itemIdsOf = (saved: SavedSession | undefined) => saved?.items.map((item) => item.id);
 
-// Starts a Session in each folder, in that order, each a second after the one before, so that
-// the last has the newest activity.
+// Each a second after the one before, so that the last has the newest activity.
 const startSessionsInTurn = async (host: RunningHost, folders: ReadonlyArray<string>) => {
   const started = [];
   for (const folder of folders) {
@@ -3063,7 +2951,6 @@ describe("the Window at start", () => {
     const first = openWindow();
     await expect.element(openProjectIn(first.window)).toHaveTextContent("site");
     await switchTo(first.window, "app");
-    // An address that names a Session the list does not hold.
     const unknown = openWindow(addressOf(hostId, "a-session-of-no-list"));
     await expect.element(openProjectIn(unknown.window)).toHaveTextContent("app");
     expect(unknown.address()).toBe(addressOf(hostId, older?.id ?? ""));
@@ -3267,7 +3154,6 @@ describe("several Sessions at once", () => {
   });
 });
 
-// Renames a Session as another Client does, and waits until the Window's row shows it.
 const renamedByHost = async (
   host: RunningHost,
   all: (selector: string) => ReadonlyArray<Element>,
@@ -3278,15 +3164,12 @@ const renamedByHost = async (
   await expect.poll(() => rowIn(all, sessionId)?.title).toBe(title);
 };
 
-// The row's link of a Session by its title in the sidebar.
 const rowNamed = (window: FrameLocator, title: string) =>
   sidebarIn(window).getByRole("link", { name: title, exact: true });
 
-// The edit field for a Session's title in its row.
 const titleFieldIn = (window: FrameLocator, title: string) =>
   sidebarIn(window).getByRole("textbox", { name: text("frame.renameField", { session: title }) });
 
-// Chooses Rename in the menu of the Session's row.
 const renameInMenu = async (window: FrameLocator, title: string) => {
   await sidebarIn(window)
     .getByRole("button", { name: text("frame.sessionMenu", { session: title }) })
@@ -3294,7 +3177,6 @@ const renameInMenu = async (window: FrameLocator, title: string) => {
   await window.getByRole("menuitem", { name: text("frame.rename") }).click();
 };
 
-// The title the Host holds for the Session.
 const titleAtHost = async (host: RunningHost, sessionId: SessionId) =>
   (await listOf(host)).flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
     ?.title;
@@ -3423,7 +3305,6 @@ describe("renaming a Session", () => {
   });
 });
 
-// Chooses Delete in the menu of the Session's row; the question it asks.
 const deleteInMenu = async (window: FrameLocator, title: string) => {
   await sidebarIn(window)
     .getByRole("button", { name: text("frame.sessionMenu", { session: title }) })
@@ -3436,17 +3317,15 @@ const deleteInMenu = async (window: FrameLocator, title: string) => {
   return question;
 };
 
-// Answers the question with Delete.
 const confirmDelete = (question: ReturnType<FrameLocator["getByRole"]>) =>
   question.getByRole("button", { name: text("frame.deleteConfirm") }).click();
 
-// Whether the Host's list holds the Session.
 const hostHolds = async (host: RunningHost, sessionId: string) =>
   (await listOf(host)).some(({ sessions }) => sessions.some((row) => row.id === sessionId));
 
 /**
  * Moves the Host's clock in steps of 100 ms until the sidebar shows the Session's row no
- * more, as when its delete waits for its Turn to stop, for at most a minute on the clock.
+ * more, as when its delete waits for its Turn to stop.
  */
 const untilRowGone = async (
   host: RunningHost,
@@ -3462,7 +3341,6 @@ const untilRowGone = async (
   }
 };
 
-// The sentence of the main area with Projects and no open Session.
 const noSessionOpenIn = (window: FrameLocator) =>
   window.getByRole("main", { name: text("frame.mainArea") }).getByText(text("frame.noSessionOpen"));
 
@@ -3648,7 +3526,6 @@ describe("deleting a Session", () => {
   });
 });
 
-// Whether the Host keeps the Session as seen at or after the end of its newest Turn that ended.
 const seenAfterEnd = async (host: RunningHost, sessionId: SessionId) => {
   const row = (await listOf(host))
     .flatMap((project) => project.sessions)
@@ -3661,7 +3538,6 @@ const seenAfterEnd = async (host: RunningHost, sessionId: SessionId) => {
   );
 };
 
-// A mark as the sidebar shows it: its kind, its text for a screen reader and on hover.
 const shownMark = (mark: "failed" | "finishedUnread") => {
   const said = text(mark === "failed" ? "frame.mark.failed" : "frame.mark.finishedUnread");
   return [mark, said, said];
@@ -3819,8 +3695,6 @@ describe("the marks finished and unread and failed", () => {
 // The notifications the page asked for, without their tags, which only the page reads.
 const notificationsAsked = () => shell.notifications.map(({ body, title }) => ({ title, body }));
 
-// The notification asked for a Turn of the Session that ended, or a Harness Request of it
-// that opened: the Session's title as the Host holds it, and the Project's folder's name.
 const notificationOf = async (
   host: RunningHost,
   sessionId: SessionId,
@@ -3829,10 +3703,8 @@ const notificationOf = async (
 ) => ({ title: await titleAtHost(host, sessionId), body: text(what, { project }) });
 
 /**
- * Starts a Session in the Project for the folder as another Client does, sends it the
- * recording's message and plays its Turn until `until` holds, by default to its end: a Turn
- * the Window sees while no Session of it is open, and whose notification comes after every
- * one asked for before.
+ * A Turn the Window sees while no Session of it is open, and whose notification comes after
+ * every one asked for before.
  */
 const turnElsewhere = async (
   host: RunningHost,
@@ -4058,22 +3930,17 @@ describe("system notifications", () => {
   });
 });
 
-// The switch for notifications in the sidebar.
 const notificationsSwitchIn = (window: FrameLocator) =>
   sidebarIn(window).getByRole("switch", { name: text("frame.notifications") });
 
-// Whether the Host has notifications on, as it tells DM Bench's own settings at a subscribe.
 const notificationsAtHost = async (host: RunningHost) => {
   const head = await askHost(host, (client) => client.OpenBenchSettings().pipe(Stream.runHead));
   return head._tag === "Some" ? head.value.notifications : undefined;
 };
 
-// Switches notifications as another Client does.
 const switchedByHost = (host: RunningHost, notifications: boolean) =>
   askHost(host, (client) => client.ChangeBenchSettings({ notifications }));
 
-// Whether the switch shows notifications on, with the words that name its state for a screen
-// reader and on hover.
 const expectSwitchShows = async (window: FrameLocator, on: boolean) => {
   const said = text(on ? "frame.notifications.on" : "frame.notifications.off");
   const shown = notificationsSwitchIn(window);
@@ -4264,11 +4131,6 @@ describe("the switch for notifications", () => {
   });
 });
 
-/**
- * A Window with a Session open in a Project for a new repository holding `files`, whose Turn
- * of the recording changes the files as `changes` says once its first Snapshot is taken, and
- * plays on until the list of its changes is saved.
- */
 const turnChangingFiles = async (
   files: Readonly<Record<string, string>>,
   changes: FileChanges,
@@ -4292,7 +4154,6 @@ const turnChangingFiles = async (
 const changesCardIn = (window: FrameLocator, files: string | RegExp) =>
   window.getByRole("region", { name: files });
 
-/** The rows of the card whose head names `files`, each as its text. */
 const fileRowsOf = (all: (selector: string) => ReadonlyArray<Element>, files: string) =>
   all(`section[aria-label="${files}"] li`).map((row) => row.textContent);
 
@@ -4421,20 +4282,17 @@ describe("the card of the files a Turn changed", () => {
 const panelIn = (window: FrameLocator) =>
   window.getByRole("complementary", { name: text("session.changes.panel") });
 
-/** Each part of the open diff panel: its file and whether it is open. */
 const panelPartsOf = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("aside [data-file]").map(
     (part) =>
       `${part.getAttribute("data-file")} ${part.querySelector("button")?.getAttribute("aria-expanded")}`,
   );
 
-/** The lines a part of the panel draws, each with its number and sign. */
 const panelLinesOf = (all: (selector: string) => ReadonlyArray<Element>, path: string) =>
   all(`aside [data-file="${path}"] [data-slot=diff-line]`).map((line) =>
     line.textContent.replaceAll(/\s+/gu, " ").trim(),
   );
 
-/** Where an element's top and bottom stand in its page. */
 const edges = (element: Element | null | undefined) => {
   const box = element?.getBoundingClientRect();
   return [box?.top, box?.bottom];
@@ -4581,7 +4439,6 @@ describe("the diff panel", () => {
   });
 });
 
-// The "Changes" control at the right end of the Session's head.
 const changesControlIn = (window: FrameLocator) =>
   window.getByRole("button", { name: text("session.changes.panel"), exact: true });
 
@@ -4601,10 +4458,6 @@ const turnLabels = [
 // The recording of two Turns, each answering its own message.
 const secondTurn = "second-turn";
 
-/**
- * A Session in a repository whose first Turn changes `a.txt` and whose second changes `b.txt`
- * and `c.txt`, both played until their lists are saved.
- */
 const twoTurnsChangingFiles = async ({ width = "100%" } = {}) => {
   const folder = await commands.makeRepository({ "a.txt": "a\n" });
   const host = await startHost({ recording: secondTurn });
@@ -4635,7 +4488,6 @@ describe("the Changes control and the pick of Turns", () => {
     const control = changesControlIn(window);
     await expect.element(control).toBeEnabled();
     await expect.element(control).toHaveAttribute("aria-pressed", "false");
-    // It stands in the Session's head, at its right end.
     await expect
       .poll(() => {
         const box = control.element().getBoundingClientRect();
@@ -4679,7 +4531,6 @@ describe("the Changes control and the pick of Turns", () => {
 
     const reason = text("session.changes.noRepository");
     await expect.element(changesControlIn(window)).toHaveAccessibleDescription(reason);
-    // It takes the focus and the pointer, which show its title, and does nothing on a click.
     await expect.element(changesControlIn(window)).toHaveAttribute("aria-disabled", "true");
     await expect.element(changesControlIn(window)).toHaveAttribute("title", reason);
     const control = changesControlIn(window).element();
@@ -4689,7 +4540,6 @@ describe("the Changes control and the pick of Turns", () => {
     };
     const resting = lookOf();
     await userEvent.hover(changesControlIn(window));
-    // Under the pointer it looks as it did, and nothing moves it there.
     await expect
       .poll(() => ({
         hovered: control.matches(":hover"),
@@ -4697,7 +4547,6 @@ describe("the Changes control and the pick of Turns", () => {
         look: lookOf(),
       }))
       .toEqual({ hovered: true, moving: 0, look: resting });
-    // Held down under the pointer it stays where it was.
     const top = control.getBoundingClientRect().top;
     await userEvent.pointer({ target: changesControlIn(window), keys: "[MouseLeft>]" });
     try {
@@ -4712,7 +4561,6 @@ describe("the Changes control and the pick of Turns", () => {
       await userEvent.pointer("[/MouseLeft]");
     }
     await expect.poll(() => sheetIn(window).query() ?? panelIn(window).query()).toBeNull();
-    // Tab reaches it from the control before it.
     control.focus();
     await userEvent.tab({ shift: true });
     await expect.element(changesControlIn(window)).not.toHaveFocus();
@@ -4771,7 +4619,9 @@ describe("the Changes control and the pick of Turns", () => {
     page.head.append(probe);
     probe.remove();
     await expect.poll(() => shell.refused).toEqual(["style-src-elem enforce"]);
+    expect(shell.styleElements).toBe(1);
     shell.refused.length = 0;
+    shell.styleElements = 0;
     await changesControlIn(window).click();
 
     await turnPickIn(window).click();
@@ -4929,7 +4779,6 @@ describe("the fault boundaries", () => {
 // it runs, its end, and the Turn the Harness then starts by itself.
 const backgroundCommand = "background-command-finished";
 
-/** The Background Tasks the page draws, each with its state, its text and whether it is seen. */
 const taskRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("[data-kind=BackgroundTask]").map((element) => ({
     state: element.getAttribute("data-state"),
@@ -4941,7 +4790,6 @@ const taskRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
 const backgroundTaskIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   saved.items.find((item) => item.content._tag === "BackgroundTask");
 
-// The line a Turn the Harness started folds behind, for the Turn at that place.
 const reportedBackLineFor = (saved: { readonly turns: ReadonlyArray<Turn> }, place: number) =>
   text("session.reportedBack.command", { duration: workedDurationOf(saved.turns[place]) });
 
@@ -5080,7 +4928,7 @@ const tasksDockLineIn = (window: FrameLocator) => tasksDockIn(window).getByRole(
 
 /**
  * The rows of the opened list of Background Tasks, each as its state and the texts it shows
- * after its icon: the title, the kind, how long it has run, and Stop or Stopping….
+ * after its icon.
  */
 const tasksListedIn = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("[data-background-task]").map((row) =>
@@ -5093,12 +4941,7 @@ const tasksListedIn = (all: (selector: string) => ReadonlyArray<Element>) =>
 const openTasksIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   saved.items.filter((item) => item.content._tag === "BackgroundTask" && item.closing === null);
 
-/**
- * Plays the recording of the stopped tasks in the page through its three Turns: the first,
- * whose Write the user allows; the second, sent once the Permission Mode was set to Full access
- * in the page while the commands run; and the third, stopped with the message box's Stop as it
- * begins. Both commands run on.
- */
+/** Plays the recording of the stopped tasks through its three Turns; both commands run on. */
 const throughTheStoppedTurn = async (
   window: FrameLocator,
   playUntil: ReturnType<typeof playUntilIn>,
@@ -5274,20 +5117,17 @@ const dockIn = (window: FrameLocator) =>
 
 const dockLineIn = (window: FrameLocator) => dockIn(window).getByRole("button");
 
-/** The newest todo list as the Host saved it, as the text and status of each todo. */
 const newestTodos = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   saved.items
     .flatMap((item) => (item.content._tag === "TodoList" ? [item.content.todos] : []))
     .at(-1)
     ?.map((todo) => `${todo.text} ${todo.status}`) ?? [];
 
-/** Each todo the page draws inside `selector`, as its status and its text. */
 const todosDrawnIn = (all: (selector: string) => ReadonlyArray<Element>, selector: string) =>
   all(`${selector} [data-todo-status]`).map(
     (todo) => `${todo.getAttribute("data-todo-status")} ${todo.lastElementChild?.textContent}`,
   );
 
-/** What the folded line says of a todo in progress: its mark's word, its text and the count. */
 const inProgress = (todo: string, count: string) =>
   `${text("session.todo.inProgress")}${todo}${count}`;
 
@@ -5628,7 +5468,6 @@ const imageAlone = "image-alone";
 
 type ImageFile = FileHanded & { readonly type: string };
 
-/** The images of the recording's first message, as files the user would pick. */
 const imageFilesOf = async (recording: string): Promise<ReadonlyArray<ImageFile>> =>
   (await commands.recordedImages(recording)).map(({ base64, type }, place) => ({
     name: `picture-${place + 1}.png`,
@@ -5636,7 +5475,6 @@ const imageFilesOf = async (recording: string): Promise<ReadonlyArray<ImageFile>
     bytes: Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
   }));
 
-/** Picks the files in the system's file picker that `+` opens, as the user does. */
 const pickFiles = (view: Window | null, files: ReadonlyArray<ImageFile>) => {
   const picker = view?.document.querySelector<HTMLInputElement>("input[type=file]");
   if (picker === null || picker === undefined) {
@@ -5649,7 +5487,6 @@ const pickFiles = (view: Window | null, files: ReadonlyArray<ImageFile>) => {
 const attachButtonIn = (window: FrameLocator) =>
   window.getByRole("button", { name: text("session.attach") });
 
-/** The thumbnails in the message box, each with its state. */
 const thumbnailsIn = (view: Window | null) =>
   [
     ...(view?.document.querySelectorAll<HTMLElement>(
@@ -5659,7 +5496,7 @@ const thumbnailsIn = (view: Window | null) =>
 
 /**
  * Has the page's requests that store an image wait until the test lets them go, or fail as a
- * Host that cannot be reached; what lets them go.
+ * Host that cannot be reached.
  */
 const holdStoring = (view: Window | null, how: "wait" | "fail") => {
   const letGo = Promise.withResolvers<void>();
@@ -5678,7 +5515,6 @@ const holdStoring = (view: Window | null, how: "wait" | "fail") => {
   return letGo.resolve;
 };
 
-/** The images the page shows with the user's message, each once it is drawn from the Host's bytes. */
 const messageImagesIn = (view: Window | null) =>
   [
     ...(view?.document.querySelectorAll<HTMLImageElement>(
@@ -5857,7 +5693,7 @@ describe("images", () => {
 
 const imageIntoTurn = "image-into-turn";
 
-/** Pastes into the message box as the system's paste does; whether the page took it in place of the paste. */
+/** Whether the page took the paste in place of the browser. */
 const pasteInto = (view: Window | null, data: DataTransfer) => {
   const box = view?.document.querySelector<HTMLTextAreaElement>(
     `textarea[aria-label="${text("session.messageBox")}"]`,
@@ -5875,8 +5711,7 @@ const pasteInto = (view: Window | null, data: DataTransfer) => {
 };
 
 /**
- * Drags the files over the element and drops them there, as a drag from the Finder does;
- * whether the page let the drop happen there, and whether it took the drop in place of opening
+ * Whether the page let the drop happen there, and whether it took the drop in place of opening
  * the files.
  */
 const dropOnto = (view: Window | null, target: Element | null | undefined, data: DataTransfer) => {

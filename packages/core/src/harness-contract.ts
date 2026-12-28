@@ -35,7 +35,6 @@ export interface MessageImage {
   readonly bytes: Uint8Array;
 }
 
-/** The user's message that starts a Turn. */
 export interface TurnMessage {
   /** The id of its Session Item, which its Client made. */
   readonly id: SessionItemId;
@@ -115,9 +114,9 @@ interface StopTurn {
 }
 
 /**
- * The user answered an open Harness Request that offers that answer: of the running Turn, or of a
- * Background Task's subagent, which a stop of the Turn leaves open. The Harness goes on as it says
- * (a plan in the Turn's Permission Mode, out of plan mode) and reports it closed with the answer.
+ * The user answered an open Harness Request with an answer it offers: of the running Turn, or of a
+ * Background Task's subagent, which a stop of the Turn leaves open. An approved plan goes on in the
+ * Turn's Permission Mode out of plan mode; the Harness reports the request closed with the answer.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";

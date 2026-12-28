@@ -57,6 +57,7 @@ interface Started {
 
 const running = new Map<string, Started>();
 const throwaway = new Set<string>();
+const hostsOnFolder = new Map<string, number>();
 
 const refuseOtherFolder = (dataFolder: string): void => {
   if (!throwaway.has(dataFolder)) {
@@ -70,6 +71,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
   }
   const dataFolder = options.dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
   throwaway.add(dataFolder);
+  hostsOnFolder.set(dataFolder, (hostsOnFolder.get(dataFolder) ?? 0) + 1);
   const access = options.access ?? randomBytes(24).toString("base64url");
   const recording = options.recording === undefined ? plainTextAnswer : options.recording;
   const started: Started = {
@@ -106,11 +108,12 @@ const advanceClock = async (url: string, millis: number): Promise<void> => {
   await running.get(url)?.runtime.runPromise(TestClock.adjust(millis));
 };
 
-const stop = async ({ runtime, scope }: Started) => {
+const stop = async ({ dataFolder, runtime, scope }: Started) => {
   try {
     await runtime.runPromise(Scope.close(scope, Exit.void));
   } finally {
     await runtime.dispose();
+    hostsOnFolder.set(dataFolder, (hostsOnFolder.get(dataFolder) ?? 1) - 1);
   }
 };
 
@@ -133,7 +136,7 @@ const endHosts = async (): Promise<void> => {
 
 const refuseOtherOrRunningFolder = (dataFolder: string): void => {
   refuseOtherFolder(dataFolder);
-  if ([...running.values()].some((started) => started.dataFolder === dataFolder)) {
+  if ((hostsOnFolder.get(dataFolder) ?? 0) > 0) {
     throw new Error(`A Host still runs on ${dataFolder}.`);
   }
 };
