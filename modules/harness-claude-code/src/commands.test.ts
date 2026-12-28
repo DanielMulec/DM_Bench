@@ -15,6 +15,7 @@ import type { AgentSdk } from "./host.ts";
 import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
+import { withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -30,7 +31,7 @@ const connectedOn = (sdk: AgentSdk) =>
       dataFolder: yield* throwawayDataFolder,
       port: 0,
       access,
-      modules: [claudeCodeAdapter({ sdk })],
+      modules: [withoutTrust(claudeCodeAdapter({ sdk }))],
     });
     return yield* TestClock.withLive(connectToHost({ url: host.url, access }));
   });

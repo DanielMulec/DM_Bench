@@ -21,6 +21,7 @@ import {
   replayRecording,
 } from "./recordings.ts";
 import type { Entry } from "./recordings.ts";
+import { withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const described = "image-described";
@@ -42,7 +43,11 @@ const hostPlaying = Effect.fnUntraced(function* (recording: string) {
     dataFolder,
     port: 0,
     access,
-    modules: [claudeCodeAdapter({ sdk: recordingThrough(replayRecording(recording), entries) })],
+    modules: [
+      withoutTrust(
+        claudeCodeAdapter({ sdk: recordingThrough(replayRecording(recording), entries) }),
+      ),
+    ],
   });
   return { host, dataFolder, entries };
 });

@@ -30,7 +30,7 @@ import { DatabaseSync } from "node:sqlite";
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
-import { withAdapter } from "./test-support/adapters.ts";
+import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "plain-text-answer";
@@ -805,9 +805,7 @@ describe("Project Trust for Claude Code", () => {
       const folders = yield* claudeCodeFolders();
       const project = yield* throwawayFolder("dm-bench-trust-project-");
       const watched = yield* sdkThatObservesTrust(folders.file, project);
-      const client = yield* hostWith(folders, watched.sdk, (module) =>
-        withAdapter(module, ({ recordTrust: _recorded, ...adapter }) => adapter),
-      );
+      const client = yield* hostWith(folders, watched.sdk, withoutTrust);
       const sessionId = yield* sendIn(client, project);
 
       yield* Deferred.await(watched.trustedAtFirstQuery);

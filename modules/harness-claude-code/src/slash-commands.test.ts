@@ -25,6 +25,7 @@ import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
+import { withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "slash-commands";
@@ -39,7 +40,7 @@ const throwawayDataFolder = Effect.gen(function* () {
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
 const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [claudeCodeAdapter({ sdk })] });
+  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
 
 // The connection's pings and time limits run on real time, as they do in the Window.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));

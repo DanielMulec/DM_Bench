@@ -22,6 +22,7 @@ import { agentSdkSearching } from "./agent-sdk.ts";
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
+import { withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const singleTodos = "todo-list-tasks";
@@ -36,7 +37,7 @@ const throwawayFolder = (prefix: string) =>
   }).pipe(Effect.provide(NodeFileSystem.layer));
 
 const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [claudeCodeAdapter({ sdk })] });
+  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
 
 // The connection's pings and its time limits run on real time, as they do in the Window, so
 // that moving the test clock on does not time the connection out.

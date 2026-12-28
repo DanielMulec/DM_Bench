@@ -18,7 +18,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from "node:path";
 
 import { claudeCodeAdapter } from "./host.ts";
-import { withoutTitles } from "./test-support/adapters.ts";
+import { withoutTitles, withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recorded = ["PATH", "ELECTRON_RUN_AS_NODE", "LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"];
@@ -129,7 +129,7 @@ const hostWith = (folder: string, loginShell: LoginShell | undefined) =>
       dataFolder: join(folder, "data"),
       port: 0,
       access,
-      modules: [withoutTitles(module)],
+      modules: [withoutTrust(withoutTitles(module))],
       ...(loginShell === undefined ? null : { loginShell }),
     });
     return yield* TestClock.withLive(connectToHost({ url: host.url, access }));

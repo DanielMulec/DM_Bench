@@ -16,6 +16,19 @@ export const environmentAwayFromTheUsersHarnessFiles = () => ({
   CLAUDE_CONFIG_DIR: join(tmpdir(), `dm-bench-tests-${randomUUID()}`, "no-claude-config"),
 });
 
+const withoutTrust = (module: HostModule): HostModule => {
+  const { harnessAdapter } = module;
+  return harnessAdapter === undefined
+    ? module
+    : {
+        ...module,
+        harnessAdapter: (host) => {
+          const { recordTrust: _recorded, ...adapter } = harnessAdapter(host);
+          return adapter;
+        },
+      };
+};
+
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 
 /**
@@ -38,7 +51,7 @@ export const replayingHostModules = (
       ...answer,
       commands: [...(answer.commands ?? []), ...own],
     }));
-  return [claudeCodeAdapter({ sdk: own.length === 0 ? sdk : { ...sdk, startUp } })];
+  return [withoutTrust(claudeCodeAdapter({ sdk: own.length === 0 ? sdk : { ...sdk, startUp } }))];
 };
 
 /**
@@ -60,7 +73,7 @@ export const replayingHostModulesWithoutCapabilities = (
  * no `claude` on a search path that names no folder, and starts nothing.
  */
 export const missingHarnessModules = (): ReadonlyArray<HostModule> => [
-  claudeCodeAdapter({ sdk: agentSdkSearching(() => "") }),
+  withoutTrust(claudeCodeAdapter({ sdk: agentSdkSearching(() => "") })),
 ];
 
 export const plainTextAnswer = "plain-text-answer";

@@ -74,7 +74,7 @@ import {
 } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { AgentSdkFailed } from "./agent-sdk.ts";
-import { withAdapter, withoutTitles } from "./test-support/adapters.ts";
+import { withAdapter, withoutTitles, withoutTrust } from "./test-support/adapters.ts";
 import {
   readRecording,
   recordedMessages,
@@ -133,9 +133,11 @@ const hostOn = (
     readonly withoutNaming?: boolean;
   } = {},
 ) => {
-  const adapter = claudeCodeAdapter({
-    sdk: options.sdk ?? replayRecording(options.recording ?? plainTextAnswer),
-  });
+  const adapter = withoutTrust(
+    claudeCodeAdapter({
+      sdk: options.sdk ?? replayRecording(options.recording ?? plainTextAnswer),
+    }),
+  );
   const declared = options.withoutCapabilities === true ? withoutCapabilities(adapter) : adapter;
   const titled = options.withoutTitles === true ? withoutTitles(declared) : declared;
   return startHost({
@@ -5149,7 +5151,7 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const adapter = claudeCodeAdapter({ sdk: replayRecording(titleCall) });
+        const adapter = withoutTrust(claudeCodeAdapter({ sdk: replayRecording(titleCall) }));
         const sessionId = yield* Effect.scoped(
           startHost({
             dataFolder,

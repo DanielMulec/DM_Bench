@@ -12,3 +12,6 @@ export const withAdapter = (
 
 export const withoutTitles = (module: HostModule): HostModule =>
   withAdapter(module, ({ makeTitle: _made, ...adapter }) => adapter);
+
+export const withoutTrust = (module: HostModule): HostModule =>
+  withAdapter(module, ({ recordTrust: _recorded, ...adapter }) => adapter);
