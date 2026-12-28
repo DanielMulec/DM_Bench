@@ -75,6 +75,8 @@ const testsGitEnvironment = {
   GIT_COMMITTER_EMAIL: "someone@example.com",
 };
 
+const fixtureCommandMillis = 10_000;
+
 const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", args, {
     cwd: folder,
@@ -829,8 +831,11 @@ describe("the lines of a Turn's changes", () => {
       // tells its process id through a named pipe, which the test reads without a clock.
       const wrapper = yield* throwawayFolder("dm-bench-snapshot-holding-git-");
       const told = join(wrapper, "told");
-      execFileSync("mkfifo", [told], { timeout: 10_000 });
-      const realGit = execFileSync("which", ["git"], { encoding: "utf8", timeout: 10_000 }).trim();
+      execFileSync("mkfifo", [told], { timeout: fixtureCommandMillis });
+      const realGit = execFileSync("which", ["git"], {
+        encoding: "utf8",
+        timeout: fixtureCommandMillis,
+      }).trim();
 
       writeFileSync(
         join(wrapper, "git"),
@@ -896,7 +901,10 @@ describe("the lines of a Turn's changes", () => {
   );
 });
 
-const realGit = execFileSync("which", ["git"], { encoding: "utf8", timeout: 10_000 }).trim();
+const realGit = execFileSync("which", ["git"], {
+  encoding: "utf8",
+  timeout: fixtureCommandMillis,
+}).trim();
 
 const logged: Array<string> = [];
 const loggedWhole: Array<ReadonlyArray<unknown>> = [];
@@ -936,7 +944,7 @@ const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect
 const gateIn = (wrapper: string) =>
   Effect.sync(() => {
     for (const pipe of ["told", "go"]) {
-      execFileSync("mkfifo", [join(wrapper, pipe)], { timeout: 10_000 });
+      execFileSync("mkfifo", [join(wrapper, pipe)], { timeout: fixtureCommandMillis });
     }
     return {
       told: Effect.promise(() => readFile(join(wrapper, "told"), "utf8")),
@@ -1806,7 +1814,7 @@ describe("the `git` a capture runs", () => {
 
         const escaped = yield* withGit(escapingGit, (wrapper) =>
           Effect.gen(function* () {
-            execFileSync("mkfifo", [join(wrapper, "told")], { timeout: 10_000 });
+            execFileSync("mkfifo", [join(wrapper, "told")], { timeout: fixtureCommandMillis });
             const run = yield* Scope.make();
             const client = yield* connect(
               yield* hostOn(dataFolder, replayRecording(plainTextAnswer)).pipe(Scope.provide(run)),

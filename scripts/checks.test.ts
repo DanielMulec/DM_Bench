@@ -28,7 +28,7 @@ afterEach(() => {
   }
 });
 
-const runsAtMost = 120_000;
+const childTimeoutMillis = 120_000;
 
 const filesOfWorkingTree = (): string => {
   const copy = mkdtempSync(join(tmpdir(), "dm-bench-checks-"));
@@ -36,7 +36,7 @@ const filesOfWorkingTree = (): string => {
   const files = execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-    { cwd: repo, encoding: "utf8", timeout: runsAtMost },
+    { cwd: repo, encoding: "utf8", timeout: childTimeoutMillis },
   )
     .split("\0")
     .filter((file) => file.length > 0 && existsSync(join(repo, file)));
@@ -130,7 +130,7 @@ const importCheck = (copy: string, env: Record<string, string> = {}) => {
     cwd: copy,
     encoding: "utf8",
     env: { ...process.env, ...env },
-    timeout: runsAtMost,
+    timeout: childTimeoutMillis,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -497,7 +497,7 @@ const lint = (copy: string) => {
   const run = spawnSync(
     join(repo, "node_modules/.bin/effect-tsgo"),
     ["vp", "lint", "--format=unix"],
-    { cwd: copy, encoding: "utf8", timeout: runsAtMost },
+    { cwd: copy, encoding: "utf8", timeout: childTimeoutMillis },
   );
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -690,7 +690,7 @@ describe("the lint", { timeout: 60_000 }, () => {
         ".",
         ":!scripts/checks.test.ts",
       ],
-      { cwd: repo, encoding: "utf8", timeout: runsAtMost },
+      { cwd: repo, encoding: "utf8", timeout: childTimeoutMillis },
     );
 
     expect(found.stdout).toBe("");
@@ -1068,7 +1068,7 @@ const installCheck = (folder: string) => {
   const run = spawnSync(process.execPath, ["scripts/check-install.ts"], {
     cwd: folder,
     encoding: "utf8",
-    timeout: runsAtMost,
+    timeout: childTimeoutMillis,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -1094,7 +1094,7 @@ const git = (copy: string, args: ReadonlyArray<string>, env: Record<string, stri
     cwd: copy,
     encoding: "utf8",
     env: { ...process.env, ...env },
-    timeout: runsAtMost,
+    timeout: childTimeoutMillis,
   });
 
 // Installing also installs the hooks, so its first commit already runs them.
@@ -1106,7 +1106,7 @@ const repositoryOfWorkingTree = (): string => {
   const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
     cwd: copy,
     encoding: "utf8",
-    timeout: runsAtMost,
+    timeout: childTimeoutMillis,
   });
   expect(installed.status, `${installed.stdout}${installed.stderr}`).toBe(0);
   git(copy, ["add", "--all"]);
@@ -1152,7 +1152,7 @@ const unusedCheck = (copy: string) => {
   const run = spawnSync("pnpm", ["run", "check:unused"], {
     cwd: copy,
     encoding: "utf8",
-    timeout: runsAtMost,
+    timeout: childTimeoutMillis,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
@@ -1231,7 +1231,7 @@ const taggedExports = (folder: string) =>
       "*.cjs",
       ":!scripts/checks.test.ts",
     ],
-    { cwd: folder, encoding: "utf8", timeout: runsAtMost },
+    { cwd: folder, encoding: "utf8", timeout: childTimeoutMillis },
   );
 
 describe("the check for unused code", { timeout: 120_000 }, () => {
@@ -1407,7 +1407,7 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
     const installed = spawnSync("pnpm", ["install", "--offline", "--frozen-lockfile"], {
       cwd: worktree,
       encoding: "utf8",
-      timeout: runsAtMost,
+      timeout: childTimeoutMillis,
     });
 
     const { output, status } = commit(worktree, change, ["--message", "Change the spacing"]);

@@ -1,63 +1,120 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { ESTree } from "vite-plus/lint/plugins";
 
-const optionsAt = new Map([
-  ["execFileSync", 2],
-  ["spawnSync", 2],
-  ["execSync", 1],
-]);
+const childProcessModules = new Set(["child_process", "node:child_process"]);
 
-const nameCalled = (callee: ESTree.Node): string => {
-  if (callee.type === "Identifier") {
-    return callee.name;
+const syncFunctions = new Set(["execFileSync", "spawnSync", "execSync"]);
+
+const unwrapped = (node: ESTree.Node | undefined): ESTree.Node | undefined => {
+  let current = node;
+  while (
+    current?.type === "TSAsExpression" ||
+    current?.type === "TSSatisfiesExpression" ||
+    current?.type === "TSNonNullExpression" ||
+    current?.type === "TSTypeAssertion" ||
+    current?.type === "ParenthesizedExpression"
+  ) {
+    current = current.expression;
   }
-  return callee.type === "MemberExpression" && callee.property.type === "Identifier"
-    ? callee.property.name
-    : "";
+  return current;
 };
 
-const isTimeout = (property: ESTree.Node): boolean =>
-  property.type === "SpreadElement" ||
-  (property.type === "Property" &&
-    ((!property.computed &&
-      property.key.type === "Identifier" &&
-      property.key.name === "timeout") ||
-      (property.key.type === "Literal" && property.key.value === "timeout")));
+const isNothing = (node: ESTree.Node | undefined): boolean =>
+  node === undefined ||
+  (node.type === "Identifier" && node.name === "undefined") ||
+  (node.type === "Literal" && node.value === null);
 
-const optionsOf = (
-  call: ESTree.CallExpression,
-  position: number,
-): ESTree.CallExpression["arguments"][number] | undefined => {
-  const [, second] = call.arguments;
-  return position === 2 && second?.type === "ObjectExpression" ? second : call.arguments[position];
+const memberName = (member: ESTree.MemberExpression): string | undefined => {
+  if (!member.computed && member.property.type === "Identifier") {
+    return member.property.name;
+  }
+  return member.property.type === "Literal" && typeof member.property.value === "string"
+    ? member.property.value
+    : undefined;
 };
+
+const optionsOf = (name: string, call: ESTree.CallExpression): ESTree.Node | undefined => {
+  const [, second, third] = call.arguments.map(unwrapped);
+  if (name === "execSync") {
+    return second;
+  }
+  if (third !== undefined) {
+    return third;
+  }
+  return second?.type === "ArrayExpression" ? undefined : second;
+};
+
+const isTimeoutKey = (property: ESTree.ObjectPropertyKind): property is ESTree.ObjectProperty =>
+  property.type === "Property" &&
+  property.kind === "init" &&
+  ((!property.computed && property.key.type === "Identifier" && property.key.name === "timeout") ||
+    (property.key.type === "Literal" && property.key.value === "timeout"));
+
+const isBounded = (options: ESTree.Node | undefined): boolean => {
+  if (isNothing(options)) {
+    return false;
+  }
+  if (options?.type !== "ObjectExpression") {
+    return true;
+  }
+  const timeout = options.properties.find(isTimeoutKey);
+  if (timeout === undefined) {
+    return options.properties.some((property) => property.type === "SpreadElement");
+  }
+  const value = unwrapped(timeout.value);
+  return !isNothing(value) && !(value?.type === "Literal" && value.value === 0);
+};
+
+type SyncCall = { readonly name: string; readonly callee: ESTree.Node };
 
 /**
- * A synchronous child process is given a `timeout`: nothing interrupts a synchronous wait, so a
- * child that never ends holds the process for good. Options the rule cannot see into pass.
+ * Each `execFileSync`, `spawnSync` and `execSync` of `node:child_process` is given a `timeout`.
+ * Options the rule cannot see into, a variable or a spread, pass.
  */
 export const requireSyncChildTimeout = defineRule({
   meta: {
     type: "problem",
     docs: { description: "Requires a `timeout` on every synchronous child process." },
   },
-  create: (context) => ({
-    CallExpression: (node) => {
-      const position = optionsAt.get(nameCalled(node.callee));
-      if (position === undefined) {
-        return;
+  create: (context) => {
+    const referencesOf = (specifier: ESTree.Node) =>
+      context.sourceCode
+        .getDeclaredVariables(specifier)
+        .flatMap((variable) => variable.references.map((reference) => reference.identifier));
+    const callsThrough = (
+      specifier: ESTree.ImportDeclarationSpecifier,
+    ): ReadonlyArray<SyncCall> => {
+      if (specifier.type === "ImportSpecifier") {
+        const { imported } = specifier;
+        const name = imported.type === "Identifier" ? imported.name : String(imported.value);
+        return referencesOf(specifier).map((callee): SyncCall => ({ name, callee }));
       }
-      const options = optionsOf(node, position);
-      const bounded =
-        options !== undefined &&
-        (options.type !== "ObjectExpression" || options.properties.some(isTimeout));
-      if (!bounded) {
-        context.report({
-          node: node.callee,
-          message:
-            "A synchronous child process has no limit: give its options a `timeout`, so a child that never ends cannot hold this process.",
-        });
-      }
-    },
-  }),
+      return referencesOf(specifier).flatMap(({ parent }): ReadonlyArray<SyncCall> =>
+        parent?.type === "MemberExpression"
+          ? [{ name: memberName(parent) ?? "", callee: parent }]
+          : [],
+      );
+    };
+    return {
+      ImportDeclaration: (node) => {
+        if (!childProcessModules.has(node.source.value)) {
+          return;
+        }
+        for (const { name, callee } of node.specifiers.flatMap(callsThrough)) {
+          const call = callee.parent;
+          const unbounded =
+            syncFunctions.has(name) &&
+            call?.type === "CallExpression" &&
+            call.callee === callee &&
+            !isBounded(optionsOf(name, call));
+          if (unbounded) {
+            context.report({
+              node: callee,
+              message: "A synchronous child process has no `timeout`: give its options one.",
+            });
+          }
+        }
+      },
+    };
+  },
 });

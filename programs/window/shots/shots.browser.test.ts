@@ -1797,9 +1797,10 @@ describe("the Settings page, in Light and Dark", () => {
     await sidebarOf(opened)
       .getByRole("button", { name: text("frame.settings") })
       .click();
-    await expect.element(switchIn(opened, "settings.notifications")).not.toBeChecked();
-    await expect.element(switchIn(opened, "settings.projectTrust")).not.toBeChecked();
-    await expect.element(switchIn(opened, "settings.projectTrust")).toBeEnabled();
+    for (const name of ["settings.notifications", "settings.projectTrust"] as const) {
+      await expect.element(switchIn(opened, name)).not.toBeChecked();
+      await expect.element(switchIn(opened, name)).toBeEnabled();
+    }
     await userEvent.hover(opened.window.getByRole("banner"));
     await shoot(opened, "104-settings-page-off");
   });
