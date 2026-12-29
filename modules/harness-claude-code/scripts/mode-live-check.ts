@@ -6,32 +6,22 @@ import { NodeRuntime } from "@effect/platform-node";
 import { Console, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
-import { recordingThrough } from "../src/recordings.ts";
-import type { Entry } from "../src/recordings.ts";
-import { cheapestModel, liveJourney, tellWhatToRemove, watchPlans } from "./journey.ts";
-import { modeChange, modeChangeChecks, modeChangeOptions } from "./live-checks/mode-change.ts";
-import type { SeenAfterTheFirst } from "./live-checks/mode-change.ts";
+import { cheapestModel, tellWhatToRemove, watchPlans } from "./journey.ts";
+import { liveModeChange, modeChangeChecks, modeChangeHeading } from "./live-checks/mode-change.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
 
 const program = Effect.gen(function* () {
   process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(`Live check of a changed Permission Mode on ${cheapestModel}…`);
-  const entries: Array<Entry> = [];
-  const seen: SeenAfterTheFirst = { processes: [] };
   const plansWritten = watchPlans();
-  const result = yield* Effect.scoped(
-    liveJourney(recordingThrough(agentSdk, entries), modeChange, modeChangeOptions(seen)),
-  );
-  const checks = yield* report(
-    'A Turn under "Ask for approval", then the Session set to "Accept edits", then a Turn that writes a file:',
-    modeChangeChecks(result, entries, seen),
-  );
-  yield* Console.log(`After the first Turn: ${JSON.stringify(seen.processes)}`);
-  yield* Console.log(`While the second answered: ${JSON.stringify(result.runningDuringTurn)}`);
+  const run = yield* Effect.scoped(liveModeChange(agentSdk));
+  const checks = yield* report(modeChangeHeading, modeChangeChecks(run));
+  yield* Console.log(`After the first Turn: ${JSON.stringify(run.afterTheFirst)}`);
+  yield* Console.log(`While the second answered: ${JSON.stringify(run.result.runningDuringTurn)}`);
   yield* Console.log(
-    `Queries: ${JSON.stringify(entries.flatMap((entry) => ("query" in entry ? [entry.query] : [])))}`,
+    `Queries: ${JSON.stringify(run.entries.flatMap((entry) => ("query" in entry ? [entry.query] : [])))}`,
   );
-  for (const left of result.leftAfterStop) {
+  for (const left of run.result.leftAfterStop) {
     yield* Console.log(`Left: ${left}`);
   }
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });

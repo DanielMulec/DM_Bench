@@ -76,6 +76,7 @@ import {
 import type { AgentSdk } from "./host.ts";
 import { AgentSdkFailed } from "./agent-sdk.ts";
 import { withAdapter, withoutTitles, withoutTrust } from "./test-support/adapters.ts";
+import { modeNoting } from "./test-support/mode-noting.ts";
 import {
   readRecording,
   recordedMessages,
@@ -2002,32 +2003,6 @@ const fullAccessAsk = "full-access-ask";
 
 const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-
-const modeNoting = (sdk: AgentSdk) => {
-  const started: Array<{
-    readonly permissionMode: unknown;
-    readonly bypass: unknown;
-    readonly stopsOneByOne: unknown;
-  }> = [];
-  const noting: AgentSdk = {
-    startUp: sdk.startUp,
-    queryOnce: sdk.queryOnce,
-    renameSession: sdk.renameSession,
-    readTitle: sdk.readTitle,
-    query: (params) =>
-      Effect.andThen(
-        Effect.sync(() =>
-          started.push({
-            permissionMode: params.options.permissionMode,
-            bypass: params.options.allowDangerouslySkipPermissions,
-            stopsOneByOne: params.options.perTaskStopAffordance,
-          }),
-        ),
-        sdk.query(params),
-      ),
-  };
-  return { sdk: noting, started };
-};
 
 const everyChoice = [false, true].flatMap((plan) =>
   (["askForApproval", "acceptEdits", "approveForMe", "fullAccess"] as const).map(

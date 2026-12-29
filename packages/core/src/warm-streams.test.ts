@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { connectToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import type {
+  HarnessAnswer,
   HarnessReport,
   StreamInput,
   TakingNotAnswered,
@@ -32,7 +33,10 @@ import {
   Allow,
   AnswerText,
   BackgroundTask,
+  HarnessOption,
   HarnessRequest,
+  modelOption,
+  OptionValue,
   Permission,
   SessionItemId,
 } from "./shapes.ts";
@@ -132,6 +136,20 @@ const subagentsRequest = (answer: Allow | null): HarnessReport => ({
   closing: answer === null ? null : "completed",
 });
 
+const declaresAModel: HarnessAnswer = {
+  slashCommands: [],
+  declare: () => ({
+    options: [
+      new HarnessOption({
+        id: modelOption,
+        name: null,
+        values: [new OptionValue({ id: "big", name: "Big" })],
+      }),
+    ],
+    unsupportedModes: [],
+  }),
+};
+
 interface Step {
   readonly reports: ReadonlyArray<HarnessReport>;
   readonly ends: boolean;
@@ -188,11 +206,15 @@ const warmHarness = (
     mostOpen: 0,
     inputs: new Array<string>(),
     asked: new Array<TurnSettings>(),
+    startTurns: new Array<Extract<StreamInput, { readonly _tag: "StartTurn" }>>(),
   };
   const starts: Array<TurnStart> = [];
   const gate = Deferred.makeUnsafe<void>();
   const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
+    if (input._tag === "StartTurn") {
+      seen.startTurns.push(input);
+    }
     switch (input._tag) {
       case "StartTurn":
         if (input.message.text === neverReadAtTheGate) {
@@ -289,7 +311,7 @@ const warmHarness = (
         conversationRetentionSetting: "keepFor",
         permissionModes: ["askForApproval", "fullAccess"] as const,
         plan: false,
-        askDeclarations: () => Effect.succeed(null),
+        askDeclarations: () => Effect.succeed(declaresAModel),
         runTurn,
       }),
     },
@@ -339,6 +361,18 @@ const untilTurns = Effect.fnUntraced(function* (
     }
   }
   return assert.fail(`The Session did not hold ${turns} Turns.`);
+});
+
+const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const told = yield* client
+      .OpenSessionSettings({ sessionId })
+      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+    if (told.declared.options.length > 0) {
+      return;
+    }
+  }
+  return assert.fail("The Host did not learn what the Harness declares.");
 });
 
 const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
@@ -449,7 +483,7 @@ describe("a Session's stream between its Turns", () => {
   );
 
   it.effect(
-    "a change of what the Session is set to ends no stream, and a Harness Adapter that says its stream takes every Turn has the next Turn on it, asked with what the Session is set to now",
+    "a change of what the Session is set to ends no stream, and a Harness Adapter that says its stream takes every Turn has the next Turn on it, asked and started with what the Session is set to now, its picks among it",
     () =>
       Effect.gen(function* () {
         const harness = warmHarness();
@@ -458,18 +492,27 @@ describe("a Session's stream between its Turns", () => {
         yield* send(client, sessionId, "Hello.");
         yield* untilEnded(client, sessionId, 1);
 
-        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        yield* untilDeclared(client, sessionId);
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          permissionMode: "askForApproval",
+          picks: { [modelOption]: "big" },
+        });
         const endingAtTheChange = harness.seen.ending;
         yield* send(client, sessionId, "Hello again.");
         yield* untilEnded(client, sessionId, 2);
 
         assert.strictEqual(endingAtTheChange, 0);
         assert.deepStrictEqual(harness.seen.asked, [
-          { permissionMode: "askForApproval", plan: false, picks: {} },
+          { permissionMode: "askForApproval", plan: false, picks: { [modelOption]: "big" } },
         ]);
         assert.strictEqual(harness.seen.opened, 1);
         assert.strictEqual(harness.seen.ending, 0);
         assert.deepStrictEqual(harness.seen.inputs, ["StartTurn Hello again."]);
+        assert.deepStrictEqual(
+          harness.seen.startTurns.map(({ permissionMode, picks }) => ({ permissionMode, picks })),
+          [{ permissionMode: "askForApproval", picks: { [modelOption]: "big" } }],
+        );
       }),
   );
 
@@ -503,6 +546,74 @@ describe("a Session's stream between its Turns", () => {
         assert.strictEqual(harness.starts[1]?.resume?.conversationId, conversation);
         assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
         assert.deepStrictEqual(whole.turns[1]?.conversation, whole.turns[0]?.conversation);
+      }),
+  );
+
+  it.effect(
+    "a stop of a running Turn in another Session is not held up while a message waits for its stream's answer",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness(Duration.zero, () => Effect.never);
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const asking = yield* newSession(client);
+        const other = yield* newSession(client);
+        yield* send(client, asking, "Hello.");
+        yield* untilEnded(client, asking, 1);
+        yield* send(client, other, worksOn);
+        yield* untilTurns(client, other, 1);
+
+        yield* Effect.forkChild(send(client, asking, "Hello again."));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* client.StopTurn({ sessionId: other });
+        const stopped = yield* untilEnded(client, other, 1);
+        const clockAtTheStop = yield* Clock.currentTimeMillis;
+        yield* stopHost;
+
+        assert.deepStrictEqual(endsOf(stopped), ["interrupted"]);
+        assert.isBelow(clockAtTheStop, 5000);
+      }),
+  );
+
+  it.effect("the Host's stop is not held up by a message that waits for its stream's answer", () =>
+    Effect.gen(function* () {
+      const harness = warmHarness(Duration.zero, () => Effect.never);
+      const { client, run } = yield* hostOfItsOwn(harness);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+
+      yield* Effect.forkChild(Effect.exit(send(client, sessionId, "Hello again.")));
+      yield* untilSeen(client, () => harness.seen.asked.length === 1);
+      yield* Scope.close(run, Exit.void);
+
+      assert.isBelow(yield* Clock.currentTimeMillis, 5000);
+      assert.strictEqual(harness.seen.open, 0);
+      assert.strictEqual(harness.seen.opened, 1);
+    }),
+  );
+
+  it.effect(
+    "a delete of the Session is not held up by a message that waits for its stream's answer, which is then refused",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness(Duration.zero, () => Effect.never);
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sending = yield* Effect.forkChild(
+          Effect.exit(send(client, sessionId, "Hello again.")),
+        );
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* client.DeleteSession({ sessionId });
+        const sent = yield* Fiber.join(sending);
+        const clockAtTheDelete = yield* Clock.currentTimeMillis;
+        yield* stopHost;
+
+        assert.strictEqual(refusalOf(sent), "sessionNotFound");
+        assert.isBelow(clockAtTheDelete, 5000);
+        assert.strictEqual(harness.seen.opened, 1);
       }),
   );
 

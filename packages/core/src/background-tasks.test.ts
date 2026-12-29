@@ -4,7 +4,7 @@
  */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -13,13 +13,22 @@ import { DatabaseSync } from "node:sqlite";
 import { connectToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import { coreMigrations } from "./database/migrations.ts";
-import type { HarnessReport, StreamInput, TurnSettings, TurnStart } from "./harness-contract.ts";
+import type {
+  HarnessAnswer,
+  HarnessReport,
+  StreamInput,
+  TakingNotAnswered,
+  TurnSettings,
+  TurnStart,
+} from "./harness-contract.ts";
 import { databaseFileName, startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import {
   AnswerText,
   BackgroundTask,
+  HarnessOption,
   modelOption,
+  OptionValue,
   SessionId,
   SessionItemId,
   thinkingLevelOption,
@@ -95,9 +104,33 @@ const answered = (message: TurnStart["message"]): Step => ({
   ends: false,
 });
 
-const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<Capability>) {
+/** The Model and thinking level the stand-in declares, beside Default. */
+const declared: HarnessAnswer = {
+  slashCommands: [],
+  declare: () => ({
+    options: [
+      new HarnessOption({
+        id: modelOption,
+        name: null,
+        values: [new OptionValue({ id: "big", name: "Big" })],
+      }),
+      new HarnessOption({
+        id: thinkingLevelOption,
+        name: null,
+        values: [new OptionValue({ id: "high", name: "High" })],
+      }),
+    ],
+    unsupportedModes: [],
+  }),
+};
+
+const taskingHarness = Effect.fnUntraced(function* (
+  capabilities: ReadonlyArray<Capability>,
+  takes?: (next: TurnSettings) => Effect.Effect<boolean, TakingNotAnswered>,
+) {
   const noted: Array<string> = [];
   const startedIn: Array<string> = [];
+  const starts: Array<TurnStart> = [];
   const control = yield* Queue.unbounded<Control>();
   let task = SessionItemId.make(randomUUID());
   let second = SessionItemId.make(randomUUID());
@@ -191,6 +224,7 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
       task = SessionItemId.make(randomUUID());
       second = SessionItemId.make(randomUUID());
       open.clear();
+      starts.push(start);
       startedIn.push(`${start.permissionMode}${start.plan ? " with Plan" : ""}`);
       return Stream.make(opening(start.message)).pipe(
         Stream.concat(
@@ -204,34 +238,22 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
         Stream.ensuring(Effect.sync(() => noted.push("ended"))),
       );
     });
-  // Like Claude Code's process, its stream takes a next Turn with the Permission Mode and picks its
-  // last Turn ran with, whatever Plan is.
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
-    let ranWith = start.permissionMode;
-    return {
-      reports: reportsOf(
-        start,
-        inputs.pipe(
-          Stream.tap((input) =>
-            Effect.sync(() => {
-              if (input._tag === "StartTurn") {
-                ranWith = input.permissionMode;
-              }
-            }),
-          ),
-        ),
+  // Like Claude Code's process, its stream takes a next Turn with the Permission Mode and picks it
+  // opened with, whatever Plan is.
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: reportsOf(start, inputs),
+    takesTurn: (next: TurnSettings) =>
+      takes?.(next) ??
+      Effect.sync(
+        () =>
+          next.permissionMode === start.permissionMode &&
+          JSON.stringify(next.picks) === JSON.stringify(start.picks),
       ),
-      takesTurn: (next: TurnSettings) =>
-        Effect.sync(
-          () =>
-            next.permissionMode === ranWith &&
-            JSON.stringify(next.picks) === JSON.stringify(start.picks),
-        ),
-    };
-  };
+  });
   return {
     noted,
     startedIn,
+    starts,
     control,
     task: () => task,
     second: () => second,
@@ -245,7 +267,7 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
         conversationRetentionSetting: "keepFor",
         permissionModes: ["askForApproval", "fullAccess"] as const,
         plan: true,
-        askDeclarations: () => Effect.succeed(null),
+        askDeclarations: () => Effect.succeed(declared),
         runTurn,
       }),
     },
@@ -315,6 +337,21 @@ const taskOf = (whole: WholeSession) =>
 
 const closingOf = (whole: WholeSession, task: SessionItemId) =>
   whole.items.find((item) => item.id === task)?.closing;
+
+const settingsOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+/** Waits until the Host knows what the stand-in declares in the Session's folder. */
+const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    if ((yield* settingsOf(client, sessionId)).declared.options.length > 0) {
+      return;
+    }
+  }
+  return assert.fail("The Host did not learn what the Harness declares.");
+});
+
+const present = <A>(value: A | undefined): A => value ?? assert.fail("Nothing was there.");
 
 const stopsNoted = (noted: ReadonlyArray<string>) =>
   noted.filter((input) => input.startsWith("StopTask"));
@@ -526,16 +563,14 @@ describe("Background Tasks behind the Host's connection", () => {
         const harness = yield* taskingHarness(withTasks);
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
+        yield* untilDeclared(client, sessionId);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        const first = yield* until(client, sessionId, ended(1));
+        const task = present(taskOf(first)).id;
 
-        const picked = yield* Effect.exit(
-          client.ChangeSessionSettings({
-            sessionId,
-            picks: { [modelOption]: null, [thinkingLevelOption]: null },
-          }),
-        );
-        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const picks = { [modelOption]: "big", [thinkingLevelOption]: "high" };
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval", picks });
+        const saved = (yield* settingsOf(client, sessionId)).settings;
         const notedAtTheChange = [...harness.noted];
         const itemId = SessionItemId.make(randomUUID());
         const refused = yield* Effect.flip(
@@ -544,11 +579,12 @@ describe("Background Tasks behind the Host's connection", () => {
         const whileOpen = yield* wholeOf(client, sessionId);
         const notedAtTheRefusal = [...harness.noted];
         yield* client.StopAllBackgroundTasks({ sessionId });
-        yield* until(client, sessionId, (held) => taskOf(held)?.closing !== null);
+        yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         yield* client.SendMessage({ sessionId, itemId, text: "Go on." });
         const after = yield* until(client, sessionId, ended(2));
 
-        assert.isTrue(Exit.isSuccess(picked));
+        assert.strictEqual(saved.permissionMode, "askForApproval");
+        assert.deepStrictEqual(saved.picks, picks);
         assert.notInclude(notedAtTheChange, "ended");
         assert.strictEqual(
           refused._tag === "SendRefused" && refused.reason,
@@ -556,8 +592,10 @@ describe("Background Tasks behind the Host's connection", () => {
         );
         assert.isUndefined(whileOpen.items.find((item) => item.id === itemId));
         assert.strictEqual(whileOpen.turns.length, 1);
+        assert.isNull(closingOf(whileOpen, task));
         assert.deepStrictEqual(notedAtTheRefusal, notedAtTheChange);
         assert.deepStrictEqual(harness.startedIn, ["fullAccess", "askForApproval"]);
+        assert.deepStrictEqual(harness.starts.at(-1)?.picks, picks);
         assert.strictEqual(harness.noted.filter((noted) => noted === "ended").length, 1);
         assert.strictEqual(
           after.items.find((item) => item.id === itemId)?.turnId,
@@ -565,6 +603,46 @@ describe("Background Tasks behind the Host's connection", () => {
         );
       }),
   );
+
+  for (const [how, answer] of [
+    ["gives no answer within its limit", Effect.never],
+    [
+      "fails to answer",
+      Effect.fail<TakingNotAnswered>({ _tag: "TakingNotAnswered", message: "No answer." }),
+    ],
+  ] as const) {
+    it.effect(
+      `while a Background Task is open, a message to a stream that ${how} whether it takes the Turn is refused with its reason and is not saved`,
+      () =>
+        Effect.gen(function* () {
+          const asked = yield* Deferred.make<void>();
+          const harness = yield* taskingHarness(withTasks, () =>
+            Effect.andThen(Deferred.succeed(asked, undefined), answer),
+          );
+          const client = yield* connect(yield* hostWith(harness));
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, startsACommand);
+          yield* until(client, sessionId, ended(1));
+
+          const itemId = SessionItemId.make(randomUUID());
+          const sending = yield* Effect.forkChild(
+            Effect.flip(client.SendMessage({ sessionId, itemId, text: "Go on." })),
+          );
+          yield* Deferred.await(asked);
+          yield* TestClock.adjust("5 seconds");
+          const refused = yield* Fiber.join(sending);
+          const whole = yield* wholeOf(client, sessionId);
+
+          assert.strictEqual(
+            refused._tag === "SendRefused" && refused.reason,
+            "backgroundTasksRunning",
+          );
+          assert.isUndefined(whole.items.find((item) => item.id === itemId));
+          assert.strictEqual(whole.turns.length, 1);
+          assert.notInclude(harness.noted, "ended");
+        }),
+    );
+  }
 
   it.effect(
     "while a Background Task is open, Plan switched on is carried by the next Turn on the task's stream, and a message with nothing changed is answered there too",

@@ -36,6 +36,7 @@ import {
 import type { Playback, PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { modeNoting } from "./test-support/mode-noting.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -617,25 +618,6 @@ const turnsOfTheStops = Effect.fnUntraced(function* (client: HostClient, session
   return yield* playUntil(client, sessionId, turnsEnded(3));
 });
 
-/** Notes the mode each query of the recording played starts in. */
-const modeNoting = (playback: Playback) => {
-  const started: Array<{ readonly permissionMode: unknown; readonly bypass: unknown }> = [];
-  const sdk: AgentSdk = {
-    ...playback,
-    query: (params) =>
-      Effect.andThen(
-        Effect.sync(() =>
-          started.push({
-            permissionMode: params.options.permissionMode,
-            bypass: params.options.allowDangerouslySkipPermissions,
-          }),
-        ),
-        playback.query(params),
-      ),
-  };
-  return { sdk, started, queries: playback.queries };
-};
-
 /** Notes each message handed in as it is handed in, before the recording takes it. */
 const refusingTheMode = (sdk: AgentSdk) => {
   const handedIn: Array<unknown> = [];
@@ -764,7 +746,8 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
     'a process under "Ask for approval" is started without the option that permits bypassing and asks for a permission; a change to Full access while the tasks run and no Turn does is saved, and the next message is refused with its reason, is not saved, and no query is started or ended',
     () =>
       Effect.gen(function* () {
-        const noting = modeNoting(replayRecording(stopped));
+        const playback = replayRecording(stopped);
+        const noting = modeNoting(playback);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting.sdk));
         const sessionId = yield* startSession(client, stopped);
         const first = yield* firstTurnOfTheStops(client, sessionId);
@@ -776,7 +759,9 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         );
         const held = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(noting.started, [{ permissionMode: "default", bypass: undefined }]);
+        assert.deepStrictEqual(noting.started, [
+          { permissionMode: "default", bypass: undefined, stopsOneByOne: true },
+        ]);
         assert.strictEqual(requestsIn(first, first.turns[0]?.id).length, 1);
         assert.strictEqual(
           refused._tag === "SendRefused" && refused.reason,
@@ -788,7 +773,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
           tasksIn(held).map((task) => task.closing),
           [null, null],
         );
-        assert.deepStrictEqual(noting.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
   );
 

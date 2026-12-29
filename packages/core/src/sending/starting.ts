@@ -1,4 +1,4 @@
-import { Clock, Deferred, Duration, Effect, Fiber, FiberSet, Option, Queue } from "effect";
+import { Clock, Deferred, Effect, Fiber, FiberSet, Option, Queue } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { ResumedConversation, StreamInput, TurnStart } from "../harness-contract.ts";
@@ -13,11 +13,11 @@ import { startTurn } from "../turns.ts";
 import { handedOf, storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
-import { endStream, keepWhileRunning, openForNextTurn, runStream } from "./open-streams.ts";
+import { endStream, keepWhileRunning, runStream } from "./open-streams.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
 import { noHandOver } from "./hand-over.ts";
 import type { HandedStart } from "./hand-over.ts";
-import { refuse, refuseTaken } from "./refusals.ts";
+import { refuseTaken } from "./refusals.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -281,76 +281,20 @@ const handOverOnce = Effect.fnUntraced(function* (
   return true;
 });
 
-const takingAnswerLimit = Duration.seconds(5);
-
-const takesTheTurn = (stream: StreamState, setTo: SessionSettings) => {
-  const { takesTurn } = stream;
-  if (takesTurn === undefined) {
-    return Effect.succeed(false);
-  }
-  const { permissionMode, picks, plan } = setTo;
-  return Effect.interruptible(takesTurn({ permissionMode, plan, picks })).pipe(
-    Effect.timeoutOption(takingAnswerLimit),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.as(
-            Effect.logWarning(
-              "The Harness Adapter did not say in time whether its stream takes the next Turn; it takes none.",
-            ),
-            false,
-          ),
-        onSome: Effect.succeed,
-      }),
-    ),
-    Effect.catchTag("TakingNotAnswered", (failed) =>
-      Effect.as(
-        Effect.logWarning(
-          "The Harness Adapter did not say whether its stream takes the next Turn; it takes none.",
-          failed.message,
-        ),
-        false,
-      ),
-    ),
-  );
-};
-
-// A change that would end a stream while a Background Task runs on it refuses the message, as in
-// T3 Code (#93, `references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6041-6056`).
-const streamForNextTurn = Effect.fnUntraced(function* (
-  state: SendingState,
-  open: StreamState | undefined,
-  setTo: SessionSettings,
-) {
-  if (open === undefined || state.hostStops || !openForNextTurn(open)) {
-    return undefined;
-  }
-  if (yield* takesTheTurn(open, setTo)) {
-    return open;
-  }
-  if (open.tasks.size > 0) {
-    return yield* refuse(
-      "backgroundTasksRunning",
-      "A Background Task of the Session is open, and the stream it runs on cannot take a Turn with what the Session is set to now; its end would end the task.",
-    );
-  }
-  return undefined;
-});
-
 /**
- * Saves the user's message as a new Turn's first Session Item, started on the open stream that
- * takes it, else on its own once that stream ended; a message giving the first title also starts
- * the title call. Run under the permit of `taking`.
+ * Saves the user's message as a new Turn's first Session Item, started on `onOpen`, the open stream
+ * that takes it, else on its own once the open stream ended; a message giving the first title also
+ * starts the title call. Run under the permit of `taking`.
  */
 export const startTurnFor = Effect.fnUntraced(function* (
   state: SendingState,
   toStart: TurnToStart,
+  onOpen: StreamState | undefined,
 ) {
   const { records } = state;
   const { folder, images, message, setTo } = toStart;
   const { sessionId } = message;
   const open = state.streams.get(sessionId);
-  const onOpen = yield* streamForNextTurn(state, open, setTo);
   const conversation = yield* conversationFor(state, toStart, onOpen);
   const turn: TurnWrite = {
     id: TurnId.make(randomUUID()),
@@ -391,6 +335,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     title,
     permissionMode: setTo.permissionMode,
     plan: setTo.plan,
+    picks: setTo.picks,
     todoList: yield* records.todoListOf(sessionId, conversation.id),
   };
   if (onOpen === undefined) {
@@ -405,10 +350,9 @@ export const startTurnFor = Effect.fnUntraced(function* (
       ...next,
       workingFolder: folder,
       resume,
-      picks: setTo.picks,
     });
   } else {
-    const handed = { ...next, workingFolder: folder, picks: setTo.picks };
+    const handed = { ...next, workingFolder: folder };
     onOpen.turn = { ...streamTurn, handOver: { _tag: "pending", start: handed } };
     onOpen.namesHandedAtTurn = onOpen.namesHanded;
     onOpen.lastWork = turn.startedAt;

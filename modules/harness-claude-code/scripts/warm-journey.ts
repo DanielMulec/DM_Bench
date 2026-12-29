@@ -13,7 +13,7 @@ import type { AgentSdk } from "../src/host.ts";
 import { heldOf } from "./held.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { codeWord } from "./live-checks/turns.ts";
-import { awaitGone, claudeProcesses, isClaudeCodeItself } from "./processes.ts";
+import { awaitGone, claudeProcesses, isClaudeCodeItself, pidOf } from "./processes.ts";
 
 const warmMessages = [
   `Remember the code word ${codeWord}. Reply with the single word ok.`,
@@ -40,11 +40,6 @@ export interface WarmResult {
 }
 
 const claudeItself = () => claudeProcesses().filter(isClaudeCodeItself);
-
-const pidOf = (entry: string): number | undefined => {
-  const pid = Number(/^\d+/u.exec(entry)?.[0] ?? Number.NaN);
-  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-};
 
 const sendAndAwait = Effect.fnUntraced(function* (
   client: HostClient,

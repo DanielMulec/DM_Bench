@@ -30,6 +30,8 @@ import { takeAnswer } from "./sending/answers.ts";
 import type { Answer } from "./sending/answers.ts";
 import { deleteSession } from "./sending/deleting.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
+import { askTheStream, streamForNextTurn, streamToAsk } from "./sending/next-turn.ts";
+import type { Asked } from "./sending/next-turn.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import { writeTitle } from "./sending/naming.ts";
@@ -244,16 +246,40 @@ export class Sending extends Context.Service<
         return taking._tag === "saved";
       });
 
+      const takeStep = Effect.fnUntraced(function* (
+        message: Message,
+        named: ReadonlyArray<ImageOfMessage>,
+        asked: Asked | undefined,
+        asks: number,
+      ) {
+        const checked = yield* checkMessage(message, named);
+        if (checked.turnOpen && (yield* sendIntoRunningTurn(message, named))) {
+          return undefined;
+        }
+        const setTo = yield* settingsForTurn(state, message.sessionId);
+        const toAsk = streamToAsk(state, message.sessionId, setTo, asked, asks);
+        if (toAsk !== undefined) {
+          return { stream: toAsk, setTo };
+        }
+        const onOpen = yield* streamForNextTurn(state, message.sessionId, setTo, asked);
+        yield* startTurnFor(state, { ...checked, message, setTo }, onOpen);
+        return undefined;
+      });
+
       const take = Effect.fn("Sending.take")(function* (
         message: Message,
         named: ReadonlyArray<ImageOfMessage>,
       ) {
-        const checked = yield* checkMessage(message, named);
-        if (checked.turnOpen && (yield* sendIntoRunningTurn(message, named))) {
-          return;
+        let asked: Asked | undefined;
+        for (let asks = 0; ; asks += 1) {
+          const toAsk = yield* taking.withPermit(
+            Effect.uninterruptible(takeStep(message, named, asked, asks)),
+          );
+          if (toAsk === undefined) {
+            return;
+          }
+          asked = { ...toAsk, takes: yield* askTheStream(toAsk.stream, toAsk.setTo) };
         }
-        const setTo = yield* settingsForTurn(state, message.sessionId);
-        yield* startTurnFor(state, { ...checked, message, setTo });
       });
 
       const inOrder = new Map<
@@ -293,7 +319,7 @@ export class Sending extends Context.Service<
               Effect.flatMap(
                 images.keeping(
                   storedOf(named).map(({ id }) => id),
-                  taking.withPermit(Effect.uninterruptible(take(message, named))),
+                  take(message, named),
                 ),
                 Option.match({
                   onNone: () =>

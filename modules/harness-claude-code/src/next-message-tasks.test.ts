@@ -1,0 +1,161 @@
+import { modelOption, SessionItemId } from "@dm-bench/core/shapes";
+import type { SettingsChange } from "@dm-bench/core/shapes";
+import { NodeFileSystem } from "@effect/platform-node";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, FileSystem } from "effect";
+import { randomUUID } from "node:crypto";
+
+import type { AgentSdk } from "./host.ts";
+import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
+import type { PlaybackOptions } from "./replay/playback.ts";
+import { recordedOf } from "./replay/recorded.ts";
+import type { Played } from "./replay/recorded.ts";
+import {
+  answersOf,
+  connect,
+  hostOn,
+  noting,
+  playUntil,
+  send,
+  startSession,
+  taskOpen,
+  turnsEnded,
+  untilDeclared,
+  wholeOf,
+} from "./test-support/next-message.ts";
+
+const throwawayDataFolder = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-next-message-test-" });
+}).pipe(Effect.provide(NodeFileSystem.layer));
+
+const backgroundCommand = "background-command-finished";
+const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
+const secondTurn = "second-turn";
+const [, rememberedWord = ""] = recordedMessages(secondTurn);
+
+const isOut = (line: Played, subtype: string) =>
+  "out" in line &&
+  line.out.type === "system" &&
+  "subtype" in line.out &&
+  line.out.subtype === subtype;
+
+/** The first Turn of the recording, then its command's end, with no Turn after it. */
+const endingWithNoTurnAfter: PlaybackOptions = {
+  edit: (lines) => {
+    const second = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
+    const ends = lines.findIndex((line) => isOut(line, "task_updated"));
+    const left = lines.findIndex(
+      (line, at) => at > ends && isOut(line, "background_tasks_changed"),
+    );
+    return [...lines.slice(0, second), ...lines.slice(ends, left + 1)];
+  },
+};
+
+describe("a change of what a Session is set to while a Background Task is open, in the Claude Code Harness Adapter", () => {
+  for (const [what, change] of [
+    ["Permission Mode", { permissionMode: "askForApproval" }],
+    ["Model", { picks: { [modelOption]: "sonnet" } }],
+  ] as const satisfies ReadonlyArray<readonly [string, SettingsChange]>) {
+    it.effect(
+      `with a Background Task open, a changed ${what} is saved, and the next message is refused with its reason, is not saved, and no query is started or ended`,
+      () =>
+        Effect.gen(function* () {
+          const played = noting(backgroundCommand);
+          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+          const sessionId = yield* startSession(client, backgroundCommand);
+          yield* untilDeclared(client, sessionId);
+          yield* send(client, sessionId, startsTheCommand);
+          yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
+
+          yield* client.ChangeSessionSettings({ sessionId, ...change });
+          const itemId = SessionItemId.make(randomUUID());
+          const refused = yield* Effect.flip(
+            client.SendMessage({ sessionId, itemId, text: meanwhile }),
+          );
+          const whole = yield* wholeOf(client, sessionId);
+
+          assert.strictEqual(
+            refused._tag === "SendRefused" && refused.reason,
+            "backgroundTasksRunning",
+          );
+          assert.isUndefined(whole.items.find((item) => item.id === itemId));
+          assert.strictEqual(whole.turns.length, 1);
+          assert.isTrue(taskOpen(whole));
+          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+          assert.deepStrictEqual(played.modesSet, []);
+        }),
+    );
+  }
+
+  it.effect(
+    "with a Background Task open, a message after a change of the Permission Mode is refused; once the task ended, the same message is answered on a new query that resumes the conversation",
+    () =>
+      Effect.gen(function* () {
+        // Recorded resumed queries never follow a task's end, so the new query plays the resumed one
+        // of `second-turn`, handed what that recording resumed.
+        const background = replayRecording(backgroundCommand, endingWithNoTurnAfter);
+        const resumed = replayRecording(secondTurn);
+        const recordedResume = recordedOf(readRecording(secondTurn)).queries[1]?.start;
+        const resumedFrom: Array<string | undefined> = [];
+        const sdk: AgentSdk = {
+          ...background,
+          query: (params) => {
+            if (params.options.resume === undefined) {
+              return background.query(params);
+            }
+            resumedFrom.push(params.options.resume);
+            return resumed.query({
+              ...params,
+              options: {
+                ...params.options,
+                resume: recordedResume?.resume ?? "",
+                resumeSessionAt: recordedResume?.resumeSessionAt ?? "",
+              },
+            });
+          },
+        };
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, sdk));
+        const sessionId = yield* startSession(client, backgroundCommand);
+        yield* send(client, sessionId, startsTheCommand);
+        const first = yield* playUntil(
+          client,
+          sessionId,
+          (whole) => turnsEnded(1)(whole) && taskOpen(whole),
+        );
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const itemId = SessionItemId.make(randomUUID());
+        const refused = yield* Effect.flip(
+          client.SendMessage({ sessionId, itemId, text: rememberedWord }),
+        );
+        yield* playUntil(
+          client,
+          sessionId,
+          (whole) => !taskOpen(whole) && whole.turns.every((turn) => turn.end !== null),
+        );
+        const atTheTaskEnd = background.queries();
+        yield* client.SendMessage({ sessionId, itemId, text: rememberedWord });
+        const whole = yield* playUntil(
+          client,
+          sessionId,
+          (now) =>
+            now.items.some((item) => item.id === itemId) &&
+            now.turns.every((turn) => turn.end !== null),
+        );
+
+        assert.strictEqual(
+          refused._tag === "SendRefused" && refused.reason,
+          "backgroundTasksRunning",
+        );
+        assert.deepStrictEqual(atTheTaskEnd, { started: 1, ended: 0 });
+        assert.deepStrictEqual(background.queries(), { started: 1, ended: 1 });
+        assert.deepStrictEqual(resumed.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(resumedFrom, [first.turns[0]?.conversation.conversationId]);
+        const turn = whole.items.find((item) => item.id === itemId)?.turnId;
+        assert.strictEqual(turn, whole.turns.at(-1)?.id);
+        assert.strictEqual(whole.turns.at(-1)?.end?.reason, "completed");
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+});

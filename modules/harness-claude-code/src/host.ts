@@ -95,7 +95,6 @@ const reportsOf = (
   sdk: AgentSdk,
   start: TurnStart,
   inputs: Stream.Stream<StreamInput>,
-  handedIn: (next: Pick<TurnStart, "permissionMode" | "plan">) => void,
 ): Stream.Stream<HarnessReport> =>
   Stream.suspend(() => {
     const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
@@ -171,7 +170,6 @@ const reportsOf = (
           translation.messageHandedIn(next.message);
           waiting.answerAgain();
           current = next;
-          handedIn(next);
           const turn = translation.turnNumber;
           const mode = modeOptions(next).permissionMode;
           const set =
@@ -267,23 +265,17 @@ const reportsOf = (
   });
 
 // A new Permission Mode takes a new process, as in T3 Code and Orca (#93,
-// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4525-4534`, Orca's
-// `native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
+// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4525-4534`,
+// `references/orca/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
 const runTurn =
   (sdk: AgentSdk) =>
-  (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
-    let ranWith: Pick<TurnStart, "permissionMode"> = start;
-    return {
-      takesTurn: (next) =>
-        Effect.sync(
-          () =>
-            next.permissionMode === ranWith.permissionMode && samePicked(start.picks, next.picks),
-        ),
-      reports: reportsOf(sdk, start, inputs, (next) => {
-        ranWith = next;
-      }),
-    };
-  };
+  (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => ({
+    takesTurn: (next) =>
+      Effect.sync(
+        () => next.permissionMode === start.permissionMode && samePicked(start.picks, next.picks),
+      ),
+    reports: reportsOf(sdk, start, inputs),
+  });
 
 /**
  * How Claude Code took the mode set before a next Turn's message is handed in; `words` is null

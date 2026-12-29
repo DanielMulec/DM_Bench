@@ -1068,6 +1068,9 @@ describe("the Window's states, in Light and Dark", () => {
     );
     const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
     await box.fill("Now write the file under Full access.");
+    await expect
+      .element(opened.window.getByRole("button", { name: text("session.send") }))
+      .toBeEnabled();
     await userEvent.keyboard("{Enter}");
     await expect
       .element(opened.window.getByRole("alert"))

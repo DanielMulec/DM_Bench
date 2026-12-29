@@ -5310,18 +5310,23 @@ describe("the list of background tasks above the message box", () => {
     await expect
       .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
       .toBe("fullAccess");
-    await sendIn(window, second);
+    await messageBoxIn(window).fill(second);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+    await userEvent.keyboard("{Enter}");
 
     await expect
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.refused.backgroundTasksRunning"));
     await expect.element(messageBoxIn(window)).toHaveValue(second);
+    const refused = await savedSession(host, sessionId());
+    expect(refused?.items.filter((item) => item.content._tag === "UserMessage")).toHaveLength(1);
     expect(items().filter((item) => item.side === "end")).toHaveLength(1);
 
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
     await expect
       .element(permissionModeIn(window))
       .toHaveAccessibleName(modePicked("askForApproval"));
+    await expect.element(sendButtonIn(window)).toBeEnabled();
     await userEvent.click(messageBoxIn(window));
     await userEvent.keyboard("{Enter}");
     await playUntil((saved) => saved.turns.length === 2 && requestWaiting(saved));

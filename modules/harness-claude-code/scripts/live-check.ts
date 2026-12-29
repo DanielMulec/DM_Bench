@@ -53,8 +53,7 @@ import {
 import { renameChecks, renameOptions, renames } from "./live-checks/renames.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
-import { modeChange, modeChangeChecks, modeChangeOptions } from "./live-checks/mode-change.ts";
-import type { SeenAfterTheFirst } from "./live-checks/mode-change.ts";
+import { liveModeChange, modeChangeChecks, modeChangeHeading } from "./live-checks/mode-change.ts";
 import { warmChecks } from "./live-checks/warm.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
 import {
@@ -149,15 +148,7 @@ const program = Effect.gen(function* () {
     liveJourney(agentSdk, backgroundSubagent, backgroundSubagentOptions),
   );
   const workflow = yield* Effect.scoped(liveJourney(agentSdk, workflowRun, workflowRunOptions));
-  const modeEntries: Array<Entry> = [];
-  const seenAfterTheFirst: SeenAfterTheFirst = { processes: [] };
-  const modeChanged = yield* Effect.scoped(
-    liveJourney(
-      recordingThrough(agentSdk, modeEntries),
-      modeChange,
-      modeChangeOptions(seenAfterTheFirst),
-    ),
-  );
+  const modeChanged = yield* Effect.scoped(liveModeChange(agentSdk));
   const stopEntries: Array<Entry> = [];
   const stoppedTasks = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, stopEntries), taskStops, taskStopOptions),
@@ -235,10 +226,7 @@ const program = Effect.gen(function* () {
       "Two commands in the background stopped one by one, with a file written on the same process while they ran:",
       taskStopChecks(stoppedTasks, stopEntries),
     )),
-    ...(yield* report(
-      'A Turn under "Ask for approval", then the Session set to "Accept edits", then a Turn that writes a file:',
-      modeChangeChecks(modeChanged, modeEntries, seenAfterTheFirst),
-    )),
+    ...(yield* report(modeChangeHeading, modeChangeChecks(modeChanged))),
     ...(yield* report(
       "Turns in two Sessions of one Project at once:",
       sessionsAtOnceChecks(atOnce),
@@ -307,7 +295,7 @@ const program = Effect.gen(function* () {
     ...subagent.leftAfterStop,
     ...workflow.leftAfterStop,
     ...stoppedTasks.leftAfterStop,
-    ...modeChanged.leftAfterStop,
+    ...modeChanged.result.leftAfterStop,
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,
     ...deleted.leftAfterStop,

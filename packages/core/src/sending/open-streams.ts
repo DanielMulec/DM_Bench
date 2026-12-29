@@ -93,7 +93,7 @@ type StreamPhase = "open" | "ending" | "ended";
  */
 export interface StreamState extends StreamTasks {
   readonly inputs: Queue.Queue<StreamInput>;
-  /** Asks its Harness Adapter whether it takes the next Turn, once the adapter opened it. */
+  /** Asks its Harness Adapter whether it takes the next Turn, set once the adapter opened it. */
   takesTurn: HarnessStream["takesTurn"] | undefined;
   turn: StreamTurn;
   /** Whether work runs on it that its end would kill, as its Harness Adapter says (`StreamHeld`). */
@@ -381,11 +381,16 @@ export const runStream = (
       }
     };
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
-    const opened = () => {
-      const harnessStream = adapter.runTurn(start, handedOver);
-      stream.takesTurn = harnessStream.takesTurn;
-      return harnessStream.reports;
-    };
+    const opened = () =>
+      Stream.unwrap(
+        whileTaking(
+          Effect.sync(() => {
+            const harnessStream = adapter.runTurn(start, handedOver);
+            stream.takesTurn = harnessStream.takesTurn;
+            return harnessStream.reports;
+          }),
+        ),
+      );
     yield* stream.turn.started.captureBefore(afterTheLast);
     const reported = yield* Stream.fromEffectDrain(
       recordProjectTrust(adapter, start.workingFolder, beside, projectTrustOn),

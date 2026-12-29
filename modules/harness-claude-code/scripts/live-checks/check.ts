@@ -2,6 +2,7 @@ import { modelOption } from "@dm-bench/core/shapes";
 import type { SessionItem } from "@dm-bench/core/shapes";
 
 import { heldOf } from "../held.ts";
+import type { Entry } from "../../src/recordings.ts";
 import type { JourneyResult } from "../journey-types.ts";
 
 export type Check = readonly [description: string, passed: boolean];
@@ -43,3 +44,9 @@ export const completedTurn = (
     turns.length === 1 && turns.every((turn) => turn.end?.reason === "completed"),
   ];
 };
+
+/** The calls a recording through the Harness Adapter noted, such as a mode set or a task's stop. */
+export const callsOf = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry) =>
+    "call" in entry && typeof entry.call === "object" ? [entry.call] : [],
+  );

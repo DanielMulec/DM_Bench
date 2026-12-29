@@ -48,6 +48,12 @@ export const claudeProcesses = (): ReadonlyArray<string> => {
 export const isClaudeCodeItself = (entry: string): boolean =>
   runsClaudeCodeItself(entry.replace(/^\d+ /u, ""));
 
+/** The id of a process as `claudeProcesses` describes it, when it is a positive integer. */
+export const pidOf = (entry: string): number | undefined => {
+  const pid = Number(/^\d+/u.exec(entry)?.[0] ?? Number.NaN);
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+};
+
 /** Of the processes given as `claudeProcesses` described them, those that still run. */
 export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   const now = new Set(processes().map(described));

@@ -136,12 +136,12 @@ interface SendMessage {
 
 /**
  * The user sent a message while no Turn runs on the stream, which said it takes the Turn. The
- * Harness starts it on the Harness Conversation and picks the stream opened with, set first to the
- * Session's other settings as they are now, and reports the message taken once it took it.
+ * Harness starts it on the Harness Conversation, set first to the Session's settings as they are
+ * now, its picks among them, and reports the message taken once it took it.
  */
 interface StartTurn extends Pick<
   TurnStart,
-  "message" | "title" | "permissionMode" | "plan" | "todoList"
+  "message" | "title" | "permissionMode" | "plan" | "picks" | "todoList"
 > {
   readonly _tag: "StartTurn";
 }

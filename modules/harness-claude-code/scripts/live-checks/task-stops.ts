@@ -4,7 +4,7 @@ import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
 import { isClaudeCodeItself } from "../processes.ts";
-import { streamChecks } from "./check.ts";
+import { callsOf, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 /**
@@ -45,11 +45,6 @@ const isWriteAsked = (request: SessionItem | undefined): boolean =>
   request?.content._tag === "HarnessRequest" &&
   request.content.request._tag === "Permission" &&
   request.content.request.tool === "Write";
-
-const callsOf = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap((entry) =>
-    "call" in entry && typeof entry.call === "object" ? [entry.call] : [],
-  );
 
 const modeChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): ReadonlyArray<Check> => {
   const held = heldOf(result.updates);
