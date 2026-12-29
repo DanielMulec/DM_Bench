@@ -206,7 +206,7 @@ export const runStream = (
       const last = afters.at(-1);
       return last === undefined ? run.afterTheStreamBefore : Effect.asVoid(Fiber.await(last));
     });
-    const handedOver = Stream.fromQueue(stream.inputs).pipe(
+    const handedOver = Stream.fromEffectRepeat(Queue.take(stream.inputs)).pipe(
       Stream.mapEffect((input): Effect.Effect<StreamInput> => {
         if (input._tag !== "StartTurn") {
           return Effect.succeed(input);
@@ -230,18 +230,12 @@ export const runStream = (
       }),
     );
     // A stream ends with a Turn the user stopped while nothing held it, as Spec 4 has it (#89).
-    const settled = (turn: StreamTurn) =>
-      whileTaking(
-        Effect.andThen(
-          stamp,
-          Effect.sync(() => {
-            const stoppedEnd = turn.stopping && turn.started.ended() && stream.turn === turn;
-            if (stoppedEnd && !stream.held && stream.phase === "open") {
-              stream.phase = "ending";
-            }
-          }),
-        ),
-      );
+    const endIfStoppedUnheld = (turn: StreamTurn) =>
+      Effect.sync(() => {
+        if (turn.stopping && turn.started.ended() && !stream.held && stream.phase === "open") {
+          stream.phase = "ending";
+        }
+      });
     const afterIfItEnded = (turn: StartedTurn) =>
       Effect.suspend(() =>
         turn.ended() && !turn.cutByHost()
@@ -255,22 +249,20 @@ export const runStream = (
     const takeHarnessTurn = (task: SessionItemId | null) =>
       Effect.flatMap(
         whileTaking(
-          Effect.andThen(
-            stamp,
-            Effect.suspend(() => {
-              if (turnRuns(stream) && stream.turn.untakenStart !== null) {
-                stream.turn.overtook = true;
-              }
-              return stream.phase !== "open" || turnRuns(stream)
-                ? Effect.succeed(false)
-                : Effect.map(run.harnessStarted(task), (turn) => {
-                    if (turn !== undefined) {
-                      stream.turn = turn;
-                    }
-                    return turn !== undefined;
-                  });
-            }),
-          ),
+          Effect.suspend(() => {
+            if (turnRuns(stream) && stream.turn.untakenStart !== null) {
+              stream.turn.overtook = true;
+            }
+            return stream.phase !== "open" || turnRuns(stream)
+              ? Effect.succeed(false)
+              : Effect.flatMap(run.harnessStarted(task), (turn) => {
+                  if (turn === undefined) {
+                    return Effect.succeed(false);
+                  }
+                  stream.turn = turn;
+                  return Effect.as(stamp, true);
+                });
+          }),
         ),
         (started) =>
           started
@@ -279,17 +271,16 @@ export const runStream = (
       );
     const takeTask = (report: ItemReported) =>
       whileTaking(
-        Effect.andThen(
-          stamp,
-          Effect.suspend(() => {
-            const holder =
-              stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
-            noteHolder(stream, report, holder);
-            return holder === undefined
-              ? passedOver(report)
-              : Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
-          }),
-        ),
+        Effect.suspend(() => {
+          const holder =
+            stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
+          noteHolder(stream, report, holder);
+          return holder === undefined
+            ? passedOver(report)
+            : Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save)).pipe(
+                Effect.andThen(stamp),
+              );
+        }),
       );
     const takeOfTurn = (
       report: Exclude<
@@ -309,9 +300,16 @@ export const runStream = (
         turn.overtook = false;
         return passedOver(report);
       }
-      return turn.started
-        .take(report)
-        .pipe(Effect.andThen(settled(turn)), Effect.andThen(afterIfItEnded(turn.started)));
+      const taken = turn.started.take(report);
+      return report._tag === "TurnEnded"
+        ? whileTaking(
+            taken.pipe(
+              Effect.andThen(stamp),
+              Effect.andThen(endIfStoppedUnheld(turn)),
+              Effect.andThen(afterIfItEnded(turn.started)),
+            ),
+          )
+        : Effect.andThen(taken, whileTaking(stamp));
     };
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
@@ -334,12 +332,11 @@ export const runStream = (
       switch (report._tag) {
         case "StreamHeld":
           return whileTaking(
-            Effect.andThen(
-              stamp,
-              Effect.sync(() => {
-                stream.held = report.held;
-              }),
-            ),
+            Effect.suspend(() => {
+              const work = report.held || stream.held;
+              stream.held = report.held;
+              return work ? stamp : Effect.void;
+            }),
           );
         case "TurnStarted":
           return ofTasks(report, takeHarnessTurn(report.task));

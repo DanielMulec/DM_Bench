@@ -16,7 +16,7 @@ import type {
   TitleNotMade,
   TurnStart,
 } from "@dm-bench/core/host";
-import { Clock, Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Schema, Stream } from "effect";
 import { homedir } from "node:os";
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
@@ -202,7 +202,7 @@ const runTurn =
               }
             });
           };
-          yield* inputs.pipe(
+          const consuming = yield* inputs.pipe(
             Stream.runForEach((input) => {
               switch (input._tag) {
                 case "SendMessage":
@@ -243,7 +243,10 @@ const runTurn =
               liveMode = mode;
             },
             unread: () => unreadStart.unread,
-            queryOver: () => unreadStart.queryEnded(),
+            queryOver: Effect.andThen(
+              Fiber.interrupt(consuming),
+              Effect.sync(() => unreadStart.queryEnded()),
+            ),
           });
         }),
       ).pipe(

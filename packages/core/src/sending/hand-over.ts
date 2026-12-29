@@ -23,9 +23,9 @@ export const handedToTheAdapter = (handOver: HandOver): HandOver =>
 export const reportedUnread = (
   handOver: HandOver,
   id: SessionItemId,
-  start: SessionItemId | null,
+  untakenStart: SessionItemId | null,
 ): HandOver =>
-  handOver._tag === "withAdapter" && id === start
+  handOver._tag === "withAdapter" && id === untakenStart
     ? { _tag: "unread", start: handOver.start }
     : handOver;
 

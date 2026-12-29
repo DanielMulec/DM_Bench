@@ -48,6 +48,8 @@ const holdsAndWorksOn = "Hold on and work.";
 const dies = "Die.";
 /** Its Turn is answered; the Harness Adapter then takes no input, and ends at the gate. */
 const stalls = "Stall.";
+/** Its Turn is answered; the Harness Adapter then takes its inputs only once the gate is open. */
+const stallsThenReads = "Stall, then read.";
 /** Handed by `StartTurn`, the Harness Adapter reports it never read and ends its stream. */
 const neverRead = "Never read.";
 /** As `neverRead`, once the gate is open. */
@@ -203,16 +205,30 @@ const warmHarness = (endingTakes: Duration.Input = Duration.zero) => {
         return Effect.succeed({ reports: [], ends: false });
     }
   };
-  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
-    start.message.text === stalls
-      ? Stream.fromIterable(answered(start.message)).pipe(
-          Stream.concat(Stream.fromEffectDrain(Deferred.await(gate))),
-        )
-      : Stream.make(stepOf(start.message)).pipe(
-          Stream.concat(inputs.pipe(Stream.mapEffect(afterTheStart))),
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
+    const steps = inputs.pipe(Stream.mapEffect(afterTheStart));
+    const atTheGate = Stream.fromEffectDrain(Deferred.await(gate));
+    switch (start.message.text) {
+      case stalls:
+        return Stream.fromIterable(answered(start.message)).pipe(Stream.concat(atTheGate));
+      case stallsThenReads:
+        return Stream.fromIterable(answered(start.message)).pipe(
+          Stream.concat(atTheGate),
+          Stream.concat(
+            steps.pipe(
+              Stream.takeUntil((step) => step.ends),
+              Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+            ),
+          ),
+        );
+      default:
+        return Stream.make(stepOf(start.message)).pipe(
+          Stream.concat(steps),
           Stream.takeUntil((step) => step.ends),
           Stream.flatMap((step) => Stream.fromIterable(step.reports)),
         );
+    }
+  };
   const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
       seen.opened += 1;
@@ -336,7 +352,7 @@ const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
 });
 
 const isOpen = (client: HostClient, harness: Harness) =>
-  Effect.as(client.DescribeHost(), harness.seen.open === 1);
+  Effect.map(client.DescribeHost(), () => harness.seen.open === 1);
 
 const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
 
@@ -345,7 +361,7 @@ const hostOfItsOwn = Effect.fnUntraced(function* (harness: Harness) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => stopHostMovingClock(run));
   const client = yield* connect(yield* hostWith(harness).pipe(Scope.provide(run)));
-  return { client, stopHost: stopHostMovingClock(run) };
+  return { client, run, stopHost: stopHostMovingClock(run) };
 });
 
 /** Waits until a delete of the Session has begun: a change of its settings is refused as gone. */
@@ -759,21 +775,55 @@ describe("a message handed to a stream whose Harness never read it", () => {
       }),
   );
 
-  it.effect("is not handed over once the Host stops, which leaves no stream open", () =>
-    Effect.gen(function* () {
-      const harness = warmHarness();
-      const { client, stopHost } = yield* hostOfItsOwn(harness);
-      const sessionId = yield* newSession(client);
-      yield* send(client, sessionId, "Hello.");
-      yield* untilEnded(client, sessionId, 1);
-      yield* send(client, sessionId, neverReadAtTheGate);
-      yield* untilSeen(client, () => harness.seen.inputs.length === 1);
+  it.effect(
+    "is not handed over once the Host stops, also when the Harness Adapter reports it never read during the stop, which leaves no stream open",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const { client, run } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, neverReadAtTheGate);
+        yield* untilSeen(client, () => harness.seen.inputs.length === 1);
 
-      yield* stopHost;
+        // Halfway into the time the Host's stop gives its streams to end.
+        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+        for (let step = 0; step < 30; step += 1) {
+          yield* TestClock.adjust("100 millis");
+        }
+        yield* harness.openTheGate;
+        while (stopping.pollUnsafe() === undefined) {
+          yield* TestClock.adjust("100 millis");
+        }
 
-      assert.strictEqual(harness.seen.opened, 1);
-      assert.strictEqual(harness.seen.open, 0);
-    }),
+        assert.strictEqual(harness.seen.opened, 1);
+        assert.strictEqual(harness.seen.open, 0);
+      }),
+  );
+
+  it.effect(
+    "takes a further message queued behind it, before the Harness Adapter took either, to the new stream, where it is answered",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, stallsThenReads);
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, neverRead);
+        const further = yield* send(client, sessionId, "And this.");
+
+        yield* harness.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        const message = whole.items.find((item) => item.id === further);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.deepStrictEqual(harness.seen.inputs, ["StartTurn Never read.", "SendMessage"]);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        assert.strictEqual(message?.turnId, whole.turns[1]?.id);
+        assert.strictEqual(message?.closing, "completed");
+      }),
   );
 });
 
@@ -805,9 +855,11 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
         yield* untilTurns(client, sessionId, 2);
         yield* TestClock.adjust("1 second");
         const openAfterTheSweep = yield* isOpen(client, harness);
+        const endingAfterTheSweep = harness.seen.ending;
         yield* stopHost;
 
         assert.isTrue(openAfterTheSweep);
+        assert.strictEqual(endingAfterTheSweep, 0);
         assert.strictEqual(harness.seen.opened, 1);
         assert.strictEqual(harness.seen.mostOpen, 1);
       }),
@@ -850,6 +902,28 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
         yield* stopHost;
 
         assert.strictEqual(openedWhileEnding, 1);
+        assert.strictEqual(harness.seen.mostOpen, 1);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted", "completed"]);
+      }),
+  );
+
+  it.effect(
+    "a message right after a stopped Turn's end, before the stream's end began, opens a new stream once the old one has ended",
+    () =>
+      Effect.gen(function* () {
+        const { client, harness, sessionId, stopHost } = yield* atTheSweep();
+
+        yield* send(client, sessionId, worksOn);
+        yield* untilTurns(client, sessionId, 2);
+        yield* client.StopTurn({ sessionId });
+        yield* untilEnded(client, sessionId, 2);
+        yield* send(client, sessionId, "Hello again.");
+        yield* TestClock.adjust("2 seconds");
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* stopHost;
+
+        assert.deepStrictEqual(harness.seen.inputs, ["StartTurn Work on.", "StopTurn"]);
+        assert.strictEqual(harness.seen.opened, 2);
         assert.strictEqual(harness.seen.mostOpen, 1);
         assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted", "completed"]);
       }),

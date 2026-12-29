@@ -117,8 +117,8 @@ export interface StartedTurn {
   readonly closeTasks: Effect.Effect<void>;
   /**
    * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
-   * done within the first Snapshot's limit, before the message is handed to the Harness; once only.
-   * A Snapshot of a Turn that is gone, as its Session was deleted, keeps no ref.
+   * done within the first Snapshot's limit, before the message is handed to the Harness; once only,
+   * and to its end once begun. A Snapshot of a Turn that is gone keeps no ref.
    */
   readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
   /**
@@ -398,31 +398,33 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     Option.isSome,
   );
 
-  let beforeTaken = false;
+  const capturingBefore = (after: Effect.Effect<void>) =>
+    Effect.flatMap(snapshots.capture(placeOf("before"), turnHere, after), (taken) =>
+      saving.withPermit(
+        Effect.sync(() => {
+          if (Option.isSome(taken)) {
+            turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
+            turnChanged = true;
+          }
+        }),
+      ),
+    );
+  let beforeBegun = false;
   const captureBefore = (after: Effect.Effect<void>) =>
-    Effect.suspend(() =>
-      beforeTaken
-        ? Effect.void
-        : Effect.flatMap(snapshots.capture(placeOf("before"), turnHere, after), (taken) =>
-            saving.withPermit(
-              Effect.sync(() => {
-                beforeTaken = true;
-                if (Option.isSome(taken)) {
-                  const snapshotsNow = new TurnSnapshots({ before: taken.value, after: null });
-                  turn = { ...turn, snapshots: snapshotsNow };
-                  turnChanged = true;
-                }
-              }),
-            ),
-          ),
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const first = !beforeBegun;
+        beforeBegun = true;
+        return first ? capturingBefore(after) : Effect.void;
+      }),
     );
 
   const closeUntaken = (kept: ReadonlySet<SessionItemId>) =>
     saving.withPermit(
-      Effect.suspend(() => {
-        closeOpen("interrupted", isUntakenBut(kept));
-        return saveChanged;
-      }),
+      Effect.andThen(
+        Effect.sync(() => closeOpen("interrupted", isUntakenBut(kept))),
+        saveChanged,
+      ),
     );
 
   let afterBegun = false;

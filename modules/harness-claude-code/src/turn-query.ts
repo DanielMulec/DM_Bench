@@ -146,8 +146,10 @@ export interface TurnControls {
   readonly modeSeen: (mode: ReportedMode) => void;
   /** Whether Claude Code has not read the message of the Turn that `StartTurn` began last. */
   readonly unread: () => boolean;
-  /** Notes that Claude Code's query has ended; a `MessageNeverRead` while `unread`. */
-  readonly queryOver: () => ReadonlyArray<HarnessReport>;
+  /**
+   * Takes no more input once Claude Code's query has ended; a `MessageNeverRead` while `unread`.
+   */
+  readonly queryOver: Effect.Effect<ReadonlyArray<HarnessReport>>;
 }
 
 const claudeCodeQuery = (
@@ -287,8 +289,10 @@ export const claudeCodeTurn = (
     ),
     Stream.merge(controls.beside, { haltStrategy: "left" }),
     Stream.concat(
-      Stream.suspend(() =>
-        Stream.fromIterable([...controls.queryOver(), ...translation.queryEnded()]),
+      Stream.unwrap(
+        Effect.map(controls.queryOver, (reports) =>
+          Stream.fromIterable([...reports, ...translation.queryEnded()]),
+        ),
       ),
     ),
   );

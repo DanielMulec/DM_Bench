@@ -291,9 +291,9 @@ interface ConversationNamed {
 }
 
 /**
- * The Harness Adapter's stream ends without the Harness having read the message of the Turn that
- * `StartTurn` handed it, so that message provably never reached the Harness (ADR 0025). The Harness
- * Adapter reports nothing more of that Turn, and DM Bench hands it once to a new stream.
+ * The stream ends before the Harness read the message of the Turn `StartTurn` handed it, which never
+ * reached it (ADR 0025); nothing more of that Turn is reported. DM Bench hands it once to a new
+ * stream, as it does a `StartTurn` that the stream ended before the Harness Adapter took it.
  */
 interface MessageNeverRead {
   readonly _tag: "MessageNeverRead";
