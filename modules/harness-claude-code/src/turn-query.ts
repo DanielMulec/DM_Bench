@@ -153,6 +153,8 @@ export interface TurnControls {
   readonly stops: Queue.Dequeue<void>;
   /** Claude Code's query, once it has started its session. */
   readonly started: Deferred.Deferred<StartedQuery>;
+  /** Takes Claude Code's query as the Agent SDK started it. */
+  readonly opened: (running: AgentQuery) => void;
   /** Times the wait numbered `wait` for the Turn a task's notice opens, as it begins. */
   readonly timeWait: (wait: number) => Effect.Effect<void>;
   /** What follows when Claude Code starts a Turn by itself. */
@@ -172,7 +174,16 @@ const claudeCodeQuery = (
   start: TurnStart,
   read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, harnessTurnBegan, modeSeen, started, stops, timeWait, unread }: TurnControls,
+  {
+    canUseTool,
+    harnessTurnBegan,
+    modeSeen,
+    opened,
+    started,
+    stops,
+    timeWait,
+    unread,
+  }: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
   onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> =>
@@ -200,6 +211,7 @@ const claudeCodeQuery = (
           extraArgs: { "replay-user-messages": null, "thinking-display": "summarized" },
         },
       });
+      opened(running);
       const interrupt = running.interrupt.pipe(
         Effect.catch((error) =>
           Effect.logWarning("Claude Code could not be interrupted.", error.message),

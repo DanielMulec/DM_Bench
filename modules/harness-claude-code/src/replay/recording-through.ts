@@ -4,7 +4,7 @@ import { Clock, Effect, Option, Stream } from "effect";
 import type { AgentQuery, AgentSdk, OnceParams, QueryParams } from "../agent-sdk.ts";
 import type { SettableMode } from "../modes.ts";
 import { shownOf } from "./format.ts";
-import type { Ask, Entry } from "./format.ts";
+import type { Ask, Call, Entry } from "./format.ts";
 import { startOf, titleCallOf } from "./recorded.ts";
 
 /**
@@ -73,6 +73,13 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
             }) satisfies CanUseTool,
           };
     const running = yield* sdk.query({ ...params, prompt: prompt(), options });
+    const recorded = <E>(call: Call, made: Effect.Effect<void, E>) =>
+      Effect.andThen(
+        Effect.sync(() => {
+          entries.push({ t: since(), call });
+        }),
+        made,
+      );
     return {
       startUpAnswer: Effect.tap(running.startUpAnswer, (answer) =>
         Effect.sync(() => {
@@ -89,41 +96,17 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           }),
         ),
       ),
-      interrupt: Effect.andThen(
-        Effect.sync(() => {
-          entries.push({ t: since(), call: "interrupt" });
-        }),
-        running.interrupt,
-      ),
+      interrupt: recorded("interrupt", running.interrupt),
       setPermissionMode: (mode: SettableMode) =>
-        Effect.andThen(
-          Effect.sync(() => {
-            entries.push({ t: since(), call: { setPermissionMode: mode } });
-          }),
-          running.setPermissionMode(mode),
-        ),
-      setModel: (model: string) =>
-        Effect.andThen(
-          Effect.sync(() => {
-            entries.push({ t: since(), call: { setModel: model } });
-          }),
-          running.setModel(model),
-        ),
+        recorded({ setPermissionMode: mode }, running.setPermissionMode(mode)),
+      setModel: (model: string) => recorded({ setModel: model }, running.setModel(model)),
       applyFlagSettings: ({ effortLevel }) =>
-        Effect.andThen(
-          Effect.sync(() => {
-            entries.push({ t: since(), call: { applyFlagSettings: { effortLevel } } });
-          }),
+        recorded(
+          { applyFlagSettings: { effortLevel } },
           running.applyFlagSettings({ effortLevel }),
         ),
       programReplaced: running.programReplaced,
-      stopTask: (taskId: string) =>
-        Effect.andThen(
-          Effect.sync(() => {
-            entries.push({ t: since(), call: { stopTask: taskId } });
-          }),
-          running.stopTask(taskId),
-        ),
+      stopTask: (taskId: string) => recorded({ stopTask: taskId }, running.stopTask(taskId)),
       renameSession: (title: string, conversationId: string) =>
         Effect.tap(running.renameSession(title, conversationId), () =>
           Effect.sync(() => {

@@ -45,7 +45,7 @@ export const completedTurn = (
   ];
 };
 
-/** The calls with arguments a recording noted, a mode set or a task's stop; an interrupt has none. */
+/** The calls with arguments a recording noted; an interrupt has none. */
 export const structuredCallsOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry) =>
     "call" in entry && typeof entry.call === "object" ? [entry.call] : [],

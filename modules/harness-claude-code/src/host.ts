@@ -33,7 +33,7 @@ import type { StartedQuery } from "./turn-query.ts";
 import { afterTheSettings, UnreadStart } from "./unread-start.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
-export { modeChangeLimit } from "./running-process.ts";
+export { settingsChangeLimit } from "./running-process.ts";
 export { smallModel } from "./title-call.ts";
 export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
 
@@ -176,13 +176,22 @@ const reportsOf = (
           current = next;
           const turn = translation.turnNumber;
           const mode = modeOptions(next).permissionMode;
-          const set = claudeCode.setForNextTurn(next.picks, mode === liveMode ? null : mode);
+          const set = claudeCode.setForNextTurn(
+            next.picks,
+            {
+              wanted: mode,
+              live: () => liveMode,
+              took: () => {
+                liveMode = mode;
+              },
+            },
+            () => translation.runs(turn) && !unreadStart.over,
+          );
           return Effect.flatMap(set, (answer) =>
             Effect.suspend(() => {
               const then = afterTheSettings(answer, translation.runs(turn), unreadStart.over);
               switch (then._tag) {
                 case "handIn":
-                  liveMode = mode;
                   unreadStart.handedIn(handIn(next.message));
                   return Effect.void;
                 case "givenUp":
@@ -243,6 +252,7 @@ const reportsOf = (
           beside: Stream.fromQueue(beside),
           stops,
           started,
+          opened: (running) => claudeCode.opened(running),
           timeWait,
           harnessTurnBegan: () => waiting.answerAgain(),
           modeSeen: (mode) => {
@@ -275,7 +285,7 @@ const runTurn =
     return {
       takesTurn: (next) =>
         next.permissionMode === start.permissionMode
-          ? claudeCode.takes(next.picks)
+          ? claudeCode.takesNextTurn(next.picks)
           : Effect.succeed(false),
       reports: reportsOf(sdk, start, inputs, claudeCode),
     };
@@ -300,6 +310,8 @@ const stopTaskWithinTheLimit = (
         ),
       );
 
+// After the limit, or on a refusal, an approved plan is allowed all the same, in the mode Claude
+// Code leaves its plan mode for, which asks at least as much as the Session's (#46).
 const goOnInPermissionMode = (
   started: Deferred.Deferred<StartedQuery>,
   start: Pick<TurnStart, "permissionMode">,

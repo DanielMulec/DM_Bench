@@ -269,7 +269,12 @@ export class Sending extends Context.Service<
         const setTo = yield* settingsForTurn(state, message.sessionId);
         const next = yield* nextTurnOf(state, message.sessionId, setTo, asked);
         if (next._tag === "ask") {
-          return { stream: next.stream, turn: next.stream.turn, setTo };
+          return {
+            stream: next.stream,
+            turn: next.stream.turn,
+            tasksOpen: next.stream.tasks.size,
+            setTo,
+          };
         }
         const onOpen = next._tag === "take" ? next.stream : undefined;
         yield* startTurnFor(state, { ...checked, message, setTo }, onOpen);

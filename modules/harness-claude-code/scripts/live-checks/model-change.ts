@@ -4,14 +4,13 @@ import { Effect } from "effect";
 
 import type { AgentSdk } from "../../src/host.ts";
 import { recordingThrough } from "../../src/recordings.ts";
-import type { Entry } from "../../src/recordings.ts";
+import type { Entry, SettingCall } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { claudeProcesses, pidOf } from "../processes.ts";
+import { turnProcesses, turnProcessIds } from "../processes.ts";
 import { streamChecks, structuredCallsOf } from "./check.ts";
 import type { Check } from "./check.ts";
-import { startedInAMode } from "./mode-change.ts";
 
 const twoTurns = ["Reply with the single word ok.", "Reply with the single word ok."];
 
@@ -33,20 +32,30 @@ export const modelChangeHeading = {
 
 /** How Claude Code answered a call that set a Model or an effort level on its running query. */
 interface Answered {
-  readonly call: string;
+  readonly call: SettingCall;
   /** Claude Code's words on a refusal, or null where it took it. */
   readonly refused: string | null;
+  /** How many of the run's entries were noted when Claude Code answered. */
+  readonly afterEntries: number;
 }
 
-const answering = (sdk: AgentSdk, answered: Array<Answered>): AgentSdk => {
+const answering = (
+  sdk: AgentSdk,
+  entries: ReadonlyArray<Entry>,
+  answered: Array<Answered>,
+): AgentSdk => {
   const noted = <E extends { readonly message: string }>(
-    call: string,
+    call: SettingCall,
     set: Effect.Effect<void, E>,
   ): Effect.Effect<void, E> =>
     set.pipe(
-      Effect.tap(() => Effect.sync(() => answered.push({ call, refused: null }))),
+      Effect.tap(() =>
+        Effect.sync(() => answered.push({ call, refused: null, afterEntries: entries.length })),
+      ),
       Effect.tapError((error) =>
-        Effect.sync(() => answered.push({ call, refused: error.message })),
+        Effect.sync(() =>
+          answered.push({ call, refused: error.message, afterEntries: entries.length }),
+        ),
       ),
     );
   return {
@@ -54,9 +63,9 @@ const answering = (sdk: AgentSdk, answered: Array<Answered>): AgentSdk => {
     query: (params) =>
       Effect.map(sdk.query(params), (running) => ({
         ...running,
-        setModel: (model) => noted(`setModel ${model}`, running.setModel(model)),
-        applyFlagSettings: (settings) =>
-          noted(`applyFlagSettings ${settings.effortLevel}`, running.applyFlagSettings(settings)),
+        setModel: (model) => noted({ setModel: model }, running.setModel(model)),
+        applyFlagSettings: ({ effortLevel }) =>
+          noted({ applyFlagSettings: { effortLevel } }, running.applyFlagSettings({ effortLevel })),
       })),
   };
 };
@@ -81,40 +90,53 @@ export const liveModelChange = Effect.fnUntraced(function* (
   const entries: Array<Entry> = [];
   const answered: Array<Answered> = [];
   const afterTheFirst: Array<string> = [];
-  const result = yield* liveJourney(recordingThrough(answering(sdk, answered), entries), twoTurns, {
-    projectTrust: false,
-    permissionMode: "askForApproval",
-    picks: before,
-    betweenTurns: ({ client, sessionId }) =>
-      Effect.andThen(
-        Effect.sync(() => {
-          afterTheFirst.push(...claudeProcesses().filter(startedInAMode));
-        }),
-        client.ChangeSessionSettings({ sessionId, picks: after }).pipe(Effect.orDie),
-      ),
-  });
+  const result = yield* liveJourney(
+    recordingThrough(answering(sdk, entries, answered), entries),
+    twoTurns,
+    {
+      projectTrust: false,
+      permissionMode: "askForApproval",
+      picks: before,
+      betweenTurns: ({ client, sessionId }) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            afterTheFirst.push(...turnProcesses());
+          }),
+          client.ChangeSessionSettings({ sessionId, picks: after }).pipe(Effect.orDie),
+        ),
+    },
+  );
   return { result, entries, answered, afterTheFirst } satisfies ModelChangeRun;
 });
 
-const pidsOf = (entries: ReadonlyArray<string>) => entries.flatMap((entry) => pidOf(entry) ?? []);
+const secondHandedIn = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry, at) => ("in" in entry ? [at] : []))[1] ?? entries.length;
 
 /** The Models Claude Code named on its answers after the second message was handed in. */
-export const modelsOfTheSecondAnswer = (entries: ReadonlyArray<Entry>) => {
-  const second = entries.flatMap((entry, at) => ("in" in entry ? [at] : []))[1] ?? entries.length;
-  return entries
-    .slice(second)
+export const modelsOfTheSecondAnswer = (entries: ReadonlyArray<Entry>) =>
+  entries
+    .slice(secondHandedIn(entries))
     .flatMap((entry) =>
       "out" in entry && entry.out.type === "assistant" ? [entry.out.message.model] : [],
     );
+
+const tookAloneBeforeTheSecond = (run: ModelChangeRun, call: SettingCall): boolean => {
+  const [only, ...others] = run.answered;
+  return (
+    only !== undefined &&
+    others.length === 0 &&
+    JSON.stringify(only.call) === JSON.stringify(call) &&
+    only.refused === null &&
+    only.afterEntries <= secondHandedIn(run.entries)
+  );
 };
 
 const sameProcessChecks = ({ afterTheFirst, result }: ModelChangeRun): ReadonlyArray<Check> => {
-  const firstPids = pidsOf(afterTheFirst);
-  const secondPids = pidsOf(result.runningDuringTurn.filter(startedInAMode));
+  const { first, second } = turnProcessIds(afterTheFirst, result.runningDuringTurn);
   return [
     [
       "one Claude Code process ran after the first Turn, and the same process answered the second",
-      firstPids.length === 1 && secondPids.length === 1 && secondPids[0] === firstPids[0],
+      first.length === 1 && second.length === 1 && second[0] === first[0],
     ],
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
   ];
@@ -150,13 +172,8 @@ export const modelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => {
   return [
     ...commonChecks(run, modelChange.model[0]),
     [
-      `${otherModel} was set on the running query before the second message, and Claude Code took it without an error`,
-      structuredCallsOf(run.entries).some(
-        (call) => "setModel" in call && call.setModel === otherModel,
-      ) &&
-        run.answered.length === 1 &&
-        run.answered[0]?.call === `setModel ${otherModel}` &&
-        run.answered[0].refused === null,
+      `Claude Code took ${otherModel} on the running query without an error before the second message was handed in`,
+      tookAloneBeforeTheSecond(run, { setModel: otherModel }),
     ],
     [
       `Claude Code named a ${otherModel} Model on the second answer and in its usage, and no ${cheapestModel} one`,
@@ -173,10 +190,8 @@ export const modelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => {
 export const thinkingLevelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => [
   ...commonChecks(run, modelChange.thinkingLevel[0]),
   [
-    "high was set on the running query as its effort level before the second message, and Claude Code answered the call without an error",
-    run.answered.length === 1 &&
-      run.answered[0]?.call === "applyFlagSettings high" &&
-      run.answered[0].refused === null,
+    "Claude Code took the effort level high on the running query without an error before the second message was handed in",
+    tookAloneBeforeTheSecond(run, { applyFlagSettings: { effortLevel: "high" } }),
   ],
   ...sameProcessChecks(run),
 ];

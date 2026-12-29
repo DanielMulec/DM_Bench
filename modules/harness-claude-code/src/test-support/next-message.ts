@@ -1,4 +1,4 @@
-import type { EffortLevel, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -6,18 +6,18 @@ import type { RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
 import { assert } from "@effect/vitest";
-import { Effect, Option, Redacted, Stream } from "effect";
+import { Effect, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { AgentSdkFailed } from "../agent-sdk.ts";
+import type { AgentQuery, AgentSdkFailed } from "../agent-sdk.ts";
 import { claudeCodeAdapter } from "../host.ts";
 import type { AgentSdk } from "../host.ts";
-import type { SettableMode } from "../modes.ts";
 import { recordedSettings, replayRecording } from "../recordings.ts";
+import type { SettingCall } from "../recordings.ts";
 import type { PlaybackOptions } from "../replay/playback.ts";
 import { withoutTrust } from "./adapters.ts";
 
@@ -109,30 +109,47 @@ interface Started {
   readonly effort: unknown;
 }
 
+/** What a test sees of a query: a message handed in, or a call that sets what it goes on with. */
+type Happened = { readonly handedIn: unknown } | SettingCall;
+
+/** How the settings set on a running query, and the reads of Claude Code's program, are played. */
+export interface NotingOptions {
+  /** Done before each setting takes effect; where it fails, the setting fails as Claude Code's refusal. */
+  readonly beforeSetting?: (setting: SettingCall) => Effect.Effect<void, AgentSdkFailed>;
+  /** Done before each read of whether Claude Code's program on disk was replaced. */
+  readonly beforeProgramRead?: Effect.Effect<void>;
+  /** Whether Claude Code is deaf to an interrupt, which then neither ends its Turn nor its query. */
+  readonly deafToInterrupt?: boolean;
+}
+
 /**
  * The recording played as `playback` says, with `picked-model`'s start-up answer, noting each query's
- * start, message handed in and setting set on a running query, in one order in `happened`. A setting
- * takes effect once `beforeSetting` is done, and fails where that fails, as Claude Code's refusal.
+ * start, message handed in and setting set on a running query, in one order in `happened`; `announce`
+ * delivers a message of Claude Code's on the query started last, beside the recording's.
  */
 export const noting = (
   recording: string,
   playback: PlaybackOptions = {},
-  beforeSetting: (setting: string) => Effect.Effect<void, AgentSdkFailed> = () => Effect.void,
+  {
+    beforeProgramRead = Effect.void,
+    beforeSetting = () => Effect.void,
+    deafToInterrupt = false,
+  }: NotingOptions = {},
 ) => {
   const played = replayRecording(recording, playback);
   const started: Array<Started> = [];
-  const modesSet: Array<string> = [];
-  const settingsSet: Array<string> = [];
+  const settingsSet: Array<SettingCall> = [];
   const handedIn: Array<unknown> = [];
-  const happened: Array<string> = [];
+  const happened: Array<Happened> = [];
+  const announced = Effect.runSync(Queue.unbounded<SDKMessage>());
   async function* notedAsHandedIn(prompt: AsyncIterable<SDKUserMessage>) {
     for await (const message of prompt) {
       handedIn.push(message.message.content);
-      happened.push(`handed in ${JSON.stringify(message.message.content)}`);
+      happened.push({ handedIn: message.message.content });
       yield message;
     }
   }
-  const set = (setting: string, call: Effect.Effect<void, AgentSdkFailed>) =>
+  const set = (setting: SettingCall, call: Effect.Effect<void, AgentSdkFailed>) =>
     Effect.andThen(
       Effect.sync(() => {
         settingsSet.push(setting);
@@ -156,16 +173,21 @@ export const noting = (
         ),
         Effect.map(
           played.query({ ...params, prompt: notedAsHandedIn(params.prompt) }),
-          (running) => ({
+          (running): AgentQuery => ({
             ...running,
-            setPermissionMode: (mode: SettableMode) =>
-              Effect.andThen(
-                Effect.sync(() => modesSet.push(mode)),
-                set(`setPermissionMode ${mode}`, running.setPermissionMode(mode)),
+            messages: running.messages.pipe(
+              Stream.merge(Stream.fromQueue(announced), { haltStrategy: "left" }),
+            ),
+            setPermissionMode: (mode) =>
+              set({ setPermissionMode: mode }, running.setPermissionMode(mode)),
+            setModel: (model) => set({ setModel: model }, running.setModel(model)),
+            applyFlagSettings: ({ effortLevel }) =>
+              set(
+                { applyFlagSettings: { effortLevel } },
+                running.applyFlagSettings({ effortLevel }),
               ),
-            setModel: (model: string) => set(`setModel ${model}`, running.setModel(model)),
-            applyFlagSettings: (settings: { readonly effortLevel: EffortLevel }) =>
-              set(`applyFlagSettings ${settings.effortLevel}`, running.applyFlagSettings(settings)),
+            programReplaced: Effect.andThen(beforeProgramRead, running.programReplaced),
+            interrupt: deafToInterrupt ? Effect.void : running.interrupt,
           }),
         ),
       ),
@@ -173,11 +195,11 @@ export const noting = (
   return {
     sdk,
     started,
-    modesSet,
     settingsSet,
     handedIn,
     happened,
     queries: played.queries,
     replaceProgram: played.replaceProgram,
+    announce: (message: SDKMessage) => Queue.offer(announced, message),
   };
 };

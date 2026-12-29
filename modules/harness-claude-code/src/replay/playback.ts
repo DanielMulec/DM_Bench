@@ -183,6 +183,17 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           Effect.sync(() => callsMade.push(madeNow)),
           Queue.offer(calls, madeNow),
         ).pipe(Effect.asVoid);
+      const settingRecordedAhead = () =>
+        (lines ?? [])
+          .slice(playingAt)
+          .some(
+            (entry) =>
+              "call" in entry &&
+              typeof entry.call === "object" &&
+              ("setModel" in entry.call || "applyFlagSettings" in entry.call),
+          );
+      const callWhereRecorded = (madeNow: Call) =>
+        Effect.suspend(() => (settingRecordedAhead() ? call(madeNow) : Effect.void));
       let startedUp = Option.none<StartUpAnswer>();
       const handedIn = prompt[Symbol.asyncIterator]();
       const nowByRecorded = new Map<string, string>();
@@ -402,8 +413,9 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           ),
         ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
-        setModel: (model: string) => call({ setModel: model }),
-        applyFlagSettings: ({ effortLevel }) => call({ applyFlagSettings: { effortLevel } }),
+        setModel: (model: string) => callWhereRecorded({ setModel: model }),
+        applyFlagSettings: ({ effortLevel }) =>
+          callWhereRecorded({ applyFlagSettings: { effortLevel } }),
         programReplaced: Effect.sync(() => programsInstalled !== startedFrom),
         renameSession: (title: string, conversationId: string) =>
           Effect.flatMap(

@@ -6,7 +6,7 @@ import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { claudeProcesses, isClaudeCodeItself, pidOf } from "../processes.ts";
+import { turnProcesses, turnProcessIds } from "../processes.ts";
 import { structuredCallsOf, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -19,11 +19,6 @@ const modeChange = [
 
 export const modeChangeHeading =
   'A Turn under "Ask for approval", then the Session set to "Accept edits", then a Turn that writes a file:';
-
-// A Turn's query starts Claude Code with `--permission-mode=`; DM Bench's title call starts it
-// with none (#93, `src/title-call.ts`).
-export const startedInAMode = (entry: string): boolean =>
-  isClaudeCodeItself(entry) && entry.includes(" --permission-mode=");
 
 /** What the live check of #93 saw: the journey, its queries, and the Turns' processes. */
 export interface ModeChangeRun {
@@ -44,13 +39,11 @@ export const liveModeChange = Effect.fnUntraced(function* (sdk: AgentSdk) {
     replies: ["deny"],
     betweenTurns: () =>
       Effect.sync(() => {
-        afterTheFirst.push(...claudeProcesses().filter(startedInAMode));
+        afterTheFirst.push(...turnProcesses());
       }),
   });
   return { result, entries, afterTheFirst } satisfies ModeChangeRun;
 });
-
-const pidsOf = (entries: ReadonlyArray<string>) => entries.flatMap((entry) => pidOf(entry) ?? []);
 
 export const modeChangeChecks = ({
   afterTheFirst,
@@ -60,8 +53,10 @@ export const modeChangeChecks = ({
   const held = heldOf(result.updates);
   const [first, second] = [...held.turns.values()];
   const queries = entries.flatMap((entry) => ("query" in entry ? [entry.query] : []));
-  const firstPids = pidsOf(afterTheFirst);
-  const secondPids = pidsOf(result.runningDuringTurn.filter(startedInAMode));
+  const { first: firstPids, second: secondPids } = turnProcessIds(
+    afterTheFirst,
+    result.runningDuringTurn,
+  );
   return [
     ...streamChecks(result),
     [

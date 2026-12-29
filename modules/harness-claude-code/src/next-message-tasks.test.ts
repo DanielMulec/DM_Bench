@@ -1,7 +1,8 @@
 import { modelOption, SessionItemId, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { OptionPicks, SettingsChange } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSdk } from "./host.ts";
@@ -49,10 +50,44 @@ const endingWithNoTurnAfter: PlaybackOptions = {
   },
 };
 
+const atTime = (line: Played, t: number): Played => ("t" in line ? { ...line, t } : line);
+
+/** The recording with Claude Code's first live list of tasks told two seconds after its first Turn. */
+const liveTaskToldAfterTheTurn: PlaybackOptions = {
+  edit: (lines) => {
+    const live = lines.findIndex((line) => isOut(line, "background_tasks_changed"));
+    const result = lines.findIndex((line) => "out" in line && line.out.type === "result");
+    const told = lines[live];
+    const resultLine = lines[result];
+    if (told === undefined || resultLine === undefined || !("t" in resultLine)) {
+      return lines;
+    }
+    const rest = lines.filter((_, at) => at !== live);
+    const after = rest.indexOf(resultLine) + 1;
+    return [...rest.slice(0, after), atTime(told, resultLine.t + 2000), ...rest.slice(after)];
+  },
+};
+
+/** `endingWithNoTurnAfter`, with its last live list of tasks told five seconds after the task's end. */
+const liveListLate: PlaybackOptions = {
+  edit: (lines, query) => {
+    const ending = endingWithNoTurnAfter.edit?.(lines, query) ?? lines;
+    const last = ending.at(-1);
+    return last === undefined || !("t" in last)
+      ? ending
+      : [...ending.slice(0, -1), atTime(last, last.t + 5000)];
+  },
+};
+
 describe("a change of what a Session is set to while a Background Task is open, in the Claude Code Harness Adapter", () => {
   for (const [what, picks, change] of [
     ["Permission Mode", {}, { permissionMode: "askForApproval" }],
     ["Model set back to Default", { [modelOption]: "sonnet" }, { picks: { [modelOption]: null } }],
+    [
+      "thinking level set back to Default",
+      { [thinkingLevelOption]: "low" },
+      { picks: { [thinkingLevelOption]: null } },
+    ],
   ] as const satisfies ReadonlyArray<readonly [string, OptionPicks, SettingsChange]>) {
     it.effect(
       `with a Background Task open, a changed ${what} is saved, and the next message is refused with its reason, is not saved, and no query is started or ended`,
@@ -122,10 +157,10 @@ describe("a change of what a Session is set to while a Background Task is open, 
           assert.isTrue(taskOpen(whole));
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
           assert.deepStrictEqual(played.happened, [
-            `handed in ${JSON.stringify(startsTheCommand)}`,
-            "setModel sonnet",
-            "applyFlagSettings low",
-            `handed in ${JSON.stringify(meanwhile)}`,
+            { handedIn: startsTheCommand },
+            { setModel: "sonnet" },
+            { applyFlagSettings: { effortLevel: "low" } },
+            { handedIn: meanwhile },
           ]);
           assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
           assert.strictEqual(answersOf(whole).at(-1), "meanwhile");
@@ -203,6 +238,90 @@ describe("a change of what a Session is set to while a Background Task is open, 
         assert.deepStrictEqual(resumedFrom, [first.turns[0]?.conversation.conversationId]);
         const turn = whole.items.find((item) => item.id === itemId)?.turnId;
         assert.strictEqual(turn, whole.turns.at(-1)?.id);
+        assert.strictEqual(whole.turns.at(-1)?.end?.reason, "completed");
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "a Background Task Claude Code reports live while the program on disk is read keeps the Turn with another Model on its process, with the Model set there",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const read = yield* Deferred.make<void>();
+        const played = noting(backgroundCommand, liveTaskToldAfterTheTurn, {
+          beforeProgramRead: Effect.andThen(
+            Deferred.succeed(reading, undefined),
+            Deferred.await(read),
+          ),
+        });
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+        const sessionId = yield* startSession(client, backgroundCommand);
+        yield* untilDeclared(client, sessionId);
+        yield* send(client, sessionId, startsTheCommand);
+        yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
+
+        played.replaceProgram();
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        const sending = yield* Effect.forkChild(Effect.exit(send(client, sessionId, meanwhile)));
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("3 seconds");
+        for (let asked = 0; asked < 100; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        yield* Deferred.succeed(read, undefined);
+        const sent = yield* Fiber.join(sending);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.isTrue(sent._tag === "Success");
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.settingsSet, [{ setModel: "sonnet" }]);
+        assert.strictEqual(answersOf(whole).at(-1), "meanwhile");
+      }),
+  );
+
+  it.effect(
+    "a task whose end Claude Code told, before its live list follows, runs no more: a Turn with another Model on a replaced program runs on a new query",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(backgroundCommand, liveListLate);
+        const resumed = replayRecording(secondTurn);
+        const recordedResume = recordedOf(readRecording(secondTurn)).queries[1]?.start;
+        const resumedWith: Array<string | undefined> = [];
+        const sdk: AgentSdk = {
+          ...played.sdk,
+          query: (params) => {
+            if (params.options.resume === undefined) {
+              return played.sdk.query(params);
+            }
+            const { allowDangerouslySkipPermissions: _bypass, model, ...options } = params.options;
+            resumedWith.push(model);
+            return resumed.query({
+              ...params,
+              options: {
+                ...options,
+                permissionMode: "default",
+                resume: recordedResume?.resume ?? "",
+                resumeSessionAt: recordedResume?.resumeSessionAt ?? "",
+              },
+            });
+          },
+        };
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, sdk));
+        const sessionId = yield* startSession(client, backgroundCommand);
+        yield* untilDeclared(client, sessionId);
+        yield* send(client, sessionId, startsTheCommand);
+        yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
+        yield* playUntil(client, sessionId, (whole) => !taskOpen(whole));
+
+        played.replaceProgram();
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        yield* send(client, sessionId, rememberedWord);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(played.settingsSet, []);
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 1 });
+        assert.deepStrictEqual(resumedWith, ["sonnet"]);
         assert.strictEqual(whole.turns.at(-1)?.end?.reason, "completed");
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),

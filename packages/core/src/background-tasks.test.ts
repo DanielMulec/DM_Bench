@@ -618,11 +618,12 @@ describe("Background Tasks behind the Host's connection", () => {
         yield* client.StopAllBackgroundTasks({ sessionId });
         yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         const stillAsking = sending.pollUnsafe() === undefined;
-        yield* Queue.offer(answers, false);
+        yield* Queue.offerAll(answers, [false, false]);
         yield* Fiber.join(sending);
         const whole = yield* until(client, sessionId, ended(2));
 
         assert.isTrue(stillAsking);
+        assert.strictEqual(harness.asked.length, 2);
         assert.strictEqual(closingOf(whole, task), "interrupted");
         assert.strictEqual(
           whole.items.find((item) => item.id === itemId)?.turnId,
@@ -672,6 +673,40 @@ describe("Background Tasks behind the Host's connection", () => {
         }),
     );
   }
+
+  it.effect(
+    "a yes given while the stream's Background Tasks were stopped is old: the stream is asked again, and its no then opens a new stream",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = yield* taskingHarness(withTasks, () => Queue.take(answers));
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        const first = yield* until(client, sessionId, ended(1));
+        const task = present(taskOf(first)).id;
+
+        const itemId = SessionItemId.make(randomUUID());
+        const sending = yield* Effect.forkChild(
+          client.SendMessage({ sessionId, itemId, text: "Go on." }),
+        );
+        yield* until(client, sessionId, () => harness.asked.length === 1);
+        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
+        yield* Queue.offerAll(answers, [true, false]);
+        yield* Fiber.join(sending);
+        const whole = yield* until(client, sessionId, ended(2));
+
+        assert.strictEqual(harness.asked.length, 2);
+        assert.strictEqual(
+          whole.items.find((item) => item.id === itemId)?.turnId,
+          whole.turns[1]?.id,
+        );
+        assert.strictEqual(harness.starts.length, 2);
+        assert.strictEqual(harness.noted.filter((noted) => noted === "ended").length, 1);
+        assert.notInclude(harness.noted, "StartTurn Go on.");
+      }),
+  );
 
   it.effect(
     "while a Background Task is open, Plan switched on is carried by the next Turn on the task's stream, and a message with nothing changed is answered there too",

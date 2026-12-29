@@ -34,14 +34,20 @@ const Named = Schema.Struct({
 /** A name the Harness Adapter wrote into a conversation, or handed the query that runs it. */
 export type Named = typeof Named.Type;
 
-const Call = Schema.Union([
-  Schema.Literal("interrupt"),
+const SettingCall = Schema.Union([
   Schema.Struct({ setPermissionMode: Schema.Literals(settableModes) }),
-  Schema.Struct({ stopTask: Schema.String }),
   Schema.Struct({ setModel: Schema.String }),
   Schema.Struct({
     applyFlagSettings: Schema.Struct({ effortLevel: Schema.Literals(effortLevels) }),
   }),
+]);
+/** A call that sets what Claude Code's running query goes on with. */
+export type SettingCall = typeof SettingCall.Type;
+
+const Call = Schema.Union([
+  Schema.Literal("interrupt"),
+  Schema.Struct({ stopTask: Schema.String }),
+  SettingCall,
 ]);
 /** A call the Harness Adapter makes to Claude Code while a query runs. */
 export type Call = typeof Call.Type;

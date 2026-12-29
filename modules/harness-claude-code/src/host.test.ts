@@ -67,7 +67,7 @@ import {
   conversationRetentionSetting,
   harnessName,
   installCommand,
-  modeChangeLimit,
+  settingsChangeLimit,
   signInCommand,
   smallModel,
   startUpLimit,
@@ -2818,7 +2818,10 @@ describe("what Claude Code gives a question and a plan approval in the Claude Co
 
         const closed = whole.items.find((item) => item.id === request.id);
         assert.strictEqual(closed?.closing, "completed");
-        assert.isAtLeast(endedAt(whole.turns[0]) - answeredAt, Duration.toMillis(modeChangeLimit));
+        assert.isAtLeast(
+          endedAt(whole.turns[0]) - answeredAt,
+          Duration.toMillis(settingsChangeLimit),
+        );
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         assert.isFalse((yield* settingsOf(client, sessionId)).settings.plan);
       }),

@@ -54,6 +54,26 @@ export const pidOf = (entry: string): number | undefined => {
   return Number.isInteger(pid) && pid > 0 ? pid : undefined;
 };
 
+// A Turn's query starts Claude Code with `--permission-mode=`; DM Bench's title call starts it
+// with none (#93, `src/title-call.ts`).
+const startedForATurn = (entry: string): boolean =>
+  isClaudeCodeItself(entry) && entry.includes(" --permission-mode=");
+
+/** The Claude Code processes running now that a Turn's query started. */
+export const turnProcesses = (): ReadonlyArray<string> => claudeProcesses().filter(startedForATurn);
+
+const turnIdsOf = (entries: ReadonlyArray<string>) =>
+  entries.filter(startedForATurn).flatMap((entry) => pidOf(entry) ?? []);
+
+/**
+ * The ids of the Turn processes seen after a first Turn, and of those among the processes seen
+ * while a second Turn's answer streamed.
+ */
+export const turnProcessIds = (
+  afterTheFirst: ReadonlyArray<string>,
+  duringTheSecond: ReadonlyArray<string>,
+) => ({ first: turnIdsOf(afterTheFirst), second: turnIdsOf(duringTheSecond) });
+
 /** Of the processes given as `claudeProcesses` described them, those that still run. */
 export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
   const now = new Set(processes().map(described));

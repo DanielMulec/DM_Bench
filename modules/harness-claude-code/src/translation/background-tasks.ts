@@ -132,6 +132,7 @@ export class BackgroundTasks {
   readonly #runs = new Map<string, SessionItemId>();
   readonly #ambient = new Set<string>();
   #live: ReadonlySet<string> = new Set();
+  readonly #notifiedWhileLive = new Set<string>();
   #noticesOwed = 0;
   #turnRuns = true;
   #waits = 0;
@@ -254,6 +255,9 @@ export class BackgroundTasks {
   }
 
   #notified(message: typeof TaskNotification.Type): ReadonlyArray<HarnessReport> {
+    if (this.#live.has(message.task_id)) {
+      this.#notifiedWhileLive.add(message.task_id);
+    }
     const seen = this.#seen.get(message.task_id);
     if (seen === undefined || message.reason === "unfinished_at_resume") {
       return [];
@@ -294,6 +298,11 @@ export class BackgroundTasks {
     this.#live = new Set(
       message.tasks.flatMap((task) => (task.ambient === true ? [] : [task.task_id])),
     );
+    for (const task of this.#notifiedWhileLive) {
+      if (!this.#live.has(task)) {
+        this.#notifiedWhileLive.delete(task);
+      }
+    }
     this.#noticesOwed += [...before].filter((task) => !this.#live.has(task)).length;
     this.#waitWhenQuiet();
     return this.#heldNow();
@@ -312,9 +321,12 @@ export class BackgroundTasks {
     }
   }
 
-  /** Whether a task Claude Code reports live runs, other than one it runs by itself. */
+  /**
+   * Whether a task Claude Code reports live runs, other than one it runs by itself or one whose end
+   * it already told, which a Background Task's close follows.
+   */
   get running(): boolean {
-    return this.#live.size > 0;
+    return [...this.#live].some((task) => !this.#notifiedWhileLive.has(task));
   }
 
   /** The wait that began since this was asked last, to be timed, or null when none did. */

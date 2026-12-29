@@ -110,7 +110,7 @@ describe("a change of what a Session is set to, with the next message, in the Cl
             ],
           );
           assert.isNotNull(played.started[1]?.resume ?? null);
-          assert.deepStrictEqual(played.modesSet, []);
+          assert.deepStrictEqual(played.settingsSet, []);
           assert.deepStrictEqual(whole.turns[1]?.conversation, whole.turns[0]?.conversation);
           assert.strictEqual(answersOf(whole).at(-1), "teapot");
         }),
@@ -134,7 +134,7 @@ describe("a change of what a Session is set to, with the next message, in the Cl
                 query === 0 && !plan ? { ...start, permissionMode: "plan" } : start,
               edit: (lines, query) => (query === 0 && !plan ? lines.map(inPlanMode) : lines),
             },
-            () => Deferred.await(modeTaken),
+            { beforeSetting: () => Deferred.await(modeTaken) },
           );
           const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
           const sessionId = yield* startSession(client, secondTurn);
@@ -144,7 +144,7 @@ describe("a change of what a Session is set to, with the next message, in the Cl
 
           yield* client.ChangeSessionSettings({ sessionId, plan });
           yield* send(client, sessionId, second);
-          yield* playUntil(client, sessionId, () => played.modesSet.length === 1);
+          yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
           for (let asked = 0; asked < 100; asked += 1) {
             yield* client.DescribeHost();
           }
@@ -155,7 +155,7 @@ describe("a change of what a Session is set to, with the next message, in the Cl
           assert.strictEqual(handedInWhileTheModeIsSet, 1);
           assert.strictEqual(played.handedIn.length, 2);
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-          assert.deepStrictEqual(played.modesSet, [mode]);
+          assert.deepStrictEqual(played.settingsSet, [{ setPermissionMode: mode }]);
           assert.deepStrictEqual(
             whole.turns.map((turn) => turn.end?.reason),
             ["completed", "completed"],

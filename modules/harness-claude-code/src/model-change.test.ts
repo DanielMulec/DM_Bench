@@ -1,11 +1,15 @@
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { OptionPicks } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
 
 import { AgentSdkFailed } from "./agent-sdk.ts";
-import { recordedMessages } from "./recordings.ts";
+import { readRecording, recordedMessages } from "./recordings.ts";
+import type { SettingCall } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
+import { conversationOf, recordedOf } from "./replay/recorded.ts";
 import {
   answersOf,
   connect,
@@ -22,9 +26,13 @@ import {
 
 const secondTurn = "second-turn";
 const [first = "", second = ""] = recordedMessages(secondTurn);
-const handedIn = (message: string) => `handed in ${JSON.stringify(message)}`;
 // Haiku 4.5 is declared with no thinking levels in `picked-model.jsonl`'s start-up answer.
 const modelWithoutLevels = "claude-haiku-4-5-20251001";
+
+const conversationOfSecondTurn =
+  conversationOf(recordedOf(readRecording(secondTurn)).queries[0]?.entries ?? []) ?? "";
+const toSonnet = { setModel: "sonnet" } as const;
+const toLow = { applyFlagSettings: { effortLevel: "low" } } as const;
 
 type Start = Parameters<NonNullable<PlaybackOptions["startedWith"]>>[0];
 
@@ -49,12 +57,12 @@ const afterTheFirstTurn = (played: ReturnType<typeof noting>, picks: OptionPicks
 
 describe("a changed Model or thinking level on Claude Code's running process", () => {
   for (const [what, picks, set] of [
-    ["Model", { [modelOption]: "sonnet" }, ["setModel sonnet"]],
-    ["thinking level", { [thinkingLevelOption]: "low" }, ["applyFlagSettings low"]],
+    ["Model", { [modelOption]: "sonnet" }, [toSonnet]],
+    ["thinking level", { [thinkingLevelOption]: "low" }, [toLow]],
     [
       "Model and thinking level at once",
       { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
-      ["setModel sonnet", "applyFlagSettings low"],
+      [toSonnet, toLow],
     ],
   ] as const) {
     it.effect(
@@ -69,7 +77,11 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-          assert.deepStrictEqual(played.happened, [handedIn(first), ...set, handedIn(second)]);
+          assert.deepStrictEqual(played.happened, [
+            { handedIn: first },
+            ...set,
+            { handedIn: second },
+          ]);
           assert.deepStrictEqual(
             whole.turns.map((turn) => turn.end?.reason),
             ["completed", "completed"],
@@ -95,7 +107,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.settingsSet, ["applyFlagSettings max"]);
+        assert.deepStrictEqual(played.settingsSet, [{ applyFlagSettings: { effortLevel: "max" } }]);
       }),
   );
 
@@ -187,8 +199,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
       `a Model the running query ${what} within the limit fails the Turn with Claude Code's words, and its message is not handed in`,
       () =>
         Effect.gen(function* () {
-          const played = noting(secondTurn, {}, (setting) =>
-            setting.startsWith("setModel") ? answer : Effect.void,
+          const played = noting(
+            secondTurn,
+            {},
+            { beforeSetting: (setting) => ("setModel" in setting ? answer : Effect.void) },
           );
           const { client, sessionId } = yield* afterTheFirstTurn(played);
 
@@ -200,7 +214,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
           assert.deepStrictEqual(played.handedIn, [first]);
-          assert.deepStrictEqual(played.settingsSet, ["setModel sonnet"]);
+          assert.deepStrictEqual(played.settingsSet, [toSonnet]);
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
           assert.strictEqual(whole.turns[1]?.end?.reason, "failed");
           assert.strictEqual(whole.turns[1]?.end?.message, words);
@@ -213,10 +227,15 @@ describe("a changed Model or thinking level on Claude Code's running process", (
     () =>
       Effect.gen(function* () {
         const words = "Effort level low is not available.";
-        const played = noting(secondTurn, {}, (setting) =>
-          setting.startsWith("applyFlagSettings")
-            ? Effect.fail(new AgentSdkFailed({ message: words }))
-            : Effect.void,
+        const played = noting(
+          secondTurn,
+          {},
+          {
+            beforeSetting: (setting) =>
+              "applyFlagSettings" in setting
+                ? Effect.fail(new AgentSdkFailed({ message: words }))
+                : Effect.void,
+          },
         );
         const { client, sessionId } = yield* afterTheFirstTurn(played);
 
@@ -228,7 +247,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.deepStrictEqual(played.handedIn, [first]);
-        assert.deepStrictEqual(played.settingsSet, ["setModel sonnet", "applyFlagSettings low"]);
+        assert.deepStrictEqual(played.settingsSet, [toSonnet, toLow]);
         assert.strictEqual(whole.turns[1]?.end?.reason, "failed");
         assert.strictEqual(whole.turns[1]?.end?.message, words);
       }),
@@ -276,7 +295,173 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.settingsSet, ["applyFlagSettings low"]);
+        assert.deepStrictEqual(played.settingsSet, [toLow]);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "a Model whose call gave no answer in time, which Claude Code took late, is set again when the Model before it is picked, and the Turn is answered on the same query",
+    () =>
+      Effect.gen(function* () {
+        const late = yield* Deferred.make<void>();
+        const takenLate: Array<SettingCall> = [];
+        const played = noting(
+          secondTurn,
+          { startedWith: queriesStartedWith({ model: "haiku" }) },
+          {
+            beforeSetting: (setting) =>
+              "setModel" in setting && setting.setModel === "sonnet"
+                ? Effect.andThen(
+                    Effect.forkDetach(
+                      Effect.andThen(
+                        Deferred.await(late),
+                        Effect.sync(() => takenLate.push(setting)),
+                      ),
+                    ),
+                    Effect.never,
+                  )
+                : Effect.void,
+          },
+        );
+        const { client, sessionId } = yield* afterTheFirstTurn(played, {
+          [modelOption]: "haiku",
+        });
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        yield* send(client, sessionId, second);
+        const timedOut = yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* Deferred.succeed(late, undefined);
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "haiku" } });
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
+
+        assert.deepStrictEqual(
+          timedOut.turns.map((turn) => turn.end?.reason),
+          ["completed", "failed"],
+        );
+        assert.deepStrictEqual(takenLate, [toSonnet]);
+        assert.deepStrictEqual(played.settingsSet, [toSonnet, { setModel: "haiku" }]);
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.handedIn, [first, second]);
+        assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "after a Model whose call gave no answer in time, Default picked again starts the next Turn on a new query",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(
+          secondTurn,
+          {},
+          { beforeSetting: (setting) => ("setModel" in setting ? Effect.never : Effect.void) },
+        );
+        const { client, sessionId } = yield* afterTheFirstTurn(played);
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        yield* send(client, sessionId, second);
+        yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
+
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(
+          played.started.map(({ model }) => model),
+          [undefined, undefined],
+        );
+        assert.isNotNull(played.started[1]?.resume ?? null);
+        assert.deepStrictEqual(played.settingsSet, [toSonnet]);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  for (const [what, held, setBefore, plan] of [
+    ["the Model is set", "setModel", [toSonnet], false],
+    [
+      "the effort level is set, with Plan still to come",
+      "applyFlagSettings",
+      [toSonnet, toLow],
+      true,
+    ],
+  ] as const) {
+    it.effect(
+      `a stop while ${what} is not held up, and after it no further setting and no message reach the query`,
+      () =>
+        Effect.gen(function* () {
+          const gate = yield* Deferred.make<void>();
+          const played = noting(
+            secondTurn,
+            {},
+            {
+              beforeSetting: (setting) => (held in setting ? Deferred.await(gate) : Effect.void),
+              deafToInterrupt: true,
+            },
+          );
+          const { client, sessionId } = yield* afterTheFirstTurn(played);
+
+          yield* client.ChangeSessionSettings({
+            sessionId,
+            plan,
+            picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
+          });
+          yield* send(client, sessionId, second);
+          yield* playUntil(client, sessionId, () => played.settingsSet.length === setBefore.length);
+          yield* client.StopTurn({ sessionId });
+          const stoppedWhileHeld = yield* Deferred.isDone(gate);
+          yield* Deferred.succeed(gate, undefined);
+          const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+          yield* TestClock.adjust("10 seconds");
+
+          assert.isFalse(stoppedWhileHeld);
+          assert.deepStrictEqual(played.settingsSet, [...setBefore]);
+          assert.deepStrictEqual(played.handedIn, [first]);
+          assert.strictEqual(whole.turns[1]?.end?.reason, "interrupted");
+          assert.strictEqual(played.queries().started, 1);
+        }),
+    );
+  }
+
+  it.effect(
+    "a mode Claude Code reports while the Model is set is set back to the Session's before the message",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const played = noting(
+          secondTurn,
+          {},
+          {
+            beforeSetting: (setting) =>
+              "setModel" in setting ? Deferred.await(gate) : Effect.void,
+          },
+        );
+        const { client, sessionId } = yield* afterTheFirstTurn(played);
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        yield* send(client, sessionId, second);
+        yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
+        yield* played.announce({
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode: "acceptEdits",
+          uuid: randomUUID(),
+          session_id: conversationOfSecondTurn,
+        });
+        for (let asked = 0; asked < 100; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        yield* Deferred.succeed(gate, undefined);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(played.happened, [
+          { handedIn: first },
+          toSonnet,
+          { setPermissionMode: "default" },
+          { handedIn: second },
+        ]);
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
