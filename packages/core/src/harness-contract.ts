@@ -329,7 +329,8 @@ interface MessageNeverRead {
 
 /**
  * The Harness runs on in this Permission Mode, which it took for the approved plan of `request`
- * (`AnswerRequest`). It is not reported when the Harness did not take it; DM Bench holds it unknown.
+ * (`AnswerRequest`). For a change to another Permission Mode it did not take, nothing is reported,
+ * and DM Bench holds the mode unknown.
  */
 interface PermissionModeTaken {
   readonly _tag: "PermissionModeTaken";

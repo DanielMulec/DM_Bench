@@ -554,33 +554,32 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         const picking = yield* Effect.forkChild(
           other.ChangeSessionSettings({ sessionId, picks: { [thinkingLevelOption]: "low" } }),
         );
+        const told = yield* toldTo(other, sessionId);
         yield* Deferred.succeed(modeTaken, undefined);
         yield* Fiber.join(picking);
         yield* playUntil(other, sessionId, (whole) =>
           whole.items.some((item) => item.id === request.id && item.closing !== null),
         );
-        const offOnceClosed = (yield* settingsOf(other, sessionId)).settings;
         yield* other.ChangeSessionSettings({ sessionId, plan: true });
         const ended = yield* playUntil(client, sessionId, turnsEnded(1));
         const after = (yield* settingsOf(client, sessionId)).settings;
+        const bothPicks = { [modelOption]: "sonnet", [thinkingLevelOption]: "low" };
+        const offOnceApproved = yield* toldUntil(
+          told,
+          (settings) =>
+            settings.permissionMode === "acceptEdits" &&
+            !settings.plan &&
+            JSON.stringify(settings.picks) === JSON.stringify(bothPicks),
+        );
+        const onAgain = yield* toldUntil(told, (settings) => settings.plan);
 
         assert.strictEqual(
           ended.items.find((item) => item.id === request.id)?.closing,
           "completed",
         );
         assert.strictEqual(ended.turns[0]?.end?.reason, "completed");
-        assert.deepStrictEqual(
-          {
-            permissionMode: offOnceClosed.permissionMode,
-            plan: offOnceClosed.plan,
-            picks: offOnceClosed.picks,
-          },
-          {
-            permissionMode: "acceptEdits",
-            plan: false,
-            picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
-          },
-        );
+        assert.isFalse(offOnceApproved.plan);
+        assert.deepStrictEqual(onAgain.picks, bothPicks);
         assert.isTrue(after.plan);
       }),
   );

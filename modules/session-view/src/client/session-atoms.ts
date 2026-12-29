@@ -11,7 +11,7 @@ import type {
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
 import { Effect, Option, Stream } from "effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import type { AttachedImage } from "./attached-images.ts";
@@ -22,8 +22,16 @@ export type ConnectionFailure =
   | { readonly _tag: "AccessRefused"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
+/**
+ * A refused message keeps whether the running Turn's Permission Mode was not known as the refusal
+ * arrived, so what the Window says of it does not change once the Turn ends (#94).
+ */
 export type NotSent =
-  | { readonly _tag: "Refused"; readonly reason: SendRefusal }
+  | {
+      readonly _tag: "Refused";
+      readonly reason: SendRefusal;
+      readonly turnModeUnknown: boolean;
+    }
   | ConnectionFailure;
 
 export type NotAnswered =
@@ -76,14 +84,20 @@ const connectionFailureOf = (failure: {
     ? { _tag: "AccessRefused", detail: failure.message }
     : { _tag: "NotReached", detail: failure.message };
 
-const notSentOf = (
-  failure:
-    | { readonly _tag: "SendRefused"; readonly reason: SendRefusal }
-    | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
-): NotSent =>
-  failure._tag === "SendRefused"
-    ? { _tag: "Refused", reason: failure.reason }
-    : connectionFailureOf(failure);
+const notSentOf =
+  (openTurn: () => Turn | undefined) =>
+  (
+    failure:
+      | { readonly _tag: "SendRefused"; readonly reason: SendRefusal }
+      | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+  ): NotSent =>
+    failure._tag === "SendRefused"
+      ? {
+          _tag: "Refused",
+          reason: failure.reason,
+          turnModeUnknown: openTurn()?.permissionMode === null,
+        }
+      : connectionFailureOf(failure);
 
 const notAnsweredOf = (
   failure:
@@ -162,7 +176,11 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
               images: images.value.map((image) => image.id),
             })
             .pipe(
-              Effect.mapError(notSentOf),
+              Effect.mapError(
+                notSentOf(() =>
+                  openTurnOf(AsyncResult.getOrElse(registry.get(record), () => undefined)),
+                ),
+              ),
               Effect.onError(() => forgetAndPutBack(registry, id, text, sent)),
             );
           yield* attachedAtoms.release(sent);

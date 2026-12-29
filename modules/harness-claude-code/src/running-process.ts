@@ -71,6 +71,7 @@ export class RunningProcess {
   #runsWith: RunsWith;
   #tasksRun: () => boolean = () => false;
   #approvingMode = 0;
+  #approvedModeUnsettled = false;
 
   /** `picks` and `mode` are those of the Turn that starts the process. */
   constructor(picks: OptionPicks, mode: ReportedMode) {
@@ -100,7 +101,7 @@ export class RunningProcess {
   /** Whether the process takes a next Turn with `picks`, its Permission Mode aside. */
   takesNextTurn(picks: OptionPicks): Effect.Effect<boolean> {
     return Effect.suspend(() => {
-      if (this.#approvingMode > 0) {
+      if (this.#approvingMode > 0 || this.#approvedModeUnsettled) {
         return Effect.succeed(false);
       }
       const next = pickedOptions(picks);
@@ -160,7 +161,8 @@ export class RunningProcess {
   // Code leaves its plan mode for, which asks at least as much as the Session's (#46).
   /**
    * Sets `mode` for an approved plan within `settingsChangeLimit`, and says whether Claude Code took
-   * it. While it is in flight, the process's mode is unknown and it takes no next Turn.
+   * it. While it is in flight, the process's mode is unknown and it takes no next Turn; after no
+   * answer in time, it takes none at all.
    */
   setApprovedMode(mode: SettableMode): Effect.Effect<boolean> {
     return Effect.suspend(() => {
@@ -170,6 +172,7 @@ export class RunningProcess {
       return setWithinTheLimit(this.started, (running) => running.setPermissionMode(mode)).pipe(
         Effect.flatMap((set) => {
           if (Option.isNone(set)) {
+            this.#approvedModeUnsettled = true;
             return Effect.as(
               Effect.logWarning("Claude Code did not set the mode for the approved plan in time."),
               false,

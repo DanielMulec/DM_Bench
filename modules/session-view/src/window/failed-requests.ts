@@ -1,25 +1,14 @@
 import { text } from "@dm-bench/core/texts";
-import type { Turn } from "@dm-bench/core/shapes";
 
 import type { ConnectionFailure, NotAnswered, NotChanged, NotSent } from "../client.ts";
 
-/**
- * A Client Request of the message box or of a request card that was not carried out, and why. A
- * message not sent keeps whether the running Turn's Permission Mode was not known as it was sent.
- */
+/** A Client Request of the message box or of a request card that was not carried out, and why. */
 export type FailedRequest =
-  | { readonly _tag: "NotSent"; readonly why: NotSent; readonly turnModeUnknown: boolean }
+  | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
   | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure }
   | { readonly _tag: "TaskNotStopped"; readonly why: ConnectionFailure }
   | { readonly _tag: "NotChanged"; readonly why: NotChanged };
-
-/** A message not sent, while `openTurn` ran as the user sent it. */
-export const notSent = (why: NotSent, openTurn: Turn | undefined): FailedRequest => ({
-  _tag: "NotSent",
-  why,
-  turnModeUnknown: openTurn !== undefined && openTurn.permissionMode === null,
-});
 
 const unreachableTexts = {
   NotSent: "session.notSent.unreachable",
@@ -37,7 +26,7 @@ const refusalText = (failed: FailedRequest): string | undefined => {
   }
   switch (failed._tag) {
     case "NotSent":
-      return failed.why.reason === "permissionModeChanged" && failed.turnModeUnknown
+      return failed.why.reason === "permissionModeChanged" && failed.why.turnModeUnknown
         ? text("session.refused.permissionModeUnknown")
         : text(`session.refused.${failed.why.reason}`);
     case "NotAnswered":

@@ -30,7 +30,7 @@ import {
   waitingRequests,
 } from "../client.ts";
 import type { ConnectionFailure, PanelOpening, ShownEntry } from "../client.ts";
-import { failedRequestText, notSent } from "./failed-requests.ts";
+import { failedRequestText } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
@@ -162,7 +162,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       setSendAttempts((count) => count + 1);
       const result = await send();
       if (Exit.isFailure(result)) {
-        setFailed(notSent(failureOrNotReached(result), openTurn));
+        setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
       }
     };
 
