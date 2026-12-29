@@ -50,6 +50,25 @@ const queriesStartedWith =
 const startedPicks = (played: ReturnType<typeof noting>) =>
   played.started.map(({ effort, model }) => ({ model, effort }));
 
+/**
+ * The second Turn ran on a second query, which resumed the conversation, with the first query and
+ * the second started on `starts`, and nothing set on a running query.
+ */
+const assertResumedOnANewQuery = (
+  played: ReturnType<typeof noting>,
+  whole: Effect.Success<ReturnType<typeof playUntil>>,
+  starts: ReadonlyArray<{
+    readonly model: string | undefined;
+    readonly effort: string | undefined;
+  }>,
+) => {
+  assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+  assert.deepStrictEqual(startedPicks(played), [...starts]);
+  assert.isNotNull(played.started[1]?.resume ?? null);
+  assert.deepStrictEqual(played.settingsSet, []);
+  assert.strictEqual(answersOf(whole).at(-1), "teapot");
+};
+
 /** A Session on `secondTurn` set to `picks` before its first message, which has ended. */
 const afterTheFirstTurn = (played: ReturnType<typeof noting>, picks: OptionPicks = {}) =>
   Effect.gen(function* () {
@@ -157,7 +176,6 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           [thinkingLevelOption]: "low",
         });
 
-        // The thinking level set back to Default needs a new query, as a restart does.
         yield* client.ChangeSessionSettings({
           sessionId,
           picks: { [modelOption]: null, [thinkingLevelOption]: null },
@@ -165,14 +183,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         yield* send(client, sessionId, second);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(startedPicks(played), [
+        assertResumedOnANewQuery(played, whole, [
           { model: "sonnet", effort: "low" },
           { model: "default", effort: undefined },
         ]);
-        assert.isNotNull(played.started[1]?.resume ?? null);
-        assert.deepStrictEqual(played.settingsSet, []);
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
 
@@ -193,14 +207,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(startedPicks(played), [
+        assertResumedOnANewQuery(played, whole, [
           { model: "default", effort: "low" },
           { model: "default", effort: undefined },
         ]);
-        assert.isNotNull(played.started[1]?.resume ?? null);
-        assert.deepStrictEqual(played.settingsSet, []);
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
 
@@ -228,13 +238,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.deepStrictEqual(saved, { [modelOption]: modelWithoutLevels });
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(startedPicks(played), [
+        assertResumedOnANewQuery(played, whole, [
           { model: "sonnet", effort: "max" },
           { model: modelWithoutLevels, effort: undefined },
         ]);
-        assert.deepStrictEqual(played.settingsSet, []);
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
 
@@ -351,14 +358,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         yield* send(client, sessionId, second);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(
-          played.started.map(({ model }) => model),
-          ["default", "sonnet"],
-        );
-        assert.isNotNull(played.started[1]?.resume ?? null);
-        assert.deepStrictEqual(played.settingsSet, []);
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+        assertResumedOnANewQuery(played, whole, [
+          { model: "default", effort: undefined },
+          { model: "sonnet", effort: undefined },
+        ]);
       }),
   );
 
@@ -378,14 +381,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         yield* send(client, sessionId, second);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(
-          played.started.map(({ model }) => model),
-          ["sonnet", "default"],
-        );
-        assert.isNotNull(played.started[1]?.resume ?? null);
-        assert.deepStrictEqual(played.settingsSet, []);
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+        assertResumedOnANewQuery(played, whole, [
+          { model: "sonnet", effort: undefined },
+          { model: "default", effort: undefined },
+        ]);
       }),
   );
 

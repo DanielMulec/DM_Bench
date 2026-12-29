@@ -6,9 +6,9 @@ import { TestClock } from "effect/testing";
 import type { AgentQuery } from "../agent-sdk.ts";
 import { readRecording, recordedMessages, replayRecording } from "../recordings.ts";
 import { titlePromptOf } from "../title-call.ts";
-import type { SettingCall } from "./format.ts";
+import type { SettingCall, TitleCall } from "./format.ts";
 import type { PlaybackOptions } from "./playback.ts";
-import { recordedOf } from "./recorded.ts";
+import { recordedForPlayback, recordedOf, titleCallFor, titleCallOf } from "./recorded.ts";
 
 const stoppedTurn = "stopped-turn";
 const [first = "", second = ""] = recordedMessages(stoppedTurn);
@@ -174,6 +174,35 @@ const startedOn = (model: string | undefined) =>
     ),
   );
 
+const titleOptions = {
+  systemPrompt: "Name it.",
+  model: "haiku",
+  tools: [],
+  persistSession: false,
+};
+
+const recordedTitle = (prompt: string, framed: boolean): TitleCall => ({
+  prompt,
+  systemPrompt: titleOptions.systemPrompt,
+  model: titleOptions.model,
+  tools: titleOptions.tools,
+  persistSession: titleOptions.persistSession,
+  ...(framed ? { framed: true } : null),
+});
+
+/** Whether a recording holding that one title call plays a call handed `prompt`. */
+const playsFor = (recorded: TitleCall, prompt: string) =>
+  Exit.isSuccess(
+    Effect.runSyncExit(
+      titleCallFor(
+        "by-hand",
+        recordedForPlayback([{ titleCall: recorded }]).titleCalls,
+        titleCallOf({ prompt, options: titleOptions }),
+        0,
+      ),
+    ),
+  );
+
 describe("the playback of a recording made before a query on Default named its Model, and before a title call framed its message (#88)", () => {
   it.effect(
     "a recorded query started with no Model plays for a query handed Claude Code's `default`, and for no query handed no Model or another",
@@ -200,6 +229,7 @@ describe("the playback of a recording made before a query on Default named its M
         const [recorded] = recordedOf(readRecording("title-call")).titleCalls;
         const asked = recorded?.asked;
         assert.isDefined(asked);
+        assert.isUndefined(asked?.framed);
         const options = {
           systemPrompt: asked?.systemPrompt ?? "",
           model: asked?.model ?? "",
@@ -219,4 +249,18 @@ describe("the playback of a recording made before a query on Default named its M
         );
       }),
   );
+
+  it("a recorded title call not marked framed is framed, even when its message begins as the frame does", () => {
+    const message = titlePromptOf("Reply with only the word one.");
+
+    assert.isTrue(playsFor(recordedTitle(message, false), titlePromptOf(message)));
+    assert.isFalse(playsFor(recordedTitle(message, false), message));
+  });
+
+  it("a recorded title call marked framed plays for the prompt it holds, and not for that prompt framed again", () => {
+    const prompt = titlePromptOf("Fix the flaky login test");
+
+    assert.isTrue(playsFor(recordedTitle(prompt, true), prompt));
+    assert.isFalse(playsFor(recordedTitle(prompt, true), titlePromptOf(prompt)));
+  });
 });

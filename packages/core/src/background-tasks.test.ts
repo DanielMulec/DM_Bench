@@ -747,6 +747,10 @@ describe("Background Tasks behind the Host's connection", () => {
           refused._tag === "SendRefused" && refused.reason,
           "backgroundTasksRunning",
         );
+        assert.deepStrictEqual(refused._tag === "SendRefused" ? refused.refusedFor : undefined, {
+          _tag: "BackgroundTasks",
+          itemIds: [task],
+        });
         assert.isUndefined(whileOpen.items.find((item) => item.id === itemId));
         assert.strictEqual(whileOpen.turns.length, 1);
         assert.isNull(closingOf(whileOpen, task));

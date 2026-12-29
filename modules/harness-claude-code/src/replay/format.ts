@@ -60,10 +60,12 @@ const TitleCall = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   tools: Schema.NullOr(Schema.Array(Schema.String)),
   persistSession: Schema.Boolean,
+  framed: Schema.optionalKey(Schema.Literal(true)),
 });
 /**
  * What the Harness Adapter asked a title call, as it handed it in; null where it handed none
- * or a preset.
+ * or a preset. With `framed`, `prompt` is the prompt as handed in; without, it is the first
+ * message alone, which `titlePromptOf` frames.
  */
 export type TitleCall = typeof TitleCall.Type;
 

@@ -9,10 +9,20 @@ import {
   SettingsRefused,
   startsWithSlashCommand,
 } from "../shapes.ts";
-import type { AnswerRefusal, SendRefusal, SettingsRefusal, SlashCommand } from "../shapes.ts";
+import type {
+  AnswerRefusal,
+  RefusedFor,
+  SendRefusal,
+  SessionItemId,
+  SettingsRefusal,
+  SlashCommand,
+  TurnId,
+} from "../shapes.ts";
 
-export const refuse = (reason: SendRefusal, message: string) =>
-  Effect.fail(new SendRefused({ reason, message }));
+export const refuse = (reason: SendRefusal, message: string, refusedFor?: RefusedFor) =>
+  Effect.fail(
+    new SendRefused({ reason, message, ...(refusedFor === undefined ? null : { refusedFor }) }),
+  );
 
 export const refuseAnswer = (reason: AnswerRefusal, message: string) =>
   Effect.fail(new AnswerRefused({ reason, message }));
@@ -23,27 +33,31 @@ export const refuseSettings = (reason: SettingsRefusal, message: string) =>
 export const refuseTaken = (taken: ItemIdTaken) =>
   refuse("itemIdTaken", `The Session already holds a Session Item with the id ${taken.id}.`);
 
-export const refuseRequestOpen = refuse(
-  "requestOpen",
-  "A Harness Request waits for its answer in the Session; a message can be sent once it is answered.",
-);
+export const refuseRequestOpen = (itemId: SessionItemId) =>
+  refuse(
+    "requestOpen",
+    "A Harness Request waits for its answer in the Session; a message can be sent once it is answered.",
+    { _tag: "Request", itemId },
+  );
 
 /**
- * Refuses a message while a Turn runs, unless the Harness Adapter declares that its Harness
- * takes one, and a message that starts with a Slash Command, which is not dropped
+ * Refuses a message while the Turn `turnId` runs, unless the Harness Adapter declares that its
+ * Harness takes one, and a message that starts with a Slash Command, which is not dropped
  * into running work.
  */
-export const refuseWhileRunning = (adapter: HarnessAdapter, text: string) => {
+export const refuseWhileRunning = (adapter: HarnessAdapter, text: string, turnId: TurnId) => {
   if (!adapter.capabilities.includes("messageWhileTurnRuns")) {
     return refuse(
       "turnRunning",
       "A Turn is running in the Session; a message can be sent when it has ended.",
+      { _tag: "Turn", turnId },
     );
   }
   return startsWithSlashCommand(text)
     ? refuse(
         "slashCommandWhileTurnRuns",
         "A Turn is running in the Session; a message that starts with a Slash Command can be sent when it has ended.",
+        { _tag: "Turn", turnId },
       )
     : Effect.void;
 };

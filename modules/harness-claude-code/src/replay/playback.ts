@@ -11,13 +11,11 @@ import type { Ask, Call, QueryStart, SettingCall } from "./format.ts";
 import {
   callsOf,
   conversationOf,
-  asAskedNow,
   queryResumingAfter,
   playedTitleCall,
-  recordedOf,
+  recordedForPlayback,
   recordedTime,
   renameTaken,
-  startedNow,
   startOf,
   titleCallFor,
   titleCallOf,
@@ -51,9 +49,9 @@ export interface PlaybackOptions {
    */
   readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
   /**
-   * The start each query plays for, from the one the recording holds for it, by the query's place
-   * in the recording, as for a Turn on a new query after a change of the Permission Mode or a pick
-   * set back to Default; as recorded when not named.
+   * The start each query plays for, from the one the recording holds for it with a missing `model`
+   * already on `"default"`, by the query's place in the recording, as for a Turn on a new query
+   * after a change of the Permission Mode or a pick set back to Default; as recorded when not named.
    */
   readonly startedWith?: (start: QueryStart, query: number) => QueryStart;
   /**
@@ -70,10 +68,10 @@ export interface PlaybackOptions {
  * Adapter gave Claude Code's conversations from here, never from Claude Code's files.
  */
 export const replayRecording = (name: string, playback: PlaybackOptions = {}): Playback => {
-  const { asked, ...recorded } = recordedOf(readRecording(name));
-  const titleCalls = recorded.titleCalls.map(asAskedNow);
+  const recorded = recordedForPlayback(readRecording(name));
+  const { asked, titleCalls } = recorded;
   const queries = recorded.queries.map((query, place) => ({
-    start: playback.startedWith?.(startedNow(query.start), place) ?? startedNow(query.start),
+    start: playback.startedWith?.(query.start, place) ?? query.start,
     entries: playback.edit?.(query.entries, place) ?? query.entries,
   }));
   const counted = { started: 0, ended: 0 };

@@ -74,6 +74,7 @@ export const nextTurnOf = (
       ? refuse(
           "backgroundTasksRunning",
           "A Background Task of the Session is open, and the stream it runs on cannot take a Turn with what the Session is set to now; its end would end the task.",
+          { _tag: "BackgroundTasks", itemIds: [...open.tasks.keys()] },
         )
       : Effect.succeed({ _tag: "new" });
   });

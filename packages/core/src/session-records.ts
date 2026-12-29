@@ -3,18 +3,16 @@ import { Clock, Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from
 import { Database } from "./database/database.ts";
 import { Projects } from "./projects.ts";
 import { firstTitle } from "./titles.ts";
-import { SessionId, SessionNotFound, WholeSession } from "./shapes.ts";
+import { SessionId, SessionItemId, SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
 import type {
   ChangedTurns,
   SessionChange,
   SessionItem,
-  SessionItemId,
   SessionUpdate,
   Todo,
   Turn,
   SnapshotOutcome,
   TurnChanges,
-  TurnId,
 } from "./shapes.ts";
 import { changedTurnsStatements, sameChangedTurns } from "./session-records/changed-turns.ts";
 import { ItemIdTaken } from "./session-records/changes.ts";
@@ -116,9 +114,10 @@ export class SessionRecords extends Context.Service<
      * and no Client is told.
      */
     readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
-    /** Whether a Turn of the Session has not ended. */
-    readonly hasOpenTurn: (sessionId: SessionId) => Effect.Effect<boolean>;
-    readonly hasOpenRequest: (sessionId: SessionId) => Effect.Effect<boolean>;
+    /** The Turn of the Session that has not ended, if one has not. */
+    readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
+    /** The Harness Request of the Session that waits for its answer, if one does. */
+    readonly openRequestOf: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionItemId>>;
     /**
      * The todos of the Session's newest todo list of the main agent in a Turn on the Harness
      * Conversation with DM Bench's id `conversation`, as saved, or none while it has none.
@@ -226,11 +225,15 @@ export class SessionRecords extends Context.Service<
           Effect.orDie,
         );
 
-      const hasOpenTurn = (sessionId: SessionId) =>
-        statements.openTurn(sessionId).pipe(Effect.map(Option.isSome), Effect.orDie);
+      const openTurnOf = (sessionId: SessionId) =>
+        statements
+          .openTurn(sessionId)
+          .pipe(Effect.map(Option.map(({ id }) => TurnId.make(id))), Effect.orDie);
 
-      const hasOpenRequest = (sessionId: SessionId) =>
-        statements.openRequest(sessionId).pipe(Effect.map(Option.isSome), Effect.orDie);
+      const openRequestOf = (sessionId: SessionId) =>
+        statements
+          .openRequest(sessionId)
+          .pipe(Effect.map(Option.map(({ id }) => SessionItemId.make(id))), Effect.orDie);
 
       const todoListOf = (sessionId: SessionId, conversation: string) =>
         statements
@@ -442,8 +445,8 @@ export class SessionRecords extends Context.Service<
         conversationOf,
         conversationNameOf,
         keepNameWritten,
-        hasOpenTurn,
-        hasOpenRequest,
+        openTurnOf,
+        openRequestOf,
         todoListOf,
         item,
         turn,

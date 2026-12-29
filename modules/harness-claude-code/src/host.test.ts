@@ -36,7 +36,13 @@ import {
   UsageLimit,
   UserMessage,
 } from "@dm-bench/core/shapes";
-import type { ListUpdate, RequestAnswer, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
+import type {
+  ListUpdate,
+  RefusedFor,
+  RequestAnswer,
+  SessionItem,
+  SessionUpdate,
+} from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -76,7 +82,6 @@ import {
 } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { modelClaudeCodePicksItself } from "./options.ts";
-import { titlePromptOf } from "./title-call.ts";
 import { AgentSdkFailed } from "./agent-sdk.ts";
 import { withAdapter, withoutTitles, withoutTrust } from "./test-support/adapters.ts";
 import { modeNoting } from "./test-support/mode-noting.ts";
@@ -1533,6 +1538,11 @@ const refusalOf = (
 ): string =>
   error._tag === "AnswerRefused" || error._tag === "SendRefused" ? error.reason : error._tag;
 
+const refusedForOf = (error: {
+  readonly _tag: string;
+  readonly refusedFor?: RefusedFor;
+}): RefusedFor | undefined => (error._tag === "SendRefused" ? error.refusedFor : undefined);
+
 /**
  * The Agent SDK of a recording whose Claude Code gives its own sentence and reason with each
  * ask about a tool, as it does for some tools and some of the user's own rules.
@@ -1856,18 +1866,24 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
       }),
   );
 
-  it.effect("refuses a message while a request is open in the Session, with the reason", () =>
-    Effect.gen(function* () {
-      const client = yield* connect(
-        yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
-      );
-      const { sessionId } = yield* waitingSession(client, permissionAllowed);
+  it.effect(
+    "refuses a message while a request is open in the Session, with the reason and the request",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { recording: permissionAllowed }),
+        );
+        const { sessionId, request } = yield* waitingSession(client, permissionAllowed);
 
-      const refused = yield* Effect.flip(send(client, sessionId, "Something else"));
+        const refused = yield* Effect.flip(send(client, sessionId, "Something else"));
 
-      assert.strictEqual(refusalOf(refused), "requestOpen");
-      assert.include(refused.message, "waits for its answer");
-    }),
+        assert.strictEqual(refusalOf(refused), "requestOpen");
+        assert.include(refused.message, "waits for its answer");
+        assert.deepStrictEqual(refusedForOf(refused), {
+          _tag: "Request",
+          itemId: request.id,
+        });
+      }),
   );
 
   it.effect(
@@ -2987,6 +3003,11 @@ const newSession = (client: HostClient) =>
     return (yield* client.StartSession({ projectId: project.id })).id;
   });
 
+const asRecordedOnDefault = <O extends object>(options: O) => ({
+  ...options,
+  model: modelClaudeCodePicksItself,
+});
+
 describe("the Model and the thinking level in the Claude Code Harness Adapter", () => {
   it.effect(
     "asks no start-up answer at the Host's start; a Session's settings open without waiting for it, and the Harness Options show once it arrived",
@@ -3372,8 +3393,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
 
   it.effect("keeps the picks when an approved plan turns Plan off", () =>
     Effect.gen(function* () {
-      // The recording of the approved plan was made on Default: the picks are noted and put back
-      // on Default before it plays.
       const handed: Array<unknown> = [];
       const played = replayRecording(planApprovedAcceptEdits);
       const sdk: AgentSdk = {
@@ -3384,7 +3403,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         query: ({ options: { effort, model, ...options }, prompt }) =>
           Effect.andThen(
             Effect.sync(() => handed.push({ model, effort })),
-            played.query({ prompt, options: { ...options, model: modelClaudeCodePicksItself } }),
+            played.query({ prompt, options: asRecordedOnDefault(options) }),
           ),
       };
       const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
@@ -3853,6 +3872,10 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
 
         assert.strictEqual(refusalOf(refused), "slashCommandWhileTurnRuns");
         assert.include(refused.message, "Slash Command");
+        assert.deepStrictEqual<unknown>(refusedForOf(refused), {
+          _tag: "Turn",
+          turnId: whole.turns[0]?.id,
+        });
         assert.deepStrictEqual(
           userMessagesIn(whole.items).map(
             (item) => item.content._tag === "UserMessage" && item.content.text,
@@ -3901,22 +3924,29 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
       }),
   );
 
-  it.effect("refuses a message while the running Turn is being stopped, with the reason", () =>
-    Effect.gen(function* () {
-      // Claude Code does not end the Turn at the stop, so that it is still being stopped.
-      const client = yield* connect(
-        yield* hostOn(yield* throwawayDataFolder, {
-          sdk: deafToStop(replayRecording(plainTextAnswer)),
-        }),
-      );
-      const sessionId = yield* startSession(client);
-      yield* send(client, sessionId);
-      yield* client.StopTurn({ sessionId });
+  it.effect(
+    "refuses a message while the running Turn is being stopped, with the reason and the Turn",
+    () =>
+      Effect.gen(function* () {
+        // Claude Code does not end the Turn at the stop, so that it is still being stopped.
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: deafToStop(replayRecording(plainTextAnswer)),
+          }),
+        );
+        const sessionId = yield* startSession(client);
+        yield* send(client, sessionId);
+        yield* client.StopTurn({ sessionId });
 
-      const refused = yield* Effect.flip(send(client, sessionId, "One more thing"));
+        const refused = yield* Effect.flip(send(client, sessionId, "One more thing"));
+        const whole = yield* wholeOf(client, sessionId);
 
-      assert.strictEqual(refusalOf(refused), "turnRunning");
-    }),
+        assert.strictEqual(refusalOf(refused), "turnRunning");
+        assert.deepStrictEqual<unknown>(refusedForOf(refused), {
+          _tag: "Turn",
+          turnId: whole.turns[0]?.id,
+        });
+      }),
   );
 
   it.effect(
@@ -4712,6 +4742,16 @@ const titledSession = Effect.fnUntraced(function* (client: HostClient) {
   return sessionId;
 });
 
+const askedToName = (message: string) =>
+  `Name this chat from the user's first request.
+Write a short, specific title of at most 48 characters.
+Output only the title, with no heading, quotes, or explanation.
+
+First request:
+${message}
+
+This is a naming-only task. Do not edit files, run commands, use tools, or perform the first request.`;
+
 describe("a Session's title made by the Claude Code Harness Adapter", () => {
   it.effect(
     "the first message gives the Session its title cut short with the message's save; the title Claude Code made takes its place in a later change while the Turn still runs, and the Turn's end keeps it",
@@ -4758,7 +4798,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "hands the title call the first message alone, cut to 4,000 characters and framed as content to name, with DM Bench's instruction, on Claude Code's small Model, with no tools and nothing saved",
+    "hands the title call the first message alone, cut to 4,000 characters and framed as Orca's request to name, with DM Bench's instruction, on Claude Code's small Model, with no tools and nothing saved",
     () =>
       Effect.gen(function* () {
         const noting = notingTitleCalls(replayRecording(titleCall));
@@ -4777,7 +4817,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const [first, ...ofLong] = noting.asked;
         assert.deepStrictEqual(
           [first?.params.prompt, first?.params.options.systemPrompt],
-          [titlePromptOf(message), titleInstruction],
+          [askedToName(message), titleInstruction],
         );
         assert.isAbove(long.length, 4000);
         assert.isAbove(ofLong.length, 0);
@@ -4788,7 +4828,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         }
         assert.deepStrictEqual(
           ofLong.map(({ params }) => params.prompt),
-          ofLong.map(() => titlePromptOf(long.slice(0, 4000))),
+          ofLong.map(() => askedToName(long.slice(0, 4000))),
         );
         assert.strictEqual(yield* listedTitle(client, short), recordedTitleOf(titleCall));
       }),
@@ -4990,7 +5030,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         // The recording holds no title call: the one for the first message is tried three times.
         assert.deepStrictEqual(
           before.asked.map(({ params }) => params.prompt),
-          [first, first, first].map(titlePromptOf),
+          [first, first, first].map(askedToName),
         );
         assert.deepStrictEqual(after.asked, []);
         assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(first));

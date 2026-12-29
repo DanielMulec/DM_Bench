@@ -5,6 +5,7 @@ import type {
   AnswerRefusal,
   Turn,
   TurnId,
+  RefusedFor,
   RequestAnswer,
   SendRefusal,
   SettingsChange,
@@ -24,13 +25,15 @@ export type ConnectionFailure =
 
 /**
  * A refused message keeps whether the running Turn's Permission Mode was not known as the refusal
- * arrived, so what the Window says of it does not change once the Turn ends (#94).
+ * arrived, so what the Window says of it does not change once the Turn ends (#94), and what in the
+ * Session Record the Host refused it for, where it named that.
  */
 export type NotSent =
   | {
       readonly _tag: "Refused";
       readonly reason: SendRefusal;
       readonly turnModeUnknown: boolean;
+      readonly refusedFor: RefusedFor | undefined;
     }
   | ConnectionFailure;
 
@@ -88,7 +91,11 @@ const notSentOf =
   (openTurn: () => Turn | undefined) =>
   (
     failure:
-      | { readonly _tag: "SendRefused"; readonly reason: SendRefusal }
+      | {
+          readonly _tag: "SendRefused";
+          readonly reason: SendRefusal;
+          readonly refusedFor?: RefusedFor;
+        }
       | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
   ): NotSent =>
     failure._tag === "SendRefused"
@@ -96,6 +103,7 @@ const notSentOf =
           _tag: "Refused",
           reason: failure.reason,
           turnModeUnknown: openTurn()?.permissionMode === null,
+          refusedFor: failure.refusedFor,
         }
       : connectionFailureOf(failure);
 

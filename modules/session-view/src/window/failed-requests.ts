@@ -1,15 +1,12 @@
-import type { TurnId } from "@dm-bench/core/shapes";
+import type { PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { useState } from "react";
 
 import type { ConnectionFailure, NotAnswered, NotChanged, NotSent } from "../client.ts";
 
-/**
- * A Client Request of the message box or of a request card that was not carried out, and why. A
- * message keeps the Turn that ran as it was sent, if one did.
- */
+/** A Client Request of the message box or of a request card that was not carried out, and why. */
 export type FailedRequest =
-  | { readonly _tag: "NotSent"; readonly why: NotSent; readonly inTurn: TurnId | undefined }
+  | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
   | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure }
   | { readonly _tag: "TaskNotStopped"; readonly why: ConnectionFailure }
@@ -44,44 +41,85 @@ const refusalText = (failed: FailedRequest): string | undefined => {
   }
 };
 
-/** What the Session holds now of what a refused message can have been refused for. */
+/** What the Window holds now of the Session. */
 export interface RefusalGrounds {
-  /** The Turn that runs, if one does. */
-  readonly openTurn: TurnId | undefined;
-  /** Whether a Turn runs, or a sent message is still on its way to start one. */
-  readonly running: boolean;
-  readonly tasksOpen: boolean;
-  readonly requestWaiting: boolean;
+  readonly record:
+    | {
+        readonly turns: ReadonlyArray<Pick<Turn, "id" | "end" | "permissionMode">>;
+        readonly items: ReadonlyArray<Pick<SessionItem, "id" | "closing">>;
+      }
+    | undefined;
+  /** The Permission Mode the Session is set to, once the Window holds it. */
+  readonly permissionMode: PermissionMode | undefined;
 }
 
-// A refusal for the running Turn, its Background Tasks or a waiting request is said only while that
-// holds, so it does not tell the user to stop a Turn that has ended (#88).
-/** Whether what a failed request says of the Session still holds. */
-export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
-  if (failed._tag !== "NotSent" || failed.why._tag !== "Refused") {
-    return true;
-  }
-  switch (failed.why.reason) {
-    case "turnRunning":
-    case "slashCommandWhileTurnRuns":
-    case "permissionModeChanged":
-      return failed.inTurn === undefined ? now.running : now.openTurn === failed.inTurn;
-    case "backgroundTasksRunning":
-      return now.tasksOpen;
-    case "requestOpen":
-      return now.requestWaiting;
-    default:
+/**
+ * A failed request as the session view shows it, with whether the Window has held the Session
+ * set to the Permission Mode a message was refused in since the refusal arrived.
+ */
+interface Shown {
+  readonly failed: FailedRequest;
+  readonly sessionModeSeen: boolean;
+}
+
+const refusedForOf = (failed: FailedRequest) =>
+  failed._tag === "NotSent" && failed.why._tag === "Refused" ? failed.why.refusedFor : undefined;
+
+/**
+ * Whether a refusal still holds: until the Window holds its Turn, request or tasks ended, and for
+ * the Turn's mode also until, once seen set to the mode refused, the Session is on the Turn's.
+ */
+export const stillHolds = (
+  failed: FailedRequest,
+  now: RefusalGrounds,
+  sessionModeSeen: boolean,
+): boolean => {
+  const refusedFor = refusedForOf(failed);
+  const itemOf = (id: string) => now.record?.items.find((item) => item.id === id);
+  switch (refusedFor?._tag) {
+    case undefined:
       return true;
+    case "Turn":
+    case "TurnInAnotherMode": {
+      const turn = now.record?.turns.find(({ id }) => id === refusedFor.turnId);
+      return (
+        turn === undefined ||
+        (turn.end === null &&
+          (refusedFor._tag === "Turn" ||
+            !sessionModeSeen ||
+            turn.permissionMode !== now.permissionMode))
+      );
+    }
+    case "Request": {
+      const request = itemOf(refusedFor.itemId);
+      return request === undefined || request.closing === null;
+    }
+    case "BackgroundTasks":
+      return refusedFor.itemIds.some((id) => {
+        const task = itemOf(id);
+        return task === undefined || task.closing === null;
+      });
   }
 };
 
 /** The request of the message box or of a request card that failed, until what it says holds no more. */
 export const useFailedRequest = (now: RefusalGrounds) => {
-  const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
-  if (failed !== undefined && !stillHolds(failed, now)) {
-    setFailed(undefined);
+  const [shown, setShown] = useState<Shown | undefined>(undefined);
+  if (shown !== undefined) {
+    const refusedFor = refusedForOf(shown.failed);
+    const sessionModeSeen =
+      shown.sessionModeSeen ||
+      (refusedFor?._tag === "TurnInAnotherMode" && refusedFor.sessionMode === now.permissionMode);
+    if (!stillHolds(shown.failed, now, sessionModeSeen)) {
+      setShown(undefined);
+    } else if (sessionModeSeen !== shown.sessionModeSeen) {
+      setShown({ ...shown, sessionModeSeen });
+    }
   }
-  return [failed, setFailed] as const;
+  const setFailed = (failed: FailedRequest | undefined) => {
+    setShown(failed === undefined ? undefined : { failed, sessionModeSeen: false });
+  };
+  return [shown?.failed, setFailed] as const;
 };
 
 /** What the session view says of a Client Request that was not carried out. */

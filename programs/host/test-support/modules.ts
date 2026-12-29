@@ -32,14 +32,17 @@ const withoutTrust = (module: HostModule): HostModule => {
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 
 /**
- * The Modules of a test Host whose Harness answers with the recording of that name, and whose
- * start-up answer lists, beside the recorded commands, each of `usersOwnCommands`.
+ * The Modules of a test Host whose Harness answers with the recording of that name, and gives
+ * the start-up answer of the recording `startUpFrom` where named, which lists, beside the
+ * recorded commands, each of `usersOwnCommands`.
  */
 export const replayingHostModules = (
   recording: string,
   usersOwnCommands: ReadonlyArray<UsersOwnCommand> = [],
+  startUpFrom?: string,
 ): ReadonlyArray<HostModule> => {
   const sdk = replayRecording(recording);
+  const answering = startUpFrom === undefined ? sdk.startUp : replayRecording(startUpFrom).startUp;
   const own = usersOwnCommands.map((command) => ({
     ...(typeof command === "string"
       ? { name: command, description: `The user's own ${command}` }
@@ -47,11 +50,12 @@ export const replayingHostModules = (
     argumentHint: "",
   }));
   const startUp: typeof sdk.startUp = (workingFolder) =>
-    Effect.map(sdk.startUp(workingFolder), (answer) => ({
+    Effect.map(answering(workingFolder), (answer) => ({
       ...answer,
       commands: [...(answer.commands ?? []), ...own],
     }));
-  return [withoutTrust(claudeCodeAdapter({ sdk: own.length === 0 ? sdk : { ...sdk, startUp } }))];
+  const asRecorded = own.length === 0 && startUpFrom === undefined;
+  return [withoutTrust(claudeCodeAdapter({ sdk: asRecorded ? sdk : { ...sdk, startUp } }))];
 };
 
 /**

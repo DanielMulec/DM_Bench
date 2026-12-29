@@ -48,7 +48,10 @@ const until = Effect.fnUntraced(function* (
 const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
   Effect.map(
     Effect.flip(client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text })),
-    (refused) => (refused._tag === "SendRefused" ? refused.reason : refused._tag),
+    (refused): { readonly reason: string; readonly refusedFor: unknown } =>
+      refused._tag === "SendRefused"
+        ? { reason: refused.reason, refusedFor: refused.refusedFor }
+        : { reason: refused._tag, refusedFor: undefined },
   );
 
 describe("the Permission Mode a running Turn runs in, at the Host's connection", () => {
@@ -83,7 +86,14 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const whole = yield* wholeOf(client, sessionId);
 
         assert.isTrue(turnRuns(approved));
-        assert.strictEqual(pickedBack, "permissionModeChanged");
+        assert.deepStrictEqual(pickedBack, {
+          reason: "permissionModeChanged",
+          refusedFor: {
+            _tag: "TurnInAnotherMode",
+            turnId: approved.turns[0]?.id,
+            sessionMode: "fullAccess",
+          },
+        });
         assert.strictEqual(
           first.items.find((item) => item.id === taken)?.turnId,
           first.turns[0]?.id,

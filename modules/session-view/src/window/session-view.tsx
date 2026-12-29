@@ -140,10 +140,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const request = waiting[0];
     const openTasks = openTasksOf(record);
     const [failed, setFailed] = useFailedRequest({
-      openTurn: openTurn?.id,
-      running,
-      tasksOpen: openTasks.length > 0,
-      requestWaiting: request !== undefined,
+      record,
+      permissionMode: settings?.settings.permissionMode,
     });
     const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
@@ -166,10 +164,9 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       setFailed(undefined);
       setSendAttempts((count) => count + 1);
-      const inTurn = openTurn?.id;
       const result = await send();
       if (Exit.isFailure(result)) {
-        setFailed({ _tag: "NotSent", why: failureOrNotReached(result), inTurn });
+        setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
       }
     };
 

@@ -47,7 +47,11 @@ const streamsIdleAfterCountingWork = (
       if (stream.phase !== "open") {
         continue;
       }
-      if (turnRuns(stream) || stream.held || (yield* state.records.hasOpenRequest(sessionId))) {
+      if (
+        turnRuns(stream) ||
+        stream.held ||
+        Option.isSome(yield* state.records.openRequestOf(sessionId))
+      ) {
         stream.lastWork = now;
       } else if (idleLongerThan(idleTime, now - stream.lastWork)) {
         candidates.push(stream);

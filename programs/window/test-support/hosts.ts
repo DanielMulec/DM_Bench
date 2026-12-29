@@ -41,6 +41,8 @@ export interface HostOptions {
    * asked without a message; none when not named.
    */
   readonly usersOwnCommands?: ReadonlyArray<UsersOwnCommand>;
+  /** The recording whose start-up answer the Harness gives; the played one's when not named. */
+  readonly startUpFrom?: string;
   /** The port of an earlier Host, so that its Clients find this one; a free one when not named. */
   readonly port?: number;
   /** The Window's access, as an earlier Host had it; a new one when not named. */
@@ -93,7 +95,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
               ? []
               : options.withoutCapabilities === true
                 ? replayingHostModulesWithoutCapabilities(recording)
-                : replayingHostModules(recording, options.usersOwnCommands),
+                : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);

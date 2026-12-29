@@ -193,12 +193,14 @@ export class Sending extends Context.Service<
           message.text,
           (yield* settings.declarations(message.sessionId)).slashCommands,
         );
-        if (yield* records.hasOpenRequest(message.sessionId)) {
-          return yield* refuseRequestOpen;
+        const waiting = yield* records.openRequestOf(message.sessionId);
+        if (Option.isSome(waiting)) {
+          return yield* refuseRequestOpen(waiting.value);
         }
-        const turnOpen = yield* records.hasOpenTurn(message.sessionId);
+        const openTurn = yield* records.openTurnOf(message.sessionId);
+        const turnOpen = Option.isSome(openTurn);
         if (turnOpen) {
-          yield* refuseWhileRunning(slot.value.adapter, message.text);
+          yield* refuseWhileRunning(slot.value.adapter, message.text, openTurn.value);
         }
         return { harness: slot.value, folder: found.value.folder, turnOpen, images: named };
       });
@@ -216,6 +218,7 @@ export class Sending extends Context.Service<
           return yield* refuse(
             "turnRunning",
             "The Turn in the Session is being stopped; a message can be sent when it has ended.",
+            { _tag: "Turn", turnId: last.started.id },
           );
         }
         const { permissionMode } = yield* settingsForTurn(state, message.sessionId);
@@ -237,7 +240,7 @@ export class Sending extends Context.Service<
           )
           .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
         if (taking._tag === "requestOpen") {
-          return yield* refuseRequestOpen;
+          return yield* refuseRequestOpen(taking.itemId);
         }
         // #88 takes T3 Code's refusal of a change of the mode while a turn is active
         // (`references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6011-6040`) as the
@@ -246,6 +249,7 @@ export class Sending extends Context.Service<
           return yield* refuse(
             "permissionModeChanged",
             `The Session's Permission Mode is ${permissionMode} and its running Turn runs in ${last.started.permissionMode() ?? "a mode not known yet"}; a message can be sent into the Turn once the modes are the same, or after the Turn has ended.`,
+            { _tag: "TurnInAnotherMode", turnId: last.started.id, sessionMode: permissionMode },
           );
         }
         if (taking._tag === "saved") {

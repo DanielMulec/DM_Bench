@@ -3,7 +3,12 @@ import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/cl
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { Allow, AllowForSession, Deny, SessionItemId } from "@dm-bench/core/shapes";
-import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
+import type {
+  HarnessDeclarations,
+  OptionPicks,
+  PermissionMode,
+  SessionId,
+} from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -246,6 +251,27 @@ const addressOf = async (host: RunningHost, sessionId: SessionId) => {
   return `?${new URLSearchParams({ host: id, session: sessionId }).toString()}`;
 };
 
+/**
+ * Moves the Host's clock until the Session's declarations hold what is awaited, as after the
+ * Harness's start-up answer, or fails.
+ */
+const untilDeclared = async (
+  host: RunningHost,
+  id: SessionId,
+  holds: (declared: HarnessDeclarations) => boolean,
+) => {
+  for (let step = 0; step < 600; step += 1) {
+    const told = await askHost(host, (client) =>
+      client.OpenSessionSettings({ sessionId: id }).pipe(Stream.runHead),
+    );
+    if (told._tag === "Some" && holds(told.value.declared)) {
+      return;
+    }
+    await commands.advanceClock(host.url, 100);
+  }
+  throw new Error("The Harness never declared what the shot awaits.");
+};
+
 const oneSession = async (
   recording: string,
   title: string,
@@ -381,16 +407,24 @@ const changesControlIn = ({ window }: OpenedWindow) =>
   window.getByRole("button", { name: text("session.changes.panel"), exact: true });
 
 /**
- * A Session in a new repository named dm-bench whose two Turns each changed files, played until
- * the second's list is saved, in a Window of that width.
+ * A Session in a new repository named `folderName` whose two Turns each changed files, played
+ * until the second's list is saved, in a Window of that width, its Harness giving the start-up
+ * answer of the recording `startUpFrom` where named.
  */
-const twoTurnsChanging = async (width = 1440, folderName = "dm-bench") => {
+const twoTurnsChanging = async (
+  width = 1440,
+  folderName = "dm-bench",
+  startUpFrom: string | undefined = undefined,
+) => {
   const recording = "second-turn";
   const folder = await commands.makeRepository(
     { "scripts/check-records.py": `${lines(40, "check")}\n` },
     folderName,
   );
-  const host = await startHost({ recording });
+  const host = await startHost({
+    recording,
+    ...(startUpFrom === undefined ? null : { startUpFrom }),
+  });
   const id = await startSession(host, folder, recording);
   await rename(host, id, "Tests for the scripts and a docs site");
   const opened = openWindow(await addressOf(host, id), 900, width);
@@ -677,15 +711,7 @@ describe("the Window's states, in Light and Dark", () => {
 
   it("the Model menu", async () => {
     const { host, id, opened } = await oneSession("picked-model", "Pick a Model");
-    for (let step = 0; step < 600; step += 1) {
-      const told = await askHost(host, (client) =>
-        client.OpenSessionSettings({ sessionId: id }).pipe(Stream.runHead),
-      );
-      if (told._tag === "Some" && told.value.declared.options.length > 0) {
-        break;
-      }
-      await commands.advanceClock(host.url, 100);
-    }
+    await untilDeclared(host, id, (declared) => declared.options.length > 0);
     await opened.window.getByRole("button", { name: /^Model: /u }).click();
     await shoot(opened, "19-model-menu");
   });
@@ -1300,7 +1326,15 @@ describe("the Window's states, in Light and Dark", () => {
   });
 
   it("the diff panel open in a Window as wide as the Shell opens it, beside a Project folder with a long name", async () => {
-    const { opened } = await twoTurnsChanging(1100, "weather-station-sensor-readings-archive");
+    const { opened } = await twoTurnsChanging(
+      1100,
+      "weather-station-sensor-readings-archive",
+      "picked-model",
+    );
+    await expect.element(opened.window.getByRole("button", { name: /^Model: /u })).toBeVisible();
+    await expect
+      .element(opened.window.getByRole("button", { name: /^Thinking level: /u }))
+      .toBeVisible();
     await changesControlIn(opened).click();
     await expect
       .element(opened.window.getByRole("complementary", { name: text("session.changes.panel") }))
@@ -1823,29 +1857,32 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "84-command-held-back");
     await commands.endHosts();
 
-    // Beside a held-back command the menu lists only what its name matches: a command of the
-    // user's own, which the start-up answer lists before a Turn (#88).
     const withOwn = await oneSession(recording, "Tidy the sensor readings", 900, ["new-feature"]);
-    for (let step = 0; step < 600; step += 1) {
-      const told = await askHost(withOwn.host, (client) =>
-        client.OpenSessionSettings({ sessionId: withOwn.id }).pipe(Stream.runHead),
-      );
-      if (
-        told._tag === "Some" &&
-        told.value.declared.slashCommands.some((command) => command.name === "new-feature")
-      ) {
-        break;
-      }
-      await commands.advanceClock(withOwn.host.url, 100);
-    }
+    await untilDeclared(withOwn.host, withOwn.id, ({ slashCommands }) =>
+      slashCommands.some((command) => command.name === "new-feature"),
+    );
     const ownBox = withOwn.window.getByRole("textbox", { name: text("session.messageBox") });
     await ownBox.fill("/new");
     await expect
       .element(withOwn.window.getByText(text("session.commandHeldBack", { command: "new" })))
       .toBeVisible();
+    const doc = () => withOwn.opened.doc();
     await expect
-      .poll(() => withOwn.opened.doc()?.querySelector("[role=option] span")?.textContent)
-      .toBe("/new-feature");
+      .poll(() =>
+        [...(doc()?.querySelectorAll("[role=option]") ?? [])].map(
+          (row) => row.querySelector("span")?.textContent,
+        ),
+      )
+      .toEqual(["/new-feature"]);
+    await expect
+      .poll(() => {
+        const menu = doc()
+          ?.querySelector(`[role=listbox][aria-label="${text("session.slashCommands")}"]`)
+          ?.getBoundingClientRect();
+        const notice = doc()?.querySelector("[data-held-back]")?.getBoundingClientRect();
+        return menu !== undefined && notice !== undefined && menu.bottom <= notice.top;
+      })
+      .toBe(true);
     await shoot(withOwn.opened, "96-command-held-back-beside-the-menu");
   });
 

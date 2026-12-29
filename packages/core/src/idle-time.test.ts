@@ -94,7 +94,7 @@ const sweptAtFifteen = (reads: ReadonlyArray<IdleTime>) =>
     const state = {
       streams: new Map([[SessionId.make(randomUUID()), stream]]),
       taking: yield* Semaphore.make(1),
-      records: { hasOpenRequest: () => Effect.succeed(false) },
+      records: { openRequestOf: () => Effect.succeedNone },
     } as unknown as SendingState;
     const left = [...reads];
     const idleTime = Effect.sync((): IdleTime => (left.length === 0 ? 15 : (left.shift() ?? null)));

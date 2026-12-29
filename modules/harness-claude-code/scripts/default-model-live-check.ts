@@ -6,9 +6,9 @@ import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { modelOption, SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionId, SessionUpdate, SettingsChange } from "@dm-bench/core/shapes";
+import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem, NodeRuntime } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import { Console, Data, Duration, Effect, FileSystem, Queue, Redacted, Stream } from "effect";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { agentSdk, claudeCodeAdapter } from "../src/host.ts";
@@ -17,27 +17,8 @@ import { awaitStartUp } from "./journey-steps.ts";
 import { tellWhatToRemove, watchPlans } from "./journey.ts";
 import type { Check } from "./live-checks/check.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
-import { awaitGone, claudeProcesses, isClaudeCodeItself, pidOf } from "./processes.ts";
+import { awaitGone, claudeProcesses, pidOf, turnProcesses } from "./processes.ts";
 
-const otherModel = "sonnet";
-
-/** One Turn of the journey: what it is sent with, and what was set before it. */
-interface Step {
-  readonly what: string;
-  readonly picks?: SettingsChange["picks"];
-  readonly modeToAcceptEdits?: boolean;
-  readonly hostRestarted?: boolean;
-}
-
-const steps: ReadonlyArray<Step> = [
-  { what: "on Default" },
-  { what: `on ${otherModel}`, picks: { [modelOption]: otherModel } },
-  { what: "on Default again", picks: { [modelOption]: null } },
-  { what: "on Default after a change of the Permission Mode", modeToAcceptEdits: true },
-  { what: "on Default after the Host's restart", hostRestarted: true },
-];
-
-/** What the journey saw of one Turn. */
 interface Seen {
   readonly what: string;
   /** The Models Claude Code names in the Turn's usage. */
@@ -46,35 +27,54 @@ interface Seen {
   readonly processes: ReadonlyArray<string>;
 }
 
-const claudeItself = () =>
-  claudeProcesses().filter(
-    (entry) => isClaudeCodeItself(entry) && entry.includes(" --permission-mode="),
-  );
+const turnLimit = Duration.minutes(3);
 
-const turnOn = Effect.fnUntraced(function* (
+class JourneyFailed extends Data.TaggedError("JourneyFailed")<{ readonly message: string }> {}
+
+const modelsOfATurn = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
   text: string,
 ) {
-  const received = yield* Queue.unbounded<SessionUpdate>();
+  const received = yield* Stream.toQueue(client.OpenSession({ sessionId }), {
+    capacity: "unbounded",
+  });
   const updates: Array<SessionUpdate> = [];
-  yield* client.OpenSession({ sessionId }).pipe(
-    Stream.runForEach((update) => Queue.offer(received, update)),
-    Effect.forkScoped,
-  );
   const settled = () => [...heldOf(updates).turns.values()];
-  while (updates.length === 0) {
-    updates.push(yield* Queue.take(received));
-  }
-  const before = settled().length;
-  yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
-  yield* Effect.gen(function* () {
+  const next = Queue.take(received).pipe(
+    Effect.catchTag("Done", () =>
+      Effect.fail(
+        new JourneyFailed({ message: "The Session's stream ended before its Turn did." }),
+      ),
+    ),
+    Effect.map((update) => updates.push(update)),
+  );
+  return yield* Effect.gen(function* () {
+    yield* next;
+    const before = settled().length;
+    yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
     while (!(settled().length > before && settled().every((turn) => turn.end !== null))) {
-      updates.push(yield* Queue.take(received));
+      yield* next;
     }
-  }).pipe(Effect.timeout("3 minutes"));
-  return settled().at(-1)?.usage?.models ?? [];
+    return settled().at(-1)?.usage?.models ?? [];
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: turnLimit,
+      orElse: () =>
+        Effect.fail(
+          new JourneyFailed({
+            message: `The Turn "${text}" did not end within ${Duration.format(turnLimit)}.`,
+          }),
+        ),
+    }),
+  );
 }, Effect.scoped);
+
+const offeredModelNotIn = (
+  offered: ReadonlyArray<string>,
+  onDefault: ReadonlyArray<string>,
+): string | undefined =>
+  offered.find((model) => onDefault.every((running) => !running.includes(model)));
 
 const journey = Effect.fn("defaultModelJourney")(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -94,41 +94,47 @@ const journey = Effect.fn("defaultModelJourney")(function* () {
       }),
     );
   const seen: Array<Seen> = [];
-  const run = (client: HostClient, sessionId: SessionId, step: Step, place: number) =>
+  const run = (client: HostClient, sessionId: SessionId, what: string) =>
     Effect.gen(function* () {
-      yield* client.ChangeSessionSettings({
+      const models = yield* modelsOfATurn(
+        client,
         sessionId,
-        ...(step.picks === undefined ? null : { picks: step.picks }),
-        ...(step.modeToAcceptEdits === true ? { permissionMode: "acceptEdits" } : null),
-      });
-      const models = yield* turnOn(client, sessionId, `Reply with the single word ${place + 1}.`);
-      seen.push({ what: step.what, models, processes: claudeItself() });
+        `Reply with the single word ${seen.length + 1}.`,
+      );
+      seen.push({ what, models, processes: turnProcesses() });
+      return models;
     });
-  const [beforeRestart, afterRestart] = [
-    steps.filter((step) => step.hostRestarted !== true),
-    steps.filter((step) => step.hostRestarted === true),
-  ];
-  const sessionId = yield* onHost((client) =>
+  const { sessionId, other } = yield* onHost((client) =>
     Effect.gen(function* () {
       yield* client.ChangeBenchSettings({ projectTrust: false });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const { id } = yield* client.StartSession({ projectId: project.id });
-      yield* awaitStartUp(client, id);
+      const { declaredAtStart } = yield* awaitStartUp(client, id);
+      const offered =
+        declaredAtStart?.declared.options
+          .find((option) => option.id === modelOption)
+          ?.values.map((value) => value.id) ?? [];
       yield* client.ChangeSessionSettings({ sessionId: id, permissionMode: "askForApproval" });
-      for (const [place, step] of beforeRestart.entries()) {
-        yield* run(client, id, step, place);
+      const onDefault = yield* run(client, id, "on Default");
+      const other = offeredModelNotIn(offered, onDefault);
+      if (other === undefined) {
+        return yield* new JourneyFailed({
+          message: `No offered Model (${offered.join(", ")}) is other than Default's ${onDefault.join(", ")}.`,
+        });
       }
-      return id;
+      yield* client.ChangeSessionSettings({ sessionId: id, picks: { [modelOption]: other } });
+      yield* run(client, id, `on ${other}`);
+      yield* client.ChangeSessionSettings({ sessionId: id, picks: { [modelOption]: null } });
+      yield* run(client, id, "on Default again");
+      yield* client.ChangeSessionSettings({ sessionId: id, permissionMode: "acceptEdits" });
+      yield* run(client, id, "on Default after a change of the Permission Mode");
+      return { sessionId: id, other };
     }),
   );
   const goneAfterTheFirstHost = yield* awaitGone(seen.at(-1)?.processes ?? []);
-  yield* onHost((client) =>
-    Effect.forEach(afterRestart.entries(), ([place, step]) =>
-      run(client, sessionId, step, beforeRestart.length + place),
-    ),
-  );
+  yield* onHost((client) => run(client, sessionId, "on Default after the Host's restart"));
   const leftAfterStop = [...(yield* awaitGone(seen.at(-1)?.processes ?? [])), ...claudeProcesses()];
-  return { seen, goneAfterTheFirstHost, leftAfterStop };
+  return { seen, other, goneAfterTheFirstHost, leftAfterStop };
 }, Effect.provide(NodeFileSystem.layer));
 
 const pidsOf = (processes: ReadonlyArray<string>) =>
@@ -146,6 +152,7 @@ const startedOnDefault = (turn: Seen | undefined) =>
 
 const checksOf = ({
   seen,
+  other,
   goneAfterTheFirstHost,
   leftAfterStop,
 }: Effect.Success<ReturnType<typeof journey>>): ReadonlyArray<Check> => {
@@ -157,14 +164,11 @@ const checksOf = ({
     JSON.stringify(turn.models) === JSON.stringify(defaultModels);
   return [
     ["five Turns ran", seen.length === 5],
+    [`the Turn on Default ran on a Model other than ${other}`, defaultModels.length > 0],
     [
-      `the Turn on Default ran on a Model other than ${otherModel}`,
-      defaultModels.length > 0 && defaultModels.every((model) => !model.includes(otherModel)),
-    ],
-    [
-      `the Turn on ${otherModel} ran on ${otherModel}`,
+      `the Turn on ${other} ran on ${other}`,
       (onOther?.models ?? []).length > 0 &&
-        (onOther?.models ?? []).every((model) => model.includes(otherModel)),
+        (onOther?.models ?? []).every((model) => model.includes(other)),
     ],
     ["the Turn on Default again ran on the first Turn's Model", runsDefault(backOnDefault)],
     [
@@ -201,7 +205,7 @@ const program = Effect.gen(function* () {
   const plansWritten = watchPlans();
   const result = yield* Effect.scoped(journey());
   const checks = yield* report(
-    `Default, ${otherModel}, Default, then Default on a new process twice:`,
+    `Default, ${result.other}, Default, then Default on a new process twice:`,
     checksOf(result),
   );
   for (const turn of result.seen) {

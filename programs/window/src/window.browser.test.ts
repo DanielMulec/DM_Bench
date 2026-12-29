@@ -1,7 +1,8 @@
 /**
  * The Window's journeys: the Window's page in real Chromium, connected to a real Host on a
  * throwaway Data Folder, whose Harness plays a recording of the real Harness on a clock the
- * journey moves. The one stand-in is the Shell's channel.
+ * journey moves. The stand-ins are the Shell's channel, and the late arrival of what the Host's
+ * streams send where a journey holds it back.
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/core/client";
@@ -92,6 +93,10 @@ const shell: {
   refused: Array<string>;
   /** How many style elements were put into the page, which the policy refuses. */
   styleElements: number;
+  /** Whether what the Host's streams send the page waits, while the answers to requests arrive. */
+  streamsHeld: boolean;
+  /** What the Host's streams sent the page while held, each to be handed on in its order. */
+  heldStreamMessages: Array<() => void>;
 } = {
   host: undefined,
   picks: [],
@@ -107,7 +112,59 @@ const shell: {
   throwing: [],
   refused: [],
   styleElements: 0,
+  streamsHeld: false,
+  heldStreamMessages: [],
 };
+
+/** Hands the page what the Host's streams sent it while held, in its order, and holds no more. */
+const letStreamsThrough = () => {
+  shell.streamsHeld = false;
+  for (const handOn of shell.heldStreamMessages.splice(0)) {
+    handOn();
+  }
+};
+
+const handedOn = new WeakSet<Event>();
+
+const isStreamChunk = (message: unknown): boolean =>
+  typeof message === "object" && message !== null && "_tag" in message && message._tag === "Chunk";
+
+/** Holds back what of the message is the Host's streams', and hands the rest on at once. */
+const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
+  if (!shell.streamsHeld || handedOn.has(event) || typeof event.data !== "string") {
+    return;
+  }
+  const parsed: unknown = JSON.parse(event.data);
+  const messages: ReadonlyArray<unknown> = Array.isArray(parsed) ? parsed : [parsed];
+  if (!messages.some(isStreamChunk)) {
+    return;
+  }
+  event.stopImmediatePropagation();
+  for (const message of messages) {
+    const handOn = () => {
+      const again = new MessageEvent("message", { data: JSON.stringify(message) });
+      handedOn.add(again);
+      socket.dispatchEvent(again);
+    };
+    if (isStreamChunk(message)) {
+      shell.heldStreamMessages.push(handOn);
+    } else {
+      handOn();
+    }
+  }
+};
+
+/**
+ * The page's WebSocket, on which a message of the Host's streams (Effect RPC's `Chunk`) waits
+ * while `shell.streamsHeld`, so that an answer can arrive before an update the Host sent first.
+ */
+const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
+  class extends Native {
+    constructor(...args: ConstructorParameters<typeof WebSocket>) {
+      super(...args);
+      this.addEventListener("message", (event) => holdBack(this, event));
+    }
+  };
 
 /** Says whether the Window is visible and in front, as the Shell tells the page. */
 const setInFront = (inFront: boolean) => {
@@ -164,6 +221,8 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   shell.clicking.clear();
   Reflect.set(child, shellChannelName, standIn);
   Reflect.set(child, surfacesThrowingName, shell.throwing);
+  const page: Window & typeof globalThis = Object.assign(child);
+  page.WebSocket = holdingStreams(page.WebSocket);
   child.document.addEventListener("securitypolicyviolation", (event) => {
     shell.refused.push(`${event.violatedDirective} ${event.disposition}`);
   });
@@ -203,6 +262,8 @@ afterEach(async () => {
   shell.clicking.clear();
   shell.showing = Promise.resolve();
   shell.storageBreaks = false;
+  shell.streamsHeld = false;
+  shell.heldStreamMessages = [];
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
   shell.picking = Promise.resolve();
@@ -2342,6 +2403,108 @@ describe("a message sent into a running Turn", () => {
     expect(userMessagesIn(finished)).toHaveLength(1);
   });
 
+  it("takes back why a message sent into the Turn in another Permission Mode was not sent once another Client sets the Session to the Turn's mode again, while the Turn runs on", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "full-access-write",
+    });
+    const [first = ""] = await commands.recordedMessages("full-access-write");
+    await sendIn(window, first);
+    await playUntil(
+      (saved) =>
+        saved.turns.some((turn) => turn.end === null) &&
+        saved.items.some((item) => item.content._tag === "ToolCall"),
+    );
+    await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
+    await expect
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("askForApproval");
+    await messageBoxIn(window).fill("one more");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.permissionModeChanged"));
+
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), permissionMode: "fullAccess" }),
+    );
+
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    expect((await savedSession(host, sessionId()))?.turns[0]?.end).toBeNull();
+    await expect.element(messageBoxIn(window)).toHaveValue("one more");
+  });
+
+  it("keeps why a message was not sent while the request it was refused for waits, also when the refusal arrives before the request, and takes it back once another Client answered it", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: permissionAllowed,
+    });
+    const [first = ""] = await commands.recordedMessages(permissionAllowed);
+    await sendIn(window, first);
+    await playUntil((saved) => saved.turns.some((turn) => turn.end === null));
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    shell.streamsHeld = true;
+    const waiting = await playUntil((saved) =>
+      saved.items.some((item) => item.content._tag === "HarnessRequest" && item.closing === null),
+    );
+    const request = waiting.items.find((item) => item.content._tag === "HarnessRequest");
+
+    await messageBoxIn(window).fill("one more");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.requestOpen"));
+    expect(requestCardIn(window).query()).toBeNull();
+    letStreamsThrough();
+    await expect.element(requestCardIn(window)).toBeVisible();
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.requestOpen"));
+    await askHost(host, (client) =>
+      client.AnswerRequest({
+        sessionId: sessionId(),
+        itemId: request?.id ?? SessionItemId.make(""),
+        answer: new Allow({}),
+      }),
+    );
+
+    await expect.element(requestCardIn(window)).not.toBeInTheDocument();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(messageBoxIn(window)).toHaveValue("one more");
+  });
+
+  it("keeps why a message was not sent while the Turn it was refused for runs, also when another Client started that Turn after the Window last heard, and takes it back once that Turn has ended", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "second-turn",
+    });
+    const [first = "", second = ""] = await commands.recordedMessages("second-turn");
+    await sendIn(window, first);
+    await playUntil(allTurnsEnded);
+    await expect.element(stopButtonIn(window)).not.toBeInTheDocument();
+    shell.streamsHeld = true;
+    await askHost(host, (client) =>
+      client.SendMessage({
+        sessionId: sessionId(),
+        itemId: SessionItemId.make(crypto.randomUUID()),
+        text: second,
+      }),
+    );
+
+    await messageBoxIn(window).fill("/compact keep it short");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.slashCommandWhileTurnRuns"));
+    letStreamsThrough();
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.slashCommandWhileTurnRuns"));
+    const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    expect(finished.turns[1]?.end?.reason).toBe("completed");
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(messageBoxIn(window)).toHaveValue("/compact keep it short");
+  });
+
   it("says on its bubble that the Harness did not take a message when the user stopped the Turn first", async () => {
     const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: messageNotTaken,
@@ -2695,9 +2858,10 @@ describe("the commands DM Bench holds back", () => {
       })
       .toEqual({ listsOwn: true, heldBack: [] });
     await messageBoxIn(withoutOwn.window).fill("/new");
-    // /init has "new" in its description.
-    await expect.poll(() => namesWithout().slice(0, 1)).toEqual(["/new-feature"]);
+    // Not /init, whose description holds "new".
+    await expect.poll(namesWithout).toEqual(["/new-feature"]);
     expect(heldBackNoticeIn(withoutOwn.window, "new").query()).not.toBeNull();
+    await expect.poll(() => menuEndsAbove(withoutOwn.all, "[data-held-back]")).toBe(true);
     await messageBoxIn(withoutOwn.window).fill("/reset");
     await expect.element(heldBackNoticeIn(withoutOwn.window, "reset")).toBeVisible();
     await expect.element(slashMenuIn(withoutOwn.window)).not.toBeInTheDocument();
@@ -4985,8 +5149,11 @@ const turnLabels = [
 // The recording of two Turns, each answering its own message.
 const secondTurn = "second-turn";
 
-const twoTurnsChangingFiles = async ({ width = "100%" } = {}) => {
-  const folder = await commands.makeRepository({ "a.txt": "a\n" });
+const twoTurnsChangingFiles = async ({
+  width = "100%",
+  folderName,
+}: { readonly width?: string; readonly folderName?: string } = {}) => {
+  const folder = await commands.makeRepository({ "a.txt": "a\n" }, folderName);
   const host = await startHost({ recording: secondTurn });
   const [session] = await startSessions(host, [folder]);
   const sessionId = () => session?.id ?? SessionId.make("");
@@ -5205,6 +5372,43 @@ describe("the Changes control and the pick of Turns", () => {
     }
     await expect.element(panelIn(window)).toBeVisible();
     await expect.poll(() => sheetIn(window).query()).toBeNull();
+  });
+
+  it("at the width the Shell opens the Window with the panel open, a long folder name takes at most two fifths of the head, a short title shows whole and a long one most of the head", async () => {
+    const { all, host, sessionId, window } = await twoTurnsChangingFiles({
+      width: "1100px",
+      folderName: "weather-station-sensor-readings-archive",
+    });
+    await changesControlIn(window).click();
+    await expect.element(panelIn(window)).toBeVisible();
+    const headOf = (title: string) => {
+      const header = all("main header")[0]?.getBoundingClientRect().width ?? 0;
+      const heading = all("main header h1")[0];
+      const folder = all("main header h2")[0]?.getBoundingClientRect().width;
+      return {
+        shown: heading?.textContent === title,
+        whole: heading !== undefined && heading.scrollWidth <= heading.clientWidth,
+        titleShare: (heading?.getBoundingClientRect().width ?? 0) / header,
+        folderAtMostTwoFifths: folder !== undefined && folder <= 0.4 * header,
+      };
+    };
+
+    const short = "QA renamed via slash";
+    await renamedByHost(host, all, sessionId(), short);
+    await expect
+      .poll(() => {
+        const { shown, whole, folderAtMostTwoFifths } = headOf(short);
+        return { shown, whole, folderAtMostTwoFifths };
+      })
+      .toEqual({ shown: true, whole: true, folderAtMostTwoFifths: true });
+    const long = "Tests for the record checks, the docs site, and the sensor archive importer";
+    await renamedByHost(host, all, sessionId(), long);
+    await expect
+      .poll(() => {
+        const { shown, whole, titleShare, folderAtMostTwoFifths } = headOf(long);
+        return { shown, whole, mostOfTheHead: titleShare >= 0.55, folderAtMostTwoFifths };
+      })
+      .toEqual({ shown: true, whole: false, mostOfTheHead: true, folderAtMostTwoFifths: true });
   });
 
   it("keeps the sheet closed while the Settings page covers the Session, also once the Window narrows, and shows it again when the page closes", async () => {

@@ -8,7 +8,7 @@ import { AgentSdkFailed } from "../agent-sdk.ts";
 import type { OnceParams, StartUpAnswer } from "../agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "../modes.ts";
 import { modelClaudeCodePicksItself, picksOf } from "../options.ts";
-import { isFramedTitlePrompt, titlePromptOf } from "../title-call.ts";
+import { titlePromptOf } from "../title-call.ts";
 import { decodeTitleAnnounced } from "../translation/renaming.ts";
 import { isMessage, readRecording } from "./format.ts";
 import type { Call, Entry, Named, QueryStart, TitleCall } from "./format.ts";
@@ -105,6 +105,7 @@ export const titleCallOf = ({ options, prompt }: OnceParams): TitleCall => ({
   model: options.model ?? null,
   tools: Array.isArray(options.tools) ? options.tools : null,
   persistSession: options.persistSession ?? true,
+  framed: true,
 });
 
 /**
@@ -159,16 +160,29 @@ export const playedTitleCall = ({ messages }: RecordedTitleCall): Stream.Stream<
   );
 };
 
-// A recording made before the Model on Default was named (#88) holds no `model` there, and one made
-// before the title call's message was framed holds it bare: each plays only for what the Harness
-// Adapter hands now, as `recordings/README.md` says.
-export const startedNow = (start: QueryStart): QueryStart =>
+const normalizeRecordedStart = (start: QueryStart): QueryStart =>
   start.model === undefined ? { ...start, model: modelClaudeCodePicksItself } : start;
 
-export const asAskedNow = <A extends { readonly asked: TitleCall }>(call: A): A =>
-  isFramedTitlePrompt(call.asked.prompt)
+const normalizeRecordedTitleCall = (call: RecordedTitleCall): RecordedTitleCall =>
+  call.asked.framed === true
     ? call
-    : { ...call, asked: { ...call.asked, prompt: titlePromptOf(call.asked.prompt) } };
+    : { ...call, asked: { ...call.asked, prompt: titlePromptOf(call.asked.prompt), framed: true } };
+
+/**
+ * The recording's start-up answer, queries and title calls as a playback matches them: a start
+ * with no `model` on `"default"`, and a title call not `framed` asked its `prompt` framed.
+ */
+export const recordedForPlayback = (all: ReadonlyArray<Entry>): Recorded => {
+  const recorded = recordedOf(all);
+  return {
+    asked: recorded.asked,
+    queries: recorded.queries.map((query) => ({
+      ...query,
+      start: normalizeRecordedStart(query.start),
+    })),
+    titleCalls: recorded.titleCalls.map(normalizeRecordedTitleCall),
+  };
+};
 
 /** How a query started, as a recording holds it, from the options it was handed. */
 export const startOf = (options: {

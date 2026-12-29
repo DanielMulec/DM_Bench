@@ -99,6 +99,7 @@ export {
   FolderRefused,
   SessionNotFound,
   SendRefusal,
+  RefusedFor,
   SendRefused,
   AnswerRefusal,
   AnswerRefused,

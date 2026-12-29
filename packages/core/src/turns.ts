@@ -74,7 +74,7 @@ const usageOfBothEnds = (before: TurnUsage | null, after: TurnUsage | null): Tur
 export type MessageTaking =
   | { readonly _tag: "saved"; readonly firstTitle: string | null }
   | { readonly _tag: "turnEnded" }
-  | { readonly _tag: "requestOpen" }
+  | { readonly _tag: "requestOpen"; readonly itemId: SessionItemId }
   | { readonly _tag: "permissionModeChanged" };
 
 /** A Turn that DM Bench started, from the moment its message is saved. */
@@ -257,8 +257,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
   });
 
-  const requestOpen = () =>
-    [...items.values()].some(
+  const openRequest = () =>
+    [...items.values()].find(
       (item) => item.content._tag === "HarnessRequest" && item.closing === null,
     );
 
@@ -272,8 +272,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           if (turn.end !== null) {
             return Effect.succeed<MessageTaking>({ _tag: "turnEnded" });
           }
-          if (requestOpen()) {
-            return Effect.succeed<MessageTaking>({ _tag: "requestOpen" });
+          const waiting = openRequest();
+          if (waiting !== undefined) {
+            return Effect.succeed<MessageTaking>({ _tag: "requestOpen", itemId: waiting.id });
           }
           if (turn.permissionMode !== permissionMode) {
             return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });
