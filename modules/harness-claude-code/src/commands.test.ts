@@ -10,6 +10,7 @@ import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
+import { AgentSdkFailed } from "./agent-sdk.ts";
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, replayRecording } from "./recordings.ts";
@@ -63,6 +64,33 @@ const untilEnded = Effect.fnUntraced(function* (
   }
   return assert.fail(`The Session did not hold ${turns} ended Turns.`);
 });
+
+/**
+ * Claude Code's query refuses the first name handed to it only 10 seconds later, after DM Bench
+ * gave it up, in the words Claude Code gives once its query is closed.
+ */
+const refusingTheFirstNameLate = (sdk: AgentSdk): AgentSdk => {
+  let tried = 0;
+  return {
+    ...sdk,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => ({
+        ...running,
+        renameSession: (title: string, conversationId: string) =>
+          Effect.suspend(() => {
+            tried += 1;
+            return tried > 1
+              ? running.renameSession(title, conversationId)
+              : Effect.andThen(
+                  Effect.sleep("10 seconds"),
+                  Effect.fail(
+                    new AgentSdkFailed({ message: "Query closed before response received" }),
+                  ),
+                );
+          }),
+      })),
+  };
+};
 
 const sendText = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
@@ -170,7 +198,7 @@ describe("Claude Code's /rename", () => {
   );
 
   it.effect(
-    "takes no name DM Bench hands Claude Code while the command runs as the command's: Claude Code's announcement of it after the command's own leaves the command's name",
+    "takes no name DM Bench hands Claude Code while the command runs as the command's: Claude Code's announcement of it after the command's own leaves the command's name, which is written into the conversation once its stream has ended",
     () =>
       Effect.gen(function* () {
         const handed = "A name DM Bench handed Claude Code";
@@ -190,14 +218,22 @@ describe("Claude Code's /rename", () => {
         yield* sdk.namesUpTo(2);
         yield* untilEnded(client, sessionId, 2);
 
+        const namesAtTheEnd = [...sdk.names];
+        yield* TestClock.adjust("35 minutes");
+        yield* sdk.namesUpTo(3);
+
         assert.isNull(runningThen.turns[1]?.end ?? null);
         assert.strictEqual(yield* listedTitle(client, sessionId), "Lighthouse notes");
         assert.deepStrictEqual(
-          sdk.names.map(({ how, name }) => [how, name]),
+          namesAtTheEnd.map(({ how, name }) => [how, name]),
           [
             ["startedWith", first],
             ["handedToQuery", handed],
           ],
+        );
+        assert.deepStrictEqual(
+          sdk.names.slice(2).map(({ how, name }) => [how, name]),
+          [["written", "Lighthouse notes"]],
         );
       }),
   );
@@ -226,6 +262,32 @@ describe("Claude Code's /rename", () => {
           playback.names.map(({ how }) => how),
           ["startedWith", "handedToQuery", "handedToQuery"],
         );
+      }),
+  );
+
+  it.effect(
+    "takes the command's name where Claude Code refused that name to DM Bench only after DM Bench gave it up",
+    () =>
+      Effect.gen(function* () {
+        const [first = "", rename = ""] = recordedMessages("slash-rename");
+        const playback = replayRecording("slash-rename");
+        const client = yield* connectedOn({
+          ...refusingTheFirstNameLate(playback),
+          readTitle: () => Effect.succeed(null),
+        });
+        const sessionId = yield* startSession(client);
+        yield* sendText(client, sessionId, first);
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.RenameSession({ sessionId, title: "Lighthouse notes" });
+        yield* client.DescribeHost();
+        yield* TestClock.adjust("11 seconds");
+        yield* client.RenameSession({ sessionId, title: "Another name" });
+        yield* playback.namesUpTo(2);
+
+        yield* sendText(client, sessionId, rename);
+        yield* untilEnded(client, sessionId, 2);
+
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Lighthouse notes");
       }),
   );
 

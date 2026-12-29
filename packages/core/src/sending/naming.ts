@@ -18,9 +18,9 @@ const handToStream = (state: SendingState, stream: OpenStream, write: NameWrite,
         }
         stream.namesHanded += 1;
         const attempt = stream.namesHanded;
-        const handed: NameHanded = { attempt, answered: Deferred.makeUnsafe() };
-        stream.naming = handed;
         const until = now + Duration.toMillis(nameLimit);
+        const handed: NameHanded = { attempt, until, answered: Deferred.makeUnsafe() };
+        stream.naming = handed;
         Queue.offerUnsafe(stream.inputs, { _tag: "NameConversation", attempt, name, until });
         return handed;
       }),
@@ -84,17 +84,19 @@ const writeNameOnStream = Effect.fnUntraced(function* (
   stream: OpenStream,
   write: NameWrite,
 ) {
-  const toWrite = yield* nameToWrite(write);
+  const toWrite = yield* nameToWrite(write, stream.namedAhead?.name);
   if (Option.isNone(toWrite)) {
     return;
   }
   const handed = yield* handToStream(state, stream, write, toWrite.value.title);
   if (handed === undefined) {
-    return yield* Effect.logInfo(
-      "The Session's stream was ending as its title was handed over; it is written once the stream has ended.",
-    );
+    return yield* Effect.logInfo("The Session's stream took no title: it ends, or the Host stops.");
   }
-  const answer = yield* Effect.timeoutOption(Deferred.await(handed.answered), nameLimit);
+  const left = Math.max(0, handed.until - (yield* Clock.currentTimeMillis));
+  const answer = yield* Effect.timeoutOption(
+    Deferred.await(handed.answered),
+    Duration.millis(left),
+  );
   if (Option.isNone(answer) || answer.value === null) {
     yield* giveUp(state, stream, handed);
     // The Harness may still write it, as Claude Code can once its query started late (#91).

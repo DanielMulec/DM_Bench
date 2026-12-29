@@ -32,18 +32,19 @@ export interface NameToWrite {
 
 /**
  * The Session's title and its newest Harness Conversation, unless the title is the fitted name last
- * written into that conversation.
+ * written into that conversation, or `writtenAhead`, a name written into one not recorded yet.
  */
-export const nameToWrite = Effect.fnUntraced(function* (write: NameWrite) {
+export const nameToWrite = Effect.fnUntraced(function* (write: NameWrite, writtenAhead?: string) {
   const found = yield* write.projects.session(write.sessionId);
   const title = Option.isSome(found) ? found.value.title : null;
   const conversation = yield* write.records.conversationNameOf(write.sessionId, write.harness);
+  const written =
+    writtenAhead ?? (Option.isSome(conversation) ? conversation.value.nameWritten : null);
   if (
     Option.isNone(found) ||
     title === null ||
     Option.isNone(conversation) ||
-    (conversation.value.nameWritten !== null &&
-      fittedTitle(conversation.value.nameWritten) === title)
+    (written !== null && fittedTitle(written) === title)
   ) {
     return Option.none<NameToWrite>();
   }

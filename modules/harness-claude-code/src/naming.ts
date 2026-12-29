@@ -4,7 +4,7 @@ import type {
   HarnessReport,
   StreamInput,
 } from "@dm-bench/core/host";
-import { Clock, Deferred, Duration, Effect, Option, Queue } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue } from "effect";
 import type { Scope } from "effect";
 
 import type { AgentSdk } from "./agent-sdk.ts";
@@ -42,37 +42,55 @@ const refused = (asked: NameAsked, message: string): ReadonlyArray<HarnessReport
   { _tag: "NameRefused", attempt: asked.attempt, message },
 ];
 
+const tooLate = Effect.as(
+  Effect.logWarning("A name for Claude Code's conversation came too late."),
+  [] satisfies ReadonlyArray<HarnessReport>,
+);
+
+// The call goes on in the stream's scope past its limit, so that a refusal Claude Code gives
+// after it is still noted: Claude Code then announces no such name (#91).
+const renamed = (
+  running: StartedQuery,
+  conversationId: string,
+  due: NameAsked,
+  host: HostNames,
+): Effect.Effect<ReadonlyArray<HarnessReport>, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    host.handing(due.name);
+    const call = yield* Effect.forkScoped(
+      running
+        .renameSession(due.name, conversationId)
+        .pipe(Effect.tapError(() => Effect.sync(() => host.refused(due.name)))),
+    );
+    return yield* Fiber.join(call).pipe(
+      Effect.as<ReadonlyArray<HarnessReport>>([
+        { _tag: "NameWritten", attempt: due.attempt, conversationId },
+      ]),
+      Effect.catch((error) => Effect.succeed(refused(due, error.message))),
+    );
+  });
+
 const nameOnQuery = (
   started: Deferred.Deferred<StartedQuery>,
   due: NameAsked,
   host: HostNames,
-): Effect.Effect<ReadonlyArray<HarnessReport>> =>
+): Effect.Effect<ReadonlyArray<HarnessReport>, never, Scope.Scope> =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => {
     if (now >= due.until) {
-      return Effect.as(
-        Effect.logWarning("A name for Claude Code's conversation came too late."),
-        [],
-      );
+      return tooLate;
     }
     const named = Deferred.await(started).pipe(
-      Effect.flatMap((running) => {
-        const { conversationId } = running;
-        if (conversationId === null) {
-          return Effect.succeed(refused(due, "Claude Code named no conversation as it started."));
-        }
-        host.handing(due.name);
-        return running.renameSession(due.name, conversationId).pipe(
-          Effect.as<ReadonlyArray<HarnessReport>>([
-            { _tag: "NameWritten", attempt: due.attempt, conversationId },
-          ]),
-          Effect.catch((error) =>
-            Effect.sync(() => {
-              host.refused(due.name);
-              return refused(due, error.message);
-            }),
-          ),
-        );
-      }),
+      Effect.flatMap((running) =>
+        Effect.flatMap(Clock.currentTimeMillis, (startedAt) => {
+          if (startedAt >= due.until) {
+            return tooLate;
+          }
+          const { conversationId } = running;
+          return conversationId === null
+            ? Effect.succeed(refused(due, "Claude Code named no conversation as it started."))
+            : renamed(running, conversationId, due, host);
+        }),
+      ),
     );
     return Effect.timeoutOption(named, Duration.millis(due.until - now)).pipe(
       Effect.flatMap(

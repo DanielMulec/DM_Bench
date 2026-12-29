@@ -240,7 +240,14 @@ const setResumeAt = (dataFolder: string, place: string) => {
  * goes on afresh on another, while a name is handed to it, which Claude Code's query answers at
  * once or, with `afterTheTurn`, once the Turn has ended; then the idle time ends the stream.
  */
-const namedAfterARefusedResume = Effect.fnUntraced(function* (afterTheTurn: boolean) {
+const namedAfterARefusedResume = Effect.fnUntraced(function* (
+  afterTheTurn: boolean,
+  meanwhile: (
+    client: HostClient,
+    sessionId: SessionId,
+    playback: ReturnType<typeof replayRecording>,
+  ) => Effect.Effect<void> = () => Effect.void,
+) {
   const dataFolder = yield* throwawayDataFolder;
   const [task = ""] = recordedMessages(plainTextAnswer);
   const [first = ""] = recordedMessages(secondTurn);
@@ -265,6 +272,7 @@ const namedAfterARefusedResume = Effect.fnUntraced(function* (afterTheTurn: bool
 
   yield* send(client, sessionId, first);
   yield* client.RenameSession({ sessionId, title: "Our own name" });
+  yield* meanwhile(client, sessionId, playback);
   const after = yield* playUntil(client, sessionId);
   yield* Deferred.succeed(gate, undefined);
   const named = yield* playback.namesUpTo(2);
@@ -490,6 +498,33 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
           ],
         );
         assert.deepStrictEqual(names, named);
+      }),
+  );
+
+  it.effect(
+    "before DM Bench has recorded the new Harness Conversation of a refused resume, a name Claude Code wrote into it is not handed again, and a rename back to the old conversation's name is",
+    () =>
+      Effect.gen(function* () {
+        const { afresh, names } = yield* namedAfterARefusedResume(
+          false,
+          Effect.fnUntraced(function* (client, sessionId, playback) {
+            yield* TestClock.adjust("600 millis");
+            const [startedWith] = yield* playback.namesUpTo(2);
+            yield* client.RenameSession({ sessionId, title: "Our own name" });
+            yield* client.RenameSession({ sessionId, title: startedWith?.name ?? "" });
+            yield* playback.namesUpTo(3);
+          }, Effect.orDie),
+        );
+        const old = names[0]?.name;
+
+        assert.deepStrictEqual(
+          names.map(({ conversation, how, name }) => [how, conversation, name]),
+          [
+            ["startedWith", afresh, old],
+            ["handedToQuery", afresh, "Our own name"],
+            ["handedToQuery", afresh, old],
+          ],
+        );
       }),
   );
 

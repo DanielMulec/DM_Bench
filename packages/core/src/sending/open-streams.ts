@@ -73,6 +73,8 @@ export interface StreamTurn {
 /** A name handed to the stream (`NameConversation`) whose answer is waited for. */
 export interface NameHanded {
   readonly attempt: number;
+  /** When it is given up, in milliseconds on Effect's clock. */
+  readonly until: number;
   /** Done with the Harness Adapter's answer, or with null once the stream has ended. */
   readonly answered: Deferred.Deferred<NameAnswer | null>;
 }
@@ -111,6 +113,8 @@ export interface StreamState extends StreamTasks {
   naming: NameHanded | null;
   /** How many names were handed to it, which numbers the next one's `attempt`. */
   namesHanded: number;
+  /** `namesHanded` as its Turn started. */
+  namesHandedAtTurn: number;
   /**
    * A name the Harness wrote into a conversation DM Bench had not recorded yet, as one the Harness
    * went on in after it refused a resume, to be kept once that conversation is recorded.
@@ -284,6 +288,7 @@ export const runStream = (
                     return Effect.succeed(false);
                   }
                   stream.turn = turn;
+                  stream.namesHandedAtTurn = stream.namesHanded;
                   return Effect.as(stamp, true);
                 });
           }),

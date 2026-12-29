@@ -5532,14 +5532,15 @@ const failingNames = (
   return { sdk: failingSdk, writes };
 };
 
-/**
- * How Claude Code's running query answers the names handed to it: the first `refusing` refused in
- * Claude Code's words, the first `silent` never; the first waits for `gate` and tells `started`.
- */
+/** How Claude Code's running query answers the names handed to it, by their order. */
 interface RenameAnswers {
+  /** How many of the first it refuses, in Claude Code's words. */
   readonly refusing?: number;
+  /** How many of the first it never answers. */
   readonly silent?: number;
+  /** What the first waits for. */
   readonly gate?: Deferred.Deferred<void>;
+  /** Told as the first is handed over. */
   readonly started?: Deferred.Deferred<void>;
 }
 
@@ -5917,7 +5918,8 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
           renames: { tried: 1, givenUp: 0 },
           names: [startedWith(recorded.conversation, cutShort(recorded.message))],
         });
-        assert.deepStrictEqual(renaming.renames, { tried: 2, givenUp: 1 });
+        // The unanswered call goes on until the stream ends, so that a late refusal is noted.
+        assert.deepStrictEqual(renaming.renames, { tried: 2, givenUp: 0 });
         assert.deepStrictEqual(named, [
           startedWith(recorded.conversation, cutShort(recorded.message)),
           handedToQuery(recorded.conversation, "Title B"),

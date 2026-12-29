@@ -72,10 +72,10 @@ export class Renaming {
 
   /** Notes that Claude Code refused a name the Harness Adapter handed it, which it announces not. */
   refusedToHost(name: string): void {
-    this.#announcedByHost(name);
+    this.#consumePendingHostName(name);
   }
 
-  #announcedByHost(name: string): boolean {
+  #consumePendingHostName(name: string): boolean {
     const pending = this.#namedByHost.get(name) ?? 0;
     if (pending === 0) {
       return false;
@@ -91,7 +91,7 @@ export class Renaming {
   /** Notes a message Claude Code delivered. */
   read(message: SDKMessage): void {
     const announced = decodeTitleAnnounced(message);
-    if (Option.isSome(announced) && this.#announcedByHost(announced.value.title)) {
+    if (Option.isSome(announced) && this.#consumePendingHostName(announced.value.title)) {
       return;
     }
     if (this.#asked === null) {

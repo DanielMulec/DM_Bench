@@ -146,8 +146,10 @@ const takeName = (state: SendingState, stream: StreamState, sessionId: SessionId
         return Effect.logInfo("The Harness named its conversation with no words; nothing changed.");
       }
       const conversation = stream.turn.started.conversation().id;
+      // A name DM Bench handed meanwhile may have reached Claude Code after the command's (#91).
+      const raced = stream.namesHanded > stream.namesHandedAtTurn;
       return state.projects.rename(sessionId, title).pipe(
-        Effect.andThen(state.records.keepNameWritten(conversation, name)),
+        Effect.andThen(state.records.keepNameWritten(conversation, raced ? null : name)),
         Effect.catchTag("RenameRefused", (refused) =>
           Effect.logInfo("The name the Harness gave was not taken.", refused.message),
         ),
@@ -172,6 +174,7 @@ const newStream = Effect.fnUntraced(function* (setTo: SessionSettings, turn: Str
     seconds: [],
     naming: null,
     namesHanded: 0,
+    namesHandedAtTurn: 0,
     namedAhead: null,
     waitsForNaming: false,
   } satisfies StreamState;
@@ -356,6 +359,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   } else {
     const handed = { ...next, workingFolder: folder, picks: setTo.picks };
     onOpen.turn = { ...streamTurn, handOver: { _tag: "pending", start: handed } };
+    onOpen.namesHandedAtTurn = onOpen.namesHanded;
     onOpen.lastWork = turn.startedAt;
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }
