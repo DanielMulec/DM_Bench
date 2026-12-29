@@ -6,7 +6,7 @@ import type { RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
 import { assert } from "@effect/vitest";
-import { Effect, Option, Queue, Redacted, Stream } from "effect";
+import { Deferred, Effect, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -120,7 +120,36 @@ export interface NotingOptions {
   readonly beforeProgramRead?: Effect.Effect<void>;
   /** Whether Claude Code is deaf to an interrupt, which then neither ends its Turn nor its query. */
   readonly deafToInterrupt?: boolean;
+  /** What Claude Code delivers on an interrupt, in place of the recording's; its query goes on. */
+  readonly answersInterruptWith?: SDKMessage;
 }
+
+/**
+ * A message of Claude Code's that its commands changed to one named `name`. The Host shows it only
+ * once the Harness Adapter read every message Claude Code delivered before it, so a test waits for it.
+ */
+export const commandsNamed = (name: string): SDKMessage => ({
+  type: "system",
+  subtype: "commands_changed",
+  commands: [{ name, description: "A command of the test's own", argumentHint: "" }],
+  uuid: randomUUID(),
+  session_id: "",
+});
+
+/** Waits, without moving the clock, until the Session's Slash Commands hold one named `name`. */
+export const untilCommandListed = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  name: string,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const { declared } = yield* settingsOf(client, sessionId);
+    if (declared.slashCommands.some((command) => command.name === name)) {
+      return;
+    }
+  }
+  return assert.fail(`The Session's Slash Commands never held ${name}.`);
+});
 
 /**
  * The recording played as `playback` says, with `picked-model`'s start-up answer, noting each query's
@@ -134,6 +163,7 @@ export const noting = (
     beforeProgramRead = Effect.void,
     beforeSetting = () => Effect.void,
     deafToInterrupt = false,
+    answersInterruptWith,
   }: NotingOptions = {},
 ) => {
   const played = replayRecording(recording, playback);
@@ -142,6 +172,7 @@ export const noting = (
   const handedIn: Array<unknown> = [];
   const happened: Array<Happened> = [];
   const announced = Effect.runSync(Queue.unbounded<SDKMessage>());
+  let endsNow = Deferred.makeUnsafe<void>();
   async function* notedAsHandedIn(prompt: AsyncIterable<SDKUserMessage>) {
     for await (const message of prompt) {
       handedIn.push(message.message.content);
@@ -173,22 +204,32 @@ export const noting = (
         ),
         Effect.map(
           played.query({ ...params, prompt: notedAsHandedIn(params.prompt) }),
-          (running): AgentQuery => ({
-            ...running,
-            messages: running.messages.pipe(
-              Stream.merge(Stream.fromQueue(announced), { haltStrategy: "left" }),
-            ),
-            setPermissionMode: (mode) =>
-              set({ setPermissionMode: mode }, running.setPermissionMode(mode)),
-            setModel: (model) => set({ setModel: model }, running.setModel(model)),
-            applyFlagSettings: ({ effortLevel }) =>
-              set(
-                { applyFlagSettings: { effortLevel } },
-                running.applyFlagSettings({ effortLevel }),
+          (running): AgentQuery => {
+            const ends = Deferred.makeUnsafe<void>();
+            endsNow = ends;
+            return {
+              ...running,
+              messages: running.messages.pipe(
+                Stream.merge(Stream.fromQueue(announced), { haltStrategy: "left" }),
+                Stream.interruptWhen(Deferred.await(ends)),
               ),
-            programReplaced: Effect.andThen(beforeProgramRead, running.programReplaced),
-            interrupt: deafToInterrupt ? Effect.void : running.interrupt,
-          }),
+              setPermissionMode: (mode) =>
+                set({ setPermissionMode: mode }, running.setPermissionMode(mode)),
+              setModel: (model) => set({ setModel: model }, running.setModel(model)),
+              applyFlagSettings: ({ effortLevel }) =>
+                set(
+                  { applyFlagSettings: { effortLevel } },
+                  running.applyFlagSettings({ effortLevel }),
+                ),
+              programReplaced: Effect.andThen(beforeProgramRead, running.programReplaced),
+              interrupt:
+                answersInterruptWith !== undefined
+                  ? Queue.offer(announced, answersInterruptWith).pipe(Effect.asVoid)
+                  : deafToInterrupt
+                    ? Effect.void
+                    : running.interrupt,
+            };
+          },
         ),
       ),
   };
@@ -201,5 +242,6 @@ export const noting = (
     queries: played.queries,
     replaceProgram: played.replaceProgram,
     announce: (message: SDKMessage) => Queue.offer(announced, message),
+    endQuery: () => Deferred.succeed(endsNow, undefined),
   };
 };

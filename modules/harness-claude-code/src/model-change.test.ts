@@ -12,6 +12,7 @@ import type { PlaybackOptions } from "./replay/playback.ts";
 import { conversationOf, recordedOf } from "./replay/recorded.ts";
 import {
   answersOf,
+  commandsNamed,
   connect,
   hostOn,
   noting,
@@ -21,6 +22,7 @@ import {
   startSession,
   throwawayDataFolder,
   turnsEnded,
+  untilCommandListed,
   untilDeclared,
 } from "./test-support/next-message.ts";
 
@@ -305,7 +307,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
     () =>
       Effect.gen(function* () {
         const late = yield* Deferred.make<void>();
-        const takenLate: Array<SettingCall> = [];
+        const takenLate = yield* Deferred.make<SettingCall>();
         const played = noting(
           secondTurn,
           { startedWith: queriesStartedWith({ model: "haiku" }) },
@@ -314,10 +316,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
               "setModel" in setting && setting.setModel === "sonnet"
                 ? Effect.andThen(
                     Effect.forkDetach(
-                      Effect.andThen(
-                        Deferred.await(late),
-                        Effect.sync(() => takenLate.push(setting)),
-                      ),
+                      Effect.andThen(Deferred.await(late), Deferred.succeed(takenLate, setting)),
                     ),
                     Effect.never,
                   )
@@ -332,6 +331,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         yield* send(client, sessionId, second);
         const timedOut = yield* playUntil(client, sessionId, turnsEnded(2));
         yield* Deferred.succeed(late, undefined);
+        const tookLate = yield* Deferred.await(takenLate);
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "haiku" } });
         yield* send(client, sessionId, second);
         const whole = yield* playUntil(client, sessionId, turnsEnded(3));
@@ -340,7 +340,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           timedOut.turns.map((turn) => turn.end?.reason),
           ["completed", "failed"],
         );
-        assert.deepStrictEqual(takenLate, [toSonnet]);
+        assert.deepStrictEqual(tookLate, toSonnet);
         assert.deepStrictEqual(played.settingsSet, [toSonnet, { setModel: "haiku" }]);
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
         assert.deepStrictEqual(played.handedIn, [first, second]);
@@ -450,9 +450,8 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           uuid: randomUUID(),
           session_id: conversationOfSecondTurn,
         });
-        for (let asked = 0; asked < 100; asked += 1) {
-          yield* client.DescribeHost();
-        }
+        yield* played.announce(commandsNamed("after-the-mode"));
+        yield* untilCommandListed(client, sessionId, "after-the-mode");
         yield* Deferred.succeed(gate, undefined);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
@@ -462,6 +461,50 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           { setPermissionMode: "default" },
           { handedIn: second },
         ]);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "a query that ends while the Model is set takes no further setting and no message; the message goes to a new query once, as it was never read",
+    () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const played = noting(
+          secondTurn,
+          { startedWith: queriesStartedWith({}, { model: "sonnet", effort: "low" }) },
+          {
+            beforeSetting: (setting) =>
+              "setModel" in setting ? Deferred.await(gate) : Effect.void,
+          },
+        );
+        const { client, sessionId } = yield* afterTheFirstTurn(played);
+
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
+        });
+        yield* send(client, sessionId, second);
+        yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
+        yield* played.endQuery();
+        yield* playUntil(client, sessionId, () => played.queries().ended === 1);
+        yield* Deferred.succeed(gate, undefined);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(played.happened, [
+          { handedIn: first },
+          toSonnet,
+          { handedIn: second },
+        ]);
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(
+          played.started.map(({ effort, model }) => ({ model, effort })),
+          [
+            { model: undefined, effort: undefined },
+            { model: "sonnet", effort: "low" },
+          ],
+        );
+        assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );

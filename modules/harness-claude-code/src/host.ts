@@ -18,7 +18,6 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentSdk } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
-import type { ReportedMode } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
@@ -130,7 +129,6 @@ const reportsOf = (
           Effect.forkScoped,
         );
         let current: Pick<TurnStart, "permissionMode" | "plan"> = start;
-        let liveMode: ReportedMode = modeOptions(start).permissionMode;
         let withheld: number | null = null;
         const unreadStart = new UnreadStart(wasRead);
         const report = (reports: ReadonlyArray<HarnessReport>) => {
@@ -178,13 +176,7 @@ const reportsOf = (
           const mode = modeOptions(next).permissionMode;
           const set = claudeCode.setForNextTurn(
             next.picks,
-            {
-              wanted: mode,
-              live: () => liveMode,
-              took: () => {
-                liveMode = mode;
-              },
-            },
+            mode,
             () => translation.runs(turn) && !unreadStart.over,
           );
           return Effect.flatMap(set, (answer) =>
@@ -255,14 +247,15 @@ const reportsOf = (
           opened: (running) => claudeCode.opened(running),
           timeWait,
           harnessTurnBegan: () => waiting.answerAgain(),
-          modeSeen: (mode) => {
-            liveMode = mode;
-          },
+          modeSeen: (mode) => claudeCode.modeSeen(mode),
           unread: () => unreadStart.unread,
-          queryOver: Effect.andThen(
-            Fiber.interrupt(consuming),
-            Effect.sync(() => unreadStart.queryEnded()),
-          ),
+          queryOver: Effect.suspend(() => {
+            unreadStart.queryEnding();
+            return Effect.andThen(
+              Fiber.interrupt(consuming),
+              Effect.sync(() => unreadStart.queryEnded()),
+            );
+          }),
         });
       }),
     ).pipe(
@@ -281,7 +274,7 @@ const reportsOf = (
 const runTurn =
   (sdk: AgentSdk) =>
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
-    const claudeCode = new RunningProcess(start.picks);
+    const claudeCode = new RunningProcess(start.picks, modeOptions(start).permissionMode);
     return {
       takesTurn: (next) =>
         next.permissionMode === start.permissionMode

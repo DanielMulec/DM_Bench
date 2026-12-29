@@ -7,9 +7,11 @@ import type { SettableMode } from "../modes.ts";
 import { readRecording } from "./format.ts";
 import { namesNoted } from "./names-noted.ts";
 import type { NameNoted } from "./names-noted.ts";
-import type { Ask, Call, QueryStart } from "./format.ts";
+import type { Ask, Call, QueryStart, SettingCall } from "./format.ts";
 import {
+  callsOf,
   conversationOf,
+  queryResumingAfter,
   playedTitleCall,
   recordedOf,
   recordedTime,
@@ -183,17 +185,6 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           Effect.sync(() => callsMade.push(madeNow)),
           Queue.offer(calls, madeNow),
         ).pipe(Effect.asVoid);
-      const settingRecordedAhead = () =>
-        (lines ?? [])
-          .slice(playingAt)
-          .some(
-            (entry) =>
-              "call" in entry &&
-              typeof entry.call === "object" &&
-              ("setModel" in entry.call || "applyFlagSettings" in entry.call),
-          );
-      const callWhereRecorded = (madeNow: Call) =>
-        Effect.suspend(() => (settingRecordedAhead() ? call(madeNow) : Effect.void));
       let startedUp = Option.none<StartUpAnswer>();
       const handedIn = prompt[Symbol.asyncIterator]();
       const nowByRecorded = new Map<string, string>();
@@ -362,6 +353,17 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         );
       };
       let playing = place;
+      const segmentsPlayed: Array<ReadonlyArray<Played>> = [lines];
+      const resumedAfter = (at: number) => queryResumingAfter(queries, at);
+      const recordedCalls = () =>
+        callsOf([...segmentsPlayed, queries[resumedAfter(playing)]?.entries ?? []]);
+      const callWhereRecorded = (madeNow: SettingCall) =>
+        Effect.suspend(() => {
+          const next = recordedCalls()[callsMade.length];
+          return typeof next === "object" && Object.keys(next)[0] === Object.keys(madeNow)[0]
+            ? call(madeNow)
+            : Effect.void;
+        });
       const playLines = (
         played: ReadonlyArray<Played>,
       ): Stream.Stream<SDKMessage, AgentSdkFailed> =>
@@ -378,10 +380,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
             if (next.done === true) {
               return Stream.empty;
             }
-            const after = conversationOf(queries[playing]?.entries ?? []);
-            const resumes = queries.findIndex(
-              ({ start: { resume } }, at) => at > playing && resume !== null && resume === after,
-            );
+            const resumes = resumedAfter(playing);
             const resuming = queries[resumes]?.entries;
             if (resuming === undefined) {
               return Stream.fail(
@@ -393,6 +392,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
             takenAhead = next;
             playing = resumes;
             lines = resuming;
+            segmentsPlayed.push(resuming);
             time = recordedTime();
             keepTitleOf(resumes);
             return playLines(resuming);

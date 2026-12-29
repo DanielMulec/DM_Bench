@@ -8,6 +8,7 @@ import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import {
   answersOf,
+  commandsNamed,
   connect,
   hostOn,
   noting,
@@ -17,6 +18,7 @@ import {
   startSession,
   throwawayDataFolder,
   turnsEnded,
+  untilCommandListed,
   untilDeclared,
 } from "./test-support/next-message.ts";
 
@@ -145,9 +147,8 @@ describe("a change of what a Session is set to, with the next message, in the Cl
           yield* client.ChangeSessionSettings({ sessionId, plan });
           yield* send(client, sessionId, second);
           yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
-          for (let asked = 0; asked < 100; asked += 1) {
-            yield* client.DescribeHost();
-          }
+          yield* played.announce(commandsNamed("while-the-mode-is-set"));
+          yield* untilCommandListed(client, sessionId, "while-the-mode-is-set");
           const handedInWhileTheModeIsSet = played.handedIn.length;
           yield* Deferred.succeed(modeTaken, undefined);
           const whole = yield* playUntil(client, sessionId, turnsEnded(2));
@@ -164,4 +165,46 @@ describe("a change of what a Session is set to, with the next message, in the Cl
         }),
     );
   }
+
+  it.effect(
+    "a mode Claude Code gave no answer to in time is set again for a next Turn that runs in the mode it was in before",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(
+          secondTurn,
+          {
+            startedWith: (start, query) =>
+              query === 0 ? { ...start, permissionMode: "plan" } : start,
+            edit: (lines, query) => (query === 0 ? lines.map(inPlanMode) : lines),
+          },
+          {
+            beforeSetting: (setting) =>
+              "setPermissionMode" in setting && setting.setPermissionMode === "default"
+                ? Effect.never
+                : Effect.void,
+          },
+        );
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+        const sessionId = yield* startSession(client, secondTurn);
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        yield* send(client, sessionId, first);
+        yield* playUntil(client, sessionId, turnsEnded(1));
+
+        yield* client.ChangeSessionSettings({ sessionId, plan: false });
+        yield* send(client, sessionId, second);
+        const timedOut = yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
+
+        assert.strictEqual(timedOut.turns[1]?.end?.reason, "failed");
+        assert.deepStrictEqual(played.settingsSet, [
+          { setPermissionMode: "default" },
+          { setPermissionMode: "plan" },
+        ]);
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
 });

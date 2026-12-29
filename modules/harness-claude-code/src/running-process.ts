@@ -27,53 +27,30 @@ export type SettingsOfNextTurn =
 
 const taken: SettingsOfNextTurn = { _tag: "Taken" };
 
-const takenOrNot = Symbol("takenOrNot");
+const unknownOnTheProcess = Symbol("unknownOnTheProcess");
+type Known<A> = A | typeof unknownOnTheProcess;
 
 interface OnTheProcess {
-  readonly model: string | undefined | typeof takenOrNot;
-  readonly effort: EffortLevel | undefined | typeof takenOrNot;
+  readonly model: Known<string | undefined>;
+  readonly effort: Known<EffortLevel | undefined>;
+  /** Claude Code's mode, as it reported it or took it last. */
+  readonly mode: Known<ReportedMode>;
 }
+
+type Field = keyof OnTheProcess;
 
 /** One setting a next Turn sets on the running query before its message. */
-interface Setting {
-  /** What it sets, for the log. */
-  readonly what: string;
+interface Setting<F extends Field> {
+  readonly field: F;
+  readonly value: OnTheProcess[F];
   readonly call: (running: StartedQuery) => Effect.Effect<void, AgentSdkFailed>;
-  readonly took?: () => void;
-  readonly notAnswered?: () => void;
 }
 
-/** The Permission Mode a next Turn runs in, and the one Claude Code is in as far as it reported. */
-export interface ModeOfNextTurn {
-  readonly wanted: SettableMode;
-  readonly live: () => ReportedMode;
-  readonly took: () => void;
-}
-
-const setOne = (started: Deferred.Deferred<StartedQuery>, setting: Setting) =>
-  setWithinTheLimit(started, setting.call).pipe(
-    Effect.map((set): SettingsOfNextTurn =>
-      Option.isSome(set) ? taken : { _tag: "NotTaken", words: null },
-    ),
-    Effect.catch((error) =>
-      Effect.succeed<SettingsOfNextTurn>({ _tag: "NotTaken", words: error.message }),
-    ),
-    Effect.tap((answer) => {
-      if (answer._tag === "Taken") {
-        return Effect.sync(() => setting.took?.());
-      }
-      if (answer.words === null) {
-        setting.notAnswered?.();
-      }
-      return Effect.logWarning(`Claude Code did not take the ${setting.what} of the next Turn.`, {
-        words: answer.words,
-      });
-    }),
-  );
+const fieldNames: Record<Field, string> = { model: "Model", effort: "effort level", mode: "mode" };
 
 /**
- * What a stream's Claude Code process runs with, as far as the Turns after its first need to know:
- * what a next Turn can change on it, and what only a new process takes.
+ * What a stream's Claude Code process runs with, for the Turns after its first. A setting is unknown
+ * while its call is in flight and after no answer in time; a refusal puts back what was known.
  */
 export class RunningProcess {
   /** Claude Code's query, once it has begun its Harness Conversation. */
@@ -83,11 +60,11 @@ export class RunningProcess {
   #now: OnTheProcess;
   #tasksRun: () => boolean = () => false;
 
-  /** `picks` are those of the Turn that starts the process. */
-  constructor(picks: OptionPicks) {
+  /** `picks` and `mode` are those of the Turn that starts the process. */
+  constructor(picks: OptionPicks, mode: ReportedMode) {
     const startedWith = pickedOptions(picks);
     this.#startedWithModel = startedWith.model;
-    this.#now = { model: startedWith.model, effort: startedWith.effort };
+    this.#now = { model: startedWith.model, effort: startedWith.effort, mode };
   }
 
   /** Notes Claude Code's query as the Agent SDK started it, before it began its conversation. */
@@ -98,6 +75,11 @@ export class RunningProcess {
   /** Reads from `tasksRun` whether a Background Task runs on the process. */
   watchTasks(tasksRun: () => boolean): void {
     this.#tasksRun = tasksRun;
+  }
+
+  /** Notes the mode Claude Code says it is in, as a turn starts and when it changes. */
+  modeSeen(mode: ReportedMode): void {
+    this.#now = { ...this.#now, mode };
   }
 
   // A pick back to Default, or another Model on a program replaced on disk while no Background Task
@@ -130,31 +112,27 @@ export class RunningProcess {
    */
   setForNextTurn(
     picks: OptionPicks,
-    mode: ModeOfNextTurn,
+    mode: SettableMode,
     goOn: () => boolean,
   ): Effect.Effect<SettingsOfNextTurn> {
     const { effort, model } = pickedOptions(picks);
-    const steps: ReadonlyArray<() => Setting | null> = [
+    const steps: ReadonlyArray<() => Setting<Field> | null> = [
       () =>
         model === undefined || model === this.#now.model
           ? null
-          : this.#setting("Model", (running) => running.setModel(model), { model }),
+          : { field: "model", value: model, call: (running) => running.setModel(model) },
       () =>
         effort === undefined || effort === this.#now.effort
           ? null
-          : this.#setting(
-              "effort level",
-              (running) => running.applyFlagSettings({ effortLevel: effort }),
-              { effort },
-            ),
-      () =>
-        mode.live() === mode.wanted
-          ? null
           : {
-              what: "mode",
-              call: (running) => running.setPermissionMode(mode.wanted),
-              took: mode.took,
+              field: "effort",
+              value: effort,
+              call: (running) => running.applyFlagSettings({ effortLevel: effort }),
             },
+      () =>
+        mode === this.#now.mode
+          ? null
+          : { field: "mode", value: mode, call: (running) => running.setPermissionMode(mode) },
     ];
     return steps.reduce<Effect.Effect<SettingsOfNextTurn>>(
       (before, step) =>
@@ -163,28 +141,47 @@ export class RunningProcess {
           (answer) => answer._tag === "NotTaken" || !goOn(),
           () => {
             const setting = step();
-            return setting === null ? Effect.succeed(taken) : setOne(this.started, setting);
+            return setting === null ? Effect.succeed(taken) : this.#set(setting);
           },
         ),
       Effect.succeed(taken),
     );
   }
 
-  #setting(
-    what: string,
-    call: Setting["call"],
-    set: { readonly model: string } | { readonly effort: EffortLevel },
-  ): Setting {
-    const field = "model" in set ? "model" : "effort";
-    return {
-      what,
-      call,
-      took: () => {
-        this.#now = { ...this.#now, ...set };
-      },
-      notAnswered: () => {
-        this.#now = { ...this.#now, [field]: takenOrNot };
-      },
-    };
+  #set<F extends Field>(setting: Setting<F>): Effect.Effect<SettingsOfNextTurn> {
+    return Effect.suspend(() => {
+      const before = this.#now[setting.field];
+      this.#note(setting.field, unknownOnTheProcess);
+      return setWithinTheLimit(this.started, setting.call).pipe(
+        Effect.map((set): SettingsOfNextTurn =>
+          Option.isSome(set) ? taken : { _tag: "NotTaken", words: null },
+        ),
+        Effect.catch((error) =>
+          Effect.succeed<SettingsOfNextTurn>({ _tag: "NotTaken", words: error.message }),
+        ),
+        Effect.tap((answer) => {
+          if (answer._tag === "Taken") {
+            return Effect.sync(() => this.#note(setting.field, setting.value));
+          }
+          if (answer.words !== null) {
+            this.#noteIfUnknown(setting.field, before);
+          }
+          return Effect.logWarning(
+            `Claude Code did not take the ${fieldNames[setting.field]} of the next Turn.`,
+            { words: answer.words },
+          );
+        }),
+      );
+    });
+  }
+
+  #note<F extends Field>(field: F, value: OnTheProcess[F]): void {
+    this.#now = { ...this.#now, [field]: value };
+  }
+
+  #noteIfUnknown<F extends Field>(field: F, value: OnTheProcess[F]): void {
+    if (this.#now[field] === unknownOnTheProcess) {
+      this.#note(field, value);
+    }
   }
 }

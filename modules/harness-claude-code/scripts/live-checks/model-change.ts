@@ -8,8 +8,8 @@ import type { Entry, SettingCall } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { turnProcesses, turnProcessIds } from "../processes.ts";
-import { streamChecks, structuredCallsOf } from "./check.ts";
+import { turnProcesses } from "../processes.ts";
+import { streamChecks, structuredCallsOf, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 const twoTurns = ["Reply with the single word ok.", "Reply with the single word ok."];
@@ -109,37 +109,28 @@ export const liveModelChange = Effect.fnUntraced(function* (
   return { result, entries, answered, afterTheFirst } satisfies ModelChangeRun;
 });
 
-const secondHandedIn = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap((entry, at) => ("in" in entry ? [at] : []))[1] ?? entries.length;
+const secondHandedIn = (entries: ReadonlyArray<Entry>): number | undefined =>
+  entries.flatMap((entry, at) => ("in" in entry ? [at] : []))[1];
 
 /** The Models Claude Code named on its answers after the second message was handed in. */
 export const modelsOfTheSecondAnswer = (entries: ReadonlyArray<Entry>) =>
   entries
-    .slice(secondHandedIn(entries))
+    .slice(secondHandedIn(entries) ?? entries.length)
     .flatMap((entry) =>
       "out" in entry && entry.out.type === "assistant" ? [entry.out.message.model] : [],
     );
 
 const tookAloneBeforeTheSecond = (run: ModelChangeRun, call: SettingCall): boolean => {
   const [only, ...others] = run.answered;
+  const second = secondHandedIn(run.entries);
   return (
     only !== undefined &&
+    second !== undefined &&
     others.length === 0 &&
     JSON.stringify(only.call) === JSON.stringify(call) &&
     only.refused === null &&
-    only.afterEntries <= secondHandedIn(run.entries)
+    only.afterEntries <= second
   );
-};
-
-const sameProcessChecks = ({ afterTheFirst, result }: ModelChangeRun): ReadonlyArray<Check> => {
-  const { first, second } = turnProcessIds(afterTheFirst, result.runningDuringTurn);
-  return [
-    [
-      "one Claude Code process ran after the first Turn, and the same process answered the second",
-      first.length === 1 && second.length === 1 && second[0] === first[0],
-    ],
-    ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
-  ];
 };
 
 const commonChecks = (run: ModelChangeRun, first: OptionPicks): ReadonlyArray<Check> => {
@@ -182,7 +173,7 @@ export const modelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => {
         usage.length > 0 &&
         usage.every((model) => model.includes(otherModel)),
     ],
-    ...sameProcessChecks(run),
+    ...turnProcessChecks(run.afterTheFirst, run.result, "same"),
   ];
 };
 
@@ -193,5 +184,5 @@ export const thinkingLevelChecks = (run: ModelChangeRun): ReadonlyArray<Check> =
     "Claude Code took the effort level high on the running query without an error before the second message was handed in",
     tookAloneBeforeTheSecond(run, { applyFlagSettings: { effortLevel: "high" } }),
   ],
-  ...sameProcessChecks(run),
+  ...turnProcessChecks(run.afterTheFirst, run.result, "same"),
 ];

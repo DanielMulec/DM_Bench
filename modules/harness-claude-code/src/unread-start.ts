@@ -70,6 +70,11 @@ export class UnreadStart {
     this.#handed = null;
   }
 
+  /** Notes that the query is ending, so that nothing more is handed to it. */
+  queryEnding(): void {
+    this.#over = true;
+  }
+
   /** Notes that the query has ended; a `MessageNeverRead` for the message it never read. */
   queryEnded(): ReadonlyArray<HarnessReport> {
     this.#over = true;

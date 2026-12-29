@@ -10,7 +10,7 @@ import { claudeCodeMode, modeOptions, permissionModes } from "../modes.ts";
 import { picksOf } from "../options.ts";
 import { decodeTitleAnnounced } from "../translation/renaming.ts";
 import { isMessage, readRecording } from "./format.ts";
-import type { Entry, Named, QueryStart, TitleCall } from "./format.ts";
+import type { Call, Entry, Named, QueryStart, TitleCall } from "./format.ts";
 
 type TitleEntry = Extract<
   Entry,
@@ -254,3 +254,18 @@ export const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
       ? [entry.out.session_id]
       : [],
   )[0] ?? null;
+
+/** The place of the recorded query that resumes the conversation of the one at `at`, or -1. */
+export const queryResumingAfter = (
+  queries: ReadonlyArray<{ readonly start: QueryStart; readonly entries: ReadonlyArray<Played> }>,
+  at: number,
+): number => {
+  const after = conversationOf(queries[at]?.entries ?? []);
+  return queries.findIndex(
+    ({ start: { resume } }, other) => other > at && resume !== null && resume === after,
+  );
+};
+
+/** The calls recorded in `segments` of a query, in their order. */
+export const callsOf = (segments: ReadonlyArray<ReadonlyArray<Played>>): ReadonlyArray<Call> =>
+  segments.flatMap((segment) => segment.flatMap((entry) => ("call" in entry ? [entry.call] : [])));

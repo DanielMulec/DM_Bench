@@ -6,8 +6,8 @@ import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { turnProcesses, turnProcessIds } from "../processes.ts";
-import { structuredCallsOf, streamChecks } from "./check.ts";
+import { turnProcesses } from "../processes.ts";
+import { structuredCallsOf, streamChecks, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 // A Turn under "Ask for approval", then the Session set to "Accept edits" while no Turn runs, then
@@ -53,10 +53,6 @@ export const modeChangeChecks = ({
   const held = heldOf(result.updates);
   const [first, second] = [...held.turns.values()];
   const queries = entries.flatMap((entry) => ("query" in entry ? [entry.query] : []));
-  const { first: firstPids, second: secondPids } = turnProcessIds(
-    afterTheFirst,
-    result.runningDuringTurn,
-  );
   return [
     ...streamChecks(result),
     [
@@ -86,10 +82,6 @@ export const modeChangeChecks = ({
         ) &&
         result.inWorkingFolder.includes("notes.txt"),
     ],
-    [
-      "one Claude Code process ran after the first Turn, and a process of another id answered the second",
-      firstPids.length === 1 && secondPids.length === 1 && !secondPids.includes(firstPids[0] ?? 0),
-    ],
-    ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
+    ...turnProcessChecks(afterTheFirst, result, "another"),
   ];
 };

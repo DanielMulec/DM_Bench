@@ -255,12 +255,12 @@ export class BackgroundTasks {
   }
 
   #notified(message: typeof TaskNotification.Type): ReadonlyArray<HarnessReport> {
-    if (this.#live.has(message.task_id)) {
-      this.#notifiedWhileLive.add(message.task_id);
-    }
     const seen = this.#seen.get(message.task_id);
     if (seen === undefined || message.reason === "unfinished_at_resume") {
       return [];
+    }
+    if (this.#live.has(message.task_id)) {
+      this.#notifiedWhileLive.add(message.task_id);
     }
     seen.content = changed(seen.content, {
       activity: seen.content.activity,
@@ -322,11 +322,14 @@ export class BackgroundTasks {
   }
 
   /**
-   * Whether a task Claude Code reports live runs, other than one it runs by itself or one whose end
-   * it already told, which a Background Task's close follows.
+   * Whether a Background Task is open, also before Claude Code's live list names it, or a task it
+   * reports live runs, other than one it runs by itself or one whose end it already told.
    */
   get running(): boolean {
-    return [...this.#live].some((task) => !this.#notifiedWhileLive.has(task));
+    return (
+      [...this.#seen.values()].some((task) => task.background) ||
+      [...this.#live].some((task) => !this.#notifiedWhileLive.has(task))
+    );
   }
 
   /** The wait that began since this was asked last, to be timed, or null when none did. */

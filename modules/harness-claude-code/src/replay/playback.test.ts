@@ -5,39 +5,59 @@ import { TestClock } from "effect/testing";
 
 import type { AgentQuery } from "../agent-sdk.ts";
 import { recordedMessages, replayRecording } from "../recordings.ts";
+import type { SettingCall } from "./format.ts";
 import type { PlaybackOptions } from "./playback.ts";
 
 const stoppedTurn = "stopped-turn";
-const [first = ""] = recordedMessages(stoppedTurn);
+const [first = "", second = ""] = recordedMessages(stoppedTurn);
 
-async function* firstMessage(): AsyncGenerator<SDKUserMessage> {
-  yield { type: "user", message: { role: "user", content: first }, parent_tool_use_id: null };
+const userMessage = (content: string): SDKUserMessage => ({
+  type: "user",
+  message: { role: "user", content },
+  parent_tool_use_id: null,
+});
+
+/** The recording's first message, then its second once `secondSent` settles, when given. */
+async function* handedIn(secondSent?: Promise<void>): AsyncGenerator<SDKUserMessage> {
+  yield userMessage(first);
+  if (secondSent !== undefined) {
+    await secondSent;
+    yield userMessage(second);
+  }
 }
 
-/** The first query of `stopped-turn` with a setting of the Model recorded just before its interrupt. */
-const modelRecordedBeforeTheInterrupt: PlaybackOptions = {
+/** `stopped-turn` with `recorded` as a call just before its interrupt. */
+const recordedBeforeTheInterrupt = (recorded: SettingCall): PlaybackOptions => ({
   edit: (lines, query) => {
     const at = lines.findIndex((line) => "call" in line && line.call === "interrupt");
     const interrupt = lines[at];
     return query !== 0 || interrupt === undefined || !("t" in interrupt)
       ? lines
-      : [
-          ...lines.slice(0, at),
-          { t: interrupt.t, call: { setModel: "sonnet" } },
-          ...lines.slice(at),
-        ];
+      : [...lines.slice(0, at), { t: interrupt.t, call: recorded }, ...lines.slice(at)];
   },
+});
+
+const modelRecordedBeforeTheInterrupt = recordedBeforeTheInterrupt({ setModel: "sonnet" });
+
+/** `stopped-turn` with a setting of the Model recorded first in the query that resumes its first. */
+const modelRecordedAsTheSecondTurnBegins: PlaybackOptions = {
+  edit: (lines, query) =>
+    query === 1 ? [{ t: 0, call: { setModel: "sonnet" } }, ...lines] : lines,
 };
 
-/** Plays the first query of `stopped-turn`, made the calls of `calls` as it starts. */
+/**
+ * Plays `stopped-turn` on one query, made the calls of `calls` as it starts; with `secondSent`, its
+ * second message is handed in once that settles.
+ */
 const played = (
   playback: PlaybackOptions,
   calls: (running: AgentQuery) => Effect.Effect<void, unknown>,
+  secondSent?: Promise<void>,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const running = yield* replayRecording(stoppedTurn, playback).query({
-        prompt: firstMessage(),
+        prompt: handedIn(secondSent),
         options: { permissionMode: "default" },
       });
       const messages = yield* Effect.forkChild(Effect.exit(Stream.runCollect(running.messages)));
@@ -91,5 +111,53 @@ describe("the playback of a recording, and the calls that set a Model or an effo
         'The recording took the call {"setModel":"sonnet"} and was made {"setModel":"opus"}.',
       );
     }),
+  );
+
+  it.effect(
+    "a Model set where the recording set an effort level is taken at once, and the effort level then plays where it was made",
+    () =>
+      Effect.gen(function* () {
+        const exit = yield* played(
+          recordedBeforeTheInterrupt({ applyFlagSettings: { effortLevel: "low" } }),
+          (running) =>
+            Effect.andThen(
+              Effect.andThen(
+                running.setModel("sonnet"),
+                running.applyFlagSettings({ effortLevel: "low" }),
+              ),
+              running.interrupt,
+            ),
+        );
+
+        assert.isTrue(Exit.isSuccess(exit));
+      }),
+  );
+
+  it.effect(
+    "a Model the recording set as the query that resumes it begins plays there, made before the next message",
+    () =>
+      Effect.gen(function* () {
+        const { promise: secondSent, resolve: sendTheSecond } = Promise.withResolvers<void>();
+        const exit = yield* played(
+          modelRecordedAsTheSecondTurnBegins,
+          (running) =>
+            Effect.andThen(
+              Effect.andThen(running.interrupt, TestClock.adjust("1 minute")),
+              Effect.andThen(
+                running.setModel("sonnet"),
+                Effect.sync(() => sendTheSecond()),
+              ),
+            ),
+          secondSent,
+        );
+
+        assert.isTrue(Exit.isSuccess(exit));
+        assert.strictEqual(
+          Exit.isSuccess(exit)
+            ? exit.value.filter((message) => message.type === "result").length
+            : 0,
+          2,
+        );
+      }),
   );
 });
