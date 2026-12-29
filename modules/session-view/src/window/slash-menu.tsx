@@ -35,12 +35,15 @@ const matchOf = (command: SlashCommand, typed: string): MatchRank | undefined =>
 const matching = (
   commands: ReadonlyArray<SlashCommand>,
   typed: string,
+  byNameOnly: boolean,
 ): { readonly listed: ReadonlyArray<SlashCommand>; readonly byName: boolean } => {
   const lower = typed.toLowerCase();
   const ranked = commands
     .flatMap((command) => {
       const match = matchOf(command, lower);
-      return match === undefined ? [] : [{ command, match }];
+      return match === undefined || (byNameOnly && match === matchRanks.descriptionHolds)
+        ? []
+        : [{ command, match }];
     })
     .toSorted((a, b) => a.match - b.match);
   return {
@@ -158,13 +161,17 @@ export const useSlashMenu = ({
   commands,
   draft,
   onDraft,
-  quietWithoutMatch,
+  besideHeldBack,
 }: {
   readonly commands: ReadonlyArray<SlashCommand>;
   readonly draft: string;
   readonly onDraft: (draft: string) => void;
-  /** Whether the menu stays closed while no command matches, as beside another notice. */
-  readonly quietWithoutMatch: boolean;
+  /**
+   * Whether the typed name is a command DM Bench holds back: then the menu lists only the
+   * commands whose names match, and stays closed without one, so no other command is offered for
+   * it (#88).
+   */
+  readonly besideHeldBack: boolean;
 }): SlashMenu => {
   const id = useId();
   const [closedAt, setClosedAt] = useState<string | undefined>(undefined);
@@ -176,9 +183,10 @@ export const useSlashMenu = ({
   if (chosen !== undefined && chosen.typed !== typed) {
     setChosen(undefined);
   }
-  const matched = typed === undefined ? { listed: [], byName: false } : matching(commands, typed);
+  const matched =
+    typed === undefined ? { listed: [], byName: false } : matching(commands, typed, besideHeldBack);
   const { listed } = matched;
-  if (typed === undefined || (quietWithoutMatch && listed.length === 0)) {
+  if (typed === undefined || (besideHeldBack && listed.length === 0)) {
     return { menu: null, field: { "aria-autocomplete": "list" }, onKeyDown: () => false };
   }
   const active = chosenElseFirstNameMatch(chosen, typed, matched);

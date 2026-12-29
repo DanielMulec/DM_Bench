@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSdk } from "./host.ts";
-import { pickedOptions } from "./options.ts";
+import { modelClaudeCodePicksItself, pickedOptions } from "./options.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import { recordedOf } from "./replay/recorded.ts";
@@ -94,7 +94,7 @@ const liveListLate: PlaybackOptions = {
 };
 
 // Recorded resumed queries never follow a task's end, so a new query plays the resumed one of
-// `second-turn`, handed what that recording resumed, in its mode and with no Model.
+// `second-turn`, handed what that recording resumed, in its mode and on Default.
 const resumedOnSecondTurn = (sdk: AgentSdk) => {
   const resumed = replayRecording(secondTurn);
   const recordedResume = recordedOf(readRecording(secondTurn)).queries[1]?.start;
@@ -121,6 +121,7 @@ const resumedOnSecondTurn = (sdk: AgentSdk) => {
         ...params,
         options: {
           ...options,
+          model: modelClaudeCodePicksItself,
           permissionMode: "default",
           resume: recordedResume?.resume ?? "",
           resumeSessionAt: recordedResume?.resumeSessionAt ?? "",
@@ -134,7 +135,6 @@ const resumedOnSecondTurn = (sdk: AgentSdk) => {
 describe("a change of what a Session is set to while a Background Task is open, in the Claude Code Harness Adapter", () => {
   for (const [what, picks, change] of [
     ["Permission Mode", {}, { permissionMode: "askForApproval" }],
-    ["Model set back to Default", { [modelOption]: "sonnet" }, { picks: { [modelOption]: null } }],
     [
       "thinking level set back to Default",
       { [thinkingLevelOption]: "low" },
@@ -220,6 +220,44 @@ describe("a change of what a Session is set to while a Background Task is open, 
     );
   }
 
+  for (const [replaced, programReplaced] of [
+    ["", false],
+    [", also with Claude Code's program on disk replaced,", true],
+  ] as const) {
+    it.effect(
+      `with a Background Task open${replaced} a Model set back to Default is set on the task's process as Claude Code's \`default\` before the message, and the Turn runs there`,
+      () =>
+        Effect.gen(function* () {
+          const played = noting(backgroundCommand, {
+            startedWith: (start, query) => (query === 0 ? { ...start, model: "sonnet" } : start),
+          });
+          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+          const sessionId = yield* startSession(client, backgroundCommand);
+          yield* untilDeclared(client, sessionId);
+          yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+          yield* send(client, sessionId, startsTheCommand);
+          yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
+
+          if (programReplaced) {
+            played.replaceProgram();
+          }
+          yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
+          yield* send(client, sessionId, meanwhile);
+          const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+          assert.isTrue(taskOpen(whole));
+          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+          assert.deepStrictEqual(played.happened, [
+            { handedIn: startsTheCommand },
+            { setModel: modelClaudeCodePicksItself },
+            { handedIn: meanwhile },
+          ]);
+          assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
+          assert.strictEqual(answersOf(whole).at(-1), "meanwhile");
+        }),
+    );
+  }
+
   it.effect(
     "with a Background Task open, a message after a change of the Permission Mode is refused; once the task ended, the same message is answered on a new query that resumes the conversation",
     () =>
@@ -269,7 +307,7 @@ describe("a change of what a Session is set to while a Background Task is open, 
         assert.deepStrictEqual(resumedWith, [
           {
             resume: first.turns[0]?.conversation.conversationId ?? undefined,
-            model: undefined,
+            model: modelClaudeCodePicksItself,
             permissionMode: "default",
             bypass: undefined,
           },
@@ -331,7 +369,7 @@ describe("a change of what a Session is set to while a Background Task is open, 
   }
 
   it.effect(
-    "a Model still being set when its Turn was stopped, on a stream a Background Task holds, ends as interrupted, which closes the task as interrupted and ends that stream: Default picked then starts the next Turn on a new query with no Model",
+    "a Model still being set when its Turn was stopped, on a stream a Background Task holds, ends as interrupted, which closes the task as interrupted and ends that stream: Default picked then starts the next Turn on a new query handed Claude Code's `default`",
     () =>
       Effect.gen(function* () {
         const played = noting(
@@ -370,7 +408,7 @@ describe("a change of what a Session is set to while a Background Task is open, 
         assert.deepStrictEqual(resumed.queries(), { started: 1, ended: 0 });
         assert.deepStrictEqual(
           resumedWith.map(({ model }) => model),
-          [undefined],
+          [modelClaudeCodePicksItself],
         );
         assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
         assert.strictEqual(answersOf(whole).at(-1), "teapot");

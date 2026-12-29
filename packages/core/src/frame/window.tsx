@@ -176,13 +176,16 @@ const SessionFrame = ({
   const head = (
     <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
       <h1 className="min-w-0 truncate text-sm font-medium">{titleOf(open.session)}</h1>
+      {/* The folder's name takes at most two fifths of the head and is cut short before the
+          title is, as T3 Code cuts its project's name in a thread's head (#88,
+          `references/t3code/apps/web/src/components/chat/ChatHeader.tsx:289-312`). */}
       <h2
         aria-label={text("frame.openProject")}
         title={open.project.folder}
-        className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+        className="flex max-w-[40%] min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
       >
-        <FolderIcon aria-hidden className="size-3.5" />
-        {folderNameOf(open.project)}
+        <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 truncate">{folderNameOf(open.project)}</span>
       </h2>
     </header>
   );

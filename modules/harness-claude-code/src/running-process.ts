@@ -30,7 +30,7 @@ const unknownOnTheProcess = Symbol("unknownOnTheProcess");
 type Known<A> = A | typeof unknownOnTheProcess;
 
 interface RunsWith {
-  readonly model: Known<string | undefined>;
+  readonly model: Known<string>;
   readonly effort: Known<EffortLevel | undefined>;
   /** Claude Code's mode, as it reported it or took it last. */
   readonly mode: Known<ReportedMode>;
@@ -67,7 +67,7 @@ export class RunningProcess {
   /** Claude Code's query, once it has begun its Harness Conversation. */
   readonly started = Deferred.makeUnsafe<StartedQuery>();
   #query: AgentQuery | null = null;
-  readonly #startedWithModel: string | undefined;
+  readonly #startedWithModel: string;
   #runsWith: RunsWith;
   #tasksRun: () => boolean = () => false;
   #approvingMode = 0;
@@ -99,10 +99,14 @@ export class RunningProcess {
     this.#runsWith = { ...this.#runsWith, mode };
   }
 
-  // A pick back to Default, or another Model on a program replaced on disk while no Background Task
-  // runs, needs a new process, as in T3 Code (#90,
+  // A thinking level set back to Default, or another Model on a program replaced on disk while no
+  // Background Task runs, needs a new process, as in T3 Code (#90,
   // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:2715-2725`, `:16382-16393`).
-  /** Whether the process takes a next Turn with `picks`, its Permission Mode aside. */
+  /**
+   * Whether the process takes a next Turn with `picks`, its Permission Mode aside. A Model set back to
+   * Default is set on it, as T3 Code and Orca set every Model picked (#88, `ClaudeAdapter.ts:16177-16178`,
+   * `references/orca/src/main/claude/structured/launch/claude-structured-options.ts:41`).
+   */
   takesNextTurn(picks: OptionPicks): Effect.Effect<boolean> {
     return Effect.suspend(() => {
       if (this.#approvingMode > 0 || this.#approvedModeUnsettled) {
@@ -110,10 +114,7 @@ export class RunningProcess {
       }
       const next = pickedOptions(picks);
       const runsWith = this.#runsWith;
-      if (
-        (next.model === undefined && runsWith.model !== undefined) ||
-        (next.effort === undefined && runsWith.effort !== undefined)
-      ) {
+      if (next.effort === undefined && runsWith.effort !== undefined) {
         return Effect.succeed(false);
       }
       const query = this.#query;
@@ -137,10 +138,7 @@ export class RunningProcess {
   ): Effect.Effect<SettingsOfNextTurn> {
     const { effort, model } = pickedOptions(picks);
     const steps: ReadonlyArray<() => Setting | null> = [
-      () =>
-        model === undefined || model === this.#runsWith.model
-          ? null
-          : { field: "model", value: model },
+      () => (model === this.#runsWith.model ? null : { field: "model", value: model }),
       () =>
         effort === undefined || effort === this.#runsWith.effort
           ? null

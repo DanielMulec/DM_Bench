@@ -11,11 +11,13 @@ import type { Ask, Call, QueryStart, SettingCall } from "./format.ts";
 import {
   callsOf,
   conversationOf,
+  asAskedNow,
   queryResumingAfter,
   playedTitleCall,
   recordedOf,
   recordedTime,
   renameTaken,
+  startedNow,
   startOf,
   titleCallFor,
   titleCallOf,
@@ -68,10 +70,10 @@ export interface PlaybackOptions {
  * Adapter gave Claude Code's conversations from here, never from Claude Code's files.
  */
 export const replayRecording = (name: string, playback: PlaybackOptions = {}): Playback => {
-  const recorded = recordedOf(readRecording(name));
-  const { asked, titleCalls } = recorded;
+  const { asked, ...recorded } = recordedOf(readRecording(name));
+  const titleCalls = recorded.titleCalls.map(asAskedNow);
   const queries = recorded.queries.map((query, place) => ({
-    start: playback.startedWith?.(query.start, place) ?? query.start,
+    start: playback.startedWith?.(startedNow(query.start), place) ?? startedNow(query.start),
     entries: playback.edit?.(query.entries, place) ?? query.entries,
   }));
   const counted = { started: 0, ended: 0 };

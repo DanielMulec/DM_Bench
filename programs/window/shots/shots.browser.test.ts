@@ -246,8 +246,13 @@ const addressOf = async (host: RunningHost, sessionId: SessionId) => {
   return `?${new URLSearchParams({ host: id, session: sessionId }).toString()}`;
 };
 
-const oneSession = async (recording: string, title: string, height = 900) => {
-  const host = await startHost({ recording });
+const oneSession = async (
+  recording: string,
+  title: string,
+  height = 900,
+  usersOwnCommands: HostOptions["usersOwnCommands"] = [],
+) => {
+  const host = await startHost({ recording, usersOwnCommands });
   const id = await startSession(host, app, recording);
   await rename(host, id, title);
   const opened = openWindow(await addressOf(host, id), height);
@@ -379,11 +384,11 @@ const changesControlIn = ({ window }: OpenedWindow) =>
  * A Session in a new repository named dm-bench whose two Turns each changed files, played until
  * the second's list is saved, in a Window of that width.
  */
-const twoTurnsChanging = async (width = 1440) => {
+const twoTurnsChanging = async (width = 1440, folderName = "dm-bench") => {
   const recording = "second-turn";
   const folder = await commands.makeRepository(
     { "scripts/check-records.py": `${lines(40, "check")}\n` },
-    "dm-bench",
+    folderName,
   );
   const host = await startHost({ recording });
   const id = await startSession(host, folder, recording);
@@ -1294,6 +1299,18 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(phone.opened, "63-changes-sheet-phone");
   });
 
+  it("the diff panel open in a Window as wide as the Shell opens it, beside a Project folder with a long name", async () => {
+    const { opened } = await twoTurnsChanging(1100, "weather-station-sensor-readings-archive");
+    await changesControlIn(opened).click();
+    await expect
+      .element(opened.window.getByRole("complementary", { name: text("session.changes.panel") }))
+      .toBeVisible();
+    await expect
+      .element(opened.window.getByRole("heading", { name: text("frame.openProject") }))
+      .toHaveAttribute("title", expect.stringContaining("weather-station-sensor-readings-archive"));
+    await shoot(opened, "115-diff-panel-default-width-long-folder");
+  });
+
   it("a subagent in the background: open with its own rows while no Turn runs, its permission card then, and the Turn after it", async () => {
     const recording = "background-subagent-request";
     const { host, id, opened } = await oneSession(recording, "Write a file after a sleep");
@@ -1804,15 +1821,32 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByText(text("session.commandHeldBack", { command: "clear" })))
       .toBeVisible();
     await shoot(opened, "84-command-held-back");
+    await commands.endHosts();
 
-    await box.fill("/new");
+    // Beside a held-back command the menu lists only what its name matches: a command of the
+    // user's own, which the start-up answer lists before a Turn (#88).
+    const withOwn = await oneSession(recording, "Tidy the sensor readings", 900, ["new-feature"]);
+    for (let step = 0; step < 600; step += 1) {
+      const told = await askHost(withOwn.host, (client) =>
+        client.OpenSessionSettings({ sessionId: withOwn.id }).pipe(Stream.runHead),
+      );
+      if (
+        told._tag === "Some" &&
+        told.value.declared.slashCommands.some((command) => command.name === "new-feature")
+      ) {
+        break;
+      }
+      await commands.advanceClock(withOwn.host.url, 100);
+    }
+    const ownBox = withOwn.window.getByRole("textbox", { name: text("session.messageBox") });
+    await ownBox.fill("/new");
     await expect
-      .element(opened.window.getByText(text("session.commandHeldBack", { command: "new" })))
+      .element(withOwn.window.getByText(text("session.commandHeldBack", { command: "new" })))
       .toBeVisible();
     await expect
-      .poll(() => opened.doc()?.querySelector("[role=option] span")?.textContent)
-      .toBe("/init");
-    await shoot(opened, "96-command-held-back-beside-the-menu");
+      .poll(() => withOwn.opened.doc()?.querySelector("[role=option] span")?.textContent)
+      .toBe("/new-feature");
+    await shoot(withOwn.opened, "96-command-held-back-beside-the-menu");
   });
 
   it("the line across the conversation where the Harness compacted it, and what /context printed", async () => {

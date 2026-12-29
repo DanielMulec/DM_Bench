@@ -4,9 +4,11 @@ import { Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import type { AgentQuery } from "../agent-sdk.ts";
-import { recordedMessages, replayRecording } from "../recordings.ts";
+import { readRecording, recordedMessages, replayRecording } from "../recordings.ts";
+import { titlePromptOf } from "../title-call.ts";
 import type { SettingCall } from "./format.ts";
 import type { PlaybackOptions } from "./playback.ts";
+import { recordedOf } from "./recorded.ts";
 
 const stoppedTurn = "stopped-turn";
 const [first = "", second = ""] = recordedMessages(stoppedTurn);
@@ -58,7 +60,7 @@ const played = (
     Effect.gen(function* () {
       const running = yield* replayRecording(stoppedTurn, playback).query({
         prompt: handedIn(secondSent),
-        options: { permissionMode: "default" },
+        options: { permissionMode: "default", model: "default" },
       });
       const messages = yield* Effect.forkChild(Effect.exit(Stream.runCollect(running.messages)));
       yield* calls(running);
@@ -157,6 +159,63 @@ describe("the playback of a recording, and the calls that set a Model or an effo
             ? exit.value.filter((message) => message.type === "result").length
             : 0,
           2,
+        );
+      }),
+  );
+});
+
+const startedOn = (model: string | undefined) =>
+  Effect.scoped(
+    Effect.exit(
+      replayRecording(stoppedTurn).query({
+        prompt: handedIn(),
+        options: { permissionMode: "default", ...(model === undefined ? null : { model }) },
+      }),
+    ),
+  );
+
+describe("the playback of a recording made before a query on Default named its Model, and before a title call framed its message (#88)", () => {
+  it.effect(
+    "a recorded query started with no Model plays for a query handed Claude Code's `default`, and for no query handed no Model or another",
+    () =>
+      Effect.gen(function* () {
+        const onDefault = yield* startedOn("default");
+        const withNone = yield* startedOn(undefined);
+        const onAnother = yield* startedOn("sonnet");
+
+        assert.isTrue(Exit.isSuccess(onDefault));
+        for (const exit of [withNone, onAnother]) {
+          assert.include(
+            String(Exit.isFailure(exit) ? exit.cause : ""),
+            "The recording stopped-turn has no query that resumes",
+          );
+        }
+      }),
+  );
+
+  it.effect(
+    "a recorded title call asked the bare message plays for a call that frames it, and for none that hands it bare",
+    () =>
+      Effect.gen(function* () {
+        const [recorded] = recordedOf(readRecording("title-call")).titleCalls;
+        const asked = recorded?.asked;
+        assert.isDefined(asked);
+        const options = {
+          systemPrompt: asked?.systemPrompt ?? "",
+          model: asked?.model ?? "",
+          tools: [...(asked?.tools ?? [])],
+          persistSession: asked?.persistSession ?? true,
+        };
+        const called = (prompt: string) =>
+          Effect.scoped(Effect.exit(replayRecording("title-call").queryOnce({ prompt, options })));
+
+        const framed = yield* called(titlePromptOf(asked?.prompt ?? ""));
+        const bare = yield* called(asked?.prompt ?? "");
+
+        assert.isTrue(Exit.isSuccess(framed));
+        assert.include(
+          String(Exit.isFailure(bare) ? bare.cause : ""),
+          "holds no title call that asks the same",
         );
       }),
   );

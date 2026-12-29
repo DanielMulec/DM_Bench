@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { AgentSdkFailed } from "../agent-sdk.ts";
 import type { OnceParams, StartUpAnswer } from "../agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "../modes.ts";
-import { picksOf } from "../options.ts";
+import { modelClaudeCodePicksItself, picksOf } from "../options.ts";
+import { isFramedTitlePrompt, titlePromptOf } from "../title-call.ts";
 import { decodeTitleAnnounced } from "../translation/renaming.ts";
 import { isMessage, readRecording } from "./format.ts";
 import type { Call, Entry, Named, QueryStart, TitleCall } from "./format.ts";
@@ -157,6 +158,17 @@ export const playedTitleCall = ({ messages }: RecordedTitleCall): Stream.Stream<
     Stream.mapEffect(({ t, titleOut }) => Effect.as(Effect.sleep(time.waitFor(t)), titleOut)),
   );
 };
+
+// A recording made before the Model on Default was named (#88) holds no `model` there, and one made
+// before the title call's message was framed holds it bare: each plays only for what the Harness
+// Adapter hands now, as `recordings/README.md` says.
+export const startedNow = (start: QueryStart): QueryStart =>
+  start.model === undefined ? { ...start, model: modelClaudeCodePicksItself } : start;
+
+export const asAskedNow = <A extends { readonly asked: TitleCall }>(call: A): A =>
+  isFramedTitlePrompt(call.asked.prompt)
+    ? call
+    : { ...call, asked: { ...call.asked, prompt: titlePromptOf(call.asked.prompt) } };
 
 /** How a query started, as a recording holds it, from the options it was handed. */
 export const startOf = (options: {

@@ -2313,6 +2313,35 @@ describe("a message sent into a running Turn", () => {
     expect(finished.turns[0]?.end?.reason).toBe("completed");
   });
 
+  it("takes back why a message sent into the Turn in another Permission Mode was not sent once that Turn has ended, and keeps the message in the box", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: "full-access-write",
+    });
+    const [first = ""] = await commands.recordedMessages("full-access-write");
+    await sendIn(window, first);
+    await playUntil(
+      (saved) =>
+        saved.turns.some((turn) => turn.end === null) &&
+        saved.items.some((item) => item.content._tag === "ToolCall"),
+    );
+    await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
+    await expect
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("askForApproval");
+    await messageBoxIn(window).fill("one more");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.permissionModeChanged"));
+
+    const finished = await playUntil(allTurnsEnded);
+
+    expect(finished.turns[0]?.end?.reason).toBe("completed");
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(messageBoxIn(window)).toHaveValue("one more");
+    expect(userMessagesIn(finished)).toHaveLength(1);
+  });
+
   it("says on its bubble that the Harness did not take a message when the user stopped the Turn first", async () => {
     const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: messageNotTaken,
@@ -2690,28 +2719,32 @@ describe("the commands DM Bench holds back", () => {
     expect(heldBackNoticeIn(withOwn.window, "new").query()).toBeNull();
   });
 
-  it("keeps /clear and /new in the message box with their notice on Enter while the menu lists, with no row active and above the notice, a command whose description holds the word", async () => {
+  it("offers no command whose description alone holds the word of /clear, /new or /reset beside their notice, and keeps each in the message box on the arrow keys, Tab and Enter", async () => {
     const { all, host, sessionId, window } = await sessionInWindow({
       recording: slashCommands,
       usersOwnCommands: [
         { name: "wayfinder", description: "Plan a route until the destination is clear" },
+        { name: "tidy", description: "Start a new branch and reset it to main" },
       ],
     });
     const told = await untilDeclared(host, sessionId());
     await messageBoxIn(window).fill("/wayf");
     await expect.poll(() => menuRowsIn(all).names).toEqual(["/wayfinder"]);
 
-    for (const command of ["clear", "new"]) {
-      const names = onlyDescriptionsHold(told.declared.slashCommands, command);
-      expect(names.length).toBeGreaterThan(0);
+    for (const command of ["clear", "new", "reset"]) {
+      expect(onlyDescriptionsHold(told.declared.slashCommands, command).length).toBeGreaterThan(0);
       await messageBoxIn(window).fill(`/${command}`);
-      await expect.poll(() => menuRowsIn(all)).toEqual({ names, active: -1 });
       await expect.element(heldBackNoticeIn(window, command)).toBeVisible();
-      await expect.poll(() => menuEndsAbove(all, "[data-held-back]")).toBe(true);
+      await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+      await userEvent.keyboard("{ArrowDown}");
+      await userEvent.keyboard("{Tab}");
+      await userEvent.click(messageBoxIn(window));
+      await userEvent.keyboard("{ArrowUp}");
       await userEvent.keyboard("{Enter}");
 
       await expect.element(messageBoxIn(window)).toHaveValue(`/${command}`);
       await expect.element(heldBackNoticeIn(window, command)).toBeVisible();
+      await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
     }
     await commands.advanceClock(host.url, 1000);
     expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);

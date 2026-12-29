@@ -75,6 +75,8 @@ import {
   stopLimit,
 } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
+import { modelClaudeCodePicksItself } from "./options.ts";
+import { titlePromptOf } from "./title-call.ts";
 import { AgentSdkFailed } from "./agent-sdk.ts";
 import { withAdapter, withoutTitles, withoutTrust } from "./test-support/adapters.ts";
 import { modeNoting } from "./test-support/mode-noting.ts";
@@ -3268,7 +3270,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "runs the next Turn on the picked Model, whose name the usage holds; it hands Claude Code the picked thinking level, and nothing on Default",
+    "runs the next Turn on the picked Model, whose name the usage holds; it hands Claude Code the picked thinking level, and on Default its `default` Model and no thinking level",
     () =>
       Effect.gen(function* () {
         const noting = pickNoting(replayRecording(pickedModel));
@@ -3301,7 +3303,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         yield* playToTheEnd(client, withLevel, levelFollower);
 
         assert.deepStrictEqual(noting.handed, [
-          { model: undefined, effort: undefined },
+          { model: modelClaudeCodePicksItself, effort: undefined },
           { model: "claude-haiku-4-5-20251001", effort: undefined },
           { model: "haiku", effort: "low" },
         ]);
@@ -3315,7 +3317,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "saves a pick with its Session and keeps it after the Host was stopped and started again; a pick no longer declared is on Default and is handed to no Turn",
+    "saves a pick with its Session and keeps it after the Host was stopped and started again; a pick no longer declared is on Default, and a Turn is handed Claude Code's `default` Model",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -3360,7 +3362,9 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         assert.deepStrictEqual(kept.settings.picks, pick);
         assert.deepStrictEqual(fewer.settings.picks, {});
         assert.notInclude(valuesOf(fewer, modelOption) ?? [], pick[modelOption]);
-        assert.deepStrictEqual(noting.handed, [{ model: undefined, effort: undefined }]);
+        assert.deepStrictEqual(noting.handed, [
+          { model: modelClaudeCodePicksItself, effort: undefined },
+        ]);
         // Nothing was changed, so the pick is still saved, and back once it is offered again.
         assert.deepStrictEqual(again.settings.picks, pick);
       }),
@@ -3368,8 +3372,8 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
 
   it.effect("keeps the picks when an approved plan turns Plan off", () =>
     Effect.gen(function* () {
-      // The recording of the approved plan was made on Default: the picks are noted and left
-      // out before it plays.
+      // The recording of the approved plan was made on Default: the picks are noted and put back
+      // on Default before it plays.
       const handed: Array<unknown> = [];
       const played = replayRecording(planApprovedAcceptEdits);
       const sdk: AgentSdk = {
@@ -3380,7 +3384,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         query: ({ options: { effort, model, ...options }, prompt }) =>
           Effect.andThen(
             Effect.sync(() => handed.push({ model, effort })),
-            played.query({ prompt, options }),
+            played.query({ prompt, options: { ...options, model: modelClaudeCodePicksItself } }),
           ),
       };
       const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk }));
@@ -4754,7 +4758,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "hands the title call the first message alone, cut to 4,000 characters, with DM Bench's instruction, on Claude Code's small Model, with no tools and nothing saved",
+    "hands the title call the first message alone, cut to 4,000 characters and framed as content to name, with DM Bench's instruction, on Claude Code's small Model, with no tools and nothing saved",
     () =>
       Effect.gen(function* () {
         const noting = notingTitleCalls(replayRecording(titleCall));
@@ -4773,7 +4777,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const [first, ...ofLong] = noting.asked;
         assert.deepStrictEqual(
           [first?.params.prompt, first?.params.options.systemPrompt],
-          [message, titleInstruction],
+          [titlePromptOf(message), titleInstruction],
         );
         assert.isAbove(long.length, 4000);
         assert.isAbove(ofLong.length, 0);
@@ -4784,7 +4788,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         }
         assert.deepStrictEqual(
           ofLong.map(({ params }) => params.prompt),
-          ofLong.map(() => long.slice(0, 4000)),
+          ofLong.map(() => titlePromptOf(long.slice(0, 4000))),
         );
         assert.strictEqual(yield* listedTitle(client, short), recordedTitleOf(titleCall));
       }),
@@ -4986,7 +4990,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         // The recording holds no title call: the one for the first message is tried three times.
         assert.deepStrictEqual(
           before.asked.map(({ params }) => params.prompt),
-          [first, first, first],
+          [first, first, first].map(titlePromptOf),
         );
         assert.deepStrictEqual(after.asked, []);
         assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(first));

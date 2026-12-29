@@ -36,6 +36,7 @@ const [first = "", second = ""] = recordedMessages(secondTurn);
 const modelWithoutLevels = "claude-haiku-4-5-20251001";
 
 const toSonnet = { setModel: "sonnet" } as const;
+const toDefault = { setModel: "default" } as const;
 const toLow = { applyFlagSettings: { effortLevel: "low" } } as const;
 
 type Start = Parameters<NonNullable<PlaybackOptions["startedWith"]>>[0];
@@ -119,44 +120,89 @@ describe("a changed Model or thinking level on Claude Code's running process", (
       }),
   );
 
-  for (const [what, picks, back, starts] of [
-    [
-      "Model",
-      { [modelOption]: "sonnet" },
-      { [modelOption]: null },
-      [{ model: "sonnet" }, {}] as const,
-    ],
-    [
-      "thinking level",
-      { [thinkingLevelOption]: "low" },
-      { [thinkingLevelOption]: null },
-      [{ effort: "low" }, {}] as const,
-    ],
-  ] as const) {
-    it.effect(
-      `a ${what} set back to Default starts the next Turn on a new query that resumes the conversation and is handed no ${what}`,
-      () =>
-        Effect.gen(function* () {
-          const played = noting(secondTurn, { startedWith: queriesStartedWith(...starts) });
-          const { client, sessionId } = yield* afterTheFirstTurn(played, picks);
+  it.effect(
+    "a Model set back to Default is set on the query of the Turn before as Claude Code's `default`, which was told it before it got the message",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(secondTurn, {
+          startedWith: queriesStartedWith({ model: "sonnet" }),
+        });
+        const { client, sessionId } = yield* afterTheFirstTurn(played, {
+          [modelOption]: "sonnet",
+        });
 
-          yield* client.ChangeSessionSettings({ sessionId, picks: back });
-          const afterTheChange = played.queries();
-          yield* send(client, sessionId, second);
-          const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
-          assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
-          assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-          assert.deepStrictEqual(startedPicks(played), [
-            { model: undefined, effort: undefined, ...starts[0] },
-            { model: undefined, effort: undefined },
-          ]);
-          assert.isNotNull(played.started[1]?.resume ?? null);
-          assert.deepStrictEqual(played.settingsSet, []);
-          assert.strictEqual(answersOf(whole).at(-1), "teapot");
-        }),
-    );
-  }
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.happened, [
+          { handedIn: first },
+          toDefault,
+          { handedIn: second },
+        ]);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "after a picked Model, a new query that resumes the conversation on Default is handed Claude Code's `default`, which a query handed no Model would not run",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(secondTurn, {
+          startedWith: queriesStartedWith({ model: "sonnet", effort: "low" }, {}),
+        });
+        const { client, sessionId } = yield* afterTheFirstTurn(played, {
+          [modelOption]: "sonnet",
+          [thinkingLevelOption]: "low",
+        });
+
+        // The thinking level set back to Default needs a new query, as a restart does.
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [modelOption]: null, [thinkingLevelOption]: null },
+        });
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(startedPicks(played), [
+          { model: "sonnet", effort: "low" },
+          { model: "default", effort: undefined },
+        ]);
+        assert.isNotNull(played.started[1]?.resume ?? null);
+        assert.deepStrictEqual(played.settingsSet, []);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "a thinking level set back to Default starts the next Turn on a new query that resumes the conversation and is handed no thinking level",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(secondTurn, {
+          startedWith: queriesStartedWith({ effort: "low" }, {}),
+        });
+        const { client, sessionId } = yield* afterTheFirstTurn(played, {
+          [thinkingLevelOption]: "low",
+        });
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [thinkingLevelOption]: null } });
+        const afterTheChange = played.queries();
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(startedPicks(played), [
+          { model: "default", effort: "low" },
+          { model: "default", effort: undefined },
+        ]);
+        assert.isNotNull(played.started[1]?.resume ?? null);
+        assert.deepStrictEqual(played.settingsSet, []);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
 
   it.effect(
     "a thinking level the new Model does not offer is back on Default, and the next Turn runs on a new query with the new Model and no effort",
@@ -193,14 +239,21 @@ describe("a changed Model or thinking level on Claude Code's running process", (
   );
 
   const refusal = "Model 'sonnet' is not available to this organization.";
-  for (const [what, answer, words, thenDefault] of [
+  for (const [what, answer, words, thenDefault, setThen] of [
     [
       "refuses",
       Effect.fail(new AgentSdkFailed({ message: refusal })),
       refusal,
       "is answered on the same query, which runs on Default still",
+      [toSonnet],
     ],
-    ["gives no answer to", Effect.never, null, "runs on a new query"],
+    [
+      "gives no answer to",
+      Effect.never,
+      null,
+      "is answered on the same query, set to Default again",
+      [toSonnet, toDefault],
+    ],
   ] as const) {
     it.effect(
       `a Model the running query ${what} within the limit fails the Turn with Claude Code's words, and its message is not handed in; a Turn on Default then ${thenDefault}`,
@@ -209,7 +262,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           const played = noting(
             secondTurn,
             {},
-            { beforeSetting: (setting) => ("setModel" in setting ? answer : Effect.void) },
+            {
+              beforeSetting: (setting) =>
+                "setModel" in setting && setting.setModel === "sonnet" ? answer : Effect.void,
+            },
           );
           const { client, sessionId } = yield* afterTheFirstTurn(played);
 
@@ -232,13 +288,10 @@ describe("a changed Model or thinking level on Claude Code's running process", (
             handedIn: [first],
             queries: { started: 1, ended: 0 },
           });
-          assert.deepStrictEqual(played.settingsSet, [toSonnet]);
+          assert.deepStrictEqual(played.settingsSet, [...setThen]);
           assert.strictEqual(whole.turns[1]?.end?.reason, "failed");
           assert.strictEqual(whole.turns[1]?.end?.message, words);
-          assert.deepStrictEqual(
-            played.queries(),
-            words === null ? { started: 2, ended: 1 } : { started: 1, ended: 0 },
-          );
+          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
           assert.strictEqual(onDefault.turns[2]?.end?.reason, "completed");
           assert.strictEqual(answersOf(onDefault).at(-1), "teapot");
         }),
@@ -301,7 +354,34 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
         assert.deepStrictEqual(
           played.started.map(({ model }) => model),
-          [undefined, "sonnet"],
+          ["default", "sonnet"],
+        );
+        assert.isNotNull(played.started[1]?.resume ?? null);
+        assert.deepStrictEqual(played.settingsSet, []);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "with Claude Code's program on disk replaced, a Turn set back to Default from the Model the process started with runs on a new query handed Claude Code's `default`",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(secondTurn, {
+          startedWith: queriesStartedWith({ model: "sonnet" }, {}),
+        });
+        const { client, sessionId } = yield* afterTheFirstTurn(played, {
+          [modelOption]: "sonnet",
+        });
+
+        played.replaceProgram();
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
+        yield* send(client, sessionId, second);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(
+          played.started.map(({ model }) => model),
+          ["sonnet", "default"],
         );
         assert.isNotNull(played.started[1]?.resume ?? null);
         assert.deepStrictEqual(played.settingsSet, []);
@@ -374,35 +454,6 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
         assert.deepStrictEqual(played.handedIn, [first, second]);
         assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
-      }),
-  );
-
-  it.effect(
-    "after a Model whose call gave no answer in time, Default picked again starts the next Turn on a new query",
-    () =>
-      Effect.gen(function* () {
-        const played = noting(
-          secondTurn,
-          {},
-          { beforeSetting: (setting) => ("setModel" in setting ? Effect.never : Effect.void) },
-        );
-        const { client, sessionId } = yield* afterTheFirstTurn(played);
-
-        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
-        yield* send(client, sessionId, second);
-        yield* playUntil(client, sessionId, turnsEnded(2));
-        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
-        yield* send(client, sessionId, second);
-        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
-
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(
-          played.started.map(({ model }) => model),
-          [undefined, undefined],
-        );
-        assert.isNotNull(played.started[1]?.resume ?? null);
-        assert.deepStrictEqual(played.settingsSet, [toSonnet]);
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
@@ -538,7 +589,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         ]);
         assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
         assert.deepStrictEqual(startedPicks(played), [
-          { model: undefined, effort: undefined },
+          { model: "default", effort: undefined },
           { model: "sonnet", effort: "low" },
         ]);
         assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
@@ -583,7 +634,7 @@ describe("a changed Model or thinking level on Claude Code's running process", (
         ]);
         assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
         assert.deepStrictEqual(startedPicks(played), [
-          { model: undefined, effort: undefined },
+          { model: "default", effort: undefined },
           { model: "sonnet", effort: undefined },
         ]);
         assert.strictEqual(whole.turns[1]?.end?.reason, "completed");

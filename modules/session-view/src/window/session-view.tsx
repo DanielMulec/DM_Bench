@@ -30,7 +30,7 @@ import {
   waitingRequests,
 } from "../client.ts";
 import type { ConnectionFailure, PanelOpening, ShownEntry } from "../client.ts";
-import { failedRequestText } from "./failed-requests.ts";
+import { failedRequestText, useFailedRequest } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
@@ -131,7 +131,6 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const stoppingTasks = useAtomValue(atoms.stoppingTasks);
     const stopTask = useAtomSet(atoms.stopTask, { mode: "promiseExit" });
     const stopAllTasks = useAtomSet(atoms.stopAllTasks, { mode: "promiseExit" });
-    const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
     const openTurn = openTurnOf(record);
@@ -139,6 +138,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
     const request = waiting[0];
+    const openTasks = openTasksOf(record);
+    const [failed, setFailed] = useFailedRequest({
+      openTurn: openTurn?.id,
+      running,
+      tasksOpen: openTasks.length > 0,
+      requestWaiting: request !== undefined,
+    });
     const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
     if (!covered && request !== undefined && request.id !== lastShownRequest) {
@@ -160,9 +166,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       setFailed(undefined);
       setSendAttempts((count) => count + 1);
+      const inTurn = openTurn?.id;
       const result = await send();
       if (Exit.isFailure(result)) {
-        setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
+        setFailed({ _tag: "NotSent", why: failureOrNotReached(result), inTurn });
       }
     };
 
@@ -223,7 +230,6 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         ? { item: request, asked: request.content.request }
         : undefined;
 
-    const openTasks = openTasksOf(record);
     const docked = (
       <>
         <BackgroundDock
@@ -256,7 +262,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     const slashMenu = useSlashMenu({
       commands: declaredCommands.filter((command) => listedInTheMenu(command, declaredCommands)),
-      quietWithoutMatch: heldBack !== null,
+      besideHeldBack: heldBack !== null,
       draft,
       onDraft: setDraft,
     });

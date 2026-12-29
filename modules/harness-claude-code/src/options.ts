@@ -13,7 +13,11 @@ import { slashCommandsOf } from "./slash-commands.ts";
 
 type Model = StartUpAnswer["models"][number];
 
-const modelClaudeCodePicksItself = "default";
+/**
+ * The Model Claude Code's start-up answer names "Default (recommended)", whose thinking levels and
+ * auto mode a Session on Default is declared.
+ */
+export const modelClaudeCodePicksItself = "default";
 
 /** The effort levels the Agent SDK takes, of which Claude Code declares a Model's thinking levels. */
 export const effortLevels = [
@@ -76,14 +80,18 @@ export const harnessAnswerOf = (answer: StartUpAnswer): HarnessAnswer => {
   };
 };
 
-/** What a Turn hands Claude Code of the Session's picks; for an option on Default, nothing. */
+// Named always, as T3 Code does (`references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:3038`):
+// a query that resumes a conversation and names none runs the Model it ran last (#88).
+/**
+ * What a Turn hands Claude Code of the Session's picks: on Default, the Model Claude Code names
+ * `default`, and no thinking level.
+ */
 export const pickedOptions = (
   picks: OptionPicks,
-): { readonly model?: string; readonly effort?: EffortLevel } => {
-  const model = picks[modelOption];
+): { readonly model: string; readonly effort?: EffortLevel } => {
   const effort = picks[thinkingLevelOption];
   return {
-    ...(model === undefined ? null : { model }),
+    model: picks[modelOption] ?? modelClaudeCodePicksItself,
     ...(effort === undefined || !isEffortLevel(effort) ? null : { effort }),
   };
 };
@@ -93,6 +101,8 @@ export const picksOf = (options: {
   readonly model?: string | undefined;
   readonly effort?: string | undefined;
 }): OptionPicks => ({
-  ...(options.model === undefined ? null : { [modelOption]: options.model }),
+  ...(options.model === undefined || options.model === modelClaudeCodePicksItself
+    ? null
+    : { [modelOption]: options.model }),
   ...(options.effort === undefined ? null : { [thinkingLevelOption]: options.effort }),
 });
