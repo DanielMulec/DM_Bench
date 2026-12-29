@@ -1004,6 +1004,9 @@ const watchedSdk = (sdk: AgentSdk) => {
               Effect.sync(() => happened.push(`setPermissionMode ${mode}`)),
               running.setPermissionMode(mode),
             ),
+          setModel: running.setModel,
+          applyFlagSettings: running.applyFlagSettings,
+          programReplaced: running.programReplaced,
           stopTask: running.stopTask,
           renameSession: running.renameSession,
         };
@@ -1248,6 +1251,9 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
         ),
         interrupt: Effect.andThen(Deferred.succeed(interrupted, undefined), Effect.never),
         setPermissionMode: running.setPermissionMode,
+        setModel: running.setModel,
+        applyFlagSettings: running.applyFlagSettings,
+        programReplaced: running.programReplaced,
         stopTask: running.stopTask,
         renameSession: running.renameSession,
       };

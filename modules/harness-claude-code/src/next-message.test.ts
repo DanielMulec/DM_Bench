@@ -24,7 +24,7 @@ const secondTurn = "second-turn";
 const [first = "", second = ""] = recordedMessages(secondTurn);
 
 const secondQueryStartedWith =
-  (changed: Partial<Record<"permissionMode" | "model" | "effort", string>>) =>
+  (changed: { readonly permissionMode: string }) =>
   (start: Parameters<NonNullable<PlaybackOptions["startedWith"]>>[0], query: number) =>
     query === 1
       ? {
@@ -74,7 +74,7 @@ describe("a change of what a Session is set to, with the next message, in the Cl
         });
         assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.modesSet, []);
+        assert.deepStrictEqual(played.settingsSet, []);
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
@@ -117,67 +117,6 @@ describe("a change of what a Session is set to, with the next message, in the Cl
     );
   }
 
-  for (const [what, change, startsWith] of [
-    ["Model", { [modelOption]: "sonnet" }, { model: "sonnet" }],
-    ["thinking level", { [thinkingLevelOption]: "low" }, { effort: "low" }],
-  ] as const) {
-    it.effect(`the next Turn after a changed ${what} runs on a new query that starts with it`, () =>
-      Effect.gen(function* () {
-        const played = noting(secondTurn, { startedWith: secondQueryStartedWith(startsWith) });
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
-        const sessionId = yield* startSession(client, secondTurn);
-        yield* untilDeclared(client, sessionId);
-        yield* send(client, sessionId, first);
-        yield* playUntil(client, sessionId, turnsEnded(1));
-
-        yield* client.ChangeSessionSettings({ sessionId, picks: change });
-        const afterTheChange = played.queries();
-        yield* send(client, sessionId, second);
-        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
-
-        assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(
-          played.started.map(({ effort, model }) => ({ model, effort })),
-          [
-            { model: undefined, effort: undefined },
-            { model: undefined, effort: undefined, ...startsWith },
-          ],
-        );
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
-      }),
-    );
-  }
-
-  it.effect(
-    "the next Turn after a pick set back to Default runs on a new query that hands Claude Code no Model",
-    () =>
-      Effect.gen(function* () {
-        const played = noting(secondTurn, {
-          startedWith: (start, query) => (query === 0 ? { ...start, model: "sonnet" } : start),
-        });
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
-        const sessionId = yield* startSession(client, secondTurn);
-        yield* untilDeclared(client, sessionId);
-        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
-        yield* send(client, sessionId, first);
-        yield* playUntil(client, sessionId, turnsEnded(1));
-
-        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
-        const afterTheChange = played.queries();
-        yield* send(client, sessionId, second);
-        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
-
-        assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
-        assert.deepStrictEqual(
-          played.started.map(({ model }) => model),
-          ["sonnet", undefined],
-        );
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
-      }),
-  );
-
   for (const [switched, plan, mode] of [
     ["on", true, "plan"],
     ["off", false, "default"],
@@ -195,7 +134,7 @@ describe("a change of what a Session is set to, with the next message, in the Cl
                 query === 0 && !plan ? { ...start, permissionMode: "plan" } : start,
               edit: (lines, query) => (query === 0 && !plan ? lines.map(inPlanMode) : lines),
             },
-            Deferred.await(modeTaken),
+            () => Deferred.await(modeTaken),
           );
           const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
           const sessionId = yield* startSession(client, secondTurn);

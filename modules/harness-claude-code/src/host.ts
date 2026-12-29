@@ -18,20 +18,22 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentSdk } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
-import type { ReportedMode, SettableMode } from "./modes.ts";
+import type { ReportedMode } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
-import { harnessAnswerOf, samePicked } from "./options.ts";
+import { harnessAnswerOf } from "./options.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
+import { RunningProcess, setWithinTheLimit } from "./running-process.ts";
 import { makeTitle } from "./title-call.ts";
 import { Translation } from "./translation.ts";
 import { claudeCodeTurn } from "./turn-query.ts";
 import type { StartedQuery } from "./turn-query.ts";
-import { afterTheMode, UnreadStart } from "./unread-start.ts";
+import { afterTheSettings, UnreadStart } from "./unread-start.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
+export { modeChangeLimit } from "./running-process.ts";
 export { smallModel } from "./title-call.ts";
 export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
 
@@ -95,6 +97,7 @@ const reportsOf = (
   sdk: AgentSdk,
   start: TurnStart,
   inputs: Stream.Stream<StreamInput>,
+  claudeCode: RunningProcess,
 ): Stream.Stream<HarnessReport> =>
   Stream.suspend(() => {
     const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
@@ -109,9 +112,10 @@ const reportsOf = (
           () => clock.currentTimeMillisUnsafe(),
         );
         translation.messageHandedIn(start.message);
+        claudeCode.watchTasks(() => translation.tasks.running);
         const scope = yield* Effect.scope;
         const stops = yield* Queue.unbounded<void>();
-        const started = yield* Deferred.make<StartedQuery>();
+        const { started } = claudeCode;
         yield* Deferred.await(started).pipe(
           Effect.andThen(Effect.sync(claudeCodeStarted)),
           Effect.forkScoped,
@@ -172,13 +176,10 @@ const reportsOf = (
           current = next;
           const turn = translation.turnNumber;
           const mode = modeOptions(next).permissionMode;
-          const set =
-            mode === liveMode
-              ? Effect.succeed<ModeOfNextTurn>({ _tag: "Taken" })
-              : setModeOfNextTurn(started, mode);
+          const set = claudeCode.setForNextTurn(next.picks, mode === liveMode ? null : mode);
           return Effect.flatMap(set, (answer) =>
             Effect.suspend(() => {
-              const then = afterTheMode(answer, translation.runs(turn), unreadStart.over);
+              const then = afterTheSettings(answer, translation.runs(turn), unreadStart.over);
               switch (then._tag) {
                 case "handIn":
                   liveMode = mode;
@@ -269,46 +270,16 @@ const reportsOf = (
 // `references/orca/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
 const runTurn =
   (sdk: AgentSdk) =>
-  (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => ({
-    takesTurn: (next) =>
-      Effect.sync(
-        () => next.permissionMode === start.permissionMode && samePicked(start.picks, next.picks),
-      ),
-    reports: reportsOf(sdk, start, inputs),
-  });
-
-/**
- * How Claude Code took the mode set before a next Turn's message is handed in; `words` is null
- * when it gave no answer within `modeChangeLimit`. A Turn whose mode was not taken fails, and no
- * message of it is handed in, as also once it was stopped while its mode was set.
- */
-type ModeOfNextTurn =
-  | { readonly _tag: "Taken" }
-  | { readonly _tag: "NotTaken"; readonly words: string | null };
-
-const setModeWithinTheLimit = (started: Deferred.Deferred<StartedQuery>, mode: SettableMode) =>
-  Deferred.await(started).pipe(
-    Effect.flatMap((running) => running.setPermissionMode(mode)),
-    Effect.timeoutOption(modeChangeLimit),
-  );
-
-const setModeOfNextTurn = (
-  started: Deferred.Deferred<StartedQuery>,
-  mode: SettableMode,
-): Effect.Effect<ModeOfNextTurn> =>
-  setModeWithinTheLimit(started, mode).pipe(
-    Effect.map((set): ModeOfNextTurn =>
-      Option.isSome(set) ? { _tag: "Taken" } : { _tag: "NotTaken", words: null },
-    ),
-    Effect.catch((error) =>
-      Effect.succeed<ModeOfNextTurn>({ _tag: "NotTaken", words: error.message }),
-    ),
-    Effect.tap((answer) =>
-      answer._tag === "Taken"
-        ? Effect.void
-        : Effect.logWarning("Claude Code did not take the mode of the next Turn.", answer.words),
-    ),
-  );
+  (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
+    const claudeCode = new RunningProcess(start.picks);
+    return {
+      takesTurn: (next) =>
+        next.permissionMode === start.permissionMode
+          ? claudeCode.takes(next.picks)
+          : Effect.succeed(false),
+      reports: reportsOf(sdk, start, inputs, claudeCode),
+    };
+  };
 
 const stopTaskWithinTheLimit = (
   started: Deferred.Deferred<StartedQuery>,
@@ -329,18 +300,13 @@ const stopTaskWithinTheLimit = (
         ),
       );
 
-/**
- * How long Claude Code is given to set the Session's Permission Mode before an approved plan is
- * allowed; after it, or on a refusal, the plan is allowed all the same, in the mode Claude Code
- * leaves its plan mode for, which asks at least as much as the Session's (#46).
- */
-export const modeChangeLimit = Duration.seconds(5);
-
 const goOnInPermissionMode = (
   started: Deferred.Deferred<StartedQuery>,
   start: Pick<TurnStart, "permissionMode">,
 ): Effect.Effect<void> =>
-  setModeWithinTheLimit(started, claudeCodeMode(start.permissionMode)).pipe(
+  setWithinTheLimit(started, (running) =>
+    running.setPermissionMode(claudeCodeMode(start.permissionMode)),
+  ).pipe(
     Effect.flatMap((set) =>
       Option.isSome(set)
         ? Effect.void

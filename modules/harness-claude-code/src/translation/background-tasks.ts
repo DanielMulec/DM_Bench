@@ -312,6 +312,11 @@ export class BackgroundTasks {
     }
   }
 
+  /** Whether a task Claude Code reports live runs, other than one it runs by itself. */
+  get running(): boolean {
+    return this.#live.size > 0;
+  }
+
   /** The wait that began since this was asked last, to be timed, or null when none did. */
   takeWaitBegun(): number | null {
     const wait = this.#waitToTime;

@@ -21,6 +21,7 @@ import type { HostClient } from "./client/connection.ts";
 import type { TakingNotAnswered } from "./harness-contract.ts";
 import { Allow, modelOption, SessionItemId } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
+import { samePicks } from "./sending/next-turn.ts";
 import { filesFolderName } from "./stored-images.ts";
 import { untilDeclared } from "./test-support/settings.ts";
 import {
@@ -184,6 +185,41 @@ describe("a Session's stream between its Turns", () => {
         assert.strictEqual(fixture.starts[1]?.resume?.conversationId, conversation);
         assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
         assert.deepStrictEqual(whole.turns[1]?.conversation, whole.turns[0]?.conversation);
+      }),
+  );
+
+  it.effect(
+    "a Harness Adapter that says its stream takes no changed pick has the next Turn after a changed Model on a new stream, started with the pick and resuming once the old one has ended",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmAdapterFixture(Duration.zero, (next) =>
+          Effect.succeed(samePicks(next.picks, harness.starts.at(-1)?.picks ?? {})),
+        );
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* untilDeclared(client, sessionId);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "big" } });
+        const endingAtTheChange = harness.seen.ending;
+        yield* send(client, sessionId, "Hello again.");
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* stopHost;
+
+        assert.strictEqual(endingAtTheChange, 0);
+        assert.deepStrictEqual(harness.seen.asked, [
+          { permissionMode: "fullAccess", plan: false, picks: { [modelOption]: "big" } },
+        ]);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.strictEqual(harness.seen.mostOpen, 1);
+        assert.deepStrictEqual(harness.seen.inputs, []);
+        assert.deepStrictEqual(
+          harness.starts.map((start) => start.picks),
+          [{}, { [modelOption]: "big" }],
+        );
+        assert.strictEqual(harness.starts[1]?.resume?.conversationId, conversation);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
       }),
   );
 

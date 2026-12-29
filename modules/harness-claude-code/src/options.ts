@@ -15,16 +15,17 @@ type Model = StartUpAnswer["models"][number];
 
 const modelClaudeCodePicksItself = "default";
 
-const effortLevelsTheAgentSdkTakes: ReadonlyArray<EffortLevel> = [
+/** The effort levels the Agent SDK takes, of which Claude Code declares a Model's thinking levels. */
+export const effortLevels = [
   "low",
   "medium",
   "high",
   "xhigh",
   "max",
-];
+] as const satisfies ReadonlyArray<EffortLevel>;
 
 const isEffortLevel = (level: string): level is EffortLevel =>
-  effortLevelsTheAgentSdkTakes.some((known) => known === level);
+  effortLevels.some((known) => known === level);
 
 const modeThatNeedsAutoMode: PermissionMode = "approveForMe";
 
@@ -86,10 +87,6 @@ export const pickedOptions = (
     ...(effort === undefined || !isEffortLevel(effort) ? null : { effort }),
   };
 };
-
-/** Whether two Sessions' picks hand Claude Code the same Model and effort level. */
-export const samePicked = (a: OptionPicks, b: OptionPicks): boolean =>
-  JSON.stringify(pickedOptions(a)) === JSON.stringify(pickedOptions(b));
 
 /** The picks under which a Turn hands Claude Code that Model and effort level. */
 export const picksOf = (options: {

@@ -1,22 +1,24 @@
 import type { HarnessReport } from "@dm-bench/core/host";
 import type { SessionItemId } from "@dm-bench/core/shapes";
 
-/** What follows once Claude Code answered the mode set before a next Turn's message. */
-export type AfterTheMode =
+import type { SettingsOfNextTurn } from "./running-process.ts";
+
+/** What follows once Claude Code answered what was set before a next Turn's message. */
+export type AfterTheSettings =
   | { readonly _tag: "handIn" }
   | { readonly _tag: "withheld" }
   | { readonly _tag: "givenUp"; readonly words: string | null }
   | { readonly _tag: "queryOver" };
 
 /**
- * What follows for the message of a next Turn once Claude Code answered its mode, as the Turn
+ * What follows for the message of a next Turn once Claude Code answered its settings, as the Turn
  * `runs` and the query is `over` or not then.
  */
-export const afterTheMode = (
-  answer: { readonly _tag: "Taken" } | { readonly _tag: "NotTaken"; readonly words: string | null },
+export const afterTheSettings = (
+  answer: SettingsOfNextTurn,
   runs: boolean,
   over: boolean,
-): AfterTheMode => {
+): AfterTheSettings => {
   if (over) {
     return { _tag: "queryOver" };
   }

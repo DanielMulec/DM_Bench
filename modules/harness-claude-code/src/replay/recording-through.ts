@@ -102,6 +102,21 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           }),
           running.setPermissionMode(mode),
         ),
+      setModel: (model: string) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            entries.push({ t: since(), call: { setModel: model } });
+          }),
+          running.setModel(model),
+        ),
+      applyFlagSettings: ({ effortLevel }) =>
+        Effect.andThen(
+          Effect.sync(() => {
+            entries.push({ t: since(), call: { applyFlagSettings: { effortLevel } } });
+          }),
+          running.applyFlagSettings({ effortLevel }),
+        ),
+      programReplaced: running.programReplaced,
       stopTask: (taskId: string) =>
         Effect.andThen(
           Effect.sync(() => {

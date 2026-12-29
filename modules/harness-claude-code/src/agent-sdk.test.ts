@@ -103,4 +103,52 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
         assert.include(codes, "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED");
       }),
   );
+
+  it.live(
+    "a query tells that the `claude` on the search path was replaced, by a link pointed to a new file or the file written anew, and not while it cannot be read",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-agent-sdk-test-" });
+        const versions = join(folder, "versions");
+        yield* fs.makeDirectory(versions);
+        const install = Effect.fnUntraced(function* (version: string) {
+          const program = join(versions, version);
+          yield* fs.writeFileString(program, `#!/bin/sh\n# ${version}\nexit 0\n`);
+          yield* fs.chmod(program, 0o755);
+          return program;
+        });
+        const claude = join(folder, "claude");
+        yield* fs.symlink(yield* install("1.0.0"), claude);
+        const sdk = agentSdkSearching(() => folder);
+
+        const seen = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const running = yield* sdk.query({ prompt: noMessage(), options: {} });
+            const asStarted = yield* running.programReplaced;
+            yield* fs.remove(claude);
+            yield* fs.symlink(yield* install("2.0.0"), claude);
+            const linkedAnew = yield* running.programReplaced;
+            yield* fs.remove(claude);
+            const missing = yield* running.programReplaced;
+            yield* fs.symlink(join(versions, "1.0.0"), claude);
+            const linkedBack = yield* running.programReplaced;
+            yield* fs.writeFileString(
+              join(versions, "1.0.0"),
+              "#!/bin/sh\n# 1.0.1, written anew\nexit 0\n",
+            );
+            const writtenAnew = yield* running.programReplaced;
+            return { asStarted, linkedAnew, missing, linkedBack, writtenAnew };
+          }),
+        );
+
+        assert.deepStrictEqual(seen, {
+          asStarted: false,
+          linkedAnew: true,
+          missing: false,
+          linkedBack: false,
+          writtenAnew: true,
+        });
+      }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
 });

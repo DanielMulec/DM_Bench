@@ -5,6 +5,8 @@ import { AgentSdkFailed } from "../agent-sdk.ts";
 import type { AgentQuery, AgentSdk, OnceParams, QueryParams, StartUpAnswer } from "../agent-sdk.ts";
 import type { SettableMode } from "../modes.ts";
 import { readRecording } from "./format.ts";
+import { namesNoted } from "./names-noted.ts";
+import type { NameNoted } from "./names-noted.ts";
 import type { Ask, Call, QueryStart } from "./format.ts";
 import {
   conversationOf,
@@ -22,17 +24,6 @@ import { answerText, callText, whyUnlikeRecorded, withReplaced } from "./unlike.
 
 const startMatchedOn = ({ title: _title, ...start }: QueryStart): string => JSON.stringify(start);
 
-/**
- * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it: a
- * query started with it, it was written into the conversation's file, or handed the query that
- * runs the conversation. The conversation is null when the recorded query names none.
- */
-interface NameNoted {
-  readonly conversation: string | null;
-  readonly name: string;
-  readonly how: "startedWith" | "written" | "handedToQuery";
-}
-
 /** An Agent SDK that plays a recording, and the names it noted, in their order. */
 export interface Playback extends AgentSdk {
   /** The names noted so far. */
@@ -41,6 +32,11 @@ export interface Playback extends AgentSdk {
   readonly namesUpTo: (count: number) => Effect.Effect<ReadonlyArray<NameNoted>>;
   /** How many queries the Harness Adapter started, and how many of them it ended. */
   readonly queries: () => { readonly started: number; readonly ended: number };
+  /**
+   * Replaces Claude Code's program on disk, as an update of Claude Code does: each query started
+   * before reports it replaced from then on.
+   */
+  readonly replaceProgram: () => void;
 }
 
 /** How a test plays a recording otherwise than as it was made. */
@@ -52,8 +48,8 @@ export interface PlaybackOptions {
   readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
   /**
    * The start each query plays for, from the one the recording holds for it, by the query's place
-   * in the recording, as for a Turn on a new query after a change of the Permission Mode or the
-   * Model; as recorded when not named.
+   * in the recording, as for a Turn on a new query after a change of the Permission Mode or a pick
+   * set back to Default; as recorded when not named.
    */
   readonly startedWith?: (start: QueryStart, query: number) => QueryStart;
   /**
@@ -77,31 +73,13 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
     entries: playback.edit?.(query.entries, place) ?? query.entries,
   }));
   const counted = { started: 0, ended: 0 };
+  let programsInstalled = 1;
   // A query that never began its conversation ends, as Claude Code does when it cannot resume
   // one (`conversation-gone.jsonl`, #89).
   const endsHere = (played: ReadonlyArray<Played>) =>
     playback.endsAtItsEnd === true || conversationOf(played) === null;
   const titleCallsMadeByAsked = new Map<string, number>();
-  const names: Array<NameNoted> = [];
-  const waitingForNames = new Set<() => void>();
-  const note = (noted: NameNoted) => {
-    names.push(noted);
-    for (const wake of waitingForNames) {
-      wake();
-    }
-  };
-  const namesUpTo = (count: number) =>
-    Effect.callback<ReadonlyArray<NameNoted>>((resume) => {
-      const wake = () => {
-        if (names.length >= count) {
-          waitingForNames.delete(wake);
-          resume(Effect.succeed([...names]));
-        }
-      };
-      waitingForNames.add(wake);
-      wake();
-      return Effect.sync(() => waitingForNames.delete(wake));
-    });
+  const { names, namesUpTo, note } = namesNoted();
   const conversationsHeld = new Set(
     queries.flatMap(({ entries }) => conversationOf(entries) ?? []),
   );
@@ -129,6 +107,9 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
     names,
     namesUpTo,
     queries: () => ({ ...counted }),
+    replaceProgram: () => {
+      programsInstalled += 1;
+    },
     readTitle: ({ sessionId }) => Effect.sync(() => titlesKept.get(sessionId) ?? null),
     renameSession: ({ dir, sessionId, title }) =>
       Effect.suspend(() => {
@@ -170,6 +151,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         });
       }
       counted.started += 1;
+      const startedFrom = programsInstalled;
       keepTitleOf(place);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -420,6 +402,9 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           ),
         ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
+        setModel: (model: string) => call({ setModel: model }),
+        applyFlagSettings: ({ effortLevel }) => call({ applyFlagSettings: { effortLevel } }),
+        programReplaced: Effect.sync(() => programsInstalled !== startedFrom),
         renameSession: (title: string, conversationId: string) =>
           Effect.flatMap(
             renameTaken(title, conversationId, conversationOf(lines ?? [])),

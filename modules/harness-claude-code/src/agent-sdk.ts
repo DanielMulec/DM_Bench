@@ -1,5 +1,6 @@
 import { getSessionInfo, query, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  EffortLevel,
   Options,
   Query,
   SDKMessage,
@@ -11,6 +12,7 @@ import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 import type { SettableMode } from "./modes.ts";
@@ -116,6 +118,21 @@ export interface AgentQuery {
    * its process was not started with the option for, such as `bypassPermissions`.
    */
   readonly setPermissionMode: (mode: SettableMode) => Effect.Effect<void, AgentSdkFailed>;
+  /** Sets the Model Claude Code answers the next messages with, by Claude Code's name of it. */
+  readonly setModel: (model: string) => Effect.Effect<void, AgentSdkFailed>;
+  /**
+   * Sets Claude Code's flag settings, which sit above the user's own: its effort level, the
+   * thinking level, for the next messages.
+   */
+  readonly applyFlagSettings: (settings: {
+    readonly effortLevel: EffortLevel;
+  }) => Effect.Effect<void, AgentSdkFailed>;
+  /**
+   * Whether the `claude` on the search path is now another program than the one the query's
+   * process was started from, by its real path, its file's number, its size and its time of
+   * change; false where either cannot be read.
+   */
+  readonly programReplaced: Effect.Effect<boolean>;
   /**
    * Stops one of Claude Code's tasks, by Claude Code's id of it: Claude Code ends it and reports
    * it as stopped, and leaves its turn and its other tasks running.
@@ -195,6 +212,21 @@ const installedClaude = (searchPath: () => string | undefined, markNow: MarkRead
       ? Effect.fail(new ClaudeMissing({ searched, searchedAt }))
       : Effect.succeed(found);
   });
+
+// An update of Claude Code points the installed link to a new file, or replaces the file in place
+// (#90, `references/t3code/apps/server/src/provider/Drivers/ClaudeExecutable.ts:125-155`).
+const programAt = (executable: string): Effect.Effect<string | undefined> =>
+  Effect.tryPromise(async () => {
+    const program = await realpath(executable);
+    const { ino, mtimeMs, size } = await stat(program);
+    return [program, ino, size, mtimeMs].join("\0");
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
+const programOnSearchPath = (searchPath: () => string | undefined) =>
+  installedClaude(searchPath, () => null).pipe(
+    Effect.flatMap(programAt),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 // The Agent SDK signals Claude Code's process about two seconds after its query closes (#40).
 const processGrace = Duration.seconds(5);
@@ -308,6 +340,7 @@ const withoutShadowedWarning = <A>(start: () => A): A => {
 const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =>
   Effect.fnUntraced(function* (params: QueryParams | OnceParams) {
     const executable = yield* installedClaude(searchPath, markNow);
+    const startedFrom = yield* programAt(executable);
     const claude = claudeProcess();
     const running = yield* Effect.acquireRelease(
       Effect.try({
@@ -355,6 +388,14 @@ const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =
         Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
           Effect.asVoid,
         ),
+      setModel: (model: string) =>
+        Effect.tryPromise({ try: () => running.setModel(model), catch: failed }),
+      applyFlagSettings: ({ effortLevel }) =>
+        Effect.tryPromise({ try: () => running.applyFlagSettings({ effortLevel }), catch: failed }),
+      programReplaced: Effect.map(
+        programOnSearchPath(searchPath),
+        (now) => startedFrom !== undefined && now !== undefined && now !== startedFrom,
+      ),
       stopTask: (taskId: string) =>
         Effect.tryPromise({ try: () => running.stopTask(taskId), catch: failed }),
       renameSession: (title: string, conversationId: string) =>

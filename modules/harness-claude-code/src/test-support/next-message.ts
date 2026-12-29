@@ -1,4 +1,4 @@
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -13,6 +13,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { AgentSdkFailed } from "../agent-sdk.ts";
 import { claudeCodeAdapter } from "../host.ts";
 import type { AgentSdk } from "../host.ts";
 import type { SettableMode } from "../modes.ts";
@@ -109,25 +110,36 @@ interface Started {
 }
 
 /**
- * The recording played as `playback` says, with the start-up answer of `picked-model`, which
- * declares Models and thinking levels, noting each query's start, each message handed in and each
- * mode set on a running query, which takes its effect once `modeSet` is done.
+ * The recording played as `playback` says, with `picked-model`'s start-up answer, noting each query's
+ * start, message handed in and setting set on a running query, in one order in `happened`. A setting
+ * takes effect once `beforeSetting` is done, and fails where that fails, as Claude Code's refusal.
  */
 export const noting = (
   recording: string,
   playback: PlaybackOptions = {},
-  modeSet: Effect.Effect<void> = Effect.void,
+  beforeSetting: (setting: string) => Effect.Effect<void, AgentSdkFailed> = () => Effect.void,
 ) => {
   const played = replayRecording(recording, playback);
   const started: Array<Started> = [];
   const modesSet: Array<string> = [];
+  const settingsSet: Array<string> = [];
   const handedIn: Array<unknown> = [];
+  const happened: Array<string> = [];
   async function* notedAsHandedIn(prompt: AsyncIterable<SDKUserMessage>) {
     for await (const message of prompt) {
       handedIn.push(message.message.content);
+      happened.push(`handed in ${JSON.stringify(message.message.content)}`);
       yield message;
     }
   }
+  const set = (setting: string, call: Effect.Effect<void, AgentSdkFailed>) =>
+    Effect.andThen(
+      Effect.sync(() => {
+        settingsSet.push(setting);
+        happened.push(setting);
+      }),
+      Effect.andThen(beforeSetting(setting), call),
+    );
   const sdk: AgentSdk = {
     ...played,
     startUp: replayRecording(declaringModels).startUp,
@@ -149,11 +161,23 @@ export const noting = (
             setPermissionMode: (mode: SettableMode) =>
               Effect.andThen(
                 Effect.sync(() => modesSet.push(mode)),
-                Effect.andThen(modeSet, running.setPermissionMode(mode)),
+                set(`setPermissionMode ${mode}`, running.setPermissionMode(mode)),
               ),
+            setModel: (model: string) => set(`setModel ${model}`, running.setModel(model)),
+            applyFlagSettings: (settings: { readonly effortLevel: EffortLevel }) =>
+              set(`applyFlagSettings ${settings.effortLevel}`, running.applyFlagSettings(settings)),
           }),
         ),
       ),
   };
-  return { sdk, started, modesSet, handedIn, queries: played.queries };
+  return {
+    sdk,
+    started,
+    modesSet,
+    settingsSet,
+    handedIn,
+    happened,
+    queries: played.queries,
+    replaceProgram: played.replaceProgram,
+  };
 };

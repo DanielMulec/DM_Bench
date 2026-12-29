@@ -22,7 +22,7 @@ export const modeChangeHeading =
 
 // A Turn's query starts Claude Code with `--permission-mode=`; DM Bench's title call starts it
 // with none (#93, `src/title-call.ts`).
-const startedInAMode = (entry: string): boolean =>
+export const startedInAMode = (entry: string): boolean =>
   isClaudeCodeItself(entry) && entry.includes(" --permission-mode=");
 
 /** What the live check of #93 saw: the journey, its queries, and the Turns' processes. */

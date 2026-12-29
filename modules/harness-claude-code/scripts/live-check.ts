@@ -54,6 +54,13 @@ import { renameChecks, renameOptions, renames } from "./live-checks/renames.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
 import { liveModeChange, modeChangeChecks, modeChangeHeading } from "./live-checks/mode-change.ts";
+import {
+  liveModelChange,
+  modelChange,
+  modelChangeHeading,
+  modelChecks,
+  thinkingLevelChecks,
+} from "./live-checks/model-change.ts";
 import { warmChecks } from "./live-checks/warm.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
 import {
@@ -185,6 +192,8 @@ const program = Effect.gen(function* () {
   const picked = yield* Effect.scoped(
     liveJourney(agentSdk, ["Reply with the single word ok."], { picks }),
   );
+  const modelChanged = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.model));
+  const levelChanged = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.thinkingLevel));
   process.env[claudeCodesModelVariable] = cheapestModel;
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
@@ -209,6 +218,8 @@ const program = Effect.gen(function* () {
       planChecks(planned),
     )),
     ...(yield* report("A Turn on a picked Model and thinking level:", pickChecks(picked))),
+    ...(yield* report(modelChangeHeading.model, modelChecks(modelChanged))),
+    ...(yield* report(modelChangeHeading.thinkingLevel, thinkingLevelChecks(levelChanged))),
     ...(yield* report("A message sent into a running Turn:", sentIntoChecks(sentInto))),
     ...(yield* report(
       "A command in the background that outlives its Turn, and the Turn its end starts:",
@@ -290,6 +301,8 @@ const program = Effect.gen(function* () {
     ...askedUnderFullAccess.leftAfterStop,
     ...planned.leftAfterStop,
     ...picked.leftAfterStop,
+    ...modelChanged.result.leftAfterStop,
+    ...levelChanged.result.leftAfterStop,
     ...sentInto.leftAfterStop,
     ...background.leftAfterStop,
     ...subagent.leftAfterStop,

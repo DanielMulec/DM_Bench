@@ -195,6 +195,9 @@ const refusing = (words: string) => {
     messages: Stream.make(refusal),
     interrupt: Effect.void,
     setPermissionMode: () => Effect.void,
+    setModel: () => Effect.void,
+    applyFlagSettings: () => Effect.void,
+    programReplaced: Effect.succeed(false),
     stopTask: () => Effect.void,
     renameSession: () => Effect.void,
   };

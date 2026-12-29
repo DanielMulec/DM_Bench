@@ -1,10 +1,11 @@
-import { modelOption, SessionItemId } from "@dm-bench/core/shapes";
-import type { SettingsChange } from "@dm-bench/core/shapes";
+import { modelOption, SessionItemId, thinkingLevelOption } from "@dm-bench/core/shapes";
+import type { OptionPicks, SettingsChange } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSdk } from "./host.ts";
+import { pickedOptions } from "./options.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import { recordedOf } from "./replay/recorded.ts";
@@ -49,18 +50,22 @@ const endingWithNoTurnAfter: PlaybackOptions = {
 };
 
 describe("a change of what a Session is set to while a Background Task is open, in the Claude Code Harness Adapter", () => {
-  for (const [what, change] of [
-    ["Permission Mode", { permissionMode: "askForApproval" }],
-    ["Model", { picks: { [modelOption]: "sonnet" } }],
-  ] as const satisfies ReadonlyArray<readonly [string, SettingsChange]>) {
+  for (const [what, picks, change] of [
+    ["Permission Mode", {}, { permissionMode: "askForApproval" }],
+    ["Model set back to Default", { [modelOption]: "sonnet" }, { picks: { [modelOption]: null } }],
+  ] as const satisfies ReadonlyArray<readonly [string, OptionPicks, SettingsChange]>) {
     it.effect(
       `with a Background Task open, a changed ${what} is saved, and the next message is refused with its reason, is not saved, and no query is started or ended`,
       () =>
         Effect.gen(function* () {
-          const played = noting(backgroundCommand);
+          const played = noting(backgroundCommand, {
+            startedWith: (start, query) =>
+              query === 0 ? { ...start, ...pickedOptions(picks) } : start,
+          });
           const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
           const sessionId = yield* startSession(client, backgroundCommand);
           yield* untilDeclared(client, sessionId);
+          yield* client.ChangeSessionSettings({ sessionId, picks });
           yield* send(client, sessionId, startsTheCommand);
           yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
 
@@ -68,7 +73,7 @@ describe("a change of what a Session is set to while a Background Task is open, 
           const saved = (yield* settingsOf(client, sessionId)).settings;
           assert.deepStrictEqual(
             { permissionMode: saved.permissionMode, picks: saved.picks },
-            { permissionMode: change.permissionMode ?? "fullAccess", picks: change.picks ?? {} },
+            { permissionMode: change.permissionMode ?? "fullAccess", picks: {} },
           );
           const itemId = SessionItemId.make(randomUUID());
           const refused = yield* Effect.flip(
@@ -84,7 +89,46 @@ describe("a change of what a Session is set to while a Background Task is open, 
           assert.strictEqual(whole.turns.length, 1);
           assert.isTrue(taskOpen(whole));
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-          assert.deepStrictEqual(played.modesSet, []);
+          assert.deepStrictEqual(played.settingsSet, []);
+        }),
+    );
+  }
+
+  for (const [replaced, programReplaced] of [
+    ["", false],
+    [", also with Claude Code's program on disk replaced,", true],
+  ] as const) {
+    it.effect(
+      `with a Background Task open${replaced} a Model and a thinking level changed to a value are set on the task's process before the message, and the Turn runs there`,
+      () =>
+        Effect.gen(function* () {
+          const played = noting(backgroundCommand);
+          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+          const sessionId = yield* startSession(client, backgroundCommand);
+          yield* untilDeclared(client, sessionId);
+          yield* send(client, sessionId, startsTheCommand);
+          yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
+
+          if (programReplaced) {
+            played.replaceProgram();
+          }
+          yield* client.ChangeSessionSettings({
+            sessionId,
+            picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
+          });
+          yield* send(client, sessionId, meanwhile);
+          const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+          assert.isTrue(taskOpen(whole));
+          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+          assert.deepStrictEqual(played.happened, [
+            `handed in ${JSON.stringify(startsTheCommand)}`,
+            "setModel sonnet",
+            "applyFlagSettings low",
+            `handed in ${JSON.stringify(meanwhile)}`,
+          ]);
+          assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
+          assert.strictEqual(answersOf(whole).at(-1), "meanwhile");
         }),
     );
   }

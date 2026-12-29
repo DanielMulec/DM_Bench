@@ -10,6 +10,7 @@ import { join } from "node:path";
 
 import { StartUpAnswer } from "../agent-sdk.ts";
 import { settableModes } from "../modes.ts";
+import { effortLevels } from "../options.ts";
 import { ClaudeConversationId } from "../uuid.ts";
 
 export const recordingsFolder = join(import.meta.dirname, "../../recordings");
@@ -37,6 +38,10 @@ const Call = Schema.Union([
   Schema.Literal("interrupt"),
   Schema.Struct({ setPermissionMode: Schema.Literals(settableModes) }),
   Schema.Struct({ stopTask: Schema.String }),
+  Schema.Struct({ setModel: Schema.String }),
+  Schema.Struct({
+    applyFlagSettings: Schema.Struct({ effortLevel: Schema.Literals(effortLevels) }),
+  }),
 ]);
 /** A call the Harness Adapter makes to Claude Code while a query runs. */
 export type Call = typeof Call.Type;
