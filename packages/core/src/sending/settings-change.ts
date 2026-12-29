@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 
-import type { Declarations } from "../settings.ts";
+import type { Declarations } from "../settings/declarations.ts";
 import { SessionSettings } from "../shapes.ts";
 import type { HarnessDeclarations, OptionPicks, SessionId, SettingsChange } from "../shapes.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
@@ -71,20 +71,12 @@ const withChange = (
 };
 
 /**
- * What the Session is set to, with each pick that is no longer declared back on Default, if the
- * Host has the Session; read under the permit of `taking`, no change crosses it.
+ * What the Session is set to, with each pick that is no longer declared back on Default, and the
+ * revision it is told at, if the Host has the Session; read under the permit of `taking`, no
+ * change crosses it.
  */
 export const settledSettings = (state: SendingState, sessionId: SessionId) =>
-  Effect.flatMap(
-    state.settings.of(sessionId),
-    Option.match({
-      onNone: () => Effect.succeedNone,
-      onSome: (saved) =>
-        Effect.map(state.settings.declarations(sessionId), (now) =>
-          Option.some(now.settle(saved).settings),
-        ),
-    }),
-  );
+  state.settings.settledNow(sessionId);
 
 /** What the Session is set to as its Turn starts, or a message is sent into its running Turn. */
 export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>

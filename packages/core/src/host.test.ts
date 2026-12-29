@@ -801,6 +801,7 @@ describe("what a Session is set to", () => {
           new SettingsOfSession({
             settings: new SessionSettings({ permissionMode: "fullAccess", plan: false }),
             declared: new HarnessDeclarations({ permissionModes: [], plan: false }),
+            revision: opened.revision,
           }),
         );
       }),

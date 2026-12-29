@@ -49,9 +49,9 @@ export interface PlaybackOptions {
    */
   readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
   /**
-   * The start each query plays for, from the one the recording holds for it with a missing `model`
-   * already on `"default"`, by the query's place in the recording, as for a Turn on a new query
-   * after a change of the Permission Mode or a pick set back to Default; as recorded when not named.
+   * The start each query plays for, by its place, from the recorded one with a missing `model` on
+   * `"default"`, as after a change of the Permission Mode or a pick back to Default; that one when
+   * omitted.
    */
   readonly startedWith?: (start: QueryStart, query: number) => QueryStart;
   /**

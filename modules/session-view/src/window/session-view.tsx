@@ -139,10 +139,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const waiting = waitingRequests(record);
     const request = waiting[0];
     const openTasks = openTasksOf(record);
-    const [failed, setFailed] = useFailedRequest({
-      record,
-      permissionMode: settings?.settings.permissionMode,
-    });
+    const [failed, setFailed] = useFailedRequest({ record, settings });
     const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
     if (!covered && request !== undefined && request.id !== lastShownRequest) {

@@ -3,12 +3,7 @@ import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/cl
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
 import { Allow, AllowForSession, Deny, SessionItemId } from "@dm-bench/core/shapes";
-import type {
-  HarnessDeclarations,
-  OptionPicks,
-  PermissionMode,
-  SessionId,
-} from "@dm-bench/core/shapes";
+import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -16,6 +11,7 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
+import { untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
@@ -249,27 +245,6 @@ const rename = (host: RunningHost, sessionId: SessionId, title: string) =>
 const addressOf = async (host: RunningHost, sessionId: SessionId) => {
   const { id } = await askHost(host, (client) => client.DescribeHost());
   return `?${new URLSearchParams({ host: id, session: sessionId }).toString()}`;
-};
-
-/**
- * Moves the Host's clock until the Session's declarations hold what is awaited, as after the
- * Harness's start-up answer, or fails.
- */
-const untilDeclared = async (
-  host: RunningHost,
-  id: SessionId,
-  holds: (declared: HarnessDeclarations) => boolean,
-) => {
-  for (let step = 0; step < 600; step += 1) {
-    const told = await askHost(host, (client) =>
-      client.OpenSessionSettings({ sessionId: id }).pipe(Stream.runHead),
-    );
-    if (told._tag === "Some" && holds(told.value.declared)) {
-      return;
-    }
-    await commands.advanceClock(host.url, 100);
-  }
-  throw new Error("The Harness never declared what the shot awaits.");
 };
 
 const oneSession = async (
@@ -711,7 +686,7 @@ describe("the Window's states, in Light and Dark", () => {
 
   it("the Model menu", async () => {
     const { host, id, opened } = await oneSession("picked-model", "Pick a Model");
-    await untilDeclared(host, id, (declared) => declared.options.length > 0);
+    await untilDeclared(host, id);
     await opened.window.getByRole("button", { name: /^Model: /u }).click();
     await shoot(opened, "19-model-menu");
   });

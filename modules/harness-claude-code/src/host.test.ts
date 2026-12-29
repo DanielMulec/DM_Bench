@@ -2055,6 +2055,7 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
               permissionModes: ["askForApproval", "acceptEdits", "approveForMe", "fullAccess"],
               plan: true,
             }),
+            revision: opened.revision,
           }),
         );
       }),

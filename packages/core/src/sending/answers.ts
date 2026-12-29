@@ -145,7 +145,7 @@ const handAnswer = Effect.fnUntraced(function* (
     state.streams.get(sessionId),
     answer,
   );
-  const { permissionMode } = setTo.value;
+  const { permissionMode } = setTo.value.settings;
   // An answer taken reaches the Harness, also when its Client goes away meanwhile (#94).
   yield* Effect.uninterruptible(
     Effect.gen(function* () {

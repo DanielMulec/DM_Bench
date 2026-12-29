@@ -1,10 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Logger, Queue } from "effect";
+import { Effect, Logger, Queue, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { HostClient } from "./client/connection.ts";
 import { Approve, SessionItemId } from "./shapes.ts";
-import type { SessionId, WholeSession } from "./shapes.ts";
+import type { RefusedFor, SessionId, WholeSession } from "./shapes.ts";
 import {
   hostWith,
   connect,
@@ -29,6 +29,12 @@ const keepLogged = Logger.make(({ message }) => {
 });
 const keepingTheLog = Logger.layer([keepLogged], { mergeWithExisting: true });
 
+const settingsRevisionOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSessionSettings({ sessionId }).pipe(
+    Stream.runHead,
+    Effect.map((head) => (head._tag === "Some" ? head.value.revision : -1)),
+  );
+
 const turnRuns = (whole: WholeSession) => whole.turns.some((turn) => turn.end === null);
 
 const until = Effect.fnUntraced(function* (
@@ -48,7 +54,7 @@ const until = Effect.fnUntraced(function* (
 const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
   Effect.map(
     Effect.flip(client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text })),
-    (refused): { readonly reason: string; readonly refusedFor: unknown } =>
+    (refused): { readonly reason: string; readonly refusedFor: RefusedFor | undefined } =>
       refused._tag === "SendRefused"
         ? { reason: refused.reason, refusedFor: refused.refusedFor }
         : { reason: refused._tag, refusedFor: undefined },
@@ -56,7 +62,7 @@ const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
 
 describe("the Permission Mode a running Turn runs in, at the Host's connection", () => {
   it.effect(
-    "after a plan approved in a Permission Mode picked during its Turn, a message in that mode is taken into the Turn, the mode picked back is refused, and a Turn the Harness then starts runs in the approved mode",
+    "after a plan approved in a Permission Mode picked during its Turn, a message in that mode is taken into the Turn, the mode picked back is refused with the revision of the settings it was compared with, and a Turn the Harness then starts runs in the approved mode",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -77,8 +83,10 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
             whole.items.some((item) => item.id === planRequestId && item.closing !== null),
         );
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        const onFullAccess = yield* settingsRevisionOf(client, sessionId);
         const pickedBack = yield* refusalOf(client, sessionId, "Into the Turn, under Full access.");
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const pickedBackAgain = yield* settingsRevisionOf(client, sessionId);
         const taken = yield* send(client, sessionId, "Into the Turn, asking first.");
         const first = yield* untilEnded(client, sessionId, 1);
         yield* Queue.offer(fixture.control, "startsATurn");
@@ -86,14 +94,19 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const whole = yield* wholeOf(client, sessionId);
 
         assert.isTrue(turnRuns(approved));
-        assert.deepStrictEqual(pickedBack, {
+        const refusedFor = pickedBack.refusedFor;
+        const revision =
+          refusedFor?._tag === "TurnInAnotherMode" ? refusedFor.settingsRevision : -1;
+        assert.deepStrictEqual<unknown>(pickedBack, {
           reason: "permissionModeChanged",
           refusedFor: {
             _tag: "TurnInAnotherMode",
             turnId: approved.turns[0]?.id,
-            sessionMode: "fullAccess",
+            settingsRevision: revision,
           },
         });
+        assert.isAtLeast(revision, onFullAccess);
+        assert.isBelow(revision, pickedBackAgain);
         assert.strictEqual(
           first.items.find((item) => item.id === taken)?.turnId,
           first.turns[0]?.id,

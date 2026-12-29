@@ -17,8 +17,9 @@ import type { HarnessAnswer } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { recordProjectTrust } from "./project-trust.ts";
 import { Projects } from "./projects.ts";
+import { declarationsOf, nothingKept } from "./settings/declarations.ts";
+import type { Declarations, KeptInFolder } from "./settings/declarations.ts";
 import {
-  HarnessDeclarations,
   PermissionMode,
   SessionId,
   SessionNotFound,
@@ -39,112 +40,19 @@ const PickRow = Schema.Struct({ option: Schema.String, value: Schema.String });
  * every Session there shows, or that a Session was deleted.
  */
 type Published =
-  | { readonly _tag: "Saved"; readonly sessionId: SessionId; readonly settings: SessionSettings }
-  | { readonly _tag: "Declared"; readonly folder: string; readonly kept: KeptInFolder }
-  | { readonly _tag: "Gone"; readonly sessionId: SessionId };
-
-/**
- * What the Host keeps of what the Harness declared in one Working Folder: the newest answer a
- * Turn there brought, or one asked without a message before any Turn did. An asked answer that
- * comes later leaves the Slash Commands a Turn declared; they change when the Harness reports it.
- */
-interface KeptInFolder {
-  readonly answer: Option.Option<HarnessAnswer>;
-  readonly slashCommands: ReadonlyArray<SlashCommand>;
-  readonly commandsByATurn: boolean;
-}
-
-const nothingKept: KeptInFolder = {
-  answer: Option.none(),
-  slashCommands: [],
-  commandsByATurn: false,
-};
-
-const settledPicks = (
-  picks: OptionPicks,
-  answer: HarnessAnswer,
-): { readonly picks: OptionPicks; readonly declared: ReturnType<HarnessAnswer["declare"]> } => {
-  let current = picks;
-  for (;;) {
-    const declared = answer.declare(current);
-    const kept = Object.fromEntries(
-      Object.entries(current).filter(([option, value]) =>
-        declared.options.some(
-          (offered) => offered.id === option && offered.values.some(({ id }) => id === value),
-        ),
-      ),
-    );
-    if (Object.keys(kept).length === Object.keys(current).length) {
-      return { picks: current, declared };
+  | {
+      readonly _tag: "Saved";
+      readonly sessionId: SessionId;
+      readonly settings: SessionSettings;
+      readonly revision: number;
     }
-    current = kept;
-  }
-};
-
-/**
- * What is declared with what the Harness declared in a Working Folder, as kept at one moment,
- * for any picks; with no answer kept, no Harness Option is declared.
- */
-export interface Declarations {
-  /** The Slash Commands the Harness takes in the folder, in its order. */
-  readonly slashCommands: ReadonlyArray<SlashCommand>;
-  /** What the Harness Adapter declares for these picks as they are. */
-  readonly declaredFor: (picks: OptionPicks) => HarnessDeclarations;
-  /**
-   * The settings with each undeclared pick back on Default, settled again until nothing more falls
-   * out, and a Permission Mode the Harness cannot run with them replaced by the first declared one
-   * it can, from the one that asks the most; with no answer of the Harness kept, all stay as saved.
-   */
-  readonly settle: (settings: SessionSettings) => SettingsOfSession;
-}
-
-const runnableMode = (mode: PermissionMode, declared: HarnessDeclarations): PermissionMode =>
-  declared.unsupportedModes.includes(mode)
-    ? (PermissionMode.literals.find(
-        (fallback) =>
-          declared.permissionModes.includes(fallback) &&
-          !declared.unsupportedModes.includes(fallback),
-      ) ?? mode)
-    : mode;
-
-const declarationsOf = (
-  fixed: Pick<HarnessDeclarations, "permissionModes" | "plan">,
-  kept: KeptInFolder,
-): Declarations => {
-  const { slashCommands } = kept;
-  if (Option.isNone(kept.answer)) {
-    const declared = new HarnessDeclarations({ ...fixed, slashCommands });
-    return {
-      slashCommands,
-      declaredFor: () => declared,
-      settle: (settings) => new SettingsOfSession({ settings, declared }),
-    };
-  }
-  const answer = kept.answer.value;
-  const declaredWith = (options: ReturnType<HarnessAnswer["declare"]>) =>
-    new HarnessDeclarations({
-      ...fixed,
-      options: options.options,
-      unsupportedModes: options.unsupportedModes,
-      slashCommands,
-    });
-  return {
-    slashCommands,
-    declaredFor: (picks) => declaredWith(answer.declare(picks)),
-    settle: (settings) => {
-      const settled = settledPicks(settings.picks, answer);
-      const declared = declaredWith(settled.declared);
-      return new SettingsOfSession({
-        settings: new SessionSettings({
-          permissionMode: runnableMode(settings.permissionMode, declared),
-          plan: settings.plan,
-          picks: settled.picks,
-        }),
-        declared,
-      });
-    },
-  };
-};
+  | {
+      readonly _tag: "Declared";
+      readonly folder: string;
+      readonly kept: KeptInFolder;
+      readonly revision: number;
+    }
+  | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
 /**
  * What each Session is set to, kept with the Session but no part of its Session Record, and what
@@ -165,6 +73,11 @@ export class Settings extends Context.Service<
      * one of these agree on what was declared.
      */
     readonly declarations: (sessionId: SessionId) => Effect.Effect<Declarations>;
+    /**
+     * What the Session is set to now, settled with what is declared, and the `revision` it is
+     * told at, if there is such a Session; read between two saves or declarations.
+     */
+    readonly settledNow: (sessionId: SessionId) => Effect.Effect<Option.Option<SettingsOfSession>>;
     /**
      * Saves what the Session is set to, its picks replaced whole, and tells the Clients after
      * the save, also when the saver is interrupted; a Session that is gone takes nothing.
@@ -206,6 +119,7 @@ export class Settings extends Context.Service<
       const projects = yield* Projects;
       const published = yield* PubSub.unbounded<Published>();
       const savesInOrder = yield* Semaphore.make(1);
+      let revision = 0;
       const kept = yield* Ref.make<ReadonlyMap<string, KeptInFolder>>(new Map());
       const asking = yield* FiberSet.make<void>();
       const asked = new Set<string>();
@@ -307,7 +221,15 @@ export class Settings extends Context.Service<
             .pipe(
               Effect.flatMap((saved) =>
                 saved
-                  ? PubSub.publish(published, { _tag: "Saved", sessionId, settings })
+                  ? Effect.suspend(() => {
+                      revision += 1;
+                      return PubSub.publish(published, {
+                        _tag: "Saved",
+                        sessionId,
+                        settings,
+                        revision,
+                      });
+                    })
                   : Effect.void,
               ),
               Effect.asVoid,
@@ -331,7 +253,13 @@ export class Settings extends Context.Service<
                 return;
               }
               yield* Ref.set(kept, new Map(all).set(folder, changed));
-              yield* PubSub.publish(published, { _tag: "Declared", folder, kept: changed });
+              revision += 1;
+              yield* PubSub.publish(published, {
+                _tag: "Declared",
+                folder,
+                kept: changed,
+                revision,
+              });
             }),
           ),
         );
@@ -383,16 +311,17 @@ export class Settings extends Context.Service<
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const [subscription, first, folder, keptFirst] = yield* savesInOrder.withPermit(
-              Effect.flatMap(
-                Effect.all([PubSub.subscribe(published), of(sessionId), folderOf(sessionId)]),
-                ([subscribed, saved, inFolder]) =>
-                  Effect.map(
-                    keptIn(inFolder),
-                    (now) => [subscribed, saved, inFolder, now] as const,
-                  ),
-              ),
-            );
+            const [subscription, first, folder, keptFirst, firstRevision] =
+              yield* savesInOrder.withPermit(
+                Effect.flatMap(
+                  Effect.all([PubSub.subscribe(published), of(sessionId), folderOf(sessionId)]),
+                  ([subscribed, saved, inFolder]) =>
+                    Effect.map(
+                      keptIn(inFolder),
+                      (now) => [subscribed, saved, inFolder, now, revision] as const,
+                    ),
+                ),
+              );
             if (Option.isNone(first) || Option.isNone(folder)) {
               return yield* new SessionNotFound({ sessionId });
             }
@@ -409,23 +338,51 @@ export class Settings extends Context.Service<
                   : Effect.succeed(entry),
               ),
               Stream.mapAccum(
-                () => ({ settings: first.value, inFolder: keptFirst }),
+                () => ({ settings: first.value, inFolder: keptFirst, revision: firstRevision }),
                 (now, entry) => {
                   const next =
                     entry._tag === "Saved"
-                      ? { settings: entry.settings, inFolder: now.inFolder }
-                      : { settings: now.settings, inFolder: entry.kept };
+                      ? {
+                          settings: entry.settings,
+                          inFolder: now.inFolder,
+                          revision: entry.revision,
+                        }
+                      : { settings: now.settings, inFolder: entry.kept, revision: entry.revision };
                   return [next, [next]] as const;
                 },
               ),
             );
             return Stream.concat(
-              Stream.succeed({ settings: first.value, inFolder: keptFirst }),
+              Stream.succeed({
+                settings: first.value,
+                inFolder: keptFirst,
+                revision: firstRevision,
+              }),
               later,
             ).pipe(
-              Stream.map(({ inFolder, settings }) =>
-                declarationsOf(fixed, inFolder).settle(settings),
+              Stream.map(
+                ({ inFolder, settings, revision: at }) =>
+                  new SettingsOfSession({
+                    ...declarationsOf(fixed, inFolder).settle(settings),
+                    revision: at,
+                  }),
               ),
+            );
+          }),
+        );
+
+      const settledNow = (sessionId: SessionId) =>
+        savesInOrder.withPermit(
+          Effect.gen(function* () {
+            const saved = yield* of(sessionId);
+            const inFolder = yield* keptIn(yield* folderOf(sessionId));
+            return Option.map(
+              saved,
+              (settings) =>
+                new SettingsOfSession({
+                  ...declarationsOf(fixed, inFolder).settle(settings),
+                  revision,
+                }),
             );
           }),
         );
@@ -433,6 +390,7 @@ export class Settings extends Context.Service<
       return Settings.of({
         of,
         declarations,
+        settledNow,
         save,
         open,
         answered,

@@ -190,7 +190,6 @@ const recordedTitle = (prompt: string, framed: boolean): TitleCall => ({
   ...(framed ? { framed: true } : null),
 });
 
-/** Whether a recording holding that one title call plays a call handed `prompt`. */
 const playsFor = (recorded: TitleCall, prompt: string) =>
   Exit.isSuccess(
     Effect.runSyncExit(

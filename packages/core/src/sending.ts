@@ -221,7 +221,10 @@ export class Sending extends Context.Service<
             { _tag: "Turn", turnId: last.started.id },
           );
         }
-        const { permissionMode } = yield* settingsForTurn(state, message.sessionId);
+        const {
+          settings: { permissionMode },
+          revision,
+        } = yield* settingsForTurn(state, message.sessionId);
         const taking = yield* last.started
           .saveMessage(
             {
@@ -249,7 +252,7 @@ export class Sending extends Context.Service<
           return yield* refuse(
             "permissionModeChanged",
             `The Session's Permission Mode is ${permissionMode} and its running Turn runs in ${last.started.permissionMode() ?? "a mode not known yet"}; a message can be sent into the Turn once the modes are the same, or after the Turn has ended.`,
-            { _tag: "TurnInAnotherMode", turnId: last.started.id, sessionMode: permissionMode },
+            { _tag: "TurnInAnotherMode", turnId: last.started.id, settingsRevision: revision },
           );
         }
         if (taking._tag === "saved") {
@@ -278,7 +281,7 @@ export class Sending extends Context.Service<
         if (checked.turnOpen && (yield* sendIntoRunningTurn(message, named))) {
           return undefined;
         }
-        const setTo = yield* settingsForTurn(state, message.sessionId);
+        const setTo = (yield* settingsForTurn(state, message.sessionId)).settings;
         const next = yield* nextTurnOf(state, message.sessionId, setTo, asked);
         if (next._tag === "ask") {
           return {

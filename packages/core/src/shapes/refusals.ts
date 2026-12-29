@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 import { ProjectId, SessionId, SessionItemId, TurnId } from "./ids.ts";
-import { PermissionMode } from "./settings.ts";
 
 export class AccessRefused extends Schema.TaggedError<
   AccessRefused,
@@ -50,14 +49,13 @@ export const SendRefusal = Schema.Literals([
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
 
-/**
- * What a message was refused for: the Turn that ran, also in another Permission Mode than the
- * `sessionMode` the Session was set to, the Harness Request that waited, or the stream's open
- * Background Tasks.
- */
 export const RefusedFor = Schema.Union([
   Schema.TaggedStruct("Turn", { turnId: TurnId }),
-  Schema.TaggedStruct("TurnInAnotherMode", { turnId: TurnId, sessionMode: PermissionMode }),
+  Schema.TaggedStruct("TurnInAnotherMode", {
+    turnId: TurnId,
+    /** The `revision` of the Session's settings the Turn's mode was compared with. */
+    settingsRevision: Schema.Int,
+  }),
   Schema.TaggedStruct("Request", { itemId: SessionItemId }),
   Schema.TaggedStruct("BackgroundTasks", { itemIds: Schema.Array(SessionItemId) }),
 ]);

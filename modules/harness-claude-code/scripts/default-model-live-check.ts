@@ -29,6 +29,8 @@ interface Seen {
 
 const turnLimit = Duration.minutes(3);
 
+const journeyLimit = Duration.sum(Duration.times(turnLimit, 5), Duration.minutes(5));
+
 class JourneyFailed extends Data.TaggedError("JourneyFailed")<{ readonly message: string }> {}
 
 const modelsOfATurn = Effect.fnUntraced(function* (
@@ -203,7 +205,17 @@ const program = Effect.gen(function* () {
   delete process.env["ANTHROPIC_MODEL"];
   yield* Console.log("Live check of the Model on Default, with the user's own settings…");
   const plansWritten = watchPlans();
-  const result = yield* Effect.scoped(journey());
+  const result = yield* Effect.scoped(journey()).pipe(
+    Effect.timeoutOrElse({
+      duration: journeyLimit,
+      orElse: () =>
+        Effect.fail(
+          new JourneyFailed({
+            message: `The journey did not end within ${Duration.format(journeyLimit)}.`,
+          }),
+        ),
+    }),
+  );
   const checks = yield* report(
     `Default, ${result.other}, Default, then Default on a new process twice:`,
     checksOf(result),

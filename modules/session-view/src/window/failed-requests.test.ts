@@ -2,7 +2,7 @@ import { text } from "@dm-bench/core/texts";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { SessionItemId, TurnEnd, TurnId } from "@dm-bench/core/shapes";
+import { SessionItemId, SessionSettings, TurnEnd, TurnId } from "@dm-bench/core/shapes";
 import type { PermissionMode, SendRefusal, RefusedFor } from "@dm-bench/core/shapes";
 
 import { failedRequestText, stillHolds } from "./failed-requests.ts";
@@ -27,6 +27,7 @@ const holding = ({
   turns = [],
   items = [],
   permissionMode = "askForApproval",
+  revision = 0,
 }: {
   readonly turns?: ReadonlyArray<{
     readonly id: TurnId;
@@ -35,6 +36,7 @@ const holding = ({
   }>;
   readonly items?: ReadonlyArray<{ readonly id: SessionItemId; readonly closed?: boolean }>;
   readonly permissionMode?: PermissionMode;
+  readonly revision?: number;
 }): RefusalGrounds => ({
   record: {
     turns: turns.map((held) => ({
@@ -47,7 +49,10 @@ const holding = ({
       closing: held.closed === true ? "completed" : null,
     })),
   },
-  permissionMode,
+  settings: {
+    settings: new SessionSettings({ permissionMode, plan: false }),
+    revision,
+  },
 });
 
 describe("what the session view says of a message refused for the running Turn's Permission Mode", () => {
@@ -69,41 +74,42 @@ describe("how long the session view says why a message was not sent", () => {
     it(`says ${reason} until the Window holds that the Turn it was refused for ended, also while the Window does not hold that Turn yet or holds another`, () => {
       const failed = refusedFor(reason, { _tag: "Turn", turnId: turn });
 
-      expect(stillHolds(failed, holding({}), false)).toBe(true);
-      expect(stillHolds(failed, { record: undefined, permissionMode: undefined }, false)).toBe(
-        true,
-      );
-      expect(stillHolds(failed, holding({ turns: [{ id: nextTurn }] }), false)).toBe(true);
-      expect(stillHolds(failed, holding({ turns: [{ id: turn }] }), false)).toBe(true);
+      expect(stillHolds(failed, holding({}))).toBe(true);
+      expect(stillHolds(failed, { record: undefined, settings: undefined })).toBe(true);
+      expect(stillHolds(failed, holding({ turns: [{ id: nextTurn }] }))).toBe(true);
+      expect(stillHolds(failed, holding({ turns: [{ id: turn }] }))).toBe(true);
       expect(
-        stillHolds(
-          failed,
-          holding({ turns: [{ id: turn, ended: true }, { id: nextTurn }] }),
-          false,
-        ),
+        stillHolds(failed, holding({ turns: [{ id: turn, ended: true }, { id: nextTurn }] })),
       ).toBe(false);
     });
   }
 
-  it("says a Turn runs in another Permission Mode until the Turn ended, or, once the Window held the Session set to the mode refused, until it holds the Session set to the Turn's mode", () => {
+  it("says a Turn runs in another Permission Mode until the Turn ended, or until the Window holds settings as late as those refused, or later, on the Turn's mode", () => {
     const failed = refusedFor("permissionModeChanged", {
       _tag: "TurnInAnotherMode",
       turnId: turn,
-      sessionMode: "acceptEdits",
+      settingsRevision: 4,
     });
-    const inTheTurn = (permissionMode: PermissionMode, turnMode: PermissionMode | null) =>
-      holding({ turns: [{ id: turn, permissionMode: turnMode }], permissionMode });
+    const inTheTurn = (
+      permissionMode: PermissionMode,
+      revision: number,
+      turnMode: PermissionMode | null = "askForApproval",
+    ) => holding({ turns: [{ id: turn, permissionMode: turnMode }], permissionMode, revision });
 
-    expect(stillHolds(failed, holding({}), true)).toBe(true);
-    expect(stillHolds(failed, inTheTurn("acceptEdits", "askForApproval"), true)).toBe(true);
-    expect(stillHolds(failed, inTheTurn("askForApproval", "askForApproval"), false)).toBe(true);
-    expect(stillHolds(failed, inTheTurn("askForApproval", null), true)).toBe(true);
-    expect(stillHolds(failed, inTheTurn("askForApproval", "askForApproval"), true)).toBe(false);
+    expect(stillHolds(failed, holding({ revision: 9 }))).toBe(true);
+    expect(stillHolds(failed, inTheTurn("askForApproval", 3))).toBe(true);
+    expect(stillHolds(failed, inTheTurn("acceptEdits", 4))).toBe(true);
+    expect(stillHolds(failed, inTheTurn("acceptEdits", 6))).toBe(true);
+    expect(stillHolds(failed, inTheTurn("askForApproval", 6, null))).toBe(true);
+    expect(stillHolds(failed, { ...inTheTurn("askForApproval", 6), settings: undefined })).toBe(
+      true,
+    );
+    expect(stillHolds(failed, inTheTurn("askForApproval", 4))).toBe(false);
+    expect(stillHolds(failed, inTheTurn("askForApproval", 6))).toBe(false);
     expect(
       stillHolds(
         failed,
-        holding({ turns: [{ id: turn, ended: true }], permissionMode: "acceptEdits" }),
-        false,
+        holding({ turns: [{ id: turn, ended: true }], permissionMode: "acceptEdits", revision: 3 }),
       ),
     ).toBe(false);
   });
@@ -111,11 +117,9 @@ describe("how long the session view says why a message was not sent", () => {
   it("says a request waits until the Window holds it answered, also while it does not hold it yet", () => {
     const failed = refusedFor("requestOpen", { _tag: "Request", itemId: request });
 
-    expect(stillHolds(failed, holding({}), false)).toBe(true);
-    expect(stillHolds(failed, holding({ items: [{ id: request }] }), false)).toBe(true);
-    expect(stillHolds(failed, holding({ items: [{ id: request, closed: true }] }), false)).toBe(
-      false,
-    );
+    expect(stillHolds(failed, holding({}))).toBe(true);
+    expect(stillHolds(failed, holding({ items: [{ id: request }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ items: [{ id: request, closed: true }] }))).toBe(false);
   });
 
   it("says Background Tasks run until the Window holds each of them ended", () => {
@@ -124,13 +128,9 @@ describe("how long the session view says why a message was not sent", () => {
       itemIds: [task, otherTask],
     });
 
-    expect(stillHolds(failed, holding({ items: [{ id: task, closed: true }] }), false)).toBe(true);
+    expect(stillHolds(failed, holding({ items: [{ id: task, closed: true }] }))).toBe(true);
     expect(
-      stillHolds(
-        failed,
-        holding({ items: [{ id: task, closed: true }, { id: otherTask }] }),
-        false,
-      ),
+      stillHolds(failed, holding({ items: [{ id: task, closed: true }, { id: otherTask }] })),
     ).toBe(true);
     expect(
       stillHolds(
@@ -141,20 +141,19 @@ describe("how long the session view says why a message was not sent", () => {
             { id: otherTask, closed: true },
           ],
         }),
-        false,
       ),
     ).toBe(false);
   });
 
   it("keeps saying a refusal the Host named no cause for, and every other failure", () => {
     const quiet = holding({});
-    expect(stillHolds(refusedFor("imageTooLarge", undefined), quiet, false)).toBe(true);
-    expect(stillHolds(refusedFor("hostStopping", undefined), quiet, false)).toBe(true);
+    expect(stillHolds(refusedFor("imageTooLarge", undefined), quiet)).toBe(true);
+    expect(stillHolds(refusedFor("hostStopping", undefined), quiet)).toBe(true);
     expect(
-      stillHolds({ _tag: "NotSent", why: { _tag: "NotReached", detail: "gone" } }, quiet, false),
+      stillHolds({ _tag: "NotSent", why: { _tag: "NotReached", detail: "gone" } }, quiet),
     ).toBe(true);
     expect(
-      stillHolds({ _tag: "NotStopped", why: { _tag: "NotReached", detail: "gone" } }, quiet, false),
+      stillHolds({ _tag: "NotStopped", why: { _tag: "NotReached", detail: "gone" } }, quiet),
     ).toBe(true);
   });
 });

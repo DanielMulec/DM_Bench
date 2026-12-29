@@ -17,6 +17,7 @@ import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
+import { untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
@@ -93,10 +94,13 @@ const shell: {
   refused: Array<string>;
   /** How many style elements were put into the page, which the policy refuses. */
   styleElements: number;
-  /** Whether what the Host's streams send the page waits, while the answers to requests arrive. */
-  streamsHeld: boolean;
-  /** What the Host's streams sent the page while held, each to be handed on in its order. */
-  heldStreamMessages: Array<() => void>;
+  /**
+   * What of what the Host sends the page waits while the rest arrives: what its streams send
+   * (Effect RPC's `Chunk`), or the answers to requests (`Exit`).
+   */
+  held: "Chunk" | "Exit" | undefined;
+  /** What the Host sent the page while held, each to be handed on in its order. */
+  heldMessages: Array<() => void>;
 } = {
   host: undefined,
   picks: [],
@@ -112,31 +116,34 @@ const shell: {
   throwing: [],
   refused: [],
   styleElements: 0,
-  streamsHeld: false,
-  heldStreamMessages: [],
+  held: undefined,
+  heldMessages: [],
 };
 
-/** Hands the page what the Host's streams sent it while held, in its order, and holds no more. */
-const letStreamsThrough = () => {
-  shell.streamsHeld = false;
-  for (const handOn of shell.heldStreamMessages.splice(0)) {
+/** Hands the page what the Host sent it while held, in its order, and holds no more. */
+const letThrough = () => {
+  shell.held = undefined;
+  for (const handOn of shell.heldMessages.splice(0)) {
     handOn();
   }
 };
 
 const handedOn = new WeakSet<Event>();
 
-const isStreamChunk = (message: unknown): boolean =>
-  typeof message === "object" && message !== null && "_tag" in message && message._tag === "Chunk";
+const isHeld = (message: unknown): boolean =>
+  typeof message === "object" &&
+  message !== null &&
+  "_tag" in message &&
+  message._tag === shell.held;
 
-/** Holds back what of the message is the Host's streams', and hands the rest on at once. */
+/** Holds back what of the message is `shell.held`, and hands the rest on at once. */
 const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
-  if (!shell.streamsHeld || handedOn.has(event) || typeof event.data !== "string") {
+  if (shell.held === undefined || handedOn.has(event) || typeof event.data !== "string") {
     return;
   }
   const parsed: unknown = JSON.parse(event.data);
   const messages: ReadonlyArray<unknown> = Array.isArray(parsed) ? parsed : [parsed];
-  if (!messages.some(isStreamChunk)) {
+  if (!messages.some(isHeld)) {
     return;
   }
   event.stopImmediatePropagation();
@@ -146,8 +153,8 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
       handedOn.add(again);
       socket.dispatchEvent(again);
     };
-    if (isStreamChunk(message)) {
-      shell.heldStreamMessages.push(handOn);
+    if (isHeld(message)) {
+      shell.heldMessages.push(handOn);
     } else {
       handOn();
     }
@@ -155,8 +162,8 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
 };
 
 /**
- * The page's WebSocket, on which a message of the Host's streams (Effect RPC's `Chunk`) waits
- * while `shell.streamsHeld`, so that an answer can arrive before an update the Host sent first.
+ * The page's WebSocket, on which what is `shell.held` waits, so that an answer can arrive before
+ * an update the Host sent first, or after one it sent later.
  */
 const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
   class extends Native {
@@ -262,8 +269,8 @@ afterEach(async () => {
   shell.clicking.clear();
   shell.showing = Promise.resolve();
   shell.storageBreaks = false;
-  shell.streamsHeld = false;
-  shell.heldStreamMessages = [];
+  shell.held = undefined;
+  shell.heldMessages = [];
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
   shell.picking = Promise.resolve();
@@ -682,17 +689,6 @@ const settingsTold = async (host: RunningHost, sessionId: SessionId) => {
     throw new Error("The Host told nothing of the Session's settings.");
   }
   return head.value;
-};
-
-const untilDeclared = async (host: RunningHost, sessionId: SessionId) => {
-  for (let step = 0; step < 600; step += 1) {
-    const told = await settingsTold(host, sessionId);
-    if (told.declared.options.length > 0) {
-      return told;
-    }
-    await commands.advanceClock(host.url, 100);
-  }
-  throw new Error("The Host declared no Harness Option within a minute.");
 };
 
 const turnEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
@@ -2282,6 +2278,40 @@ const bubbleOf = (id: string | undefined) =>
 const turnStateAround = (id: string | undefined) =>
   bubbleOf(id)?.closest("[data-turn]")?.getAttribute("data-state");
 
+const fullAccessWrite = "full-access-write";
+
+/** Once the page has drawn twice more, so that what it was told by then shows. */
+const afterTwoFrames = (page: Window | null) =>
+  new Promise<void>((drawn) => {
+    page?.requestAnimationFrame(() => page.requestAnimationFrame(() => drawn()));
+  });
+
+const turnRunsAtItsToolCall = (saved: SavedSession) =>
+  saved.turns.some((turn) => turn.end === null) &&
+  saved.items.some((item) => item.content._tag === "ToolCall");
+
+/**
+ * A Session whose Turn runs on Full access at its tool call, with the Window set to Ask for
+ * approval and "one more" in the box, ready to be sent.
+ */
+const turnInAnotherModeThanTheBox = async () => {
+  const opened = await sessionInWindow({ recording: fullAccessWrite });
+  const [first = ""] = await commands.recordedMessages(fullAccessWrite);
+  await sendIn(opened.window, first);
+  await opened.playUntil(turnRunsAtItsToolCall);
+  await pickIn(
+    opened.window,
+    permissionModeIn(opened.window),
+    text("session.permissionMode.askForApproval"),
+  );
+  await messageBoxIn(opened.window).fill("one more");
+  await expect
+    .element(permissionModeIn(opened.window))
+    .toHaveAccessibleName(modePicked("askForApproval"));
+  await expect.element(sendButtonIn(opened.window)).toBeEnabled();
+  return opened;
+};
+
 describe("a message sent into a running Turn", () => {
   it("sends while a Turn runs and shows the message at once as a bubble where it was sent; one Turn answers both, and once it folds its work the bubble stays in sight", async () => {
     const { all, host, playUntil, rows, sessionId, window } = await sessionInWindow({
@@ -2375,21 +2405,7 @@ describe("a message sent into a running Turn", () => {
   });
 
   it("takes back why a message sent into the Turn in another Permission Mode was not sent once that Turn has ended, and keeps the message in the box", async () => {
-    const { host, playUntil, sessionId, window } = await sessionInWindow({
-      recording: "full-access-write",
-    });
-    const [first = ""] = await commands.recordedMessages("full-access-write");
-    await sendIn(window, first);
-    await playUntil(
-      (saved) =>
-        saved.turns.some((turn) => turn.end === null) &&
-        saved.items.some((item) => item.content._tag === "ToolCall"),
-    );
-    await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
-    await expect
-      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
-      .toBe("askForApproval");
-    await messageBoxIn(window).fill("one more");
+    const { playUntil, window } = await turnInAnotherModeThanTheBox();
     await userEvent.keyboard("{Enter}");
     await expect
       .element(window.getByRole("alert"))
@@ -2404,21 +2420,7 @@ describe("a message sent into a running Turn", () => {
   });
 
   it("takes back why a message sent into the Turn in another Permission Mode was not sent once another Client sets the Session to the Turn's mode again, while the Turn runs on", async () => {
-    const { host, playUntil, sessionId, window } = await sessionInWindow({
-      recording: "full-access-write",
-    });
-    const [first = ""] = await commands.recordedMessages("full-access-write");
-    await sendIn(window, first);
-    await playUntil(
-      (saved) =>
-        saved.turns.some((turn) => turn.end === null) &&
-        saved.items.some((item) => item.content._tag === "ToolCall"),
-    );
-    await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
-    await expect
-      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
-      .toBe("askForApproval");
-    await messageBoxIn(window).fill("one more");
+    const { host, sessionId, window } = await turnInAnotherModeThanTheBox();
     await userEvent.keyboard("{Enter}");
     await expect
       .element(window.getByRole("alert"))
@@ -2433,6 +2435,61 @@ describe("a message sent into a running Turn", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("one more");
   });
 
+  it("keeps why a message sent into the Turn was not sent when the other Permission Mode it was refused for reaches the Window after the refusal, until the Session is on the Turn's mode again", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: fullAccessWrite,
+    });
+    const [first = ""] = await commands.recordedMessages(fullAccessWrite);
+    await sendIn(window, first);
+    await playUntil(turnRunsAtItsToolCall);
+    shell.held = "Chunk";
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), permissionMode: "askForApproval" }),
+    );
+    await messageBoxIn(window).fill("one more");
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.permissionModeChanged"));
+    letThrough();
+    await expect
+      .element(permissionModeIn(window))
+      .toHaveAccessibleName(modePicked("askForApproval"));
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.permissionModeChanged"));
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), permissionMode: "fullAccess" }),
+    );
+
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    expect((await savedSession(host, sessionId()))?.turns[0]?.end).toBeNull();
+  });
+
+  it("says nothing of a message refused for the Turn's other Permission Mode when another Client set the Session to the Turn's mode again before the refusal reached the Window", async () => {
+    const { host, sessionId, view, window } = await turnInAnotherModeThanTheBox();
+    shell.held = "Exit";
+    await userEvent.keyboard("{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => shell.heldMessages.length).toBeGreaterThan(0);
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), permissionMode: "fullAccess" }),
+    );
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
+
+    letThrough();
+
+    await expect.element(messageBoxIn(window)).toHaveValue("one more");
+    await afterTwoFrames(view());
+    expect(window.getByRole("alert").query()).toBeNull();
+    const saved = await savedSession(host, sessionId());
+    expect(userMessagesIn(saved)).toHaveLength(1);
+    expect(saved?.turns[0]?.end).toBeNull();
+  });
+
   it("keeps why a message was not sent while the request it was refused for waits, also when the refusal arrives before the request, and takes it back once another Client answered it", async () => {
     const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: permissionAllowed,
@@ -2441,7 +2498,7 @@ describe("a message sent into a running Turn", () => {
     await sendIn(window, first);
     await playUntil((saved) => saved.turns.some((turn) => turn.end === null));
     await expect.element(stopButtonIn(window)).toBeVisible();
-    shell.streamsHeld = true;
+    shell.held = "Chunk";
     const waiting = await playUntil((saved) =>
       saved.items.some((item) => item.content._tag === "HarnessRequest" && item.closing === null),
     );
@@ -2453,7 +2510,7 @@ describe("a message sent into a running Turn", () => {
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.refused.requestOpen"));
     expect(requestCardIn(window).query()).toBeNull();
-    letStreamsThrough();
+    letThrough();
     await expect.element(requestCardIn(window)).toBeVisible();
     await expect
       .element(window.getByRole("alert"))
@@ -2479,7 +2536,7 @@ describe("a message sent into a running Turn", () => {
     await sendIn(window, first);
     await playUntil(allTurnsEnded);
     await expect.element(stopButtonIn(window)).not.toBeInTheDocument();
-    shell.streamsHeld = true;
+    shell.held = "Chunk";
     await askHost(host, (client) =>
       client.SendMessage({
         sessionId: sessionId(),
@@ -2493,7 +2550,7 @@ describe("a message sent into a running Turn", () => {
     await expect
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.refused.slashCommandWhileTurnRuns"));
-    letStreamsThrough();
+    letThrough();
     await expect.element(stopButtonIn(window)).toBeVisible();
     await expect
       .element(window.getByRole("alert"))

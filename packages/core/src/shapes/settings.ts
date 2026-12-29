@@ -95,6 +95,11 @@ export class SettingsOfSession extends Schema.Class<
 >("SettingsOfSession")({
   settings: SessionSettings,
   declared: HarnessDeclarations,
+  /**
+   * How many changes of what Sessions are set to and of what the Harness declares the Host had
+   * told in its run as it read these; a later read is never lower.
+   */
+  revision: Schema.Int,
 }) {}
 
 /**
