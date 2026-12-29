@@ -11,6 +11,7 @@ import type {
   HarnessStream,
   HostModule,
   StreamInput,
+  TurnSettings,
   TurnStart,
 } from "@dm-bench/core/host";
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from "effect";
@@ -20,6 +21,7 @@ import type { AgentSdk } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
+import { ConversationFile, PlacesAfterOutside } from "./outside-turns.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import { promptOf } from "./prompt.ts";
@@ -97,6 +99,7 @@ const reportsOf = (
   start: TurnStart,
   inputs: Stream.Stream<StreamInput>,
   claudeCode: RunningProcess,
+  conversation: ConversationFile,
 ): Stream.Stream<HarnessReport> =>
   Stream.suspend(() => {
     const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
@@ -256,6 +259,7 @@ const reportsOf = (
           timeWait,
           harnessTurnBegan: () => waiting.answerAgain(),
           modeSeen: (mode) => claudeCode.modeSeen(mode),
+          seen: (message) => conversation.seen(message),
           unread: () => unreadStart.unread,
           queryOver: Effect.suspend(() => {
             unreadStart.queryEnding();
@@ -279,16 +283,50 @@ const reportsOf = (
 // A new Permission Mode takes a new process, as in T3 Code and Orca (#93,
 // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4525-4534`,
 // `references/orca/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
+const takesTurnOf =
+  (
+    start: TurnStart,
+    claudeCode: RunningProcess,
+    conversation: ConversationFile,
+    places: PlacesAfterOutside,
+  ) =>
+  (next: TurnSettings): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      const tasksRun = claudeCode.runsTasks();
+      const takes =
+        next.permissionMode === start.permissionMode &&
+        (yield* claudeCode.takesNextTurn(next.picks));
+      if (tasksRun && !takes) {
+        return false;
+      }
+      // A process whose conversation went on outside is replaced, and kept while a Background Task
+      // runs on it, as in T3 Code (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16319-16360`).
+      const outside = yield* conversation.wentOnOutside;
+      if (outside._tag === "WentOn" && !tasksRun) {
+        places.note(outside);
+        return false;
+      }
+      if (outside._tag === "WentOn") {
+        yield* Effect.logWarning(
+          "Claude Code's conversation went on outside DM Bench; its process is kept for a Background Task, and takes the Turn without what was said there.",
+          { conversation: outside.conversationId },
+        );
+      }
+      if (takes) {
+        places.forget(conversation.conversationId);
+      }
+      return takes;
+    });
+
 const runTurn =
-  (sdk: AgentSdk) =>
-  (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
+  (sdk: AgentSdk, folders: ClaudeCodeFolders, places: PlacesAfterOutside) =>
+  (asStarted: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
+    const start = places.take(asStarted);
     const claudeCode = new RunningProcess(start.picks, modeOptions(start).permissionMode);
+    const conversation = new ConversationFile(folders, start.workingFolder);
     return {
-      takesTurn: (next) =>
-        next.permissionMode === start.permissionMode
-          ? claudeCode.takesNextTurn(next.picks)
-          : Effect.succeed(false),
-      reports: reportsOf(sdk, start, inputs, claudeCode),
+      takesTurn: takesTurnOf(start, claudeCode, conversation, places),
+      reports: reportsOf(sdk, start, inputs, claudeCode, conversation),
     };
   };
 
@@ -315,8 +353,8 @@ export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
   readonly sdk?: AgentSdk;
   /**
-   * Where Claude Code keeps its file, in which the adapter records Project Trust: by the Host's
-   * home folder and `CLAUDE_CONFIG_DIR` unless named.
+   * Where Claude Code keeps its file, in which the adapter records Project Trust, and its
+   * conversations' files: by the Host's home folder and `CLAUDE_CONFIG_DIR` unless named.
    */
   readonly folders?: ClaudeCodeFolders;
 }
@@ -325,6 +363,7 @@ export interface ClaudeCodeOptions {
 export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule => {
   const harnessAdapter = (host: AdapterHost): HarnessAdapter => {
     const sdk = refreshingWhenMissing(options.sdk ?? agentSdkOn(host), host);
+    const folders = options.folders ?? hostFolders;
     return {
       name: harnessName,
       // Claude Code takes a message handed in while it works at its next step, into its turn (#48).
@@ -335,12 +374,12 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
       permissionModes,
       plan: true,
       askDeclarations: askDeclarations(sdk),
-      runTurn: runTurn(sdk),
+      runTurn: runTurn(sdk, folders, new PlacesAfterOutside()),
       makeTitle: makeTitle(sdk),
       nameConversation: nameConversation(sdk),
       // A running query takes a name at any time, also while a turn runs (#91).
       namesOnStream: true,
-      recordTrust: trustRecorder(options.folders ?? hostFolders),
+      recordTrust: trustRecorder(folders),
     };
   };
   return { id: "claude-code", harnessAdapter };

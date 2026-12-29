@@ -161,6 +161,8 @@ export interface TurnControls {
   readonly harnessTurnBegan: () => void;
   /** Takes the mode Claude Code says it is in, as a turn starts and when it changes. */
   readonly modeSeen: (mode: ReportedMode) => void;
+  /** Takes each message Claude Code delivers, as it is read. */
+  readonly seen: (message: SDKMessage) => void;
   /** Whether Claude Code has not read the message of the Turn that `StartTurn` began last. */
   readonly unread: () => boolean;
   /**
@@ -179,6 +181,7 @@ const claudeCodeQuery = (
     harnessTurnBegan,
     modeSeen,
     opened,
+    seen,
     started,
     stops,
     timeWait,
@@ -238,6 +241,7 @@ const claudeCodeQuery = (
           return !refusing;
         }),
         Stream.tap((message) => {
+          seen(message);
           const reported = decodeModeReport(message);
           if (Option.isSome(reported)) {
             modeSeen(reported.value.permissionMode);

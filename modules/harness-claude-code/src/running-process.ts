@@ -90,6 +90,11 @@ export class RunningProcess {
     this.#tasksRun = tasksRun;
   }
 
+  /** Whether a Background Task runs on the process now. */
+  runsTasks(): boolean {
+    return this.#tasksRun();
+  }
+
   /** Notes the mode Claude Code says it is in, as a turn starts and when it changes. */
   modeSeen(mode: ReportedMode): void {
     this.#runsWith = { ...this.#runsWith, mode };

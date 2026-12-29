@@ -61,6 +61,11 @@ import {
   modelChecks,
   thinkingLevelChecks,
 } from "./live-checks/model-change.ts";
+import {
+  liveOutsideTurn,
+  outsideTurnChecks,
+  outsideTurnHeading,
+} from "./live-checks/outside-turn.ts";
 import { warmChecks } from "./live-checks/warm.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
 import {
@@ -112,6 +117,7 @@ const program = Effect.gen(function* () {
   );
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
+  const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk));
   const titleEntries: Array<Entry> = [];
   const listed: ListedNames = {};
   const titled = yield* Effect.scoped(
@@ -201,6 +207,7 @@ const program = Effect.gen(function* () {
       "Claude Code's process between the Turns of a Session, idle for three minutes, then ended from outside:",
       warmChecks(warm),
     )),
+    ...(yield* report(outsideTurnHeading, outsideTurnChecks(wentOnOutside))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
     ...(yield* report("A Turn the user stopped:", stoppedTurnChecks(stoppedTurn))),
     ...(yield* report(
@@ -293,6 +300,7 @@ const program = Effect.gen(function* () {
   for (const left of [
     ...twoTurns.leftAfterStop,
     ...warm.leftAfterStop,
+    ...wentOnOutside.result.leftAfterStop,
     ...stopped.leftAfterStop,
     ...stoppedTurn.leftAfterStop,
     ...allowed.leftAfterStop,
