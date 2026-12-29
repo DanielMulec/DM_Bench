@@ -24,9 +24,9 @@ export class SessionNotFound extends Schema.TaggedError<
 }) {}
 
 /**
- * Why a message was not taken: `turnRunning` only where a Turn takes no message, `itemIdInvalid`
- * for an id that is no UUID, `imageTypeNotTaken` for an image no longer of its stored type, and
- * `backgroundTasksRunning` where new settings would end the stream of an open Background Task.
+ * Why a message was not taken: `turnRunning` only where a Turn takes no message, `imageTypeNotTaken`
+ * for an image no longer of its stored type, `backgroundTasksRunning` for a stream that cannot take
+ * the Turn while a Background Task of it is open, and `hostStopping` once the Host stops.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",

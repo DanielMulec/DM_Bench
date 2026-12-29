@@ -17,7 +17,10 @@ export interface SendingState {
   readonly settings: Settings["Service"];
   readonly snapshots: Snapshots["Service"];
   readonly images: StoredImages["Service"];
-  /** The open streams, title calls, name writes and deletes, in a scope the Host's stop closes. */
+  /**
+   * The open streams, the idle sweep, the asks whether a stream takes the next Turn, title calls,
+   * name writes and deletes, in a scope the Host's stop closes.
+   */
   readonly running: FiberSet.FiberSet<void>;
   /**
    * The permit that orders the Sessions' messages, stops, answers and changes of what they are set

@@ -26,7 +26,8 @@ export type NextTurn =
   | { readonly _tag: "take"; readonly stream: OpenStream }
   | { readonly _tag: "new" };
 
-const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
+/** Whether two Sessions' picks of the Harness Options are the same, in whatever order. */
+export const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };

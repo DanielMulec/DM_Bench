@@ -33,7 +33,8 @@ import {
   SessionItemId,
   thinkingLevelOption,
 } from "./shapes.ts";
-import type { Capability, OptionPicks, SessionRow, WholeSession } from "./shapes.ts";
+import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
+import { samePicks } from "./sending/next-turn.ts";
 import { settingsOf, untilDeclared } from "./test-support/settings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -105,10 +106,6 @@ const answered = (message: TurnStart["message"]): Step => ({
   ends: false,
 });
 
-const samePicks = (a: OptionPicks, b: OptionPicks): boolean =>
-  Object.keys(a).length === Object.keys(b).length &&
-  Object.entries(a).every(([option, value]) => b[option] === value);
-
 /** The Model and thinking level the stand-in declares, beside Default. */
 const declared: HarnessAnswer = {
   slashCommands: [],
@@ -136,6 +133,7 @@ const taskingHarness = Effect.fnUntraced(function* (
   const noted: Array<string> = [];
   const startedIn: Array<string> = [];
   const starts: Array<TurnStart> = [];
+  const asked: Array<TurnSettings> = [];
   const control = yield* Queue.unbounded<Control>();
   let task = SessionItemId.make(randomUUID());
   let second = SessionItemId.make(randomUUID());
@@ -248,15 +246,20 @@ const taskingHarness = Effect.fnUntraced(function* (
   const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
     reports: reportsOf(start, inputs),
     takesTurn: (next: TurnSettings) =>
-      takes?.(next) ??
-      Effect.sync(
-        () => next.permissionMode === start.permissionMode && samePicks(next.picks, start.picks),
+      Effect.andThen(
+        Effect.sync(() => asked.push(next)),
+        takes?.(next) ??
+          Effect.sync(
+            () =>
+              next.permissionMode === start.permissionMode && samePicks(next.picks, start.picks),
+          ),
       ),
   });
   return {
     noted,
     startedIn,
     starts,
+    asked,
     control,
     task: () => task,
     second: () => second,
@@ -591,6 +594,42 @@ describe("Background Tasks behind the Host's connection", () => {
           after.items.find((item) => item.id === itemId)?.turnId,
           after.turns[1]?.id,
         );
+      }),
+  );
+
+  it.effect(
+    "a stop of every Background Task while a message waits for its stream's no is not held up, and the message then opens a new stream",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = yield* taskingHarness(withTasks, () => Queue.take(answers));
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        const first = yield* until(client, sessionId, ended(1));
+        const task = present(taskOf(first)).id;
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const itemId = SessionItemId.make(randomUUID());
+        const sending = yield* Effect.forkChild(
+          client.SendMessage({ sessionId, itemId, text: "Go on." }),
+        );
+        yield* until(client, sessionId, () => harness.asked.length === 1);
+        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
+        const stillAsking = sending.pollUnsafe() === undefined;
+        yield* Queue.offer(answers, false);
+        yield* Fiber.join(sending);
+        const whole = yield* until(client, sessionId, ended(2));
+
+        assert.isTrue(stillAsking);
+        assert.strictEqual(closingOf(whole, task), "interrupted");
+        assert.strictEqual(
+          whole.items.find((item) => item.id === itemId)?.turnId,
+          whole.turns[1]?.id,
+        );
+        assert.deepStrictEqual(harness.startedIn, ["fullAccess", "askForApproval"]);
+        assert.strictEqual(harness.noted.filter((noted) => noted === "ended").length, 1);
       }),
   );
 

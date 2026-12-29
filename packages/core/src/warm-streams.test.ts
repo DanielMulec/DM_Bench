@@ -17,6 +17,8 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 
 import { connectToHost } from "./client/connection.ts";
 import { hostImagesOf } from "./client/images.ts";
@@ -43,6 +45,7 @@ import {
   SessionItemId,
 } from "./shapes.ts";
 import type { SessionId, TurnEndReason, WholeSession } from "./shapes.ts";
+import { filesFolderName } from "./stored-images.ts";
 import { untilDeclared } from "./test-support/settings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -690,6 +693,37 @@ describe("a Session's stream between its Turns", () => {
         yield* stopHost;
 
         assert.isTrue(stillAsking);
+      }),
+  );
+
+  it.effect(
+    "a message whose image is removed while its stream is asked is refused, and nothing is saved",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = warmHarness(Duration.zero, () => Queue.take(answers));
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, host, stopHost } = yield* hostOfItsOwn(harness, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const image = yield* hostImagesOf({ url: host.url, access }).store(png());
+        const itemId = SessionItemId.make(randomUUID());
+        const sending = yield* Effect.forkChild(
+          Effect.exit(client.SendMessage({ sessionId, itemId, text: "Look.", images: [image.id] })),
+        );
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        rmSync(join(dataFolder, filesFolderName, image.id));
+        yield* Queue.offer(answers, true);
+        const sent = yield* Fiber.join(sending);
+        const whole = yield* wholeOf(client, sessionId);
+        yield* stopHost;
+
+        assert.strictEqual(refusalOf(sent), "imageNotFound");
+        assert.isUndefined(whole.items.find((item) => item.id === itemId));
+        assert.strictEqual(whole.turns.length, 1);
+        assert.deepStrictEqual(harness.seen.inputs, []);
       }),
   );
 
