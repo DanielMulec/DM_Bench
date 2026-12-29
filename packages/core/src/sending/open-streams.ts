@@ -16,6 +16,7 @@ import type { SessionId, SessionItemId } from "../shapes.ts";
 import { approvesPlan } from "../turn-items.ts";
 import type { StartedTurn } from "../turns.ts";
 import { handedToTheAdapter, provablyUnread, reportedUnread } from "./hand-over.ts";
+import { takeTheMode } from "./taken-mode.ts";
 import {
   noteHolder,
   opensARequestOfAnEndedTask,
@@ -69,6 +70,11 @@ export interface StreamTurn {
    * Harness reports before it takes the message is that Turn's, and is passed over.
    */
   overtook: boolean;
+  /**
+   * The plan approval whose Permission Mode the Turn waits for the Harness to take, while its mode
+   * is not known; null for none.
+   */
+  pendingModeRequest: SessionItemId | null;
   handOver: HandOver;
 }
 
@@ -138,7 +144,9 @@ const isOver = (stream: StreamState): boolean =>
   stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
 
 /** Reports `take` takes by themselves, apart from the Turn's own. */
-type Aside = { readonly _tag: "ConversationNamed" | "MessageNeverRead" | "PermissionModeTaken" };
+type NonTurnReport = {
+  readonly _tag: "ConversationNamed" | "MessageNeverRead" | "PermissionModeTaken";
+};
 
 const passedOver = (report: HarnessReport) =>
   Effect.logWarning(
@@ -311,7 +319,7 @@ export const runStream = (
         : Effect.andThen(taken, whileTaking(stamp));
     };
     const takeOfTurn = (
-      report: Exclude<HarnessReport, DeclarationReport | NameAnswer | Aside>,
+      report: Exclude<HarnessReport, DeclarationReport | NameAnswer | NonTurnReport>,
     ): Effect.Effect<void> => {
       const { turn } = stream;
       if (!turnRuns(stream) || report._tag === "StreamHeld" || report._tag === "TurnStarted") {
@@ -380,14 +388,9 @@ export const runStream = (
           return run.declared(report);
         case "ConversationNamed":
           return run.named(report.name);
-        // A report late for an ended Turn, or for the Turn before the running one, is passed over (#94).
         case "PermissionModeTaken":
           return whileTaking(
-            Effect.suspend(() =>
-              turnRuns(stream) && stream.turn.started.permissionMode() === null
-                ? stream.turn.started.runsIn(report.permissionMode)
-                : passedOver(report),
-            ),
+            Effect.suspend(() => takeTheMode(stream.turn, turnRuns(stream), report, passedOver)),
           );
         case "MessageNeverRead":
           return whileTaking(

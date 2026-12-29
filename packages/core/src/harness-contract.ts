@@ -328,11 +328,12 @@ interface MessageNeverRead {
 }
 
 /**
- * The Harness runs on in this Permission Mode, which it took for an approved plan (`AnswerRequest`).
- * It is not reported when the Harness did not take the mode, which DM Bench then holds unknown.
+ * The Harness runs on in this Permission Mode, which it took for the approved plan of `request`
+ * (`AnswerRequest`). It is not reported when the Harness did not take it; DM Bench holds it unknown.
  */
 interface PermissionModeTaken {
   readonly _tag: "PermissionModeTaken";
+  readonly request: SessionItemId;
   readonly permissionMode: PermissionMode;
 }
 

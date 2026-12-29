@@ -10,8 +10,7 @@ import type { StartedQuery } from "./turn-query.ts";
 /** How long Claude Code is given for each setting of a next Turn, and of an approved plan. */
 export const settingsChangeLimit = Duration.seconds(5);
 
-/** A call on the running query, within `settingsChangeLimit`. */
-export const setWithinTheLimit = <E>(
+const setWithinTheLimit = <E>(
   started: Deferred.Deferred<StartedQuery>,
   call: (running: StartedQuery) => Effect.Effect<void, E>,
 ) => Deferred.await(started).pipe(Effect.flatMap(call), Effect.timeoutOption(settingsChangeLimit));
@@ -71,6 +70,7 @@ export class RunningProcess {
   readonly #startedWithModel: string | undefined;
   #runsWith: RunsWith;
   #tasksRun: () => boolean = () => false;
+  #approvingMode = 0;
 
   /** `picks` and `mode` are those of the Turn that starts the process. */
   constructor(picks: OptionPicks, mode: ReportedMode) {
@@ -100,6 +100,9 @@ export class RunningProcess {
   /** Whether the process takes a next Turn with `picks`, its Permission Mode aside. */
   takesNextTurn(picks: OptionPicks): Effect.Effect<boolean> {
     return Effect.suspend(() => {
+      if (this.#approvingMode > 0) {
+        return Effect.succeed(false);
+      }
       const next = pickedOptions(picks);
       const runsWith = this.#runsWith;
       if (
@@ -151,6 +154,49 @@ export class RunningProcess {
         ),
       Effect.succeed(taken),
     );
+  }
+
+  // After the limit, or on a refusal, an approved plan is allowed all the same, in the mode Claude
+  // Code leaves its plan mode for, which asks at least as much as the Session's (#46).
+  /**
+   * Sets `mode` for an approved plan within `settingsChangeLimit`, and says whether Claude Code took
+   * it. While it is in flight, the process's mode is unknown and it takes no next Turn.
+   */
+  setApprovedMode(mode: SettableMode): Effect.Effect<boolean> {
+    return Effect.suspend(() => {
+      const before = this.#runsWith.mode;
+      this.#approvingMode += 1;
+      this.#note("mode", unknownOnTheProcess);
+      return setWithinTheLimit(this.started, (running) => running.setPermissionMode(mode)).pipe(
+        Effect.flatMap((set) => {
+          if (Option.isNone(set)) {
+            return Effect.as(
+              Effect.logWarning("Claude Code did not set the mode for the approved plan in time."),
+              false,
+            );
+          }
+          this.#note("mode", mode);
+          return Effect.succeed(true);
+        }),
+        Effect.catch((error) => {
+          if (this.#runsWith.mode === unknownOnTheProcess) {
+            this.#note("mode", before);
+          }
+          return Effect.as(
+            Effect.logWarning(
+              "Claude Code did not take the Permission Mode for the approved plan.",
+              error.message,
+            ),
+            false,
+          );
+        }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            this.#approvingMode -= 1;
+          }),
+        ),
+      );
+    });
   }
 
   #set(setting: Setting): Effect.Effect<SettingsOfNextTurn> {

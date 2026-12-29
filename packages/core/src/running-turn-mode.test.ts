@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Queue } from "effect";
+import { Effect, Logger, Queue } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { HostClient } from "./client/connection.ts";
@@ -8,9 +8,11 @@ import type { SessionId, WholeSession } from "./shapes.ts";
 import {
   hostWith,
   connect,
+  latePlanRequestId,
   newSession,
   planRequestId,
   presentsAPlan,
+  presentsAPlanTakenLate,
   send,
   untilEnded,
   untilTurns,
@@ -18,6 +20,13 @@ import {
   wholeOf,
   worksOn,
 } from "./test-support/warm-streams.ts";
+
+const logged: Array<string> = [];
+const keepLogged = Logger.make(({ message }) => {
+  const parts: ReadonlyArray<unknown> = Array.isArray(message) ? message : [message];
+  logged.push(parts.map((part) => JSON.stringify(part)).join(" "));
+});
+const keepingTheLog = Logger.layer([keepLogged], { mergeWithExisting: true });
 
 const turnRuns = (whole: WholeSession) => whole.turns.some((turn) => turn.end === null);
 
@@ -140,5 +149,68 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         );
         assert.strictEqual(fixture.seen.opened, 1);
       }),
+  );
+
+  it.effect(
+    "a report that the Harness took the mode of a plan approved in the Turn before, late for a Turn the Harness started in a mode not known, leaves that Turn's mode not known",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, presentsAPlanTakenLate);
+        yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === latePlanRequestId && item.closing === null),
+        );
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        yield* client.AnswerRequest({
+          sessionId,
+          itemId: latePlanRequestId,
+          answer: new Approve({}),
+        });
+        const approved = yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
+        );
+        yield* Queue.offerAll(fixture.control, ["endsItsTurn", "startsATurn"]);
+        yield* until(client, sessionId, (whole) => whole.turns.length === 2 && turnRuns(whole));
+        yield* Queue.offerAll(fixture.control, ["takesAskForApproval", "endsItsTurn"]);
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        assert.isNull(approved.turns[0]?.permissionMode);
+        assert.isNotNull(whole.turns[1]?.harnessStarted ?? null);
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.permissionMode),
+          [null, null],
+        );
+        assert.strictEqual(fixture.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a plan approved in the Permission Mode its Turn runs in keeps the Turn's mode, and the Harness's report that it took the mode is not passed over",
+    () =>
+      Effect.gen(function* () {
+        logged.length = 0;
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, presentsAPlan);
+        yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === planRequestId && item.closing === null),
+        );
+
+        yield* client.AnswerRequest({ sessionId, itemId: planRequestId, answer: new Approve({}) });
+        const approved = yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === planRequestId && item.closing !== null),
+        );
+        yield* Queue.offer(fixture.control, "endsItsTurn");
+        const whole = yield* untilEnded(client, sessionId, 1);
+
+        assert.isTrue(turnRuns(approved));
+        assert.strictEqual(approved.turns[0]?.permissionMode, "fullAccess");
+        assert.strictEqual(whole.turns[0]?.permissionMode, "fullAccess");
+        assert.isFalse(logged.some((line) => line.includes("passed over")));
+      }).pipe(Effect.provide(keepingTheLog)),
   );
 });

@@ -13,7 +13,6 @@ import type {
   StreamInput,
   TurnStart,
 } from "@dm-bench/core/host";
-import type { PermissionMode } from "@dm-bench/core/shapes";
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from "effect";
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
@@ -25,7 +24,7 @@ import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
-import { RunningProcess, setWithinTheLimit } from "./running-process.ts";
+import { RunningProcess } from "./running-process.ts";
 import { makeTitle } from "./title-call.ts";
 import { Translation } from "./translation.ts";
 import { claudeCodeTurn } from "./turn-query.ts";
@@ -220,18 +219,19 @@ const reportsOf = (
                 const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
                 if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
                   // After a Stop meanwhile, no mode is reported for a Turn that ended (#94).
-                  const answerInPermissionMode = tookTheApprovedMode(started, input).pipe(
-                    Effect.tap((taken) =>
-                      taken && waiting.takes(input.request, input.answer)
-                        ? Effect.sync(() =>
-                            report([
-                              { _tag: "PermissionModeTaken", permissionMode: input.permissionMode },
-                            ]),
-                          )
-                        : Effect.void,
-                    ),
-                    Effect.andThen(answer),
-                  );
+                  const { permissionMode, request } = input;
+                  const answerInPermissionMode = claudeCode
+                    .setApprovedMode(claudeCodeMode(permissionMode))
+                    .pipe(
+                      Effect.tap((taken) =>
+                        taken && waiting.takes(request, input.answer)
+                          ? Effect.sync(() =>
+                              report([{ _tag: "PermissionModeTaken", request, permissionMode }]),
+                            )
+                          : Effect.void,
+                      ),
+                      Effect.andThen(answer),
+                    );
                   return Effect.forkScoped(answerInPermissionMode).pipe(Effect.asVoid);
                 }
                 return answer;
@@ -310,34 +310,6 @@ const stopTaskWithinTheLimit = (
           Effect.logWarning("Claude Code did not stop the task.", taskId, error.message),
         ),
       );
-
-// After the limit, or on a refusal, an approved plan is allowed all the same, in the mode Claude
-// Code leaves its plan mode for, which asks at least as much as the Session's (#46).
-const tookTheApprovedMode = (
-  started: Deferred.Deferred<StartedQuery>,
-  approved: { readonly permissionMode: PermissionMode },
-): Effect.Effect<boolean> =>
-  setWithinTheLimit(started, (running) =>
-    running.setPermissionMode(claudeCodeMode(approved.permissionMode)),
-  ).pipe(
-    Effect.flatMap((set) =>
-      Option.isSome(set)
-        ? Effect.succeed(true)
-        : Effect.as(
-            Effect.logWarning("Claude Code did not set the mode for the approved plan in time."),
-            false,
-          ),
-    ),
-    Effect.catch((error) =>
-      Effect.as(
-        Effect.logWarning(
-          "Claude Code did not take the Permission Mode for the approved plan.",
-          error.message,
-        ),
-        false,
-      ),
-    ),
-  );
 
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */

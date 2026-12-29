@@ -1,12 +1,17 @@
 import type { ItemReported } from "./harness-contract.ts";
 import type { ItemWrite } from "./session-records/changes.ts";
-import type { SessionItemId } from "./shapes.ts";
+import type { HarnessRequest, ItemContent, PlanApproval, SessionItemId } from "./shapes.ts";
+
+/** Whether a Session Item's content is the Harness Request of a plan's approval. */
+export const isPlanApproval = (
+  content: ItemContent,
+): content is HarnessRequest & { readonly request: PlanApproval } =>
+  content._tag === "HarnessRequest" && content.request._tag === "PlanApproval";
 
 /** Whether the Harness reports a plan approval closed with the user's Approve. */
 export const approvesPlan = (report: ItemReported): boolean =>
   report.closing === "completed" &&
-  report.content._tag === "HarnessRequest" &&
-  report.content.request._tag === "PlanApproval" &&
+  isPlanApproval(report.content) &&
   report.content.request.answer?._tag === "Approve";
 
 export const isUntakenBut = (kept: ReadonlySet<SessionItemId>) => (item: ItemWrite) =>

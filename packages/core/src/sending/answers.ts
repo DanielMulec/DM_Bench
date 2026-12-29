@@ -12,6 +12,7 @@ import type {
   SessionItem,
   SessionItemId,
 } from "../shapes.ts";
+import { isPlanApproval } from "../turn-items.ts";
 import { refuseAnswer } from "./refusals.ts";
 import { settledSettings } from "./settings-change.ts";
 import { turnRuns } from "./open-streams.ts";
@@ -115,7 +116,7 @@ const waitingStream = (
 
 // Until the Harness takes an approved plan's mode, the running Turn's mode is not known, unless it
 // is the mode the Turn ran in: a Claude Code that does not take it asks at least as much (#46). A
-// subagent's plan is of the Turn that started its Background Task, not of the running one (#94).
+// subagent's plan too, as its mode is the process's (#94).
 const approvesInAnotherMode = (
   found: Option.Option<SessionItem>,
   answer: RequestAnswer,
@@ -124,9 +125,8 @@ const approvesInAnotherMode = (
 ): boolean =>
   answer._tag === "Approve" &&
   Option.isSome(found) &&
-  found.value.content._tag === "HarnessRequest" &&
-  found.value.content.request._tag === "PlanApproval" &&
-  found.value.turnId === stream.turn.started.id &&
+  isPlanApproval(found.value.content) &&
+  turnRuns(stream) &&
   stream.turn.started.permissionMode() !== permissionMode;
 
 const handAnswer = Effect.fnUntraced(function* (
@@ -150,6 +150,7 @@ const handAnswer = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       stream.answered.add(itemId);
       if (approvesInAnotherMode(found, answer, permissionMode, stream)) {
+        stream.turn.pendingModeRequest = itemId;
         yield* stream.turn.started.runsIn(null);
       }
       yield* Queue.offer(stream.inputs, {

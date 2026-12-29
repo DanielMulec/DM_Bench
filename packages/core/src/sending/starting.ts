@@ -105,6 +105,7 @@ const recordTurn = (
       stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
       overtook: false,
+      pendingModeRequest: null,
       handOver: noHandOver,
     }),
   );

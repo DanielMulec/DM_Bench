@@ -10,7 +10,6 @@ import type {
   SessionItem,
   SessionItemId,
   SettingsChange,
-  Turn,
 } from "@dm-bench/core/shapes";
 import { heldBackCommandOf, listedInTheMenu, startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
@@ -30,14 +29,9 @@ import {
   turnRunning,
   waitingRequests,
 } from "../client.ts";
-import type {
-  ConnectionFailure,
-  NotAnswered,
-  NotChanged,
-  NotSent,
-  PanelOpening,
-  ShownEntry,
-} from "../client.ts";
+import type { ConnectionFailure, PanelOpening, ShownEntry } from "../client.ts";
+import { failedRequestText, notSent } from "./failed-requests.ts";
+import type { FailedRequest } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
 import { BackgroundDock } from "./background-dock.tsx";
@@ -75,53 +69,6 @@ const Entry = ({
   ) : (
     <TurnView shown={entry} harness={harness} actions={actions} onShowChanges={onShowChanges} />
   );
-
-/** A Client Request of the message box or of a request card that was not carried out, and why. */
-type FailedRequest =
-  | { readonly _tag: "NotSent"; readonly why: NotSent }
-  | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
-  | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure }
-  | { readonly _tag: "TaskNotStopped"; readonly why: ConnectionFailure }
-  | { readonly _tag: "NotChanged"; readonly why: NotChanged };
-
-const unreachableTexts = {
-  NotSent: "session.notSent.unreachable",
-  NotAnswered: "session.notAnswered.unreachable",
-  NotStopped: "session.notStopped.unreachable",
-  TaskNotStopped: "session.backgroundTasks.notStopped.unreachable",
-  NotChanged: "session.notChanged.unreachable",
-} as const;
-
-// A Turn whose mode is not known, as after a plan approved in a mode not taken, is not said to run
-// in a different one (#94).
-const refusalText = (failed: FailedRequest, openTurn: Turn | undefined): string | undefined => {
-  if (failed.why._tag !== "Refused") {
-    return undefined;
-  }
-  switch (failed._tag) {
-    case "NotSent":
-      return failed.why.reason === "permissionModeChanged" && openTurn?.permissionMode === null
-        ? text("session.refused.permissionModeUnknown")
-        : text(`session.refused.${failed.why.reason}`);
-    case "NotAnswered":
-      return text(`session.answerRefused.${failed.why.reason}`);
-    case "NotChanged":
-      return text(`session.settingsRefused.${failed.why.reason}`);
-    case "NotStopped":
-    case "TaskNotStopped":
-      return undefined;
-  }
-};
-
-const failedRequestText = (failed: FailedRequest, openTurn: Turn | undefined): string => {
-  const refusal = refusalText(failed, openTurn);
-  if (refusal !== undefined) {
-    return refusal;
-  }
-  return failed.why._tag === "AccessRefused"
-    ? text("problem.hostRefused", { detail: failed.why.detail })
-    : text(unreachableTexts[failed._tag]);
-};
 
 const failureOrNotReached = <E,>(
   exit: Exit.Failure<unknown, E>,
@@ -187,6 +134,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const running = turnRunning(record, pending);
+    const openTurn = openTurnOf(record);
     const held = heldBecause(draft, running, harness);
     const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
@@ -214,7 +162,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       setSendAttempts((count) => count + 1);
       const result = await send();
       if (Exit.isFailure(result)) {
-        setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
+        setFailed(notSent(failureOrNotReached(result), openTurn));
       }
     };
 
@@ -302,7 +250,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       failed === undefined ? null : (
         <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          {failedRequestText(failed, openTurnOf(record))}
+          {failedRequestText(failed)}
         </p>
       );
 
@@ -398,7 +346,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 onStop={() => void stop("NotStopped", stopTurn)}
                 settings={settings}
                 settling={settingsChangesUnderway > 0}
-                openTurn={openTurnOf(record)}
+                openTurn={openTurn}
                 onSettings={(change) => void changeSettings(change)}
               />
             )}

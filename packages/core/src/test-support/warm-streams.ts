@@ -8,6 +8,7 @@ import {
   Option,
   Queue,
   Redacted,
+  Schema,
   Scope,
   Stream,
 } from "effect";
@@ -32,13 +33,13 @@ import type { RunningHost } from "../host.ts";
 import {
   Allow,
   AnswerText,
-  Approve,
   BackgroundTask,
   HarnessOption,
   HarnessRequest,
   modelOption,
   OptionValue,
   Permission,
+  PlanAnswer,
   PlanApproval,
   SessionItemId,
 } from "../shapes.ts";
@@ -73,6 +74,8 @@ export const neverReadAnywhere = "Never read anywhere.";
  * Mode and close the plan approved, and the Turn runs on.
  */
 export const presentsAPlan = "Present a plan.";
+/** As `presentsAPlan`, but an Approve has the Harness take the mode only once the test says so. */
+export const presentsAPlanTakenLate = "Present a plan, its mode taken late.";
 
 export const conversation = "the-conversation";
 
@@ -110,10 +113,11 @@ const agentCall = SessionItemId.make("2c4e6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d");
 const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
 export const requestId = SessionItemId.make("5b0c1e7a-3f4d-4e2a-9c8b-7a6d5e4f3a2b");
 export const planRequestId = SessionItemId.make("8e1d3c5b-7a9f-4b2e-9d4c-6f8a0b2c4e6d");
+export const latePlanRequestId = SessionItemId.make("3a5c7e9b-1d2f-4e6a-8b0c-2d4f6a8c0e1b");
 
-const planRequest = (answer: Approve | null): HarnessReport => ({
+const planRequest = (answer: PlanAnswer | null, id = planRequestId): HarnessReport => ({
   _tag: "ItemReported",
-  id: planRequestId,
+  id,
   rawId: null,
   subagent: null,
   content: new HarnessRequest({
@@ -198,6 +202,8 @@ const stepOf = (message: TurnStart["message"]): Step => {
       };
     case presentsAPlan:
       return { reports: [taken(message.id), planRequest(null)], ends: false };
+    case presentsAPlanTakenLate:
+      return { reports: [taken(message.id), planRequest(null, latePlanRequestId)], ends: false };
     case holdsOn:
       return { reports: [held(true), ...answered(message)], ends: false };
     case letsGo:
@@ -213,21 +219,25 @@ const stepOf = (message: TurnStart["message"]): Step => {
   }
 };
 
-const answeredStep = (input: Extract<StreamInput, { readonly _tag: "AnswerRequest" }>): Step =>
-  input.request === planRequestId && input.answer._tag === "Approve"
-    ? {
-        reports: [
-          { _tag: "PermissionModeTaken", permissionMode: input.permissionMode },
-          planRequest(new Approve({})),
-        ],
-        ends: false,
-      }
-    : { reports: [subagentsRequest(new Allow({})), backgroundTask("completed")], ends: false };
+const answeredStep = ({
+  answer,
+  permissionMode,
+  request,
+}: Extract<StreamInput, { readonly _tag: "AnswerRequest" }>): Step => {
+  if (request !== planRequestId && request !== latePlanRequestId) {
+    return { reports: [subagentsRequest(new Allow({})), backgroundTask("completed")], ends: false };
+  }
+  const closed = planRequest(Schema.is(PlanAnswer)(answer) ? answer : null, request);
+  const takesNow = answer._tag === "Approve" && request === planRequestId;
+  return {
+    reports: takesNow
+      ? [{ _tag: "PermissionModeTaken", request, permissionMode }, closed]
+      : [closed],
+    ends: false,
+  };
+};
 
-/**
- * What the test has the stand-in do by itself: start a Turn, end it, end its stream, or report it
- * took Ask for approval, as late as a Harness may.
- */
+/** What the test has the stand-in do by itself, as late as a Harness may. */
 type Controlled = "startsATurn" | "endsItsTurn" | "ends" | "takesAskForApproval";
 
 const stepControlled = (happened: Controlled): Step => {
@@ -240,7 +250,13 @@ const stepControlled = (happened: Controlled): Step => {
       return { reports: [], ends: true };
     case "takesAskForApproval":
       return {
-        reports: [{ _tag: "PermissionModeTaken", permissionMode: "askForApproval" }],
+        reports: [
+          {
+            _tag: "PermissionModeTaken",
+            request: latePlanRequestId,
+            permissionMode: "askForApproval",
+          },
+        ],
         ends: false,
       };
   }
