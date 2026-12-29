@@ -186,6 +186,11 @@ export class Translation {
     this.#renaming.handedIn(message);
   }
 
+  /** Notes a name the Harness Adapter hands Claude Code, whose announcement names no command. */
+  namedByHost(name: string): void {
+    this.#renaming.namedByHost(name);
+  }
+
   /**
    * The conversation whose title is to be read, once, as when Claude Code ran the user's rename
    * command and announced no title for it; null when none is.

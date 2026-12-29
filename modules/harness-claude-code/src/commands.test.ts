@@ -102,6 +102,22 @@ const titlesAnnouncedAs = (title: string) => (lines: ReadonlyArray<Played>) =>
     "out" in entry && isTitleAnnounced(entry) ? { ...entry, out: { ...entry.out, title } } : entry,
   );
 
+/**
+ * The query's lines with Claude Code's announcement of `title` once more after its last one, as it
+ * announces a name the Harness Adapter hands it while a rename command runs (#91).
+ */
+const announcedAfterTheCommand = (title: string) => (lines: ReadonlyArray<Played>) => {
+  const last = lines.findLastIndex(isTitleAnnounced);
+  const announced = lines[last];
+  return announced === undefined || !("out" in announced)
+    ? lines
+    : [
+        ...lines.slice(0, last + 1),
+        { ...announced, out: { ...announced.out, title } },
+        ...lines.slice(last + 1),
+      ];
+};
+
 const answersOf = (whole: WholeSession, turn: number): ReadonlyArray<string> =>
   whole.items.flatMap((item: SessionItem) =>
     item.turnId === whole.turns[turn]?.id && item.content._tag === "AnswerText"
@@ -162,6 +178,44 @@ describe("Claude Code's /rename", () => {
         assert.notInclude(
           names.map(({ name }) => name),
           "A title of its own",
+        );
+      }),
+  );
+
+  it.effect(
+    "takes no name DM Bench handed Claude Code as the command's: Claude Code's announcement of it while the command runs leaves the command's name",
+    () =>
+      Effect.gen(function* () {
+        const handed = "A name DM Bench handed Claude Code";
+        const [first = "", rename = ""] = recordedMessages("slash-rename");
+        const sdk = replayRecording("slash-rename", {
+          edit: (lines, query) => (query === 1 ? announcedAfterTheCommand(handed)(lines) : lines),
+        });
+        const client = yield* connectedOn(sdk);
+        const sessionId = yield* startSession(client);
+        yield* client.SendMessage({
+          sessionId,
+          itemId: SessionItemId.make(randomUUID()),
+          text: first,
+        });
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.RenameSession({ sessionId, title: handed });
+        yield* sdk.namesUpTo(2);
+
+        yield* client.SendMessage({
+          sessionId,
+          itemId: SessionItemId.make(randomUUID()),
+          text: rename,
+        });
+        yield* untilEnded(client, sessionId, 2);
+
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Lighthouse notes");
+        assert.deepStrictEqual(
+          sdk.names.map(({ how, name }) => [how, name]),
+          [
+            ["startedWith", first],
+            ["handedToQuery", handed],
+          ],
         );
       }),
   );

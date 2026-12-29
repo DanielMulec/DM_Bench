@@ -1,65 +1,108 @@
 import { Deferred, Effect, Fiber, FiberSet, Option, Queue } from "effect";
 
-import { writeName } from "../conversation-names.ts";
-import type { NameWay } from "../conversation-names.ts";
-import type { ConversationNotNamed, HarnessAdapter } from "../harness-contract.ts";
+import { nameLimit, nameToWrite, triedAgain, writeNameIntoFile } from "../conversation-names.ts";
+import type { NameToWrite, NameWrite } from "../conversation-names.ts";
+import type { HarnessAdapter } from "../harness-contract.ts";
 import type { SessionId } from "../shapes.ts";
 import { madeTitle } from "../titles.ts";
 import { keepWhileRunning } from "./open-streams.ts";
 import type { NameHanded, OpenStream } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
 
-const notNamed = (message: string): ConversationNotNamed => ({
-  _tag: "ConversationNotNamed",
-  message,
+const handToStream = (state: SendingState, stream: OpenStream, name: string) =>
+  state.taking.withPermit(
+    Effect.sync(() => {
+      if (stream.phase !== "open") {
+        return undefined;
+      }
+      stream.namesHanded += 1;
+      const handed: NameHanded = { attempt: stream.namesHanded, answered: Deferred.makeUnsafe() };
+      stream.naming = handed;
+      Queue.offerUnsafe(stream.inputs, { _tag: "NameConversation", attempt: handed.attempt, name });
+      return handed;
+    }),
+  );
+
+const giveUp = (state: SendingState, stream: OpenStream, handed: NameHanded) =>
+  state.taking.withPermit(
+    Effect.sync(() => {
+      if (stream.naming === handed) {
+        stream.naming = null;
+      }
+    }),
+  );
+
+const keepWhereNamed = Effect.fnUntraced(function* (
+  write: NameWrite,
+  { conversation, title }: NameToWrite,
+  named: string,
+) {
+  if (conversation.conversationId === null || conversation.conversationId === named) {
+    return yield* write.records.keepNameWritten(conversation.id, title);
+  }
+  const newest = yield* write.records.conversationNameOf(write.sessionId, write.harness);
+  if (Option.isSome(newest) && newest.value.conversationId === named) {
+    return yield* write.records.keepNameWritten(newest.value.id, title);
+  }
+  return yield* Effect.logInfo(
+    "The Harness named a conversation DM Bench has not recorded yet; no name is kept as written.",
+  );
 });
 
-const handToStream =
-  (state: SendingState, stream: OpenStream) =>
-  (name: string): Effect.Effect<void, ConversationNotNamed> =>
-    Effect.flatMap(
-      state.taking.withPermit(
-        Effect.suspend(() => {
-          if (stream.phase !== "open") {
-            return Effect.succeedNone;
-          }
-          const handed: NameHanded = { name, answered: Deferred.makeUnsafe() };
-          stream.naming = handed;
-          return Effect.as(
-            Queue.offer(stream.inputs, { _tag: "NameConversation", name }),
-            Option.some(handed.answered),
-          );
-        }),
-      ),
-      Option.match({
-        onNone: () =>
-          Effect.fail(notNamed("The Session's stream was ending before it took the name.")),
-        onSome: (answered) =>
-          Effect.flatMap(Deferred.await(answered), (answer) => {
-            if (answer === null) {
-              return Effect.fail(
-                notNamed("The Session's stream ended before the name was written."),
-              );
-            }
-            return answer._tag === "NameWritten"
-              ? Effect.void
-              : Effect.fail(notNamed(answer.message));
-          }),
-      }),
+const writeNameOnStream = Effect.fnUntraced(function* (
+  state: SendingState,
+  stream: OpenStream,
+  write: NameWrite,
+) {
+  const toWrite = yield* nameToWrite(write);
+  if (Option.isNone(toWrite)) {
+    return;
+  }
+  const handed = yield* handToStream(state, stream, toWrite.value.title);
+  if (handed === undefined) {
+    return yield* Effect.logInfo(
+      "The Session's stream was ending as its title was handed over; it is written once the stream has ended.",
     );
+  }
+  const answer = yield* Effect.timeoutOption(Deferred.await(handed.answered), nameLimit);
+  if (Option.isNone(answer) || answer.value === null) {
+    yield* giveUp(state, stream, handed);
+    // The Harness may still write it, as Claude Code can once its query started late (#91).
+    yield* write.records.keepNameWritten(toWrite.value.conversation.id, null);
+    return yield* Effect.logWarning(
+      Option.isNone(answer)
+        ? `Naming the Harness Conversation was given up at its limit; ${triedAgain}.`
+        : `The Session's stream ended before the Harness answered its name; ${triedAgain}.`,
+    );
+  }
+  if (answer.value._tag === "NameRefused") {
+    return yield* Effect.logWarning(
+      `The Harness Conversation was not named; ${triedAgain}.`,
+      answer.value.message,
+    );
+  }
+  yield* keepWhereNamed(write, toWrite.value, answer.value.conversationId);
+});
+
+type NameWay =
+  | { readonly _tag: "stream"; readonly stream: OpenStream }
+  | {
+      readonly _tag: "file";
+      readonly nameConversation: NonNullable<HarnessAdapter["nameConversation"]>;
+    };
 
 const wayNow = (
   state: SendingState,
   adapter: HarnessAdapter,
   sessionId: SessionId,
 ): NameWay | undefined => {
-  if (state.deletions.has(sessionId)) {
+  if (state.hostStops || state.deletions.has(sessionId)) {
     return undefined;
   }
   const stream = state.streams.get(sessionId);
   if (stream !== undefined) {
     return adapter.namesOnStream === true && stream.phase === "open"
-      ? { _tag: "stream", hand: handToStream(state, stream) }
+      ? { _tag: "stream", stream }
       : undefined;
   }
   const { nameConversation } = adapter;
@@ -88,21 +131,24 @@ export const writeTitle = (state: SendingState, sessionId: SessionId) =>
         return wayNow(state, slot.value.adapter, sessionId);
       }),
     );
+    const named: NameWrite = {
+      projects: state.projects,
+      records: state.records,
+      harness: slot.value.id,
+      sessionId,
+    };
     const write = Effect.andThen(
       before === undefined ? Effect.void : Fiber.await(before),
       wayAsItBegins,
     ).pipe(
-      Effect.flatMap((way) =>
-        way === undefined
-          ? Effect.void
-          : writeName({
-              way,
-              projects: state.projects,
-              records: state.records,
-              harness: slot.value.id,
-              sessionId,
-            }),
-      ),
+      Effect.flatMap((way) => {
+        if (way === undefined) {
+          return Effect.void;
+        }
+        return way._tag === "stream"
+          ? writeNameOnStream(state, way.stream, named)
+          : writeNameIntoFile(way.nameConversation, named);
+      }),
     );
     return FiberSet.run(state.running, write).pipe(
       Effect.tap((fiber) => Effect.sync(() => keepWhileRunning(namings, sessionId, fiber))),

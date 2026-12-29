@@ -21,7 +21,7 @@ import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
-import { nameConversation, nameOnQuery } from "./naming.ts";
+import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
@@ -130,6 +130,9 @@ const runTurn =
           const report = (reports: ReadonlyArray<HarnessReport>) => {
             Queue.offerAllUnsafe(beside, reports);
           };
+          const handName = yield* namesOnQuery(started, report, (name) =>
+            translation.namedByHost(name),
+          );
           const after = (
             limit: Duration.Duration,
             reports: () => ReadonlyArray<HarnessReport>,
@@ -228,7 +231,7 @@ const runTurn =
                 case "StopTask":
                   return Queue.offer(taskStops, translation.tasks.taskIdOf(input.task));
                 case "NameConversation":
-                  return Effect.forkScoped(Effect.map(nameOnQuery(started, input.name), report));
+                  return handName(input);
               }
             }),
             Effect.forkScoped,

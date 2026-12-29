@@ -215,6 +215,17 @@ const endingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk 
     })),
 });
 
+// Claude Code's query answers a name handed to it only once the gate opens.
+const renamingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
+  ...sdk,
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => ({
+      ...running,
+      renameSession: (title: string, conversationId: string) =>
+        Effect.andThen(Deferred.await(gate), running.renameSession(title, conversationId)),
+    })),
+});
+
 const setResumeAt = (dataFolder: string, place: string) => {
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
@@ -416,6 +427,58 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         assert.isString(later?.resumeSessionAt);
         assert.notStrictEqual(later?.resumeSessionAt, stale);
         assert.isTrue(Exit.isSuccess(again));
+      }),
+  );
+
+  it.effect(
+    "a name handed while a refused resume goes on in a new Harness Conversation is kept as the name of the conversation Claude Code named, so that nothing is written into that conversation's file once the idle time has ended the stream",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        // The first Turn on one recorded conversation, the Turn afresh on another.
+        const [task = ""] = recordedMessages(plainTextAnswer);
+        const [first = ""] = recordedMessages(secondTurn);
+        const stale = randomUUID();
+        const sessionId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* connect(
+              yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
+            );
+            const sessionId = yield* startSession(client, plainTextAnswer);
+            yield* send(client, sessionId, task);
+            yield* playUntil(client, sessionId);
+            return sessionId;
+          }),
+        );
+        setResumeAt(dataFolder, stale);
+        const gate = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const watched = noting(renamingWhenTold(playback, gate), stale);
+        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+
+        yield* send(client, sessionId, first);
+        yield* client.RenameSession({ sessionId, title: "Our own name" });
+        const after = yield* playUntil(client, sessionId);
+        yield* Deferred.succeed(gate, undefined);
+        const named = yield* playback.namesUpTo(2);
+        yield* client.DescribeHost();
+        yield* TestClock.adjust("35 minutes");
+        yield* client.DescribeHost();
+        yield* TestClock.adjust("1 minute");
+
+        assert.deepStrictEqual(
+          [...turnsIn(after).values()].map((turn) => turn.conversation.conversationId),
+          [conversationOf(plainTextAnswer) ?? null, conversationOf(secondTurn) ?? null],
+        );
+        const afresh = conversationOf(secondTurn) ?? null;
+        assert.deepStrictEqual(
+          named.map(({ conversation, how }) => [how, conversation]),
+          [
+            ["startedWith", afresh],
+            ["handedToQuery", afresh],
+          ],
+        );
+        assert.deepStrictEqual(playback.names, named);
       }),
   );
 

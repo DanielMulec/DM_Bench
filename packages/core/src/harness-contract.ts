@@ -162,6 +162,8 @@ interface StopTask {
  */
 interface NameConversation {
   readonly _tag: "NameConversation";
+  /** DM Bench's number of this hand-over on the stream, which its answer names. */
+  readonly attempt: number;
   readonly name: string;
 }
 
@@ -326,10 +328,12 @@ export type TurnReport =
 /** What a Harness reports of itself in the Working Folder of the stream. */
 export type DeclarationReport = HarnessAnswered | SlashCommandsChanged;
 
-/** The Harness wrote the name of a `NameConversation` into the stream's Harness Conversation. */
+/** The Harness wrote the name of a `NameConversation` into the Harness Conversation it runs. */
 interface NameWritten {
   readonly _tag: "NameWritten";
-  readonly name: string;
+  readonly attempt: number;
+  /** The Harness's own id of the conversation it named. */
+  readonly conversationId: string;
 }
 
 /**
@@ -338,7 +342,7 @@ interface NameWritten {
  */
 interface NameRefused {
   readonly _tag: "NameRefused";
-  readonly name: string;
+  readonly attempt: number;
   readonly message: string;
 }
 

@@ -171,6 +171,7 @@ const newStream = Effect.fnUntraced(function* (setTo: SessionSettings, turn: Str
     lastWork: yield* Clock.currentTimeMillis,
     seconds: [],
     naming: null,
+    namesHanded: 0,
   } satisfies StreamState;
 });
 

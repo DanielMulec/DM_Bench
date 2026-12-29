@@ -72,7 +72,7 @@ export interface StreamTurn {
 
 /** A name handed to the stream (`NameConversation`) whose answer is waited for. */
 export interface NameHanded {
-  readonly name: string;
+  readonly attempt: number;
   /** Done with the Harness Adapter's answer, or with null once the stream has ended. */
   readonly answered: Deferred.Deferred<NameAnswer | null>;
 }
@@ -107,8 +107,10 @@ export interface StreamState extends StreamTasks {
   lastWork: number;
   /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
   readonly seconds: Array<Fiber.Fiber<void>>;
-  /** The name last handed to it, until it was answered or the stream has ended. */
+  /** The name last handed to it, until it was answered or given up, or the stream has ended. */
   naming: NameHanded | null;
+  /** How many names were handed to it, which numbers the next one's `attempt`. */
+  namesHanded: number;
 }
 
 export interface OpenStream extends StreamState {
@@ -342,7 +344,7 @@ export const runStream = (
       whileTaking(
         Effect.suspend(() => {
           const handed = stream.naming;
-          if (handed?.name !== report.name) {
+          if (handed?.attempt !== report.attempt) {
             return Effect.logInfo("An answer to a name no longer waited for was passed over.");
           }
           stream.naming = null;

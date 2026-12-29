@@ -259,9 +259,9 @@ const claudeProcess = () => {
 
 // Agent SDK 0.3.357 sends `rename_session` through a method of the query its types do not declare,
 // `renameSession(title, sessionId, source = "host")`, which Orca calls too (#91).
-interface RenamingQuery extends Pick<Query, "interrupt"> {
+type RenamingQuery = Query & {
   readonly renameSession?: (title: string, sessionId: string) => Promise<void>;
-}
+};
 
 const renameOn = (running: RenamingQuery, title: string, conversationId: string) =>
   running.renameSession === undefined

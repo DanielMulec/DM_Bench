@@ -45,10 +45,11 @@ const nothing: RenameEnded = { _tag: "Nothing" };
 
 /**
  * The name Claude Code gives its conversation for the user's rename command: the last title it
- * announces once the command began, or, with none and a result that says the command ran, the
+ * announces once the command began, of those the Harness Adapter did not hand it, or, with none and a result that says the command ran, the
  * title to be read from the conversation after. A title announced at any other time names nothing.
  */
 export class Renaming {
+  readonly #namedByHost = new Set<string>();
   #asked: string | null = null;
   #begun = false;
   #title: string | null = null;
@@ -58,6 +59,14 @@ export class Renaming {
     this.#asked = renameCommand.test(message.text.trimStart()) ? message.id : null;
     this.#begun = false;
     this.#title = null;
+  }
+
+  /**
+   * Notes a name the Harness Adapter handed Claude Code: Claude Code announces it as it announces
+   * the name of a rename command (#91), and such an announcement names no command.
+   */
+  namedByHost(name: string): void {
+    this.#namedByHost.add(name);
   }
 
   /** Notes a message Claude Code delivered. */
@@ -70,7 +79,7 @@ export class Renaming {
       this.#begun = true;
     }
     const announced = decodeTitleAnnounced(message);
-    if (this.#begun && Option.isSome(announced)) {
+    if (this.#begun && Option.isSome(announced) && !this.#namedByHost.has(announced.value.title)) {
       this.#title = announced.value.title;
     }
   }

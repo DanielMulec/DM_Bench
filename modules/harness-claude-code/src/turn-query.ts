@@ -9,6 +9,7 @@ import { modeOptions, ReportedMode } from "./modes.ts";
 import { harnessAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
 import { changedSlashCommands } from "./slash-commands.ts";
+import { isUuid } from "./uuid.ts";
 import type { TitleToRead, Translation } from "./translation.ts";
 
 const decodeModeReport = Schema.decodeUnknownOption(
@@ -126,10 +127,21 @@ const conversationOptions = (start: TurnStart) =>
         ...(start.resume.resumeAt === null ? null : { resumeSessionAt: start.resume.resumeAt }),
       };
 
-/** Claude Code's query once it has started its session, with Claude Code's id of that session. */
+/**
+ * Claude Code's query once it has started its session, with Claude Code's id of that session, or
+ * null where its start named none that is read.
+ */
 export interface StartedQuery extends AgentQuery {
-  readonly conversationId: string;
+  readonly conversationId: string | null;
 }
+
+const decodeStartedSession = Schema.decodeUnknownOption(
+  Schema.Struct({
+    session_id: Schema.String.check(
+      Schema.makeFilter((id: string) => isUuid(id) || "Claude Code names a conversation by a UUID"),
+    ),
+  }),
+);
 
 /** What a stream of Claude Code's is run with beside its start. */
 export interface TurnControls {
@@ -221,7 +233,13 @@ const claudeCodeQuery = (
             modeSeen(reported.value.permissionMode);
           }
           return message.type === "system" && message.subtype === "init"
-            ? Deferred.succeed(started, { ...running, conversationId: message.session_id })
+            ? Deferred.succeed(started, {
+                ...running,
+                conversationId: Option.match(decodeStartedSession(message), {
+                  onNone: () => null,
+                  onSome: (init) => init.session_id,
+                }),
+              })
             : Effect.void;
         }),
         Stream.flatMap((message) => {

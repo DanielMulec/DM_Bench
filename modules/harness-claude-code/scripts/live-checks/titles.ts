@@ -77,6 +77,11 @@ export const renamedBetween =
       }
       listed.afterMade = yield* awaitListed(conversationId, workingFolder, listed.made);
       listed.runningAfterMade = claudeCodeRunning();
+      if (listed.afterMade !== listed.made || listed.runningAfterMade.length === 0) {
+        return yield* Effect.logWarning(
+          "The made title was not listed while Claude Code ran; the rename is left out.",
+        );
+      }
       yield* client.RenameSession({ sessionId, title: renamedTo });
       listed.afterRename = yield* awaitListed(conversationId, workingFolder, renamedTo);
       listed.runningAfterRename = claudeCodeRunning();
