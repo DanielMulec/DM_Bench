@@ -67,6 +67,13 @@ const rowOf = (client: HostClient, sessionId: SessionId) =>
       : undefined,
   );
 
+const settingsOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSessionSettings({ sessionId }).pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.map(({ settings }) => settings),
+  );
+
 const startSession = (client: HostClient, played = recording) =>
   Effect.gen(function* () {
     const project = yield* client.ProjectForFolder({ folder });
@@ -392,11 +399,12 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         yield* playUntil(client, sessionId, (held) => turnsEnded(1)(held) && taskClosed(held));
 
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
-        yield* client.DescribeHost();
+        const saved = yield* settingsOf(client, sessionId);
         const atTheChange = playback.queries();
         yield* TestClock.adjust(Duration.seconds(11));
         yield* client.DescribeHost();
 
+        assert.strictEqual(saved.picks[modelOption], "sonnet");
         assert.deepStrictEqual(atTheChange, { started: 1, ended: 0 });
         assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
@@ -498,6 +506,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         yield* playUntil(client, sessionId, (held) => turnsEnded(1)(held) && taskClosed(held));
 
         yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        assert.isTrue((yield* settingsOf(client, sessionId)).plan);
         const afterTheChange = playback.queries();
         yield* send(client, sessionId, meanwhile);
         const held = yield* playUntil(client, sessionId, turnsEnded(2));
@@ -584,17 +593,12 @@ const allowingTheWrite = Effect.fnUntraced(function* (
   sessionId: SessionId,
   turns: number,
 ) {
-  const asking = yield* playUntil(client, sessionId, (held) =>
-    held.items.some(
-      (item) =>
-        item.content._tag === "HarnessRequest" &&
-        item.closing === null &&
-        item.turnId === held.turns[turns - 1]?.id,
-    ),
-  );
-  const request = present(
-    asking.items.find((item) => item.content._tag === "HarnessRequest" && item.closing === null),
-  );
+  const waitingIn = (held: Held) => (item: SessionItem) =>
+    item.content._tag === "HarnessRequest" &&
+    item.closing === null &&
+    item.turnId === held.turns[turns - 1]?.id;
+  const asking = yield* playUntil(client, sessionId, (held) => held.items.some(waitingIn(held)));
+  const request = present(asking.items.find(waitingIn(asking)));
   yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
   return yield* playUntil(client, sessionId, turnsEnded(turns));
 });
@@ -721,6 +725,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         const sessionId = yield* startSession(client, stopped);
         yield* firstTurnOfTheStops(client, sessionId);
         yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        assert.isTrue((yield* settingsOf(client, sessionId)).plan);
         yield* send(client, sessionId, writesNotes);
         yield* playUntil(client, sessionId, (held) => held.turns.length === 2);
         const sentInto = yield* send(client, sessionId, "And then reply with another word.");
@@ -753,12 +758,14 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         const first = yield* firstTurnOfTheStops(client, sessionId);
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        const saved = yield* settingsOf(client, sessionId);
         const itemId = SessionItemId.make(randomUUID());
         const refused = yield* Effect.flip(
           client.SendMessage({ sessionId, itemId, text: writesNotes }),
         );
         const held = yield* wholeOf(client, sessionId);
 
+        assert.strictEqual(saved.permissionMode, "fullAccess");
         assert.deepStrictEqual(noting.started, [
           { permissionMode: "default", bypass: undefined, stopsOneByOne: true },
         ]);
@@ -865,6 +872,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         yield* turnsOfTheStops(client, sessionId);
 
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        const saved = yield* settingsOf(client, sessionId);
         const whileOpen = playback.queries();
         yield* client.StopAllBackgroundTasks({ sessionId });
         yield* playUntil(client, sessionId, (now) =>
@@ -873,6 +881,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         yield* TestClock.adjust(Duration.seconds(11));
         yield* client.DescribeHost();
 
+        assert.strictEqual(saved.picks[modelOption], "sonnet");
         assert.deepStrictEqual(whileOpen, { started: 1, ended: 0 });
         assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),

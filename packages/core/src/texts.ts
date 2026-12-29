@@ -96,6 +96,7 @@ const english = {
   "session.refused.tooManyImages": "Not sent: a message has 20 images at most.",
   "session.refused.imagesTooLarge":
     "Not sent: the images of a message are 80 MiB at most together.",
+  "session.refused.hostStopping": "Not sent: DM Bench is stopping. Send it again once it is back.",
   "session.refused.backgroundTasksRunning":
     "Not sent: background tasks are still running in this Session, and this change would end them. Wait for them to finish, or stop them, then send again.",
   "session.attach": "Attach images",

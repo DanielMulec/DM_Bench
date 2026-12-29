@@ -45,8 +45,8 @@ export const completedTurn = (
   ];
 };
 
-/** The calls a recording through the Harness Adapter noted, such as a mode set or a task's stop. */
-export const callsOf = (entries: ReadonlyArray<Entry>) =>
+/** The calls with arguments a recording noted, a mode set or a task's stop; an interrupt has none. */
+export const structuredCallsOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry) =>
     "call" in entry && typeof entry.call === "object" ? [entry.call] : [],
   );

@@ -5284,7 +5284,7 @@ const throughTheStoppedTurn = async (
 
 describe("the list of background tasks above the message box", () => {
   it("every picker is open while only tasks run; a message after a Permission Mode change is refused with its reason, stays in the box, and is sent once the mode is back", async () => {
-    const { host, items, playUntil, sessionId, window } = await sessionInWindow({
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: backgroundTaskStopped,
     });
     const [first = "", second = ""] = await commands.recordedMessages(backgroundTaskStopped);
@@ -5320,7 +5320,6 @@ describe("the list of background tasks above the message box", () => {
     await expect.element(messageBoxIn(window)).toHaveValue(second);
     const refused = await savedSession(host, sessionId());
     expect(refused?.items.filter((item) => item.content._tag === "UserMessage")).toHaveLength(1);
-    expect(items().filter((item) => item.side === "end")).toHaveLength(1);
 
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
     await expect

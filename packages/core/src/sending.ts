@@ -30,7 +30,7 @@ import { takeAnswer } from "./sending/answers.ts";
 import type { Answer } from "./sending/answers.ts";
 import { deleteSession } from "./sending/deleting.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
-import { askTheStream, streamForNextTurn, streamToAsk } from "./sending/next-turn.ts";
+import { askTheStream, nextTurnOf } from "./sending/next-turn.ts";
 import type { Asked } from "./sending/next-turn.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
@@ -250,35 +250,47 @@ export class Sending extends Context.Service<
         message: Message,
         named: ReadonlyArray<ImageOfMessage>,
         asked: Asked | undefined,
-        asks: number,
       ) {
+        if (state.hostStops) {
+          return yield* refuse("hostStopping", "The Host is stopping; it takes no message.");
+        }
         const checked = yield* checkMessage(message, named);
         if (checked.turnOpen && (yield* sendIntoRunningTurn(message, named))) {
           return undefined;
         }
         const setTo = yield* settingsForTurn(state, message.sessionId);
-        const toAsk = streamToAsk(state, message.sessionId, setTo, asked, asks);
-        if (toAsk !== undefined) {
-          return { stream: toAsk, setTo };
+        const next = yield* nextTurnOf(state, message.sessionId, setTo, asked);
+        if (next._tag === "ask") {
+          return { stream: next.stream, turn: next.stream.turn, setTo };
         }
-        const onOpen = yield* streamForNextTurn(state, message.sessionId, setTo, asked);
+        const onOpen = next._tag === "take" ? next.stream : undefined;
         yield* startTurnFor(state, { ...checked, message, setTo }, onOpen);
         return undefined;
       });
 
+      // The images stay kept only while a step runs under the permit, never while a stream is
+      // asked, so that no delete waits on an answer (#93).
       const take = Effect.fn("Sending.take")(function* (
         message: Message,
         named: ReadonlyArray<ImageOfMessage>,
       ) {
         let asked: Asked | undefined;
-        for (let asks = 0; ; asks += 1) {
-          const toAsk = yield* taking.withPermit(
-            Effect.uninterruptible(takeStep(message, named, asked, asks)),
+        for (;;) {
+          const step = yield* images.keeping(
+            storedOf(named).map(({ id }) => id),
+            taking.withPermit(Effect.uninterruptible(takeStep(message, named, asked))),
           );
+          if (Option.isNone(step)) {
+            return yield* refuse(
+              "imageNotFound",
+              "The Host no longer has an image of the message.",
+            );
+          }
+          const toAsk = step.value;
           if (toAsk === undefined) {
             return;
           }
-          asked = { ...toAsk, takes: yield* askTheStream(toAsk.stream, toAsk.setTo) };
+          asked = { ...toAsk, takes: yield* askTheStream(state, toAsk.stream, toAsk.setTo) };
         }
       });
 
@@ -315,18 +327,7 @@ export class Sending extends Context.Service<
               onNone: () => Effect.succeed([]),
               onSome: ({ adapter }) => readImagesOfMessage(images, adapter, message.images ?? []),
             }),
-            (named) =>
-              Effect.flatMap(
-                images.keeping(
-                  storedOf(named).map(({ id }) => id),
-                  take(message, named),
-                ),
-                Option.match({
-                  onNone: () =>
-                    refuse("imageNotFound", "The Host no longer has an image of the message."),
-                  onSome: () => Effect.void,
-                }),
-              ),
+            (named) => take(message, named),
           ),
         );
 

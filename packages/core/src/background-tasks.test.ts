@@ -33,7 +33,8 @@ import {
   SessionItemId,
   thinkingLevelOption,
 } from "./shapes.ts";
-import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
+import type { Capability, OptionPicks, SessionRow, WholeSession } from "./shapes.ts";
+import { settingsOf, untilDeclared } from "./test-support/settings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -103,6 +104,10 @@ const answered = (message: TurnStart["message"]): Step => ({
   reports: [taken(message), answer(message.text), completed],
   ends: false,
 });
+
+const samePicks = (a: OptionPicks, b: OptionPicks): boolean =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([option, value]) => b[option] === value);
 
 /** The Model and thinking level the stand-in declares, beside Default. */
 const declared: HarnessAnswer = {
@@ -245,9 +250,7 @@ const taskingHarness = Effect.fnUntraced(function* (
     takesTurn: (next: TurnSettings) =>
       takes?.(next) ??
       Effect.sync(
-        () =>
-          next.permissionMode === start.permissionMode &&
-          JSON.stringify(next.picks) === JSON.stringify(start.picks),
+        () => next.permissionMode === start.permissionMode && samePicks(next.picks, start.picks),
       ),
   });
   return {
@@ -337,19 +340,6 @@ const taskOf = (whole: WholeSession) =>
 
 const closingOf = (whole: WholeSession, task: SessionItemId) =>
   whole.items.find((item) => item.id === task)?.closing;
-
-const settingsOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-
-/** Waits until the Host knows what the stand-in declares in the Session's folder. */
-const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    if ((yield* settingsOf(client, sessionId)).declared.options.length > 0) {
-      return;
-    }
-  }
-  return assert.fail("The Host did not learn what the Harness declares.");
-});
 
 const present = <A>(value: A | undefined): A => value ?? assert.fail("Nothing was there.");
 

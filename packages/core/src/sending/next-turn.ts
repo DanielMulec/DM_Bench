@@ -1,21 +1,30 @@
-import { Deferred, Duration, Effect, Fiber, Option } from "effect";
+import { Deferred, Duration, Effect, Fiber, FiberSet, Option } from "effect";
 
-import type { OptionPicks, SessionId, SessionSettings } from "../shapes.ts";
+import type { OptionPicks, SendRefused, SessionId, SessionSettings } from "../shapes.ts";
 import { openForNextTurn } from "./open-streams.ts";
-import type { OpenStream } from "./open-streams.ts";
+import type { OpenStream, StreamTurn } from "./open-streams.ts";
 import { refuse } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
 const takingAnswerLimit = Duration.seconds(5);
 
-const asksAtMost = 3;
-
-/** What the open stream answered for the settings a message asked it with. */
+/** What the open stream answered for the settings a message asked it with, after its last Turn. */
 export interface Asked {
   readonly stream: OpenStream;
+  /** The stream's last Turn as it was asked: one that ran meanwhile makes the answer old. */
+  readonly turn: StreamTurn;
   readonly setTo: SessionSettings;
   readonly takes: boolean;
 }
+
+/**
+ * Where a message's Turn goes: the open stream is still to be asked whether it takes it, it takes
+ * it, or a new stream does, after the open one ends.
+ */
+export type NextTurn =
+  | { readonly _tag: "ask"; readonly stream: OpenStream }
+  | { readonly _tag: "take"; readonly stream: OpenStream }
+  | { readonly _tag: "new" };
 
 const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
   const keys = Object.keys(a);
@@ -25,94 +34,85 @@ const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
 const sameSettings = (a: SessionSettings, b: SessionSettings): boolean =>
   a.permissionMode === b.permissionMode && a.plan === b.plan && samePicks(a.picks, b.picks);
 
-const askable = (state: SendingState, sessionId: SessionId): OpenStream | undefined => {
-  const open = state.streams.get(sessionId);
-  return open !== undefined && !state.hostStops && openForNextTurn(open) ? open : undefined;
-};
-
-const answeredFor = (asked: Asked | undefined, open: OpenStream, setTo: SessionSettings) =>
-  asked !== undefined && asked.stream === open && sameSettings(asked.setTo, setTo);
-
-/**
- * The open stream a message is still to ask whether it takes the Turn set to `setTo`: none when no
- * stream is open for a next Turn, when it answered for these settings, or once the message asked
- * `asksAtMost` times. Read under the permit of `taking`.
- */
-export const streamToAsk = (
-  state: SendingState,
-  sessionId: SessionId,
-  setTo: SessionSettings,
-  asked: Asked | undefined,
-  asks: number,
-): OpenStream | undefined => {
-  const open = askable(state, sessionId);
-  return open === undefined || answeredFor(asked, open, setTo) || asks >= asksAtMost
-    ? undefined
-    : open;
-};
-
 // A change that would end a stream while a Background Task runs on it refuses the message, as in
 // T3 Code (#93, `references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6041-6056`).
 /**
- * The open stream that takes the next Turn, as it answered for the settings now; else none, or a
- * refusal while a Background Task of it is open. Run under the permit of `taking`.
+ * Where the Session's next Turn, set to `setTo`, goes, by the answer `asked` when it is still the
+ * open stream's for these settings after its last Turn; a no while a Background Task of the stream
+ * is open refuses the message. Read under the permit of `taking`.
  */
-export const streamForNextTurn = (
+export const nextTurnOf = (
   state: SendingState,
   sessionId: SessionId,
   setTo: SessionSettings,
   asked: Asked | undefined,
 ) =>
-  Effect.suspend(() => {
-    const open = askable(state, sessionId);
-    if (open === undefined) {
-      return Effect.undefined;
+  Effect.suspend((): Effect.Effect<NextTurn, SendRefused> => {
+    const open = state.streams.get(sessionId);
+    if (open === undefined || !openForNextTurn(open)) {
+      return Effect.succeed({ _tag: "new" });
     }
-    if (asked?.takes === true && answeredFor(asked, open, setTo)) {
-      return Effect.succeed(open);
+    const current =
+      asked !== undefined &&
+      asked.stream === open &&
+      asked.turn === open.turn &&
+      sameSettings(asked.setTo, setTo);
+    if (!current) {
+      return Effect.succeed({ _tag: "ask", stream: open });
+    }
+    if (asked.takes) {
+      return Effect.succeed({ _tag: "take", stream: open });
     }
     return open.tasks.size > 0
       ? refuse(
           "backgroundTasksRunning",
           "A Background Task of the Session is open, and the stream it runs on cannot take a Turn with what the Session is set to now; its end would end the task.",
         )
-      : Effect.undefined;
+      : Effect.succeed({ _tag: "new" });
   });
 
 const notAnswered = (why: string, detail?: string) =>
   Effect.as(Effect.logWarning(why, ...(detail === undefined ? [] : [detail])), false);
 
 /**
- * Asks the stream whether it takes the next Turn set to `setTo`, outside the permit of `taking`:
- * no answer within the limit, a failed one, or the stream's end meanwhile counts as no.
+ * Asks the stream whether it takes the next Turn set to `setTo`, outside the permit of `taking`,
+ * in a fiber of what Sending runs: no answer within the limit, a failed one, or the stream's end
+ * meanwhile counts as no, and the ask is then interrupted without waiting for it.
  */
-export const askTheStream = (
+export const askTheStream = Effect.fnUntraced(function* (
+  state: SendingState,
   stream: OpenStream,
   setTo: SessionSettings,
-): Effect.Effect<boolean> => {
+) {
   const { takesTurn } = stream;
   if (takesTurn === undefined) {
-    return Effect.succeed(false);
+    return false;
   }
   const { permissionMode, picks, plan } = setTo;
-  const ended = Effect.raceFirst(Deferred.await(stream.endNow), Fiber.await(stream.fiber));
-  return Effect.interruptible(takesTurn({ permissionMode, plan, picks })).pipe(
-    Effect.timeoutOption(takingAnswerLimit),
-    Effect.raceFirst(Effect.as(ended, Option.some(false))),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          notAnswered(
-            "The Harness Adapter did not say in time whether its stream takes the next Turn; it takes none.",
-          ),
-        onSome: Effect.succeed,
-      }),
-    ),
-    Effect.catchTag("TakingNotAnswered", (failed) =>
-      notAnswered(
-        "The Harness Adapter did not say whether its stream takes the next Turn; it takes none.",
-        failed.message,
+  const answer = yield* Deferred.make<boolean>();
+  const asking = yield* FiberSet.run(
+    state.running,
+    Effect.interruptible(takesTurn({ permissionMode, plan, picks })).pipe(
+      Effect.catchTag("TakingNotAnswered", (failed) =>
+        notAnswered(
+          "The Harness Adapter did not say whether its stream takes the next Turn; it takes none.",
+          failed.message,
+        ),
       ),
+      Effect.flatMap((takes) => Deferred.succeed(answer, takes)),
     ),
   );
-};
+  const ended = Effect.raceFirst(Deferred.await(stream.endNow), Fiber.await(stream.fiber));
+  const answered = yield* Deferred.await(answer).pipe(
+    Effect.timeoutOption(takingAnswerLimit),
+    Effect.raceFirst(Effect.as(ended, Option.some(false))),
+    Effect.ensuring(Effect.forkDetach(Fiber.interrupt(asking))),
+  );
+  return yield* Option.match(answered, {
+    onNone: () =>
+      notAnswered(
+        "The Harness Adapter did not say in time whether its stream takes the next Turn; it takes none.",
+      ),
+    onSome: Effect.succeed,
+  });
+});

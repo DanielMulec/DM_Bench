@@ -44,6 +44,7 @@ export const SendRefusal = Schema.Literals([
   "imagesTooLarge",
   "commandHeldBack",
   "backgroundTasksRunning",
+  "hostStopping",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
 

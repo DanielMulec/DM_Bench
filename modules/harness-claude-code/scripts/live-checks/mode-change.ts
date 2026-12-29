@@ -7,7 +7,7 @@ import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { claudeProcesses, isClaudeCodeItself, pidOf } from "../processes.ts";
-import { callsOf, streamChecks } from "./check.ts";
+import { structuredCallsOf, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 // A Turn under "Ask for approval", then the Session set to "Accept edits" while no Turn runs, then
@@ -81,7 +81,7 @@ export const modeChangeChecks = ({
     ],
     [
       "no mode was set on a running process",
-      callsOf(entries).every((call) => !("setPermissionMode" in call)),
+      structuredCallsOf(entries).every((call) => !("setPermissionMode" in call)),
     ],
     [
       'under "Accept edits" Claude Code wrote the file without asking',

@@ -10,6 +10,7 @@ import {
   Fiber,
   FileSystem,
   Option,
+  Queue,
   Redacted,
   Scope,
   Stream,
@@ -18,6 +19,7 @@ import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
 import { connectToHost } from "./client/connection.ts";
+import { hostImagesOf } from "./client/images.ts";
 import type { HostClient } from "./client/connection.ts";
 import type {
   HarnessAnswer,
@@ -41,6 +43,7 @@ import {
   SessionItemId,
 } from "./shapes.ts";
 import type { SessionId, TurnEndReason, WholeSession } from "./shapes.ts";
+import { untilDeclared } from "./test-support/settings.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -68,6 +71,13 @@ const neverReadAtTheGate = "Never read, at the gate.";
 const neverReadAnywhere = "Never read anywhere.";
 
 const conversation = "the-conversation";
+
+// A PNG's first bytes, then bytes of no meaning, as a test's image.
+const png = () => {
+  const bytes = new Uint8Array(64);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return bytes;
+};
 
 const ended = (reason: TurnEndReason): HarnessReport => ({
   _tag: "TurnEnded",
@@ -184,6 +194,20 @@ const stepOf = (message: TurnStart["message"]): Step => {
   }
 };
 
+/** What the test has the stand-in do by itself: start a Turn, end it, or end its stream. */
+type Controlled = "startsATurn" | "endsItsTurn" | "ends";
+
+const stepControlled = (happened: Controlled): Step => {
+  switch (happened) {
+    case "startsATurn":
+      return { reports: [{ _tag: "TurnStarted", task: null }], ends: false };
+    case "endsItsTurn":
+      return { reports: [ended("completed")], ends: false };
+    case "ends":
+      return { reports: [], ends: true };
+  }
+};
+
 const unread = (id: SessionItemId): Step => ({
   reports: [{ _tag: "MessageNeverRead", id }],
   ends: true,
@@ -210,6 +234,8 @@ const warmHarness = (
   };
   const starts: Array<TurnStart> = [];
   const gate = Deferred.makeUnsafe<void>();
+  const control = Effect.runSync(Queue.unbounded<Controlled>());
+  const controlled = Stream.fromQueue(control).pipe(Stream.map(stepControlled));
   const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
     if (input._tag === "StartTurn") {
@@ -262,7 +288,7 @@ const warmHarness = (
         );
       default:
         return Stream.make(stepOf(start.message)).pipe(
-          Stream.concat(steps),
+          Stream.concat(Stream.merge(steps, controlled)),
           Stream.takeUntil((step) => step.ends),
           Stream.flatMap((step) => Stream.fromIterable(step.reports)),
         );
@@ -300,12 +326,13 @@ const warmHarness = (
   return {
     seen,
     starts,
+    control,
     openTheGate: Deferred.succeed(gate, undefined),
     module: {
       id: "warm",
       harnessAdapter: () => ({
         name: "A Harness whose stream stays",
-        capabilities: ["messageWhileTurnRuns", "backgroundTasks"] as const,
+        capabilities: ["messageWhileTurnRuns", "backgroundTasks", "images"] as const,
         installCommand: "install it",
         signInCommand: "sign it in",
         conversationRetentionSetting: "keepFor",
@@ -320,12 +347,16 @@ const warmHarness = (
 
 type Harness = ReturnType<typeof warmHarness>;
 
+const throwawayDataFolder = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-warm-test-" });
+}).pipe(Effect.provide(NodeFileSystem.layer));
+
+const hostAt = (harness: Harness, dataFolder: string) =>
+  startHost({ dataFolder, port: 0, access, modules: [harness.module] });
+
 const hostWith = (harness: Harness) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-warm-test-" });
-    return yield* startHost({ dataFolder, port: 0, access, modules: [harness.module] });
-  }).pipe(Effect.provide(NodeFileSystem.layer));
+  Effect.flatMap(throwawayDataFolder, (dataFolder) => hostAt(harness, dataFolder));
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
@@ -361,18 +392,6 @@ const untilTurns = Effect.fnUntraced(function* (
     }
   }
   return assert.fail(`The Session did not hold ${turns} Turns.`);
-});
-
-const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const told = yield* client
-      .OpenSessionSettings({ sessionId })
-      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-    if (told.declared.options.length > 0) {
-      return;
-    }
-  }
-  return assert.fail("The Host did not learn what the Harness declares.");
 });
 
 const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
@@ -416,11 +435,14 @@ const isOpen = (client: HostClient, harness: Harness) =>
 const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
 
 /** A Host closed by the test, or at the test's end, moving the clock while it stops. */
-const hostOfItsOwn = Effect.fnUntraced(function* (harness: Harness) {
+const hostOfItsOwn = Effect.fnUntraced(function* (harness: Harness, dataFolder?: string) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => stopHostMovingClock(run));
-  const client = yield* connect(yield* hostWith(harness).pipe(Scope.provide(run)));
-  return { client, run, stopHost: stopHostMovingClock(run) };
+  const host = yield* (
+    dataFolder === undefined ? hostWith(harness) : hostAt(harness, dataFolder)
+  ).pipe(Scope.provide(run));
+  const client = yield* connect(host);
+  return { host, client, run, stopHost: stopHostMovingClock(run) };
 });
 
 /** Waits until a delete of the Session has begun: a change of its settings is refused as gone. */
@@ -562,34 +584,49 @@ describe("a Session's stream between its Turns", () => {
         yield* send(client, other, worksOn);
         yield* untilTurns(client, other, 1);
 
-        yield* Effect.forkChild(send(client, asking, "Hello again."));
+        const sending = yield* Effect.forkChild(send(client, asking, "Hello again."));
         yield* untilSeen(client, () => harness.seen.asked.length === 1);
         yield* client.StopTurn({ sessionId: other });
         const stopped = yield* untilEnded(client, other, 1);
-        const clockAtTheStop = yield* Clock.currentTimeMillis;
+        const stillAsking = sending.pollUnsafe() === undefined;
         yield* stopHost;
 
         assert.deepStrictEqual(endsOf(stopped), ["interrupted"]);
-        assert.isBelow(clockAtTheStop, 5000);
+        assert.isTrue(stillAsking);
       }),
   );
 
-  it.effect("the Host's stop is not held up by a message that waits for its stream's answer", () =>
-    Effect.gen(function* () {
-      const harness = warmHarness(Duration.zero, () => Effect.never);
-      const { client, run } = yield* hostOfItsOwn(harness);
-      const sessionId = yield* newSession(client);
-      yield* send(client, sessionId, "Hello.");
-      yield* untilEnded(client, sessionId, 1);
+  it.effect(
+    "the Host's stop is not held up by a message that waits for its stream's answer, and that message is not saved",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness(Duration.zero, () => Effect.never);
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, run } = yield* hostOfItsOwn(harness, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
 
-      yield* Effect.forkChild(Effect.exit(send(client, sessionId, "Hello again.")));
-      yield* untilSeen(client, () => harness.seen.asked.length === 1);
-      yield* Scope.close(run, Exit.void);
+        const before = yield* Clock.currentTimeMillis;
+        yield* Effect.forkChild(Effect.exit(send(client, sessionId, "Hello again.")));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* Scope.close(run, Exit.void);
+        const clockAtTheStop = yield* Clock.currentTimeMillis;
+        const again = yield* hostOfItsOwn(warmHarness(), dataFolder);
+        const whole = yield* wholeOf(again.client, sessionId);
+        yield* again.stopHost;
 
-      assert.isBelow(yield* Clock.currentTimeMillis, 5000);
-      assert.strictEqual(harness.seen.open, 0);
-      assert.strictEqual(harness.seen.opened, 1);
-    }),
+        assert.strictEqual(clockAtTheStop, before);
+        assert.strictEqual(harness.seen.open, 0);
+        assert.strictEqual(harness.seen.opened, 1);
+        assert.strictEqual(whole.turns.length, 1);
+        assert.deepStrictEqual(
+          whole.items.flatMap((item) =>
+            item.content._tag === "UserMessage" ? [item.content.text] : [],
+          ),
+          ["Hello."],
+        );
+      }),
   );
 
   it.effect(
@@ -602,6 +639,7 @@ describe("a Session's stream between its Turns", () => {
         yield* send(client, sessionId, "Hello.");
         yield* untilEnded(client, sessionId, 1);
 
+        const before = yield* Clock.currentTimeMillis;
         const sending = yield* Effect.forkChild(
           Effect.exit(send(client, sessionId, "Hello again.")),
         );
@@ -612,8 +650,261 @@ describe("a Session's stream between its Turns", () => {
         yield* stopHost;
 
         assert.strictEqual(refusalOf(sent), "sessionNotFound");
-        assert.isBelow(clockAtTheDelete, 5000);
+        assert.strictEqual(clockAtTheDelete, before);
         assert.strictEqual(harness.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a delete of a Session with stored images is not held up by a message with an image that waits for its stream's answer",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness(Duration.zero, () => Effect.never);
+        const { client, host, stopHost } = yield* hostOfItsOwn(harness);
+        const images = hostImagesOf({ url: host.url, access });
+        const asking = yield* newSession(client);
+        const deleted = yield* newSession(client);
+        yield* send(client, asking, "Hello.");
+        yield* untilEnded(client, asking, 1);
+        const kept = yield* images.store(png());
+        yield* client.SendMessage({
+          sessionId: deleted,
+          itemId: SessionItemId.make(randomUUID()),
+          text: "Look.",
+          images: [kept.id],
+        });
+        yield* untilEnded(client, deleted, 1);
+
+        const withImage = yield* images.store(png());
+        const sending = yield* Effect.forkChild(
+          client.SendMessage({
+            sessionId: asking,
+            itemId: SessionItemId.make(randomUUID()),
+            text: "And this.",
+            images: [withImage.id],
+          }),
+        );
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* client.DeleteSession({ sessionId: deleted });
+        const stillAsking = sending.pollUnsafe() === undefined;
+        yield* stopHost;
+
+        assert.isTrue(stillAsking);
+      }),
+  );
+
+  it.effect(
+    "a message whose stream's answer outlasts the limit in a part it cannot be interrupted in is given up at the limit",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness(Duration.zero, () =>
+          Effect.as(Effect.uninterruptible(Effect.sleep("1 minute")), true),
+        );
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(sending);
+        const whole = yield* untilEnded(client, sessionId, 2);
+        const clockAtTheAnswer = yield* Clock.currentTimeMillis;
+        yield* stopHost;
+
+        assert.isBelow(clockAtTheAnswer, 60_000);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+      }),
+  );
+
+  it.effect(
+    "settings changed while the stream is asked are asked again, as often as they change, and a stream that says yes to each keeps the Turn",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = warmHarness(Duration.zero, () => Queue.take(answers));
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+        for (const [asked, permissionMode] of [
+          [1, "askForApproval"],
+          [2, "fullAccess"],
+          [3, "askForApproval"],
+        ] as const) {
+          yield* untilSeen(client, () => harness.seen.asked.length === asked);
+          yield* client.ChangeSessionSettings({ sessionId, permissionMode });
+          yield* Queue.offer(answers, true);
+        }
+        yield* untilSeen(client, () => harness.seen.asked.length === 4);
+        yield* Queue.offer(answers, true);
+        yield* Fiber.join(sending);
+        yield* untilEnded(client, sessionId, 2);
+        const { ending, opened } = harness.seen;
+        yield* stopHost;
+
+        assert.deepStrictEqual(
+          harness.seen.asked.map(({ permissionMode }) => permissionMode),
+          ["fullAccess", "askForApproval", "fullAccess", "askForApproval"],
+        );
+        assert.strictEqual(opened, 1);
+        assert.strictEqual(ending, 0);
+        assert.deepStrictEqual(
+          harness.seen.startTurns.map(({ permissionMode }) => permissionMode),
+          ["askForApproval"],
+        );
+      }),
+  );
+
+  it.effect(
+    "a message whose stream started a Turn by itself while it was asked goes into that Turn",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = warmHarness(Duration.zero, () => Queue.take(answers));
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* Queue.offer(harness.control, "startsATurn");
+        yield* untilTurns(client, sessionId, 2);
+        yield* Queue.offer(answers, true);
+        const itemId = yield* Fiber.join(sending);
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* stopHost;
+
+        assert.strictEqual(
+          whole.items.find((item) => item.id === itemId)?.turnId,
+          whole.turns[1]?.id,
+        );
+        assert.isNotNull(whole.turns[1]?.harnessStarted ?? null);
+        assert.deepStrictEqual(harness.seen.inputs, ["SendMessage"]);
+        assert.strictEqual(harness.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "an answer given before a Turn the stream started by itself ran and ended is old, and the stream is asked again",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = warmHarness(Duration.zero, () => Queue.take(answers));
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* Queue.offer(harness.control, "startsATurn");
+        yield* untilTurns(client, sessionId, 2);
+        yield* Queue.offer(harness.control, "endsItsTurn");
+        yield* untilEnded(client, sessionId, 2);
+        yield* Queue.offer(answers, true);
+        yield* untilSeen(client, () => harness.seen.asked.length === 2);
+        yield* Queue.offer(answers, true);
+        yield* Fiber.join(sending);
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* stopHost;
+
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed", "completed"]);
+        assert.deepStrictEqual(harness.seen.inputs, ["StartTurn Hello again."]);
+        assert.strictEqual(harness.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a stream that ends by itself while it is asked is followed by a new one, which takes the message",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness(Duration.zero, () => Effect.never);
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        yield* Queue.offer(harness.control, "ends");
+        yield* Fiber.join(sending);
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* stopHost;
+
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.strictEqual(harness.starts[1]?.message.text, "Hello again.");
+      }),
+  );
+
+  it.effect("a message whose sender went away while its stream was asked is not saved", () =>
+    Effect.gen(function* () {
+      const givenUp = yield* Deferred.make<void>();
+      const harness = warmHarness(Duration.zero, () =>
+        Effect.onInterrupt(Effect.never, () => Deferred.succeed(givenUp, undefined)),
+      );
+      const { client, stopHost } = yield* hostOfItsOwn(harness);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+
+      const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+      yield* untilSeen(client, () => harness.seen.asked.length === 1);
+      yield* Fiber.interrupt(sending);
+      yield* Deferred.await(givenUp);
+      for (let asked = 0; asked < 100; asked += 1) {
+        yield* client.DescribeHost();
+      }
+      const whole = yield* wholeOf(client, sessionId);
+      const clockAtTheEnd = yield* Clock.currentTimeMillis;
+      yield* stopHost;
+
+      assert.strictEqual(whole.turns.length, 1);
+      assert.strictEqual(clockAtTheEnd, 0);
+      assert.deepStrictEqual(harness.seen.inputs, []);
+      assert.strictEqual(harness.seen.asked.length, 1);
+    }),
+  );
+
+  it.effect(
+    "a second message of the Session waits while the first asks its stream, and both are taken in their order",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = warmHarness(Duration.zero, () => Queue.take(answers));
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const first = yield* Effect.forkChild(send(client, sessionId, worksOn));
+        yield* untilSeen(client, () => harness.seen.asked.length === 1);
+        const second = yield* Effect.forkChild(send(client, sessionId, "Second."));
+        for (let asked = 0; asked < 100; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        const whileTheFirstAsks = yield* wholeOf(client, sessionId);
+        yield* Queue.offer(answers, true);
+        yield* Fiber.join(first);
+        yield* Fiber.join(second);
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* stopHost;
+
+        assert.strictEqual(whileTheFirstAsks.turns.length, 1);
+        assert.strictEqual(harness.seen.asked.length, 1);
+        assert.deepStrictEqual(
+          whole.items.flatMap((item) =>
+            item.content._tag === "UserMessage" ? [item.content.text] : [],
+          ),
+          ["Hello.", worksOn, "Second."],
+        );
+        assert.deepStrictEqual(harness.seen.inputs, [`StartTurn ${worksOn}`, "SendMessage"]);
       }),
   );
 

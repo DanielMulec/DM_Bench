@@ -1,8 +1,7 @@
 import { modelOption, SessionItemId } from "@dm-bench/core/shapes";
 import type { SettingsChange } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Effect } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSdk } from "./host.ts";
@@ -17,17 +16,14 @@ import {
   noting,
   playUntil,
   send,
+  settingsOf,
   startSession,
+  throwawayDataFolder,
   taskOpen,
   turnsEnded,
   untilDeclared,
   wholeOf,
 } from "./test-support/next-message.ts";
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-next-message-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 const backgroundCommand = "background-command-finished";
 const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
@@ -69,6 +65,11 @@ describe("a change of what a Session is set to while a Background Task is open, 
           yield* playUntil(client, sessionId, (whole) => turnsEnded(1)(whole) && taskOpen(whole));
 
           yield* client.ChangeSessionSettings({ sessionId, ...change });
+          const saved = (yield* settingsOf(client, sessionId)).settings;
+          assert.deepStrictEqual(
+            { permissionMode: saved.permissionMode, picks: saved.picks },
+            { permissionMode: change.permissionMode ?? "fullAccess", picks: change.picks ?? {} },
+          );
           const itemId = SessionItemId.make(randomUUID());
           const refused = yield* Effect.flip(
             client.SendMessage({ sessionId, itemId, text: meanwhile }),
@@ -125,6 +126,10 @@ describe("a change of what a Session is set to while a Background Task is open, 
         );
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        assert.strictEqual(
+          (yield* settingsOf(client, sessionId)).settings.permissionMode,
+          "askForApproval",
+        );
         const itemId = SessionItemId.make(randomUUID());
         const refused = yield* Effect.flip(
           client.SendMessage({ sessionId, itemId, text: rememberedWord }),

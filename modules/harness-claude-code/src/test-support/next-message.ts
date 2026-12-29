@@ -1,3 +1,4 @@
+import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -8,6 +9,9 @@ import { assert } from "@effect/vitest";
 import { Effect, Option, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../host.ts";
 import type { AgentSdk } from "../host.ts";
@@ -19,6 +23,11 @@ import { withoutTrust } from "./adapters.ts";
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
 const declaringModels = "picked-model";
+
+export const throwawayDataFolder = Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(tmpdir(), "dm-bench-next-message-test-"))),
+  (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true })),
+);
 
 export const hostOn = (dataFolder: string, sdk: AgentSdk) =>
   startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
@@ -101,13 +110,24 @@ interface Started {
 
 /**
  * The recording played as `playback` says, with the start-up answer of `picked-model`, which
- * declares Models and thinking levels, noting each
- * query's start and each mode set on a running query.
+ * declares Models and thinking levels, noting each query's start, each message handed in and each
+ * mode set on a running query, which takes its effect once `modeSet` is done.
  */
-export const noting = (recording: string, playback: PlaybackOptions = {}) => {
+export const noting = (
+  recording: string,
+  playback: PlaybackOptions = {},
+  modeSet: Effect.Effect<void> = Effect.void,
+) => {
   const played = replayRecording(recording, playback);
   const started: Array<Started> = [];
   const modesSet: Array<string> = [];
+  const handedIn: Array<unknown> = [];
+  async function* notedAsHandedIn(prompt: AsyncIterable<SDKUserMessage>) {
+    for await (const message of prompt) {
+      handedIn.push(message.message.content);
+      yield message;
+    }
+  }
   const sdk: AgentSdk = {
     ...played,
     startUp: replayRecording(declaringModels).startUp,
@@ -122,15 +142,18 @@ export const noting = (recording: string, playback: PlaybackOptions = {}) => {
             effort: params.options.effort,
           }),
         ),
-        Effect.map(played.query(params), (running) => ({
-          ...running,
-          setPermissionMode: (mode: SettableMode) =>
-            Effect.andThen(
-              Effect.sync(() => modesSet.push(mode)),
-              running.setPermissionMode(mode),
-            ),
-        })),
+        Effect.map(
+          played.query({ ...params, prompt: notedAsHandedIn(params.prompt) }),
+          (running) => ({
+            ...running,
+            setPermissionMode: (mode: SettableMode) =>
+              Effect.andThen(
+                Effect.sync(() => modesSet.push(mode)),
+                Effect.andThen(modeSet, running.setPermissionMode(mode)),
+              ),
+          }),
+        ),
       ),
   };
-  return { sdk, started, modesSet, queries: played.queries };
+  return { sdk, started, modesSet, handedIn, queries: played.queries };
 };

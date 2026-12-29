@@ -1,7 +1,6 @@
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Deferred, Effect } from "effect";
 import { TestClock } from "effect/testing";
 
 import { recordedMessages } from "./recordings.ts";
@@ -16,14 +15,10 @@ import {
   send,
   settingsOf,
   startSession,
+  throwawayDataFolder,
   turnsEnded,
   untilDeclared,
 } from "./test-support/next-message.ts";
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-next-message-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 const secondTurn = "second-turn";
 const [first = "", second = ""] = recordedMessages(secondTurn);
@@ -188,15 +183,20 @@ describe("a change of what a Session is set to, with the next message, in the Cl
     ["off", false, "default"],
   ] as const) {
     it.effect(
-      `Plan switched ${switched} between two Turns is set on the running query before the message, and the Turn is answered on it`,
+      `Plan switched ${switched} between two Turns is set on the running query before the message is handed in, and the Turn is answered on it`,
       () =>
         Effect.gen(function* () {
+          const modeTaken = yield* Deferred.make<void>();
           // Switched off, the first query starts in Claude Code's plan mode and reports it.
-          const played = noting(secondTurn, {
-            startedWith: (start, query) =>
-              query === 0 && !plan ? { ...start, permissionMode: "plan" } : start,
-            edit: (lines, query) => (query === 0 && !plan ? lines.map(inPlanMode) : lines),
-          });
+          const played = noting(
+            secondTurn,
+            {
+              startedWith: (start, query) =>
+                query === 0 && !plan ? { ...start, permissionMode: "plan" } : start,
+              edit: (lines, query) => (query === 0 && !plan ? lines.map(inPlanMode) : lines),
+            },
+            Deferred.await(modeTaken),
+          );
           const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
           const sessionId = yield* startSession(client, secondTurn);
           yield* client.ChangeSessionSettings({ sessionId, plan: !plan });
@@ -205,8 +205,16 @@ describe("a change of what a Session is set to, with the next message, in the Cl
 
           yield* client.ChangeSessionSettings({ sessionId, plan });
           yield* send(client, sessionId, second);
+          yield* playUntil(client, sessionId, () => played.modesSet.length === 1);
+          for (let asked = 0; asked < 100; asked += 1) {
+            yield* client.DescribeHost();
+          }
+          const handedInWhileTheModeIsSet = played.handedIn.length;
+          yield* Deferred.succeed(modeTaken, undefined);
           const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
+          assert.strictEqual(handedInWhileTheModeIsSet, 1);
+          assert.strictEqual(played.handedIn.length, 2);
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
           assert.deepStrictEqual(played.modesSet, [mode]);
           assert.deepStrictEqual(

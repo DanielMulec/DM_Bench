@@ -4,7 +4,7 @@ import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
 import { isClaudeCodeItself } from "../processes.ts";
-import { callsOf, streamChecks } from "./check.ts";
+import { structuredCallsOf, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 /**
@@ -63,7 +63,7 @@ const modeChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): Reado
     ],
     [
       "while the commands ran, Claude Code asked about the second file on the same process, and wrote it once allowed",
-      callsOf(entries).every((call) => !("setPermissionMode" in call)) &&
+      structuredCallsOf(entries).every((call) => !("setPermissionMode" in call)) &&
         second?.end?.reason === "completed" &&
         isWriteAsked(requestsOf(held, second.id)[0]) &&
         result.inWorkingFolder.includes("notes.txt"),
@@ -107,7 +107,7 @@ const stopChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): Reado
     [
       "Stop all stopped the other command, which also closed as interrupted",
       other?.closing === "interrupted" &&
-        callsOf(entries).filter((call) => "stopTask" in call).length === 2,
+        structuredCallsOf(entries).filter((call) => "stopTask" in call).length === 2,
     ],
   ];
 };
