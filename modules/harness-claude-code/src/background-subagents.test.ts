@@ -184,7 +184,7 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
   );
 
   it.effect(
-    "a Harness Request it opens while no Turn runs is saved in the starting Turn, answered then, and the Turn Claude Code starts for its end names it",
+    "a Harness Request it opens while no Turn runs is saved in the starting Turn, answered then, and the Turn Claude Code starts for its end names it; the process stays after the wait",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(asking);
@@ -219,10 +219,8 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         assert.strictEqual(second?.end?.reason, "completed");
         assert.strictEqual(row?.state, "idle");
         yield* TestClock.adjust("11 seconds");
-        assert.deepStrictEqual(yield* queriesOnceEnded(client, playback, 1), {
-          started: 1,
-          ended: 1,
-        });
+        yield* client.DescribeHost();
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
   );
 
@@ -373,12 +371,11 @@ const silentAfterTheLastTaskLeft = (sdk: Playback): AgentSdk => ({
 const upToTheLastTaskLeaving: PlaybackOptions = {
   edit: (lines) =>
     lines.slice(0, lines.findLastIndex((line) => isOut(line, "background_tasks_changed")) + 1),
-  waitsAtItsEnd: true,
 };
 
 describe("a watch, a workflow run and commands in the background in the Claude Code Harness Adapter", () => {
   it.effect(
-    "when the last task left while Claude Code's own Turn ran and that Turn ends at the stop's limit, the wait for a next Turn still ends the process",
+    "when the last task left while Claude Code's own Turn ran and that Turn ends at the stop's limit, the process stays past the wait for a next Turn and ends at the idle time",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(watchAndCommands, upToTheLastTaskLeaving);
@@ -396,11 +393,15 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const stopped = yield* playUntil(client, sessionId, turnsEnded(3));
         const atTheStop = playback.queries();
         yield* TestClock.adjust("11 seconds");
+        yield* client.DescribeHost();
+        const afterTheWait = playback.queries();
+        yield* TestClock.adjust("35 minutes");
         const queries = yield* queriesOnceEnded(client, playback, 1);
 
         assert.isNull(running.turns[2]?.end ?? null);
         assert.strictEqual(stopped.turns[2]?.end?.reason, "interrupted");
         assert.deepStrictEqual(atTheStop, { started: 1, ended: 0 });
+        assert.deepStrictEqual(afterTheWait, { started: 1, ended: 0 });
         assert.deepStrictEqual(queries, { started: 1, ended: 1 });
       }),
   );
@@ -457,7 +458,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
   );
 
   it.effect(
-    "two commands that end in the same moment each close as completed, and each Turn Claude Code starts after them is saved once, naming the command its result names",
+    "two commands that end in the same moment each close as completed, and each Turn Claude Code starts after them is saved once, naming the command its result names; the process stays after the wait",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(watchAndCommands, bothCommandsEndingAtOnce);
@@ -466,7 +467,8 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         yield* sendTheFirst(client, sessionId, watchAndCommands);
         const held = yield* playUntil(client, sessionId, turnsEnded(4));
         yield* TestClock.adjust("11 seconds");
-        const queries = yield* queriesOnceEnded(client, playback, 1);
+        yield* client.DescribeHost();
+        const queries = playback.queries();
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(
@@ -481,7 +483,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
           whole.turns.slice(2).map((turn) => turn.harnessStarted?.task ?? null),
           [present(firstCommand).id, present(secondCommand).id],
         );
-        assert.deepStrictEqual(queries, { started: 1, ended: 1 });
+        assert.deepStrictEqual(queries, { started: 1, ended: 0 });
       }),
   );
 
@@ -509,7 +511,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
   );
 
   it.effect(
-    "a subagent, a watch and a workflow run each stop with their own stop, one after another, and the process ends after the wait once the last has stopped",
+    "a subagent, a watch and a workflow run each stop with their own stop, one after another, and the process stays after the wait once the last has stopped",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(eachKindStopped);
@@ -531,7 +533,8 @@ describe("a watch, a workflow run and commands in the background in the Claude C
           stoppedEach.push(tasksIn(held).map((item) => item.closing));
         }
         yield* TestClock.adjust("11 seconds");
-        const queries = yield* queriesOnceEnded(client, playback, 1);
+        yield* client.DescribeHost();
+        const queries = playback.queries();
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(kinds, [
@@ -548,7 +551,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
           whole.turns.map((turn) => turn.harnessStarted?.task ?? null),
           [null, present(tasksIn(started)[0]).id],
         );
-        assert.deepStrictEqual(queries, { started: 1, ended: 1 });
+        assert.deepStrictEqual(queries, { started: 1, ended: 0 });
       }),
   );
 });

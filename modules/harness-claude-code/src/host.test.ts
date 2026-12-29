@@ -117,6 +117,17 @@ const recordedOf = (recording: string) => {
 
 const recorded = recordedOf(plainTextAnswer);
 
+/** Past the idle time and the sweep after it, at which the Core ends a stream without work. */
+const idleTimeOver = "35 minutes";
+
+/**
+ * To the sweep that ends a stream whose work ended in the first five minutes of its Host, and no
+ * further.
+ */
+const toTheIdleEnd = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+  TestClock.adjust(Duration.toMillis(Duration.minutes(35)) - now),
+);
+
 const throwawayDataFolder = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-claude-code-test-" });
@@ -883,6 +894,8 @@ describe("the Claude Code Harness Adapter", () => {
             const follower = yield* follow(client, sessionId);
             yield* send(client, sessionId, first);
             yield* playToTheEnd(client, sessionId, follower);
+            // The conversation's file went away while no process held it.
+            yield* TestClock.adjust(idleTimeOver);
             yield* send(client, sessionId, second);
             yield* playToTheEnd(client, sessionId, follower);
             return sessionId;
@@ -2460,7 +2473,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
             ({ call }) => call.tool === "Write" && call.asked === "/scratch/work/notes.txt",
           );
           assert.strictEqual(write?.item.closing, "completed", recording);
-          assert.deepStrictEqual(watched.happened, [`setPermissionMode ${mode}`, "query ended"]);
+          assert.deepStrictEqual(watched.happened, [`setPermissionMode ${mode}`]);
           assert.strictEqual(whole?.turns[0]?.end?.reason, "completed", recording);
           assert.strictEqual(textOf(whole?.items.at(-1)), "ok", recording);
           const settings = (yield* settingsOf(client, sessionId)).settings;
@@ -2633,7 +2646,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
         assert.strictEqual(requestOf(approval)?._tag, "PlanApproval");
         assert.deepStrictEqual(requestOf(approval)?.answer, new Approve({}));
         assert.strictEqual(requestOf(write)?._tag, "Permission");
-        assert.deepStrictEqual(watched.happened, ["setPermissionMode default", "query ended"]);
+        assert.deepStrictEqual(watched.happened, ["setPermissionMode default"]);
         assert.strictEqual(toolCallOf(whole?.items, "Write")?.item.closing, "completed");
         assert.strictEqual(whole?.turns[0]?.end?.reason, "completed");
         assert.deepStrictEqual(
@@ -3788,7 +3801,11 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
     "refuses a message that starts with a Slash Command while a Turn runs, with the reason, and takes a path as an ordinary message",
     () =>
       Effect.gen(function* () {
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, {
+            sdk: replayRecording(plainTextAnswer, { endsAtItsEnd: true }),
+          }),
+        );
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId);
@@ -4378,7 +4395,7 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
   );
 
   it.effect(
-    "each Session's second Turn resumes that Session's own Harness Conversation, also when both run at once",
+    "each Session's second Turn after the idle time resumes that Session's own Harness Conversation, also when both run at once",
     () =>
       Effect.gen(function* () {
         const conversations = ownConversations("second-turn");
@@ -4394,6 +4411,7 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
         const afterFirst = yield* Effect.forEach(sessions, (sessionId) =>
           wholeOf(client, sessionId),
         );
+        yield* TestClock.adjust(idleTimeOver);
         yield* Effect.forEach(sessions, (sessionId) => send(client, sessionId, second));
         yield* playSessions(client, all);
         const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
@@ -5529,7 +5547,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a made title that arrives while the Turn runs is not written while it runs, nor at the Turn's end before the Harness Adapter has stopped what it ran; it is written then",
+    "a made title that arrives while the Turn runs is not written while it runs, nor at the Turn's end, nor once the idle time ends the stream before the Harness Adapter has stopped what it ran; it is written then",
     () =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
@@ -5549,6 +5567,8 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* TestClock.adjust("1 second");
         const atTheEnd = [...playback.names];
         const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
+        yield* TestClock.adjust(idleTimeOver);
+        const atTheIdleEnd = [...playback.names];
         yield* Deferred.succeed(gate, undefined);
         const afterStopping = yield* playback.namesUpTo(2);
 
@@ -5556,6 +5576,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.strictEqual(end?.reason, "completed");
         assert.deepStrictEqual(whileRunning, [startedWith(conversation, cutShort(message))]);
         assert.deepStrictEqual(atTheEnd, whileRunning);
+        assert.deepStrictEqual(atTheIdleEnd, whileRunning);
         assert.deepStrictEqual(afterStopping, [
           startedWith(conversation, cutShort(message)),
           written(conversation, recordedTitleOf(titleCall)),
@@ -5564,7 +5585,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a rename while no Turn runs is written at once, and the Session's next Turn resumes the conversation and is answered",
+    "a rename while no Turn runs is written once the idle time has ended the stream, and the Session's next Turn resumes the conversation and is answered",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(secondTurn);
@@ -5573,12 +5594,16 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: ourName });
+        yield* client.DescribeHost();
+        const whileOpen = [...playback.names];
+        yield* TestClock.adjust(idleTimeOver);
         const named = yield* playback.namesUpTo(2);
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
         const [first, second] = whole.turns;
 
+        assert.deepStrictEqual(whileOpen, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
           written(conversation, ourName),
@@ -5611,6 +5636,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: "Title A" });
+        yield* TestClock.adjust(idleTimeOver);
         yield* Deferred.await(started);
         yield* client.RenameSession({ sessionId, title: "Title B" });
         yield* client.RenameSession({ sessionId, title: "Title C" });
@@ -5631,7 +5657,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a rename while a Turn runs is not written while it runs, nor before the Harness Adapter has stopped what it ran; it is written once the Turn has ended",
+    "a rename while a Turn runs is not written while it runs, nor at the Turn's end, nor before the Harness Adapter has stopped what it ran once the idle time ended the stream; it is written then",
     () =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
@@ -5646,7 +5672,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
 
         yield* client.RenameSession({ sessionId, title: ourName });
         yield* playToTheEnd(client, sessionId, follower);
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(idleTimeOver);
         const atTheEnd = [...playback.names];
         yield* Deferred.succeed(gate, undefined);
         const afterStopping = yield* playback.namesUpTo(2);
@@ -5662,7 +5688,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a message sent after a Turn's end and before its Harness Adapter has stopped what it ran starts a Turn that runs first: the new title is written only once that Turn has ended and its Harness Adapter has stopped",
+    "a message sent after the idle time ended a stream and before its Harness Adapter has stopped what it ran starts a Turn that runs first: the new title is written only once that Turn's stream has ended and its Harness Adapter has stopped",
     () =>
       Effect.gen(function* () {
         const firstEnds = yield* Deferred.make<void>();
@@ -5677,10 +5703,11 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: ourName });
+        yield* TestClock.adjust(idleTimeOver);
         yield* send(client, sessionId, secondOfTwo);
         yield* Deferred.succeed(firstEnds, undefined);
         yield* playToTheEnd(client, sessionId, follower);
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(idleTimeOver);
         const atTheSecondEnd = [...playback.names];
         yield* Deferred.succeed(secondEnds, undefined);
         const named = yield* playback.namesUpTo(2);
@@ -5713,6 +5740,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
             const client = yield* connect(yield* hostOn(dataFolder, { sdk: before }));
             const { sessionId } = yield* firstOfTwoTurns(client);
             yield* client.RenameSession({ sessionId, title: ourName });
+            yield* TestClock.adjust(idleTimeOver);
             yield* before.namesUpTo(2);
             // The same name again, while no Turn runs.
             yield* client.RenameSession({ sessionId, title: ourName });
@@ -5747,7 +5775,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a write that fails leaves the Session's title as it is and is tried again when the Session's next Turn has ended",
+    "a write that fails leaves the Session's title as it is and is tried again once the stream of the Session's next Turn has ended",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -5761,13 +5789,14 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: ourName });
+        yield* TestClock.adjust(idleTimeOver);
         yield* Deferred.await(started);
         const titleThen = yield* listedTitle(client, sessionId);
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
         const whileRunning = { ...failing.writes };
         yield* playToTheEnd(client, sessionId, follower);
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(idleTimeOver);
         const atTheEnd = { ...failing.writes };
         yield* Deferred.succeed(secondEnds, undefined);
         const named = yield* playback.namesUpTo(2);
@@ -5786,7 +5815,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a write that gives no answer is given up at its limit, the Session's next Turn waits for it until then, and it is tried again when that Turn has ended",
+    "a write that gives no answer is given up at its limit, the Session's next Turn waits for it until then, and it is tried again once that Turn's stream has ended",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -5803,6 +5832,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: ourName });
+        yield* toTheIdleEnd;
         yield* Deferred.await(started);
         yield* send(client, sessionId, secondOfTwo);
         yield* TestClock.adjust(Duration.toMillis(nameLimit) - 1);
@@ -5813,7 +5843,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* TestClock.adjust(1);
         const atTheLimit = { ...silent.writes };
         yield* playToTheEnd(client, sessionId, follower);
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(idleTimeOver);
         const atTheEnd = { ...silent.writes };
         yield* Deferred.succeed(secondEnds, undefined);
         const named = yield* playback.namesUpTo(2);
@@ -6306,7 +6336,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a Turn a message started while the Turn before it still stopped its Claude Code never starts Claude Code once the delete, waiting a limited time for both, has removed the Session",
+    "a Turn a message started while the stream before it, ended at the idle time, still stopped its Claude Code never starts Claude Code once the delete, waiting a limited time for both, has removed the Session",
     () =>
       Effect.gen(function* () {
         // The first Turn's Claude Code ends only once the gate opens, after the delete.
@@ -6316,7 +6346,8 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
           yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
         );
         const { sessionId } = yield* firstOfTwoTurns(client);
-        // The second Turn is saved and waits for the first to have stopped its Claude Code.
+        yield* TestClock.adjust(idleTimeOver);
+        // The second Turn is saved and waits for the first stream to have stopped its Claude Code.
         yield* send(client, sessionId, secondOfTwo);
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
@@ -6334,7 +6365,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a Turn a message started while the Turn before it still stopped its Claude Code never starts Claude Code when the delete began before the Turn before it stopped, within the delete's limit",
+    "a Turn a message started while the stream before it, ended at the idle time, still stopped its Claude Code never starts Claude Code when the delete began before that stream stopped, within the delete's limit",
     () =>
       Effect.gen(function* () {
         // The first Turn's Claude Code ends only once the gate opens, after the delete began.
@@ -6351,7 +6382,8 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         };
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: counted }));
         const { sessionId } = yield* firstOfTwoTurns(client);
-        // The second Turn is saved and waits for the first to have stopped its Claude Code.
+        yield* TestClock.adjust(idleTimeOver);
+        // The second Turn is saved and waits for the first stream to have stopped its Claude Code.
         yield* send(client, sessionId, secondOfTwo);
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));

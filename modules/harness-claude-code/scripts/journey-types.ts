@@ -64,13 +64,13 @@ export interface JourneyOptions {
   /**
    * After the last message's Turn, stops the first open Background Task as the user does, then the
    * others with "Stop all", each time waiting for them to close and for the Turns Claude Code
-   * starts for them, then for its processes to end on their own, before the Host stops.
+   * starts for them, then past the wait for a Turn of Claude Code's own, before the Host stops.
    */
   readonly stopTasks?: boolean;
   /**
    * After the last message's Turn, stops each open Background Task in the order they started,
    * each with its own Stop once the one before it closed and the Turns Claude Code started for it
-   * ended, and waits for its processes to end on their own, before the Host stops.
+   * ended, and waits past the wait for a Turn of Claude Code's own, before the Host stops.
    */
   readonly stopEachTask?: boolean;
   /**
@@ -97,8 +97,8 @@ export interface JourneyOptions {
   readonly images?: ReadonlyArray<string>;
   /**
    * After the last message's Turn, waits until no Background Task is open and no Turn runs, once a
-   * Turn Claude Code started by itself has ended or a task was stopped, then for Claude Code's
-   * processes to end on their own before the Host stops, answering Harness Requests meanwhile.
+   * Turn Claude Code started by itself has ended or a task was stopped, then past the wait for a
+   * Turn of Claude Code's own before the Host stops, answering Harness Requests meanwhile.
    */
   readonly awaitBackground?: boolean;
 }
@@ -123,10 +123,10 @@ export interface JourneyResult {
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
   /**
-   * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes still running a
-   * while after the background work and the Turns it started had ended, before the Host stopped.
+   * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes running past the
+   * wait for a Turn of Claude Code's own after the background work, before the Host stopped.
    */
-  readonly leftAfterBackground: ReadonlyArray<string>;
+  readonly runningPastTheNoticeWait: ReadonlyArray<string>;
   /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
   /** What the Session was set to once its last Turn had ended; none once it was deleted. */

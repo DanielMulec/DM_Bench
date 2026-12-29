@@ -20,9 +20,9 @@ export interface SendingState {
   /** The open streams, title calls, name writes and deletes, in a scope the Host's stop closes. */
   readonly running: FiberSet.FiberSet<void>;
   /**
-   * The permit that orders the Sessions' messages, stops, answers and changes of what they are
-   * set to, a change of whether a stream is held, the start of a name write, a delete's start
-   * and the Host's stop.
+   * The permit that orders the Sessions' messages, stops, answers and changes of what they are set
+   * to, what a stream's reports change of it, the idle sweep, the start of a name write, a delete's
+   * start and the Host's stop.
    */
   readonly taking: Semaphore.Semaphore;
   /**

@@ -29,6 +29,7 @@ import type {
 import { takeAnswer } from "./sending/answers.ts";
 import type { Answer } from "./sending/answers.ts";
 import { deleteSession } from "./sending/deleting.ts";
+import { sweepIdleStreams } from "./sending/idle-sweep.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import { nameWhenQuiet } from "./sending/naming.ts";
@@ -133,6 +134,7 @@ export class Sending extends Context.Service<
         hostStops: false,
       };
       const { streams, taking } = state;
+      yield* FiberSet.run(state.running, sweepIdleStreams(state));
 
       const stopStreamsForHost = Effect.flatMap(
         taking.withPermit(

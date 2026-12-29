@@ -793,6 +793,25 @@ describe("the session view", () => {
     expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
   });
 
+  it("a second message in a Session is sent and answered, on the Harness Conversation of the first Turn", async () => {
+    const { items, playUntil, window } = await sessionInWindow({ recording: "second-turn" });
+    const [first = "", second = ""] = await commands.recordedMessages("second-turn");
+    await sendIn(window, first);
+    await playUntil(allTurnsEnded);
+    await expect.poll(() => window.getByText(text("session.turnRunning")).query()).toBeNull();
+
+    await sendIn(window, second);
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+    // The Harness remembered the code word of the first message.
+    await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
+    expect(finished.turns[1]?.conversation).toEqual(finished.turns[0]?.conversation);
+    await expect
+      .poll(() => items().map((item) => item.id))
+      .toEqual(finished.items.map((item) => item.id));
+  });
+
   it("shows the Harness's own words beside DM Bench's when a Turn fails, and the message box sends again", async () => {
     const { host, items, playUntil, window } = await sessionInWindow({ recording: "failing-turn" });
     const message = await commands.recordedMessage("failing-turn");
@@ -1767,6 +1786,8 @@ describe("the notices of a Turn that a known reason stopped", () => {
       await commands.recordedMessages(conversationGone);
     await sendIn(window, first);
     await playUntil(allTurnsEnded);
+    // The conversation's file went away once the idle time had ended Claude Code's process.
+    await commands.advanceClock(host.url, 35 * 60 * 1000);
     await sendIn(window, second);
     await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 

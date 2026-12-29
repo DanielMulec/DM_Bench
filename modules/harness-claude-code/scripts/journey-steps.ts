@@ -22,7 +22,7 @@ import { Clock, Data, Duration, Effect, Option, Queue, Stream } from "effect";
 import type { PlatformError, Scope } from "effect";
 import { randomUUID } from "node:crypto";
 
-import { startUpLimit } from "../src/host.ts";
+import { noticeTurnWithin, startUpLimit } from "../src/host.ts";
 import type { DeleteSeen, JourneyOptions, RequestReply } from "./journey-types.ts";
 import { heldOf } from "./held.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
@@ -191,6 +191,13 @@ const replyTo = (
       );
 };
 
+// Past the wait the Harness Adapter holds its stream for a Turn of Claude Code's own after the
+// last Background Task (#63), after which its process stays for the next message (#89).
+const processesPastTheNoticeWait = Effect.andThen(
+  Effect.sleep(Duration.sum(noticeTurnWithin, Duration.seconds(2))),
+  Effect.sync(claudeProcesses),
+);
+
 const stopsTheTurn = (options: JourneyOptions, index: number, last: boolean): boolean =>
   (index === 0 && options.stopFirstTurn === true) || (last && options.stopLastTurn === true);
 
@@ -204,11 +211,11 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
 ) {
   if (options.stopTasks === true) {
     yield* stopTheFirstTaskThenTheOthersWithStopAll(client, sessionId, received, updates);
-    return yield* awaitGone(claudeProcesses());
+    return yield* processesPastTheNoticeWait;
   }
   if (options.stopEachTask === true) {
     yield* stopEachTaskInTurn(client, sessionId, received, updates);
-    return yield* awaitGone(claudeProcesses());
+    return yield* processesPastTheNoticeWait;
   }
   if (options.awaitBackground === true) {
     const quiet = () => {
@@ -227,7 +234,7 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
         yield* replyToEachOpenRequest();
       }
     }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
-    return yield* awaitGone(claudeProcesses());
+    return yield* processesPastTheNoticeWait;
   }
   return [];
 });
@@ -345,7 +352,7 @@ export const sendEach = Effect.fnUntraced(function* (
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
     }
   }
-  const leftAfterBackground = yield* afterTheLastTurn(
+  const runningPastTheNoticeWait = yield* afterTheLastTurn(
     client,
     sessionId,
     options,
@@ -354,7 +361,7 @@ export const sendEach = Effect.fnUntraced(function* (
     replyToEachOpenRequest,
   );
   return {
-    leftAfterBackground,
+    runningPastTheNoticeWait,
     updates,
     messageIds,
     sentIntoId,

@@ -135,9 +135,9 @@ interface SendMessage {
 }
 
 /**
- * The user sent a message while no Turn runs on a held stream (`StreamHeld`). The Harness starts
- * the next Turn on the Harness Conversation and picks the stream opened with, set first to the
- * Session's other settings as they are now, and reports the message taken once it took it.
+ * The user sent a message while no Turn runs on the stream. The Harness starts the next Turn on
+ * the Harness Conversation and picks the stream opened with, set first to the Session's other
+ * settings as they are now, and reports the message taken once it took it.
  */
 interface StartTurn extends Pick<
   TurnStart,
@@ -158,7 +158,8 @@ interface StopTask {
 
 /**
  * What the stream a Turn's start opens takes from DM Bench, in the order DM Bench hands it
- * over.
+ * over. The stream goes on after its Turn's end: it ends when DM Bench ends it, or when the Harness
+ * Adapter ends it by itself while no Turn runs on it, as when the Harness stopped.
  */
 export type StreamInput = SendMessage | StopTurn | AnswerRequest | StartTurn | StopTask;
 
@@ -250,9 +251,9 @@ interface SlashCommandsChanged {
 }
 
 /**
- * Whether the Harness Adapter holds the stream open after its Turn's end, as while a Background
- * Task runs. A stream is not held until its Harness Adapter says so, and DM Bench ends it once no
- * Turn runs on it and it is not held; one no longer held still carries a Turn handed it before.
+ * Whether work runs on the stream that its end would kill, as a Background Task. A stream is not
+ * held until its Harness Adapter says so. DM Bench never ends a held stream for being idle, and a
+ * stream whose Turn the user stopped ends with that Turn only while it is not held.
  */
 interface StreamHeld {
   readonly _tag: "StreamHeld";
@@ -289,6 +290,16 @@ interface ConversationNamed {
   readonly name: string;
 }
 
+/**
+ * The stream ends before the Harness read the message of the Turn `StartTurn` handed it, which never
+ * reached it (ADR 0025); nothing more of that Turn is reported. DM Bench hands it once to a new
+ * stream, as it does a `StartTurn` that the stream ended before the Harness Adapter took it.
+ */
+interface MessageNeverRead {
+  readonly _tag: "MessageNeverRead";
+  readonly id: SessionItemId;
+}
+
 /** What a Harness reports of a Turn that runs on the stream. */
 export type TurnReport =
   | ResumePositionMoved
@@ -310,7 +321,8 @@ export type HarnessReport =
   | DeclarationReport
   | StreamHeld
   | TurnStarted
-  | ConversationNamed;
+  | ConversationNamed
+  | MessageNeverRead;
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
@@ -400,9 +412,9 @@ export interface HarnessAdapter {
    */
   readonly askDeclarations: (workingFolder: string) => Effect.Effect<HarnessAnswer | null>;
   /**
-   * Starts a Turn and opens the stream of what the Harness reports. Ending the stream stops all
-   * the Harness Adapter runs for it within a limited time; a stop ends the running Turn as
-   * interrupted within a limited time, also when it arrives before the Harness has started.
+   * Starts a Turn and opens the stream of what the Harness reports, open after it (`StreamInput`).
+   * Ending the stream stops all the Harness Adapter runs for it within a limited time; a stop ends
+   * the running Turn as interrupted within a limited time, also before the Harness has started.
    */
   readonly runTurn: (
     start: TurnStart,
@@ -417,7 +429,7 @@ export interface HarnessAdapter {
   /**
    * Writes a name into an existing Harness Conversation, where the Harness lists its
    * conversations; without it DM Bench writes nothing into them. DM Bench calls it only while
-   * the Session has no open stream, so that no process of the Harness has the conversation open.
+   * the Session has no open stream, so that the Harness does not have the conversation open.
    */
   readonly nameConversation?: (
     naming: ConversationNaming,

@@ -12,7 +12,8 @@ import type {
   SessionItemId,
 } from "../shapes.ts";
 import { refuseAnswer } from "./refusals.ts";
-import { taskOfSubagent, turnRuns } from "./open-streams.ts";
+import { turnRuns } from "./open-streams.ts";
+import { taskOfSubagent } from "./stream-tasks.ts";
 import type { StreamState } from "./open-streams.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";

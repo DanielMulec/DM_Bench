@@ -2,6 +2,7 @@ import type { SessionUpdate } from "@dm-bench/core/shapes";
 
 import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
+import { isClaudeCodeItself } from "../processes.ts";
 import { streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -69,8 +70,8 @@ export const backgroundChecks = (result: JourneyResult): ReadonlyArray<Check> =>
         ),
     ],
     [
-      "Claude Code's process ended by itself once the Turn its command started had ended",
-      result.leftAfterBackground.length === 0,
+      "Claude Code's process still ran past the wait for a Turn of its own once the Turn its command started had ended",
+      result.runningPastTheNoticeWait.some(isClaudeCodeItself),
     ],
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
   ];

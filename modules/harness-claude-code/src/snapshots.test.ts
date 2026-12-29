@@ -50,6 +50,7 @@ import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const plainTextAnswer = "plain-text-answer";
@@ -987,17 +988,26 @@ const cutTurn = Effect.gen(function* () {
 // A `git` that never returns, as on a repository too large for its machine.
 const hangingGit = `exec sleep 600`;
 
+/** Notes when each query started and when Claude Code read each message, on Effect's clock. */
 const noteQueryStarts = (sdk: AgentSdk) => {
   const startedAt: Array<number> = [];
+  const readAt: Array<number> = [];
   const noted: AgentSdk = {
     ...sdk,
     query: (params) =>
-      Effect.andThen(
-        Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => startedAt.push(now))),
-        sdk.query(params),
-      ),
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        startedAt.push(clock.currentTimeMillisUnsafe());
+        async function* prompt() {
+          for await (const message of params.prompt) {
+            readAt.push(clock.currentTimeMillisUnsafe());
+            yield message;
+          }
+        }
+        return yield* sdk.query({ ...params, prompt: prompt() });
+      }),
   };
-  return { sdk: noted, startedAt };
+  return { sdk: noted, startedAt, readAt };
 };
 
 const endedTurnIn = Effect.fnUntraced(function* (
@@ -1207,7 +1217,7 @@ describe("the Snapshots of a Turn at the edges", () => {
   );
 
   it.effect(
-    "the next Turn in the Session waits for the Turn before's slow second Snapshot within its own 5 seconds, and starts without one at the limit",
+    "the next Turn in the Session, on the same Claude Code, waits for the Turn before's slow second Snapshot within its own 5 seconds, and its message is handed in without one at the limit",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
@@ -1251,12 +1261,133 @@ describe("the Snapshots of a Turn at the edges", () => {
         );
 
         const [before, next] = turns;
-        assert.strictEqual(noted.startedAt.length, 2);
-        assert.isAtLeast((noted.startedAt[1] ?? 0) - sentAt, 5000);
-        assert.isBelow((noted.startedAt[1] ?? Infinity) - sentAt, 6000);
+        assert.strictEqual(noted.startedAt.length, 1);
+        assert.isAtLeast((noted.readAt[1] ?? 0) - sentAt, 5000);
+        assert.isBelow((noted.readAt[1] ?? Infinity) - sentAt, 6000);
         assert.deepStrictEqual(next?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
         assert.strictEqual(before?.snapshots?.after?._tag, "SnapshotTaken");
         assert.deepStrictEqual(listOf(before), []);
+      }),
+  );
+
+  it.effect(
+    "a next Turn that waited for the Turn before's slow second Snapshot, whose Claude Code then ends before it read the message, is handed once to a new Claude Code, and its first Snapshot is taken once",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        // The second `update-ref` is the first Turn's second Snapshot's; each is noted.
+        const holdingGit = [
+          `case " $* " in *" update-ref "*)`,
+          `  echo "$*" >> "$folder/updated"`,
+          `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+          `  : > "$folder/first";;`,
+          `esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+        const stops = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const stopping = stoppingAtTheNextMessage(playback, stops, false);
+        const [first = "", second = ""] = recordedMessages(secondTurn);
+
+        const { turns, updated } = yield* withGit(holdingGit, (wrapper) =>
+          Effect.gen(function* () {
+            const gate = yield* gateIn(wrapper);
+            const client = yield* connect(
+              yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), stopping.sdk),
+            );
+            const sessionId = yield* startSession(client, folder, secondTurn);
+            const follower = yield* follow(client, sessionId);
+            yield* sendWaitingForSnapshot(client, sessionId, folder, first);
+            yield* playUntil(follower, ended);
+            yield* gate.told;
+            yield* client.SendMessage({
+              sessionId,
+              itemId: SessionItemId.make(randomUUID()),
+              text: second,
+            });
+            yield* gate.goOn;
+            // Both Snapshots of the first Turn and the first of the next, with the clock standing.
+            yield* untilRefsAre(client, folder, 3);
+            yield* playUntil(
+              follower,
+              (updates) =>
+                [...turnsIn(updates).values()][1]?.snapshots?.before._tag === "SnapshotTaken",
+            );
+            yield* Deferred.succeed(stops, undefined);
+            yield* playUntil(follower, (updates) => turnsIn(updates).size === 2 && ended(updates));
+            return {
+              turns: [...turnsIn(follower.updates).values()],
+              updated: readFileSync(join(wrapper, "updated"), "utf8").split("\n"),
+            };
+          }).pipe(Effect.scoped),
+        );
+
+        const [, next] = turns;
+        assert.strictEqual(playback.queries().started, 2);
+        assert.strictEqual(next?.end?.reason, "completed");
+        assert.strictEqual(next?.snapshots?.before._tag, "SnapshotTaken");
+        assert.lengthOf(
+          updated.filter((line) => line.includes(`/${next?.id ?? "-"}/before`)),
+          1,
+        );
+      }),
+  );
+
+  it.effect(
+    "a next Turn whose Claude Code ends while the Turn waits for the Turn before's slow second Snapshot, which is let go as that Claude Code's stream ends, is handed once to a new Claude Code, and its first Snapshot is taken once",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        // The second `update-ref` is the first Turn's second Snapshot's; each is noted.
+        const holdingGit = [
+          `case " $* " in *" update-ref "*)`,
+          `  echo "$*" >> "$folder/updated"`,
+          `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+          `  : > "$folder/first";;`,
+          `esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+        const stops = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const stopping = stoppingAtTheNextMessage(playback, stops, false);
+        const [first = "", second = ""] = recordedMessages(secondTurn);
+
+        const { turns, updated } = yield* withGit(holdingGit, (wrapper) =>
+          Effect.gen(function* () {
+            const gate = yield* gateIn(wrapper);
+            const client = yield* connect(
+              yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), stopping.sdk),
+            );
+            const sessionId = yield* startSession(client, folder, secondTurn);
+            const follower = yield* follow(client, sessionId);
+            yield* sendWaitingForSnapshot(client, sessionId, folder, first);
+            yield* playUntil(follower, ended);
+            yield* gate.told;
+            yield* client.SendMessage({
+              sessionId,
+              itemId: SessionItemId.make(randomUUID()),
+              text: second,
+            });
+            yield* Deferred.succeed(stops, undefined);
+            yield* gate.goOn;
+            // Both Snapshots of the first Turn and the first of the next, with the clock standing.
+            yield* untilRefsAre(client, folder, 3);
+            yield* playUntil(follower, (updates) => turnsIn(updates).size === 2 && ended(updates));
+            return {
+              turns: [...turnsIn(follower.updates).values()],
+              updated: readFileSync(join(wrapper, "updated"), "utf8").split("\n"),
+            };
+          }).pipe(Effect.scoped),
+        );
+
+        const [, next] = turns;
+        assert.strictEqual(playback.queries().started, 2);
+        assert.strictEqual(next?.end?.reason, "completed");
+        assert.strictEqual(next?.snapshots?.before._tag, "SnapshotTaken");
+        assert.lengthOf(
+          updated.filter((line) => line.includes(`/${next?.id ?? "-"}/before`)),
+          1,
+        );
       }),
   );
 
