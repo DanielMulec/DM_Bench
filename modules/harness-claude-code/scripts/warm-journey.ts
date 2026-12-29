@@ -26,20 +26,25 @@ const warmMessages = [
 export interface WarmResult {
   readonly updates: ReadonlyArray<SessionUpdate>;
   /** Claude Code itself, once each Turn had ended, by the Turn's place. */
-  readonly afterEach: ReadonlyArray<ReadonlyArray<string>>;
+  readonly processesAfterEachTurn: ReadonlyArray<ReadonlyArray<string>>;
   /** Claude Code itself after the idle time, before the third message. */
   readonly afterTheIdleTime: ReadonlyArray<string>;
   /** The process the journey ended by its id, with every process it had started. */
-  readonly ended: ReadonlyArray<string>;
+  readonly runningBeforeTheKill: ReadonlyArray<string>;
   /** Of those, the ones that still ran a while after the end. */
-  readonly leftAfterTheEnd: ReadonlyArray<string>;
-  /** Every `claude` process and those they started, after the Host stopped. */
+  readonly leftAfterTheKill: ReadonlyArray<string>;
+  /** Every `claude` process and those they started, as the Host stopped. */
+  readonly runningBeforeStop: ReadonlyArray<string>;
+  /** Of those, the ones still running after the Host stopped, and any other `claude` below it. */
   readonly leftAfterStop: ReadonlyArray<string>;
 }
 
 const claudeItself = () => claudeProcesses().filter(isClaudeCodeItself);
 
-const pidOf = (entry: string): number => Number(/^\d+/u.exec(entry)?.[0] ?? Number.NaN);
+const pidOf = (entry: string): number | undefined => {
+  const pid = Number(/^\d+/u.exec(entry)?.[0] ?? Number.NaN);
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+};
 
 const sendAndAwait = Effect.fnUntraced(function* (
   client: HostClient,
@@ -101,21 +106,24 @@ export const liveWarmJourney = Effect.fn("liveWarmJourney")(function* (
       yield* Effect.sleep(idleFor);
       const afterTheIdleTime = claudeItself();
       const afterThird = yield* turn(third);
-      const [running] = afterThird;
-      const ended = running === undefined ? [] : claudeProcesses();
-      if (running !== undefined) {
-        process.kill(pidOf(running), "SIGTERM");
+      const [only, ...others] = afterThird;
+      const pid = only === undefined || others.length > 0 ? undefined : pidOf(only);
+      const runningBeforeTheKill = pid === undefined ? [] : claudeProcesses();
+      if (pid !== undefined) {
+        process.kill(pid, "SIGTERM");
       }
-      const leftAfterTheEnd = yield* awaitGone(ended);
+      const leftAfterTheKill = yield* awaitGone(runningBeforeTheKill);
       const afterFourth = yield* turn(fourth);
       return {
         updates,
-        afterEach: [afterFirst, afterSecond, afterThird, afterFourth],
+        processesAfterEachTurn: [afterFirst, afterSecond, afterThird, afterFourth],
         afterTheIdleTime,
-        ended,
-        leftAfterTheEnd,
+        runningBeforeTheKill,
+        leftAfterTheKill,
+        runningBeforeStop: claudeProcesses(),
       };
     }),
   );
-  return { ...seen, leftAfterStop: yield* awaitGone(claudeProcesses()) } satisfies WarmResult;
+  const leftAfterStop = [...(yield* awaitGone(seen.runningBeforeStop)), ...claudeProcesses()];
+  return { ...seen, leftAfterStop: [...new Set(leftAfterStop)] } satisfies WarmResult;
 }, Effect.provide(NodeFileSystem.layer));

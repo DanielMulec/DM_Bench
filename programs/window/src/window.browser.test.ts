@@ -807,7 +807,9 @@ describe("the session view", () => {
     // The Harness remembered the code word of the first message.
     await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
     expect(finished.turns[1]?.conversation).toEqual(finished.turns[0]?.conversation);
-    expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
+    await expect
+      .poll(() => items().map((item) => item.id))
+      .toEqual(finished.items.map((item) => item.id));
   });
 
   it("shows the Harness's own words beside DM Bench's when a Turn fails, and the message box sends again", async () => {

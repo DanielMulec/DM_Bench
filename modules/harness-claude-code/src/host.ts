@@ -89,7 +89,7 @@ const askDeclarations =
 
 // After the last Background Task ended, the stream is held this long for the Turn Claude Code
 // starts by itself for the task's notice (#63); a message of the user's meanwhile answers it.
-const noticeTurnWithin = Duration.seconds(10);
+export const noticeTurnWithin = Duration.seconds(10);
 
 const runTurn =
   (sdk: AgentSdk) =>

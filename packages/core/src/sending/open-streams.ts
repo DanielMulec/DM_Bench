@@ -12,6 +12,15 @@ import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
 import type { OptionPicks, SessionId, SessionItemId, SessionSettings } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
+import { handedToTheAdapter, provablyUnread, reportedUnread } from "./hand-over.ts";
+import {
+  noteHolder,
+  opensARequestOfAnEndedTask,
+  savedInTheTaskTurn,
+  taskOfSubagentNoted,
+} from "./stream-tasks.ts";
+import type { StreamTasks } from "./stream-tasks.ts";
+import type { HandedStart, HandOver } from "./hand-over.ts";
 
 /**
  * How long the Host waits, when it stops, for its open streams and title calls to stop their
@@ -57,16 +66,7 @@ export interface StreamTurn {
    * Harness reports before it takes the message is that Turn's, and is passed over.
    */
   overtook: boolean;
-  /**
-   * What a new stream starts the Turn with, for a Turn that `StartTurn` handed to the stream, until
-   * it is handed to a new stream; null for every other Turn.
-   */
-  handOver: Omit<TurnStart, "resume"> | null;
-  /**
-   * Whether the Harness provably never read the Turn's message: while its `StartTurn` waits for the
-   * Harness Adapter to take it, and once the Harness Adapter reports it never read.
-   */
-  neverRead: boolean;
+  handOver: HandOver;
 }
 
 /**
@@ -80,7 +80,7 @@ type StreamPhase = "open" | "ending" | "ended";
  * is saved, apart from the fiber that runs it. Its Turn, whether it is held and its phase change
  * only under the permit of `taking`, apart from the end of its Turn.
  */
-export interface StreamState {
+export interface StreamState extends StreamTasks {
   readonly inputs: Queue.Queue<StreamInput>;
   /**
    * What the Session was set to as the stream opened: the picks of the Harness Options, which
@@ -88,24 +88,9 @@ export interface StreamState {
    */
   readonly setTo: SessionSettings;
   turn: StreamTurn;
-  /** Whether the Harness Adapter holds it open after a Turn's end. */
+  /** Whether work runs on it that its end would kill, as its Harness Adapter says (`StreamHeld`). */
   held: boolean;
   phase: StreamPhase;
-  /** Its open Background Tasks, each with the Turn that started it, which holds it. */
-  readonly tasks: Map<SessionItemId, StartedTurn>;
-  /** Its open Background Tasks whose stop was handed over, which is handed once for each. */
-  readonly stopsHanded: Set<SessionItemId>;
-  /**
-   * The subagents of its Background Tasks, and their own subagents, by the Session Item of the
-   * tool call that started each: the task, and the Turn that holds it, into which what a
-   * subagent reports is saved, whenever it arrives.
-   */
-  readonly subagents: Map<SessionItemId, SubagentOfTask>;
-  /**
-   * Each subagent the Harness reported work of, by the Session Item of the tool call that
-   * started it, with its parent's, or null for one the main agent started.
-   */
-  readonly parents: Map<SessionItemId, SessionItemId | null>;
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Completed when it is to end while no Turn runs on it. */
@@ -116,11 +101,6 @@ export interface StreamState {
   readonly seconds: Array<Fiber.Fiber<void>>;
 }
 
-export interface SubagentOfTask {
-  readonly task: SessionItemId;
-  readonly holder: StartedTurn;
-}
-
 export interface OpenStream extends StreamState {
   readonly fiber: Fiber.Fiber<void>;
 }
@@ -129,35 +109,8 @@ export interface OpenStream extends StreamState {
 export const turnRuns = ({ turn }: StreamState): boolean =>
   !turn.started.ended() && !turn.started.cutByHost();
 
-/**
- * The Background Task whose subagent made the Session Item, with the Turn that holds it, by the
- * tool call that started that subagent or one of its parents; undefined for an item of the main
- * agent and of a subagent no Background Task started. Read under the permit of `taking`.
- */
-export const taskOfSubagent = (
-  stream: StreamState,
-  subagent: ItemReported["subagent"],
-): SubagentOfTask | undefined => {
-  const passed = new Set<SessionItemId>();
-  for (
-    let at = subagent === null ? null : subagent.id;
-    at !== null && !passed.has(at);
-    at = stream.parents.get(at) ?? null
-  ) {
-    passed.add(at);
-    const ofTask = stream.subagents.get(at);
-    if (ofTask !== undefined) {
-      return ofTask;
-    }
-  }
-  return undefined;
-};
-
-// A stream stays open after its Turns (ADR 0034), unless the user stopped its Turn while nothing
-// held it, as Spec 4 has it (#89).
 const isOver = (stream: StreamState): boolean =>
-  stream.turn.started.cutByHost() ||
-  (!turnRuns(stream) && (stream.phase !== "open" || (stream.turn.stopping && !stream.held)));
+  stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
 
 const passedOver = (report: HarnessReport) =>
   Effect.logWarning(
@@ -196,53 +149,6 @@ export const endsWithTheChange = (
   stream.tasks.size === 0 &&
   !samePicks(stream.setTo.picks, now.picks);
 
-const noteHolder = (
-  stream: StreamState,
-  task: ItemReported,
-  holder: StartedTurn | undefined,
-): void => {
-  if (holder !== undefined && task.closing === null) {
-    stream.tasks.set(task.id, holder);
-  } else {
-    stream.tasks.delete(task.id);
-    stream.stopsHanded.delete(task.id);
-  }
-  const call = task.content._tag === "BackgroundTask" ? task.content.toolCall : null;
-  if (holder !== undefined && call !== null) {
-    stream.subagents.set(call, { task: task.id, holder });
-  }
-};
-
-const taskOfSubagentNoted = (
-  stream: StreamState,
-  report: ItemReported,
-  withTasks: boolean,
-): SubagentOfTask | undefined => {
-  if (report.subagent !== null) {
-    stream.parents.set(report.subagent.id, report.subagent.parent);
-  }
-  return withTasks ? taskOfSubagent(stream, report.subagent) : undefined;
-};
-
-const savedInTheTaskTurn = (
-  report: ItemReported,
-  { holder }: SubagentOfTask,
-): Effect.Effect<Effect.Effect<void>> => {
-  const saved = Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
-  return report.content._tag === "HarnessRequest"
-    ? Effect.as(saved, Effect.void)
-    : Effect.succeed(saved);
-};
-
-const opensARequestOfAnEndedTask = (
-  stream: StreamState,
-  report: ItemReported,
-  ofTask: SubagentOfTask,
-): boolean =>
-  report.content._tag === "HarnessRequest" &&
-  report.closing === null &&
-  !stream.tasks.has(ofTask.task);
-
 /** What runs a stream is handed by Sending. */
 export interface StreamRun {
   /** Runs a step under the permit of `taking`. */
@@ -274,11 +180,11 @@ export interface StreamRun {
   /** Waits for the second Snapshots of the stream before it in the Session. */
   readonly afterTheStreamBefore: Effect.Effect<void>;
   /**
-   * Hands the Turn whose message the Harness never read to a new stream, unless the user stopped
-   * it, the Session is being deleted or the Host stops; whether it did. Run under the permit of
-   * `taking`.
+   * Hands the Turn whose message the Harness never read to a new stream with `start`, unless the
+   * user stopped it, the Session is being deleted or the Host stops; whether it did. Run under the
+   * permit of `taking`.
    */
-  readonly handOver: (turn: StreamTurn) => Effect.Effect<boolean>;
+  readonly handOver: (turn: StreamTurn, start: HandedStart) => Effect.Effect<boolean>;
 }
 
 /**
@@ -301,18 +207,41 @@ export const runStream = (
       return last === undefined ? run.afterTheStreamBefore : Effect.asVoid(Fiber.await(last));
     });
     const handedOver = Stream.fromQueue(stream.inputs).pipe(
-      Stream.mapEffect((input): Effect.Effect<StreamInput> =>
-        input._tag === "StartTurn"
-          ? Effect.as(
-              Effect.suspend(() => {
-                stream.turn.neverRead = false;
-                return stream.turn.started.captureBefore(afterTheLast);
+      Stream.mapEffect((input): Effect.Effect<StreamInput> => {
+        if (input._tag !== "StartTurn") {
+          return Effect.succeed(input);
+        }
+        const { turn } = stream;
+        return turn.started.captureBefore(afterTheLast).pipe(
+          Effect.andThen(
+            whileTaking(
+              Effect.sync(() => {
+                turn.handOver = handedToTheAdapter(turn.handOver);
               }),
-              input,
-            )
-          : Effect.succeed(input),
-      ),
+            ),
+          ),
+          Effect.as(input),
+        );
+      }),
     );
+    const stamp = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.sync(() => {
+        stream.lastWork = now;
+      }),
+    );
+    // A stream ends with a Turn the user stopped while nothing held it, as Spec 4 has it (#89).
+    const settled = (turn: StreamTurn) =>
+      whileTaking(
+        Effect.andThen(
+          stamp,
+          Effect.sync(() => {
+            const stoppedEnd = turn.stopping && turn.started.ended() && stream.turn === turn;
+            if (stoppedEnd && !stream.held && stream.phase === "open") {
+              stream.phase = "ending";
+            }
+          }),
+        ),
+      );
     const afterIfItEnded = (turn: StartedTurn) =>
       Effect.suspend(() =>
         turn.ended() && !turn.cutByHost()
@@ -326,19 +255,22 @@ export const runStream = (
     const takeHarnessTurn = (task: SessionItemId | null) =>
       Effect.flatMap(
         whileTaking(
-          Effect.suspend(() => {
-            if (turnRuns(stream) && stream.turn.untakenStart !== null) {
-              stream.turn.overtook = true;
-            }
-            return stream.phase !== "open" || turnRuns(stream)
-              ? Effect.succeed(false)
-              : Effect.map(run.harnessStarted(task), (turn) => {
-                  if (turn !== undefined) {
-                    stream.turn = turn;
-                  }
-                  return turn !== undefined;
-                });
-          }),
+          Effect.andThen(
+            stamp,
+            Effect.suspend(() => {
+              if (turnRuns(stream) && stream.turn.untakenStart !== null) {
+                stream.turn.overtook = true;
+              }
+              return stream.phase !== "open" || turnRuns(stream)
+                ? Effect.succeed(false)
+                : Effect.map(run.harnessStarted(task), (turn) => {
+                    if (turn !== undefined) {
+                      stream.turn = turn;
+                    }
+                    return turn !== undefined;
+                  });
+            }),
+          ),
         ),
         (started) =>
           started
@@ -347,14 +279,17 @@ export const runStream = (
       );
     const takeTask = (report: ItemReported) =>
       whileTaking(
-        Effect.suspend(() => {
-          const holder =
-            stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
-          noteHolder(stream, report, holder);
-          return holder === undefined
-            ? passedOver(report)
-            : Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
-        }),
+        Effect.andThen(
+          stamp,
+          Effect.suspend(() => {
+            const holder =
+              stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
+            noteHolder(stream, report, holder);
+            return holder === undefined
+              ? passedOver(report)
+              : Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
+          }),
+        ),
       );
     const takeOfTurn = (
       report: Exclude<
@@ -374,7 +309,9 @@ export const runStream = (
         turn.overtook = false;
         return passedOver(report);
       }
-      return Effect.andThen(turn.started.take(report), afterIfItEnded(turn.started));
+      return turn.started
+        .take(report)
+        .pipe(Effect.andThen(settled(turn)), Effect.andThen(afterIfItEnded(turn.started)));
     };
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
@@ -389,7 +326,7 @@ export const runStream = (
             if (opensARequestOfAnEndedTask(stream, report, ofTask)) {
               return Effect.as(passedOver(report), Effect.void);
             }
-            return savedInTheTaskTurn(report, ofTask);
+            return Effect.andThen(stamp, savedInTheTaskTurn(report, ofTask));
           }),
         ),
       );
@@ -397,9 +334,12 @@ export const runStream = (
       switch (report._tag) {
         case "StreamHeld":
           return whileTaking(
-            Effect.sync(() => {
-              stream.held = report.held;
-            }),
+            Effect.andThen(
+              stamp,
+              Effect.sync(() => {
+                stream.held = report.held;
+              }),
+            ),
           );
         case "TurnStarted":
           return ofTasks(report, takeHarnessTurn(report.task));
@@ -412,7 +352,9 @@ export const runStream = (
           return whileTaking(
             Effect.sync(() => {
               const { turn } = stream;
-              turn.neverRead ||= turnRuns(stream) && turn.untakenStart === report.id;
+              if (turnRuns(stream)) {
+                turn.handOver = reportedUnread(turn.handOver, report.id, turn.untakenStart);
+              }
             }),
           );
         case "ItemReported":
@@ -445,14 +387,7 @@ export const runStream = (
               );
         }),
       ),
-      Stream.mapEffect((report) =>
-        Effect.andThen(
-          Effect.map(Clock.currentTimeMillis, (now) => {
-            stream.lastWork = now;
-          }),
-          take(report),
-        ),
-      ),
+      Stream.mapEffect(take),
       Stream.takeUntil(() => isOver(stream)),
       Stream.runDrain,
       Effect.raceFirst(Deferred.await(stream.endNow)),
@@ -463,20 +398,23 @@ export const runStream = (
     if (Exit.isFailure(reported) && Cause.hasInterruptsOnly(reported.cause)) {
       return yield* Effect.interrupt;
     }
-    const { handed, last } = yield* whileTaking(
+    const { handed, last, unread } = yield* whileTaking(
       Effect.suspend(() => {
         stream.phase = "ended";
         const { turn } = stream;
+        const start = turn.started.ended() ? undefined : provablyUnread(turn.handOver);
         return Effect.map(
-          turn.neverRead && !turn.started.ended() ? run.handOver(turn) : Effect.succeed(false),
-          (handedOver) => ({ handed: handedOver, last: turn.started }),
+          start === undefined ? Effect.succeed(false) : run.handOver(turn, start),
+          (handedOver) => ({ handed: handedOver, last: turn, unread: start !== undefined }),
         );
       }),
     ).pipe(Effect.onInterrupt(() => saveTurn));
-    if (!handed && !last.ended()) {
-      yield* last.afterTheHarness(reported);
+    if (!handed && !last.started.ended()) {
+      yield* unread && last.stopping
+        ? last.started.take(stoppedBeforeTheHarness)
+        : last.started.afterTheHarness(reported);
     }
-    yield* afterIfItEnded(last);
+    yield* afterIfItEnded(last.started);
     const holders = yield* whileTaking(
       Effect.sync(() => {
         const open = new Set(stream.tasks.values());

@@ -255,6 +255,7 @@ describe("a Harness's stream that outlives its Turn", () => {
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
         const heldAfterTheFirst = [...harness.noted];
 
+        yield* TestClock.adjust("1 second");
         yield* send(client, sessionId, lastOnTheStream);
         const whole = yield* untilEnded(client, sessionId, 2);
         yield* TestClock.adjust("30 minutes");

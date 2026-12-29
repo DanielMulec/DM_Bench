@@ -794,7 +794,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "Stop all closes every open task as interrupted, and the process ends after the wait for Claude Code's own Turn",
+    "Stop all closes every open task as interrupted, and the process stays past the wait for Claude Code's own Turn and ends at the idle time",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(stopped);
@@ -807,8 +807,11 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
           tasksIn(now).every((task) => task.closing !== null),
         );
         yield* TestClock.adjust(Duration.seconds(11));
-        const after = yield* queriesOnceEnded(client, playback, 1);
+        yield* client.DescribeHost();
+        const afterTheWait = playback.queries();
         const row = yield* rowOf(client, sessionId);
+        yield* TestClock.adjust("35 minutes");
+        const after = yield* queriesOnceEnded(client, playback, 1);
 
         assert.deepStrictEqual(
           tasksIn(held).map((task) => [
@@ -817,6 +820,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
           ]),
           stoppedSummaries.map((summary) => ["interrupted", summary]),
         );
+        assert.deepStrictEqual(afterTheWait, { started: 1, ended: 0 });
         assert.deepStrictEqual(after, { started: 1, ended: 1 });
         assert.strictEqual(row?.state, "idle");
       }),

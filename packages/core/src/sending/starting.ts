@@ -15,6 +15,8 @@ import type { ImageOfMessage } from "./images.ts";
 import { nameWhenQuiet, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
+import { noHandOver } from "./hand-over.ts";
+import type { HandedStart } from "./hand-over.ts";
 import { refuseTaken } from "./refusals.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -104,8 +106,7 @@ const recordTurn = (
       stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
       overtook: false,
-      handOver: null,
-      neverRead: false,
+      handOver: noHandOver,
     }),
   );
 
@@ -201,7 +202,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       ),
     named: (name) => takeName(state, stream, sessionId, name),
     hostStops: () => state.hostStops,
-    handOver: (turn) => handOverOnce(state, turn, place),
+    handOver: (turn, handed) => handOverOnce(state, stream, turn, handed, place),
   });
   const nameAfterStream = taking.withPermit(
     Effect.suspend(() => {
@@ -232,30 +233,33 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   });
 });
 
-// A message the Harness provably never read goes to a new stream once (ADR 0025), as in Orca after
-// its idle process died (#88, "A Harness that died while idle").
+// A message the Harness provably never read goes to a new stream once, with the further messages
+// the old stream's Harness Adapter never took; one it took may have been read and is closed (ADR
+// 0025), as in Orca after its idle process died (#88, "A Harness that died while idle").
 const handOverOnce = Effect.fnUntraced(function* (
   state: SendingState,
+  from: StreamState,
   turn: StreamTurn,
+  start: HandedStart,
   place: StreamPlace,
 ) {
-  const { handOver } = turn;
   if (
-    handOver === null ||
     turn.stopping ||
     state.hostStops ||
     Option.isNone(yield* sessionHere(state, place.message.sessionId))
   ) {
     return false;
   }
-  const { permissionMode, picks, plan } = handOver;
+  const { permissionMode, picks, plan } = start;
   const stream = yield* newStream(new SessionSettings({ permissionMode, plan, picks }), {
     ...turn,
-    handOver: null,
-    neverRead: false,
+    handOver: noHandOver,
   });
+  const untaken = (yield* Queue.clear(from.inputs)).filter((input) => input._tag === "SendMessage");
+  yield* Queue.offerAll(stream.inputs, untaken);
+  yield* turn.started.closeUntaken(new Set(untaken.map((input) => input.message.id)));
   yield* openStreamAfterTheOneBefore(state, stream, place, {
-    ...handOver,
+    ...start,
     resume: resumeOf(turn.started.conversation()),
   });
   return true;
@@ -333,8 +337,8 @@ export const startTurnFor = Effect.fnUntraced(function* (
       picks: setTo.picks,
     });
   } else {
-    const handOver = { ...next, workingFolder: folder, picks: setTo.picks };
-    onOpen.turn = { ...streamTurn, handOver, neverRead: true };
+    const handed = { ...next, workingFolder: folder, picks: setTo.picks };
+    onOpen.turn = { ...streamTurn, handOver: { _tag: "pending", start: handed } };
     onOpen.lastWork = turn.startedAt;
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }

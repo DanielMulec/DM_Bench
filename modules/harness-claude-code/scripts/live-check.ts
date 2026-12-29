@@ -3,7 +3,7 @@
  * signed in, and in no hook, not in `pnpm check` and not in CI.
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { Console, Data, Duration, Effect } from "effect";
+import { Console, Duration, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough } from "../src/recordings.ts";
@@ -37,7 +37,6 @@ import {
   imageOptions,
   runTheCommand,
 } from "./live-checks/images.ts";
-import type { Check } from "./live-checks/check.ts";
 import {
   allowedWrite,
   allowingChecks,
@@ -52,6 +51,7 @@ import {
   sessionsAtOnceChecks,
 } from "./live-checks/sessions.ts";
 import { renameChecks, renameOptions, renames } from "./live-checks/renames.ts";
+import { passedOrFailed, report } from "./live-checks/report.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
 import { warmChecks } from "./live-checks/warm.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
@@ -85,8 +85,6 @@ import {
 } from "./live-checks/turns.ts";
 import { liveSessionsAtOnce } from "./sessions-at-once.ts";
 
-class LiveCheckFailed extends Data.TaggedError("LiveCheckFailed")<{ readonly message: string }> {}
-
 const claudeCodesModelVariable = "ANTHROPIC_MODEL";
 
 const writeJourney = (options: JourneyOptions) =>
@@ -98,14 +96,6 @@ const cuts: ReadonlyArray<CutJourneyOptions> = [
   { when: "early", how: "kill" },
   { when: "streaming", how: "kill" },
 ];
-
-const report = Effect.fnUntraced(function* (title: string, results: ReadonlyArray<Check>) {
-  yield* Console.log(title);
-  for (const [check, passed] of results) {
-    yield* Console.log(`${passed ? "pass" : "FAIL"}  ${check}`);
-  }
-  return results;
-});
 
 const program = Effect.gen(function* () {
   process.env[claudeCodesModelVariable] = cheapestModel;
@@ -315,11 +305,7 @@ const program = Effect.gen(function* () {
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }
-  const failed = results.filter(([, passed]) => !passed).length;
-  if (failed > 0) {
-    return yield* new LiveCheckFailed({ message: `${failed} of ${results.length} checks failed.` });
-  }
-  yield* Console.log(`The live check passed: ${results.length} checks.`);
+  yield* passedOrFailed(results);
 });
 
 NodeRuntime.runMain(program);

@@ -375,7 +375,7 @@ const upToTheLastTaskLeaving: PlaybackOptions = {
 
 describe("a watch, a workflow run and commands in the background in the Claude Code Harness Adapter", () => {
   it.effect(
-    "when the last task left while Claude Code's own Turn ran and that Turn ends at the stop's limit, the wait for a next Turn still ends the process",
+    "when the last task left while Claude Code's own Turn ran and that Turn ends at the stop's limit, the process stays past the wait for a next Turn and ends at the idle time",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(watchAndCommands, upToTheLastTaskLeaving);
@@ -393,11 +393,15 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const stopped = yield* playUntil(client, sessionId, turnsEnded(3));
         const atTheStop = playback.queries();
         yield* TestClock.adjust("11 seconds");
+        yield* client.DescribeHost();
+        const afterTheWait = playback.queries();
+        yield* TestClock.adjust("35 minutes");
         const queries = yield* queriesOnceEnded(client, playback, 1);
 
         assert.isNull(running.turns[2]?.end ?? null);
         assert.strictEqual(stopped.turns[2]?.end?.reason, "interrupted");
         assert.deepStrictEqual(atTheStop, { started: 1, ended: 0 });
+        assert.deepStrictEqual(afterTheWait, { started: 1, ended: 0 });
         assert.deepStrictEqual(queries, { started: 1, ended: 1 });
       }),
   );

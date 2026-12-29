@@ -18,7 +18,7 @@ const sweepOnce = (state: SendingState) =>
       }
       if (turnRuns(stream) || stream.held || (yield* state.records.hasOpenRequest(sessionId))) {
         stream.lastWork = now;
-      } else if (now - stream.lastWork > Duration.toMillis(idleTime)) {
+      } else if (now - stream.lastWork >= Duration.toMillis(idleTime)) {
         yield* endStream(stream);
       }
     }
@@ -26,7 +26,7 @@ const sweepOnce = (state: SendingState) =>
 
 /**
  * Every `idleSweepEvery` on Effect's clock, counts the idle time of each open stream with work anew
- * and ends each whose last work lies further back than `idleTime`, until interrupted.
+ * and ends each whose last work lies `idleTime` or further back, until interrupted.
  */
 export const sweepIdleStreams = (state: SendingState): Effect.Effect<never> =>
   Effect.forever(

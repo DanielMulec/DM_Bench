@@ -117,10 +117,15 @@ export interface StartedTurn {
   readonly closeTasks: Effect.Effect<void>;
   /**
    * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
-   * done within the first Snapshot's limit, before the message is handed to the Harness. A
-   * Snapshot of a Turn that is gone, as its Session was deleted, keeps no ref.
+   * done within the first Snapshot's limit, before the message is handed to the Harness; once only.
+   * A Snapshot of a Turn that is gone, as its Session was deleted, keeps no ref.
    */
   readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
+  /**
+   * Closes the further messages of the user's still open in the Turn as interrupted, apart from
+   * those in `kept`, and saves them, as when they were handed to a stream that has ended.
+   */
+  readonly closeUntaken: (kept: ReadonlySet<SessionItemId>) => Effect.Effect<void>;
   /**
    * Once the Turn's end is saved, captures its second Snapshot and list of changes and saves both,
    * uninterruptibly, once only; nothing for a Turn the Host cut, captured at the Host's next start,
@@ -128,6 +133,9 @@ export interface StartedTurn {
    */
   readonly captureAfter: Effect.Effect<void>;
 }
+
+const isUntakenBut = (kept: ReadonlySet<SessionItemId>) => (item: ItemWrite) =>
+  item.content._tag === "UserMessage" && item.closing === null && !kept.has(item.id);
 
 const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
 
@@ -390,16 +398,31 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     Option.isSome,
   );
 
+  let beforeTaken = false;
   const captureBefore = (after: Effect.Effect<void>) =>
-    Effect.flatMap(snapshots.capture(placeOf("before"), turnHere, after), (taken) =>
-      saving.withPermit(
-        Effect.sync(() => {
-          if (Option.isSome(taken)) {
-            turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
-            turnChanged = true;
-          }
-        }),
-      ),
+    Effect.suspend(() =>
+      beforeTaken
+        ? Effect.void
+        : Effect.flatMap(snapshots.capture(placeOf("before"), turnHere, after), (taken) =>
+            saving.withPermit(
+              Effect.sync(() => {
+                beforeTaken = true;
+                if (Option.isSome(taken)) {
+                  const snapshotsNow = new TurnSnapshots({ before: taken.value, after: null });
+                  turn = { ...turn, snapshots: snapshotsNow };
+                  turnChanged = true;
+                }
+              }),
+            ),
+          ),
+    );
+
+  const closeUntaken = (kept: ReadonlySet<SessionItemId>) =>
+    saving.withPermit(
+      Effect.suspend(() => {
+        closeOpen("interrupted", isUntakenBut(kept));
+        return saveChanged;
+      }),
     );
 
   let afterBegun = false;
@@ -461,5 +484,6 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     closeTasks,
     captureBefore,
     captureAfter,
+    closeUntaken,
   } satisfies StartedTurn;
 });

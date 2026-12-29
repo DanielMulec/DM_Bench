@@ -129,7 +129,7 @@ export const taskStopChecks = (
   ...stopChecks(result, entries),
   [
     "Claude Code's process still ran past the wait for a Turn of its own once the last command had stopped",
-    result.leftAfterBackground.some(isClaudeCodeItself),
+    result.runningPastTheNoticeWait.some(isClaudeCodeItself),
   ],
   ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
 ];

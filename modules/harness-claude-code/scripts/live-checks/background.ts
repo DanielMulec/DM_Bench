@@ -71,7 +71,7 @@ export const backgroundChecks = (result: JourneyResult): ReadonlyArray<Check> =>
     ],
     [
       "Claude Code's process still ran past the wait for a Turn of its own once the Turn its command started had ended",
-      result.leftAfterBackground.some(isClaudeCodeItself),
+      result.runningPastTheNoticeWait.some(isClaudeCodeItself),
     ],
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
   ];

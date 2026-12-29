@@ -1,7 +1,9 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  Cause,
   Clock,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -20,23 +22,36 @@ import type { HostClient } from "./client/connection.ts";
 import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
 import { startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
-import { Allow, AnswerText, HarnessRequest, Permission, SessionItemId } from "./shapes.ts";
+import {
+  Allow,
+  AnswerText,
+  BackgroundTask,
+  HarnessRequest,
+  Permission,
+  SessionItemId,
+} from "./shapes.ts";
 import type { SessionId, TurnEndReason, WholeSession } from "./shapes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
 /** Its Turn runs until it is stopped or a message is sent into it. */
 const worksOn = "Work on.";
-/** Its Turn asks, and ends once the request is answered. */
-const asks = "Ask.";
+/** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
+const asksInTheBackground = "Ask in the background.";
 /** Its Turn's end leaves the stream held. */
 const holdsOn = "Hold on.";
 /** Its Turn's end leaves the stream no longer held. */
 const letsGo = "Let go.";
+/** Its Turn runs on a held stream; a stop ends it, and then the stream is no longer held. */
+const holdsAndWorksOn = "Hold on and work.";
 /** The Harness Adapter ends its stream after the Turn's end, as when the Harness stopped. */
 const dies = "Die.";
+/** Its Turn is answered; the Harness Adapter then takes no input, and ends at the gate. */
+const stalls = "Stall.";
 /** Handed by `StartTurn`, the Harness Adapter reports it never read and ends its stream. */
 const neverRead = "Never read.";
+/** As `neverRead`, once the gate is open. */
+const neverReadAtTheGate = "Never read, at the gate.";
 /** Never read by any stream, also as the message a stream opens with. */
 const neverReadAnywhere = "Never read anywhere.";
 
@@ -52,6 +67,8 @@ const ended = (reason: TurnEndReason): HarnessReport => ({
 
 const taken = (id: SessionItemId): HarnessReport => ({ _tag: "MessageTaken", id, rawId: null });
 
+const held = (on: boolean): HarnessReport => ({ _tag: "StreamHeld", held: on });
+
 const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> => [
   taken(message.id),
   {
@@ -66,13 +83,33 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
   ended("completed"),
 ];
 
+const agentCall = SessionItemId.make("2c4e6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d");
+const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
 const requestId = SessionItemId.make("5b0c1e7a-3f4d-4e2a-9c8b-7a6d5e4f3a2b");
 
-const request = (answer: Allow | null): HarnessReport => ({
+const backgroundTask = (closing: "completed" | null): HarnessReport => ({
+  _tag: "ItemReported",
+  id: taskId,
+  rawId: null,
+  subagent: null,
+  content: new BackgroundTask({
+    kind: "subagent",
+    title: "Ask later",
+    asked: "ask",
+    toolCall: agentCall,
+    activity: null,
+    endLine: null,
+    ranForMillis: null,
+    startedAt: null,
+  }),
+  closing,
+});
+
+const subagentsRequest = (answer: Allow | null): HarnessReport => ({
   _tag: "ItemReported",
   id: requestId,
   rawId: null,
-  subagent: null,
+  subagent: { id: agentCall, parent: null },
   content: new HarnessRequest({
     request: new Permission({
       tool: "Write",
@@ -96,12 +133,22 @@ const stepOf = (message: TurnStart["message"]): Step => {
   switch (message.text) {
     case worksOn:
       return { reports: [taken(message.id)], ends: false };
-    case asks:
-      return { reports: [taken(message.id), request(null)], ends: false };
+    case asksInTheBackground:
+      return {
+        reports: [
+          taken(message.id),
+          backgroundTask(null),
+          ended("completed"),
+          subagentsRequest(null),
+        ],
+        ends: false,
+      };
     case holdsOn:
-      return { reports: [{ _tag: "StreamHeld", held: true }, ...answered(message)], ends: false };
+      return { reports: [held(true), ...answered(message)], ends: false };
     case letsGo:
-      return { reports: [{ _tag: "StreamHeld", held: false }, ...answered(message)], ends: false };
+      return { reports: [held(false), ...answered(message)], ends: false };
+    case holdsAndWorksOn:
+      return { reports: [held(true), taken(message.id)], ends: false };
     case dies:
       return { reports: answered(message), ends: true };
     case neverReadAnywhere:
@@ -111,47 +158,78 @@ const stepOf = (message: TurnStart["message"]): Step => {
   }
 };
 
+const unread = (id: SessionItemId): Step => ({
+  reports: [{ _tag: "MessageNeverRead", id }],
+  ends: true,
+});
+
 /**
  * A Harness Adapter whose stream stays open after its Turns, as every one does, and that notes how
- * many streams it opened and how many were open at once; with `endingTakes`, a stream's end takes
- * that long, as a process that takes a while to stop.
+ * many streams it opened, began to end and had open at once; with `endingTakes`, a stream's end
+ * takes that long, as a process that takes a while to stop. `gate` holds what waits for it.
  */
 const warmHarness = (endingTakes: Duration.Input = Duration.zero) => {
-  const seen = { opened: 0, open: 0, mostOpen: 0, inputs: new Array<string>() };
+  const seen = { opened: 0, ending: 0, open: 0, mostOpen: 0, inputs: new Array<string>() };
   const starts: Array<TurnStart> = [];
-  const afterTheStart = (input: StreamInput): Step => {
+  const gate = Deferred.makeUnsafe<void>();
+  const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
     switch (input._tag) {
       case "StartTurn":
-        return input.message.text === neverRead
-          ? { reports: [{ _tag: "MessageNeverRead", id: input.message.id }], ends: true }
-          : stepOf(input.message);
+        if (input.message.text === neverReadAtTheGate) {
+          return Effect.as(Deferred.await(gate), unread(input.message.id));
+        }
+        return Effect.succeed(
+          input.message.text === neverRead ? unread(input.message.id) : stepOf(input.message),
+        );
       case "SendMessage":
-        return { reports: [taken(input.message.id), ended("completed")], ends: false };
-      case "StopTurn":
-        return { reports: [ended("interrupted")], ends: false };
+        return Effect.succeed({
+          reports: [taken(input.message.id), ended("completed")],
+          ends: false,
+        });
+      case "StopTurn": {
+        const holding = starts.at(-1)?.message.text === holdsAndWorksOn;
+        return Effect.succeed({
+          reports: [ended("interrupted"), ...(holding ? [held(false)] : [])],
+          ends: false,
+        });
+      }
       case "AnswerRequest":
-        return { reports: [request(new Allow({})), ended("completed")], ends: false };
+        return Effect.succeed({
+          reports: [subagentsRequest(new Allow({})), backgroundTask("completed")],
+          ends: false,
+        });
       default:
-        return { reports: [], ends: false };
+        return Effect.succeed({ reports: [], ends: false });
     }
   };
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+    start.message.text === stalls
+      ? Stream.fromIterable(answered(start.message)).pipe(
+          Stream.concat(Stream.fromEffectDrain(Deferred.await(gate))),
+        )
+      : Stream.make(stepOf(start.message)).pipe(
+          Stream.concat(inputs.pipe(Stream.mapEffect(afterTheStart))),
+          Stream.takeUntil((step) => step.ends),
+          Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+        );
   const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
       seen.opened += 1;
       seen.open += 1;
       seen.mostOpen = Math.max(seen.mostOpen, seen.open);
       starts.push(start);
-      return Stream.make(stepOf(start.message)).pipe(
-        Stream.concat(inputs.pipe(Stream.map(afterTheStart))),
-        Stream.takeUntil((step) => step.ends),
-        Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+      return reportsOf(start, inputs).pipe(
         Stream.ensuring(
-          Effect.andThen(
-            Effect.sleep(endingTakes),
-            Effect.sync(() => {
-              seen.open -= 1;
-            }),
+          Effect.sync(() => {
+            seen.ending += 1;
+          }).pipe(
+            Effect.andThen(Effect.sleep(endingTakes)),
+            Effect.andThen(
+              Effect.sync(() => {
+                seen.open -= 1;
+              }),
+            ),
           ),
         ),
       );
@@ -159,11 +237,12 @@ const warmHarness = (endingTakes: Duration.Input = Duration.zero) => {
   return {
     seen,
     starts,
+    openTheGate: Deferred.succeed(gate, undefined),
     module: {
       id: "warm",
       harnessAdapter: () => ({
         name: "A Harness whose stream stays",
-        capabilities: ["messageWhileTurnRuns"] as const,
+        capabilities: ["messageWhileTurnRuns", "backgroundTasks"] as const,
         installCommand: "install it",
         signInCommand: "sign it in",
         conversationRetentionSetting: "keepFor",
@@ -261,6 +340,50 @@ const isOpen = (client: HostClient, harness: Harness) =>
 
 const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
 
+/** A Host closed by the test, or at the test's end, moving the clock while it stops. */
+const hostOfItsOwn = Effect.fnUntraced(function* (harness: Harness) {
+  const run = yield* Scope.make();
+  yield* Effect.addFinalizer(() => stopHostMovingClock(run));
+  const client = yield* connect(yield* hostWith(harness).pipe(Scope.provide(run)));
+  return { client, stopHost: stopHostMovingClock(run) };
+});
+
+/** Waits until a delete of the Session has begun: a change of its settings is refused as gone. */
+const untilDeleting = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const changed = yield* Effect.exit(client.ChangeSessionSettings({ sessionId }));
+    const refused = Exit.isFailure(changed) ? Cause.findErrorOption(changed.cause) : Option.none();
+    if (
+      Option.isSome(refused) &&
+      refused.value._tag === "SettingsRefused" &&
+      refused.value.reason === "sessionNotFound"
+    ) {
+      return;
+    }
+  }
+  return assert.fail("No delete of the Session began.");
+});
+
+const refusalOf = (sent: Exit.Exit<unknown, { readonly _tag: string }>) => {
+  const refused = Exit.isFailure(sent) ? Cause.findErrorOption(sent.cause) : Option.none();
+  return Option.isSome(refused) && "reason" in refused.value ? refused.value.reason : undefined;
+};
+
+const untilRequestIs = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  closing: "completed" | null,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole = yield* wholeOf(client, sessionId);
+    const found = whole.items.find((item) => item.id === requestId);
+    if (found !== undefined && found.closing === closing) {
+      return;
+    }
+  }
+  return assert.fail("The Harness Request did not come to the state awaited.");
+});
+
 describe("a Session's stream between its Turns", () => {
   it.effect(
     "a second Turn is answered on the stream the first opened: the Harness Adapter opened one stream",
@@ -285,12 +408,13 @@ describe("a Session's stream between its Turns", () => {
   );
 
   it.effect(
-    "a stream whose Turn ended is still open after 30 minutes and ended by 35, and a message after that opens a new one that resumes the Harness Conversation",
+    "a stream whose Turn ended a second after the Host's start is still open at the sweep after 30 minutes and ended by 35, and a message after that opens a new one that resumes the Harness Conversation",
     () =>
       Effect.gen(function* () {
         const harness = warmHarness();
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
+        yield* TestClock.adjust("1 second");
         yield* send(client, sessionId, "Hello.");
         yield* untilEnded(client, sessionId, 1);
 
@@ -311,6 +435,25 @@ describe("a Session's stream between its Turns", () => {
   );
 
   it.effect(
+    "a sweep that finds a stream's last work exactly 30 minutes back ends it, as Orca's does",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        yield* toMillis(Duration.toMillis(Duration.minutes(30)) - 1);
+        const justBefore = yield* isOpen(client, harness);
+        yield* TestClock.adjust("1 millis");
+        yield* untilSeen(client, () => harness.seen.open === 0);
+
+        assert.isTrue(justBefore);
+      }),
+  );
+
+  it.effect(
     "a stream is not ended for being idle while a Turn runs on it, and its idle time counts anew from the Turn's end",
     () =>
       Effect.gen(function* () {
@@ -324,39 +467,40 @@ describe("a Session's stream between its Turns", () => {
         const whileRunning = yield* isOpen(client, harness);
         yield* send(client, sessionId, "And that.");
         yield* untilEnded(client, sessionId, 1);
-        yield* TestClock.adjust("30 minutes");
-        const thirtyAfter = yield* isOpen(client, harness);
-        yield* TestClock.adjust("5 minutes");
+        yield* TestClock.adjust("29 minutes");
+        const twentyNineAfter = yield* isOpen(client, harness);
+        yield* TestClock.adjust("6 minutes");
         yield* untilSeen(client, () => harness.seen.open === 0);
 
         assert.isTrue(whileRunning);
-        assert.isTrue(thirtyAfter);
+        assert.isTrue(twentyNineAfter);
         assert.strictEqual(harness.seen.opened, 1);
       }),
   );
 
   it.effect(
-    "a stream is not ended for being idle while a Harness Request waits, and its idle time counts anew from the answer",
+    "a stream is not ended for being idle while a Harness Request waits, with no Turn running and nothing held, and its idle time counts anew from the answer",
     () =>
       Effect.gen(function* () {
         const harness = warmHarness();
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, asks);
-        yield* untilSeen(client, () => harness.seen.opened === 1);
-        yield* untilTurns(client, sessionId, 1);
+        yield* send(client, sessionId, asksInTheBackground);
+        yield* untilEnded(client, sessionId, 1);
+        yield* untilRequestIs(client, sessionId, null);
 
         yield* TestClock.adjust("42 minutes");
         const whileAsking = yield* isOpen(client, harness);
         yield* client.AnswerRequest({ sessionId, itemId: requestId, answer: new Allow({}) });
-        yield* untilEnded(client, sessionId, 1);
-        yield* TestClock.adjust("30 minutes");
-        const thirtyAfter = yield* isOpen(client, harness);
-        yield* TestClock.adjust("5 minutes");
+        yield* untilRequestIs(client, sessionId, "completed");
+        yield* TestClock.adjust("29 minutes");
+        const twentyNineAfter = yield* isOpen(client, harness);
+        yield* TestClock.adjust("6 minutes");
         yield* untilSeen(client, () => harness.seen.open === 0);
 
         assert.isTrue(whileAsking);
-        assert.isTrue(thirtyAfter);
+        assert.isTrue(twentyNineAfter);
+        assert.strictEqual(harness.seen.opened, 1);
       }),
   );
 
@@ -374,13 +518,13 @@ describe("a Session's stream between its Turns", () => {
         const whileHeld = yield* isOpen(client, harness);
         yield* send(client, sessionId, letsGo);
         yield* untilEnded(client, sessionId, 2);
-        yield* TestClock.adjust("30 minutes");
-        const thirtyAfter = yield* isOpen(client, harness);
-        yield* TestClock.adjust("5 minutes");
+        yield* TestClock.adjust("29 minutes");
+        const twentyNineAfter = yield* isOpen(client, harness);
+        yield* TestClock.adjust("6 minutes");
         yield* untilSeen(client, () => harness.seen.open === 0);
 
         assert.isTrue(whileHeld);
-        assert.isTrue(thirtyAfter);
+        assert.isTrue(twentyNineAfter);
         assert.strictEqual(harness.seen.opened, 1);
       }),
   );
@@ -417,6 +561,31 @@ describe("a Session's stream between its Turns", () => {
   );
 
   it.effect(
+    "a stream held as its stopped Turn ends stays open once it is no longer held, until its idle time",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* TestClock.adjust("1 second");
+        yield* send(client, sessionId, holdsAndWorksOn);
+        yield* untilTurns(client, sessionId, 1);
+
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* untilEnded(client, sessionId, 1);
+        const afterTheStop = yield* isOpen(client, harness);
+        yield* TestClock.adjust("29 minutes");
+        const twentyNineAfter = yield* isOpen(client, harness);
+        yield* TestClock.adjust("6 minutes");
+        yield* untilSeen(client, () => harness.seen.open === 0);
+
+        assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
+        assert.isTrue(afterTheStop);
+        assert.isTrue(twentyNineAfter);
+      }),
+  );
+
+  it.effect(
     "a stream its Harness Adapter ends while no Turn runs is followed by a new one at the next message, which resumes the Harness Conversation",
     () =>
       Effect.gen(function* () {
@@ -436,8 +605,32 @@ describe("a Session's stream between its Turns", () => {
       }),
   );
 
+  it.effect("a delete and the Host's stop each end an idle stream", () =>
+    Effect.gen(function* () {
+      const harness = warmHarness();
+      const { client, stopHost } = yield* hostOfItsOwn(harness);
+      const deleted = yield* newSession(client);
+      const left = yield* newSession(client);
+      yield* send(client, deleted, "Hello.");
+      yield* untilEnded(client, deleted, 1);
+      yield* send(client, left, "Hello.");
+      yield* untilEnded(client, left, 1);
+      const openBefore = harness.seen.open;
+
+      yield* client.DeleteSession({ sessionId: deleted });
+      const afterTheDelete = harness.seen.open;
+      yield* stopHost;
+
+      assert.strictEqual(openBefore, 2);
+      assert.strictEqual(afterTheDelete, 1);
+      assert.strictEqual(harness.seen.open, 0);
+    }),
+  );
+});
+
+describe("a message handed to a stream whose Harness never read it", () => {
   it.effect(
-    "a message handed to a stream whose Harness Adapter reports it never read is handed once more, to a new stream that resumes, and answered there; one that new stream never reads either ends its Turn as failed",
+    "is handed once more, to a new stream that resumes, and answered there, where the Harness Adapter reports it never read; one that new stream never reads either ends its Turn as failed",
     () =>
       Effect.gen(function* () {
         const harness = warmHarness();
@@ -470,41 +663,136 @@ describe("a Session's stream between its Turns", () => {
       }),
   );
 
-  it.effect("a delete and the Host's stop each end an idle stream", () =>
+  it.effect(
+    "is handed once more when the stream ended before its Harness Adapter took it from the stream, with no report of the adapter's",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, stalls);
+        yield* untilEnded(client, sessionId, 1);
+
+        const handed = yield* send(client, sessionId, "Hello again.");
+        yield* client.DescribeHost();
+        const takenByThen = [...harness.seen.inputs];
+        yield* harness.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        assert.deepStrictEqual(takenByThen, []);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.strictEqual(harness.starts[1]?.message.id, handed);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+      }),
+  );
+
+  it.effect(
+    "takes a further message sent into its Turn meanwhile to the new stream as well, where it is answered",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, neverReadAtTheGate);
+        yield* untilSeen(client, () => harness.seen.inputs.length === 1);
+
+        const further = yield* send(client, sessionId, "And this.");
+        yield* harness.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        const message = whole.items.find((item) => item.id === further);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.deepStrictEqual(harness.seen.inputs.slice(1), ["SendMessage"]);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        assert.strictEqual(message?.turnId, whole.turns[1]?.id);
+        assert.strictEqual(message?.closing, "completed");
+      }),
+  );
+
+  it.effect(
+    "is not handed over once the user stopped its Turn, which ends as interrupted, and the next message opens a new stream",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, neverReadAtTheGate);
+        yield* untilSeen(client, () => harness.seen.inputs.length === 1);
+
+        yield* client.StopTurn({ sessionId });
+        yield* harness.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => harness.seen.open === 0);
+        const openedByThen = harness.seen.opened;
+        yield* send(client, sessionId, "Hello again.");
+        yield* untilEnded(client, sessionId, 3);
+
+        assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
+        assert.strictEqual(openedByThen, 1);
+        assert.strictEqual(harness.seen.opened, 2);
+      }),
+  );
+
+  it.effect(
+    "is not handed over once a delete of its Session began, which removes the Session with no stream left",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, neverReadAtTheGate);
+        yield* untilSeen(client, () => harness.seen.inputs.length === 1);
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDeleting(client, sessionId);
+        yield* harness.openTheGate;
+        yield* Fiber.join(deleting);
+
+        assert.strictEqual(harness.seen.opened, 1);
+        assert.strictEqual(harness.seen.open, 0);
+      }),
+  );
+
+  it.effect("is not handed over once the Host stops, which leaves no stream open", () =>
     Effect.gen(function* () {
       const harness = warmHarness();
-      const run = yield* Scope.make();
-      const client = yield* connect(yield* hostWith(harness).pipe(Scope.provide(run)));
-      const deleted = yield* newSession(client);
-      const left = yield* newSession(client);
-      yield* send(client, deleted, "Hello.");
-      yield* untilEnded(client, deleted, 1);
-      yield* send(client, left, "Hello.");
-      yield* untilEnded(client, left, 1);
-      const openBefore = harness.seen.open;
+      const { client, stopHost } = yield* hostOfItsOwn(harness);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      yield* send(client, sessionId, neverReadAtTheGate);
+      yield* untilSeen(client, () => harness.seen.inputs.length === 1);
 
-      yield* client.DeleteSession({ sessionId: deleted });
-      const afterTheDelete = harness.seen.open;
-      yield* Scope.close(run, Exit.void);
+      yield* stopHost;
 
-      assert.strictEqual(openBefore, 2);
-      assert.strictEqual(afterTheDelete, 1);
+      assert.strictEqual(harness.seen.opened, 1);
       assert.strictEqual(harness.seen.open, 0);
     }),
   );
 });
 
 describe("a message, a stop, a delete and the idle sweep around a Turn's start", () => {
-  // Just before the sweep at 35 minutes, which ends a stream whose Turn ended at the Host's start.
+  // Just before the sweep at 35 minutes, which ends a stream whose Turn ended a second after the
+  // Host's start, where each stream's end takes a second.
   const atTheSweep = Effect.fnUntraced(function* () {
     const harness = warmHarness("1 second");
-    const run = yield* Scope.make();
-    const client = yield* connect(yield* hostWith(harness).pipe(Scope.provide(run)));
+    const { client, stopHost } = yield* hostOfItsOwn(harness);
     const sessionId = yield* newSession(client);
+    yield* TestClock.adjust("1 second");
     yield* send(client, sessionId, "Hello.");
     yield* untilEnded(client, sessionId, 1);
     yield* toMillis(Duration.toMillis(Duration.minutes(35)) - 1);
-    return { harness, client, sessionId, stopHost: stopHostMovingClock(run) };
+    const sweepEndsIt = Effect.andThen(
+      TestClock.adjust("1 millis"),
+      untilSeen(client, () => harness.seen.ending === 1),
+    );
+    return { harness, client, sessionId, stopHost, sweepEndsIt };
   });
 
   it.effect(
@@ -526,12 +814,12 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
   );
 
   it.effect(
-    "a message just after the sweep ended the stream opens a new one only once the old one has ended",
+    "a message once the sweep began to end the stream opens a new one only once the old one has ended",
     () =>
       Effect.gen(function* () {
-        const { client, harness, sessionId, stopHost } = yield* atTheSweep();
+        const { client, harness, sessionId, stopHost, sweepEndsIt } = yield* atTheSweep();
 
-        yield* TestClock.adjust("1 millis");
+        yield* sweepEndsIt;
         yield* send(client, sessionId, "Hello again.");
         const openedWhileEnding = harness.seen.opened;
         yield* TestClock.adjust("2 seconds");
@@ -554,6 +842,7 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
         yield* send(client, sessionId, worksOn);
         yield* client.StopTurn({ sessionId });
         yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => harness.seen.ending === 1);
         yield* send(client, sessionId, "Hello again.");
         const openedWhileEnding = harness.seen.opened;
         yield* TestClock.adjust("2 seconds");
@@ -567,12 +856,12 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
   );
 
   it.effect(
-    "a message and a stop after the sweep ended the stream stop the Turn waiting for it, and no two streams are open",
+    "a message and a stop once the sweep began to end the stream stop the Turn waiting for it, and no two streams are open",
     () =>
       Effect.gen(function* () {
-        const { client, harness, sessionId, stopHost } = yield* atTheSweep();
+        const { client, harness, sessionId, stopHost, sweepEndsIt } = yield* atTheSweep();
 
-        yield* TestClock.adjust("1 millis");
+        yield* sweepEndsIt;
         yield* send(client, sessionId, worksOn);
         yield* client.StopTurn({ sessionId });
         yield* TestClock.adjust("2 seconds");
@@ -581,35 +870,52 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
         yield* untilSeen(client, () => harness.seen.open === 0);
         yield* stopHost;
 
+        assert.strictEqual(harness.seen.opened, 2);
         assert.strictEqual(harness.seen.mostOpen, 1);
         assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
       }),
   );
 
-  it.effect.each(["before", "after"] as const)(
-    "a delete just %s the sweep ended the stream, with a message on its way, leaves no stream and never two",
-    (when) =>
+  it.effect(
+    "a delete once the sweep began to end the stream waits for its end, and a message after the delete began is refused",
+    () =>
+      Effect.gen(function* () {
+        const { client, harness, sessionId, stopHost, sweepEndsIt } = yield* atTheSweep();
+
+        yield* sweepEndsIt;
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDeleting(client, sessionId);
+        const refused = refusalOf(yield* Effect.exit(send(client, sessionId, "Still there?")));
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(deleting);
+        yield* stopHost;
+
+        assert.strictEqual(refused, "sessionNotFound");
+        assert.strictEqual(harness.seen.opened, 1);
+        assert.strictEqual(harness.seen.open, 0);
+        assert.strictEqual(harness.seen.mostOpen, 1);
+      }),
+  );
+
+  it.effect(
+    "a delete just after a message on the open stream, before the sweep, stops that Turn and ends the stream, and the sweep finds none",
+    () =>
       Effect.gen(function* () {
         const { client, harness, sessionId, stopHost } = yield* atTheSweep();
 
-        if (when === "after") {
-          yield* TestClock.adjust("1 millis");
-        }
-        const sending = yield* Effect.forkChild(Effect.exit(send(client, sessionId, worksOn)));
+        yield* send(client, sessionId, worksOn);
+        yield* untilTurns(client, sessionId, 2);
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
-        yield* TestClock.adjust("1 millis");
-        for (let step = 0; deleting.pollUnsafe() === undefined && step < 100; step += 1) {
-          yield* TestClock.adjust("500 millis");
-          yield* client.DescribeHost();
-        }
+        yield* untilDeleting(client, sessionId);
+        yield* TestClock.adjust("2 seconds");
         yield* Fiber.join(deleting);
-        yield* Fiber.join(sending);
-        const afterIt = yield* Effect.exit(send(client, sessionId, "Hello again."));
+        yield* TestClock.adjust("5 minutes");
         yield* stopHost;
 
+        assert.deepStrictEqual(harness.seen.inputs, ["StartTurn Work on.", "StopTurn"]);
+        assert.strictEqual(harness.seen.opened, 1);
         assert.strictEqual(harness.seen.open, 0);
         assert.strictEqual(harness.seen.mostOpen, 1);
-        assert.isTrue(Exit.isFailure(afterIt));
       }),
   );
 });

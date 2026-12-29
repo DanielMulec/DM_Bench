@@ -10,19 +10,48 @@ import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
+import type { Played } from "./replay/recorded.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
 const secondTurn = "second-turn";
 const [first = "", second = ""] = recordedMessages(secondTurn);
 const permissionAllowed = "permission-allowed";
+const backgroundCommand = "background-command-finished";
+
+const isOut = (line: Played, subtype: string) =>
+  "out" in line &&
+  line.out.type === "system" &&
+  "subtype" in line.out &&
+  line.out.subtype === subtype;
+
+const fortyMinutes = 40 * 60 * 1000;
+
+/**
+ * The first Turn of the recording, whose command in the background then runs 40 minutes more and
+ * ends with no Turn after it, of the user's or of Claude Code's own.
+ */
+const aCommandOfFortyMinutes: PlaybackOptions = {
+  edit: (lines) => {
+    const second = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
+    const ends = lines.findIndex((line) => isOut(line, "task_updated"));
+    const left = lines.findIndex(
+      (line, at) => at > ends && isOut(line, "background_tasks_changed"),
+    );
+    return [
+      ...lines.slice(0, second),
+      ...lines
+        .slice(ends, left + 1)
+        .map((line) => ("t" in line ? { ...line, t: line.t + fortyMinutes } : line)),
+    ];
+  },
+};
 
 const throwawayDataFolder = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -94,46 +123,6 @@ const startsNoted = (sdk: AgentSdk) => {
       ),
   };
   return { sdk: noted, resumed };
-};
-
-/**
- * The first query's Claude Code stops by itself once `stops` is done, after its first message: as
- * a process that ends right as the next message is handed in, before reading it or, with `reads`,
- * after. Every later query is the playback's own.
- */
-const stoppingAtTheNextMessage = (
-  sdk: AgentSdk,
-  stops: Deferred.Deferred<void>,
-  reads: boolean,
-) => {
-  const read = { second: false };
-  let queries = 0;
-  const stopping: AgentSdk = {
-    ...sdk,
-    query: (params) => {
-      queries += 1;
-      if (queries > 1) {
-        return sdk.query(params);
-      }
-      const handed = params.prompt[Symbol.asyncIterator]();
-      async function* firstOnly(): AsyncGenerator<SDKUserMessage> {
-        const opening = await handed.next();
-        if (opening.done !== true) {
-          yield opening.value;
-        }
-        if (reads) {
-          await handed.next();
-          read.second = true;
-        }
-        await new Promise<never>(() => {});
-      }
-      return Effect.map(sdk.query({ ...params, prompt: firstOnly() }), (running) => ({
-        ...running,
-        messages: running.messages.pipe(Stream.interruptWhen(Deferred.await(stops))),
-      }));
-    },
-  };
-  return { sdk: stopping, read };
 };
 
 describe("Claude Code's process between the Turns of a Session", () => {
@@ -223,6 +212,40 @@ describe("Claude Code's process between the Turns of a Session", () => {
 
         assert.deepStrictEqual(whileWaiting, { started: 1, ended: 0 });
         assert.deepStrictEqual(thirtyAfter, { started: 1, ended: 0 });
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
+      }),
+  );
+
+  it.effect(
+    "a query with a Background Task open is not ended for being idle, and its idle time counts anew from when the task has ended and the wait for Claude Code's own Turn is over",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(backgroundCommand, aCommandOfFortyMinutes);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client, backgroundCommand);
+        const [startsTheCommand = ""] = recordedMessages(backgroundCommand);
+        yield* send(client, sessionId, startsTheCommand);
+        yield* playUntil(client, sessionId, turnsEnded(1));
+
+        yield* TestClock.adjust("38 minutes");
+        yield* client.DescribeHost();
+        const whileTheTaskRuns = playback.queries();
+        yield* TestClock.adjust("2 minutes");
+        const ended = yield* playUntil(client, sessionId, (whole) =>
+          whole.items.some(
+            (item) => item.content._tag === "BackgroundTask" && item.closing === "completed",
+          ),
+        );
+        yield* TestClock.adjust("11 seconds");
+        yield* TestClock.adjust("29 minutes");
+        yield* client.DescribeHost();
+        const twentyNineAfter = playback.queries();
+        yield* TestClock.adjust("6 minutes");
+        yield* client.DescribeHost();
+
+        assert.deepStrictEqual(whileTheTaskRuns, { started: 1, ended: 0 });
+        assert.strictEqual(ended.turns.length, 1);
+        assert.deepStrictEqual(twentyNineAfter, { started: 1, ended: 0 });
         assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
       }),
   );

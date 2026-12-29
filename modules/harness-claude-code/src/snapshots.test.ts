@@ -50,6 +50,7 @@ import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const plainTextAnswer = "plain-text-answer";
@@ -1266,6 +1267,69 @@ describe("the Snapshots of a Turn at the edges", () => {
         assert.deepStrictEqual(next?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
         assert.strictEqual(before?.snapshots?.after?._tag, "SnapshotTaken");
         assert.deepStrictEqual(listOf(before), []);
+      }),
+  );
+
+  it.effect(
+    "a next Turn that waited for the Turn before's slow second Snapshot, whose Claude Code then ends before it read the message, is handed once to a new Claude Code, and its first Snapshot is taken once",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        // The second `update-ref` is the first Turn's second Snapshot's; each is noted.
+        const holdingGit = [
+          `case " $* " in *" update-ref "*)`,
+          `  echo "$*" >> "$folder/updated"`,
+          `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+          `  : > "$folder/first";;`,
+          `esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+        const stops = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const stopping = stoppingAtTheNextMessage(playback, stops, false);
+        const [first = "", second = ""] = recordedMessages(secondTurn);
+
+        const { turns, updated } = yield* withGit(holdingGit, (wrapper) =>
+          Effect.gen(function* () {
+            const gate = yield* gateIn(wrapper);
+            const client = yield* connect(
+              yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), stopping.sdk),
+            );
+            const sessionId = yield* startSession(client, folder, secondTurn);
+            const follower = yield* follow(client, sessionId);
+            yield* sendWaitingForSnapshot(client, sessionId, folder, first);
+            yield* playUntil(follower, ended);
+            yield* gate.told;
+            yield* client.SendMessage({
+              sessionId,
+              itemId: SessionItemId.make(randomUUID()),
+              text: second,
+            });
+            yield* gate.goOn;
+            // Both Snapshots of the first Turn and the first of the next, with the clock standing.
+            yield* untilRefsAre(client, folder, 3);
+            yield* playUntil(
+              follower,
+              (updates) =>
+                [...turnsIn(updates).values()][1]?.snapshots?.before._tag === "SnapshotTaken",
+            );
+            yield* Deferred.succeed(stops, undefined);
+            yield* playUntil(follower, (updates) => turnsIn(updates).size === 2 && ended(updates));
+            return {
+              turns: [...turnsIn(follower.updates).values()],
+              updated: readFileSync(join(wrapper, "updated"), "utf8").split("\n"),
+            };
+          }).pipe(Effect.scoped),
+        );
+
+        const [, next] = turns;
+        assert.strictEqual(playback.queries().started, 2);
+        assert.strictEqual(next?.end?.reason, "completed");
+        assert.strictEqual(next?.snapshots?.before._tag, "SnapshotTaken");
+        assert.lengthOf(
+          updated.filter((line) => line.includes(`/${next?.id ?? "-"}/before`)),
+          1,
+        );
       }),
   );
 

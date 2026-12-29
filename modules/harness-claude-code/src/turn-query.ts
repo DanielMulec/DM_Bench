@@ -237,7 +237,15 @@ const claudeCodeQuery = (
               Effect.logWarning("Claude Code failed after the user stopped it.", error.message),
             );
           }
-          return translation.idle || unread()
+          if (unread()) {
+            return Stream.fromEffectDrain(
+              Effect.logWarning(
+                "Claude Code failed before it read the Turn's message.",
+                error.message,
+              ),
+            );
+          }
+          return translation.idle
             ? Stream.fromEffectDrain(
                 Effect.logWarning("Claude Code failed while it ran no Turn.", error.message),
               )
