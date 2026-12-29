@@ -85,9 +85,9 @@ const SwitchRow = ({ label, about, on, locked, onChange }: SwitchRowProps) => (
 
 const idleTimes: ReadonlyArray<IdleTime> = [...IdleMinutes.literals, null];
 
-const choiceOf = (idleTime: IdleTime) => (idleTime === null ? "never" : idleTime);
+const textKeyEndOf = (idleTime: IdleTime) => (idleTime === null ? "never" : idleTime);
 
-const valueOf = (idleTime: IdleTime): string => String(choiceOf(idleTime));
+const pickValueOf = (idleTime: IdleTime): string => String(textKeyEndOf(idleTime));
 
 const IdleTimeRow = ({
   idleTime,
@@ -103,13 +103,13 @@ const IdleTimeRow = ({
       <Select
         label={text("settings.idleTime")}
         describedBy={describedBy}
-        value={valueOf(idleTime)}
+        value={pickValueOf(idleTime)}
         options={idleTimes.map((each) => ({
-          value: valueOf(each),
-          label: text(`settings.idleTime.${choiceOf(each)}`),
+          value: pickValueOf(each),
+          label: text(`settings.idleTime.${textKeyEndOf(each)}`),
         }))}
         onPick={(picked) => {
-          const chosen = idleTimes.find((each) => valueOf(each) === picked);
+          const chosen = idleTimes.find((each) => pickValueOf(each) === picked);
           if (chosen !== undefined) {
             onPick(chosen);
           }

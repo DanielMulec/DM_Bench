@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DateTime,
   Effect,
+  Equal,
   Exit,
   Fiber,
   FileSystem,
@@ -90,30 +91,37 @@ const projectSavedBy = (dataFolder: string, migrations: number, folder: string) 
 const asClient = <A, E>(host: RunningHost, use: (client: HostClient) => Effect.Effect<A, E>) =>
   Effect.scoped(Effect.flatMap(TestClock.withLive(connectToHost({ url: host.url, access })), use));
 
+/** The layers of a Client of the Host's connection that sends `requestAccess` with each request. */
+const clientLayers = (
+  host: RunningHost,
+  requestAccess: string,
+  versions: ReadonlyArray<string> = [versionProtocol(connectionVersion)],
+) =>
+  Layer.build(
+    Layer.mergeAll(
+      RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(
+          Socket.layerWebSocket(host.url, {
+            protocols: [...versions, `${accessProtocolPrefix}${Redacted.value(access)}`],
+          }),
+        ),
+        Layer.provide(Socket.layerWebSocketConstructorGlobal),
+        Layer.provide(RpcSerialization.layerJson),
+      ),
+      RpcMiddleware.layerClient(Access, ({ request, next }) =>
+        next({ ...request, headers: Headers.set(request.headers, accessHeader, requestAccess) }),
+      ),
+    ),
+  );
+
 const clientSendingAccess = (
   host: RunningHost,
   requestAccess: string,
   versions: ReadonlyArray<string> = [versionProtocol(connectionVersion)],
 ) =>
-  Effect.gen(function* () {
-    const services = yield* Layer.build(
-      Layer.mergeAll(
-        RpcClient.layerProtocolSocket().pipe(
-          Layer.provide(
-            Socket.layerWebSocket(host.url, {
-              protocols: [...versions, `${accessProtocolPrefix}${Redacted.value(access)}`],
-            }),
-          ),
-          Layer.provide(Socket.layerWebSocketConstructorGlobal),
-          Layer.provide(RpcSerialization.layerJson),
-        ),
-        RpcMiddleware.layerClient(Access, ({ request, next }) =>
-          next({ ...request, headers: Headers.set(request.headers, accessHeader, requestAccess) }),
-        ),
-      ),
-    );
-    return yield* RpcClient.make(HostRpcs).pipe(Effect.provideContext(services));
-  });
+  Effect.flatMap(clientLayers(host, requestAccess, versions), (services) =>
+    RpcClient.make(HostRpcs).pipe(Effect.provideContext(services)),
+  );
 
 const closeOfBareSocket = (url: string, protocols: Array<string>) =>
   Effect.callback<{ readonly code: number; readonly reason: string }>((resume) => {
@@ -1654,38 +1662,17 @@ describe("DM Bench's own settings", () => {
 
 /** A Client whose change of DM Bench's settings sends any number as the idle time. */
 const clientSendingAnyIdleTime = (host: RunningHost) =>
-  Effect.gen(function* () {
-    const services = yield* Layer.build(
-      Layer.mergeAll(
-        RpcClient.layerProtocolSocket().pipe(
-          Layer.provide(
-            Socket.layerWebSocket(host.url, {
-              protocols: [
-                versionProtocol(connectionVersion),
-                `${accessProtocolPrefix}${Redacted.value(access)}`,
-              ],
-            }),
-          ),
-          Layer.provide(Socket.layerWebSocketConstructorGlobal),
-          Layer.provide(RpcSerialization.layerJson),
-        ),
-        RpcMiddleware.layerClient(Access, ({ request, next }) =>
-          next({
-            ...request,
-            headers: Headers.set(request.headers, accessHeader, Redacted.value(access)),
-          }),
-        ),
-      ),
-    );
-    const anyIdleTime = RpcGroup.make(
-      Rpc.make("ChangeBenchSettings", { payload: { idleTime: Schema.NullOr(Schema.Finite) } }),
-    ).middleware(Access);
-    return yield* RpcClient.make(anyIdleTime).pipe(Effect.provideContext(services));
-  });
+  Effect.flatMap(clientLayers(host, Redacted.value(access)), (services) =>
+    RpcClient.make(
+      RpcGroup.make(
+        Rpc.make("ChangeBenchSettings", { payload: { idleTime: Schema.NullOr(Schema.Finite) } }),
+      ).middleware(Access),
+    ).pipe(Effect.provideContext(services)),
+  );
 
 describe("the idle time in DM Bench's own settings", () => {
   it.effect(
-    "is 30 minutes on a new Data Folder and on one saved before the setting, and each Client is told it",
+    "is 30 minutes on a new Data Folder and on one saved before the setting, and a Client is told it",
     () =>
       Effect.gen(function* () {
         const fresh = yield* hostOn(yield* throwawayDataFolder);
@@ -1754,6 +1741,116 @@ describe("the idle time in DM Bench's own settings", () => {
       assert.strictEqual((yield* follower.next).idleTime, 60);
       assert.strictEqual((yield* benchSettingsOf(yield* connected(host))).idleTime, 60);
     }),
+  );
+
+  it.effect(
+    "keeps both of two Clients' changes of different settings made at once, and tells every Client competing idle times in one order, which ends with what a new subscribe gets",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const followers = [
+          yield* followBenchSettings(yield* connected(host)),
+          yield* followBenchSettings(yield* connected(host)),
+        ];
+        const [one, other] = [yield* connected(host), yield* connected(host)];
+
+        yield* Effect.all(
+          [
+            one.ChangeBenchSettings({ idleTime: 15 }),
+            other.ChangeBenchSettings({ notifications: false }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const both = yield* benchSettingsOf(yield* connected(host));
+        yield* Effect.all(
+          [
+            one.ChangeBenchSettings({ idleTime: 60 }),
+            other.ChangeBenchSettings({ idleTime: null }),
+            one.ChangeBenchSettings({ idleTime: 240 }),
+            other.ChangeBenchSettings({ idleTime: 1440 }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const last = yield* benchSettingsOf(yield* connected(host));
+        // Each follower is read until it is told the settings a new subscribe gets.
+        const told = yield* Effect.forEach(followers, (follower) =>
+          Effect.gen(function* () {
+            const seen: Array<BenchSettings> = [];
+            while (seen.length === 0 || !Equal.equals(seen.at(-1), last)) {
+              seen.push(yield* follower.next);
+            }
+            return seen;
+          }),
+        );
+
+        assert.deepStrictEqual(
+          both,
+          new BenchSettings({ notifications: false, projectTrust: true, idleTime: 15 }),
+        );
+        assert.deepStrictEqual(told[0], told[1]);
+        assert.isTrue((told[0] ?? []).some((settings) => Equal.equals(settings, both)));
+        assert.include([60, null, 240, 1440], last.idleTime);
+      }),
+  );
+
+  it.effect(
+    "keeps a change of the idle time the Host took and tells it to every subscribed Client, also when its requester is interrupted before the answer",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const follower = yield* followBenchSettings(yield* connected(host));
+        const requester = yield* Scope.make();
+        const client = yield* connected(host).pipe(Scope.provide(requester));
+
+        const asking = yield* Effect.forkChild(client.ChangeBenchSettings({ idleTime: 240 }));
+        const told = yield* follower.next;
+        yield* Fiber.interrupt(asking);
+        yield* Scope.close(requester, Exit.void);
+        const later = yield* Effect.flatMap(connected(host), followBenchSettingsFromItsFirst);
+
+        assert.strictEqual(told.idleTime, 240);
+        assert.strictEqual((yield* later.next).idleTime, 240);
+        assert.strictEqual((yield* benchSettingsOf(yield* connected(host))).idleTime, 240);
+      }),
+  );
+
+  it.effect(
+    "keeps no change of the idle time it did not tell, when each requester is interrupted right after asking",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* hostOn(yield* throwawayDataFolder);
+        const follower = yield* followBenchSettings(yield* connected(host));
+        const reader = yield* connected(host);
+        const asked: Array<IdleTime> = [];
+        const told: Array<BenchSettings> = [];
+        // Reads the follower until it was told the settings a new subscribe gets.
+        const toldUpToNow = Effect.gen(function* () {
+          const now = yield* benchSettingsOf(reader);
+          while (told.length === 0 || !Equal.equals(told.at(-1), now)) {
+            told.push(yield* follower.next);
+          }
+          return now;
+        });
+
+        for (const [round, idleTime] of ([15, 60, 240, 1440, null] as const).entries()) {
+          const requester = yield* Scope.make();
+          const client = yield* connected(host).pipe(Scope.provide(requester));
+          const asking = yield* Effect.forkChild(client.ChangeBenchSettings({ idleTime }));
+          yield* Effect.yieldNow;
+          yield* Fiber.interrupt(asking);
+          yield* Scope.close(requester, Exit.void);
+          asked.push(idleTime);
+          yield* reader.ChangeBenchSettings({ notifications: round % 2 === 1 });
+          yield* toldUpToNow;
+        }
+        yield* reader.ChangeBenchSettings({ projectTrust: false });
+        const last = yield* toldUpToNow;
+
+        const toldIdleTimes = told.map((settings) => settings.idleTime);
+        assert.isTrue(toldIdleTimes.every((each) => each === 30 || asked.includes(each)));
+        assert.include(toldIdleTimes, last.idleTime);
+        assert.isFalse(last.projectTrust);
+      }),
   );
 });
 

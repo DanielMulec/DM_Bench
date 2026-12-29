@@ -1838,14 +1838,14 @@ describe("the Settings page, in Light and Dark", () => {
     const idleTime = opened.window.getByRole("combobox", { name: text("settings.idleTime") });
     await expect.element(idleTime).toHaveTextContent(text("settings.idleTime.30"));
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "105-settings-idle-time");
+    await shoot(opened, "106-settings-idle-time");
 
     await idleTime.click();
     await expect.poll(() => opened.window.getByRole("option").elements().length).toBe(8);
     await userEvent.hover(
       opened.window.getByRole("option", { name: text("settings.idleTime.60") }),
     );
-    await shoot(opened, "106-settings-idle-time-open");
+    await shoot(opened, "107-settings-idle-time-open");
   });
 
   it("the soft message of a fault in the Settings page", async () => {

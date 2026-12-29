@@ -122,8 +122,8 @@ export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand:
   /** Whether Project Trust is on for all Projects; while it is off, no Project's counts. */
   projectTrust: Schema.Boolean,
   /**
-   * How long a Harness stays after its last work before the Core ends it; never ended for being
-   * idle on null, only by a Stop, a delete or the Host's stop.
+   * How long a Harness stays after its last work before the Core ends it for being idle; on null
+   * it is never ended for being idle.
    */
   idleTime: IdleTime,
 }) {}

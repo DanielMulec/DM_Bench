@@ -1,0 +1,442 @@
+import { assert } from "@effect/vitest";
+import {
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Queue,
+  Redacted,
+  Scope,
+  Stream,
+} from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { connectToHost } from "../client/connection.ts";
+import type { HostClient } from "../client/connection.ts";
+import type {
+  HarnessAnswer,
+  HarnessReport,
+  StreamInput,
+  TakingNotAnswered,
+  TurnSettings,
+  TurnStart,
+} from "../harness-contract.ts";
+import { startHost } from "../host.ts";
+import type { RunningHost } from "../host.ts";
+import {
+  Allow,
+  AnswerText,
+  BackgroundTask,
+  HarnessOption,
+  HarnessRequest,
+  modelOption,
+  OptionValue,
+  Permission,
+  SessionItemId,
+} from "../shapes.ts";
+import type { SessionId, TurnEndReason, WholeSession } from "../shapes.ts";
+
+export const access = Redacted.make("the-windows-access-for-this-test");
+
+/** Its Turn runs until it is stopped or a message is sent into it. */
+export const worksOn = "Work on.";
+/** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
+export const asksInTheBackground = "Ask in the background.";
+/** Its Turn's end leaves the stream held. */
+export const holdsOn = "Hold on.";
+/** Its Turn's end leaves the stream no longer held. */
+export const letsGo = "Let go.";
+/** Its Turn runs on a held stream; a stop ends it, and then the stream is no longer held. */
+export const holdsAndWorksOn = "Hold on and work.";
+/** The Harness Adapter ends its stream after the Turn's end, as when the Harness stopped. */
+export const dies = "Die.";
+/** Its Turn is answered; the Harness Adapter then takes no input, and ends at the gate. */
+export const stalls = "Stall.";
+/** Its Turn is answered; the Harness Adapter then takes its inputs only once the gate is open. */
+export const stallsThenReads = "Stall, then read.";
+/** Handed by `StartTurn`, the Harness Adapter reports it never read and ends its stream. */
+export const neverRead = "Never read.";
+/** As `neverRead`, once the gate is open. */
+export const neverReadAtTheGate = "Never read, at the gate.";
+/** Never read by any stream, also as the message a stream opens with. */
+export const neverReadAnywhere = "Never read anywhere.";
+
+export const conversation = "the-conversation";
+
+const ended = (reason: TurnEndReason): HarnessReport => ({
+  _tag: "TurnEnded",
+  reason,
+  message: null,
+  stopReason: null,
+  usage: null,
+});
+
+const taken = (id: SessionItemId): HarnessReport => ({
+  _tag: "MessageTaken",
+  id,
+  rawId: null,
+});
+
+const held = (on: boolean): HarnessReport => ({ _tag: "StreamHeld", held: on });
+
+const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> => [
+  taken(message.id),
+  {
+    _tag: "ItemReported",
+    id: SessionItemId.make(randomUUID()),
+    rawId: null,
+    subagent: null,
+    content: new AnswerText({ text: message.text }),
+    closing: "completed",
+  },
+  { _tag: "ResumePositionMoved", conversationId: conversation, position: randomUUID() },
+  ended("completed"),
+];
+
+const agentCall = SessionItemId.make("2c4e6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d");
+const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
+export const requestId = SessionItemId.make("5b0c1e7a-3f4d-4e2a-9c8b-7a6d5e4f3a2b");
+
+const backgroundTask = (closing: "completed" | null): HarnessReport => ({
+  _tag: "ItemReported",
+  id: taskId,
+  rawId: null,
+  subagent: null,
+  content: new BackgroundTask({
+    kind: "subagent",
+    title: "Ask later",
+    asked: "ask",
+    toolCall: agentCall,
+    activity: null,
+    endLine: null,
+    ranForMillis: null,
+    startedAt: null,
+  }),
+  closing,
+});
+
+const subagentsRequest = (answer: Allow | null): HarnessReport => ({
+  _tag: "ItemReported",
+  id: requestId,
+  rawId: null,
+  subagent: { id: agentCall, parent: null },
+  content: new HarnessRequest({
+    request: new Permission({
+      tool: "Write",
+      asked: "a.txt",
+      toolCall: SessionItemId.make(randomUUID()),
+      sentence: null,
+      reason: null,
+      blockedPath: null,
+      answer,
+    }),
+  }),
+  closing: answer === null ? null : "completed",
+});
+
+const declaresAModel: HarnessAnswer = {
+  slashCommands: [],
+  declare: () => ({
+    options: [
+      new HarnessOption({
+        id: modelOption,
+        name: null,
+        values: [new OptionValue({ id: "big", name: "Big" })],
+      }),
+    ],
+    unsupportedModes: [],
+  }),
+};
+
+interface Step {
+  readonly reports: ReadonlyArray<HarnessReport>;
+  readonly ends: boolean;
+}
+
+const stepOf = (message: TurnStart["message"]): Step => {
+  switch (message.text) {
+    case worksOn:
+      return { reports: [taken(message.id)], ends: false };
+    case asksInTheBackground:
+      return {
+        reports: [
+          taken(message.id),
+          backgroundTask(null),
+          ended("completed"),
+          subagentsRequest(null),
+        ],
+        ends: false,
+      };
+    case holdsOn:
+      return { reports: [held(true), ...answered(message)], ends: false };
+    case letsGo:
+      return { reports: [held(false), ...answered(message)], ends: false };
+    case holdsAndWorksOn:
+      return { reports: [held(true), taken(message.id)], ends: false };
+    case dies:
+      return { reports: answered(message), ends: true };
+    case neverReadAnywhere:
+      return { reports: [{ _tag: "MessageNeverRead", id: message.id }], ends: true };
+    default:
+      return { reports: answered(message), ends: false };
+  }
+};
+
+/** What the test has the stand-in do by itself: start a Turn, end it, or end its stream. */
+type Controlled = "startsATurn" | "endsItsTurn" | "ends";
+
+const stepControlled = (happened: Controlled): Step => {
+  switch (happened) {
+    case "startsATurn":
+      return { reports: [{ _tag: "TurnStarted", task: null }], ends: false };
+    case "endsItsTurn":
+      return { reports: [ended("completed")], ends: false };
+    case "ends":
+      return { reports: [], ends: true };
+  }
+};
+
+const unread = (id: SessionItemId): Step => ({
+  reports: [{ _tag: "MessageNeverRead", id }],
+  ends: true,
+});
+
+/**
+ * A Harness Adapter whose stream stays open after its Turns, as every one does, and that notes how
+ * many streams it opened, began to end and had open at once; with `endingTakes`, a stream's end
+ * takes that long, as a process that takes a while to stop. `gate` holds what waits for it.
+ */
+export const warmAdapterFixture = (
+  endingTakes: Duration.Input = Duration.zero,
+  takes: (next: TurnSettings) => Effect.Effect<boolean, TakingNotAnswered> = () =>
+    Effect.succeed(true),
+) => {
+  const seen = {
+    opened: 0,
+    ending: 0,
+    open: 0,
+    mostOpen: 0,
+    inputs: new Array<string>(),
+    asked: new Array<TurnSettings>(),
+    startTurns: new Array<Extract<StreamInput, { readonly _tag: "StartTurn" }>>(),
+  };
+  const starts: Array<TurnStart> = [];
+  const gate = Deferred.makeUnsafe<void>();
+  const control = Effect.runSync(Queue.unbounded<Controlled>());
+  const controlled = Stream.fromQueue(control).pipe(Stream.map(stepControlled));
+  const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
+    seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
+    if (input._tag === "StartTurn") {
+      seen.startTurns.push(input);
+    }
+    switch (input._tag) {
+      case "StartTurn":
+        if (input.message.text === neverReadAtTheGate) {
+          return Effect.as(Deferred.await(gate), unread(input.message.id));
+        }
+        return Effect.succeed(
+          input.message.text === neverRead ? unread(input.message.id) : stepOf(input.message),
+        );
+      case "SendMessage":
+        return Effect.succeed({
+          reports: [taken(input.message.id), ended("completed")],
+          ends: false,
+        });
+      case "StopTurn": {
+        const holding = starts.at(-1)?.message.text === holdsAndWorksOn;
+        return Effect.succeed({
+          reports: [ended("interrupted"), ...(holding ? [held(false)] : [])],
+          ends: false,
+        });
+      }
+      case "AnswerRequest":
+        return Effect.succeed({
+          reports: [subagentsRequest(new Allow({})), backgroundTask("completed")],
+          ends: false,
+        });
+      default:
+        return Effect.succeed({ reports: [], ends: false });
+    }
+  };
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
+    const steps = inputs.pipe(Stream.mapEffect(afterTheStart));
+    const atTheGate = Stream.fromEffectDrain(Deferred.await(gate));
+    switch (start.message.text) {
+      case stalls:
+        return Stream.fromIterable(answered(start.message)).pipe(Stream.concat(atTheGate));
+      case stallsThenReads:
+        return Stream.fromIterable(answered(start.message)).pipe(
+          Stream.concat(atTheGate),
+          Stream.concat(
+            steps.pipe(
+              Stream.takeUntil((step) => step.ends),
+              Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+            ),
+          ),
+        );
+      default:
+        return Stream.make(stepOf(start.message)).pipe(
+          Stream.concat(Stream.merge(steps, controlled)),
+          Stream.takeUntil((step) => step.ends),
+          Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+        );
+    }
+  };
+  const streamOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+    Stream.suspend(() => {
+      seen.opened += 1;
+      seen.open += 1;
+      seen.mostOpen = Math.max(seen.mostOpen, seen.open);
+      starts.push(start);
+      return reportsOf(start, inputs).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            seen.ending += 1;
+          }).pipe(
+            Effect.andThen(Effect.sleep(endingTakes)),
+            Effect.andThen(
+              Effect.sync(() => {
+                seen.open -= 1;
+              }),
+            ),
+          ),
+        ),
+      );
+    });
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: streamOf(start, inputs),
+    takesTurn: (next: TurnSettings) =>
+      Effect.suspend(() => {
+        seen.asked.push(next);
+        return takes(next);
+      }),
+  });
+  return {
+    seen,
+    starts,
+    control,
+    openTheGate: Deferred.succeed(gate, undefined),
+    module: {
+      id: "warm",
+      harnessAdapter: () => ({
+        name: "A Harness whose stream stays",
+        capabilities: ["messageWhileTurnRuns", "backgroundTasks", "images"] as const,
+        installCommand: "install it",
+        signInCommand: "sign it in",
+        conversationRetentionSetting: "keepFor",
+        permissionModes: ["askForApproval", "fullAccess"] as const,
+        plan: false,
+        askDeclarations: () => Effect.succeed(declaresAModel),
+        runTurn,
+      }),
+    },
+  };
+};
+
+export type WarmAdapterFixture = ReturnType<typeof warmAdapterFixture>;
+
+export const throwawayDataFolder = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-warm-test-"))),
+  (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
+);
+
+const hostAt = (fixture: WarmAdapterFixture, dataFolder: string) =>
+  startHost({ dataFolder, port: 0, access, modules: [fixture.module] });
+
+export const hostWith = (fixture: WarmAdapterFixture) =>
+  Effect.flatMap(throwawayDataFolder, (dataFolder) => hostAt(fixture, dataFolder));
+
+export const connect = (host: RunningHost) =>
+  TestClock.withLive(connectToHost({ url: host.url, access }));
+
+export const wholeOf = (client: HostClient, sessionId: SessionId) =>
+  client.OpenSession({ sessionId }).pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
+  );
+
+export const untilEnded = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  turns: number,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole: WholeSession = yield* wholeOf(client, sessionId);
+    if (whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null)) {
+      return whole;
+    }
+  }
+  return assert.fail(`The Session did not hold ${turns} ended Turns.`);
+});
+
+export const untilTurns = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  turns: number,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    if ((yield* wholeOf(client, sessionId)).turns.length === turns) {
+      return;
+    }
+  }
+  return assert.fail(`The Session did not hold ${turns} Turns.`);
+});
+
+export const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
+  for (let asked = 0; !done(); asked += 1) {
+    if (asked === 1000) {
+      return assert.fail("What was waited for did not happen.");
+    }
+    yield* client.DescribeHost();
+  }
+});
+
+export const newSession = Effect.fnUntraced(function* (client: HostClient) {
+  const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
+  const { id } = yield* client.StartSession({ projectId: project.id });
+  return id;
+});
+
+export const send = (client: HostClient, sessionId: SessionId, text: string) =>
+  Effect.gen(function* () {
+    const itemId = SessionItemId.make(randomUUID());
+    yield* client.SendMessage({ sessionId, itemId, text });
+    return itemId;
+  });
+
+/** The clock up to `millis` after the Host's start, where the Host started at 0. */
+export const toMillis = (millis: number) =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) => TestClock.adjust(millis - now));
+
+const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
+  const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+  while (stopping.pollUnsafe() === undefined) {
+    yield* TestClock.adjust("100 millis");
+  }
+});
+
+export const isOpen = (client: HostClient, fixture: WarmAdapterFixture) =>
+  Effect.map(client.DescribeHost(), () => fixture.seen.open === 1);
+
+export const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
+
+/** A Host closed by the test, or at the test's end, moving the clock while it stops. */
+export const hostOfItsOwn = Effect.fnUntraced(function* (
+  fixture: WarmAdapterFixture,
+  dataFolder?: string,
+) {
+  const run = yield* Scope.make();
+  yield* Effect.addFinalizer(() => stopHostMovingClock(run));
+  const host = yield* (
+    dataFolder === undefined ? hostWith(fixture) : hostAt(fixture, dataFolder)
+  ).pipe(Scope.provide(run));
+  const client = yield* connect(host);
+  return { host, client, run, stopHost: stopHostMovingClock(run) };
+});

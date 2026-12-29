@@ -39,7 +39,7 @@ const english = {
   "settings.projectTrust.locked": "Off and locked: Project Trust is off for all Projects.",
   "settings.idleTime": "Keep an idle Harness for",
   "settings.idleTime.about":
-    "A Harness stays running between Turns, so that your next message is answered without waiting for it to start. After this long without work DM Bench ends it to free its memory, and your next message starts it again, which takes a few seconds. Never keeps it until you stop it, delete its Session or quit DM Bench.",
+    "A Harness stays running between Turns, so that your next message is answered without waiting for it to start. After this long without work DM Bench ends it to free its memory, and your next message starts it again, which takes a few seconds. Never turns this off: DM Bench then ends no Harness for being idle.",
   "settings.idleTime.15": "15 minutes",
   "settings.idleTime.30": "30 minutes",
   "settings.idleTime.60": "1 hour",
