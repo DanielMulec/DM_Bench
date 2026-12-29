@@ -3,7 +3,7 @@
  * signed in, and in no hook, not in `pnpm check` and not in CI.
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { Console, Data, Effect } from "effect";
+import { Console, Data, Duration, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough } from "../src/recordings.ts";
@@ -53,6 +53,8 @@ import {
 } from "./live-checks/sessions.ts";
 import { renameChecks, renameOptions, renames } from "./live-checks/renames.ts";
 import { pickChecks, picks } from "./live-checks/settings.ts";
+import { warmChecks } from "./live-checks/warm.ts";
+import { liveWarmJourney } from "./warm-journey.ts";
 import {
   ownCommandOptions,
   ownCommandSent,
@@ -111,6 +113,7 @@ const program = Effect.gen(function* () {
     `Live check against the real Claude Code on ${process.env[claudeCodesModelVariable]}…`,
   );
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
+  const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const titleEntries: Array<Entry> = [];
   const listed: ListedNames = {};
   const titled = yield* Effect.scoped(
@@ -192,6 +195,10 @@ const program = Effect.gen(function* () {
   process.env[claudeCodesModelVariable] = cheapestModel;
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
+    ...(yield* report(
+      "Claude Code's process between the Turns of a Session, idle for three minutes, then ended from outside:",
+      warmChecks(warm),
+    )),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
     ...(yield* report("A Turn the user stopped:", stoppedTurnChecks(stoppedTurn))),
     ...(yield* report(
@@ -280,6 +287,7 @@ const program = Effect.gen(function* () {
   }
   for (const left of [
     ...twoTurns.leftAfterStop,
+    ...warm.leftAfterStop,
     ...stopped.leftAfterStop,
     ...stoppedTurn.leftAfterStop,
     ...allowed.leftAfterStop,
@@ -289,13 +297,9 @@ const program = Effect.gen(function* () {
     ...planned.leftAfterStop,
     ...picked.leftAfterStop,
     ...sentInto.leftAfterStop,
-    ...background.leftAfterBackground,
     ...background.leftAfterStop,
-    ...subagent.leftAfterBackground,
     ...subagent.leftAfterStop,
-    ...workflow.leftAfterBackground,
     ...workflow.leftAfterStop,
-    ...stoppedTasks.leftAfterBackground,
     ...stoppedTasks.leftAfterStop,
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,

@@ -2,6 +2,7 @@ import type { SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 
 import { heldOf } from "../held.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
+import { isClaudeCodeItself } from "../processes.ts";
 import { streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -95,8 +96,8 @@ const reportedBack = (result: JourneyResult): ReadonlyArray<Check> => {
       second?.harnessStarted?.task === task?.id && second?.end?.reason === "completed",
     ],
     [
-      "Claude Code's process ended by itself once that Turn had ended",
-      result.leftAfterBackground.length === 0,
+      "Claude Code's process still ran past the wait for a Turn of its own once that Turn had ended",
+      result.leftAfterBackground.some(isClaudeCodeItself),
     ],
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
   ];
@@ -118,7 +119,7 @@ export const workflowRunSeen = (result: JourneyResult) => {
     closing: task?.closing ?? null,
     endLine: contentOf(task)?.endLine ?? null,
     turnAfterNamesIt: task !== undefined && after?.harnessStarted?.task === task.id,
-    processesLeft: [...result.leftAfterBackground, ...result.leftAfterStop],
+    processesLeft: result.leftAfterStop,
   };
 };
 
@@ -135,6 +136,6 @@ export const workflowRunChecks = (result: JourneyResult): ReadonlyArray<Check> =
       seen.closing === "completed" && seen.endLine !== null,
     ],
     ["the Turn Claude Code started after it names it", seen.turnAfterNamesIt],
-    ["no Claude Code process is left after it", seen.processesLeft.length === 0],
+    ["no Claude Code process is left after the Host stopped", seen.processesLeft.length === 0],
   ];
 };

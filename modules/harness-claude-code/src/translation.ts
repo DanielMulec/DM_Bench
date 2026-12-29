@@ -246,6 +246,11 @@ export class Translation {
     return this.#stopped;
   }
 
+  /** Whether no Turn runs on the stream. */
+  get idle(): boolean {
+    return this.#turn === null;
+  }
+
   /** Notes the user's message handed in while the Turn runs, under its id. */
   handedIn(id: string): void {
     this.#untakenMessages.add(id);

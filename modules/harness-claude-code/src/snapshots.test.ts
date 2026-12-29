@@ -987,17 +987,26 @@ const cutTurn = Effect.gen(function* () {
 // A `git` that never returns, as on a repository too large for its machine.
 const hangingGit = `exec sleep 600`;
 
+/** Notes when each query started and when Claude Code read each message, on Effect's clock. */
 const noteQueryStarts = (sdk: AgentSdk) => {
   const startedAt: Array<number> = [];
+  const readAt: Array<number> = [];
   const noted: AgentSdk = {
     ...sdk,
     query: (params) =>
-      Effect.andThen(
-        Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => startedAt.push(now))),
-        sdk.query(params),
-      ),
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        startedAt.push(clock.currentTimeMillisUnsafe());
+        async function* prompt() {
+          for await (const message of params.prompt) {
+            readAt.push(clock.currentTimeMillisUnsafe());
+            yield message;
+          }
+        }
+        return yield* sdk.query({ ...params, prompt: prompt() });
+      }),
   };
-  return { sdk: noted, startedAt };
+  return { sdk: noted, startedAt, readAt };
 };
 
 const endedTurnIn = Effect.fnUntraced(function* (
@@ -1207,7 +1216,7 @@ describe("the Snapshots of a Turn at the edges", () => {
   );
 
   it.effect(
-    "the next Turn in the Session waits for the Turn before's slow second Snapshot within its own 5 seconds, and starts without one at the limit",
+    "the next Turn in the Session, on the same Claude Code, waits for the Turn before's slow second Snapshot within its own 5 seconds, and its message is handed in without one at the limit",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
@@ -1251,9 +1260,9 @@ describe("the Snapshots of a Turn at the edges", () => {
         );
 
         const [before, next] = turns;
-        assert.strictEqual(noted.startedAt.length, 2);
-        assert.isAtLeast((noted.startedAt[1] ?? 0) - sentAt, 5000);
-        assert.isBelow((noted.startedAt[1] ?? Infinity) - sentAt, 6000);
+        assert.strictEqual(noted.startedAt.length, 1);
+        assert.isAtLeast((noted.readAt[1] ?? 0) - sentAt, 5000);
+        assert.isBelow((noted.readAt[1] ?? Infinity) - sentAt, 6000);
         assert.deepStrictEqual(next?.snapshots?.before, new NoSnapshot({ reason: "timedOut" }));
         assert.strictEqual(before?.snapshots?.after?._tag, "SnapshotTaken");
         assert.deepStrictEqual(listOf(before), []);

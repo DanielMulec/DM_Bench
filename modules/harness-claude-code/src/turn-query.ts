@@ -144,6 +144,10 @@ export interface TurnControls {
   readonly harnessTurnBegan: () => void;
   /** Takes the mode Claude Code says it is in, as a turn starts and when it changes. */
   readonly modeSeen: (mode: ReportedMode) => void;
+  /** Whether Claude Code has not read the message of the Turn that `StartTurn` began last. */
+  readonly unread: () => boolean;
+  /** Notes that Claude Code's query has ended; a `MessageNeverRead` while `unread`. */
+  readonly queryOver: () => ReadonlyArray<HarnessReport>;
 }
 
 const claudeCodeQuery = (
@@ -151,7 +155,7 @@ const claudeCodeQuery = (
   start: TurnStart,
   read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, harnessTurnBegan, modeSeen, started, stops, timeWait }: TurnControls,
+  { canUseTool, harnessTurnBegan, modeSeen, started, stops, timeWait, unread }: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
   onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> =>
@@ -227,13 +231,18 @@ const claudeCodeQuery = (
             ? reports
             : Stream.concat(Stream.fromEffectDrain(timeWait(wait)), reports);
         }),
-        Stream.catch((error) =>
-          translation.isStopped
+        Stream.catch((error) => {
+          if (translation.isStopped) {
+            return Stream.fromEffectDrain(
+              Effect.logWarning("Claude Code failed after the user stopped it.", error.message),
+            );
+          }
+          return translation.idle || unread()
             ? Stream.fromEffectDrain(
-                Effect.logWarning("Claude Code failed after the user stopped it.", error.message),
+                Effect.logWarning("Claude Code failed while it ran no Turn.", error.message),
               )
-            : failedTurn(error.message),
-        ),
+            : failedTurn(error.message);
+        }),
       );
     }),
   ).pipe(Stream.catch(notStarted));
@@ -269,6 +278,10 @@ export const claudeCodeTurn = (
       Stream.suspend(() => (refused && !translation.isStopped ? afresh : Stream.empty)),
     ),
     Stream.merge(controls.beside, { haltStrategy: "left" }),
-    Stream.concat(Stream.suspend(() => Stream.fromIterable(translation.queryEnded()))),
+    Stream.concat(
+      Stream.suspend(() =>
+        Stream.fromIterable([...controls.queryOver(), ...translation.queryEnded()]),
+      ),
+    ),
   );
 };

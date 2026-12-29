@@ -104,6 +104,8 @@ const recordTurn = (
       stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
       overtook: false,
+      handOver: null,
+      neverRead: false,
     }),
   );
 
@@ -152,12 +154,33 @@ const takeName = (state: SendingState, stream: StreamState, sessionId: SessionId
     }),
   );
 
+const newStream = Effect.fnUntraced(function* (setTo: SessionSettings, turn: StreamTurn) {
+  return {
+    inputs: yield* Queue.unbounded<StreamInput>(),
+    setTo,
+    turn,
+    held: false,
+    phase: "open",
+    tasks: new Map(),
+    stopsHanded: new Set(),
+    subagents: new Map(),
+    parents: new Map(),
+    answered: new Set(),
+    endNow: yield* Deferred.make<void>(),
+    lastWork: yield* Clock.currentTimeMillis,
+    seconds: [],
+  } satisfies StreamState;
+});
+
+type StreamPlace = Pick<TurnToStart, "folder" | "harness" | "message">;
+
 const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   state: SendingState,
   stream: StreamState,
-  { folder, harness, message }: TurnToStart,
+  place: StreamPlace,
   start: TurnStart,
 ) {
+  const { folder, harness, message } = place;
   const { namings, running, streams, taking } = state;
   const { sessionId } = message;
   const before = streams.get(sessionId);
@@ -178,6 +201,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       ),
     named: (name) => takeName(state, stream, sessionId, name),
     hostStops: () => state.hostStops,
+    handOver: (turn) => handOverOnce(state, turn, place),
   });
   const nameAfterStream = taking.withPermit(
     Effect.suspend(() => {
@@ -208,9 +232,38 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   });
 });
 
+// A message the Harness provably never read goes to a new stream once (ADR 0025), as in Orca after
+// its idle process died (#88, "A Harness that died while idle").
+const handOverOnce = Effect.fnUntraced(function* (
+  state: SendingState,
+  turn: StreamTurn,
+  place: StreamPlace,
+) {
+  const { handOver } = turn;
+  if (
+    handOver === null ||
+    turn.stopping ||
+    state.hostStops ||
+    Option.isNone(yield* sessionHere(state, place.message.sessionId))
+  ) {
+    return false;
+  }
+  const { permissionMode, picks, plan } = handOver;
+  const stream = yield* newStream(new SessionSettings({ permissionMode, plan, picks }), {
+    ...turn,
+    handOver: null,
+    neverRead: false,
+  });
+  yield* openStreamAfterTheOneBefore(state, stream, place, {
+    ...handOver,
+    resume: resumeOf(turn.started.conversation()),
+  });
+  return true;
+});
+
 /**
- * Saves the user's message as the first Session Item of a new Turn and starts the Turn on the
- * open stream that takes it (`takesNextTurn`), else on its own stream once the one before ended;
+ * Saves the user's message as the first Session Item of a new Turn and starts the Turn on the open
+ * stream that takes it (`takesNextTurn`), else ends it and starts the Turn on its own once it ended;
  * a message giving the first title also starts the title call. Run under the permit of `taking`.
  */
 export const startTurnFor = Effect.fnUntraced(function* (
@@ -266,35 +319,23 @@ export const startTurnFor = Effect.fnUntraced(function* (
     todoList: yield* records.todoListOf(sessionId, conversation.id),
   };
   if (onOpen === undefined) {
-    if (open?.held === true) {
+    if (open !== undefined) {
       yield* endStream(open);
     }
     const resume = resumeOf(conversation);
     if (resume === null) {
       yield* records.keepNameWritten(conversation.id, title);
     }
-    const stream: StreamState = {
-      inputs: yield* Queue.unbounded<StreamInput>(),
-      setTo,
-      turn: streamTurn,
-      held: false,
-      phase: "open",
-      tasks: new Map(),
-      stopsHanded: new Set(),
-      subagents: new Map(),
-      parents: new Map(),
-      answered: new Set(),
-      endNow: yield* Deferred.make<void>(),
-      seconds: [],
-    };
-    yield* openStreamAfterTheOneBefore(state, stream, toStart, {
+    yield* openStreamAfterTheOneBefore(state, yield* newStream(setTo, streamTurn), toStart, {
       ...next,
       workingFolder: folder,
       resume,
       picks: setTo.picks,
     });
   } else {
-    onOpen.turn = streamTurn;
+    const handOver = { ...next, workingFolder: folder, picks: setTo.picks };
+    onOpen.turn = { ...streamTurn, handOver, neverRead: true };
+    onOpen.lastWork = turn.startedAt;
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }
   yield* startTitleCall(state, message, saved.firstTitle);

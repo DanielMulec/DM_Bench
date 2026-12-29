@@ -4,7 +4,7 @@ import { Deferred, Duration, Effect, Option, Queue, Stream } from "effect";
 import { AgentSdkFailed } from "../agent-sdk.ts";
 import type { AgentQuery, AgentSdk, OnceParams, QueryParams, StartUpAnswer } from "../agent-sdk.ts";
 import type { SettableMode } from "../modes.ts";
-import { isMessage, readRecording } from "./format.ts";
+import { readRecording } from "./format.ts";
 import type { Ask, Call, QueryStart } from "./format.ts";
 import {
   playedTitleCall,
@@ -16,40 +16,7 @@ import {
   titlesAnnounced,
 } from "./recorded.ts";
 import type { Played } from "./recorded.ts";
-
-const withReplaced = (
-  message: SDKMessage,
-  nowByRecorded: ReadonlyMap<string, string>,
-): SDKMessage => {
-  let text = JSON.stringify(message);
-  for (const [recorded, now] of nowByRecorded) {
-    text = text.replaceAll(JSON.stringify(recorded).slice(1, -1), JSON.stringify(now).slice(1, -1));
-  }
-  const parsed: unknown = JSON.parse(text);
-  return isMessage(parsed) ? parsed : message;
-};
-
-const answerText = (answer: PermissionResult | null): string | undefined =>
-  answer?.behavior === "deny" ? answer.message : undefined;
-
-const allowedAnswersJson = (answer: PermissionResult | null): string =>
-  JSON.stringify((answer?.behavior === "allow" ? answer.updatedInput?.["answers"] : null) ?? null);
-
-const whyUnlikeRecorded = (
-  tool: string,
-  recorded: PermissionResult | null,
-  given: PermissionResult | null,
-): string | undefined => {
-  if (given?.behavior !== recorded?.behavior) {
-    return `The recording was answered ${recorded?.behavior ?? "nothing"} on ${tool} and is answered ${given?.behavior ?? "nothing"}.`;
-  }
-  const [then, now] = [allowedAnswersJson(recorded), allowedAnswersJson(given)];
-  return then === now
-    ? undefined
-    : `The recording was given the answers ${then} on ${tool} and is given ${now}.`;
-};
-
-const callText = (call: Call): string => JSON.stringify(call);
+import { answerText, callText, whyUnlikeRecorded, withReplaced } from "./unlike.ts";
 
 const startMatchedOn = ({ title: _title, ...start }: QueryStart): string => JSON.stringify(start);
 
@@ -88,11 +55,11 @@ export interface PlaybackOptions {
    */
   readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
   /**
-   * Whether a query whose lines are played goes on until the Harness Adapter ends it, as Claude
-   * Code's process waits for its next message, where it was ended as the recording ended it
-   * when not named; a message it is handed then fails it.
+   * Whether a query whose lines are played ends there, as Claude Code's process when it stops by
+   * itself; else one that began its conversation waits for a next message, as Claude Code's process
+   * does, and plays for it the next recorded query that resumes that conversation, or fails.
    */
-  readonly waitsAtItsEnd?: boolean;
+  readonly endsAtItsEnd?: boolean;
 }
 
 /**
@@ -190,8 +157,8 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
       const place = queries.findIndex(
         (recorded) => startMatchedOn(asPlayed(recorded.start)) === startMatchedOn(start),
       );
-      const entries = queries[place]?.entries;
-      if (entries === undefined) {
+      let lines = queries[place]?.entries;
+      if (lines === undefined) {
         return yield* new AgentSdkFailed({
           message: `The recording ${name} has no query that resumes ${JSON.stringify(start)}.`,
         });
@@ -203,7 +170,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           counted.ended += 1;
         }),
       );
-      const conversation = conversationOf(entries);
+      const conversation = conversationOf(lines);
       if (conversation !== null) {
         foldersRunIn.set(
           conversation,
@@ -219,7 +186,9 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
       let playingAt = 0;
       const stoppedWithoutInterruptAhead = yield* Deferred.make<void>();
       const interruptAhead = () =>
-        entries.slice(playingAt).some((entry) => "call" in entry && entry.call === "interrupt");
+        (lines ?? [])
+          .slice(playingAt)
+          .some((entry) => "call" in entry && entry.call === "interrupt");
       const call = (madeNow: Call) =>
         Effect.andThen(
           Effect.sync(() => callsMade.push(madeNow)),
@@ -233,10 +202,16 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           nowByRecorded.set(recorded, now);
         }
       };
-      const time = recordedTime();
+      let time = recordedTime();
+      let takenAhead: IteratorResult<SDKUserMessage> | undefined;
+      const nextHandedIn = () => {
+        const ahead = takenAhead;
+        takenAhead = undefined;
+        return ahead === undefined ? handedIn.next() : Promise.resolve(ahead);
+      };
       const takeHandedIn = (recorded: SDKUserMessage) =>
         Effect.flatMap(
-          Effect.promise(() => handedIn.next()),
+          Effect.promise(nextHandedIn),
           (next): Effect.Effect<void, AgentSdkFailed> => {
             const message = next.done === true ? undefined : next.value;
             if (
@@ -257,7 +232,9 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           },
         );
       const answeredLater = new Set(
-        entries.flatMap((entry) => ("answered" in entry ? [entry.answered] : [])),
+        queries.flatMap(({ entries }) =>
+          entries.flatMap((entry) => ("answered" in entry ? [entry.answered] : [])),
+        ),
       );
       const asksWaitingByToolUse = new Map<
         string,
@@ -384,27 +361,50 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           Effect.as(Effect.sleep(wait), withReplaced(entry.out, nowByRecorded)),
         );
       };
-      const untilTheEnd = Stream.fromEffectDrain(
-        Effect.flatMap(
-          Effect.promise(() => handedIn.next()),
-          (next): Effect.Effect<void, AgentSdkFailed> =>
-            next.done === true
-              ? Effect.void
-              : Effect.fail(
-                  new AgentSdkFailed({
-                    message: `The recording ${name} had played its query and was handed ${JSON.stringify(next.value.message.content)}.`,
-                  }),
-                ),
-        ),
-      );
-      return {
-        startUpAnswer: Effect.sync(() => startedUp),
-        messages: Stream.fromIterable([...entries.entries()]).pipe(
-          Stream.flatMap(([place, entry]) => {
-            playingAt = place;
+      let playing = place;
+      // A query that never began its conversation ends, as Claude Code does when it cannot resume
+      // one (`conversation-gone.jsonl`, #89).
+      const endsHere = (played: ReadonlyArray<Played>) =>
+        playback.endsAtItsEnd === true || conversationOf(played) === null;
+      const playLines = (
+        played: ReadonlyArray<Played>,
+      ): Stream.Stream<SDKMessage, AgentSdkFailed> =>
+        Stream.fromIterable([...played.entries()]).pipe(
+          Stream.flatMap(([at, entry]) => {
+            playingAt = at;
             return play(entry);
           }),
-          Stream.concat(playback.waitsAtItsEnd === true ? untilTheEnd : Stream.empty),
+          Stream.concat(Stream.suspend(() => (endsHere(played) ? Stream.empty : goOn()))),
+        );
+      const goOn = () =>
+        Stream.unwrap(
+          Effect.map(Effect.promise(nextHandedIn), (next) => {
+            if (next.done === true) {
+              return Stream.empty;
+            }
+            const after = conversationOf(queries[playing]?.entries ?? []);
+            const resumes = queries.findIndex(
+              ({ start: { resume } }, at) => at > playing && resume !== null && resume === after,
+            );
+            const resuming = queries[resumes]?.entries;
+            if (resuming === undefined) {
+              return Stream.fail(
+                new AgentSdkFailed({
+                  message: `The recording ${name} had played its query and was handed ${JSON.stringify(next.value.message.content)}.`,
+                }),
+              );
+            }
+            takenAhead = next;
+            playing = resumes;
+            lines = resuming;
+            time = recordedTime();
+            keepTitleOf(resumes);
+            return playLines(resuming);
+          }),
+        );
+      return {
+        startUpAnswer: Effect.sync(() => startedUp),
+        messages: playLines(lines).pipe(
           Stream.interruptWhen(Deferred.await(stoppedWithoutInterruptAhead)),
         ),
         interrupt: Effect.andThen(

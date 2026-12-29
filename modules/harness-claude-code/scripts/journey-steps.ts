@@ -191,6 +191,13 @@ const replyTo = (
       );
 };
 
+// Past the 10 seconds the Harness Adapter holds its stream for a Turn of Claude Code's own after the
+// last Background Task (#63), after which its process stays for the next message (#89).
+const runningPastTheNoticeWait = Effect.andThen(
+  Effect.sleep("12 seconds"),
+  Effect.sync(claudeProcesses),
+);
+
 const stopsTheTurn = (options: JourneyOptions, index: number, last: boolean): boolean =>
   (index === 0 && options.stopFirstTurn === true) || (last && options.stopLastTurn === true);
 
@@ -204,11 +211,11 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
 ) {
   if (options.stopTasks === true) {
     yield* stopTheFirstTaskThenTheOthersWithStopAll(client, sessionId, received, updates);
-    return yield* awaitGone(claudeProcesses());
+    return yield* runningPastTheNoticeWait;
   }
   if (options.stopEachTask === true) {
     yield* stopEachTaskInTurn(client, sessionId, received, updates);
-    return yield* awaitGone(claudeProcesses());
+    return yield* runningPastTheNoticeWait;
   }
   if (options.awaitBackground === true) {
     const quiet = () => {
@@ -227,7 +234,7 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
         yield* replyToEachOpenRequest();
       }
     }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
-    return yield* awaitGone(claudeProcesses());
+    return yield* runningPastTheNoticeWait;
   }
   return [];
 });

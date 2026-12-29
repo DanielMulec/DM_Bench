@@ -244,7 +244,7 @@ const send = (client: HostClient, sessionId: SessionId, text: string) =>
 
 describe("a Harness's stream that outlives its Turn", () => {
   it.effect(
-    "a message sent while no Turn runs on a held stream starts the next Turn on that stream, in the same Harness Conversation and with what the Session is set to then; the stream ends once it is no longer held, and the next message opens another",
+    "a message sent while no Turn runs on the stream starts the next Turn on that stream, in the same Harness Conversation and with what the Session is set to then, also once the stream is no longer held; the stream ends after its idle time, and the next message opens another",
     () =>
       Effect.gen(function* () {
         const harness = holdingHarness();
@@ -257,16 +257,18 @@ describe("a Harness's stream that outlives its Turn", () => {
 
         yield* send(client, sessionId, lastOnTheStream);
         const whole = yield* untilEnded(client, sessionId, 2);
+        yield* TestClock.adjust("30 minutes");
+        yield* wholeOf(client, sessionId);
+        const openAfterThirtyMinutes = [...harness.noted];
+        yield* TestClock.adjust("5 minutes");
         yield* untilSeen(client, () => harness.noted.includes("ended"));
-        const endedAfterTheLast = [...harness.noted];
         yield* send(client, sessionId, "Once more.");
         yield* untilEnded(client, sessionId, 3);
 
         assert.deepStrictEqual(heldAfterTheFirst, ["opened by Hello."]);
-        assert.deepStrictEqual(endedAfterTheLast, [
+        assert.deepStrictEqual(openAfterThirtyMinutes, [
           "opened by Hello.",
           "StartTurn And that is all. askForApproval Hello.",
-          "ended",
         ]);
         assert.deepStrictEqual(
           whole.turns.map((turn) => turn.end?.reason),
@@ -292,7 +294,7 @@ describe("a Harness's stream that outlives its Turn", () => {
   );
 
   it.effect(
-    "the Session's todo list is handed to the next Turn, also on a held stream, and to a stream opened after it",
+    "the Session's todo list is handed to the next Turn, also on an open stream, and to a stream opened after it",
     () =>
       Effect.gen(function* () {
         const harness = holdingHarness();
@@ -303,6 +305,7 @@ describe("a Harness's stream that outlives its Turn", () => {
         yield* untilEnded(client, sessionId, 1);
         yield* send(client, sessionId, lastOnTheStream);
         yield* untilEnded(client, sessionId, 2);
+        yield* TestClock.adjust("35 minutes");
         yield* untilSeen(client, () => harness.noted.includes("ended"));
         yield* send(client, sessionId, "Once more.");
         yield* untilEnded(client, sessionId, 3);

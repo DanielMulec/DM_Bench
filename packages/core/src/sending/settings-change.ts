@@ -98,8 +98,8 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
       "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
     );
   }
-  const held = state.streams.get(change.sessionId);
-  if (change.picks !== undefined && (held?.tasks.size ?? 0) > 0) {
+  const open = state.streams.get(change.sessionId);
+  if (change.picks !== undefined && (open?.tasks.size ?? 0) > 0) {
     return yield* refuseSettings(
       "backgroundTasksRunning",
       "A Background Task of the Session is open; its Harness Options can be changed once every task has ended.",
@@ -115,15 +115,15 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
   const withTasks = Option.exists(state.slot, ({ adapter }) =>
     adapter.capabilities.includes("backgroundTasks"),
   );
-  if (held !== undefined && endsWithTheChange(held, now.settle(saved).settings, withTasks)) {
-    yield* endStream(held);
+  if (open !== undefined && endsWithTheChange(open, now.settle(saved).settings, withTasks)) {
+    yield* endStream(open);
   }
 });
 
 /**
  * Checks the change and saves it, uninterruptibly once checked. A change of the Harness Options is
  * refused while a Background Task is open, as its Harness runs with the picks it started with; one
- * while the held stream waits after its tasks (`endsWithTheChange`) ends that stream at once.
+ * that `endsWithTheChange` ends the open stream at once.
  */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
   state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change)));

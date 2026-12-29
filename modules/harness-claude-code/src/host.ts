@@ -30,6 +30,7 @@ import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
 import { Translation } from "./translation.ts";
 import { claudeCodeTurn } from "./turn-query.ts";
+import { afterTheMode, UnreadStart } from "./unread-start.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
 export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
@@ -86,15 +87,15 @@ const askDeclarations =
       ),
     );
 
-// After the last Background Task ended, the stream waits this long for the Turn Claude Code
-// starts by itself for the task's notice, before it ends Claude Code's process (#63).
+// After the last Background Task ended, the stream is held this long for the Turn Claude Code
+// starts by itself for the task's notice (#63); a message of the user's meanwhile answers it.
 const noticeTurnWithin = Duration.seconds(10);
 
 const runTurn =
   (sdk: AgentSdk) =>
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
     Stream.suspend(() => {
-      const { claudeCodeStarted, end, handIn, read } = promptOf(start.message);
+      const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
       const waiting = new WaitingRequests();
       return Stream.unwrap(
         Effect.gen(function* () {
@@ -125,6 +126,7 @@ const runTurn =
           let current: Pick<TurnStart, "permissionMode" | "plan"> = start;
           let liveMode: ReportedMode = modeOptions(start).permissionMode;
           let withheld: number | null = null;
+          const unreadStart = new UnreadStart(wasRead);
           const report = (reports: ReadonlyArray<HarnessReport>) => {
             Queue.offerAllUnsafe(beside, reports);
           };
@@ -157,6 +159,7 @@ const runTurn =
             );
           });
           const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
+            unreadStart.begun(next.message.id);
             report(translation.turnHandedIn(next.message.id));
             translation.messageHandedIn(next.message);
             waiting.answerAgain();
@@ -169,17 +172,24 @@ const runTurn =
                 : setModeOfNextTurn(started, mode);
             return Effect.flatMap(set, (answer) =>
               Effect.suspend(() => {
-                if (!translation.runs(turn)) {
-                  withheld = turn;
-                } else if (answer._tag === "NotTaken") {
-                  withheld = turn;
-                  report(translation.givenUp(turn, { words: answer.words }));
-                  return timeTheWaitBegun;
-                } else {
-                  liveMode = mode;
-                  handIn(next.message);
+                const then = afterTheMode(answer, translation.runs(turn), unreadStart.over);
+                switch (then._tag) {
+                  case "handIn":
+                    liveMode = mode;
+                    unreadStart.handedIn(handIn(next.message));
+                    return Effect.void;
+                  case "givenUp":
+                    withheld = turn;
+                    unreadStart.withheld();
+                    report(translation.givenUp(turn, { words: then.words }));
+                    return timeTheWaitBegun;
+                  case "withheld":
+                    withheld = turn;
+                    unreadStart.withheld();
+                    return Effect.void;
+                  case "queryOver":
+                    return Effect.void;
                 }
-                return Effect.void;
               }),
             );
           };
@@ -232,6 +242,8 @@ const runTurn =
             modeSeen: (mode) => {
               liveMode = mode;
             },
+            unread: () => unreadStart.unread,
+            queryOver: () => unreadStart.queryEnded(),
           });
         }),
       ).pipe(

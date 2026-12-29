@@ -166,7 +166,6 @@ const isTaskEnd = (line: Played) =>
 
 const withoutTheNoticeTurn: PlaybackOptions = {
   edit: (lines) => lines.slice(0, lines.findIndex((line) => isLiveSet(line, true)) + 1),
-  waitsAtItsEnd: true,
 };
 
 /**
@@ -182,7 +181,6 @@ const endingBeforeTheSecondMessage: PlaybackOptions = {
     const after = lines.slice(second, lines.findIndex(isTaskEnd));
     return [...before, ...ends.map((line) => ({ ...line, t: at + 1 })), ...after];
   },
-  waitsAtItsEnd: true,
 };
 
 const stoppedWithoutAResult: PlaybackOptions = {
@@ -282,7 +280,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "when the command ends, its Background Task closes as completed with Claude Code's line, the Turn Claude Code starts by itself is saved without a user message and names the task, and its end ends the process",
+    "when the command ends, its Background Task closes as completed with Claude Code's line, the Turn Claude Code starts by itself is saved without a user message and names the task, and the process stays after its end",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(recording);
@@ -311,7 +309,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         assert.include(answerOf(held, third.id), "sleep 8");
         assert.strictEqual(row?.state, "idle");
         assert.strictEqual(row?.turnEnd?.turn, third.id);
-        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
   );
 
@@ -333,7 +331,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "after the command ended, the process ends once the clock passes the wait for Claude Code's own Turn, and meanwhile the row no longer says working",
+    "after the command ended, the process stays once the clock passes the wait for Claude Code's own Turn and ends after the idle time, and meanwhile the row no longer says working",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(recording, withoutTheNoticeTurn);
@@ -348,12 +346,16 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         yield* TestClock.adjust(Duration.subtract(Duration.seconds(10), Duration.millis(200)));
         const before = playback.queries();
         yield* TestClock.adjust("300 millis");
-        const after = yield* queriesOnceEnded(client, playback, 1);
+        yield* client.DescribeHost();
+        const afterTheWait = playback.queries();
+        yield* TestClock.adjust("35 minutes");
+        const afterTheIdleTime = yield* queriesOnceEnded(client, playback, 1);
         const whole = yield* wholeOf(client, sessionId);
 
         assert.strictEqual(rowInTheWait?.state, "idle");
         assert.deepStrictEqual(before, { started: 1, ended: 0 });
-        assert.deepStrictEqual(after, { started: 1, ended: 1 });
+        assert.deepStrictEqual(afterTheWait, { started: 1, ended: 0 });
+        assert.deepStrictEqual(afterTheIdleTime, { started: 1, ended: 1 });
         assert.strictEqual(whole.turns.length, 2);
       }),
   );
@@ -374,10 +376,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         assert.strictEqual(held.turns[1]?.end?.reason, "completed");
         assert.strictEqual(answerOf(held, held.turns[1]?.id), "meanwhile");
         assert.deepStrictEqual(held.turns[1]?.conversation, held.turns[0]?.conversation);
-        assert.deepStrictEqual(yield* queriesOnceEnded(client, playback, 1), {
-          started: 1,
-          ended: 1,
-        });
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
   );
 
@@ -399,7 +398,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a name is not written into the Harness Conversation while the stream is open, and is written after its end",
+    "a name is not written into the Harness Conversation while the stream is open, and is written after its end at the idle time",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(recording);
@@ -413,6 +412,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         const whileOpen = playback.names.filter((name) => name.how === "written");
 
         yield* playUntil(client, sessionId, turnsEnded(3));
+        yield* TestClock.adjust("35 minutes");
         const named = yield* playback.namesUpTo(2);
 
         assert.deepStrictEqual(whileOpen, []);
@@ -485,7 +485,6 @@ describe("a background command in the Claude Code Harness Adapter", () => {
               };
               return [...edited.slice(0, second), set, ...edited.slice(second)];
             },
-            waitsAtItsEnd: true,
           });
           const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
           const sessionId = yield* startSession(client);
@@ -540,9 +539,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         const dataFolder = yield* throwawayDataFolder;
         const run = yield* Scope.make();
         const client = yield* connect(
-          yield* hostOn(dataFolder, replayRecording(cut, { waitsAtItsEnd: true })).pipe(
-            Scope.provide(run),
-          ),
+          yield* hostOn(dataFolder, replayRecording(cut)).pipe(Scope.provide(run)),
         );
         const sessionId = yield* startSession(client);
         yield* send(client, sessionId, first);

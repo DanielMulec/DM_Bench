@@ -353,7 +353,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         assert.isString(settled);
         assert.deepStrictEqual(
           watched.queries.map((query) => query.resumeSessionAt ?? null),
-          [null, settled ?? "-", settled ?? "-"],
+          [null, settled ?? "-"],
         );
         assert.deepStrictEqual(
           [...turnsIn(after).values()].map((turn) => turn.end?.reason),
@@ -386,6 +386,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
         const messageId = yield* send(client, sessionId, task);
         const after = yield* playUntil(client, sessionId);
+        yield* TestClock.adjust("35 minutes");
         const again = yield* Effect.exit(send(client, sessionId, task));
         const reopened = yield* wholeOf(client, sessionId);
 
