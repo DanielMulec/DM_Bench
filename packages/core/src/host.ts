@@ -283,7 +283,8 @@ export const startHost = Effect.fn("startHost")(function* (
   );
   const services = yield* Layer.build(
     Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
-      Layer.provide([Sending.layer, HostIdentity.layer, BenchSettingsStore.layer]),
+      Layer.provide([Sending.layer, HostIdentity.layer]),
+      Layer.provideMerge(BenchSettingsStore.layer),
       Layer.provideMerge(Snapshots.layer(options.dataFolder)),
       Layer.provideMerge(StoredImages.layer(options.dataFolder)),
       Layer.provideMerge(Settings.layer),

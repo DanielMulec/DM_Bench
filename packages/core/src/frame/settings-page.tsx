@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@dm-bench/ui/button";
 import { throwWhenListed } from "@dm-bench/ui/error-boundary";
 import { FolderIcon, LockIcon, XIcon } from "@dm-bench/ui/icons";
+import { Select } from "@dm-bench/ui/select";
 import { Switch } from "@dm-bench/ui/switch";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -10,20 +11,24 @@ import type { ReactNode } from "react";
 
 import { folderNameOf } from "../client.ts";
 import type { HeldProject, SettingsAt, WindowAtoms } from "../client.ts";
-import type { BenchSettings } from "../shapes.ts";
+import { IdleMinutes } from "../shapes.ts";
+import type { BenchSettings, IdleTime } from "../shapes.ts";
 import { text } from "../texts.ts";
 
 interface SettingRowProps {
   readonly label: string;
   /** What the setting does, in a sentence. */
   readonly about: string;
-  readonly on: boolean;
-  /** Why the switch is locked, while it is. */
+  /** Why the control is locked, while it is. */
   readonly locked?: string | undefined;
-  readonly onChange: (on: boolean) => void;
+  /** The row's control, given the ids of the label and of what describes it. */
+  readonly control: (ids: {
+    readonly labelledBy: string;
+    readonly describedBy: string;
+  }) => ReactNode;
 }
 
-const SettingRow = ({ label, about, on, locked, onChange }: SettingRowProps) => {
+const SettingRow = ({ label, about, locked, control }: SettingRowProps) => {
   const id = useId();
   return (
     <div data-setting={label} className="flex items-start gap-6 px-4 py-3.5">
@@ -44,17 +49,76 @@ const SettingRow = ({ label, about, on, locked, onChange }: SettingRowProps) => 
           </p>
         )}
       </div>
+      {control({
+        labelledBy: `${id}-label`,
+        describedBy: locked === undefined ? `${id}-about` : `${id}-about ${id}-locked`,
+      })}
+    </div>
+  );
+};
+
+interface SwitchRowProps {
+  readonly label: string;
+  readonly about: string;
+  readonly on: boolean;
+  readonly locked?: string | undefined;
+  readonly onChange: (on: boolean) => void;
+}
+
+const SwitchRow = ({ label, about, on, locked, onChange }: SwitchRowProps) => (
+  <SettingRow
+    label={label}
+    about={about}
+    locked={locked}
+    control={({ labelledBy, describedBy }) => (
       <Switch
         className="mt-0.5"
-        aria-labelledby={`${id}-label`}
-        aria-describedby={locked === undefined ? `${id}-about` : `${id}-about ${id}-locked`}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
         checked={on}
         disabled={locked !== undefined}
         onCheckedChange={onChange}
       />
-    </div>
-  );
-};
+    )}
+  />
+);
+
+const idleTimes: ReadonlyArray<IdleTime> = [...IdleMinutes.literals, null];
+
+const choiceOf = (idleTime: IdleTime) => (idleTime === null ? "never" : idleTime);
+
+const valueOf = (idleTime: IdleTime): string => String(choiceOf(idleTime));
+
+const IdleTimeRow = ({
+  idleTime,
+  onPick,
+}: {
+  readonly idleTime: IdleTime;
+  readonly onPick: (idleTime: IdleTime) => void;
+}) => (
+  <SettingRow
+    label={text("settings.idleTime")}
+    about={text("settings.idleTime.about")}
+    control={({ describedBy }) => (
+      <Select
+        label={text("settings.idleTime")}
+        describedBy={describedBy}
+        value={valueOf(idleTime)}
+        options={idleTimes.map((each) => ({
+          value: valueOf(each),
+          label: text(`settings.idleTime.${choiceOf(each)}`),
+        }))}
+        onPick={(picked) => {
+          const chosen = idleTimes.find((each) => valueOf(each) === picked);
+          if (chosen !== undefined) {
+            onPick(chosen);
+          }
+        }}
+        className="-mt-1.5 -mr-1 w-32 shrink-0"
+      />
+    )}
+  />
+);
 
 const Group = ({ children }: { readonly children: ReactNode }) => (
   <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card text-card-foreground">
@@ -72,18 +136,19 @@ const BenchRows = ({
   const change = useAtomSet(atoms.changeBenchSettings);
   return (
     <Group>
-      <SettingRow
+      <SwitchRow
         label={text("settings.notifications")}
         about={text("settings.notifications.about")}
         on={settings.notifications}
         onChange={(on) => change({ notifications: on })}
       />
-      <SettingRow
+      <SwitchRow
         label={text("settings.projectTrust")}
         about={text("settings.projectTrust.about")}
         on={settings.projectTrust}
         onChange={(on) => change({ projectTrust: on })}
       />
+      <IdleTimeRow idleTime={settings.idleTime} onPick={(idleTime) => change({ idleTime })} />
     </Group>
   );
 };
@@ -110,7 +175,7 @@ const ProjectRows = ({ atoms, settings, project }: ProjectRowsProps) => {
         </div>
       </div>
       <Group>
-        <SettingRow
+        <SwitchRow
           label={text("settings.projectTrust")}
           about={text("settings.projectTrust.ofProject")}
           on={settings.projectTrust && project.projectTrust}

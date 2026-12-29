@@ -1830,6 +1830,24 @@ describe("the Settings page, in Light and Dark", () => {
     await shoot(opened, "104-settings-page-off");
   });
 
+  it("the row of the idle time, closed and with its eight choices open", async () => {
+    const { opened } = await threeProjects();
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    const idleTime = opened.window.getByRole("combobox", { name: text("settings.idleTime") });
+    await expect.element(idleTime).toHaveTextContent(text("settings.idleTime.30"));
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "105-settings-idle-time");
+
+    await idleTime.click();
+    await expect.poll(() => opened.window.getByRole("option").elements().length).toBe(8);
+    await userEvent.hover(
+      opened.window.getByRole("option", { name: text("settings.idleTime.60") }),
+    );
+    await shoot(opened, "106-settings-idle-time-open");
+  });
+
   it("the soft message of a fault in the Settings page", async () => {
     shell.throwing = ["settingsPage"];
     const { opened } = await threeProjects();

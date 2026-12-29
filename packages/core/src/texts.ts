@@ -37,6 +37,17 @@ const english = {
   "settings.projectTrust.ofProject":
     "Before a Harness starts in this Project's folder, DM Bench records the folder as trusted in the Harnesses that keep such a record, so that they run what the folder brings along, such as hooks and MCP servers. Switched off, DM Bench records nothing for this Project, and what is already recorded stays as it is.",
   "settings.projectTrust.locked": "Off and locked: Project Trust is off for all Projects.",
+  "settings.idleTime": "Keep an idle Harness for",
+  "settings.idleTime.about":
+    "A Harness stays running between Turns, so that your next message is answered without waiting for it to start. After this long without work DM Bench ends it to free its memory, and your next message starts it again, which takes a few seconds. Never keeps it until you stop it, delete its Session or quit DM Bench.",
+  "settings.idleTime.15": "15 minutes",
+  "settings.idleTime.30": "30 minutes",
+  "settings.idleTime.60": "1 hour",
+  "settings.idleTime.120": "2 hours",
+  "settings.idleTime.240": "4 hours",
+  "settings.idleTime.480": "8 hours",
+  "settings.idleTime.1440": "1 day",
+  "settings.idleTime.never": "Never",
   "frame.delete": "Delete",
   "frame.deleteQuestion": "Delete “{session}”?",
   "frame.deleteForGood": "The Session is removed from DM Bench for good.",

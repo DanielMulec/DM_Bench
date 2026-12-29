@@ -132,6 +132,8 @@ export {
   SettingsOfSession,
   BenchSettings,
   BenchSettingsChange,
+  IdleMinutes,
+  IdleTime,
   SettingsChange,
 } from "./shapes/settings.ts";
 export {

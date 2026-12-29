@@ -10,12 +10,13 @@ import {
   Option,
   Queue,
   Redacted,
+  Schema,
   Scope,
   Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
 import { Headers } from "effect/http";
-import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
+import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { SqlClient } from "effect/sql";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
@@ -62,7 +63,7 @@ import {
   versionProtocol,
   WholeList,
 } from "./shapes.ts";
-import type { ListUpdate } from "./shapes.ts";
+import type { IdleTime, ListUpdate } from "./shapes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -1495,7 +1496,10 @@ describe("DM Bench's own settings", () => {
 
       const told = yield* asClient(host, benchSettingsOf);
 
-      assert.deepStrictEqual(told, new BenchSettings({ notifications: true, projectTrust: true }));
+      assert.deepStrictEqual(
+        told,
+        new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+      );
     }),
   );
 
@@ -1507,7 +1511,10 @@ describe("DM Bench's own settings", () => {
 
       const told = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
 
-      assert.deepStrictEqual(told, new BenchSettings({ notifications: true, projectTrust: true }));
+      assert.deepStrictEqual(
+        told,
+        new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+      );
     }),
   );
 
@@ -1542,8 +1549,8 @@ describe("DM Bench's own settings", () => {
         const toldOn = yield* switched(true);
         const afterRestartOn = yield* afterRestart;
 
-        const off = new BenchSettings({ notifications: false, projectTrust: true });
-        const on = new BenchSettings({ notifications: true, projectTrust: true });
+        const off = new BenchSettings({ notifications: false, projectTrust: true, idleTime: 30 });
+        const on = new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 });
         assert.deepStrictEqual(toldOff, [off, off]);
         assert.deepStrictEqual(afterRestartOff, off);
         assert.deepStrictEqual(toldOn, [on, on]);
@@ -1573,8 +1580,8 @@ describe("DM Bench's own settings", () => {
         assert.deepStrictEqual(
           [yield* follower.next, yield* follower.next],
           [
-            new BenchSettings({ notifications: false, projectTrust: true }),
-            new BenchSettings({ notifications: true, projectTrust: true }),
+            new BenchSettings({ notifications: false, projectTrust: true, idleTime: 30 }),
+            new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
           ],
         );
       }),
@@ -1595,8 +1602,8 @@ describe("DM Bench's own settings", () => {
         assert.deepStrictEqual(
           [first, yield* follower.next],
           [
-            new BenchSettings({ notifications: false, projectTrust: true }),
-            new BenchSettings({ notifications: true, projectTrust: true }),
+            new BenchSettings({ notifications: false, projectTrust: true, idleTime: 30 }),
+            new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
           ],
         );
       }),
@@ -1645,6 +1652,111 @@ describe("DM Bench's own settings", () => {
   );
 });
 
+/** A Client whose change of DM Bench's settings sends any number as the idle time. */
+const clientSendingAnyIdleTime = (host: RunningHost) =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      Layer.mergeAll(
+        RpcClient.layerProtocolSocket().pipe(
+          Layer.provide(
+            Socket.layerWebSocket(host.url, {
+              protocols: [
+                versionProtocol(connectionVersion),
+                `${accessProtocolPrefix}${Redacted.value(access)}`,
+              ],
+            }),
+          ),
+          Layer.provide(Socket.layerWebSocketConstructorGlobal),
+          Layer.provide(RpcSerialization.layerJson),
+        ),
+        RpcMiddleware.layerClient(Access, ({ request, next }) =>
+          next({
+            ...request,
+            headers: Headers.set(request.headers, accessHeader, Redacted.value(access)),
+          }),
+        ),
+      ),
+    );
+    const anyIdleTime = RpcGroup.make(
+      Rpc.make("ChangeBenchSettings", { payload: { idleTime: Schema.NullOr(Schema.Finite) } }),
+    ).middleware(Access);
+    return yield* RpcClient.make(anyIdleTime).pipe(Effect.provideContext(services));
+  });
+
+describe("the idle time in DM Bench's own settings", () => {
+  it.effect(
+    "is 30 minutes on a new Data Folder and on one saved before the setting, and each Client is told it",
+    () =>
+      Effect.gen(function* () {
+        const fresh = yield* hostOn(yield* throwawayDataFolder);
+        const dataFolder = yield* throwawayDataFolder;
+        // The DM Bench before the setting knew the first eighteen migrations.
+        yield* sessionSavedBy(dataFolder, 18);
+        const saved = yield* hostOn(dataFolder);
+
+        assert.strictEqual((yield* asClient(fresh, benchSettingsOf)).idleTime, 30);
+        assert.strictEqual((yield* asClient(saved, benchSettingsOf)).idleTime, 30);
+      }),
+  );
+
+  it.effect(
+    "tells every subscribed Client each change at once, and is as set after the Host was stopped and started again, never included",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const set = (idleTime: IdleTime) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const host = yield* hostOn(dataFolder);
+              const other = yield* followBenchSettings(yield* connected(host));
+              yield* (yield* connected(host)).ChangeBenchSettings({ idleTime });
+              const told = yield* other.next;
+              return told.idleTime;
+            }),
+          );
+        const afterRestart = Effect.scoped(
+          Effect.flatMap(hostOn(dataFolder), (host) => asClient(host, benchSettingsOf)),
+        );
+
+        const toldFifteen = yield* set(15);
+        const fifteenAfterRestart = yield* afterRestart;
+        const toldNever = yield* set(null);
+        const neverAfterRestart = yield* afterRestart;
+        const toldADay = yield* set(1440);
+        const aDayAfterRestart = yield* afterRestart;
+
+        assert.strictEqual(toldFifteen, 15);
+        assert.deepStrictEqual(
+          fifteenAfterRestart,
+          new BenchSettings({ notifications: true, projectTrust: true, idleTime: 15 }),
+        );
+        assert.strictEqual(toldNever, null);
+        assert.strictEqual(neverAfterRestart.idleTime, null);
+        assert.strictEqual(toldADay, 1440);
+        assert.strictEqual(aDayAfterRestart.idleTime, 1440);
+      }),
+  );
+
+  it.effect("refuses a value outside its choices and changes nothing, and takes one of them", () =>
+    Effect.gen(function* () {
+      const host = yield* hostOn(yield* throwawayDataFolder);
+      const follower = yield* followBenchSettings(yield* connected(host));
+      const loose = yield* clientSendingAnyIdleTime(host);
+
+      const refused = yield* Effect.forEach([45, 0, -30, 1441, 30.5], (idleTime) =>
+        Effect.exit(loose.ChangeBenchSettings({ idleTime })),
+      );
+      // A change after them, which the follower is told first if one of them changed anything.
+      const taken = yield* Effect.exit(loose.ChangeBenchSettings({ idleTime: 60 }));
+
+      assert.isTrue(refused.every(Exit.isFailure));
+      assert.isTrue(Exit.isSuccess(taken));
+      assert.strictEqual((yield* follower.next).idleTime, 60);
+      assert.strictEqual((yield* benchSettingsOf(yield* connected(host))).idleTime, 60);
+    }),
+  );
+});
+
 const projectsOf = (client: HostClient) =>
   Effect.map(wholeList(client), (listed) => listed.map(({ project }) => project));
 
@@ -1666,7 +1778,7 @@ describe("the switches for Project Trust", () => {
         assert.deepStrictEqual(yield* benchSettingsOf(fresh), yield* benchSettingsOf(saved));
         assert.deepStrictEqual(
           yield* benchSettingsOf(saved),
-          new BenchSettings({ notifications: true, projectTrust: true }),
+          new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
         );
         assert.deepStrictEqual(
           (yield* projectsOf(saved)).map(({ folder, projectTrust }) => [folder, projectTrust]),
@@ -1782,8 +1894,16 @@ describe("the switches for Project Trust", () => {
           Effect.flatMap(hostOn(dataFolder), (host) => asClient(host, benchSettingsOf)),
         );
 
-        const notificationsOff = new BenchSettings({ notifications: false, projectTrust: true });
-        const bothOff = new BenchSettings({ notifications: false, projectTrust: false });
+        const notificationsOff = new BenchSettings({
+          notifications: false,
+          projectTrust: true,
+          idleTime: 30,
+        });
+        const bothOff = new BenchSettings({
+          notifications: false,
+          projectTrust: false,
+          idleTime: 30,
+        });
         assert.deepStrictEqual(told, [
           [notificationsOff, bothOff],
           [notificationsOff, bothOff],

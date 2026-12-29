@@ -1,15 +1,15 @@
 import { Clock, Duration, Effect } from "effect";
 
+import type { IdleTime } from "../shapes.ts";
 import { endStream, turnRuns } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
 
-// Orca looks at every chat's Harness every 5 minutes and ends one without work for 30, its default
+// Orca looks every 5 minutes and reads its setting at each look, Never ending none, as #88 records
 // (`references/orca/src/main/native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep.ts:22-23`,
-// `:276-296`, read, not run); #92 makes the 30 minutes a setting.
+// `:54-55`, `:272-296`, read, not run).
 const idleSweepEvery = Duration.minutes(5);
-const idleTime = Duration.minutes(30);
 
-const sweepOnce = (state: SendingState) =>
+const sweepOnce = (state: SendingState, idleTime: IdleTime) =>
   Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     for (const [sessionId, stream] of state.streams) {
@@ -18,17 +18,27 @@ const sweepOnce = (state: SendingState) =>
       }
       if (turnRuns(stream) || stream.held || (yield* state.records.hasOpenRequest(sessionId))) {
         stream.lastWork = now;
-      } else if (now - stream.lastWork >= Duration.toMillis(idleTime)) {
+      } else if (
+        idleTime !== null &&
+        now - stream.lastWork >= Duration.toMillis(Duration.minutes(idleTime))
+      ) {
         yield* endStream(stream);
       }
     }
   });
 
 /**
- * Every `idleSweepEvery` on Effect's clock, counts the idle time of each open stream with work anew
- * and ends each whose last work lies `idleTime` or further back, until interrupted.
+ * Every `idleSweepEvery` on Effect's clock, reads the idle time, counts the idle time of each open
+ * stream with work anew and ends each whose last work lies the idle time or further back; on
+ * never it ends none. Runs until interrupted.
  */
-export const sweepIdleStreams = (state: SendingState): Effect.Effect<never> =>
+export const sweepIdleStreams = (
+  state: SendingState,
+  idleTime: Effect.Effect<IdleTime>,
+): Effect.Effect<never> =>
   Effect.forever(
-    Effect.andThen(Effect.sleep(idleSweepEvery), state.taking.withPermit(sweepOnce(state))),
+    Effect.andThen(
+      Effect.sleep(idleSweepEvery),
+      Effect.flatMap(idleTime, (read) => state.taking.withPermit(sweepOnce(state, read))),
+    ),
   );

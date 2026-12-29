@@ -98,6 +98,17 @@ export class SettingsOfSession extends Schema.Class<
 }) {}
 
 /**
+ * The minutes a Harness without work may stay: Orca's choices, all but never, which Orca writes as 0
+ * (`references/orca/src/shared/native-chat/settings/native-chat-idle-stop.ts:6-17`, read, not run).
+ */
+export const IdleMinutes = Schema.Literals([15, 30, 60, 120, 240, 480, 1440]);
+export type IdleMinutes = typeof IdleMinutes.Type;
+
+/** How long a Harness without work stays: one of the `IdleMinutes`, or null for never. */
+export const IdleTime = Schema.NullOr(IdleMinutes);
+export type IdleTime = typeof IdleTime.Type;
+
+/**
  * DM Bench's own settings, which the Host keeps for every Client alike: a device keeps no
  * copy of its own that could differ (ADR 0005).
  */
@@ -110,12 +121,18 @@ export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand:
   notifications: Schema.Boolean,
   /** Whether Project Trust is on for all Projects; while it is off, no Project's counts. */
   projectTrust: Schema.Boolean,
+  /**
+   * How long a Harness stays after its last work before the Core ends it; never ended for being
+   * idle on null, only by a Stop, a delete or the Host's stop.
+   */
+  idleTime: IdleTime,
 }) {}
 
 /** A change of DM Bench's own settings; what it does not name stays as it is. */
 export const BenchSettingsChange = Schema.Struct({
   notifications: Schema.optionalKey(Schema.Boolean),
   projectTrust: Schema.optionalKey(Schema.Boolean),
+  idleTime: Schema.optionalKey(IdleTime),
 });
 export type BenchSettingsChange = typeof BenchSettingsChange.Type;
 

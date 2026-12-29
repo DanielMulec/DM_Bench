@@ -4207,6 +4207,25 @@ const expectOn = async (shown: Locator, on: boolean) => {
   }
 };
 
+const idleTimeIn = (window: FrameLocator) =>
+  settingsPageIn(window).getByRole("combobox", { name: text("settings.idleTime") });
+
+const idleTimeTexts = [
+  "settings.idleTime.15",
+  "settings.idleTime.30",
+  "settings.idleTime.60",
+  "settings.idleTime.120",
+  "settings.idleTime.240",
+  "settings.idleTime.480",
+  "settings.idleTime.1440",
+  "settings.idleTime.never",
+] as const;
+
+const idleTimeAtHost = async (host: RunningHost) => {
+  const head = await askHost(host, (client) => client.OpenBenchSettings().pipe(Stream.runHead));
+  return head._tag === "Some" ? head.value.idleTime : undefined;
+};
+
 describe("the Settings page", () => {
   it("opens with the gear at the foot of the sidebar in the main area, beside the sidebar; its own control leaves it, and so does a click on a Session, the open one too; the foot holds no switch, and a reload does not keep it open", async () => {
     const host = await startHost();
@@ -4385,6 +4404,57 @@ describe("the Settings page", () => {
       .element(window.getByRole("alert"))
       .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
     await expectOn(shown, true);
+  });
+
+  it("shows the idle time in force, 30 minutes at first, offers the eight choices in Orca's order, keeps a pick across a reload, and shows another Client's change", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { reload, window } = openWindow();
+    const shown = idleTimeIn(window);
+
+    await openSettingsIn(window);
+    await expect.element(shown).toHaveTextContent(text("settings.idleTime.30"));
+    await expect.element(shown).toHaveAccessibleDescription(text("settings.idleTime.about"));
+    await shown.click();
+    await expect
+      .poll(() =>
+        window
+          .getByRole("listbox", { name: text("settings.idleTime") })
+          .getByRole("option")
+          .elements()
+          .map((option) => option.textContent),
+      )
+      .toEqual(idleTimeTexts.map((key) => text(key)));
+    await window.getByRole("option", { name: text("settings.idleTime.60") }).click();
+    await expect.element(shown).toHaveTextContent(text("settings.idleTime.60"));
+    await expect.poll(() => idleTimeAtHost(host)).toBe(60);
+
+    await reload();
+    await openSettingsIn(window);
+    await expect.element(shown).toHaveTextContent(text("settings.idleTime.60"));
+    await askHost(host, (client) => client.ChangeBenchSettings({ idleTime: null }));
+    await expect.element(shown).toHaveTextContent(text("settings.idleTime.never"));
+    await shown.click();
+    await window.getByRole("option", { name: text("settings.idleTime.1440") }).click();
+    await expect.poll(() => idleTimeAtHost(host)).toBe(1440);
+  });
+
+  it("a pick of the idle time that does not reach the Host leaves it as it was, and the frame says why", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { window } = openWindow();
+    await openSettingsIn(window);
+    const shown = idleTimeIn(window);
+    await expect.element(shown).toHaveTextContent(text("settings.idleTime.30"));
+
+    await commands.stopHost(host.url);
+    await shown.click();
+    await window.getByRole("option", { name: text("settings.idleTime.15") }).click();
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+    await expect.element(shown).toHaveTextContent(text("settings.idleTime.30"));
   });
 
   it("a fault in the Settings page shows the soft message of the main area's fault boundary, whose Close leaves the page, while the sidebar still lists and opens Sessions", async () => {

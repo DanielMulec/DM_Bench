@@ -18,10 +18,13 @@ export const Select = <V extends string>({
   value,
   options,
   onPick,
+  describedBy,
   className,
 }: {
   /** Its name, which a screen reader reads, for the pick and for its list. */
   readonly label: string;
+  /** The id of what says more of it, which a screen reader reads after its name. */
+  readonly describedBy?: string | undefined;
   readonly value: V;
   readonly options: ReadonlyArray<SelectOption<V>>;
   readonly onPick: (value: V) => void;
@@ -38,6 +41,7 @@ export const Select = <V extends string>({
   >
     <SelectPrimitive.Trigger
       aria-label={label}
+      aria-describedby={describedBy}
       data-slot="select-trigger"
       className={cn(
         "flex h-8 min-w-0 items-center gap-1 rounded-md bg-transparent px-1 text-left text-[13px] text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:text-foreground",

@@ -11,6 +11,7 @@ import {
   Semaphore,
 } from "effect";
 
+import { BenchSettingsStore } from "./bench-settings.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Projects } from "./projects.ts";
 import { SessionRecords } from "./session-records.ts";
@@ -118,6 +119,7 @@ export class Sending extends Context.Service<
       const settings = yield* Settings;
       const snapshots = yield* Snapshots;
       const images = yield* StoredImages;
+      const benchSettings = yield* BenchSettingsStore;
       const turnsScope = yield* Scope.make();
       const state: SendingState = {
         slot,
@@ -136,7 +138,13 @@ export class Sending extends Context.Service<
         hostStops: false,
       };
       const { streams, taking } = state;
-      yield* FiberSet.run(state.running, sweepIdleStreams(state));
+      yield* FiberSet.run(
+        state.running,
+        sweepIdleStreams(
+          state,
+          Effect.map(benchSettings.current, ({ idleTime }) => idleTime),
+        ),
+      );
 
       const stopStreamsForHost = Effect.flatMap(
         taking.withPermit(

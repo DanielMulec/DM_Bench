@@ -308,4 +308,17 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  /** `idle_minutes`: how long a Harness without work stays, in minutes; null for never. */
+  {
+    id: 19,
+    name: "idle-time",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        ALTER TABLE bench_settings ADD COLUMN
+          idle_minutes INTEGER DEFAULT 30
+            CHECK (idle_minutes IS NULL OR idle_minutes IN (15, 30, 60, 120, 240, 480, 1440))
+      `;
+    }),
+  },
 ];
