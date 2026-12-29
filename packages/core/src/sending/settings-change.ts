@@ -71,17 +71,12 @@ const withChange = (
 };
 
 /**
- * What the Session is set to, with each pick that is no longer declared back on Default, and the
- * revision it is told at, if the Host has the Session; read under the permit of `taking`, no
- * change crosses it.
+ * What the Session is set to as its Turn starts, or a message is sent into its running Turn; read
+ * under the permit of `taking`, no change crosses it.
  */
-export const settledSettings = (state: SendingState, sessionId: SessionId) =>
-  state.settings.settledNow(sessionId);
-
-/** What the Session is set to as its Turn starts, or a message is sent into its running Turn. */
 export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
   Effect.flatMap(
-    settledSettings(state, sessionId),
+    state.settings.settledNow(sessionId),
     Option.match({
       onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
       onSome: Effect.succeed,

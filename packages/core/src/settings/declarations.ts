@@ -59,7 +59,6 @@ export interface Declarations {
   readonly settle: (settings: SessionSettings) => Settled;
 }
 
-/** What a Session is set to, settled, with what is declared for it. */
 interface Settled {
   readonly settings: SessionSettings;
   readonly declared: HarnessDeclarations;

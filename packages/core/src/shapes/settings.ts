@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 
+import { Count } from "./counts.ts";
 import { SlashCommands } from "./slash-commands.ts";
 
 /**
@@ -99,7 +100,7 @@ export class SettingsOfSession extends Schema.Class<
    * How many changes of what Sessions are set to and of what the Harness declares the Host had
    * told in its run as it read these; a later read is never lower.
    */
-  revision: Schema.Int,
+  revision: Count,
 }) {}
 
 /**

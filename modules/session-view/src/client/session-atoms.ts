@@ -25,8 +25,7 @@ export type ConnectionFailure =
 
 /**
  * A refused message keeps whether the running Turn's Permission Mode was not known as the refusal
- * arrived, so what the Window says of it does not change once the Turn ends (#94), and what in the
- * Session Record the Host refused it for, where it named that.
+ * arrived, so what the Window says of it does not change once the Turn ends (#94).
  */
 export type NotSent =
   | {

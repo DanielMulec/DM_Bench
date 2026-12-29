@@ -44,6 +44,7 @@ const refusalText = (failed: FailedRequest): string | undefined => {
 export interface RefusalGrounds {
   readonly record:
     | {
+        readonly newestChange: number;
         readonly turns: ReadonlyArray<Pick<Turn, "id" | "end" | "permissionMode">>;
         readonly items: ReadonlyArray<Pick<SessionItem, "id" | "closing">>;
       }
@@ -53,7 +54,8 @@ export interface RefusalGrounds {
 
 /**
  * Whether a refusal still holds: until the Window holds its Turn, request or tasks ended, and for
- * the Turn's mode also until it holds settings as late or later on the Turn's mode.
+ * the Turn's mode also until it holds settings and the Session Record as late as the Host compared,
+ * or later, on the Turn's mode.
  */
 export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
   const refusedFor =
@@ -69,6 +71,8 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
         refusedFor._tag === "TurnInAnotherMode" &&
         now.settings !== undefined &&
         now.settings.revision >= refusedFor.settingsRevision &&
+        now.record !== undefined &&
+        now.record.newestChange >= refusedFor.recordChange &&
         now.settings.settings.permissionMode === turn?.permissionMode;
       return turn === undefined || (turn.end === null && !onTheTurnsMode);
     }

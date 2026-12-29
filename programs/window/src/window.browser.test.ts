@@ -17,7 +17,7 @@ import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
-import { untilDeclared } from "../test-support/declarations.ts";
+import { settingsTold, untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
@@ -681,10 +681,8 @@ const playUntilIn =
     }
   };
 
-const settingsTold = async (host: RunningHost, sessionId: SessionId) => {
-  const head = await askHost(host, (client) =>
-    client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead),
-  );
+const settingsOf = async (host: RunningHost, sessionId: SessionId) => {
+  const head = await settingsTold(host, sessionId);
   if (head._tag === "None") {
     throw new Error("The Host told nothing of the Session's settings.");
   }
@@ -1934,9 +1932,7 @@ describe("the notices of a Turn that a known reason stopped", () => {
 const permissionModes = ["askForApproval", "acceptEdits", "approveForMe", "fullAccess"] as const;
 
 const settingsOfSession = async (host: RunningHost, sessionId: SessionId) => {
-  const head = await askHost(host, (client) =>
-    client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead),
-  );
+  const head = await settingsTold(host, sessionId);
   return head._tag === "Some" ? head.value.settings : undefined;
 };
 
@@ -2078,7 +2074,7 @@ const offeredIn = async (all: (selector: string) => ReadonlyArray<Element>, pick
   (await entriesIn(all, picker)).map(({ name }) => name);
 
 const declaredNames = (
-  told: Awaited<ReturnType<typeof settingsTold>>,
+  told: Awaited<ReturnType<typeof settingsOf>>,
   option: "model" | "thinkingLevel",
 ) => told.declared.options.find(({ id }) => id === option)?.values.map(({ name }) => name) ?? [];
 
@@ -2092,13 +2088,13 @@ const levelWords: Readonly<Record<string, string>> = {
 
 // The names the thinking level's menu shows for the levels the Host declares: the interface's
 // own words for a level Harnesses share, else the Harness's name.
-const shownLevels = (told: Awaited<ReturnType<typeof settingsTold>>) =>
+const shownLevels = (told: Awaited<ReturnType<typeof settingsOf>>) =>
   told.declared.options
     .find(({ id }) => id === "thinkingLevel")
     ?.values.map(({ id, name }) => levelWords[id] ?? name) ?? [];
 
 const nameOf = (
-  told: Awaited<ReturnType<typeof settingsTold>>,
+  told: Awaited<ReturnType<typeof settingsOf>>,
   option: "model" | "thinkingLevel",
   value: string,
 ) =>
@@ -2216,7 +2212,7 @@ describe("the Model and the thinking level in the message box", () => {
       recording: pickedModel,
     });
     const { picks } = await commands.recordedSettings(pickedModel);
-    const told = await settingsTold(host, sessionId());
+    const told = await settingsOf(host, sessionId());
     await expect
       .element(modelIn(window))
       .toHaveAccessibleName(modelPicked(nameOf(told, "model", picks["model"] ?? "")));

@@ -62,7 +62,7 @@ const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
 
 describe("the Permission Mode a running Turn runs in, at the Host's connection", () => {
   it.effect(
-    "after a plan approved in a Permission Mode picked during its Turn, a message in that mode is taken into the Turn, the mode picked back is refused with the revision of the settings it was compared with, and a Turn the Harness then starts runs in the approved mode",
+    "after a plan approved in a Permission Mode picked during its Turn, a message in that mode is taken into the Turn, the mode picked back is refused with the revision of the settings and the Session Record's change it was compared with, and a Turn the Harness then starts runs in the approved mode",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -85,6 +85,7 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
         const onFullAccess = yield* settingsRevisionOf(client, sessionId);
         const pickedBack = yield* refusalOf(client, sessionId, "Into the Turn, under Full access.");
+        const afterRefusal = (yield* wholeOf(client, sessionId)).session.newestChange;
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
         const pickedBackAgain = yield* settingsRevisionOf(client, sessionId);
         const taken = yield* send(client, sessionId, "Into the Turn, asking first.");
@@ -95,18 +96,23 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
 
         assert.isTrue(turnRuns(approved));
         const refusedFor = pickedBack.refusedFor;
-        const revision =
-          refusedFor?._tag === "TurnInAnotherMode" ? refusedFor.settingsRevision : -1;
+        const [revision, recordChange] =
+          refusedFor?._tag === "TurnInAnotherMode"
+            ? [refusedFor.settingsRevision, refusedFor.recordChange]
+            : [-1, -1];
         assert.deepStrictEqual<unknown>(pickedBack, {
           reason: "permissionModeChanged",
           refusedFor: {
             _tag: "TurnInAnotherMode",
             turnId: approved.turns[0]?.id,
             settingsRevision: revision,
+            recordChange,
           },
         });
         assert.isAtLeast(revision, onFullAccess);
         assert.isBelow(revision, pickedBackAgain);
+        assert.isAtLeast(recordChange, approved.session.newestChange);
+        assert.isAtMost(recordChange, afterRefusal);
         assert.strictEqual(
           first.items.find((item) => item.id === taken)?.turnId,
           first.turns[0]?.id,

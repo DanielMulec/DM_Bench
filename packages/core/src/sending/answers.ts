@@ -14,7 +14,6 @@ import type {
 } from "../shapes.ts";
 import { isPlanApproval } from "../turn-items.ts";
 import { refuseAnswer } from "./refusals.ts";
-import { settledSettings } from "./settings-change.ts";
 import { turnRuns } from "./open-streams.ts";
 import { taskOfSubagent } from "./stream-tasks.ts";
 import type { StreamState } from "./open-streams.ts";
@@ -135,7 +134,7 @@ const handAnswer = Effect.fnUntraced(function* (
   { answer, itemId, sessionId }: Answer,
 ) {
   const here = yield* sessionHere(state, sessionId);
-  const setTo = Option.isSome(here) ? yield* settledSettings(state, sessionId) : Option.none();
+  const setTo = Option.isSome(here) ? yield* state.settings.settledNow(sessionId) : Option.none();
   if (Option.isNone(setTo)) {
     return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
   }

@@ -70,13 +70,14 @@ export const nextTurnOf = (
     if (asked.takes) {
       return Effect.succeed({ _tag: "take", stream: open });
     }
-    return open.tasks.size > 0
-      ? refuse(
+    const [task, ...otherTasks] = open.tasks.keys();
+    return task === undefined
+      ? Effect.succeed({ _tag: "new" })
+      : refuse(
           "backgroundTasksRunning",
           "A Background Task of the Session is open, and the stream it runs on cannot take a Turn with what the Session is set to now; its end would end the task.",
-          { _tag: "BackgroundTasks", itemIds: [...open.tasks.keys()] },
-        )
-      : Effect.succeed({ _tag: "new" });
+          { _tag: "BackgroundTasks", itemIds: [task, ...otherTasks] },
+        );
   });
 
 const notAnswered = (why: string, detail?: string) =>

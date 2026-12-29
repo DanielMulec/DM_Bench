@@ -5,7 +5,8 @@ import { commands } from "vite-plus/test/browser";
 
 import type { RunningHost } from "./hosts.ts";
 
-const settingsTold = (host: RunningHost, sessionId: SessionId) =>
+/** The first settings the Host tells of the Session, none where it tells nothing. */
+export const settingsTold = (host: RunningHost, sessionId: SessionId) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.flatMap(

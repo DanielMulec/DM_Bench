@@ -116,6 +116,8 @@ export class SessionRecords extends Context.Service<
     readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
     /** The Turn of the Session that has not ended, if one has not. */
     readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
+    /** The number of the Session's newest saved change, 0 while it has none or is gone. */
+    readonly newestChangeOf: (sessionId: SessionId) => Effect.Effect<number>;
     /** The Harness Request of the Session that waits for its answer, if one does. */
     readonly openRequestOf: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionItemId>>;
     /**
@@ -229,6 +231,13 @@ export class SessionRecords extends Context.Service<
         statements
           .openTurn(sessionId)
           .pipe(Effect.map(Option.map(({ id }) => TurnId.make(id))), Effect.orDie);
+
+      const newestChangeOf = (sessionId: SessionId) =>
+        statements.newestChange(sessionId).pipe(
+          Effect.map(({ newest_change }) => newest_change),
+          Effect.catchTag("NoSuchElementError", () => Effect.succeed(0)),
+          Effect.orDie,
+        );
 
       const openRequestOf = (sessionId: SessionId) =>
         statements
@@ -446,6 +455,7 @@ export class SessionRecords extends Context.Service<
         conversationNameOf,
         keepNameWritten,
         openTurnOf,
+        newestChangeOf,
         openRequestOf,
         todoListOf,
         item,

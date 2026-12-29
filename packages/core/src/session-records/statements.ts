@@ -232,6 +232,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     openTurn,
     openRequest,
     newestTodoList,
+    newestChange,
     nextChange,
     sessionHere,
     removeWhole,

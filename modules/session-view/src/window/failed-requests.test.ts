@@ -28,6 +28,7 @@ const holding = ({
   items = [],
   permissionMode = "askForApproval",
   revision = 0,
+  newestChange = 0,
 }: {
   readonly turns?: ReadonlyArray<{
     readonly id: TurnId;
@@ -37,8 +38,10 @@ const holding = ({
   readonly items?: ReadonlyArray<{ readonly id: SessionItemId; readonly closed?: boolean }>;
   readonly permissionMode?: PermissionMode;
   readonly revision?: number;
+  readonly newestChange?: number;
 }): RefusalGrounds => ({
   record: {
+    newestChange,
     turns: turns.map((held) => ({
       id: held.id,
       end: held.ended === true ? ended : null,
@@ -89,6 +92,7 @@ describe("how long the session view says why a message was not sent", () => {
       _tag: "TurnInAnotherMode",
       turnId: turn,
       settingsRevision: 4,
+      recordChange: 0,
     });
     const inTheTurn = (
       permissionMode: PermissionMode,
@@ -112,6 +116,27 @@ describe("how long the session view says why a message was not sent", () => {
         holding({ turns: [{ id: turn, ended: true }], permissionMode: "acceptEdits", revision: 3 }),
       ),
     ).toBe(false);
+  });
+
+  it("says a Turn runs in another Permission Mode while the Window's Session Record is older than the one the Host compared, though the settings it holds are current and on the mode it holds of the Turn", () => {
+    const failed = refusedFor("permissionModeChanged", {
+      _tag: "TurnInAnotherMode",
+      turnId: turn,
+      settingsRevision: 4,
+      recordChange: 7,
+    });
+    const recordAt = (newestChange: number) =>
+      holding({
+        turns: [{ id: turn }],
+        permissionMode: "askForApproval",
+        revision: 4,
+        newestChange,
+      });
+
+    expect(stillHolds(failed, recordAt(6))).toBe(true);
+    expect(stillHolds(failed, { ...recordAt(7), record: undefined })).toBe(true);
+    expect(stillHolds(failed, recordAt(7))).toBe(false);
+    expect(stillHolds(failed, recordAt(9))).toBe(false);
   });
 
   it("says a request waits until the Window holds it answered, also while it does not hold it yet", () => {

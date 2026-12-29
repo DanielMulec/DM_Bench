@@ -188,6 +188,16 @@ export class Settings extends Context.Service<
           declarationsOf(fixed, inFolder),
         );
 
+      const settledOf = (told: {
+        readonly settings: SessionSettings;
+        readonly inFolder: KeptInFolder;
+        readonly revision: number;
+      }) =>
+        new SettingsOfSession({
+          ...declarationsOf(fixed, told.inFolder).settle(told.settings),
+          revision: told.revision,
+        });
+
       const writePicks = (sessionId: SessionId, picks: OptionPicks) =>
         Option.match(harness, {
           onNone: () => Effect.void,
@@ -359,15 +369,7 @@ export class Settings extends Context.Service<
                 revision: firstRevision,
               }),
               later,
-            ).pipe(
-              Stream.map(
-                ({ inFolder, settings, revision: at }) =>
-                  new SettingsOfSession({
-                    ...declarationsOf(fixed, inFolder).settle(settings),
-                    revision: at,
-                  }),
-              ),
-            );
+            ).pipe(Stream.map(settledOf));
           }),
         );
 
@@ -376,14 +378,7 @@ export class Settings extends Context.Service<
           Effect.gen(function* () {
             const saved = yield* of(sessionId);
             const inFolder = yield* keptIn(yield* folderOf(sessionId));
-            return Option.map(
-              saved,
-              (settings) =>
-                new SettingsOfSession({
-                  ...declarationsOf(fixed, inFolder).settle(settings),
-                  revision,
-                }),
-            );
+            return Option.map(saved, (settings) => settledOf({ settings, inFolder, revision }));
           }),
         );
 

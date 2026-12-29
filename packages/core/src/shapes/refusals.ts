@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Count } from "./counts.ts";
 import { ProjectId, SessionId, SessionItemId, TurnId } from "./ids.ts";
 
 export class AccessRefused extends Schema.TaggedError<
@@ -54,10 +55,12 @@ export const RefusedFor = Schema.Union([
   Schema.TaggedStruct("TurnInAnotherMode", {
     turnId: TurnId,
     /** The `revision` of the Session's settings the Turn's mode was compared with. */
-    settingsRevision: Schema.Int,
+    settingsRevision: Count,
+    /** The number of the Session Record's newest change as the Turn's mode was compared. */
+    recordChange: Count,
   }),
   Schema.TaggedStruct("Request", { itemId: SessionItemId }),
-  Schema.TaggedStruct("BackgroundTasks", { itemIds: Schema.Array(SessionItemId) }),
+  Schema.TaggedStruct("BackgroundTasks", { itemIds: Schema.NonEmptyArray(SessionItemId) }),
 ]);
 export type RefusedFor = typeof RefusedFor.Type;
 

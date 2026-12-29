@@ -249,10 +249,16 @@ export class Sending extends Context.Service<
         // (`references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6011-6040`) as the
         // refusal of a message into a Turn that runs in another Permission Mode than the Session's.
         if (taking._tag === "permissionModeChanged") {
+          const recordChange = yield* records.newestChangeOf(message.sessionId);
           return yield* refuse(
             "permissionModeChanged",
             `The Session's Permission Mode is ${permissionMode} and its running Turn runs in ${last.started.permissionMode() ?? "a mode not known yet"}; a message can be sent into the Turn once the modes are the same, or after the Turn has ended.`,
-            { _tag: "TurnInAnotherMode", turnId: last.started.id, settingsRevision: revision },
+            {
+              _tag: "TurnInAnotherMode",
+              turnId: last.started.id,
+              settingsRevision: revision,
+              recordChange,
+            },
           );
         }
         if (taking._tag === "saved") {
