@@ -1,6 +1,7 @@
 import { getSessionInfo, query, renameSession } from "@anthropic-ai/claude-agent-sdk";
 import type {
   Options,
+  Query,
   SDKMessage,
   SDKUserMessage,
   SpawnOptions,
@@ -120,6 +121,15 @@ export interface AgentQuery {
    * it as stopped, and leaves its turn and its other tasks running.
    */
   readonly stopTask: (taskId: string) => Effect.Effect<void, AgentSdkFailed>;
+  /**
+   * Names the conversation Claude Code runs, by Claude Code's id of it, where Claude Code lists its
+   * conversations, also while a turn runs, as a rename by the user. Claude Code refuses an empty
+   * title and another conversation's id.
+   */
+  readonly renameSession: (
+    title: string,
+    conversationId: string,
+  ) => Effect.Effect<void, AgentSdkFailed>;
 }
 
 /**
@@ -247,6 +257,17 @@ const claudeProcess = () => {
   return { start, awaitEnd, stderr: () => stderr.trim() };
 };
 
+// Agent SDK 0.3.357 sends `rename_session` through a method of the query its types do not declare,
+// `renameSession(title, sessionId, source = "host")`, which Orca calls too (#91).
+interface RenamingQuery extends Pick<Query, "interrupt"> {
+  readonly renameSession?: (title: string, sessionId: string) => Promise<void>;
+}
+
+const renameOn = (running: RenamingQuery, title: string, conversationId: string) =>
+  running.renameSession === undefined
+    ? Promise.reject(new Error("This Agent SDK's query has no renameSession."))
+    : running.renameSession(title, conversationId);
+
 const canUseToolShadowed = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
 
 /** The function a warning's stack trace starts above, as `process.emitWarning` takes it. */
@@ -336,6 +357,11 @@ const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =
         ),
       stopTask: (taskId: string) =>
         Effect.tryPromise({ try: () => running.stopTask(taskId), catch: failed }),
+      renameSession: (title: string, conversationId: string) =>
+        Effect.tryPromise({
+          try: () => renameOn(running, title, conversationId),
+          catch: failed,
+        }).pipe(Effect.asVoid),
     };
     return {
       agentQuery,

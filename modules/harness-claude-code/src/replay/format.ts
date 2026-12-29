@@ -32,7 +32,7 @@ const Named = Schema.Struct({
   ),
   name: Schema.String,
 });
-/** A name the Harness Adapter wrote into a conversation. */
+/** A name the Harness Adapter wrote into a conversation, or handed the query that runs it. */
 export type Named = typeof Named.Type;
 
 const Call = Schema.Union([
@@ -80,6 +80,7 @@ const Line = Schema.Union([
   Schema.Struct({ titleCall: TitleCall }),
   Schema.Struct({ t: Schema.Finite, titleOut: Schema.Unknown }),
   Schema.Struct({ named: Named }),
+  Schema.Struct({ t: Schema.Finite, renamed: Named }),
 ]);
 type Line = typeof Line.Type;
 
@@ -130,6 +131,7 @@ export type Entry =
   | { readonly query: QueryStart }
   | { readonly titleCall: TitleCall }
   | { readonly named: Named }
+  | { readonly t: number; readonly renamed: Named }
   | { readonly t: number; readonly titleOut: SDKMessage }
   | { readonly t: number; readonly startUp: StartUpAnswer }
   | { readonly t: number; readonly in: SDKUserMessage }
@@ -161,14 +163,8 @@ const askOf = (ask: Extract<Line, { readonly ask: unknown }>["ask"]): Ask => ({
 });
 
 const entryOf = (line: Line): ReadonlyArray<Entry> => {
-  if ("query" in line) {
-    return [{ query: line.query }];
-  }
-  if ("titleCall" in line) {
-    return [{ titleCall: line.titleCall }];
-  }
-  if ("named" in line) {
-    return [{ named: line.named }];
+  if ("query" in line || "titleCall" in line || "named" in line || "renamed" in line) {
+    return [line];
   }
   if ("titleOut" in line && isMessage(line.titleOut)) {
     return [{ t: line.t, titleOut: line.titleOut }];

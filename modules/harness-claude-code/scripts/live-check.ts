@@ -109,6 +109,7 @@ const program = Effect.gen(function* () {
   const titled = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, titleEntries), [titledTask, afterTheRename], {
       betweenTurns: renamedBetween(listed),
+      projectTrust: false,
     }),
   );
   const stopped = yield* Effect.scoped(

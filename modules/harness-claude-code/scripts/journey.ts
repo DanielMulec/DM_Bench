@@ -159,6 +159,9 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
           Effect.mapError((failure) => new Error(JSON.stringify(failure))),
           Effect.orDie,
         );
+      if (options.projectTrust !== undefined) {
+        yield* client.ChangeBenchSettings({ projectTrust: options.projectTrust });
+      }
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
       const rows = yield* followRows(client, session.id);

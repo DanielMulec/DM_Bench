@@ -43,6 +43,8 @@ export interface JourneyOptions {
   readonly permissionMode?: PermissionMode;
   /** Whether Plan is on in the Session; off when not named. */
   readonly plan?: boolean;
+  /** Whether Project Trust is on, as the Settings page sets it; on when not named. */
+  readonly projectTrust?: boolean;
   /** The picks of Harness Options the Session is set to, as Claude Code names their values. */
   readonly picks?: OptionPicks;
   /** Rules of Claude Code's own that ask about a tool, such as `Write`, in the scratch folder. */

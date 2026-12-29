@@ -157,11 +157,26 @@ interface StopTask {
 }
 
 /**
+ * The Session's title as the name of the stream's Harness Conversation, also while a Turn runs, for
+ * a Harness Adapter that `namesOnStream`. It writes it through what it runs and answers `NameAnswer`.
+ */
+interface NameConversation {
+  readonly _tag: "NameConversation";
+  readonly name: string;
+}
+
+/**
  * What the stream a Turn's start opens takes from DM Bench, in the order DM Bench hands it
  * over. The stream goes on after its Turn's end: it ends when DM Bench ends it, or when the Harness
  * Adapter ends it by itself while no Turn runs on it, as when the Harness stopped.
  */
-export type StreamInput = SendMessage | StopTurn | AnswerRequest | StartTurn | StopTask;
+export type StreamInput =
+  | SendMessage
+  | StopTurn
+  | AnswerRequest
+  | StartTurn
+  | StopTask
+  | NameConversation;
 
 /**
  * A later Turn resumes the Harness Conversation at this position, which only its Harness Adapter
@@ -311,6 +326,25 @@ export type TurnReport =
 /** What a Harness reports of itself in the Working Folder of the stream. */
 export type DeclarationReport = HarnessAnswered | SlashCommandsChanged;
 
+/** The Harness wrote the name of a `NameConversation` into the stream's Harness Conversation. */
+interface NameWritten {
+  readonly _tag: "NameWritten";
+  readonly name: string;
+}
+
+/**
+ * The Harness did not write the name of a `NameConversation`. The words are for the log, the
+ * Harness's own where it gave any, else its Harness Adapter's.
+ */
+interface NameRefused {
+  readonly _tag: "NameRefused";
+  readonly name: string;
+  readonly message: string;
+}
+
+/** How the Harness answered a `NameConversation`. */
+export type NameAnswer = NameWritten | NameRefused;
+
 /**
  * What a Harness reports along the stream a Turn's start opens. A Background Task is reported while
  * open or as it closes; it and its subagent's reports (by `toolCall`) belong to the Turn it was
@@ -322,7 +356,8 @@ export type HarnessReport =
   | StreamHeld
   | TurnStarted
   | ConversationNamed
-  | MessageNeverRead;
+  | MessageNeverRead
+  | NameAnswer;
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
@@ -427,13 +462,17 @@ export interface HarnessAdapter {
    */
   readonly makeTitle?: (asked: TitleAsked) => Effect.Effect<string, TitleNotMade>;
   /**
-   * Writes a name into an existing Harness Conversation, where the Harness lists its
-   * conversations; without it DM Bench writes nothing into them. DM Bench calls it only while
-   * the Session has no open stream, so that the Harness does not have the conversation open.
+   * Writes a name into an existing Harness Conversation, where the Harness lists its conversations.
+   * DM Bench calls it only while the Session has no open stream, which would hold the conversation.
    */
   readonly nameConversation?: (
     naming: ConversationNaming,
   ) => Effect.Effect<void, ConversationNotNamed>;
+  /**
+   * Whether an open stream takes the Session's title as its Harness Conversation's name
+   * (`NameConversation`); without it DM Bench names one only through `nameConversation`.
+   */
+  readonly namesOnStream?: boolean;
   /**
    * Records a Working Folder as trusted in the Harness's own files, so that the folder's own
    * settings count as in the terminal; without it DM Bench records nothing for the Harness.

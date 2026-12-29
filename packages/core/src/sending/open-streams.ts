@@ -5,6 +5,7 @@ import type {
   HarnessAdapter,
   HarnessReport,
   ItemReported,
+  NameAnswer,
   StreamInput,
   TurnStart,
 } from "../harness-contract.ts";
@@ -69,6 +70,13 @@ export interface StreamTurn {
   handOver: HandOver;
 }
 
+/** A name handed to the stream (`NameConversation`) whose answer is waited for. */
+export interface NameHanded {
+  readonly name: string;
+  /** Done with the Harness Adapter's answer, or with null once the stream has ended. */
+  readonly answered: Deferred.Deferred<NameAnswer | null>;
+}
+
 /**
  * Where a stream is in its life: open; to end once no Turn runs on it, held or not; or ended,
  * once the Harness Adapter's stream has, after which it takes nothing more.
@@ -99,6 +107,8 @@ export interface StreamState extends StreamTasks {
   lastWork: number;
   /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
   readonly seconds: Array<Fiber.Fiber<void>>;
+  /** The name last handed to it, until it was answered or the stream has ended. */
+  naming: NameHanded | null;
 }
 
 export interface OpenStream extends StreamState {
@@ -285,7 +295,7 @@ export const runStream = (
     const takeOfTurn = (
       report: Exclude<
         HarnessReport,
-        DeclarationReport | { readonly _tag: "ConversationNamed" | "MessageNeverRead" }
+        DeclarationReport | NameAnswer | { readonly _tag: "ConversationNamed" | "MessageNeverRead" }
       >,
     ): Effect.Effect<void> => {
       const { turn } = stream;
@@ -328,8 +338,22 @@ export const runStream = (
           }),
         ),
       );
+    const takeNameAnswer = (report: NameAnswer) =>
+      whileTaking(
+        Effect.suspend(() => {
+          const handed = stream.naming;
+          if (handed?.name !== report.name) {
+            return Effect.logInfo("An answer to a name no longer waited for was passed over.");
+          }
+          stream.naming = null;
+          return Deferred.succeed(handed.answered, report);
+        }),
+      );
     const take = (report: HarnessReport): Effect.Effect<void> => {
       switch (report._tag) {
+        case "NameWritten":
+        case "NameRefused":
+          return takeNameAnswer(report);
         case "StreamHeld":
           return whileTaking(
             Effect.suspend(() => {
@@ -398,6 +422,10 @@ export const runStream = (
     const { handed, last, unread } = yield* whileTaking(
       Effect.suspend(() => {
         stream.phase = "ended";
+        if (stream.naming !== null) {
+          Deferred.doneUnsafe(stream.naming.answered, Effect.succeed(null));
+          stream.naming = null;
+        }
         const { turn } = stream;
         const start = turn.started.ended() ? undefined : provablyUnread(turn.handOver);
         return Effect.map(

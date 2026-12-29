@@ -196,6 +196,7 @@ const refusing = (words: string) => {
     interrupt: Effect.void,
     setPermissionMode: () => Effect.void,
     stopTask: () => Effect.void,
+    renameSession: () => Effect.void,
   };
 };
 

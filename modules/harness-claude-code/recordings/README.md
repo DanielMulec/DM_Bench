@@ -61,6 +61,7 @@ One JSON object per line; `t` is milliseconds since its query or title call star
 - Per query: `{"query": …}` with `resume`, `resumeSessionAt`, `permissionMode`, `allowDangerouslySkipPermissions` (on every process, #75), and `model`, `effort` and `title` where handed; its own `{"t", "startUp"}` where it holds one; `{"t", "in"}` per message handed in; `{"t", "out"}` per message delivered; `{"t", "ask", "answer"}` per ask (tool, input, tool call id, subagent id, `title`, `decisionReason`, blocked path); `{"t", "answered"}` where the answer was given, absent when it was given at once or never (`answer` null); `{"t", "call"}` per `"interrupt"`, `{"setPermissionMode"}` or `{"stopTask"}`.
 - Per title call: `{"titleCall": …}` with `prompt` (the first message cut to 4,000 characters), `systemPrompt`, `model`, `tools` and `persistSession`; then `{"t", "titleOut"}` per message, for the title call started last before it.
 - `{"named": …}`: a name the Harness Adapter wrote into a Harness Conversation (`conversation`, `name`), between queries; not played.
+- `{"t", "renamed": …}`: a name the Harness Adapter handed Claude Code's running query for its conversation (`conversation`, `name`), once Claude Code took it; not played.
 - The older recordings' `permissionMode` and `allowDangerouslySkipPermissions` were added to their query lines by hand.
 
 ## Playback, and what a test does for it

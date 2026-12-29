@@ -126,6 +126,11 @@ const conversationOptions = (start: TurnStart) =>
         ...(start.resume.resumeAt === null ? null : { resumeSessionAt: start.resume.resumeAt }),
       };
 
+/** Claude Code's query once it has started its session, with Claude Code's id of that session. */
+export interface StartedQuery extends AgentQuery {
+  readonly conversationId: string;
+}
+
 /** What a stream of Claude Code's is run with beside its start. */
 export interface TurnControls {
   readonly canUseTool: CanUseTool;
@@ -137,7 +142,7 @@ export interface TurnControls {
   /** The user's stops, each of the Turn that runs as it is taken. */
   readonly stops: Queue.Dequeue<void>;
   /** Claude Code's query, once it has started its session. */
-  readonly started: Deferred.Deferred<AgentQuery>;
+  readonly started: Deferred.Deferred<StartedQuery>;
   /** Times the wait numbered `wait` for the Turn a task's notice opens, as it begins. */
   readonly timeWait: (wait: number) => Effect.Effect<void>;
   /** What follows when Claude Code starts a Turn by itself. */
@@ -216,7 +221,7 @@ const claudeCodeQuery = (
             modeSeen(reported.value.permissionMode);
           }
           return message.type === "system" && message.subtype === "init"
-            ? Deferred.succeed(started, running)
+            ? Deferred.succeed(started, { ...running, conversationId: message.session_id })
             : Effect.void;
         }),
         Stream.flatMap((message) => {

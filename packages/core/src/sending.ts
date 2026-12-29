@@ -32,7 +32,7 @@ import { deleteSession } from "./sending/deleting.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
-import { nameWhenQuiet } from "./sending/naming.ts";
+import { writeTitle } from "./sending/naming.ts";
 import {
   endStream,
   stopForHost,
@@ -337,7 +337,7 @@ export class Sending extends Context.Service<
         Effect.uninterruptible(
           Effect.andThen(
             projects.rename(sessionId, written),
-            taking.withPermit(nameWhenQuiet(state, sessionId)),
+            taking.withPermit(writeTitle(state, sessionId)),
           ),
         );
 

@@ -142,6 +142,7 @@ const hostOn = (
     readonly withoutCapabilities?: boolean;
     readonly withoutTitles?: boolean;
     readonly withoutNaming?: boolean;
+    readonly withoutNamingOnStream?: boolean;
   } = {},
 ) => {
   const adapter = withoutTrust(
@@ -151,16 +152,23 @@ const hostOn = (
   );
   const declared = options.withoutCapabilities === true ? withoutCapabilities(adapter) : adapter;
   const titled = options.withoutTitles === true ? withoutTitles(declared) : declared;
+  const onStream = options.withoutNamingOnStream === true ? withoutNamingOnStream(titled) : titled;
   return startHost({
     dataFolder,
     port: options.port ?? 0,
     access,
-    modules: [options.withoutNaming === true ? withoutNaming(titled) : titled],
+    modules: [options.withoutNaming === true ? withoutNaming(onStream) : onStream],
   });
 };
 
+const withoutNamingOnStream = (module: HostModule): HostModule =>
+  withAdapter(module, ({ namesOnStream: _onStream, ...adapter }) => adapter);
+
 const withoutNaming = (module: HostModule): HostModule =>
-  withAdapter(module, ({ nameConversation: _named, ...adapter }) => adapter);
+  withAdapter(
+    module,
+    ({ nameConversation: _named, namesOnStream: _onStream, ...adapter }) => adapter,
+  );
 
 const withoutCapabilities = (module: HostModule): HostModule =>
   withAdapter(module, (adapter) => ({ ...adapter, capabilities: [] }));
@@ -975,6 +983,7 @@ const watchedSdk = (sdk: AgentSdk) => {
               running.setPermissionMode(mode),
             ),
           stopTask: running.stopTask,
+          renameSession: running.renameSession,
         };
       }),
   };
@@ -1204,6 +1213,7 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
         interrupt: Effect.andThen(Deferred.succeed(interrupted, undefined), Effect.never),
         setPermissionMode: running.setPermissionMode,
         stopTask: running.stopTask,
+        renameSession: running.renameSession,
       };
     }),
 });
@@ -5477,28 +5487,68 @@ const failingNames = (
   return { sdk: failingSdk, writes };
 };
 
-const namingWhenTold = (
-  sdk: AgentSdk,
-  gate: Deferred.Deferred<void>,
-  started: Deferred.Deferred<void>,
-): AgentSdk => {
-  let tried = 0;
-  return {
-    startUp: sdk.startUp,
-    query: sdk.query,
-    queryOnce: sdk.queryOnce,
-    readTitle: sdk.readTitle,
-    renameSession: (params) =>
-      Effect.suspend(() => {
-        tried += 1;
-        return tried > 1
-          ? sdk.renameSession(params)
-          : Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Deferred.await(gate)),
-              Effect.andThen(sdk.renameSession(params)),
-            );
+/**
+ * How Claude Code's running query answers the names handed to it: the first `refusing` refused in
+ * Claude Code's words, the first `silent` never; the first waits for `gate` and tells `started`.
+ */
+interface RenameAnswers {
+  readonly refusing?: number;
+  readonly silent?: number;
+  readonly gate?: Deferred.Deferred<void>;
+  readonly started?: Deferred.Deferred<void>;
+}
+
+const answerRename = (
+  place: number,
+  { gate, refusing = 0, silent = 0, started }: RenameAnswers,
+  unanswered: Effect.Effect<void>,
+  passed: Effect.Effect<void, AgentSdkFailed>,
+): Effect.Effect<void, AgentSdkFailed> => {
+  const first = place === 1;
+  const told = first && started !== undefined ? Deferred.succeed(started, undefined) : Effect.void;
+  if (place <= refusing) {
+    return Effect.andThen(
+      told,
+      Effect.fail(new AgentSdkFailed({ message: "session_id is not the current session" })),
+    );
+  }
+  if (place <= silent) {
+    return Effect.andThen(told, unanswered);
+  }
+  const waited = first && gate !== undefined ? Deferred.await(gate) : Effect.void;
+  return told.pipe(Effect.andThen(waited), Effect.andThen(passed));
+};
+
+const renamingOnQuery = (sdk: AgentSdk, answers: RenameAnswers = {}) => {
+  const renames = { tried: 0, givenUp: 0 };
+  const unanswered = Effect.never.pipe(
+    Effect.onInterrupt(() =>
+      Effect.sync(() => {
+        renames.givenUp += 1;
       }),
+    ),
+  );
+  const renaming: AgentSdk = {
+    startUp: sdk.startUp,
+    queryOnce: sdk.queryOnce,
+    renameSession: sdk.renameSession,
+    readTitle: sdk.readTitle,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => ({
+        ...running,
+        renameSession: (title: string, conversationId: string) =>
+          Effect.suspend(() => {
+            renames.tried += 1;
+            return answerRename(
+              renames.tried,
+              answers,
+              unanswered,
+              running.renameSession(title, conversationId),
+            );
+          }),
+      })),
   };
+  return { sdk: renaming, renames };
 };
 
 const secondTurn = "second-turn";
@@ -5521,6 +5571,11 @@ const written = (conversation: string | undefined, name: string) => ({
   conversation: conversation ?? null,
   name,
   how: "written" as const,
+});
+const handedToQuery = (conversation: string | undefined, name: string) => ({
+  conversation: conversation ?? null,
+  name,
+  how: "handedToQuery" as const,
 });
 
 describe("the title in Claude Code's own conversation with the Claude Code Harness Adapter", () => {
@@ -5547,45 +5602,66 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a made title that arrives while the Turn runs is not written while it runs, nor at the Turn's end, nor once the idle time ends the stream before the Harness Adapter has stopped what it ran; it is written then",
+    "a title made while the first Turn runs reaches its running query while that Turn still runs; the Turn ends as completed, and nothing is written into the conversation's file once the idle time has ended the stream",
     () =>
       Effect.gen(function* () {
-        const gate = yield* Deferred.make<void>();
         const playback = replayRecording(titleCall);
-        const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, { sdk: endingWhenTold(playback, gate) }),
-        );
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: playback }));
         const sessionId = yield* startSession(client, titleCall);
         const follower = yield* follow(client, sessionId);
         const { conversation, message } = recordedOf(titleCall);
 
         yield* send(client, sessionId, message);
         yield* TestClock.adjust("2500 millis");
-        const madeWhileRunning = yield* listedTitle(client, sessionId);
-        const whileRunning = [...playback.names];
+        const made = yield* listedTitle(client, sessionId);
+        const named = yield* playback.namesUpTo(2);
+        const endWhenNamed = (yield* wholeOf(client, sessionId)).turns[0]?.end;
         yield* playToTheEnd(client, sessionId, follower);
-        yield* TestClock.adjust("1 second");
-        const atTheEnd = [...playback.names];
         const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
         yield* TestClock.adjust(idleTimeOver);
-        const atTheIdleEnd = [...playback.names];
-        yield* Deferred.succeed(gate, undefined);
-        const afterStopping = yield* playback.namesUpTo(2);
+        yield* client.DescribeHost();
+        yield* TestClock.adjust("1 minute");
 
-        assert.strictEqual(madeWhileRunning, recordedTitleOf(titleCall));
-        assert.strictEqual(end?.reason, "completed");
-        assert.deepStrictEqual(whileRunning, [startedWith(conversation, cutShort(message))]);
-        assert.deepStrictEqual(atTheEnd, whileRunning);
-        assert.deepStrictEqual(atTheIdleEnd, whileRunning);
-        assert.deepStrictEqual(afterStopping, [
+        assert.strictEqual(made, recordedTitleOf(titleCall));
+        assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(message)),
-          written(conversation, recordedTitleOf(titleCall)),
+          handedToQuery(conversation, recordedTitleOf(titleCall)),
         ]);
+        assert.isNull(endWhenNamed);
+        assert.strictEqual(end?.reason, "completed");
+        assert.deepStrictEqual(playback.names, named);
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
       }),
   );
 
   it.effect(
-    "a rename while no Turn runs is written once the idle time has ended the stream, and the Session's next Turn resumes the conversation and is answered",
+    "a rename while a Turn runs reaches its running query while it runs, and the Turn goes on and ends as completed",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(plainTextAnswer);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: playback }));
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        const named = yield* playback.namesUpTo(2);
+        const endWhenNamed = (yield* wholeOf(client, sessionId)).turns[0]?.end;
+        yield* playToTheEnd(client, sessionId, follower);
+
+        assert.deepStrictEqual(named, [
+          startedWith(recorded.conversation, cutShort(recorded.message)),
+          handedToQuery(recorded.conversation, ourName),
+        ]);
+        assert.isNull(endWhenNamed);
+        assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
+        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
+      }),
+  );
+
+  it.effect(
+    "a rename while the stream is idle reaches its running query at once, nothing is written into the conversation's file once the idle time has ended the stream, and the Session's next Turn resumes the conversation and is answered",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(secondTurn);
@@ -5594,20 +5670,21 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: ourName });
-        yield* client.DescribeHost();
-        const whileOpen = [...playback.names];
-        yield* TestClock.adjust(idleTimeOver);
         const named = yield* playback.namesUpTo(2);
+        const queriesWhenNamed = playback.queries();
+        yield* TestClock.adjust(idleTimeOver);
+        yield* client.DescribeHost();
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
         const [first, second] = whole.turns;
 
-        assert.deepStrictEqual(whileOpen, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          written(conversation, ourName),
+          handedToQuery(conversation, ourName),
         ]);
+        assert.deepStrictEqual(queriesWhenNamed, { started: 1, ended: 0 });
+        assert.deepStrictEqual(playback.names, named);
         assert.strictEqual(second?.end?.reason, "completed");
         assert.strictEqual(second?.conversation.conversationId, conversation);
         assert.strictEqual(second?.conversation.id, first?.conversation.id);
@@ -5621,22 +5698,20 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "renames made while a name write is on its way are written once it has ended, as one write of the newest title",
+    "renames made while the running query has not answered a name yet reach it once it has, as one name of the newest title",
     () =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
         const started = yield* Deferred.make<void>();
         const playback = replayRecording(secondTurn);
+        const renaming = renamingOnQuery(playback, { gate, started });
         const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, {
-            sdk: namingWhenTold(playback, gate, started),
-          }),
+          yield* hostOn(yield* throwawayDataFolder, { sdk: renaming.sdk }),
         );
         const { sessionId } = yield* firstOfTwoTurns(client);
         const { conversation } = recordedOf(secondTurn);
 
         yield* client.RenameSession({ sessionId, title: "Title A" });
-        yield* TestClock.adjust(idleTimeOver);
         yield* Deferred.await(started);
         yield* client.RenameSession({ sessionId, title: "Title B" });
         yield* client.RenameSession({ sessionId, title: "Title C" });
@@ -5648,22 +5723,24 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.deepStrictEqual(whileWriting, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          written(conversation, "Title A"),
-          written(conversation, "Title C"),
+          handedToQuery(conversation, "Title A"),
+          handedToQuery(conversation, "Title C"),
         ]);
         assert.deepStrictEqual(playback.names, named);
+        assert.strictEqual(renaming.renames.tried, 2);
         assert.strictEqual(yield* listedTitle(client, sessionId), "Title C");
       }),
   );
 
   it.effect(
-    "a rename while a Turn runs is not written while it runs, nor at the Turn's end, nor before the Harness Adapter has stopped what it ran once the idle time ended the stream; it is written then",
+    "a name the running query refuses leaves the Session's title as it is, the Turn goes on and ends as completed, and the name is tried again by the next write, into the conversation's file once the idle time has ended the stream",
     () =>
       Effect.gen(function* () {
-        const gate = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
         const playback = replayRecording(plainTextAnswer);
+        const renaming = renamingOnQuery(playback, { refusing: 1, started });
         const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, { sdk: endingWhenTold(playback, gate) }),
+          yield* hostOn(yield* throwawayDataFolder, { sdk: renaming.sdk }),
         );
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
@@ -5671,52 +5748,93 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
 
         yield* client.RenameSession({ sessionId, title: ourName });
+        yield* Deferred.await(started);
+        const titleThen = yield* listedTitle(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower);
+        const end = (yield* wholeOf(client, sessionId)).turns[0]?.end;
+        const namesAtTheEnd = [...playback.names];
         yield* TestClock.adjust(idleTimeOver);
-        const atTheEnd = [...playback.names];
-        yield* Deferred.succeed(gate, undefined);
-        const afterStopping = yield* playback.namesUpTo(2);
+        const named = yield* playback.namesUpTo(2);
 
-        assert.deepStrictEqual(atTheEnd, [
+        assert.strictEqual(titleThen, ourName);
+        assert.strictEqual(end?.reason, "completed");
+        assert.deepStrictEqual(namesAtTheEnd, [
           startedWith(recorded.conversation, cutShort(recorded.message)),
         ]);
-        assert.deepStrictEqual(afterStopping, [
+        assert.deepStrictEqual(named, [
           startedWith(recorded.conversation, cutShort(recorded.message)),
           written(recorded.conversation, ourName),
         ]);
+        assert.deepStrictEqual(renaming.renames, { tried: 1, givenUp: 0 });
+        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
       }),
   );
 
   it.effect(
-    "a message sent after the idle time ended a stream and before its Harness Adapter has stopped what it ran starts a Turn that runs first: the new title is written only once that Turn's stream has ended and its Harness Adapter has stopped",
+    "a name the running query does not answer is given up at its limit: the Session's title stays, the next rename reaches the query, and the Turn goes on and ends as completed",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const playback = replayRecording(plainTextAnswer);
+        const renaming = renamingOnQuery(playback, { silent: 1, started });
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: renaming.sdk }),
+        );
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        yield* Deferred.await(started);
+        yield* client.RenameSession({ sessionId, title: "Title B" });
+        yield* TestClock.adjust(Duration.toMillis(nameLimit) - 1);
+        const justBefore = { renames: { ...renaming.renames }, names: [...playback.names] };
+        yield* TestClock.adjust(1);
+        const named = yield* playback.namesUpTo(2);
+        yield* playToTheEnd(client, sessionId, follower);
+
+        assert.deepStrictEqual(justBefore, {
+          renames: { tried: 1, givenUp: 0 },
+          names: [startedWith(recorded.conversation, cutShort(recorded.message))],
+        });
+        assert.deepStrictEqual(renaming.renames, { tried: 2, givenUp: 1 });
+        assert.deepStrictEqual(named, [
+          startedWith(recorded.conversation, cutShort(recorded.message)),
+          handedToQuery(recorded.conversation, "Title B"),
+        ]);
+        assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Title B");
+      }),
+  );
+
+  it.effect(
+    "a rename after the idle time ended a stream, before its Harness Adapter has stopped what it ran, reaches the query of the Session's next Turn, which starts once that has stopped",
     () =>
       Effect.gen(function* () {
         const firstEnds = yield* Deferred.make<void>();
-        const secondEnds = yield* Deferred.make<void>();
         const playback = replayRecording(secondTurn);
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, {
-            sdk: endingWhenTold(playback, firstEnds, secondEnds),
+            sdk: endingWhenTold(playback, firstEnds),
           }),
         );
         const { follower, sessionId } = yield* firstOfTwoTurns(client);
         const { conversation } = recordedOf(secondTurn);
 
-        yield* client.RenameSession({ sessionId, title: ourName });
         yield* TestClock.adjust(idleTimeOver);
+        yield* client.RenameSession({ sessionId, title: ourName });
         yield* send(client, sessionId, secondOfTwo);
+        const beforeTheStop = [...playback.names];
         yield* Deferred.succeed(firstEnds, undefined);
         yield* playToTheEnd(client, sessionId, follower);
-        yield* TestClock.adjust(idleTimeOver);
-        const atTheSecondEnd = [...playback.names];
-        yield* Deferred.succeed(secondEnds, undefined);
         const named = yield* playback.namesUpTo(2);
         const whole = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(atTheSecondEnd, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(beforeTheStop, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          written(conversation, ourName),
+          handedToQuery(conversation, ourName),
         ]);
         assert.deepStrictEqual(
           whole.turns.map((turn) => [turn.end?.reason, turn.conversation.conversationId]),
@@ -5725,6 +5843,39 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
             ["completed", conversation],
           ],
         );
+      }),
+  );
+
+  it.effect(
+    "a rename of a Session with no open stream is written into the conversation's file, and the Session's next Turn resumes the conversation and is answered",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(secondTurn);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: playback }));
+        const { follower, sessionId } = yield* firstOfTwoTurns(client);
+        const { conversation } = recordedOf(secondTurn);
+        yield* toTheIdleEnd;
+        yield* client.DescribeHost();
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        const named = yield* playback.namesUpTo(2);
+        yield* send(client, sessionId, secondOfTwo);
+        yield* playToTheEnd(client, sessionId, follower);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(named, [
+          startedWith(conversation, cutShort(firstOfTwo)),
+          written(conversation, ourName),
+        ]);
+        assert.deepStrictEqual(playback.names, named);
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => [turn.end?.reason, turn.conversation.conversationId]),
+          [
+            ["completed", conversation],
+            ["completed", conversation],
+          ],
+        );
+        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
       }),
   );
 
@@ -5740,21 +5891,25 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
             const client = yield* connect(yield* hostOn(dataFolder, { sdk: before }));
             const { sessionId } = yield* firstOfTwoTurns(client);
             yield* client.RenameSession({ sessionId, title: ourName });
-            yield* TestClock.adjust(idleTimeOver);
             yield* before.namesUpTo(2);
-            // The same name again, while no Turn runs.
+            // The same name again, while the stream is open, and once the idle time ended it.
+            yield* client.RenameSession({ sessionId, title: ourName });
+            yield* TestClock.adjust(idleTimeOver);
+            yield* client.DescribeHost();
             yield* client.RenameSession({ sessionId, title: ourName });
             return sessionId;
           }),
         );
         const after = replayRecording(secondTurn);
         const counted = failingNames(after, 0);
-        const client = yield* connect(yield* hostOn(dataFolder, { sdk: counted.sdk }));
+        const onQuery = renamingOnQuery(counted.sdk);
+        const client = yield* connect(yield* hostOn(dataFolder, { sdk: onQuery.sdk }));
         const follower = yield* follow(client, sessionId);
 
         yield* client.RenameSession({ sessionId, title: ourName });
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
+        yield* client.RenameSession({ sessionId, title: ourName });
         // A message the recording does not hold: its Turn waits for every write before it, and
         // fails.
         yield* send(client, sessionId, "Something the recording never held.");
@@ -5763,7 +5918,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
 
         assert.deepStrictEqual(before.names, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          written(conversation, ourName),
+          handedToQuery(conversation, ourName),
         ]);
         assert.deepStrictEqual(
           turns.map((turn) => turn.end?.reason),
@@ -5771,11 +5926,12 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         );
         assert.deepStrictEqual(after.names, []);
         assert.deepStrictEqual(counted.writes, { tried: 0, givenUp: 0 });
+        assert.deepStrictEqual(onQuery.renames, { tried: 0, givenUp: 0 });
       }),
   );
 
   it.effect(
-    "a write that fails leaves the Session's title as it is and is tried again once the stream of the Session's next Turn has ended",
+    "a write into the file that fails leaves the Session's title as it is and is tried again once the stream of the Session's next Turn has ended",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -5787,9 +5943,10 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         );
         const { follower, sessionId } = yield* firstOfTwoTurns(client);
         const { conversation } = recordedOf(secondTurn);
+        yield* toTheIdleEnd;
+        yield* client.DescribeHost();
 
         yield* client.RenameSession({ sessionId, title: ourName });
-        yield* TestClock.adjust(idleTimeOver);
         yield* Deferred.await(started);
         const titleThen = yield* listedTitle(client, sessionId);
         yield* send(client, sessionId, secondOfTwo);
@@ -5815,7 +5972,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a write that gives no answer is given up at its limit, the Session's next Turn waits for it until then, and it is tried again once that Turn's stream has ended",
+    "a write into the file that gives no answer is given up at its limit, the Session's next Turn waits for it until then, and it is tried again once that Turn's stream has ended",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -5831,8 +5988,9 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const { follower, sessionId } = yield* firstOfTwoTurns(client);
         const { conversation } = recordedOf(secondTurn);
 
-        yield* client.RenameSession({ sessionId, title: ourName });
         yield* toTheIdleEnd;
+        yield* client.DescribeHost();
+        yield* client.RenameSession({ sessionId, title: ourName });
         yield* Deferred.await(started);
         yield* send(client, sessionId, secondOfTwo);
         yield* TestClock.adjust(Duration.toMillis(nameLimit) - 1);
@@ -5886,6 +6044,35 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
+    "with a Harness Adapter that takes no name on its stream, a rename while the stream is open is written into the conversation's file once the idle time has ended the stream, as before",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(secondTurn);
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: playback, withoutNamingOnStream: true }),
+        );
+        const { follower, sessionId } = yield* firstOfTwoTurns(client);
+        const { conversation } = recordedOf(secondTurn);
+
+        yield* client.RenameSession({ sessionId, title: ourName });
+        yield* client.DescribeHost();
+        const whileOpen = [...playback.names];
+        yield* TestClock.adjust(idleTimeOver);
+        const named = yield* playback.namesUpTo(2);
+        yield* send(client, sessionId, secondOfTwo);
+        yield* playToTheEnd(client, sessionId, follower);
+
+        assert.deepStrictEqual(whileOpen, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(named, [
+          startedWith(conversation, cutShort(firstOfTwo)),
+          written(conversation, ourName),
+        ]);
+        assert.strictEqual((yield* wholeOf(client, sessionId)).turns[1]?.end?.reason, "completed");
+        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
+      }),
+  );
+
+  it.effect(
     "with a Harness Adapter that cannot name a Harness Conversation, nothing is written, and the rename, the made title and the next Turn work as before",
     () =>
       Effect.gen(function* () {
@@ -5894,8 +6081,9 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
           answeringTitles(playback, () => "A title Claude Code made"),
           0,
         );
+        const onQuery = renamingOnQuery(counted.sdk);
         const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, { sdk: counted.sdk, withoutNaming: true }),
+          yield* hostOn(yield* throwawayDataFolder, { sdk: onQuery.sdk, withoutNaming: true }),
         );
         const { follower, sessionId } = yield* firstOfTwoTurns(client);
         const { conversation } = recordedOf(secondTurn);
@@ -5905,10 +6093,13 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* client.RenameSession({ sessionId, title: ourName });
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
+        yield* TestClock.adjust(idleTimeOver);
+        yield* client.DescribeHost();
         const whole = yield* wholeOf(client, sessionId);
 
         assert.strictEqual(made, "A title Claude Code made");
         assert.deepStrictEqual(counted.writes, { tried: 0, givenUp: 0 });
+        assert.deepStrictEqual(onQuery.renames, { tried: 0, givenUp: 0 });
         assert.deepStrictEqual(playback.names, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
         assert.deepStrictEqual(
@@ -6110,7 +6301,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "no title and no name is written for a deleted Session: a title call ended by the delete gives none, and the made title waiting for the Turn's Harness Adapter to stop is not written into the conversation",
+    "no title and no name is written for a deleted Session: a title call ended by the delete gives none, and, with a Harness Adapter that takes no name on its stream, the made title waiting for the Turn's Harness Adapter to stop is not written into the conversation",
     () =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
@@ -6119,6 +6310,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, {
             sdk: endingWhenTold(playback, gate),
+            withoutNamingOnStream: true,
           }),
         );
         const list = yield* followList(client);
@@ -6155,6 +6347,38 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         assert.deepStrictEqual(playback.names, [startedWith(conversation, cutShort(message))]);
         assert.deepStrictEqual(listChangesOf(named, yield* list.allSoFar), ["SessionGone"]);
         assert.deepStrictEqual(listChangesOf(untitled, yield* otherList.allSoFar), ["SessionGone"]);
+      }),
+  );
+
+  it.effect(
+    "a delete while the running query has not answered a name ends with the query, before the name's limit, and nothing more is written into the conversation",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const playback = replayRecording(plainTextAnswer);
+        const renaming = renamingOnQuery(playback, { silent: 1, started });
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, { sdk: renaming.sdk }),
+        );
+        const list = yield* followList(client);
+        const sessionId = yield* startSession(client);
+        const follower = yield* follow(client, sessionId);
+        yield* send(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
+        yield* client.RenameSession({ sessionId, title: ourName });
+        yield* Deferred.await(started);
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        const took = yield* untilDone(client, deleting);
+        yield* TestClock.adjust(idleTimeOver);
+        yield* client.DescribeHost();
+
+        assert.isBelow(took, Duration.toMillis(nameLimit));
+        assert.deepStrictEqual(playback.names, [
+          startedWith(recorded.conversation, cutShort(recorded.message)),
+        ]);
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
+        assert.strictEqual(listChangesOf(sessionId, yield* list.allSoFar).at(-1), "SessionGone");
       }),
   );
 

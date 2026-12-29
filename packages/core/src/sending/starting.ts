@@ -12,7 +12,7 @@ import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
 import { handedOf, storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
-import { nameWhenQuiet, titleCall } from "./naming.ts";
+import { writeTitle, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
 import { noHandOver } from "./hand-over.ts";
@@ -170,6 +170,7 @@ const newStream = Effect.fnUntraced(function* (setTo: SessionSettings, turn: Str
     endNow: yield* Deferred.make<void>(),
     lastWork: yield* Clock.currentTimeMillis,
     seconds: [],
+    naming: null,
   } satisfies StreamState;
 });
 
@@ -206,11 +207,10 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   });
   const nameAfterStream = taking.withPermit(
     Effect.suspend(() => {
-      if (streams.get(sessionId) !== stream) {
-        return Effect.void;
+      if (streams.get(sessionId) === stream) {
+        streams.delete(sessionId);
       }
-      streams.delete(sessionId);
-      return nameWhenQuiet(state, sessionId);
+      return writeTitle(state, sessionId);
     }),
   );
   const runIfStillHere = Effect.flatMap(

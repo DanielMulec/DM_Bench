@@ -16,8 +16,11 @@ type TitleEntry = Extract<
   { readonly titleCall: TitleCall } | { readonly titleOut: unknown }
 >;
 
-/** The lines beside the queries: a title call's, and a name written into a conversation. */
-type Aside = TitleEntry | Extract<Entry, { readonly named: Named }>;
+/**
+ * The lines beside the queries: a title call's, and a name written into a conversation or handed
+ * the query that runs it.
+ */
+type Aside = TitleEntry | Extract<Entry, { readonly named: Named } | { readonly renamed: Named }>;
 
 /** A line a query plays. */
 export type Played = Exclude<Entry, { readonly query: QueryStart } | Aside>;
@@ -45,7 +48,8 @@ interface Recorded {
 const isTitleEntry = (entry: Entry): entry is TitleEntry =>
   "titleCall" in entry || "titleOut" in entry;
 
-const isAside = (entry: Entry): entry is Aside => isTitleEntry(entry) || "named" in entry;
+const isAside = (entry: Entry): entry is Aside =>
+  isTitleEntry(entry) || "named" in entry || "renamed" in entry;
 
 const titleCallsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedTitleCall> =>
   entries.filter(isTitleEntry).reduce<
@@ -215,3 +219,20 @@ export const titlesAnnounced = (entries: ReadonlyArray<Played>): ReadonlyArray<s
         })
       : [],
   );
+
+/**
+ * Whether Claude Code's running query in the conversation `current` takes a name handed to it, or
+ * refuses it in its words, as the probe of #91 saw them.
+ */
+export const renameTaken = (
+  title: string,
+  conversationId: string,
+  current: string | null,
+): Effect.Effect<void, AgentSdkFailed> => {
+  if (conversationId !== current) {
+    return Effect.fail(new AgentSdkFailed({ message: "session_id is not the current session" }));
+  }
+  return title.length === 0
+    ? Effect.fail(new AgentSdkFailed({ message: "title must be non-empty" }))
+    : Effect.void;
+};

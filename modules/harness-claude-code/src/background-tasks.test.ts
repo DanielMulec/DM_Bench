@@ -398,7 +398,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a name is not written into the Harness Conversation while the stream is open, and is written after its end at the idle time",
+    "a rename while a Background Task holds the stream reaches the running query at once, and nothing is written into the conversation's file once the idle time has ended the stream",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(recording);
@@ -406,18 +406,23 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         const sessionId = yield* startSession(client);
         yield* send(client, sessionId, startsTheCommand);
         yield* playUntil(client, sessionId, turnsEnded(1));
+        // The title made for the first message reached the query while the first Turn ran.
         yield* client.RenameSession({ sessionId, title: "Waiting on a sleep" });
+        const named = yield* playback.namesUpTo(3);
+        const taskOpenWhenNamed = tasksIn(yield* wholeOf(client, sessionId))[0]?.closing;
         yield* send(client, sessionId, meanwhile);
-        yield* playUntil(client, sessionId, turnsEnded(2));
-        const whileOpen = playback.names.filter((name) => name.how === "written");
-
         yield* playUntil(client, sessionId, turnsEnded(3));
         yield* TestClock.adjust("35 minutes");
-        const named = yield* playback.namesUpTo(2);
+        const afterTheIdleTime = yield* queriesOnceEnded(client, playback, 1);
 
-        assert.deepStrictEqual(whileOpen, []);
-        assert.deepStrictEqual(named.at(-1)?.how, "written");
-        assert.deepStrictEqual(named.at(-1)?.name, "Waiting on a sleep");
+        assert.deepStrictEqual(
+          named.map(({ how }) => how),
+          ["startedWith", "handedToQuery", "handedToQuery"],
+        );
+        assert.strictEqual(named[2]?.name, "Waiting on a sleep");
+        assert.isNull(taskOpenWhenNamed);
+        assert.deepStrictEqual(afterTheIdleTime, { started: 1, ended: 1 });
+        assert.deepStrictEqual(playback.names, named);
       }),
   );
 

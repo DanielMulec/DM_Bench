@@ -171,6 +171,7 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
       case "StopTurn":
         return { reports: [{ ...completed, reason: "interrupted" }, held()], ends: false };
       case "AnswerRequest":
+      case "NameConversation":
         return { reports: [], ends: false };
     }
   };

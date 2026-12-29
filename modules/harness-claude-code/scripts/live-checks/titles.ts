@@ -10,6 +10,7 @@ import type { Entry } from "../../src/recordings.ts";
 import { cheapestModel } from "../journey.ts";
 import { heldOf } from "../held.ts";
 import { titlesOf } from "../journey-steps.ts";
+import { claudeProcesses, isClaudeCodeItself } from "../processes.ts";
 import type { BetweenTurns, JourneyResult } from "../journey-types.ts";
 import { textOf } from "./check.ts";
 import type { Check } from "./check.ts";
@@ -49,13 +50,18 @@ const awaitListed = (conversationId: string, folder: string, name: string | unde
 
 /**
  * What Claude Code listed the first Turn's conversation under, between the Session's first
- * Turn and its second: once the made title came, and after the rename.
+ * Turn and its second: once the made title came, and after the rename; and the Claude Code
+ * processes of this run that ran once it listed each.
  */
 export interface ListedNames {
   made?: string | undefined;
   afterMade?: string | undefined;
+  runningAfterMade?: ReadonlyArray<string>;
   afterRename?: string | undefined;
+  runningAfterRename?: ReadonlyArray<string>;
 }
+
+const claudeCodeRunning = () => claudeProcesses().filter(isClaudeCodeItself);
 
 /**
  * Between the first Turn and the second: finds the made title, and then the Session's rename,
@@ -70,8 +76,10 @@ export const renamedBetween =
         return;
       }
       listed.afterMade = yield* awaitListed(conversationId, workingFolder, listed.made);
+      listed.runningAfterMade = claudeCodeRunning();
       yield* client.RenameSession({ sessionId, title: renamedTo });
       listed.afterRename = yield* awaitListed(conversationId, workingFolder, renamedTo);
+      listed.runningAfterRename = claudeCodeRunning();
     }).pipe(Effect.catch((error) => Effect.logWarning("The rename was refused.", error)));
 
 const titleCallsIn = (entries: ReadonlyArray<Entry>) => ({
@@ -160,6 +168,8 @@ export const conversationNameChecks = (
   const [first, second] = [...turns.values()];
   const conversation = first?.conversation.conversationId;
   const written = entries.flatMap((entry) => ("named" in entry ? [entry.named] : []));
+  const handed = entries.flatMap((entry) => ("renamed" in entry ? [entry.renamed] : []));
+  const [runningProcess, ...otherProcesses] = listed.runningAfterMade ?? [];
   const nextAnswer = [...items.values()]
     .flatMap((item) =>
       item.turnId === second?.id && item.content._tag === "AnswerText" ? [textOf(item)] : [],
@@ -168,28 +178,30 @@ export const conversationNameChecks = (
     .toLowerCase();
   return [
     [
-      "the first Turn started its Harness Conversation with the first message cut short, and the second gave it no title",
-      queries.length === 2 &&
-        queries[0]?.resume === null &&
-        queries[0].title === cutShort &&
-        queries[1]?.resume === conversation &&
-        queries[1]?.title === undefined,
+      "the first Turn started its Harness Conversation with the first message cut short, and the second ran on the same Claude Code",
+      queries.length === 1 && queries[0]?.resume === null && queries[0].title === cutShort,
     ],
     [
-      "Claude Code lists the conversation under the made title once the first Turn has ended",
-      made !== undefined && listed.made === made && listed.afterMade === made,
+      "after the first Turn, with its Claude Code process still running, Claude Code lists the conversation under the made title",
+      made !== undefined &&
+        listed.made === made &&
+        listed.afterMade === made &&
+        runningProcess !== undefined &&
+        otherProcesses.length === 0,
     ],
     [
-      "Claude Code lists the conversation under the new name after the rename",
-      listed.afterRename === renamedTo,
+      "after the rename in DM Bench, with that process still running, Claude Code lists the conversation under the new name",
+      listed.afterRename === renamedTo &&
+        runningProcess !== undefined &&
+        (listed.runningAfterRename ?? []).includes(runningProcess),
     ],
     [
-      "DM Bench wrote each name once into that conversation: the made title, then the new name",
-      JSON.stringify(written) ===
+      "DM Bench handed each name once to the running query, the made title, then the new name, and wrote none into the conversation's file",
+      JSON.stringify(handed) ===
         JSON.stringify([
           { conversation, name: made },
           { conversation, name: renamedTo },
-        ]),
+        ]) && written.length === 0,
     ],
     [
       "the next message ran on the same Harness Conversation, ended as completed and was answered",

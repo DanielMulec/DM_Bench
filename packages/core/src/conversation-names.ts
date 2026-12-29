@@ -5,7 +5,7 @@
  */
 import { Duration, Effect, Option } from "effect";
 
-import type { HarnessAdapter } from "./harness-contract.ts";
+import type { ConversationNotNamed, HarnessAdapter } from "./harness-contract.ts";
 import type { Projects } from "./projects.ts";
 import type { SessionRecords } from "./session-records.ts";
 import type { SessionId } from "./shapes.ts";
@@ -14,8 +14,22 @@ import { fittedTitle } from "./titles.ts";
 /** How long a name write is given before it is given up. */
 export const nameLimit = Duration.seconds(5);
 
+/**
+ * How a name is written: into the conversation's file, which needs the id the Harness reported for
+ * it, or handed to the Session's open stream, which names the conversation it runs.
+ */
+export type NameWay =
+  | {
+      readonly _tag: "file";
+      readonly nameConversation: NonNullable<HarnessAdapter["nameConversation"]>;
+    }
+  | {
+      readonly _tag: "stream";
+      readonly hand: (name: string) => Effect.Effect<void, ConversationNotNamed>;
+    };
+
 export interface NameWrite {
-  readonly nameConversation: NonNullable<HarnessAdapter["nameConversation"]>;
+  readonly way: NameWay;
   readonly projects: Projects["Service"];
   readonly records: SessionRecords["Service"];
   /** The id of the Harness Adapter whose Harness Conversations are named. */
@@ -23,10 +37,26 @@ export interface NameWrite {
   readonly sessionId: SessionId;
 }
 
+const namingOf = (
+  way: NameWay,
+  conversationId: string | null,
+  workingFolder: string,
+  name: string,
+): Effect.Effect<void, ConversationNotNamed> | undefined => {
+  if (way._tag === "stream") {
+    return way.hand(name);
+  }
+  return conversationId === null
+    ? undefined
+    : way.nameConversation({ conversationId, workingFolder, name });
+};
+
+const triedAgain =
+  "it is tried again when the Session's title next changes or its stream has ended";
+
 /**
- * Writes the Session's title into its newest Harness Conversation when the Harness has reported
- * its id and the title differs from the fitted name last written. A write that fails or times out
- * goes to the log and keeps that name; a file write already handed to the system may still finish.
+ * Writes the Session's title into its newest Harness Conversation unless it is the fitted name last
+ * written. A write that fails or times out goes to the log and keeps that name.
  */
 export const writeName = Effect.fnUntraced(function* (write: NameWrite) {
   const found = yield* write.projects.session(write.sessionId);
@@ -36,28 +66,25 @@ export const writeName = Effect.fnUntraced(function* (write: NameWrite) {
     Option.isNone(found) ||
     title === null ||
     Option.isNone(conversation) ||
-    conversation.value.conversationId === null ||
     (conversation.value.nameWritten !== null &&
       fittedTitle(conversation.value.nameWritten) === title)
   ) {
     return;
   }
-  const named = yield* Effect.suspend(() =>
-    write.nameConversation({
-      conversationId: conversation.value.conversationId ?? "",
-      workingFolder: found.value.folder,
-      name: title,
-    }),
-  ).pipe(Effect.timeoutOption(nameLimit), Effect.result);
+  const naming = namingOf(write.way, conversation.value.conversationId, found.value.folder, title);
+  if (naming === undefined) {
+    return;
+  }
+  const named = yield* naming.pipe(Effect.timeoutOption(nameLimit), Effect.result);
   if (named._tag === "Failure") {
     return yield* Effect.logWarning(
-      "The Harness Conversation was not named; it is tried again when the Session's next Turn has ended.",
+      `The Harness Conversation was not named; ${triedAgain}.`,
       named.failure.message,
     );
   }
   if (Option.isNone(named.success)) {
     return yield* Effect.logWarning(
-      "Naming the Harness Conversation was given up at its limit; it is tried again when the Session's next Turn has ended.",
+      `Naming the Harness Conversation was given up at its limit; ${triedAgain}.`,
     );
   }
   yield* write.records.keepNameWritten(conversation.value.id, title);

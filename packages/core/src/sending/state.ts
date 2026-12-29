@@ -21,8 +21,8 @@ export interface SendingState {
   readonly running: FiberSet.FiberSet<void>;
   /**
    * The permit that orders the Sessions' messages, stops, answers and changes of what they are set
-   * to, what a stream's reports change of it, the idle sweep, the start of a name write, a delete's
-   * start and the Host's stop.
+   * to, what a stream's reports change of it, the idle sweep, the start of a name write and its
+   * hand-over to a stream, a delete's start and the Host's stop.
    */
   readonly taking: Semaphore.Semaphore;
   /**
@@ -31,8 +31,9 @@ export interface SendingState {
    */
   readonly streams: Map<SessionId, OpenStream>;
   /**
-   * The name write on its way of each Session, from its start: the Session's next Turn waits
-   * for it, so that no Harness process has the conversation open while it is named.
+   * The name write on its way of each Session, from its start: a stream the Session opens next
+   * waits for it, so that no Harness process has the conversation open while its file is named,
+   * and a write handed to a stream ends once that stream has.
    */
   readonly namings: Map<SessionId, Fiber.Fiber<void>>;
   /** The Sessions whose name write is queued and has not begun. */

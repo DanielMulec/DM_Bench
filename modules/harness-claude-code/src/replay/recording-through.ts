@@ -109,6 +109,12 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           }),
           running.stopTask(taskId),
         ),
+      renameSession: (title: string, conversationId: string) =>
+        Effect.tap(running.renameSession(title, conversationId), () =>
+          Effect.sync(() => {
+            entries.push({ t: since(), renamed: { conversation: conversationId, name: title } });
+          }),
+        ),
     } satisfies AgentQuery;
   }),
 });

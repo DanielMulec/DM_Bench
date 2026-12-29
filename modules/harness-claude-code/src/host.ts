@@ -5,8 +5,6 @@
  */
 import type {
   AdapterHost,
-  ConversationNaming,
-  ConversationNotNamed,
   HarnessAdapter,
   HarnessReport,
   HarnessAnswer,
@@ -20,9 +18,10 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Schema, Stream
 import { homedir } from "node:os";
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
-import type { AgentQuery, AgentSdk, OnceParams } from "./agent-sdk.ts";
+import type { AgentSdk, OnceParams } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
+import { nameConversation, nameOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
@@ -30,6 +29,7 @@ import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
 import { Translation } from "./translation.ts";
 import { claudeCodeTurn } from "./turn-query.ts";
+import type { StartedQuery } from "./turn-query.ts";
 import { afterTheMode, UnreadStart } from "./unread-start.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
@@ -109,7 +109,7 @@ const runTurn =
           translation.messageHandedIn(start.message);
           const scope = yield* Effect.scope;
           const stops = yield* Queue.unbounded<void>();
-          const started = yield* Deferred.make<AgentQuery>();
+          const started = yield* Deferred.make<StartedQuery>();
           yield* Deferred.await(started).pipe(
             Effect.andThen(Effect.sync(claudeCodeStarted)),
             Effect.forkScoped,
@@ -227,6 +227,8 @@ const runTurn =
                   return Effect.suspend(() => Queue.offer(handIns, startNext(input)));
                 case "StopTask":
                   return Queue.offer(taskStops, translation.tasks.taskIdOf(input.task));
+                case "NameConversation":
+                  return Effect.forkScoped(Effect.map(nameOnQuery(started, input.name), report));
               }
             }),
             Effect.forkScoped,
@@ -268,14 +270,14 @@ type ModeOfNextTurn =
   | { readonly _tag: "Taken" }
   | { readonly _tag: "NotTaken"; readonly words: string | null };
 
-const setModeWithinTheLimit = (started: Deferred.Deferred<AgentQuery>, mode: SettableMode) =>
+const setModeWithinTheLimit = (started: Deferred.Deferred<StartedQuery>, mode: SettableMode) =>
   Deferred.await(started).pipe(
     Effect.flatMap((running) => running.setPermissionMode(mode)),
     Effect.timeoutOption(modeChangeLimit),
   );
 
 const setModeOfNextTurn = (
-  started: Deferred.Deferred<AgentQuery>,
+  started: Deferred.Deferred<StartedQuery>,
   mode: SettableMode,
 ): Effect.Effect<ModeOfNextTurn> =>
   setModeWithinTheLimit(started, mode).pipe(
@@ -293,7 +295,7 @@ const setModeOfNextTurn = (
   );
 
 const stopTaskWithinTheLimit = (
-  started: Deferred.Deferred<AgentQuery>,
+  started: Deferred.Deferred<StartedQuery>,
   taskId: string | undefined,
 ) =>
   taskId === undefined
@@ -319,7 +321,7 @@ const stopTaskWithinTheLimit = (
 export const modeChangeLimit = Duration.seconds(5);
 
 const goOnInPermissionMode = (
-  started: Deferred.Deferred<AgentQuery>,
+  started: Deferred.Deferred<StartedQuery>,
   start: Pick<TurnStart, "permissionMode">,
 ): Effect.Effect<void> =>
   setModeWithinTheLimit(started, claudeCodeMode(start.permissionMode)).pipe(
@@ -411,22 +413,6 @@ const makeTitle =
       }),
     );
 
-const nameConversation =
-  (sdk: AgentSdk) =>
-  (naming: ConversationNaming): Effect.Effect<void, ConversationNotNamed> =>
-    sdk
-      .renameSession({
-        sessionId: naming.conversationId,
-        title: naming.name,
-        dir: naming.workingFolder,
-      })
-      .pipe(
-        Effect.mapError((error): ConversationNotNamed => ({
-          _tag: "ConversationNotNamed",
-          message: error.message,
-        })),
-      );
-
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */
   readonly sdk?: AgentSdk;
@@ -454,6 +440,8 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
       runTurn: runTurn(sdk),
       makeTitle: makeTitle(sdk),
       nameConversation: nameConversation(sdk),
+      // A running query takes a name at any time, also while a turn runs (#91).
+      namesOnStream: true,
       recordTrust: trustRecorder(options.folders ?? hostFolders),
     };
   };

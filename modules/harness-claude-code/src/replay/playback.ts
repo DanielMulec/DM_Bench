@@ -10,6 +10,7 @@ import {
   playedTitleCall,
   recordedOf,
   recordedTime,
+  renameTaken,
   startOf,
   titleCallFor,
   titleCallOf,
@@ -28,13 +29,14 @@ const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
   )[0] ?? null;
 
 /**
- * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it; the
- * conversation is null when the recorded query names none.
+ * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it: a
+ * query started with it, it was written into the conversation's file, or handed the query that
+ * runs the conversation. The conversation is null when the recorded query names none.
  */
 interface NameNoted {
   readonly conversation: string | null;
   readonly name: string;
-  readonly how: "startedWith" | "written";
+  readonly how: "startedWith" | "written" | "handedToQuery";
 }
 
 /** An Agent SDK that plays a recording, and the names it noted, in their order. */
@@ -416,6 +418,14 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
           ),
         ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
+        renameSession: (title: string, conversationId: string) =>
+          Effect.andThen(
+            renameTaken(title, conversationId, conversationOf(lines ?? [])),
+            Effect.sync(() => {
+              note({ conversation: conversationId, name: title, how: "handedToQuery" });
+              titlesKept.set(conversationId, title);
+            }),
+          ),
         stopTask: (taskId: string) =>
           Effect.andThen(call({ stopTask: taskId }), giveUpAsksOf(taskId)),
       } satisfies AgentQuery;
