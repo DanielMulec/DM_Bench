@@ -74,6 +74,12 @@ import {
   slashCommandChecks,
 } from "./live-checks/slash-commands.ts";
 import { taskStopChecks, taskStopOptions, taskStops } from "./live-checks/task-stops.ts";
+import {
+  liveTurnStop,
+  logTurnStop,
+  turnStopChecks,
+  turnStopHeading,
+} from "./live-checks/turn-stop.ts";
 import { liveSnapshotJourney, snapshotChecks } from "./live-checks/snapshots.ts";
 import { conversationsOf, liveTodoJourney, todoListChecks } from "./live-checks/todo-list.ts";
 import {
@@ -167,6 +173,7 @@ const program = Effect.gen(function* () {
   const stoppedTasks = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, stopEntries), taskStops, taskStopOptions),
   );
+  const stoppedWithTask = yield* liveTurnStop(agentSdk);
   const atOnce = yield* Effect.scoped(liveSessionsAtOnce(agentSdk, codeWords.map(rememberingIn)));
   const deleted = yield* Effect.scoped(liveJourney(agentSdk, longTask, { cutLastTurn: "delete" }));
   const cutTurns = yield* Effect.forEach(cuts, (cut) =>
@@ -244,6 +251,7 @@ const program = Effect.gen(function* () {
       "Two commands in the background stopped one by one, with a file written on the same process while they ran:",
       taskStopChecks(stoppedTasks, stopEntries),
     )),
+    ...(yield* report(turnStopHeading, turnStopChecks(stoppedWithTask))),
     ...(yield* report(modeChangeHeading, modeChangeChecks(modeChanged))),
     ...(yield* report(
       "Turns in two Sessions of one Project at once:",
@@ -293,6 +301,7 @@ const program = Effect.gen(function* () {
   ];
   yield* titleCost(titled, titleEntries);
   yield* Console.log(`What the workflow run did: ${JSON.stringify(workflowRunSeen(workflow))}`);
+  yield* logTurnStop(stoppedWithTask);
   yield* tellWhatToRemove({ plans: plansLeft, taskLists: taskListsLeft });
   for (const left of stoppedTurn.leftAfterTurnStop) {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);
@@ -316,6 +325,7 @@ const program = Effect.gen(function* () {
     ...subagent.leftAfterStop,
     ...workflow.leftAfterStop,
     ...stoppedTasks.leftAfterStop,
+    ...stoppedWithTask.result.leftAfterStop,
     ...modeChanged.result.leftAfterStop,
     ...atOnce.leftAfterStop,
     ...titled.leftAfterStop,

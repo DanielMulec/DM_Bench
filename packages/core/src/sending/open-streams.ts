@@ -18,6 +18,7 @@ import type { StartedTurn } from "../turns.ts";
 import { handedToTheAdapter, provablyUnread, reportedUnread } from "./hand-over.ts";
 import { takeTheMode } from "./taken-mode.ts";
 import {
+  closeOpenTasks,
   noteHolder,
   opensARequestOfAnEndedTask,
   savedInTheTaskTurn,
@@ -53,8 +54,8 @@ const stoppedBeforeTheHarness: HarnessReport = {
 export interface StreamTurn {
   readonly started: StartedTurn;
   /**
-   * Whether the user's stop was handed to the Turn, after which it takes no answer, apart from
-   * one to a Harness Request of a Background Task's subagent.
+   * Whether the user's stop was handed to the Turn, after which neither it nor a Background Task's
+   * subagent on its stream takes an answer.
    */
   stopping: boolean;
   /** Done once `stopping` is. */
@@ -106,6 +107,11 @@ export interface StreamState extends StreamTasks {
   /** Whether work runs on it that its end would kill, as its Harness Adapter says (`StreamHeld`). */
   held: boolean;
   phase: StreamPhase;
+  /**
+   * Whether the user stopped a Turn on it (`Sending.stop`), which it then ends with, held or not:
+   * its open Background Tasks close as interrupted as that Turn ends, or as the stream does.
+   */
+  stoppedByUser: boolean;
   /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
   readonly answered: Set<SessionItemId>;
   /** Completed when it is to end while no Turn runs on it. */
@@ -248,12 +254,20 @@ export const runStream = (
         stream.lastWork = now;
       }),
     );
-    // A stream ends with a Turn the user stopped while nothing held it, as Spec 4 has it (#89).
-    const endIfStoppedUnheld = (turn: StreamTurn) =>
-      Effect.sync(() => {
-        if (turn.stopping && turn.started.ended() && !stream.held && stream.phase === "open") {
+    // A chat's Stop ends its session, background work included, as in Orca (#95,
+    // `references/orca/src/main/native-chat/agent-session-wire/operations/structured-agent-session-turns-cancel.ts:168-169`,
+    // read, not run).
+    const endWithStoppedTurn = (turn: StreamTurn) =>
+      Effect.suspend(() => {
+        if (!turn.stopping || !turn.started.ended()) {
+          return Effect.void;
+        }
+        if (stream.phase === "open") {
           stream.phase = "ending";
         }
+        return stream.stoppedByUser
+          ? closeOpenTasks(stream, "interrupted", run.hostStops())
+          : Effect.void;
       });
     const afterIfItEnded = (turn: StartedTurn) =>
       Effect.suspend(() =>
@@ -308,7 +322,7 @@ export const runStream = (
         return whileTaking(
           taken.pipe(
             Effect.andThen(stamp),
-            Effect.andThen(endIfStoppedUnheld(turn)),
+            Effect.andThen(endWithStoppedTurn(turn)),
             Effect.andThen(afterIfItEnded(turn.started)),
             Effect.andThen(run.turnSaved),
           ),
@@ -390,7 +404,14 @@ export const runStream = (
           return run.named(report.name);
         case "PermissionModeTaken":
           return whileTaking(
-            Effect.suspend(() => takeTheMode(stream.turn, turnRuns(stream), report, passedOver)),
+            Effect.suspend(() =>
+              takeTheMode(
+                stream.turn,
+                turnRuns(stream) && !stream.turn.stopping,
+                report,
+                passedOver,
+              ),
+            ),
           );
         case "MessageNeverRead":
           return whileTaking(
@@ -465,58 +486,28 @@ export const runStream = (
         );
       }),
     ).pipe(Effect.onInterrupt(() => saveTurn));
-    if (!handed && !last.started.ended()) {
-      yield* unread && last.stopping
+    const endOfTheTurn = Effect.suspend(() => {
+      if (handed || last.started.ended()) {
+        return Effect.void;
+      }
+      return unread && last.stopping
         ? last.started.take(stoppedBeforeTheHarness)
         : last.started.afterTheHarness(reported);
-    }
-    yield* afterIfItEnded(last.started);
-    const holders = yield* whileTaking(
-      Effect.sync(() => {
-        const open = new Set(stream.tasks.values());
-        stream.tasks.clear();
-        stream.stopsHanded.clear();
-        stream.subagents.clear();
-        stream.parents.clear();
-        return run.hostStops() ? [] : [...open];
-      }),
+    });
+    // The Turn's end and its tasks' closing are seen together, as with a reported end (#95).
+    yield* whileTaking(
+      Effect.andThen(
+        endOfTheTurn,
+        Effect.suspend(() =>
+          closeOpenTasks(
+            stream,
+            stream.stoppedByUser ? "interrupted" : "cancelled",
+            run.hostStops(),
+          ),
+        ),
+      ),
     );
-    yield* Effect.forEach(holders, (holder) => holder.closeTasks, { discard: true });
-  });
-
-/**
- * Hands the user's stop to the Turn that runs on the stream, once, in one step: from then on it
- * takes no answer and no message. When no Turn runs, it does nothing.
- */
-export const stopOnce = (stream: StreamState) =>
-  Effect.sync(() => {
-    if (turnRuns(stream) && !stream.turn.stopping) {
-      stream.turn.stopping = true;
-      Deferred.doneUnsafe(stream.turn.stopAsked, Effect.void);
-      Queue.offerUnsafe(stream.inputs, { _tag: "StopTurn" });
-    }
-  });
-
-/**
- * Hands the Host's stop to the Turn on the stream, unless its end is saved already: it ends the
- * Harness's work as the user's stop does, so that the Harness keeps in its conversation that
- * its work was stopped, and the Turn is left to the Host's next start.
- */
-export const stopForHost = (stream: StreamState) =>
-  stream.turn.started.stopForHost(stopOnce(stream));
-
-/**
- * Has the stream end once no Turn runs on it, also while it is held: at once when none runs.
- * Run under the permit of `taking`.
- */
-export const endStream = (stream: StreamState) =>
-  Effect.sync(() => {
-    if (stream.phase === "open") {
-      stream.phase = "ending";
-    }
-    if (!turnRuns(stream)) {
-      Deferred.doneUnsafe(stream.endNow, Effect.void);
-    }
+    yield* afterIfItEnded(last.started);
   });
 
 export const keepWhileRunning = (

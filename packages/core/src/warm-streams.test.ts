@@ -10,6 +10,7 @@ import {
   Option,
   Queue,
   Scope,
+  Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
@@ -20,7 +21,7 @@ import { hostImagesOf } from "./client/images.ts";
 import type { HostClient } from "./client/connection.ts";
 import type { TakingNotAnswered } from "./harness-contract.ts";
 import { Allow, modelOption, SessionItemId } from "./shapes.ts";
-import type { SessionId } from "./shapes.ts";
+import type { SessionId, SessionRow, WholeSession } from "./shapes.ts";
 import { samePicks } from "./sending/next-turn.ts";
 import { filesFolderName } from "./stored-images.ts";
 import { untilDeclared } from "./test-support/settings.ts";
@@ -45,6 +46,8 @@ import {
   send,
   stalls,
   stallsThenReads,
+  startsATask,
+  taskId,
   throwawayDataFolder,
   toMillis,
   untilEnded,
@@ -82,6 +85,49 @@ const refusalOf = (sent: Exit.Exit<unknown, { readonly _tag: string }>) => {
   const refused = Exit.isFailure(sent) ? Cause.findErrorOption(sent.cause) : Option.none();
   return Option.isSome(refused) && "reason" in refused.value ? refused.value.reason : undefined;
 };
+
+const rowOf = (client: HostClient, sessionId: SessionId) =>
+  Effect.map(client.OpenList().pipe(Stream.runHead), (head): SessionRow | undefined =>
+    Option.isSome(head) && head.value._tag === "WholeList"
+      ? head.value.projects.flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
+      : undefined,
+  );
+
+const closingOf = (whole: WholeSession, id: SessionItemId) =>
+  whole.items.find((item) => item.id === id)?.closing;
+
+/** Waits until the Session's second Turn has ended and its Background Task is closed. */
+const untilStoppedWithTheTask = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole = yield* wholeOf(client, sessionId);
+    if ((whole.turns[1]?.end ?? null) !== null && (closingOf(whole, taskId) ?? null) !== null) {
+      return whole;
+    }
+  }
+  return assert.fail("The stopped Turn and its Background Task did not both close.");
+});
+
+/**
+ * A Session whose first Turn left a Background Task open, which holds the stream, and whose second
+ * Turn runs, with the stand-in answering its stop only at `stopEnds`, and that stop handed.
+ */
+const stopHeldWithATask = Effect.fnUntraced(function* (
+  client: HostClient,
+  fixture: ReturnType<typeof warmAdapterFixture>,
+) {
+  const sessionId = yield* newSession(client);
+  yield* send(client, sessionId, startsATask);
+  yield* untilEnded(client, sessionId, 1);
+  yield* send(client, sessionId, worksOn);
+  yield* untilTurns(client, sessionId, 2);
+  fixture.holdTheStop();
+  yield* client.StopTurn({ sessionId });
+  yield* untilSeen(client, () => fixture.seen.inputs.includes("StopTurn"));
+  return sessionId;
+});
 
 const untilRequestIs = Effect.fnUntraced(function* (
   client: HostClient,
@@ -743,7 +789,7 @@ describe("a Session's stream between its Turns", () => {
   );
 
   it.effect(
-    "a stopped Turn ends the stream it ran on, and the next message opens a new one; on a held stream it does not",
+    "a stopped Turn ends the stream it ran on, held or not, and the next message opens a new one that resumes the Harness Conversation",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -764,17 +810,22 @@ describe("a Session's stream between its Turns", () => {
         yield* untilTurns(client, held, 2);
         yield* client.StopTurn({ sessionId: held });
         const heldAfterTheStop = yield* untilEnded(client, held, 2);
-        const openAfterTheStop = fixture.seen.open;
+        yield* untilSeen(client, () => fixture.seen.open === 1);
+        const endedAfterTheStop = fixture.seen.ending;
+        yield* send(client, held, "Hello.");
+        const heldAfterTheNext = yield* untilEnded(client, held, 3);
 
         assert.deepStrictEqual(endsOf(afterTheStop), ["interrupted", "completed"]);
         assert.deepStrictEqual(endsOf(heldAfterTheStop), ["completed", "interrupted"]);
-        assert.strictEqual(openAfterTheStop, 2);
-        assert.strictEqual(fixture.seen.opened, 3);
+        assert.strictEqual(endedAfterTheStop, 2);
+        assert.deepStrictEqual(endsOf(heldAfterTheNext), ["completed", "interrupted", "completed"]);
+        assert.strictEqual(fixture.seen.opened, 4);
+        assert.strictEqual(fixture.starts.at(-1)?.resume?.conversationId, conversation);
       }),
   );
 
   it.effect(
-    "a stream held as its stopped Turn ends stays open once it is no longer held, until its idle time",
+    "a stream still held as its stopped Turn ends ends with that Turn, with no wait for its hold or its idle time",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -786,15 +837,100 @@ describe("a Session's stream between its Turns", () => {
 
         yield* client.StopTurn({ sessionId });
         const whole = yield* untilEnded(client, sessionId, 1);
-        const afterTheStop = yield* isOpen(client, fixture);
-        yield* TestClock.adjust("29 minutes");
-        const twentyNineAfter = yield* isOpen(client, fixture);
-        yield* TestClock.adjust("6 minutes");
         yield* untilSeen(client, () => fixture.seen.open === 0);
 
         assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
-        assert.isTrue(afterTheStop);
-        assert.isTrue(twentyNineAfter);
+        assert.deepStrictEqual(fixture.seen.inputs, ["StopTurn"]);
+        assert.strictEqual(fixture.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a stop of a Turn while a Background Task and its subagent's Harness Request are open closes them as interrupted with the Turn, before the stream's end is done: the row says idle at once, and a message sent then is taken and waits for that end",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture("1 second");
+        const { client, stopHost } = yield* hostOfItsOwn(fixture);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsATask);
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, worksOn);
+        yield* untilTurns(client, sessionId, 2);
+        yield* Queue.offer(fixture.control, "asks");
+        yield* untilRequestIs(client, sessionId, null);
+
+        yield* client.StopTurn({ sessionId });
+        const stopped = yield* untilStoppedWithTheTask(client, sessionId);
+        const row = yield* rowOf(client, sessionId);
+        const endingAtTheStop = { ending: fixture.seen.ending, open: fixture.seen.open };
+        const sent = yield* Effect.exit(send(client, sessionId, "Hello again."));
+        const openedWhileEnding = fixture.seen.opened;
+        yield* TestClock.adjust("2 seconds");
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* stopHost;
+
+        assert.deepStrictEqual(endsOf(stopped), ["completed", "interrupted"]);
+        assert.strictEqual(closingOf(stopped, taskId), "interrupted");
+        assert.strictEqual(closingOf(stopped, requestId), "interrupted");
+        assert.strictEqual(row?.state, "idle");
+        assert.deepStrictEqual(endingAtTheStop, { ending: 1, open: 1 });
+        assert.isTrue(Exit.isSuccess(sent));
+        assert.strictEqual(openedWhileEnding, 1);
+        assert.strictEqual(fixture.seen.opened, 2);
+        assert.strictEqual(fixture.seen.mostOpen, 1);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted", "completed"]);
+        assert.strictEqual(closingOf(whole, taskId), "interrupted");
+      }),
+  );
+
+  it.effect(
+    "a delete while the user's stop of a Turn on a stream a Background Task holds is answered ends that stream once the stop is, and removes the Session",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* stopHeldWithATask(client, fixture);
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDeleting(client, sessionId);
+        const openWhileDeleting = fixture.seen.open;
+        yield* Queue.offer(fixture.control, "stopEnds");
+        yield* Fiber.join(deleting);
+
+        assert.strictEqual(openWhileDeleting, 1);
+        assert.strictEqual(fixture.seen.open, 0);
+        assert.strictEqual(fixture.seen.opened, 1);
+        assert.deepStrictEqual(fixture.seen.inputs, ["StartTurn Work on.", "StopTurn"]);
+        assert.isUndefined(yield* rowOf(client, sessionId));
+      }),
+  );
+
+  it.effect(
+    "the Host's stop while the user's stop of a Turn on a stream a Background Task holds is answered ends that stream, and leaves the task to the next start, which closes it as cancelled",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const fixture = warmAdapterFixture();
+        const first = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* stopHeldWithATask(first.client, fixture);
+
+        const stopping = yield* Effect.forkChild(first.stopHost);
+        for (let step = 0; fixture.seen.ending === 0 && step < 1000; step += 1) {
+          yield* Effect.yieldNow;
+        }
+        const endingBeforeTheStopEnds = fixture.seen.ending;
+        yield* Queue.offer(fixture.control, "stopEnds");
+        yield* Fiber.join(stopping);
+        const openAfterTheStop = fixture.seen.open;
+        const next = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(next.client, sessionId);
+        yield* next.stopHost;
+
+        assert.strictEqual(endingBeforeTheStopEnds, 1);
+        assert.strictEqual(openAfterTheStop, 0);
+        assert.strictEqual(fixture.seen.opened, 1);
+        assert.strictEqual(closingOf(whole, taskId), "cancelled");
+        assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped"]);
       }),
   );
 
@@ -925,28 +1061,48 @@ describe("a message handed to a stream whose Harness never read it", () => {
   );
 
   it.effect(
-    "is not handed over once the user stopped its Turn, which ends as interrupted, and the next message opens a new stream",
+    "is not handed over once the user stopped its Turn, which ends as interrupted together with the Background Task and its subagent's Harness Request still open on its stream, so a message sent as soon as the end is seen is taken, on a new stream",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
         const client = yield* connect(yield* hostWith(fixture));
         const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, "Hello.");
+        yield* send(client, sessionId, startsATask);
         yield* untilEnded(client, sessionId, 1);
         yield* send(client, sessionId, neverReadAtTheGate);
         yield* untilSeen(client, () => fixture.seen.inputs.length === 1);
+        yield* Queue.offer(fixture.control, "asks");
+        yield* untilRequestIs(client, sessionId, null);
 
         yield* client.StopTurn({ sessionId });
         yield* fixture.openTheGate;
         const whole = yield* untilEnded(client, sessionId, 2);
-        yield* untilSeen(client, () => fixture.seen.open === 0);
-        const openedByThen = fixture.seen.opened;
-        yield* send(client, sessionId, "Hello again.");
-        yield* untilEnded(client, sessionId, 3);
+        const sent = yield* Effect.exit(send(client, sessionId, "Hello again."));
+        const after = yield* untilEnded(client, sessionId, 3);
 
         assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
-        assert.strictEqual(openedByThen, 1);
+        assert.strictEqual(closingOf(whole, taskId), "interrupted");
+        assert.strictEqual(closingOf(whole, requestId), "interrupted");
+        assert.isTrue(Exit.isSuccess(sent));
+        assert.deepStrictEqual(endsOf(after), ["completed", "interrupted", "completed"]);
         assert.strictEqual(fixture.seen.opened, 2);
+        assert.strictEqual(fixture.seen.mostOpen, 1);
+      }),
+  );
+
+  it.effect(
+    "a stream that ends by itself after the user stopped a Turn whose message the Harness took ends that Turn as failed and closes the Background Task with it as interrupted",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* stopHeldWithATask(client, fixture);
+
+        yield* Queue.offer(fixture.control, "ends");
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        assert.deepStrictEqual(endsOf(whole), ["completed", "failed"]);
+        assert.strictEqual(closingOf(whole, taskId), "interrupted");
       }),
   );
 
@@ -1105,7 +1261,7 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
   );
 
   it.effect(
-    "a message right after a stopped Turn's end, before the stream's end began, opens a new stream once the old one has ended",
+    "a message right after a stopped Turn's end, while the stream is ending, opens a new stream once the old one has ended",
     () =>
       Effect.gen(function* () {
         const { client, fixture, sessionId, stopHost } = yield* atTheSweep();

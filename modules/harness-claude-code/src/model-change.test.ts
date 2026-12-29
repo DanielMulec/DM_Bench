@@ -1,7 +1,7 @@
 import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { OptionPicks } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Exit } from "effect";
 
 import { AgentQueryClosed, AgentSdkFailed } from "./agent-sdk.ts";
 import { recordedMessages } from "./recordings.ts";
@@ -19,11 +19,13 @@ import {
   send,
   settingsOf,
   startSession,
+  taskClosings,
   taskOpen,
   throwawayDataFolder,
   turnsEnded,
   untilCommandListed,
   untilDeclared,
+  untilStill,
 } from "./test-support/next-message.ts";
 
 const secondTurn = "second-turn";
@@ -415,15 +417,23 @@ describe("a changed Model or thinking level on Claude Code's running process", (
     ],
   ] as const) {
     it.effect(
-      `a stop while ${what}, on a stream a Background Task keeps, is not held up, and after it no further setting and no message reach the query`,
+      `a stop while ${what}, on a stream a Background Task holds, is not held up: the Turn ends as interrupted, which closes the task as interrupted, and the stream with it, and no further setting and no message reach the query`,
       () =>
         Effect.gen(function* () {
           const gate = yield* Deferred.make<void>();
+          const heldCallEntered = yield* Deferred.make<void>();
+          const heldCallGone = yield* Deferred.make<Exit.Exit<void>>();
           const played = noting(
             backgroundCommand,
             {},
             {
-              beforeSetting: (setting) => (held in setting ? Deferred.await(gate) : Effect.void),
+              beforeSetting: (setting) =>
+                held in setting
+                  ? Effect.andThen(
+                      Deferred.succeed(heldCallEntered, undefined),
+                      Deferred.await(gate),
+                    ).pipe(Effect.onExit((exit) => Deferred.succeed(heldCallGone, exit)))
+                  : Effect.void,
               answersInterruptWith: firstResultOf(backgroundCommand),
             },
           );
@@ -440,17 +450,23 @@ describe("a changed Model or thinking level on Claude Code's running process", (
           });
           yield* send(client, sessionId, meanwhile);
           yield* playUntil(client, sessionId, () => played.settingsSet.length === setBefore.length);
+          yield* Deferred.await(heldCallEntered);
           yield* client.StopTurn({ sessionId });
-          const whole = yield* playUntil(client, sessionId, turnsEnded(2));
-          yield* Deferred.succeed(gate, undefined);
-          yield* played.announce(commandsNamed("after-the-release"));
-          yield* untilCommandListed(client, sessionId, "after-the-release");
+          const whole = yield* untilStill(
+            client,
+            sessionId,
+            (now) => turnsEnded(2)(now) && !taskOpen(now),
+          );
+          const heldCall = yield* Deferred.await(heldCallGone);
+          yield* untilStill(client, sessionId, () => played.queries().ended === 1);
+          const atTheEnd = played.queries();
 
           assert.deepStrictEqual(played.settingsSet, [...setBefore]);
           assert.deepStrictEqual(played.handedIn, [startsTheCommand]);
           assert.strictEqual(whole.turns[1]?.end?.reason, "interrupted");
-          assert.isTrue(taskOpen(whole));
-          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+          assert.deepStrictEqual(taskClosings(whole), ["interrupted"]);
+          assert.deepStrictEqual(atTheEnd, { started: 1, ended: 1 });
+          assert.isTrue(Exit.hasInterrupts(heldCall));
         }),
     );
   }

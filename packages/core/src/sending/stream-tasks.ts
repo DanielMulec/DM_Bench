@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import type { ItemReported } from "../harness-contract.ts";
 import type { SessionItemId } from "../shapes.ts";
-import type { StartedTurn } from "../turns.ts";
+import type { StartedTurn, TaskClosing } from "../turns.ts";
 
 export interface SubagentOfTask {
   readonly task: SessionItemId;
@@ -98,3 +98,24 @@ export const opensARequestOfAnEndedTask = (
   report.content._tag === "HarnessRequest" &&
   report.closing === null &&
   !stream.tasks.has(ofTask.task);
+
+/**
+ * Takes the stream's open Background Tasks off it, after which what they report is passed over,
+ * and closes them as `closing` says, with their subagents' open Session Items and Harness Requests;
+ * while the Host stops, they stay open for its next start. Run under the permit of `taking`.
+ */
+export const closeOpenTasks = (
+  stream: StreamTasks,
+  closing: TaskClosing,
+  hostStops: boolean,
+): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const holders = new Set(stream.tasks.values());
+    stream.tasks.clear();
+    stream.stopsHanded.clear();
+    stream.subagents.clear();
+    stream.parents.clear();
+    return hostStops
+      ? Effect.void
+      : Effect.forEach(holders, (holder) => holder.closeTasks(closing), { discard: true });
+  });

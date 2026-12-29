@@ -239,6 +239,9 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
   return [];
 });
 
+const millisSinceIfNoneLeft = (since: number, left: ReadonlyArray<string>) =>
+  Effect.map(Clock.currentTimeMillis, (now) => (left.length === 0 ? now - since : null));
+
 /** Sends each message in the Session once the Turn before has ended. */
 export const sendEach = Effect.fnUntraced(function* (
   client: HostClient,
@@ -263,6 +266,8 @@ export const sendEach = Effect.fnUntraced(function* (
   let runningDuringTurn: ReadonlyArray<string> = [];
   let runningWhenStopped: ReadonlyArray<string> = [];
   let leftAfterTurnStop: ReadonlyArray<string> = [];
+  let stoppedAt = 0;
+  let goneAfterTheStopMillis: number | null = null;
   let repliesGiven = 0;
   const inWorkingFolderAtReplies: Array<ReadonlyArray<string>> = [];
   const nextReply = () => {
@@ -332,6 +337,7 @@ export const sendEach = Effect.fnUntraced(function* (
       if (due && !stopped) {
         stopped = true;
         runningWhenStopped = claudeProcesses();
+        stoppedAt = yield* Clock.currentTimeMillis;
         yield* client.StopTurn({ sessionId });
       }
     });
@@ -350,6 +356,7 @@ export const sendEach = Effect.fnUntraced(function* (
     }).pipe(Effect.timeout("3 minutes"), Effect.scoped);
     if (stopTurn || stopAfterSending) {
       leftAfterTurnStop = yield* awaitGone(runningWhenStopped);
+      goneAfterTheStopMillis = yield* millisSinceIfNoneLeft(stoppedAt, leftAfterTurnStop);
     }
   }
   const runningPastTheNoticeWait = yield* afterTheLastTurn(
@@ -368,6 +375,7 @@ export const sendEach = Effect.fnUntraced(function* (
     runningDuringTurn,
     runningWhenStopped,
     leftAfterTurnStop,
+    goneAfterTheStopMillis,
     inWorkingFolderAtReplies,
   };
 });

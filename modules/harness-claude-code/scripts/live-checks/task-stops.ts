@@ -9,20 +9,18 @@ import type { Check } from "./check.ts";
 
 /**
  * Two commands in the background and a file written under "Ask for approval"; another file
- * written while they run, asked about and allowed; and a long answer the user stops. The journey
- * then stops the first command alone, and the other with "Stop all".
+ * written while they run, asked about and allowed. The journey then stops the first command alone
+ * while no Turn runs, and the other with "Stop all".
  */
 export const taskStops = [
   "Use the Bash tool twice in one message, each call with run_in_background set to true: first to run the command sleep 300, then to run the command sleep 301. Do not wait for them. Then use the Write tool once to create the file a.txt with the text a. Then reply with the single word started.",
   "Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok.",
-  "Write the numbers from one to three hundred as English words, one per line, and nothing else.",
 ];
 
 export const taskStopOptions: JourneyOptions = {
   projectTrust: false,
   permissionMode: "askForApproval",
   replies: ["allow"],
-  stopLastTurn: true,
   stopTasks: true,
 };
 
@@ -73,12 +71,8 @@ const modeChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): Reado
 
 const stopChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): ReadonlyArray<Check> => {
   const held = heldOf(result.updates);
-  const [first, , third] = [...held.turns.values()];
+  const [first] = [...held.turns.values()];
   const [one, other] = tasksOf(held);
-  const thirdEnded = heldWhen(
-    result.updates,
-    (now) => third !== undefined && (now.turns.get(third.id)?.end ?? null) !== null,
-  );
   const oneClosed = heldWhen(
     result.updates,
     (now) => one !== undefined && (now.items.get(one.id)?.closing ?? null) !== null,
@@ -89,13 +83,6 @@ const stopChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): Reado
     [
       "both commands ran in the background as Background Tasks of the first Turn",
       one?.turnId === first?.id && other?.turnId === first?.id,
-    ],
-    [
-      "the stop of the third Turn ended it as interrupted and left both commands running",
-      third?.end?.reason === "interrupted" &&
-        thirdEnded !== undefined &&
-        tasksOf(thirdEnded).length === 2 &&
-        tasksOf(thirdEnded).every((task) => task.closing === null),
     ],
     [
       'the first command stopped closed as interrupted, which reads "stopped", with Claude Code\'s line, while the other still ran',

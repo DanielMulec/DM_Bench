@@ -1,7 +1,8 @@
 import { Effect, Fiber, FiberSet, Option } from "effect";
 
 import type { ImageId, SessionId } from "../shapes.ts";
-import { endStream, keepWhileRunning, stopGrace, stopOnce } from "./open-streams.ts";
+import { keepWhileRunning, stopGrace } from "./open-streams.ts";
+import { endStream, stopOnce } from "./stream-stops.ts";
 import type { OpenStream } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
 
@@ -70,7 +71,7 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
         }
         const stream = state.streams.get(sessionId);
         if (stream !== undefined) {
-          yield* stopOnce(stream);
+          yield* stopOnce(stream, "deleteOrHost");
           yield* endStream(stream);
         }
         const removal = yield* FiberSet.run(

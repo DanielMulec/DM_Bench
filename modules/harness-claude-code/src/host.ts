@@ -177,7 +177,6 @@ const reportsOf = (
           unreadStart.begun(next.message.id);
           report(translation.turnHandedIn(next.message.id));
           translation.messageHandedIn(next.message);
-          waiting.answerAgain();
           const turn = translation.turnNumber;
           const mode = modeOptions(next).permissionMode;
           const set = claudeCode.setForNextTurn(
@@ -226,7 +225,7 @@ const reportsOf = (
               case "AnswerRequest": {
                 const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
                 if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
-                  // After a Stop meanwhile, no mode is reported for a Turn that ended (#94).
+                  // After a Stop meanwhile, no mode is reported and no answer handed (#94, #95).
                   const { permissionMode, request } = input;
                   const answerInPermissionMode = claudeCode
                     .setApprovedMode(claudeCodeMode(permissionMode))
@@ -271,7 +270,6 @@ const reportsOf = (
           started,
           opened: (running) => claudeCode.opened(running),
           timeWait,
-          harnessTurnBegan: () => waiting.answerAgain(),
           modeSeen: (mode) => claudeCode.modeSeen(mode),
           seen: (message) => conversation.seen(message),
           startedOn: (conversationId) => conversation.startedOn(conversationId),

@@ -1037,7 +1037,7 @@ describe("the Window's states, in Light and Dark", () => {
   it("the list of background tasks docked above the message box: folded with two and with one, open, a task stopping, the pickers open, and a message refused for a change that would end the tasks", async () => {
     const recording = "background-task-stopped";
     const { host, id, opened } = await oneSession(recording, "Two sleeps in the background");
-    const [first = "", second = "", third = ""] = await commands.recordedMessages(recording);
+    const [first = "", second = ""] = await commands.recordedMessages(recording);
     await sendTo(host, id, first);
     await answerEach(host, id, new Allow({}), turnEnded);
     await sendTo(host, id, second);
@@ -1047,10 +1047,6 @@ describe("the Window's states, in Light and Dark", () => {
       new Allow({}),
       (saved) => saved.turns.length === 2 && turnEnded(saved),
     );
-    await sendTo(host, id, third);
-    await playUntil(host, id, (saved) => saved.turns.length === 3);
-    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
-    await playUntil(host, id, (saved) => saved.turns.length === 3 && turnEnded(saved));
     const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
     const line = dock.getByRole("button").first();
     await expect
@@ -1063,7 +1059,7 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(line);
     await shoot(opened, "54-background-tasks-open");
     const stopFirst = opened.window.getByRole("button", {
-      name: text("session.backgroundTasks.stopTask", { task: "Sleep 300 seconds in background" }),
+      name: text("session.backgroundTasks.stopTask", { task: "Sleep 301 seconds in background" }),
     });
     await stopFirst.click();
     await expect.element(dock.getByText(text("session.backgroundTasks.stopping"))).toBeVisible();
@@ -1071,7 +1067,7 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "55-background-tasks-stopping");
     await playUntil(host, id, (saved) => openTasks(saved).length === 1);
     await line.click();
-    await expect.element(line).toHaveAccessibleName("Sleep 301 seconds in background");
+    await expect.element(line).toHaveAccessibleName("Sleep 300 seconds in background");
     await userEvent.unhover(line);
     await shoot(opened, "56-background-tasks-folded-one");
     const model = opened.window.getByRole("button", { name: /^Model: /u });
@@ -1360,13 +1356,16 @@ describe("the Window's states, in Light and Dark", () => {
     const recording = "background-subagent-request-stopped";
     const { host, id, opened } = await oneSession(recording, "Write a file after a sleep");
     await sendTo(host, id, await commands.recordedMessage(recording));
-    await playUntil(host, id, requestWaiting);
-    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await answerEach(host, id, new Allow({}), turnEnded);
     await playUntil(host, id, (saved) => turnEnded(saved) && requestWaiting(saved));
     await requestCard(opened)
       .getByRole("button", { name: text("session.stop") })
       .click();
-    await playUntil(host, id, (saved) => openTasks(saved).length === 0 && turnEnded(saved));
+    await playUntil(
+      host,
+      id,
+      (saved) => openTasks(saved).length === 0 && saved.turns.length === 2 && turnEnded(saved),
+    );
     await noRequestCardIn(opened);
     const taskRow = opened.window
       .getByRole("region", { name: text("session.items") })
@@ -1378,6 +1377,34 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(opened.window.getByText("sleep 8", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
     await shoot(opened, "71-background-subagent-stopped-from-its-request");
+  });
+
+  it("a Turn stopped while a subagent and a command it started ran in the background, both stopped under it, folded and with the subagent open", async () => {
+    const recording = "background-turn-stopped";
+    const { host, id, opened } = await oneSession(recording, "Two sleeps and a count");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, (saved) => openTasks(saved).length === 2);
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, (saved) => turnEnded(saved) && openTasks(saved).length === 0);
+    await expect.element(opened.window.getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect
+      .poll(() =>
+        opened.window.getByRole("region", { name: text("session.backgroundTasks") }).query(),
+      )
+      .toBeNull();
+    const items = opened.window.getByRole("region", { name: text("session.items") });
+    const subagentRow = items.getByRole("button", { name: /^Run sleep 300 then reply/u });
+    const commandRow = items.getByRole("button", { name: /^Sleep 301 seconds in background/u });
+    for (const row of [subagentRow, commandRow]) {
+      await expect
+        .element(row.getByText(text("session.task.stopped"), { exact: true }))
+        .toBeVisible();
+    }
+    await shoot(opened, "110-turn-stopped-with-its-background-tasks");
+    await subagentRow.click();
+    await expect.element(subagentRow).toHaveAttribute("aria-expanded", "true");
+    await userEvent.unhover(subagentRow);
+    await shoot(opened, "111-turn-stopped-background-subagent-open");
   });
 
   it("the soft message of a fault in an opened Background Task's card", async () => {

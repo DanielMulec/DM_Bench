@@ -55,6 +55,34 @@ export const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
+/** The Agent SDK `sdk`, which does `interrupted` once the Harness Adapter interrupts a query. */
+export const signallingInterrupt = (
+  sdk: AgentSdk,
+  interrupted: Deferred.Deferred<void>,
+): AgentSdk => ({
+  ...sdk,
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => ({
+      ...running,
+      interrupt: Effect.andThen(Deferred.succeed(interrupted, undefined), running.interrupt),
+    })),
+});
+
+/** Waits, without moving the clock, until the Session holds what `until` says. */
+export const untilStill = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  until: (whole: WholeSession) => boolean,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole = yield* wholeOf(client, sessionId);
+    if (until(whole)) {
+      return whole;
+    }
+  }
+  return assert.fail("The Session did not come to the state awaited while the clock stood still.");
+});
+
 export const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
@@ -112,6 +140,10 @@ export const answersOf = (whole: WholeSession) =>
 
 export const taskOpen = (whole: WholeSession) =>
   whole.items.some((item) => item.content._tag === "BackgroundTask" && item.closing === null);
+
+/** How each Background Task of the Session closed, in its order; null for one still open. */
+export const taskClosings = (whole: WholeSession) =>
+  whole.items.flatMap((item) => (item.content._tag === "BackgroundTask" ? [item.closing] : []));
 
 interface Started {
   readonly resume: string | null;

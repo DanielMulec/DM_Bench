@@ -142,6 +142,7 @@ const taskingHarness = Effect.fnUntraced(function* (
   let task = SessionItemId.make(randomUUID());
   let second = SessionItemId.make(randomUUID());
   const open = new Set<SessionItemId>();
+  let lateAfterTheStop = false;
   const held = (): HarnessReport => ({ _tag: "StreamHeld", held: open.size > 0 });
   const opening = (message: TurnStart["message"]): Step => {
     const started =
@@ -209,7 +210,21 @@ const taskingHarness = Effect.fnUntraced(function* (
           ends: false,
         };
       case "StopTurn":
-        return { reports: [{ ...completed, reason: "interrupted" }, held()], ends: false };
+        return {
+          reports: [
+            { ...completed, reason: "interrupted" },
+            held(),
+            ...(lateAfterTheStop
+              ? [
+                  taskReported(task, "completed"),
+                  { _tag: "TurnStarted", task } satisfies HarnessReport,
+                  answer("Late work."),
+                  completed,
+                ]
+              : []),
+          ],
+          ends: false,
+        };
       case "AnswerRequest":
       case "NameConversation":
         return { reports: [], ends: false };
@@ -288,6 +303,10 @@ const taskingHarness = Effect.fnUntraced(function* (
     control,
     task: () => task,
     second: () => second,
+    /** Has a stop of the Turn answered with the task's end and a Turn of the stand-in's own after it. */
+    reportsLateWorkAfterTheStop: () => {
+      lateAfterTheStop = true;
+    },
     module: {
       id: "tasking",
       harnessAdapter: () => ({
@@ -538,7 +557,7 @@ describe("Background Tasks behind the Host's connection", () => {
   );
 
   it.effect(
-    "Stop all hands the Harness one stop for each open task, one after another and each once, and every task closes as interrupted",
+    "Stop all while no Turn runs hands the Harness one stop for each open task, one after another and each once, every task closes as interrupted, and the stream stays open",
     () =>
       Effect.gen(function* () {
         const harness = yield* taskingHarness(withTasks);
@@ -559,32 +578,139 @@ describe("Background Tasks behind the Host's connection", () => {
         assert.deepStrictEqual(stopsNoted(harness.noted), ["StopTask first", "StopTask second"]);
         yield* client.StopAllBackgroundTasks({ sessionId });
         assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
+        assert.notInclude(harness.noted, "ended");
       }),
   );
 
-  it.effect("a stop of the Turn ends the Turn and leaves the Background Task running", () =>
-    Effect.gen(function* () {
-      const harness = yield* taskingHarness(withTasks);
-      const client = yield* connect(yield* hostWith(harness));
-      const sessionId = yield* newSession(client);
-      yield* send(client, sessionId, startsACommand);
-      yield* until(client, sessionId, ended(1));
-      yield* send(client, sessionId, runsUntilStopped);
-      yield* until(client, sessionId, (held) =>
-        held.items.some(
-          (item) => item.content._tag === "AnswerText" && item.content.text === runsUntilStopped,
-        ),
-      );
+  it.effect(
+    "a stop of the Turn while a Background Task runs ends the Turn as interrupted, which closes the task as interrupted and ends the stream, held as it is; the row no longer says working, and the next message is answered on a new stream",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+        yield* send(client, sessionId, runsUntilStopped);
+        yield* until(client, sessionId, (held) =>
+          held.items.some(
+            (item) => item.content._tag === "AnswerText" && item.content.text === runsUntilStopped,
+          ),
+        );
 
-      yield* client.StopTurn({ sessionId });
-      const whole = yield* until(client, sessionId, ended(2));
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* until(
+          client,
+          sessionId,
+          (held) => ended(2)(held) && taskOf(held)?.closing !== null,
+        );
+        const row = yield* rowOf(client, sessionId);
+        const notedAtTheStop = [...harness.noted];
+        yield* send(client, sessionId, "Hello.");
+        const after = yield* until(client, sessionId, ended(3));
 
-      assert.strictEqual(whole.turns[1]?.end?.reason, "interrupted");
-      assert.isNull(taskOf(whole)?.closing);
-      assert.strictEqual((yield* rowOf(client, sessionId))?.state, "working");
-      assert.include(harness.noted, "StopTurn");
-      assert.deepStrictEqual(stopsNoted(harness.noted), []);
-    }),
+        assert.strictEqual(whole.turns[1]?.end?.reason, "interrupted");
+        assert.strictEqual(taskOf(whole)?.closing, "interrupted");
+        assert.strictEqual(row?.state, "idle");
+        assert.deepStrictEqual(notedAtTheStop.slice(-2), ["StopTurn", "ended"]);
+        assert.deepStrictEqual(stopsNoted(harness.noted), []);
+        assert.strictEqual(after.turns[2]?.end?.reason, "completed");
+        assert.strictEqual(harness.starts.length, 2);
+      }),
+  );
+
+  it.effect(
+    "what the Harness reports after the interrupted end of a Turn the user stopped, on a stream a Background Task holds, never reaches the Core, as the stream ends with that Turn: the task stays interrupted, no Turn of its own starts, and the next message is answered on a new stream",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+        yield* send(client, sessionId, runsUntilStopped);
+        yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+        harness.reportsLateWorkAfterTheStop();
+
+        yield* client.StopTurn({ sessionId });
+        yield* until(client, sessionId, (held) => ended(2)(held) && taskOf(held)?.closing !== null);
+        yield* send(client, sessionId, "Hello.");
+        const whole = yield* until(client, sessionId, ended(3));
+
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => [turn.end?.reason, turn.harnessStarted]),
+          [
+            ["completed", null],
+            ["interrupted", null],
+            ["completed", null],
+          ],
+        );
+        assert.strictEqual(taskOf(whole)?.closing, "interrupted");
+        assert.isFalse(
+          whole.items.some(
+            (item) => item.content._tag === "AnswerText" && item.content.text === "Late work.",
+          ),
+        );
+        assert.strictEqual(harness.starts.length, 2);
+      }),
+  );
+
+  it.effect(
+    "a stop of a Turn the Harness started by itself while another Background Task is open ends that task and the stream too",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsTwoCommands);
+        yield* until(client, sessionId, ended(1));
+        yield* Queue.offer(harness.control, "commandEnds");
+        yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* until(
+          client,
+          sessionId,
+          (held) => ended(2)(held) && closingOf(held, harness.second()) !== null,
+        );
+
+        assert.deepStrictEqual(whole.turns[1]?.harnessStarted?.task, harness.task());
+        assert.strictEqual(whole.turns[1]?.end?.reason, "interrupted");
+        assert.strictEqual(closingOf(whole, harness.task()), "completed");
+        assert.strictEqual(closingOf(whole, harness.second()), "interrupted");
+        assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
+        assert.include(harness.noted, "ended");
+        assert.deepStrictEqual(stopsNoted(harness.noted), []);
+      }),
+  );
+
+  it.effect(
+    "one Background Task stopped on its row while a Turn runs closes as interrupted, and the Turn and the stream go on",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsTwoCommands);
+        yield* until(client, sessionId, ended(1));
+        yield* send(client, sessionId, runsUntilStopped);
+        yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+
+        yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
+        const whole = yield* until(
+          client,
+          sessionId,
+          (held) => closingOf(held, harness.task()) !== null,
+        );
+
+        assert.strictEqual(closingOf(whole, harness.task()), "interrupted");
+        assert.isNull(closingOf(whole, harness.second()));
+        assert.isNull(whole.turns[1]?.end ?? null);
+        assert.strictEqual((yield* rowOf(client, sessionId))?.state, "working");
+        assert.deepStrictEqual(stopsNoted(harness.noted), ["StopTask first"]);
+        assert.notInclude(harness.noted, "StopTurn");
+        assert.notInclude(harness.noted, "ended");
+      }),
   );
 
   it.effect(

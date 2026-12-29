@@ -1,4 +1,4 @@
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import { Approve, modelOption, SessionItemId, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type {
   PermissionMode,
@@ -20,7 +20,6 @@ import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import {
   answersOf,
-  commandsNamed,
   connect,
   firstResultOf,
   hostOn,
@@ -32,8 +31,8 @@ import {
   taskOpen,
   throwawayDataFolder,
   turnsEnded,
-  untilCommandListed,
   untilDeclared,
+  signallingInterrupt,
   wholeOf,
 } from "./test-support/next-message.ts";
 
@@ -130,56 +129,74 @@ const isOut = (line: Played, subtype: string) =>
   "subtype" in line.out &&
   line.out.subtype === subtype;
 
-/** Claude Code's word that a task of its own runs, which holds its process past a Stop of the Turn. */
-const aTaskLive: SDKMessage = {
-  type: "system",
-  subtype: "background_tasks_changed",
-  tasks: [{ task_id: "b0background", task_type: "local_bash", description: "sleep 8" }],
-  uuid: randomUUID(),
-  session_id: "",
-};
-
-/** The query of `sdk`, which does `done` once a `setPermissionMode` on it has returned. */
-const doneOnModeSet = (sdk: AgentSdk, done: Deferred.Deferred<void>): AgentSdk => ({
+/** The query of `sdk`, which does `taken` once a `setPermissionMode` on it has succeeded. */
+const doneOnModeTaken = (sdk: AgentSdk, taken: Deferred.Deferred<void>): AgentSdk => ({
   ...sdk,
   query: (params) =>
     Effect.map(sdk.query(params), (running) => ({
       ...running,
       setPermissionMode: (mode) =>
-        Effect.ensuring(running.setPermissionMode(mode), Deferred.succeed(done, undefined)),
+        Effect.tap(running.setPermissionMode(mode), () => Deferred.succeed(taken, undefined)),
     })),
+});
+
+/** The query of `sdk`, noting each answer Claude Code is given to an ask of its own in `given`. */
+const notingAnswers = (sdk: AgentSdk, given: Array<PermissionResult | null>): AgentSdk => ({
+  ...sdk,
+  query: (params) => {
+    const { canUseTool } = params.options;
+    return sdk.query(
+      canUseTool === undefined
+        ? params
+        : {
+            ...params,
+            options: {
+              ...params.options,
+              canUseTool: async (...asked) => {
+                const answer = await canUseTool(...asked);
+                given.push(answer);
+                return answer;
+              },
+            },
+          },
+    );
+  },
 });
 
 /**
  * `plan-approved-accept-edits` with its plan approved in Accept edits, picked during the Turn, and
- * the Turn stopped while Claude Code sets that mode, which waits for `modeTaken`; a task of Claude
- * Code's holds its process.
+ * the Turn stopped while Claude Code sets that mode, which waits for `modeTaken`. With `stopHeld`,
+ * Claude Code answers the interrupt only once the test delivers its result; else at once (#95).
  */
-const stoppedWhileTheModeIsSet = Effect.gen(function* () {
+const stoppedWhileTheModeIsSet = Effect.fnUntraced(function* (stopHeld: boolean) {
   const modeTaken = yield* Deferred.make<void>();
   const modeSetDone = yield* Deferred.make<void>();
+  const interrupted = yield* Deferred.make<void>();
+  const given: Array<PermissionResult | null> = [];
   const played = noting(
     planApprovedAcceptEdits,
     {},
     {
       beforeSetting: () => Deferred.await(modeTaken),
-      answersInterruptWith: firstResultOf(planApprovedAcceptEdits),
+      ...(stopHeld
+        ? { deafToInterrupt: true }
+        : { answersInterruptWith: firstResultOf(planApprovedAcceptEdits) }),
     },
   );
-  const host = yield* hostOn(yield* throwawayDataFolder, doneOnModeSet(played.sdk, modeSetDone));
-  const client = yield* connect(host);
+  const sdk = signallingInterrupt(
+    notingAnswers(doneOnModeTaken(played.sdk, modeSetDone), given),
+    interrupted,
+  );
+  const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, sdk));
   const sessionId = yield* startSession(client, planApprovedAcceptEdits);
   const { request } = yield* planWaiting(client, sessionId);
 
   yield* client.ChangeSessionSettings({ sessionId, permissionMode: "acceptEdits" });
   yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
   yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
-  yield* played.announce(aTaskLive);
-  yield* played.announce(commandsNamed("held"));
-  yield* untilCommandListed(client, sessionId, "held");
   yield* client.StopTurn({ sessionId });
-  const stopped = yield* playUntil(client, sessionId, turnsEnded(1));
-  return { client, modeSetDone, modeTaken, played, sessionId, stopped };
+  yield* Deferred.await(interrupted);
+  return { client, given, modeSetDone, modeTaken, played, sessionId };
 });
 
 /** The recording without the Turn of its second message: the command's end opens the next Turn. */
@@ -459,23 +476,24 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a Stop while Claude Code sets the Permission Mode of a plan approved in a mode picked during its Turn leaves the stopped Turn's mode not known, also once Claude Code took it",
+    "a Stop while Claude Code sets the Permission Mode of a plan approved in a mode picked during its Turn, which Claude Code takes before it answers the Stop, hands Claude Code no Allow, leaves the stopped Turn's mode not known, and ends the stream with the Turn",
     () =>
       Effect.gen(function* () {
-        const { client, modeSetDone, modeTaken, played, sessionId, stopped } =
-          yield* stoppedWhileTheModeIsSet;
+        const { client, given, modeSetDone, modeTaken, played, sessionId } =
+          yield* stoppedWhileTheModeIsSet(true);
         yield* Deferred.succeed(modeTaken, undefined);
         yield* Deferred.await(modeSetDone);
-        yield* played.announce(commandsNamed("after-the-mode"));
-        yield* untilCommandListed(client, sessionId, "after-the-mode");
-        const whole = yield* wholeOf(client, sessionId);
+        const beforeTheStopEnds = yield* wholeOf(client, sessionId);
+        yield* played.announce(firstResultOf(planApprovedAcceptEdits));
+        const whole = yield* playUntil(client, sessionId, () => played.queries().ended === 1);
 
-        assert.strictEqual(stopped.turns[0]?.end?.reason, "interrupted");
-        assert.isNull(stopped.turns[0]?.permissionMode);
-        assert.deepStrictEqual(played.settingsSet, [{ setPermissionMode: "acceptEdits" }]);
+        assert.isNull(beforeTheStopEnds.turns[0]?.end ?? null);
+        assert.strictEqual(whole.turns[0]?.end?.reason, "interrupted");
         assert.lengthOf(whole.turns, 1);
         assert.isNull(whole.turns[0]?.permissionMode);
-        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.settingsSet, [{ setPermissionMode: "acceptEdits" }]);
+        assert.isFalse(given.some((answer) => answer?.behavior === "allow"));
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 1 });
       }),
   );
 
@@ -483,7 +501,8 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
     "a message after a Stop while Claude Code sets the Permission Mode of an approved plan starts its Turn on a new query, not on the one the mode is set on",
     () =>
       Effect.gen(function* () {
-        const { client, modeTaken, played, sessionId } = yield* stoppedWhileTheModeIsSet;
+        const { client, modeTaken, played, sessionId } = yield* stoppedWhileTheModeIsSet(false);
+        yield* playUntil(client, sessionId, turnsEnded(1));
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
         yield* send(client, sessionId, "Go on.");
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));

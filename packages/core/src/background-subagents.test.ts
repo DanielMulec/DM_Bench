@@ -99,11 +99,13 @@ const taken = (message: TurnStart["message"]): HarnessReport => ({
   rawId: null,
 });
 
-type Control = "works" | "asks" | "ends";
+/** What the test has the stand-in do; `holdsTheStop` has it end a stopped Turn only at `stopEnds`. */
+type Control = "works" | "asks" | "ends" | "holdsTheStop" | "stopEnds";
 
 const harnessWithASubagent = Effect.fnUntraced(function* () {
   const noted: Array<string> = [];
   const control = yield* Queue.unbounded<Control>();
+  let stopHeld = false;
   const onControl = (happened: Control): ReadonlyArray<HarnessReport> => {
     switch (happened) {
       case "works":
@@ -112,6 +114,11 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         return [request(false)];
       case "ends":
         return [subagentTask("completed")];
+      case "holdsTheStop":
+        stopHeld = true;
+        return [];
+      case "stopEnds":
+        return [ended("interrupted")];
     }
   };
   const onInput = (input: StreamInput): ReadonlyArray<HarnessReport> => {
@@ -123,7 +130,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
           item(SessionItemId.make(randomUUID()), new AnswerText({ text: "On it." }), "completed"),
         ];
       case "StopTurn":
-        return [ended("interrupted")];
+        return stopHeld ? [] : [ended("interrupted")];
       case "AnswerRequest":
         return [request(true), write("completed")];
       case "StopTask":
@@ -267,35 +274,32 @@ describe("a subagent in the background behind the Host's connection", () => {
   );
 
   it.effect(
-    "its request still takes its answer after the Turn that runs was stopped, and that Turn's end leaves its work open",
+    "a stop of the Turn that runs takes no answer to its request from then on, and that Turn's end closes the request, its work and its task as interrupted, and ends the stream",
     () =>
       Effect.gen(function* () {
         const harness = yield* harnessWithASubagent();
         const { client, sessionId } = yield* withASecondTurnRunning(harness);
+        yield* Queue.offer(harness.control, "holdsTheStop");
         yield* Queue.offer(harness.control, "works");
         yield* Queue.offer(harness.control, "asks");
         yield* until(client, sessionId, (whole) => itemOf(whole, subagentsRequest) !== undefined);
         yield* client.StopTurn({ sessionId });
-        const stopped = yield* until(
-          client,
-          sessionId,
-          (whole) => whole.turns[1]?.end?.reason === "interrupted",
+        const refused = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId: subagentsRequest, answer: new Allow({}) }),
         );
-        yield* client.AnswerRequest({
-          sessionId,
-          itemId: subagentsRequest,
-          answer: new Allow({}),
-        });
+        yield* Queue.offer(harness.control, "stopEnds");
         const whole = yield* until(
           client,
           sessionId,
-          (now) => itemOf(now, subagentsRequest)?.closing === "completed",
+          (now) =>
+            now.turns[1]?.end?.reason === "interrupted" && itemOf(now, task)?.closing !== null,
         );
 
-        assert.isNull(itemOf(stopped, subagentsCall)?.closing ?? null);
-        assert.isNull(itemOf(stopped, subagentsRequest)?.closing ?? null);
-        assert.isNull(itemOf(stopped, task)?.closing ?? null);
-        assert.strictEqual(itemOf(whole, subagentsCall)?.closing, "completed");
+        assert.strictEqual(refused._tag === "AnswerRefused" && refused.reason, "noTurnWaiting");
+        assert.strictEqual(itemOf(whole, subagentsRequest)?.closing, "interrupted");
+        assert.strictEqual(itemOf(whole, subagentsCall)?.closing, "interrupted");
+        assert.strictEqual(itemOf(whole, task)?.closing, "interrupted");
+        assert.notInclude(harness.noted, "AnswerRequest");
       }),
   );
 

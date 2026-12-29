@@ -106,9 +106,10 @@ const waitingStream = (
   }
   const ofTask = taskOfSubagent(stream, item.subagent);
   const waits =
-    ofTask === undefined
-      ? turnRuns(stream) && stream.turn.started.id === item.turnId && !stream.turn.stopping
-      : ofTask.holder.id === item.turnId && stream.tasks.has(ofTask.task);
+    !stream.turn.stopping &&
+    (ofTask === undefined
+      ? turnRuns(stream) && stream.turn.started.id === item.turnId
+      : ofTask.holder.id === item.turnId && stream.tasks.has(ofTask.task));
   return waits
     ? Effect.succeed(stream)
     : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");

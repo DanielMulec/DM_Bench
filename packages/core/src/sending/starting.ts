@@ -13,7 +13,8 @@ import { startTurn } from "../turns.ts";
 import { handedOf, storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
-import { endStream, keepWhileRunning, runStream } from "./open-streams.ts";
+import { keepWhileRunning, runStream } from "./open-streams.ts";
+import { endStream } from "./stream-stops.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
 import { noHandOver } from "./hand-over.ts";
 import type { HandedStart } from "./hand-over.ts";
@@ -165,6 +166,7 @@ const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     turn,
     held: false,
     phase: "open",
+    stoppedByUser: false,
     tasks: new Map(),
     stopsHanded: new Set(),
     subagents: new Map(),

@@ -2163,7 +2163,7 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
               "plan",
             ][at],
             bypass: choice.permissionMode === "fullAccess" ? true : undefined,
-            stopsOneByOne: true,
+            sparesTasks: undefined,
           })),
         );
       }),
@@ -3147,7 +3147,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         assert.deepStrictEqual(switched.settings, recordedSettings(pickedModel));
         assert.deepStrictEqual(switched.declared.unsupportedModes, ["approveForMe"]);
         assert.deepStrictEqual(noting.started, [
-          { permissionMode: "default", bypass: undefined, stopsOneByOne: true },
+          { permissionMode: "default", bypass: undefined, sparesTasks: undefined },
         ]);
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         assert.deepStrictEqual(saved.declared.options, []);

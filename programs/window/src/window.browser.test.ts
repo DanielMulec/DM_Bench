@@ -5379,9 +5379,12 @@ describe("a command in the background", () => {
 });
 
 // The recording of two commands in the background that the user stops: the first Turn starts
-// them and asks to write a file under "Ask for approval", and so does the second; the third is
-// stopped as it begins; then each command is stopped.
+// them and asks to write a file under "Ask for approval", and so does the second; then each
+// command is stopped while no Turn runs.
 const backgroundTaskStopped = "background-task-stopped";
+// The recording of a Turn stopped while a subagent and a command it started run in the background,
+// and a message after it.
+const backgroundTurnStopped = "background-turn-stopped";
 
 const tasksDockIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.backgroundTasks") });
@@ -5404,13 +5407,12 @@ const tasksListedIn = (all: (selector: string) => ReadonlyArray<Element>) =>
 const openTasksIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   saved.items.filter((item) => item.content._tag === "BackgroundTask" && item.closing === null);
 
-/** Plays the recording of the stopped tasks through its three Turns; both commands run on. */
-const throughTheStoppedTurn = async (
+/** Plays the recording of the stopped tasks through its two Turns; both commands run on. */
+const throughBothTurns = async (
   window: FrameLocator,
   playUntil: ReturnType<typeof playUntilIn>,
 ) => {
-  const [first = "", second = "", third = ""] =
-    await commands.recordedMessages(backgroundTaskStopped);
+  const [first = "", second = ""] = await commands.recordedMessages(backgroundTaskStopped);
   await sendIn(window, first);
   await playUntil(requestWaiting);
   await buttonIn(window, "session.request.allow").click();
@@ -5418,11 +5420,7 @@ const throughTheStoppedTurn = async (
   await sendIn(window, second);
   await playUntil((saved) => saved.turns.length === 2 && requestWaiting(saved));
   await buttonIn(window, "session.request.allow").click();
-  await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
-  await sendIn(window, third);
-  await playUntil((saved) => saved.turns.length === 3 && openTasksIn(saved).length === 2);
-  await stopButtonIn(window).click();
-  return playUntil((saved) => saved.turns.length === 3 && allTurnsEnded(saved));
+  return playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 };
 
 describe("the list of background tasks above the message box", () => {
@@ -5480,13 +5478,13 @@ describe("the list of background tasks above the message box", () => {
     expect(openTasksIn(answered)).toHaveLength(2);
   });
 
-  it("shows two tasks running; Stop in the message box leaves them; opened, a row per task with Stop, and Stop all", async () => {
+  it("shows two tasks running once no Turn runs, with no Stop in the message box; opened, a row per task with Stop, and Stop all", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
 
-    const stopped = await throughTheStoppedTurn(window, playUntil);
+    const ended = await throughBothTurns(window, playUntil);
 
-    expect(stopped.turns[2]?.end?.reason).toBe("interrupted");
-    expect(openTasksIn(stopped)).toHaveLength(2);
+    expect(openTasksIn(ended)).toHaveLength(2);
+    await expect.poll(() => stopButtonIn(window).query()).toBeNull();
     await expect
       .element(tasksDockLineIn(window))
       .toHaveAccessibleName(text("session.backgroundTasks.running", { count: "2" }));
@@ -5508,14 +5506,14 @@ describe("the list of background tasks above the message box", () => {
     await expect
       .poll(() => tasksListedIn(all).map((row) => row.replace(/ \| [\dhms ]+ \| /u, " | time | ")))
       .toEqual([
-        `running | Sleep 300 seconds in background | ${kind} | time | ${stop}`,
         `running | Sleep 301 seconds in background | ${kind} | time | ${stop}`,
+        `running | Sleep 300 seconds in background | ${kind} | time | ${stop}`,
       ]);
     await expect
       .element(
         window.getByRole("button", {
           name: text("session.backgroundTasks.stopTask", {
-            task: "Sleep 301 seconds in background",
+            task: "Sleep 300 seconds in background",
           }),
         }),
       )
@@ -5524,12 +5522,12 @@ describe("the list of background tasks above the message box", () => {
 
   it("Stop on one task reads Stopping…, then it leaves the list, the line shows the other, and its row reads stopped", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
-    await throughTheStoppedTurn(window, playUntil);
+    await throughBothTurns(window, playUntil);
     await tasksDockLineIn(window).click();
 
     await window
       .getByRole("button", {
-        name: text("session.backgroundTasks.stopTask", { task: "Sleep 300 seconds in background" }),
+        name: text("session.backgroundTasks.stopTask", { task: "Sleep 301 seconds in background" }),
       })
       .click();
 
@@ -5546,23 +5544,23 @@ describe("the list of background tasks above the message box", () => {
     await tasksDockLineIn(window).click();
     await expect
       .element(tasksDockLineIn(window))
-      .toHaveAccessibleName("Sleep 301 seconds in background");
+      .toHaveAccessibleName("Sleep 300 seconds in background");
     await expect
       .poll(() =>
         taskRowsIn(all).map((row) => [row.state, row.text?.endsWith(text("session.task.stopped"))]),
       )
       .toEqual([
-        ["interrupted", true],
         ["running", false],
+        ["interrupted", true],
       ]);
     await expect
-      .poll(() => all("[data-kind=BackgroundTask]")[0]?.textContent)
+      .poll(() => all("[data-kind=BackgroundTask]")[1]?.textContent)
       .not.toContain(text("session.task.failed"));
   });
 
   it("Stop all empties the list, the line goes, and the Model stays open", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
-    await throughTheStoppedTurn(window, playUntil);
+    await throughBothTurns(window, playUntil);
     await tasksDockLineIn(window).click();
 
     await tasksDockIn(window)
@@ -5578,6 +5576,51 @@ describe("the list of background tasks above the message box", () => {
       .poll(() => taskRowsIn(all).map((row) => row.state))
       .toEqual(["interrupted", "interrupted"]);
     await expect.element(pickerIn(window, text("session.model"))).toBeEnabled();
+  });
+
+  it("Stop in the message box while a subagent and a command run ends them with the Turn: each row and the subagent's opened card read stopped, the list goes, and a message sent afterwards is answered", async () => {
+    const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTurnStopped });
+    const [first = "", next = ""] = await commands.recordedMessages(backgroundTurnStopped);
+    await sendIn(window, first);
+    await playUntil((saved) => openTasksIn(saved).length === 2);
+    await expect.element(tasksDockIn(window)).toBeVisible();
+
+    await stopButtonIn(window).click();
+    const stopped = await playUntil(
+      (saved) => allTurnsEnded(saved) && openTasksIn(saved).length === 0,
+    );
+
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect.poll(() => tasksDockIn(window).query()).toBeNull();
+    await expect
+      .poll(() =>
+        taskRowsIn(all).map((row) => [
+          row.state,
+          row.spinning,
+          row.text?.endsWith(text("session.task.stopped")),
+        ]),
+      )
+      .toEqual([
+        ["interrupted", false, true],
+        ["interrupted", false, true],
+      ]);
+    await expect
+      .poll(() => all("[data-kind=BackgroundTask]")[1]?.textContent)
+      .not.toContain(text("session.task.cutOff"));
+    const subagentRow = turnIn(window).getByRole("button", { name: /^Run sleep 300 then reply/u });
+    await subagentRow.click();
+    await expect.element(subagentRow).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(subagentRow.getByText(text("session.task.stopped"), { exact: true }))
+      .toBeVisible();
+
+    await sendIn(window, next);
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    await expect.element(regionIn(window).getByText(next)).toBeVisible();
+    await expect.element(regionIn(window).getByText("next", { exact: true })).toBeVisible();
+    await expect.poll(() => tasksDockIn(window).query()).toBeNull();
   });
 });
 
@@ -5763,7 +5806,7 @@ describe("the todo list in the session view", () => {
 });
 
 // The recording of a subagent in the background that outlives its Turn and asks to write a file
-// while no Turn runs, allowed; and the same with the main agent's request stopped first and the
+// while no Turn runs, allowed; and the same with the main agent's request allowed and the
 // subagent's stopped from its card.
 const backgroundSubagentAsking = "background-subagent-request";
 const backgroundSubagentStopped = "background-subagent-request-stopped";
@@ -5828,7 +5871,7 @@ describe("a subagent in the background", () => {
     await expect.poll(() => taskRowsIn(all).map((row) => row.state)).toEqual(["completed"]);
   });
 
-  it("Stop on another request's card stops the Turn and leaves the subagent running; Stop on the card of the request the subagent opens while no Turn runs stops that subagent", async () => {
+  it("Stop on the card of the request a subagent opens while no Turn runs stops that subagent alone", async () => {
     const { all, playUntil, window } = await sessionInWindow({
       recording: backgroundSubagentStopped,
     });
@@ -5841,11 +5884,9 @@ describe("a subagent in the background", () => {
         ),
       )
       .not.toBeInTheDocument();
-    await requestCardIn(window)
-      .getByRole("button", { name: text("session.stop") })
-      .click();
-    const stopped = await playUntil(turnEnded);
-    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await buttonIn(window, "session.request.allow").click();
+    const ended = await playUntil(turnEnded);
+    expect(ended.turns[0]?.end?.reason).toBe("completed");
     await expect.poll(() => taskRowsIn(all).map((row) => row.state)).toEqual(["running"]);
 
     const asked = await playUntil(requestWaiting);
@@ -5860,9 +5901,12 @@ describe("a subagent in the background", () => {
     await requestCardIn(window)
       .getByRole("button", { name: text("session.stop") })
       .click();
-    const taskStopped = await playUntil((saved) => openTasksIn(saved).length === 0);
+    const taskStopped = await playUntil(
+      (saved) => openTasksIn(saved).length === 0 && saved.turns.length === 2,
+    );
 
-    expect(taskStopped.turns[0]?.end?.reason).toBe("interrupted");
+    expect(taskStopped.turns[0]?.end?.reason).toBe("completed");
+    expect(taskStopped.turns[1]?.harnessStarted?.task).toBe(backgroundTaskIn(taskStopped)?.id);
     await expect
       .poll(() =>
         taskRowsIn(all).map((row) => [row.state, row.text?.endsWith(text("session.task.stopped"))]),

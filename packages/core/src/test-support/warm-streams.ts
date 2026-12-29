@@ -51,6 +51,8 @@ export const access = Redacted.make("the-windows-access-for-this-test");
 export const worksOn = "Work on.";
 /** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
 export const asksInTheBackground = "Ask in the background.";
+/** Its Turn opens a Background Task, which holds the stream, and ends; the task's subagent may ask. */
+export const startsATask = "Start a task.";
 /** Its Turn's end leaves the stream held. */
 export const holdsOn = "Hold on.";
 /** Its Turn's end leaves the stream no longer held. */
@@ -110,7 +112,7 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
 ];
 
 const agentCall = SessionItemId.make("2c4e6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d");
-const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
+export const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
 export const requestId = SessionItemId.make("5b0c1e7a-3f4d-4e2a-9c8b-7a6d5e4f3a2b");
 export const planRequestId = SessionItemId.make("8e1d3c5b-7a9f-4b2e-9d4c-6f8a0b2c4e6d");
 export const latePlanRequestId = SessionItemId.make("3a5c7e9b-1d2f-4e6a-8b0c-2d4f6a8c0e1b");
@@ -190,6 +192,11 @@ const stepOf = (message: TurnStart["message"]): Step => {
   switch (message.text) {
     case worksOn:
       return { reports: [taken(message.id)], ends: false };
+    case startsATask:
+      return {
+        reports: [taken(message.id), backgroundTask(null), held(true), ended("completed")],
+        ends: false,
+      };
     case asksInTheBackground:
       return {
         reports: [
@@ -238,10 +245,20 @@ const answeredStep = ({
 };
 
 /** What the test has the stand-in do by itself, as late as a Harness may. */
-type Controlled = "startsATurn" | "endsItsTurn" | "ends" | "takesAskForApproval";
+type Controlled =
+  | "startsATurn"
+  | "endsItsTurn"
+  | "ends"
+  | "takesAskForApproval"
+  | "asks"
+  | "stopEnds";
 
 const stepControlled = (happened: Controlled): Step => {
   switch (happened) {
+    case "asks":
+      return { reports: [subagentsRequest(null)], ends: false };
+    case "stopEnds":
+      return { reports: [ended("interrupted")], ends: false };
     case "startsATurn":
       return { reports: [{ _tag: "TurnStarted", task: null }], ends: false };
     case "endsItsTurn":
@@ -261,6 +278,11 @@ const stepControlled = (happened: Controlled): Step => {
       };
   }
 };
+
+const stopStep = (stopHeld: boolean, holding: boolean): Step => ({
+  reports: stopHeld ? [] : [ended("interrupted"), ...(holding ? [held(false)] : [])],
+  ends: false,
+});
 
 const unread = (id: SessionItemId): Step => ({
   reports: [{ _tag: "MessageNeverRead", id }],
@@ -289,6 +311,7 @@ export const warmAdapterFixture = (
   const starts: Array<TurnStart> = [];
   const gate = Deferred.makeUnsafe<void>();
   const control = Effect.runSync(Queue.unbounded<Controlled>());
+  let stopHeld = false;
   const controlled = Stream.fromQueue(control).pipe(Stream.map(stepControlled));
   const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
@@ -308,13 +331,8 @@ export const warmAdapterFixture = (
           reports: [taken(input.message.id), ended("completed")],
           ends: false,
         });
-      case "StopTurn": {
-        const holding = starts.at(-1)?.message.text === holdsAndWorksOn;
-        return Effect.succeed({
-          reports: [ended("interrupted"), ...(holding ? [held(false)] : [])],
-          ends: false,
-        });
-      }
+      case "StopTurn":
+        return Effect.succeed(stopStep(stopHeld, starts.at(-1)?.message.text === holdsAndWorksOn));
       case "AnswerRequest":
         return Effect.succeed(answeredStep(input));
       default:
@@ -378,6 +396,9 @@ export const warmAdapterFixture = (
     seen,
     starts,
     control,
+    holdTheStop: () => {
+      stopHeld = true;
+    },
     openTheGate: Deferred.succeed(gate, undefined),
     module: {
       id: "warm",

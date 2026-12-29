@@ -36,14 +36,8 @@ import type { Asked } from "./sending/next-turn.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import { writeTitle } from "./sending/naming.ts";
-import {
-  endStream,
-  stopForHost,
-  stopGrace,
-  stopOnce,
-  turnRuns,
-  turnsStopWithin,
-} from "./sending/open-streams.ts";
+import { stopGrace, turnRuns, turnsStopWithin } from "./sending/open-streams.ts";
+import { endStream, stopForHost, stopOnce } from "./sending/stream-stops.ts";
 import {
   refuse,
   refuseHeldBack,
@@ -75,8 +69,9 @@ export class Sending extends Context.Service<
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
-     * Stops the Session's running Turn, also one that is still starting. When no Turn runs,
-     * it does nothing.
+     * Stops the Session's running Turn, also one that is still starting. As it ends, the Session's
+     * open Background Tasks close as interrupted, and its stream ends, held or not. When no Turn
+     * runs, it does nothing.
      */
     readonly stop: (sessionId: SessionId) => Effect.Effect<void>;
     /**
@@ -362,7 +357,7 @@ export class Sending extends Context.Service<
         taking.withPermit(
           Effect.suspend(() => {
             const stream = streams.get(sessionId);
-            return stream === undefined ? Effect.void : stopOnce(stream);
+            return stream === undefined ? Effect.void : stopOnce(stream, "user");
           }),
         );
 

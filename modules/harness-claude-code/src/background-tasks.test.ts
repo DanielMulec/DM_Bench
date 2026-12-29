@@ -25,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { AgentSdkFailed } from "./agent-sdk.ts";
-import { claudeCodeAdapter } from "./host.ts";
+import { claudeCodeAdapter, stopLimit } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import {
   readRecording,
@@ -37,7 +37,7 @@ import type { Playback, PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
 import { modeNoting } from "./test-support/mode-noting.ts";
-import { settingsOf } from "./test-support/next-message.ts";
+import { settingsOf, signallingInterrupt, untilStill } from "./test-support/next-message.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -185,7 +185,8 @@ const endingBeforeTheSecondMessage: PlaybackOptions = {
   },
 };
 
-const stoppedWithoutAResult: PlaybackOptions = {
+/** The recording up to the second Turn's start, then an interrupt Claude Code never answers. */
+const silentAfterTheInterrupt: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, place) => ("in" in line ? [place] : []))[1] ?? 0;
     const begun = lines.findIndex(
@@ -200,7 +201,7 @@ const stoppedWithoutAResult: PlaybackOptions = {
       t: (at !== undefined && "t" in at ? at.t : 0) + 1,
       call: "interrupt",
     };
-    return [...lines.slice(0, begun + 1), interrupt, ...lines.slice(lines.findIndex(isTaskEnd))];
+    return [...lines.slice(0, begun + 1), interrupt];
   },
 };
 
@@ -513,28 +514,40 @@ describe("a background command in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a stop of a Turn that Claude Code gives no result for in time ends the Turn and leaves the command running, whose end still starts Claude Code's own Turn",
+    "a stop of a Turn that Claude Code gives no result for in time ends the Turn as interrupted at the stop's limit, and the process with it: the command closes as interrupted, and no further Turn follows",
     () =>
       Effect.gen(function* () {
-        const playback = replayRecording(recording, stoppedWithoutAResult);
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const playback = replayRecording(recording, silentAfterTheInterrupt);
+        const interrupted = yield* Deferred.make<void>();
+        const client = yield* connect(
+          yield* hostOn(yield* throwawayDataFolder, signallingInterrupt(playback, interrupted)),
+        );
         const sessionId = yield* startSession(client);
         yield* send(client, sessionId, startsTheCommand);
         yield* playUntil(client, sessionId, turnsEnded(1));
         yield* send(client, sessionId, meanwhile);
         yield* playUntil(client, sessionId, (held) => held.turns.length === 2);
         yield* client.StopTurn({ sessionId });
-        const stopped = yield* playUntil(client, sessionId, turnsEnded(2));
-        const atTheStop = playback.queries();
+        yield* Deferred.await(interrupted);
+        yield* TestClock.adjust(Duration.subtract(stopLimit, Duration.millis(1)));
+        const beforeTheLimit = yield* wholeOf(client, sessionId);
+        yield* TestClock.adjust(Duration.millis(1));
+        const held = yield* untilStill(
+          client,
+          sessionId,
+          (now) => turnsEnded(2)(now) && taskClosed(now),
+        );
+        const row = yield* rowOf(client, sessionId);
 
-        const held = yield* playUntil(client, sessionId, turnsEnded(3));
-
-        assert.strictEqual(stopped.turns[1]?.end?.reason, "interrupted");
-        assert.isNull(tasksIn(stopped)[0]?.closing);
-        assert.deepStrictEqual(atTheStop, { started: 1, ended: 0 });
-        assert.strictEqual(tasksIn(held)[0]?.closing, "completed");
-        assert.strictEqual(held.turns[2]?.end?.reason, "completed");
-        assert.isNotNull(held.turns[2]?.harnessStarted ?? null);
+        assert.isNull(beforeTheLimit.turns[1]?.end ?? null);
+        assert.strictEqual(held.turns[1]?.end?.reason, "interrupted");
+        assert.strictEqual(tasksIn(held)[0]?.closing, "interrupted");
+        assert.strictEqual(held.turns.length, 2);
+        assert.strictEqual(row?.state, "idle");
+        assert.deepStrictEqual(yield* queriesOnceEnded(client, playback, 1), {
+          started: 1,
+          ended: 1,
+        });
       }),
   );
 
@@ -569,14 +582,24 @@ describe("a background command in the Claude Code Harness Adapter", () => {
 });
 
 const stopped = "background-task-stopped";
-const [startsTwoAndWrites = "", writesNotes = "", writesAtLength = ""] = recordedMessages(stopped);
+const [startsTwoAndWrites = "", writesNotes = ""] = recordedMessages(stopped);
 
-// Claude Code's line at the end of each task the user stopped, in the order they started.
-const stoppedSummaries = readRecording(stopped).flatMap((entry) =>
-  "out" in entry && entry.out.type === "system" && entry.out.subtype === "task_notification"
-    ? [entry.out.summary]
-    : [],
-);
+/** Claude Code's line at the end of each task of the recording, in the recording's order. */
+const taskNotificationSummaries = (played: string) =>
+  readRecording(played).flatMap((entry) =>
+    "out" in entry && entry.out.type === "system" && entry.out.subtype === "task_notification"
+      ? [entry.out.summary]
+      : [],
+  );
+
+const stoppedSummaries = taskNotificationSummaries(stopped);
+
+// The recording of a Turn stopped while a subagent and a command it started run in the background,
+// and a message after it.
+const turnStopped = "background-turn-stopped";
+const [startsBothAndCounts = "", afterTheStop = ""] = recordedMessages(turnStopped);
+
+const turnStoppedSummaries = taskNotificationSummaries(turnStopped);
 
 const requestsIn = (held: Held, turnId: string | undefined) =>
   held.items.filter((item) => item.turnId === turnId && item.content._tag === "HarnessRequest");
@@ -606,14 +629,11 @@ const firstTurnOfTheStops = Effect.fnUntraced(function* (client: HostClient, ses
   return yield* allowingTheWrite(client, sessionId, 1);
 });
 
+/** Plays both Turns of the recording of the tasks the user stopped; the two commands run on. */
 const turnsOfTheStops = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* firstTurnOfTheStops(client, sessionId);
   yield* send(client, sessionId, writesNotes);
-  yield* allowingTheWrite(client, sessionId, 2);
-  yield* send(client, sessionId, writesAtLength);
-  yield* playUntil(client, sessionId, (held) => held.turns.length === 3);
-  yield* client.StopTurn({ sessionId });
-  return yield* playUntil(client, sessionId, turnsEnded(3));
+  return yield* allowingTheWrite(client, sessionId, 2);
 });
 
 /** Notes each message handed in as it is handed in, before the recording takes it. */
@@ -761,7 +781,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
 
         assert.strictEqual(saved.permissionMode, "fullAccess");
         assert.deepStrictEqual(noting.started, [
-          { permissionMode: "default", bypass: undefined, stopsOneByOne: true },
+          { permissionMode: "default", bypass: undefined, sparesTasks: undefined },
         ]);
         assert.strictEqual(requestsIn(first, first.turns[0]?.id).length, 1);
         assert.strictEqual(
@@ -778,22 +798,92 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
       }),
   );
 
-  it.effect("a stop of the Turn ends the Turn as interrupted and leaves the tasks running", () =>
-    Effect.gen(function* () {
-      const playback = replayRecording(stopped);
-      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
-      const sessionId = yield* startSession(client, stopped);
-      const held = yield* turnsOfTheStops(client, sessionId);
-      const row = yield* rowOf(client, sessionId);
+  it.effect(
+    "a Turn stopped while a subagent and a command run in the background ends as interrupted, and the stream with it: Claude Code's interrupt stops the subagent, the Turn's end closes the command as interrupted, and the stream's end ends the process, and the Session's row no longer says working",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(turnStopped);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client, turnStopped);
+        yield* send(client, sessionId, startsBothAndCounts);
+        const running = yield* playUntil(client, sessionId, (held) => tasksIn(held).length === 2);
+        const rowWhileItRuns = yield* rowOf(client, sessionId);
 
-      assert.strictEqual(held.turns[2]?.end?.reason, "interrupted");
-      assert.deepStrictEqual(
-        tasksIn(held).map((task) => task.closing),
-        [null, null],
-      );
-      assert.strictEqual(row?.state, "working");
-      assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
-    }),
+        yield* client.StopTurn({ sessionId });
+        const held = yield* playUntil(
+          client,
+          sessionId,
+          (now) => turnsEnded(1)(now) && tasksIn(now).every((task) => task.closing !== null),
+        );
+        const row = yield* rowOf(client, sessionId);
+
+        const [subagent, command] = tasksIn(held);
+        assert.deepStrictEqual(
+          tasksIn(running).map((task) => task.closing),
+          [null, null],
+        );
+        assert.strictEqual(rowWhileItRuns?.state, "working");
+        assert.strictEqual(held.turns[0]?.end?.reason, "interrupted");
+        assert.deepStrictEqual(
+          [subagent, command].map((task) =>
+            task?.content._tag === "BackgroundTask" ? [task.content.kind, task.closing] : [],
+          ),
+          [
+            ["subagent", "interrupted"],
+            ["command", "interrupted"],
+          ],
+        );
+        assert.strictEqual(
+          subagent?.content._tag === "BackgroundTask" && subagent.content.endLine,
+          turnStoppedSummaries[0],
+        );
+        assert.isNull(command?.content._tag === "BackgroundTask" ? command.content.endLine : "");
+        assert.strictEqual(row?.state, "idle");
+        assert.deepStrictEqual(yield* queriesOnceEnded(client, playback, 1), {
+          started: 1,
+          ended: 1,
+        });
+      }),
+  );
+
+  it.effect(
+    "the message after such a stop is answered on a new query that resumes the conversation, past Claude Code's results for the tasks that were cut",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(turnStopped);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client, turnStopped);
+        yield* send(client, sessionId, startsBothAndCounts);
+        yield* playUntil(client, sessionId, (held) => tasksIn(held).length === 2);
+        yield* client.StopTurn({ sessionId });
+        yield* playUntil(
+          client,
+          sessionId,
+          (now) => turnsEnded(1)(now) && tasksIn(now).every((task) => task.closing !== null),
+        );
+
+        const itemId = yield* send(client, sessionId, afterTheStop);
+        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        const [first, second] = held.turns;
+        assert.strictEqual(second?.end?.reason, "completed");
+        assert.strictEqual(second?.conversation.conversationId, first?.conversation.conversationId);
+        assert.isNotNull(second?.conversation.conversationId ?? null);
+        assert.deepStrictEqual(
+          userMessagesOf(held, second?.id).map((item) => [item.id, item.closing]),
+          [[itemId, "completed"]],
+        );
+        assert.strictEqual(answerOf(held, second?.id), "next");
+        assert.isNull(second?.harnessStarted ?? null);
+        assert.deepStrictEqual(
+          tasksIn(held).map((task) => [task.turnId === first?.id, task.closing]),
+          [
+            [true, "interrupted"],
+            [true, "interrupted"],
+          ],
+        );
+        assert.deepStrictEqual(playback.queries(), { started: 2, ended: 1 });
+      }),
   );
 
   it.effect(
@@ -824,7 +914,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "Stop all closes every open task as interrupted, and the process stays past the wait for Claude Code's own Turn and ends at the idle time",
+    "Stop all closes every open task as interrupted, and the process stays past the notice wait and ends at the idle time",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(stopped);

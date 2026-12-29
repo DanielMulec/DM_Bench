@@ -15,6 +15,7 @@ import {
   presentsAPlanTakenLate,
   send,
   untilEnded,
+  untilSeen,
   untilTurns,
   warmAdapterFixture,
   wholeOf,
@@ -148,6 +149,38 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
           ["fullAccess", "fullAccess"],
         );
         assert.strictEqual(fixture.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a report that the Harness took the mode of a plan approved in the running Turn, once the user stopped that Turn and before it ended, leaves its mode not known",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, presentsAPlanTakenLate);
+        yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === latePlanRequestId && item.closing === null),
+        );
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        yield* client.AnswerRequest({
+          sessionId,
+          itemId: latePlanRequestId,
+          answer: new Approve({}),
+        });
+        yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
+        );
+
+        fixture.holdTheStop();
+        yield* client.StopTurn({ sessionId });
+        yield* untilSeen(client, () => fixture.seen.inputs.includes("StopTurn"));
+        yield* Queue.offerAll(fixture.control, ["takesAskForApproval", "stopEnds"]);
+        const whole = yield* untilEnded(client, sessionId, 1);
+
+        assert.strictEqual(whole.turns[0]?.end?.reason, "interrupted");
+        assert.isNull(whole.turns[0]?.permissionMode);
       }),
   );
 

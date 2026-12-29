@@ -65,6 +65,7 @@ const lookedAtLines = new Set([
   "titleCall",
   "titleOut",
   "named",
+  "renamed",
 ]);
 
 // The field that names a line's kind: every field but its time and an ask's answer.

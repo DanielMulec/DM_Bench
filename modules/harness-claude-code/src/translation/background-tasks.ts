@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport, SubagentOfItem } from "@dm-bench/core/host";
+import type { HarnessReport } from "@dm-bench/core/host";
 import { BackgroundTask } from "@dm-bench/core/shapes";
 import type { BackgroundTaskKind, ItemClosing, SessionItemId } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
@@ -128,7 +128,6 @@ export class BackgroundTasks {
   readonly #toolCalls: ToolCalls;
   readonly #now: () => number;
   readonly #seen = new Map<string, SeenTask>();
-  readonly #subagentsInBackground = new Set<SessionItemId>();
   readonly #runs = new Map<string, SessionItemId>();
   readonly #ambient = new Set<string>();
   #live: ReadonlySet<string> = new Set();
@@ -150,22 +149,6 @@ export class BackgroundTasks {
   /** Claude Code's id of the task in the background reported under `id`, while it runs. */
   taskIdOf(id: SessionItemId): string | undefined {
     return [...this.#seen].find(([, seen]) => seen.id === id && seen.background)?.[0];
-  }
-
-  /**
-   * Whether a subagent in the background made what Claude Code reported of `subagent`, also
-   * through a subagent of its own.
-   */
-  inBackground(subagent: SubagentOfItem | null): boolean {
-    const passed = new Set<SessionItemId>();
-    for (let at = subagent; at !== null && at !== undefined && !passed.has(at.id);) {
-      if (this.#subagentsInBackground.has(at.id)) {
-        return true;
-      }
-      passed.add(at.id);
-      at = this.#toolCalls.subagentOfCall(at.id) ?? null;
-    }
-    return false;
   }
 
   /** The Background Task of the run of a task of Claude Code's, by Claude Code's id of the run. */
@@ -281,10 +264,6 @@ export class BackgroundTasks {
 
   #reported(taskId: string, closing: ItemClosing | null): ReadonlyArray<HarnessReport> {
     const seen = this.#seen.get(taskId);
-    const call = seen?.content.kind === "subagent" ? seen.content.toolCall : null;
-    if (seen?.background === true && call !== null) {
-      this.#subagentsInBackground.add(call);
-    }
     return seen?.background === true
       ? [itemReported(seen.id, taskId, null, seen.content, closing)]
       : [];

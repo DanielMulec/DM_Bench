@@ -23,11 +23,13 @@ import {
   settingsOf,
   startSession,
   throwawayDataFolder,
+  taskClosings,
   taskOpen,
   turnsEnded,
   untilCommandListed,
   untilDeclared,
   wholeOf,
+  untilStill,
 } from "./test-support/next-message.ts";
 
 const backgroundCommand = "background-command-finished";
@@ -329,7 +331,7 @@ describe("a change of what a Session is set to while a Background Task is open, 
   }
 
   it.effect(
-    "a Model still being set when its Turn was stopped, on a stream a Background Task keeps, is no Default: Default picked then refuses the next message with its reason",
+    "a Model still being set when its Turn was stopped, on a stream a Background Task holds, ends as interrupted, which closes the task as interrupted and ends that stream: Default picked then starts the next Turn on a new query with no Model",
     () =>
       Effect.gen(function* () {
         const played = noting(
@@ -340,7 +342,8 @@ describe("a change of what a Session is set to while a Background Task is open, 
             answersInterruptWith: firstResultOf(backgroundCommand),
           },
         );
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+        const { resumed, resumedWith, sdk } = resumedOnSecondTurn(played.sdk);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, sdk));
         const sessionId = yield* startSession(client, backgroundCommand);
         yield* untilDeclared(client, sessionId);
         yield* send(client, sessionId, startsTheCommand);
@@ -350,22 +353,27 @@ describe("a change of what a Session is set to while a Background Task is open, 
         yield* send(client, sessionId, meanwhile);
         yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
         yield* client.StopTurn({ sessionId });
-        const stopped = yield* playUntil(client, sessionId, turnsEnded(2));
-        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
-        const itemId = SessionItemId.make(randomUUID());
-        const refused = yield* Effect.flip(
-          client.SendMessage({ sessionId, itemId, text: meanwhile }),
+        const stopped = yield* playUntil(
+          client,
+          sessionId,
+          (whole) => turnsEnded(2)(whole) && !taskOpen(whole),
         );
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
+        yield* send(client, sessionId, rememberedWord);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
 
         assert.strictEqual(stopped.turns[1]?.end?.reason, "interrupted");
-        assert.isTrue(taskOpen(stopped));
-        assert.strictEqual(
-          refused._tag === "SendRefused" && refused.reason,
-          "backgroundTasksRunning",
-        );
+        assert.deepStrictEqual(taskClosings(stopped), ["interrupted"]);
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 1 });
         assert.deepStrictEqual(played.handedIn, [startsTheCommand]);
         assert.deepStrictEqual(played.settingsSet, [{ setModel: "sonnet" }]);
-        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(resumed.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(
+          resumedWith.map(({ model }) => model),
+          [undefined],
+        );
+        assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
 
@@ -399,7 +407,7 @@ describe("a change of what a Session is set to while a Background Task is open, 
   );
 
   it.effect(
-    "a stopped Turn whose Model gives up only after the next Turn was taken leaves that Turn's message unread: when the query ends, it goes once to a new query",
+    "a stopped Turn whose Model never gives up, on a stream a Background Task holds, ends with that stream: the next Turn, with another Model, runs on a new query, and nothing more reaches the old one",
     () =>
       Effect.gen(function* () {
         const played = noting(
@@ -421,14 +429,15 @@ describe("a change of what a Session is set to while a Background Task is open, 
         yield* send(client, sessionId, meanwhile);
         yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
         yield* client.StopTurn({ sessionId });
-        yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* playUntil(client, sessionId, (now) => turnsEnded(2)(now) && !taskOpen(now));
+        yield* untilStill(client, sessionId, () => played.queries().ended === 1);
+        const atTheEnd = played.queries();
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "opus" } });
         const next = yield* send(client, sessionId, rememberedWord);
-        yield* playUntil(client, sessionId, () => played.settingsSet.length === 2);
-        yield* played.endQuery();
         const whole = yield* playUntil(client, sessionId, turnsEnded(3));
 
-        assert.deepStrictEqual(played.settingsSet, [{ setModel: "sonnet" }, { setModel: "opus" }]);
+        assert.deepStrictEqual(atTheEnd, { started: 1, ended: 1 });
+        assert.deepStrictEqual(played.settingsSet, [{ setModel: "sonnet" }]);
         assert.deepStrictEqual(played.handedIn, [startsTheCommand]);
         assert.deepStrictEqual(resumed.queries(), { started: 1, ended: 0 });
         assert.deepStrictEqual(

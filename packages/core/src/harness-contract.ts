@@ -105,9 +105,9 @@ export interface HarnessAnswer {
 }
 
 /**
- * The user stopped the Turn that runs on the stream, or the Host's stop stops it. The Harness
- * ends it as interrupted and keeps in its Harness Conversation that its work was stopped; what
- * the Turn did so far stays, and so do the Background Tasks it started.
+ * The user stopped the Turn, or the Host's stop stops it: the Harness ends it as interrupted, keeping
+ * in its conversation that its work was stopped. On the user's stop DM Bench ends the stream, held or
+ * not, and closes its Background Tasks as interrupted; the Host's next start closes them as cancelled.
  */
 interface StopTurn {
   readonly _tag: "StopTurn";
@@ -115,7 +115,7 @@ interface StopTurn {
 
 /**
  * The user answered an open Harness Request with an answer it offers: of the running Turn, or of a
- * Background Task's subagent, which a stop of the Turn leaves open. An approved plan goes on in
+ * Background Task's subagent; none after the user's stop. An approved plan goes on in
  * `permissionMode` out of plan mode (`PermissionModeTaken`); the request is reported closed.
  */
 interface AnswerRequest {
@@ -279,8 +279,8 @@ interface SlashCommandsChanged {
 
 /**
  * Whether work runs on the stream that its end would kill, as a Background Task. A stream is not
- * held until its Harness Adapter says so. DM Bench never ends a held stream for being idle, and a
- * stream whose Turn the user stopped ends with that Turn only while it is not held.
+ * held until its Harness Adapter says so. DM Bench never ends a held stream for being idle; a
+ * stream whose Turn the user stopped ends with that Turn, held or not.
  */
 interface StreamHeld {
   readonly _tag: "StreamHeld";

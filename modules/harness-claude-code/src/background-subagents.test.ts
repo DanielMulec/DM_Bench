@@ -12,11 +12,22 @@ import type {
 } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, FileSystem, Option, Queue, Redacted, Scope, Stream } from "effect";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Option,
+  Queue,
+  Redacted,
+  Scope,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import { claudeCodeAdapter } from "./host.ts";
+import { claudeCodeAdapter, stopLimit } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import {
   readRecording,
@@ -27,6 +38,7 @@ import {
 import type { Playback, PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { signallingInterrupt, untilStill } from "./test-support/next-message.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -225,7 +237,7 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
   );
 
   it.effect(
-    "Stop on another request stops the running Turn and no task; Stop on the request its subagent opens stops that task and no Turn",
+    "Stop on the request its subagent opens while no Turn runs stops that task alone: the request and the task close as interrupted, Claude Code's own Turn for it follows, and the process stays",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(askingStopped);
@@ -234,12 +246,11 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         yield* sendTheFirst(client, sessionId, askingStopped);
         const asked = yield* playUntil(client, sessionId, (now) => openRequest(now) !== undefined);
         const mainAgents = present(openRequest(asked));
-        yield* client.StopTurn({ sessionId });
-        const turnStopped = yield* playUntil(client, sessionId, turnsEnded(1));
+        yield* client.AnswerRequest({ sessionId, itemId: mainAgents.id, answer: new Allow({}) });
         const subagentAsked = yield* playUntil(
           client,
           sessionId,
-          (now) => openRequest(now) !== undefined,
+          (now) => turnsEnded(1)(now) && openRequest(now) !== undefined,
         );
         const subagents = present(openRequest(subagentAsked));
         const task = present(tasksIn(subagentAsked)[0]);
@@ -247,17 +258,17 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         const held = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.isNull(mainAgents.subagent);
-        assert.strictEqual(turnStopped.turns[0]?.end?.reason, "interrupted");
-        assert.isNull(present(tasksIn(turnStopped)[0]).closing);
+        assert.strictEqual(subagentAsked.turns[0]?.end?.reason, "completed");
         assert.strictEqual(subagents.subagent?.id, taskOf(task).toolCall);
-        assert.strictEqual(subagents.turnId, turnStopped.turns[0]?.id);
+        assert.strictEqual(subagents.turnId, subagentAsked.turns[0]?.id);
         assert.strictEqual(subagentAsked.turns.length, 1);
         const closings = new Map(requestsIn(held).map((item) => [item.id, item.closing]));
-        assert.strictEqual(closings.get(mainAgents.id), "interrupted");
+        assert.strictEqual(closings.get(mainAgents.id), "completed");
         assert.strictEqual(closings.get(subagents.id), "interrupted");
         assert.strictEqual(present(tasksIn(held)[0]).closing, "interrupted");
-        assert.strictEqual(held.turns[0]?.end?.reason, "interrupted");
         assert.deepStrictEqual(held.turns[1]?.harnessStarted?.task, task.id);
+        assert.strictEqual(held.turns[1]?.end?.reason, "completed");
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
   );
 
@@ -375,12 +386,16 @@ const upToTheLastTaskLeaving: PlaybackOptions = {
 
 describe("a watch, a workflow run and commands in the background in the Claude Code Harness Adapter", () => {
   it.effect(
-    "when the last task left while Claude Code's own Turn ran and that Turn ends at the stop's limit, the process stays past the wait for a next Turn and ends at the idle time",
+    "when the last task left while Claude Code's own Turn ran, a stop of that Turn that ends at the stop's limit ends the process with it",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(watchAndCommands, upToTheLastTaskLeaving);
+        const interrupted = yield* Deferred.make<void>();
         const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, silentAfterTheLastTaskLeft(playback)),
+          yield* hostOn(
+            yield* throwawayDataFolder,
+            signallingInterrupt(silentAfterTheLastTaskLeft(playback), interrupted),
+          ),
         );
         const sessionId = yield* startSession(client, watchAndCommands);
         yield* sendTheFirst(client, sessionId, watchAndCommands);
@@ -390,18 +405,16 @@ describe("a watch, a workflow run and commands in the background in the Claude C
           (now) => now.turns.length === 3 && tasksIn(now).every((task) => task.closing !== null),
         );
         yield* client.StopTurn({ sessionId });
-        const stopped = yield* playUntil(client, sessionId, turnsEnded(3));
-        const atTheStop = playback.queries();
-        yield* TestClock.adjust("11 seconds");
-        yield* client.DescribeHost();
-        const afterTheWait = playback.queries();
-        yield* TestClock.adjust("35 minutes");
+        yield* Deferred.await(interrupted);
+        yield* TestClock.adjust(Duration.subtract(stopLimit, Duration.millis(1)));
+        const beforeTheLimit = yield* wholeOf(client, sessionId);
+        yield* TestClock.adjust(Duration.millis(1));
+        const stopped = yield* untilStill(client, sessionId, turnsEnded(3));
         const queries = yield* queriesOnceEnded(client, playback, 1);
 
         assert.isNull(running.turns[2]?.end ?? null);
+        assert.isNull(beforeTheLimit.turns[2]?.end ?? null);
         assert.strictEqual(stopped.turns[2]?.end?.reason, "interrupted");
-        assert.deepStrictEqual(atTheStop, { started: 1, ended: 0 });
-        assert.deepStrictEqual(afterTheWait, { started: 1, ended: 0 });
         assert.deepStrictEqual(queries, { started: 1, ended: 1 });
       }),
   );
@@ -552,6 +565,84 @@ describe("a watch, a workflow run and commands in the background in the Claude C
           [null, present(tasksIn(started)[0]).id],
         );
         assert.deepStrictEqual(queries, { started: 1, ended: 0 });
+      }),
+  );
+
+  it.effect(
+    "a Turn stopped while a subagent, a watch and a workflow run it started are open ends each as interrupted with the stream, and the Session's row no longer says working",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(eachKindStopped);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client, eachKindStopped);
+        yield* sendTheFirst(client, sessionId, eachKindStopped);
+        const running = yield* playUntil(client, sessionId, (now) => tasksIn(now).length === 3);
+
+        yield* client.StopTurn({ sessionId });
+        const held = yield* playUntil(
+          client,
+          sessionId,
+          (now) => turnsEnded(1)(now) && tasksIn(now).every((task) => task.closing !== null),
+        );
+        const row = yield* rowOf(client, sessionId);
+
+        assert.isNull(running.turns[0]?.end ?? null);
+        assert.strictEqual(held.turns[0]?.end?.reason, "interrupted");
+        assert.deepStrictEqual(
+          tasksIn(held).map((task) => [taskOf(task).kind, task.closing]),
+          [
+            ["subagent", "interrupted"],
+            ["watch", "interrupted"],
+            ["workflowRun", "interrupted"],
+          ],
+        );
+        assert.strictEqual(row?.state, "idle");
+        assert.deepStrictEqual(yield* queriesOnceEnded(client, playback, 1), {
+          started: 1,
+          ended: 1,
+        });
+      }),
+  );
+
+  it.effect(
+    "a Turn Claude Code started by itself, stopped while a watch and a workflow run are still open, ends them as interrupted with the stream",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(eachKindStopped);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client, eachKindStopped);
+        yield* sendTheFirst(client, sessionId, eachKindStopped);
+        const started = yield* playUntil(client, sessionId, turnsEnded(1));
+        const subagent = present(tasksIn(started)[0]);
+        yield* client.StopBackgroundTask({ sessionId, itemId: subagent.id });
+        const ownTurn = yield* playUntil(client, sessionId, (now) => now.turns.length === 2);
+
+        yield* client.StopTurn({ sessionId });
+        const held = yield* playUntil(
+          client,
+          sessionId,
+          (now) => turnsEnded(2)(now) && tasksIn(now).every((task) => task.closing !== null),
+        );
+
+        assert.deepStrictEqual(ownTurn.turns[1]?.harnessStarted?.task, subagent.id);
+        assert.deepStrictEqual(
+          tasksIn(ownTurn).map((task) => task.closing),
+          ["interrupted", null, null],
+        );
+        assert.strictEqual(held.turns[1]?.end?.reason, "interrupted");
+        assert.deepStrictEqual(
+          tasksIn(held).map((task) => [taskOf(task).kind, task.closing]),
+          [
+            ["subagent", "interrupted"],
+            ["watch", "interrupted"],
+            ["workflowRun", "interrupted"],
+          ],
+        );
+        assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
+        assert.deepStrictEqual(yield* queriesOnceEnded(client, playback, 1), {
+          started: 1,
+          ended: 1,
+        });
       }),
   );
 });

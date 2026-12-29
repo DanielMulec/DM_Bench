@@ -33,7 +33,6 @@ const askedAsTheToolCallIsRead = async (
       toolCallRead: () => read.promise,
       requestOpened: (ask) => translation.requestOpened(ask),
       requestClosed: (toolUseId, answer) => translation.requestClosed(toolUseId, answer),
-      inBackground: () => false,
     },
     waiting,
     (report) => reports.push(report),
@@ -65,7 +64,28 @@ describe("an ask that is given up as its Harness Request would open", () => {
 });
 
 describe("the answers a stream's Harness Requests take", () => {
-  it("are taken again once a next Turn starts after the user's stop, and never after the stream's end", async () => {
+  it("are taken while the request waits, and never after the stream's end", async () => {
+    const waiting = new WaitingRequests();
+    const abort = new AbortController();
+    const id = SessionItemId.make("a-request");
+    const later = SessionItemId.make("a-later-request");
+    const answered = waiting.wait(id, () => true, abort.signal);
+
+    const whileItWaits = waiting.takes(id, new Allow({}));
+    waiting.answer(id, new Allow({}));
+    const left = waiting.wait(later, () => true, abort.signal);
+    waiting.abandonAll();
+    const askedAfterTheEnd = waiting.wait(id, () => true, abort.signal);
+
+    assert.isTrue(whileItWaits);
+    assert.deepStrictEqual(await answered, new Allow({}));
+    assert.isNull(await left);
+    assert.isNull(await askedAfterTheEnd);
+    assert.isFalse(waiting.takes(later, new Allow({})));
+    assert.isFalse(waiting.takes(id, new Allow({})));
+  });
+
+  it("are not taken once the Turn was stopped, also by a request that still waits", async () => {
     const waiting = new WaitingRequests();
     const abort = new AbortController();
     const id = SessionItemId.make("a-request");
@@ -73,15 +93,10 @@ describe("the answers a stream's Harness Requests take", () => {
 
     waiting.stopAnswering();
     const afterTheStop = waiting.takes(id, new Allow({}));
-    waiting.answerAgain();
-    const inTheNextTurn = waiting.takes(id, new Allow({}));
     waiting.answer(id, new Allow({}));
+    waiting.abandonAll();
 
     assert.isFalse(afterTheStop);
-    assert.isTrue(inTheNextTurn);
-    assert.deepStrictEqual(await answered, new Allow({}));
-    waiting.abandonAll();
-    waiting.answerAgain();
-    assert.isFalse(waiting.takes(id, new Allow({})));
+    assert.isNull(await answered);
   });
 });

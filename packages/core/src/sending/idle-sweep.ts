@@ -1,7 +1,8 @@
 import { Cause, Clock, Duration, Effect, Option } from "effect";
 
 import type { IdleTime } from "../shapes.ts";
-import { endStream, turnRuns } from "./open-streams.ts";
+import { turnRuns } from "./open-streams.ts";
+import { endStream } from "./stream-stops.ts";
 import type { OpenStream } from "./open-streams.ts";
 import type { SendingState } from "./state.ts";
 

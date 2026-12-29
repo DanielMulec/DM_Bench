@@ -157,8 +157,6 @@ export interface TurnControls {
   readonly opened: (running: AgentQuery) => void;
   /** Times the wait numbered `wait` for the Turn a task's notice opens, as it begins. */
   readonly timeWait: (wait: number) => Effect.Effect<void>;
-  /** What follows when Claude Code starts a Turn by itself. */
-  readonly harnessTurnBegan: () => void;
   /** Takes the mode Claude Code says it is in, as a turn starts and when it changes. */
   readonly modeSeen: (mode: ReportedMode) => void;
   /** Takes each message Claude Code delivers, as it is read. */
@@ -178,18 +176,7 @@ const claudeCodeQuery = (
   start: TurnStart,
   read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  {
-    canUseTool,
-    harnessTurnBegan,
-    modeSeen,
-    opened,
-    seen,
-    started,
-    startedOn,
-    stops,
-    timeWait,
-    unread,
-  }: TurnControls,
+  { canUseTool, modeSeen, opened, seen, started, startedOn, stops, timeWait, unread }: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
   onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> =>
@@ -204,9 +191,6 @@ const claudeCodeQuery = (
           ...pickedOptions(start.picks),
           canUseTool,
           settingSources: ["user", "project", "local"],
-          // An interrupt spares the background tasks only when Claude Code is told that DM Bench
-          // stops each task itself (Agent SDK 0.3.357, `perTaskStopAffordance`; #63).
-          perTaskStopAffordance: true,
           includePartialMessages: true,
           // A subagent's text and thinking arrive only with `forwardSubagentText`; its tool calls
           // and their results arrive without it (#39).
@@ -261,9 +245,6 @@ const claudeCodeQuery = (
         }),
         Stream.flatMap((message) => {
           const read = translation.read(message);
-          if (read.some((report) => report._tag === "TurnStarted")) {
-            harnessTurnBegan();
-          }
           const reports = declaring(
             message,
             withTitleRead(sdk, start, translation.takeTitleToRead(), read),

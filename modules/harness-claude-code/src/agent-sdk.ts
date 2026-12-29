@@ -261,7 +261,10 @@ const settingFailed = (cause: unknown) =>
     : failed(cause);
 
 // The Agent SDK signals Claude Code's process about two seconds after its query closes (#40).
-const processGrace = Duration.seconds(5);
+export const processGrace = Duration.seconds(5);
+
+/** How long the end of a process group just killed is waited for. */
+export const afterTheKill = Duration.seconds(1);
 
 const stderrCharactersKept = 4000;
 
@@ -316,7 +319,7 @@ const claudeProcess = () => {
   const awaitEnd = Effect.flatMap(Effect.timeoutOption(ended, processGrace), (done) =>
     Option.isSome(done)
       ? killGroup
-      : Effect.andThen(killGroup, Effect.timeoutOption(ended, Duration.seconds(1))),
+      : Effect.andThen(killGroup, Effect.timeoutOption(ended, afterTheKill)),
   ).pipe(Effect.asVoid);
   return { start, awaitEnd, stderr: () => stderr.trim() };
 };

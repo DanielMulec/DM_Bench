@@ -3,7 +3,7 @@
  * into it, is saved into the Session Record. Streamed text is saved when its stream asks (ADR 0022)
  * and once more when its Session Item closes; each save is one numbered change.
  */
-import { Clock, Effect, Exit, Option, Semaphore } from "effect";
+import { Clock, Effect, Exit, Option, Predicate, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { ItemReported, TurnReport } from "./harness-contract.ts";
@@ -17,7 +17,12 @@ import type {
   TurnWrite,
 } from "./session-records/changes.ts";
 import { HarnessStarted, TurnSnapshots, TurnUsage } from "./shapes.ts";
-import { isTask, isUntakenBut, isWorkOfSubagentStartedBy, toolCallOfTask } from "./turn-items.ts";
+import {
+  isTaskOrItsWork,
+  isUntakenBut,
+  isWorkOfSubagentStartedBy,
+  toolCallOfTask,
+} from "./turn-items.ts";
 import type {
   ItemClosing,
   PermissionMode,
@@ -27,6 +32,9 @@ import type {
   TurnEndReason,
   TurnId,
 } from "./shapes.ts";
+
+/** How DM Bench closes a Background Task left open: interrupted by the user's stop, else cancelled. */
+export type TaskClosing = Extract<ItemClosing, "interrupted" | "cancelled">;
 
 export interface TurnToRecord {
   readonly sessionId: SessionId;
@@ -112,11 +120,11 @@ export interface StartedTurn {
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
   /**
-   * Closes the Turn's Background Tasks that are still open as cancelled, with their subagents'
-   * Session Items still open, and saves them, as when the stream they ran on has ended. A Turn's
-   * end leaves them open.
+   * Closes the Turn's Background Tasks still open as `closing` says, with their subagents' Session
+   * Items still open, and saves them, as when a Turn the user stopped on their stream ends, or that
+   * stream does; tasks closed already stay as they are. A Turn's own end leaves them open.
    */
-  readonly closeTasks: Effect.Effect<void>;
+  readonly closeTasks: (closing: TaskClosing) => Effect.Effect<void>;
   /**
    * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
    * done within the first Snapshot's limit, before the message is handed to the Harness; once only,
@@ -210,11 +218,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
 
   const closeTurn = (ending: TurnEnding, at: number) => {
-    const tasksGoOn = openTaskCalls();
-    closeOpen(
-      "interrupted",
-      (item) => !isTask(item) && !isWorkOfSubagentStartedBy(tasksGoOn, item, items),
-    );
+    closeOpen("interrupted", Predicate.not(isTaskOrItsWork(openTaskCalls(), items)));
     turn = {
       ...turn,
       end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
@@ -446,13 +450,13 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     }),
   );
 
-  const closeTasks = saving.withPermit(
-    Effect.suspend(() => {
-      const cut = openTaskCalls();
-      closeOpen("cancelled", (item) => isTask(item) || isWorkOfSubagentStartedBy(cut, item, items));
-      return saveChanged;
-    }),
-  );
+  const closeTasks = (closing: TaskClosing) =>
+    saving.withPermit(
+      Effect.andThen(
+        Effect.sync(() => closeOpen(closing, isTaskOrItsWork(openTaskCalls(), items))),
+        saveChanged,
+      ),
+    );
 
   const stopForHost = (handTheStop: Effect.Effect<void>) =>
     saving.withPermit(

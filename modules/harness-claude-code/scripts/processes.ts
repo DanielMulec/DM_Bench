@@ -82,11 +82,14 @@ export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string>
 
 const processesEndWithin = Duration.seconds(15);
 
+/** How often `awaitGone` looks whether the processes are gone. */
+export const goneLookedForEvery = Duration.millis(200);
+
 /** Waits until none of the processes is left, or the time is up; those still left. */
 export const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
   const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(processesEndWithin);
   while (stillRunning(seen).length > 0 && (yield* Clock.currentTimeMillis) < until) {
-    yield* Effect.sleep("200 millis");
+    yield* Effect.sleep(goneLookedForEvery);
   }
   return stillRunning(seen);
 });

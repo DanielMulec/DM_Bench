@@ -122,6 +122,8 @@ export interface JourneyResult {
   readonly runningWhenStopped: ReadonlyArray<string>;
   /** Of those, the ones that still ran a while after the Turn had ended. */
   readonly leftAfterTurnStop: ReadonlyArray<string>;
+  /** How many milliseconds after the stop none of those ran any more; null while some did. */
+  readonly goneAfterTheStopMillis: number | null;
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<string>;
   /**

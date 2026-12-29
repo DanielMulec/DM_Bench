@@ -17,7 +17,7 @@ export const approvesPlan = (report: ItemReported): boolean =>
 export const isUntakenBut = (kept: ReadonlySet<SessionItemId>) => (item: ItemWrite) =>
   item.content._tag === "UserMessage" && item.closing === null && !kept.has(item.id);
 
-export const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
+const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
 
 export const toolCallOfTask = (item: ItemWrite): SessionItemId | null =>
   item.content._tag === "BackgroundTask" ? item.content.toolCall : null;
@@ -40,3 +40,9 @@ export const isWorkOfSubagentStartedBy = (
   }
   return false;
 };
+
+/** Whether a Session Item is a Background Task, or work of a subagent one of `calls` started. */
+export const isTaskOrItsWork =
+  (calls: ReadonlySet<SessionItemId>, items: ReadonlyMap<SessionItemId, ItemWrite>) =>
+  (item: ItemWrite): boolean =>
+    isTask(item) || isWorkOfSubagentStartedBy(calls, item, items);

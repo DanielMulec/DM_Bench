@@ -19,8 +19,8 @@ const withdrawnMessage = "The request was withdrawn before the user answered.";
 
 /**
  * The Harness Requests of a stream that wait for the user's answer, by their Session Item's id.
- * None takes an answer once Claude Code gave up its wait or the stream ended, nor after the user's
- * stop until a next Turn, apart from a background subagent's, which the stop leaves running.
+ * None takes an answer once Claude Code gave up its wait, the Turn was stopped or the stream ended;
+ * an answer the Core took before the stop may still be on its way (#95).
  */
 export class WaitingRequests {
   readonly #waiting = new Map<
@@ -28,23 +28,20 @@ export class WaitingRequests {
     {
       readonly offers: (answer: RequestAnswer) => boolean;
       readonly settle: (answer: RequestAnswer | null) => void;
-      readonly inBackground: () => boolean;
     }
   >();
   readonly #ended = Promise.withResolvers<void>();
-  #answerable = true;
   #over = false;
+  #stopped = false;
 
   /**
-   * The user's answer, one the request offers, or null when Claude Code no longer waits for one;
-   * `inBackground` tells whether a subagent in the background asked, as it stands when an answer
-   * comes. A second wait under the same id gives up the first.
+   * The user's answer, one the request offers, or null when Claude Code no longer waits for one.
+   * A second wait under the same id gives up the first.
    */
   wait(
     id: SessionItemId,
     offers: (answer: RequestAnswer) => boolean,
     signal: AbortSignal,
-    inBackground: () => boolean = () => false,
   ): Promise<RequestAnswer | null> {
     const { promise, resolve } = Promise.withResolvers<RequestAnswer | null>();
     this.#waiting.get(id)?.settle(null);
@@ -61,7 +58,7 @@ export class WaitingRequests {
       return promise;
     }
     signal.addEventListener("abort", onAbort, { once: true });
-    this.#waiting.set(id, { offers, settle, inBackground });
+    this.#waiting.set(id, { offers, settle });
     return promise;
   }
 
@@ -90,11 +87,7 @@ export class WaitingRequests {
 
   /** Whether the request waits and takes the answer, which it offers. */
   takes(id: SessionItemId, answer: RequestAnswer): boolean {
-    const waiting = this.#waiting.get(id);
-    return (
-      (this.#answerable || (waiting?.inBackground() === true && !this.#over)) &&
-      waiting?.offers(answer) === true
-    );
+    return !this.#stopped && this.#waiting.get(id)?.offers(answer) === true;
   }
 
   /** Hands the user's answer to the request; an answer it does not take is passed over. */
@@ -104,23 +97,14 @@ export class WaitingRequests {
     }
   }
 
-  /**
-   * Takes no answer from now on, apart from one of a subagent in the background, as when the
-   * user stopped the Turn.
-   */
+  /** Takes no answer from now on, as once the Turn was stopped, with which its stream ends. */
   stopAnswering(): void {
-    this.#answerable = false;
-  }
-
-  /** Takes answers again, as a next Turn starts on the stream, unless the stream has ended. */
-  answerAgain(): void {
-    this.#answerable = !this.#over;
+    this.#stopped = true;
   }
 
   /** Ends every wait, as the Turn ends. */
   abandonAll(): void {
     this.#over = true;
-    this.#answerable = false;
     this.#ended.resolve();
     for (const { settle } of this.#waiting.values()) {
       settle(null);
@@ -166,10 +150,7 @@ const resultOf = (
  */
 export const answerRequests =
   (
-    translation: Pick<
-      Translation,
-      "toolCallRead" | "requestOpened" | "requestClosed" | "inBackground"
-    >,
+    translation: Pick<Translation, "toolCallRead" | "requestOpened" | "requestClosed">,
     waiting: WaitingRequests,
     report: (report: HarnessReport) => void,
   ): CanUseTool =>
@@ -191,7 +172,6 @@ export const answerRequests =
       opened.item.id,
       (given) => takesKindOf(opened.request, given),
       signal,
-      () => translation.inBackground(opened.item.subagent),
     );
     report(opened.item);
     const answer = await waited;
