@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { connectToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import { coreMigrations } from "./database/migrations.ts";
-import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
+import type { HarnessReport, StreamInput, TurnSettings, TurnStart } from "./harness-contract.ts";
 import { databaseFileName, startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import {
@@ -186,7 +186,7 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
           ],
           ends: false,
         };
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
       task = SessionItemId.make(randomUUID());
       second = SessionItemId.make(randomUUID());
@@ -204,6 +204,31 @@ const taskingHarness = Effect.fnUntraced(function* (capabilities: ReadonlyArray<
         Stream.ensuring(Effect.sync(() => noted.push("ended"))),
       );
     });
+  // Like Claude Code's process, its stream takes a next Turn with the Permission Mode and picks its
+  // last Turn ran with, whatever Plan is.
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
+    let ranWith = start.permissionMode;
+    return {
+      reports: reportsOf(
+        start,
+        inputs.pipe(
+          Stream.tap((input) =>
+            Effect.sync(() => {
+              if (input._tag === "StartTurn") {
+                ranWith = input.permissionMode;
+              }
+            }),
+          ),
+        ),
+      ),
+      takesTurn: (next: TurnSettings) =>
+        Effect.sync(
+          () =>
+            next.permissionMode === ranWith &&
+            JSON.stringify(next.picks) === JSON.stringify(start.picks),
+        ),
+    };
+  };
   return {
     noted,
     startedIn,
@@ -495,7 +520,7 @@ describe("Background Tasks behind the Host's connection", () => {
   );
 
   it.effect(
-    "while a Background Task is open, a change of the Model or the thinking level is refused with its reason and a change of the Permission Mode and Plan is taken, carried by the next Turn on the same stream; once the last task ended, the Harness Options change",
+    "while a Background Task is open, a change of the Model, the thinking level and the Permission Mode is saved and ends no stream; a message the stream cannot take then is refused with its reason, is not saved, and no stream is started or ended; once the task was stopped, the same message is answered on a new stream",
     () =>
       Effect.gen(function* () {
         const harness = yield* taskingHarness(withTasks);
@@ -504,43 +529,66 @@ describe("Background Tasks behind the Host's connection", () => {
         yield* send(client, sessionId, startsACommand);
         yield* until(client, sessionId, ended(1));
 
-        const refused = yield* Effect.flip(
-          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } }),
-        );
-        const thinkingRefused = yield* Effect.flip(
-          client.ChangeSessionSettings({ sessionId, picks: { [thinkingLevelOption]: null } }),
-        );
-        yield* client.ChangeSessionSettings({
-          sessionId,
-          permissionMode: "askForApproval",
-          plan: true,
-        });
-        yield* send(client, sessionId, "Go on.");
-        yield* until(client, sessionId, ended(2));
-        const startedIn = [...harness.startedIn];
-        yield* client.StopAllBackgroundTasks({ sessionId });
-        yield* until(client, sessionId, (held) => taskOf(held)?.closing !== null);
-        const taken = yield* Effect.exit(
+        const picked = yield* Effect.exit(
           client.ChangeSessionSettings({
             sessionId,
             picks: { [modelOption]: null, [thinkingLevelOption]: null },
           }),
         );
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const notedAtTheChange = [...harness.noted];
+        const itemId = SessionItemId.make(randomUUID());
+        const refused = yield* Effect.flip(
+          client.SendMessage({ sessionId, itemId, text: "Go on." }),
+        );
+        const whileOpen = yield* wholeOf(client, sessionId);
+        const notedAtTheRefusal = [...harness.noted];
+        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* until(client, sessionId, (held) => taskOf(held)?.closing !== null);
+        yield* client.SendMessage({ sessionId, itemId, text: "Go on." });
+        const after = yield* until(client, sessionId, ended(2));
 
+        assert.isTrue(Exit.isSuccess(picked));
+        assert.notInclude(notedAtTheChange, "ended");
         assert.strictEqual(
-          refused._tag === "SettingsRefused" && refused.reason,
+          refused._tag === "SendRefused" && refused.reason,
           "backgroundTasksRunning",
         );
+        assert.isUndefined(whileOpen.items.find((item) => item.id === itemId));
+        assert.strictEqual(whileOpen.turns.length, 1);
+        assert.deepStrictEqual(notedAtTheRefusal, notedAtTheChange);
+        assert.deepStrictEqual(harness.startedIn, ["fullAccess", "askForApproval"]);
+        assert.strictEqual(harness.noted.filter((noted) => noted === "ended").length, 1);
         assert.strictEqual(
-          thinkingRefused._tag === "SettingsRefused" && thinkingRefused.reason,
-          "backgroundTasksRunning",
+          after.items.find((item) => item.id === itemId)?.turnId,
+          after.turns[1]?.id,
         );
-        assert.deepStrictEqual(startedIn, ["fullAccess", "askForApproval with Plan"]);
-        assert.notInclude(
-          harness.noted.slice(0, harness.noted.indexOf("StartTurn Go on.")),
-          "ended",
-        );
-        assert.isTrue(Exit.isSuccess(taken));
+      }),
+  );
+
+  it.effect(
+    "while a Background Task is open, Plan switched on is carried by the next Turn on the task's stream, and a message with nothing changed is answered there too",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* taskingHarness(withTasks);
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsACommand);
+        yield* until(client, sessionId, ended(1));
+
+        yield* send(client, sessionId, "Nothing changed.");
+        yield* until(client, sessionId, ended(2));
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        yield* send(client, sessionId, "Plan first.");
+        const whole = yield* until(client, sessionId, ended(3));
+
+        assert.deepStrictEqual(harness.startedIn, [
+          "fullAccess",
+          "fullAccess",
+          "fullAccess with Plan",
+        ]);
+        assert.notInclude(harness.noted, "ended");
+        assert.isNull(taskOf(whole)?.closing);
       }),
   );
 

@@ -49,17 +49,16 @@ export const permissionModes: ReadonlyArray<PermissionMode> = [
   "fullAccess",
 ];
 
-/**
- * The mode Claude Code starts or goes on in for a Turn: its plan mode when Plan is on, else the
- * Session's Permission Mode. Every process may bypass permissions, so that Full access can be set
- * on it later, as once a plan is approved; a request Claude Code still sends is asked as any other.
- */
+// Only a process of a Session on Full access may bypass permissions, as in T3 Code and Orca (#93,
+// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4365-4370`,
+// `references/orca/src/main/claude/structured/launch/claude-structured-permission-options.ts:22-37`).
+/** The mode Claude Code starts or goes on in for a Turn: its plan mode when Plan is on. */
 export const modeOptions = (
   start: Pick<TurnStart, "permissionMode" | "plan">,
 ): {
   readonly permissionMode: SettableMode & ClaudeCodeMode;
-  readonly allowDangerouslySkipPermissions: true;
+  readonly allowDangerouslySkipPermissions?: true;
 } => ({
   permissionMode: start.plan ? "plan" : claudeCodeMode(start.permissionMode),
-  allowDangerouslySkipPermissions: true,
+  ...(start.permissionMode === "fullAccess" ? { allowDangerouslySkipPermissions: true } : null),
 });

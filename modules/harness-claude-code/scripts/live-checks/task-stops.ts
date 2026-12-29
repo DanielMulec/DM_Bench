@@ -8,9 +8,9 @@ import { streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 /**
- * Two commands in the background and a file written under "Ask for approval"; a file written
- * once the Session is set to Full access while they run; and a long answer the user stops. The
- * journey then stops the first command alone, and the other with "Stop all".
+ * Two commands in the background and a file written under "Ask for approval"; another file
+ * written while they run, asked about and allowed; and a long answer the user stops. The journey
+ * then stops the first command alone, and the other with "Stop all".
  */
 export const taskStops = [
   "Use the Bash tool twice in one message, each call with run_in_background set to true: first to run the command sleep 300, then to run the command sleep 301. Do not wait for them. Then use the Write tool once to create the file a.txt with the text a. Then reply with the single word started.",
@@ -19,9 +19,9 @@ export const taskStops = [
 ];
 
 export const taskStopOptions: JourneyOptions = {
+  projectTrust: false,
   permissionMode: "askForApproval",
   replies: ["allow"],
-  modeAfterFirst: "fullAccess",
   stopLastTurn: true,
   stopTasks: true,
 };
@@ -55,25 +55,22 @@ const modeChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): Reado
   const held = heldOf(result.updates);
   const [first, second] = [...held.turns.values()];
   const queries = entries.flatMap((entry) => ("query" in entry ? [entry.query] : []));
-  const setToFullAccess = callsOf(entries).some(
-    (call) => "setPermissionMode" in call && call.setPermissionMode === "bypassPermissions",
-  );
   return [
     [
-      'one process ran the Turns, started under "Ask for approval" with the option that permits Full access',
+      'one process ran the Turns, started under "Ask for approval" without the option that permits bypassing',
       queries.length === 1 &&
         queries[0]?.permissionMode === "default" &&
-        queries[0].allowDangerouslySkipPermissions,
+        !queries[0].allowDangerouslySkipPermissions,
     ],
     [
-      'Claude Code still asked about the Write under "Ask for approval", and the first Turn ended once it was allowed',
+      'Claude Code asked about the Write under "Ask for approval", and the first Turn ended once it was allowed',
       isWriteAsked(requestsOf(held, first?.id)[0]) && first?.end?.reason === "completed",
     ],
     [
-      "set to Full access between the Turns while the commands ran, Claude Code wrote the second file without a request, on the same process",
-      setToFullAccess &&
+      "while the commands ran, Claude Code asked about the second file on the same process, and wrote it once allowed",
+      callsOf(entries).every((call) => !("setPermissionMode" in call)) &&
         second?.end?.reason === "completed" &&
-        requestsOf(held, second.id).length === 0 &&
+        isWriteAsked(requestsOf(held, second.id)[0]) &&
         result.inWorkingFolder.includes("notes.txt"),
     ],
   ];

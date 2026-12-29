@@ -135,9 +135,9 @@ interface SendMessage {
 }
 
 /**
- * The user sent a message while no Turn runs on the stream. The Harness starts the next Turn on
- * the Harness Conversation and picks the stream opened with, set first to the Session's other
- * settings as they are now, and reports the message taken once it took it.
+ * The user sent a message while no Turn runs on the stream, which said it takes the Turn. The
+ * Harness starts it on the Harness Conversation and picks the stream opened with, set first to the
+ * Session's other settings as they are now, and reports the message taken once it took it.
  */
 interface StartTurn extends Pick<
   TurnStart,
@@ -322,6 +322,18 @@ interface MessageNeverRead {
   readonly id: SessionItemId;
 }
 
+/** What a Session is set to, as the next Turn on a stream would run with it. */
+export type TurnSettings = Pick<TurnStart, "permissionMode" | "plan" | "picks">;
+
+/**
+ * The Harness Adapter could not say whether its stream takes the next Turn. The words are for the
+ * log, the Harness Adapter's own.
+ */
+export interface TakingNotAnswered {
+  readonly _tag: "TakingNotAnswered";
+  readonly message: string;
+}
+
 /** What a Harness reports of a Turn that runs on the stream. */
 export type TurnReport =
   | ResumePositionMoved
@@ -367,6 +379,17 @@ export type HarnessReport =
   | ConversationNamed
   | MessageNeverRead
   | NameAnswer;
+
+/** The stream a Turn's start opens on a Harness Adapter. */
+export interface HarnessStream {
+  readonly reports: Stream.Stream<HarnessReport>;
+  /**
+   * Whether the stream takes the next Turn, set as the Session is now, asked at a message while no
+   * Turn runs; DM Bench compares no settings itself. It may look at the world, not wait on its own
+   * reports; DM Bench gives it a limited time, and a stream that gave no answer takes no Turn.
+   */
+  readonly takesTurn: (next: TurnSettings) => Effect.Effect<boolean, TakingNotAnswered>;
+}
 
 /**
  * What a title call is handed: DM Bench's own instruction, the same for every Harness, and the
@@ -460,10 +483,7 @@ export interface HarnessAdapter {
    * Ending the stream stops all the Harness Adapter runs for it within a limited time; a stop ends
    * the running Turn as interrupted within a limited time, also before the Harness has started.
    */
-  readonly runTurn: (
-    start: TurnStart,
-    inputs: Stream.Stream<StreamInput>,
-  ) => Stream.Stream<HarnessReport>;
+  readonly runTurn: (start: TurnStart, inputs: Stream.Stream<StreamInput>) => HarnessStream;
   /**
    * Makes a title for a Session's first message; without it the Session keeps that message, cut
    * short. It runs beside the Turn, never sees its answer, keeps nothing such as a Harness

@@ -109,8 +109,8 @@ const AboveTheBox = ({
 
 /**
  * The message box. Send is disabled while nothing is written or attached, until `imagesReady`,
- * while `held` and while `settling`; a running Turn locks what the Session is set to, and
- * `tasksOpen` the Harness Options, each with the reason on hover.
+ * while `held` and while `settling`; a running Turn locks what the Session is set to, with the
+ * reason on hover.
  */
 export const MessageBox = ({
   alert,
@@ -133,7 +133,6 @@ export const MessageBox = ({
   running,
   settings,
   settling,
-  tasksOpen,
 }: {
   /** What stands first above the box, such as why the last request failed. */
   readonly alert: ReactNode;
@@ -164,14 +163,11 @@ export const MessageBox = ({
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
   readonly settling: boolean;
-  readonly tasksOpen: boolean;
 }) => {
   const empty = draft.trim().length === 0 && attached.length === 0;
   const lockedBecause = running ? text("session.settings.turnRunning") : undefined;
-  const optionsLockedBecause =
-    lockedBecause ?? (tasksOpen ? text("session.settings.backgroundTasksRunning") : undefined);
   const [reachedLocked, setReachedLocked] = useState<string | undefined>(undefined);
-  if (reachedLocked !== undefined && reachedLocked !== optionsLockedBecause) {
+  if (reachedLocked !== undefined && reachedLocked !== lockedBecause) {
     setReachedLocked(undefined);
   }
   const controls =
@@ -216,11 +212,8 @@ export const MessageBox = ({
             )}
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
               {controls === undefined ? null : (
-                <LockableSettingsGroup
-                  lockedBecause={optionsLockedBecause}
-                  onReach={setReachedLocked}
-                >
-                  <OptionControls {...controls} lockedBecause={optionsLockedBecause} />
+                <LockableSettingsGroup lockedBecause={lockedBecause} onReach={setReachedLocked}>
+                  <OptionControls {...controls} />
                 </LockableSettingsGroup>
               )}
               <SendOrStop

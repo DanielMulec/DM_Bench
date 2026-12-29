@@ -26,7 +26,7 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop] [--image-while-running <file>]…] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--without-project-trust] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop] [--image-while-running <file>]…] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
@@ -59,6 +59,7 @@ const RecordArguments = Schema.Struct({
   ),
   messages: Schema.NonEmptyArray(Schema.String),
   permissionMode: Schema.optional(PermissionMode),
+  withoutProjectTrust: Schema.Boolean,
   plan: Schema.Boolean,
   model: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),
@@ -113,6 +114,7 @@ const readArguments = Effect.try(() =>
     args: argv.slice(2),
     options: {
       mode: { type: "string" },
+      "without-project-trust": { type: "boolean", default: false },
       plan: { type: "boolean", default: false },
       model: { type: "string" },
       thinking: { type: "string" },
@@ -144,6 +146,7 @@ const readArguments = Effect.try(() =>
       name: positionals[0],
       messages: positionals.slice(1),
       permissionMode: values.mode,
+      withoutProjectTrust: values["without-project-trust"],
       plan: values.plan,
       model: values.model,
       thinking: values.thinking,
@@ -200,6 +203,7 @@ const aboutSentInto = (sentInto: JourneyOptions["sendWhileRunning"]) =>
       };
 
 const aboutTheRun = (run: {
+  readonly projectTrust: boolean;
   readonly foldersOwnCommands: ReadonlyArray<string>;
   readonly stopFirstTurn: boolean;
   readonly stopLastTurn: boolean;
@@ -211,6 +215,7 @@ const aboutTheRun = (run: {
   readonly titleCame: boolean;
   readonly awaitBackground: boolean;
 }) => ({
+  ...(run.projectTrust ? null : { projectTrust: "off" }),
   ...(run.foldersOwnCommands.length === 0 ? null : { foldersOwnCommands: run.foldersOwnCommands }),
   ...(run.stopFirstTurn ? { stopped: "the first Turn, once its answer streamed" } : null),
   ...(run.stopLastTurn ? { stoppedLast: "the last Turn, once it began" } : null),
@@ -272,6 +277,7 @@ const program = Effect.gen(function* () {
     permissionMode,
     plan,
     sendWhileRunning,
+    withoutProjectTrust,
     stopFirstTurn,
     stopLastTurn,
     modeAfterFirst,
@@ -295,6 +301,7 @@ const program = Effect.gen(function* () {
   const taskListsWritten = watchTaskLists();
   const result = yield* Effect.scoped(
     liveJourney(recordingThrough(agentSdk, entries), messages, {
+      projectTrust: !withoutProjectTrust,
       ...(permissionMode === undefined ? null : { permissionMode }),
       plan,
       ...(Object.keys(picks).length === 0 ? null : { picks }),
@@ -341,6 +348,7 @@ const program = Effect.gen(function* () {
     ...(Object.keys(picks).length === 0 ? null : { picks }),
     ...(askRules.length === 0 ? null : { askRules }),
     ...aboutTheRun({
+      projectTrust: !withoutProjectTrust,
       foldersOwnCommands: foldersOwn,
       stopFirstTurn,
       stopLastTurn,

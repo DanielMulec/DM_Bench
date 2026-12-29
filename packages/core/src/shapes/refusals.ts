@@ -24,9 +24,9 @@ export class SessionNotFound extends Schema.TaggedError<
 }) {}
 
 /**
- * Why a message was not taken. `turnRunning` is only for a Harness that takes no message while
- * a Turn runs, `itemIdInvalid` for an id that is no UUID, and `imageTypeNotTaken` for an image
- * whose bytes are no longer of the type it was stored as.
+ * Why a message was not taken: `turnRunning` only where a Turn takes no message, `itemIdInvalid`
+ * for an id that is no UUID, `imageTypeNotTaken` for an image no longer of its stored type, and
+ * `backgroundTasksRunning` where new settings would end the stream of an open Background Task.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -43,6 +43,7 @@ export const SendRefusal = Schema.Literals([
   "tooManyImages",
   "imagesTooLarge",
   "commandHeldBack",
+  "backgroundTasksRunning",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
 
@@ -73,15 +74,9 @@ export class AnswerRefused extends Schema.TaggedError<
 
 /**
  * Why a change of what a Session is set to was not taken. `notDeclared`: the Harness Adapter
- * does not declare the value; `backgroundTasksRunning`: a Background Task of the Session is
- * open, while which its Harness Options cannot be changed.
+ * does not declare the value.
  */
-export const SettingsRefusal = Schema.Literals([
-  "sessionNotFound",
-  "turnRunning",
-  "notDeclared",
-  "backgroundTasksRunning",
-]);
+export const SettingsRefusal = Schema.Literals(["sessionNotFound", "turnRunning", "notDeclared"]);
 export type SettingsRefusal = typeof SettingsRefusal.Type;
 
 export class SettingsRefused extends Schema.TaggedError<

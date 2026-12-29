@@ -19,7 +19,13 @@ import { randomUUID } from "node:crypto";
 
 import { connectToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
-import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
+import type {
+  HarnessReport,
+  StreamInput,
+  TakingNotAnswered,
+  TurnSettings,
+  TurnStart,
+} from "./harness-contract.ts";
 import { startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import {
@@ -170,8 +176,19 @@ const unread = (id: SessionItemId): Step => ({
  * many streams it opened, began to end and had open at once; with `endingTakes`, a stream's end
  * takes that long, as a process that takes a while to stop. `gate` holds what waits for it.
  */
-const warmHarness = (endingTakes: Duration.Input = Duration.zero) => {
-  const seen = { opened: 0, ending: 0, open: 0, mostOpen: 0, inputs: new Array<string>() };
+const warmHarness = (
+  endingTakes: Duration.Input = Duration.zero,
+  takes: (next: TurnSettings) => Effect.Effect<boolean, TakingNotAnswered> = () =>
+    Effect.succeed(true),
+) => {
+  const seen = {
+    opened: 0,
+    ending: 0,
+    open: 0,
+    mostOpen: 0,
+    inputs: new Array<string>(),
+    asked: new Array<TurnSettings>(),
+  };
   const starts: Array<TurnStart> = [];
   const gate = Deferred.makeUnsafe<void>();
   const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
@@ -229,7 +246,7 @@ const warmHarness = (endingTakes: Duration.Input = Duration.zero) => {
         );
     }
   };
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+  const streamOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
       seen.opened += 1;
       seen.open += 1;
@@ -250,6 +267,14 @@ const warmHarness = (endingTakes: Duration.Input = Duration.zero) => {
         ),
       );
     });
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: streamOf(start, inputs),
+    takesTurn: (next: TurnSettings) =>
+      Effect.suspend(() => {
+        seen.asked.push(next);
+        return takes(next);
+      }),
+  });
   return {
     seen,
     starts,
@@ -422,6 +447,93 @@ describe("a Session's stream between its Turns", () => {
         assert.deepStrictEqual(whole.turns[1]?.conversation, whole.turns[0]?.conversation);
       }),
   );
+
+  it.effect(
+    "a change of what the Session is set to ends no stream, and a Harness Adapter that says its stream takes every Turn has the next Turn on it, asked with what the Session is set to now",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness();
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const endingAtTheChange = harness.seen.ending;
+        yield* send(client, sessionId, "Hello again.");
+        yield* untilEnded(client, sessionId, 2);
+
+        assert.strictEqual(endingAtTheChange, 0);
+        assert.deepStrictEqual(harness.seen.asked, [
+          { permissionMode: "askForApproval", plan: false, picks: {} },
+        ]);
+        assert.strictEqual(harness.seen.opened, 1);
+        assert.strictEqual(harness.seen.ending, 0);
+        assert.deepStrictEqual(harness.seen.inputs, ["StartTurn Hello again."]);
+      }),
+  );
+
+  it.effect(
+    "a change the stream cannot take, as its Harness Adapter says, ends no stream until the next message, which is answered on a new stream that resumes once the old one has ended",
+    () =>
+      Effect.gen(function* () {
+        const harness = warmHarness("2 seconds", (next) =>
+          Effect.succeed(next.permissionMode === "fullAccess"),
+        );
+        const { client, stopHost } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const endingAtTheChange = harness.seen.ending;
+        yield* send(client, sessionId, "Hello again.");
+        yield* untilSeen(client, () => harness.seen.ending === 1);
+        const openedWhileEnding = harness.seen.opened;
+        yield* TestClock.adjust("2 seconds");
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* stopHost;
+
+        assert.strictEqual(endingAtTheChange, 0);
+        assert.strictEqual(openedWhileEnding, 1);
+        assert.strictEqual(harness.seen.opened, 2);
+        assert.strictEqual(harness.seen.mostOpen, 1);
+        assert.deepStrictEqual(harness.seen.inputs, []);
+        assert.strictEqual(harness.starts[1]?.permissionMode, "askForApproval");
+        assert.strictEqual(harness.starts[1]?.resume?.conversationId, conversation);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        assert.deepStrictEqual(whole.turns[1]?.conversation, whole.turns[0]?.conversation);
+      }),
+  );
+
+  for (const [how, answer] of [
+    ["gives no answer within its limit", Effect.never],
+    [
+      "fails to answer",
+      Effect.fail<TakingNotAnswered>({ _tag: "TakingNotAnswered", message: "No answer." }),
+    ],
+  ] as const) {
+    it.effect(
+      `a Harness Adapter that ${how} whether its stream takes the next Turn has the Turn on a new stream`,
+      () =>
+        Effect.gen(function* () {
+          const harness = warmHarness(Duration.zero, () => answer);
+          const client = yield* connect(yield* hostWith(harness));
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, "Hello.");
+          yield* untilEnded(client, sessionId, 1);
+
+          const sending = yield* Effect.forkChild(send(client, sessionId, "Hello again."));
+          yield* untilSeen(client, () => harness.seen.asked.length === 1);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(sending);
+          const whole = yield* untilEnded(client, sessionId, 2);
+
+          assert.strictEqual(harness.seen.opened, 2);
+          assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        }),
+    );
+  }
 
   it.effect(
     "a stream whose Turn ended a second after the Host's start is still open at the sweep after 30 minutes and ended by 35, and a message after that opens a new one that resumes the Harness Conversation",

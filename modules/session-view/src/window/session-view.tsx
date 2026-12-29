@@ -389,7 +389,6 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 onDraft={setDraft}
                 onKeyDown={onKeyDown}
                 running={running}
-                tasksOpen={openTasks.length > 0}
                 onStop={() => void stop("NotStopped", stopTurn)}
                 settings={settings}
                 settling={settingsChangesUnderway > 0}

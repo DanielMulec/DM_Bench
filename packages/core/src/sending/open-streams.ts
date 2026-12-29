@@ -4,6 +4,7 @@ import type {
   DeclarationReport,
   HarnessAdapter,
   HarnessReport,
+  HarnessStream,
   ItemReported,
   NameAnswer,
   StreamInput,
@@ -11,7 +12,7 @@ import type {
 } from "../harness-contract.ts";
 import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
-import type { OptionPicks, SessionId, SessionItemId, SessionSettings } from "../shapes.ts";
+import type { SessionId, SessionItemId } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
 import { handedToTheAdapter, provablyUnread, reportedUnread } from "./hand-over.ts";
 import {
@@ -92,11 +93,8 @@ type StreamPhase = "open" | "ending" | "ended";
  */
 export interface StreamState extends StreamTasks {
   readonly inputs: Queue.Queue<StreamInput>;
-  /**
-   * What the Session was set to as the stream opened: the picks of the Harness Options, which
-   * every Turn on it runs with, and the Permission Mode and Plan.
-   */
-  readonly setTo: SessionSettings;
+  /** Asks its Harness Adapter whether it takes the next Turn, once the adapter opened it. */
+  takesTurn: HarnessStream["takesTurn"] | undefined;
   turn: StreamTurn;
   /** Whether work runs on it that its end would kill, as its Harness Adapter says (`StreamHeld`). */
   held: boolean;
@@ -144,36 +142,12 @@ const passedOver = (report: HarnessReport) =>
     report._tag,
   );
 
-const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-};
-
 /**
- * Whether the stream takes the Session's next Turn, set to `now`: it is not over, no Turn runs on
- * it, and a Background Task of it is open, which the Turn then runs beside, or it opened with the
- * same picks of the Harness Options. Read under the permit of `taking`.
+ * Whether the stream may take the Session's next Turn, as its Harness Adapter is then asked: it is
+ * not over and no Turn runs on it. Read under the permit of `taking`.
  */
-export const takesNextTurn = (stream: StreamState, now: SessionSettings): boolean =>
-  !isOver(stream) &&
-  !turnRuns(stream) &&
-  (stream.tasks.size > 0 || samePicks(stream.setTo.picks, now.picks));
-
-/**
- * Whether a change of what the Session is set to ends its open stream at once: the Harness Adapter
- * declares background tasks, no Turn or Background Task of it is open, and the Session's picks of
- * the Harness Options differ from the stream's. Read under the permit of `taking`.
- */
-export const endsWithTheChange = (
-  stream: StreamState,
-  now: SessionSettings,
-  withTasks: boolean,
-): boolean =>
-  withTasks &&
-  stream.phase === "open" &&
-  !turnRuns(stream) &&
-  stream.tasks.size === 0 &&
-  !samePicks(stream.setTo.picks, now.picks);
+export const openForNextTurn = (stream: StreamState): boolean =>
+  !isOver(stream) && !turnRuns(stream);
 
 /** What runs a stream is handed by Sending. */
 export interface StreamRun {
@@ -407,6 +381,11 @@ export const runStream = (
       }
     };
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
+    const opened = () => {
+      const harnessStream = adapter.runTurn(start, handedOver);
+      stream.takesTurn = harnessStream.takesTurn;
+      return harnessStream.reports;
+    };
     yield* stream.turn.started.captureBefore(afterTheLast);
     const reported = yield* Stream.fromEffectDrain(
       recordProjectTrust(adapter, start.workingFolder, beside, projectTrustOn),
@@ -415,14 +394,12 @@ export const runStream = (
         Stream.suspend(() => {
           const wait = run.harnessWait();
           return wait === null
-            ? adapter.runTurn(start, handedOver)
+            ? opened()
             : Stream.unwrap(
                 Effect.raceFirst(wait, Deferred.await(stream.turn.stopAsked)).pipe(
                   Effect.andThen(whileTaking(Effect.sync(() => stream.turn.stopping))),
                   Effect.map((stopped) =>
-                    stopped
-                      ? Stream.make(stoppedBeforeTheHarness)
-                      : adapter.runTurn(start, handedOver),
+                    stopped ? Stream.make(stoppedBeforeTheHarness) : opened(),
                   ),
                 ),
               );

@@ -5236,8 +5236,8 @@ describe("a command in the background", () => {
 });
 
 // The recording of two commands in the background that the user stops: the first Turn starts
-// them and asks to write a file under "Ask for approval"; the second runs once the Session was
-// set to Full access; the third is stopped as it begins; then each command is stopped.
+// them and asks to write a file under "Ask for approval", and so does the second; the third is
+// stopped as it begins; then each command is stopped.
 const backgroundTaskStopped = "background-task-stopped";
 
 const tasksDockIn = (window: FrameLocator) =>
@@ -5272,9 +5272,9 @@ const throughTheStoppedTurn = async (
   await playUntil(requestWaiting);
   await buttonIn(window, "session.request.allow").click();
   await playUntil((saved) => turnEnded(saved) && openTasksIn(saved).length === 2);
-  await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
-  await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
   await sendIn(window, second);
+  await playUntil((saved) => saved.turns.length === 2 && requestWaiting(saved));
+  await buttonIn(window, "session.request.allow").click();
   await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
   await sendIn(window, third);
   await playUntil((saved) => saved.turns.length === 3 && openTasksIn(saved).length === 2);
@@ -5283,8 +5283,8 @@ const throughTheStoppedTurn = async (
 };
 
 describe("the list of background tasks above the message box", () => {
-  it("while only tasks run, the message box sends without Stop, the mode changes, and the Model is locked with its reason", async () => {
-    const { host, playUntil, sessionId, window } = await sessionInWindow({
+  it("every picker is open while only tasks run; a message after a Permission Mode change is refused with its reason, stays in the box, and is sent once the mode is back", async () => {
+    const { host, items, playUntil, sessionId, window } = await sessionInWindow({
       recording: backgroundTaskStopped,
     });
     const [first = "", second = ""] = await commands.recordedMessages(backgroundTaskStopped);
@@ -5292,35 +5292,45 @@ describe("the list of background tasks above the message box", () => {
     await playUntil(requestWaiting);
     await buttonIn(window, "session.request.allow").click();
     await playUntil((saved) => turnEnded(saved) && openTasksIn(saved).length === 2);
-    const reason = text("session.settings.backgroundTasksRunning");
-    const model = pickerIn(window, text("session.model"));
 
     await expect.element(tasksDockIn(window)).toBeVisible();
     await expect.poll(() => stopButtonIn(window).query()).toBeNull();
-    await expect.element(model).toBeDisabled();
-    await expect.element(model).toHaveAccessibleDescription(reason);
-    await expect.element(model).toHaveAttribute("title", reason);
-    await model.click({ force: true });
-    await expect.element(window.getByRole("status")).toHaveTextContent(reason);
+    await expect.element(pickerIn(window, text("session.model"))).toBeEnabled();
+    await expect.element(pickerIn(window, text("session.thinkingLevel"))).toBeEnabled();
     await expect.element(permissionModeIn(window)).toBeEnabled();
     await expect.element(planSwitchIn(window)).toBeEnabled();
-    await expect
-      .element(messageBoxIn(window))
-      .toHaveAttribute(
-        "placeholder",
-        text("session.messageBox.placeholder", { harness: (await harnessOf(host)).name }),
-      );
+    await expect.element(messageBoxIn(window)).not.toHaveAttribute(
+      "placeholder",
+      text("session.messageBox.placeholderWhileWorking", {
+        harness: (await harnessOf(host)).name,
+      }),
+    );
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
     await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
+    await expect
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("fullAccess");
     await sendIn(window, second);
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.backgroundTasksRunning"));
+    await expect.element(messageBoxIn(window)).toHaveValue(second);
+    expect(items().filter((item) => item.side === "end")).toHaveLength(1);
+
+    await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
+    await expect
+      .element(permissionModeIn(window))
+      .toHaveAccessibleName(modePicked("askForApproval"));
+    await userEvent.click(messageBoxIn(window));
+    await userEvent.keyboard("{Enter}");
+    await playUntil((saved) => saved.turns.length === 2 && requestWaiting(saved));
+    await buttonIn(window, "session.request.allow").click();
     const answered = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 
     expect(answered.turns[1]?.end?.reason).toBe("completed");
     await expect.element(regionIn(window).getByText("ok", { exact: true })).toBeVisible();
     expect(openTasksIn(answered)).toHaveLength(2);
-    await expect
-      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
-      .toBe("fullAccess");
   });
 
   it("shows two tasks running; Stop in the message box leaves them; opened, a row per task with Stop, and Stop all", async () => {
@@ -5403,7 +5413,7 @@ describe("the list of background tasks above the message box", () => {
       .not.toContain(text("session.task.failed"));
   });
 
-  it("Stop all empties the list, the line goes, and the Model is no longer locked", async () => {
+  it("Stop all empties the list, the line goes, and the Model stays open", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
     await throughTheStoppedTurn(window, playUntil);
     await tasksDockLineIn(window).click();

@@ -54,7 +54,7 @@ const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]
   const sentInto: Array<TurnStart["message"]> = [];
   const titleCalls: Array<string> = [];
   const waitsForWords = capabilities.includes("messageWhileTurnRuns");
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend((): Stream.Stream<HarnessReport> => {
       started.push(start.message);
       const taken: HarnessReport = { _tag: "MessageTaken", id: start.message.id, rawId: null };
@@ -76,6 +76,10 @@ const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]
         ),
       );
     });
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: reportsOf(start, inputs),
+    takesTurn: () => Effect.succeed(true),
+  });
   const module: HostModule = {
     id: "noting",
     harnessAdapter: () => ({

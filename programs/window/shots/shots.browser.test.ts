@@ -1007,17 +1007,19 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "48-todo-list-updated");
   });
 
-  it("the list of background tasks docked above the message box: folded with two and with one, open, a task stopping, and the Model locked", async () => {
+  it("the list of background tasks docked above the message box: folded with two and with one, open, a task stopping, the pickers open, and a message refused for a change that would end the tasks", async () => {
     const recording = "background-task-stopped";
     const { host, id, opened } = await oneSession(recording, "Two sleeps in the background");
     const [first = "", second = "", third = ""] = await commands.recordedMessages(recording);
     await sendTo(host, id, first);
     await answerEach(host, id, new Allow({}), turnEnded);
-    await askHost(host, (client) =>
-      client.ChangeSessionSettings({ sessionId: id, permissionMode: "fullAccess" }),
-    );
     await sendTo(host, id, second);
-    await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await answerEach(
+      host,
+      id,
+      new Allow({}),
+      (saved) => saved.turns.length === 2 && turnEnded(saved),
+    );
     await sendTo(host, id, third);
     await playUntil(host, id, (saved) => saved.turns.length === 3);
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
@@ -1046,13 +1048,33 @@ describe("the Window's states, in Light and Dark", () => {
     await userEvent.unhover(line);
     await shoot(opened, "56-background-tasks-folded-one");
     const model = opened.window.getByRole("button", { name: /^Model: /u });
-    await expect.element(model).toBeDisabled();
-    await model.click({ force: true });
+    await expect.element(model).toBeEnabled();
+    await model.click();
     await expect
-      .element(opened.window.getByRole("status"))
-      .toHaveTextContent(text("session.settings.backgroundTasksRunning"));
-    await userEvent.unhover(model);
-    await shoot(opened, "57-background-tasks-model-locked");
+      .poll(() => opened.doc()?.querySelectorAll("[role=menuitemradio]").length ?? 0)
+      .toBeGreaterThan(0);
+    await shoot(opened, "57-background-tasks-pickers-open");
+    await userEvent.keyboard("{Escape}");
+    const mode = opened.window.getByRole("button", { name: /^Permission Mode: /u });
+    await mode.click();
+    await opened.window
+      .getByRole("menuitemradio", { name: text("session.permissionMode.fullAccess"), exact: true })
+      .click();
+    await expect.element(mode).toHaveAccessibleName(
+      text("session.option.picked", {
+        option: text("session.permissionMode"),
+        value: text("session.permissionMode.fullAccess"),
+      }),
+    );
+    const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
+    await box.fill("Now write the file under Full access.");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(opened.window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.backgroundTasksRunning"));
+    await expect.element(box).toHaveValue("Now write the file under Full access.");
+    await userEvent.unhover(box);
+    await shoot(opened, "105-message-refused-background-tasks-running");
   });
 
   it("the todo list opened while it is long, scrolling", async () => {

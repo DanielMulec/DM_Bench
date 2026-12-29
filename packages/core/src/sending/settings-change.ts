@@ -3,7 +3,6 @@ import { Effect, Option } from "effect";
 import type { Declarations } from "../settings.ts";
 import { SessionSettings } from "../shapes.ts";
 import type { HarnessDeclarations, OptionPicks, SessionId, SettingsChange } from "../shapes.ts";
-import { endStream, endsWithTheChange } from "./open-streams.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
@@ -98,13 +97,6 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
       "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
     );
   }
-  const open = state.streams.get(change.sessionId);
-  if (change.picks !== undefined && (open?.tasks.size ?? 0) > 0) {
-    return yield* refuseSettings(
-      "backgroundTasksRunning",
-      "A Background Task of the Session is open; its Harness Options can be changed once every task has ended.",
-    );
-  }
   const now = yield* state.settings.declarations(change.sessionId);
   const { changed, saved } = withChange(current.value, change, now);
   const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks));
@@ -112,18 +104,11 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
     return yield* refuseSettings("notDeclared", notDeclared);
   }
   yield* state.settings.save(change.sessionId, saved);
-  const withTasks = Option.exists(state.slot, ({ adapter }) =>
-    adapter.capabilities.includes("backgroundTasks"),
-  );
-  if (open !== undefined && endsWithTheChange(open, now.settle(saved).settings, withTasks)) {
-    yield* endStream(open);
-  }
 });
 
 /**
- * Checks the change and saves it, uninterruptibly once checked. A change of the Harness Options is
- * refused while a Background Task is open, as its Harness runs with the picks it started with; one
- * that `endsWithTheChange` ends the open stream at once.
+ * Checks the change and saves it, uninterruptibly once checked. It ends no stream: the next message
+ * asks the Harness Adapter whether the open stream takes it.
  */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
   state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change)));

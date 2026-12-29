@@ -6,33 +6,33 @@
 import type {
   AdapterHost,
   HarnessAdapter,
-  HarnessReport,
   HarnessAnswer,
+  HarnessReport,
+  HarnessStream,
   HostModule,
-  TitleAsked,
   StreamInput,
-  TitleNotMade,
   TurnStart,
 } from "@dm-bench/core/host";
-import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Schema, Stream } from "effect";
-import { homedir } from "node:os";
+import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from "effect";
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
-import type { AgentSdk, OnceParams } from "./agent-sdk.ts";
+import type { AgentSdk } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
-import { harnessAnswerOf } from "./options.ts";
+import { harnessAnswerOf, samePicked } from "./options.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import { promptOf } from "./prompt.ts";
 import { answerRequests, WaitingRequests } from "./requests.ts";
+import { makeTitle } from "./title-call.ts";
 import { Translation } from "./translation.ts";
 import { claudeCodeTurn } from "./turn-query.ts";
 import type { StartedQuery } from "./turn-query.ts";
 import { afterTheMode, UnreadStart } from "./unread-start.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
+export { smallModel } from "./title-call.ts";
 export { agentSdk, agentSdkSearching } from "./agent-sdk.ts";
 
 /** The name the interface shows for this Harness. */
@@ -91,179 +91,199 @@ const askDeclarations =
 // starts by itself for the task's notice (#63); a message of the user's meanwhile answers it.
 export const noticeTurnWithin = Duration.seconds(10);
 
-const runTurn =
-  (sdk: AgentSdk) =>
-  (start: TurnStart, inputs: Stream.Stream<StreamInput>): Stream.Stream<HarnessReport> =>
-    Stream.suspend(() => {
-      const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
-      const waiting = new WaitingRequests();
-      return Stream.unwrap(
-        Effect.gen(function* () {
-          const clock = yield* Clock.Clock;
-          const translation = new Translation(
-            start.message.id,
-            start.resume !== null,
-            start.todoList,
-            () => clock.currentTimeMillisUnsafe(),
-          );
-          translation.messageHandedIn(start.message);
-          const scope = yield* Effect.scope;
-          const stops = yield* Queue.unbounded<void>();
-          const started = yield* Deferred.make<StartedQuery>();
-          yield* Deferred.await(started).pipe(
-            Effect.andThen(Effect.sync(claudeCodeStarted)),
-            Effect.forkScoped,
-          );
-          const beside = yield* Queue.unbounded<HarnessReport>();
-          const handIns = yield* Queue.unbounded<Effect.Effect<void>>();
-          yield* Queue.take(handIns).pipe(Effect.flatten, Effect.forever, Effect.forkScoped);
-          const taskStops = yield* Queue.unbounded<string | undefined>();
-          yield* Queue.take(taskStops).pipe(
-            Effect.flatMap((taskId) => stopTaskWithinTheLimit(started, taskId)),
-            Effect.forever,
-            Effect.forkScoped,
-          );
-          let current: Pick<TurnStart, "permissionMode" | "plan"> = start;
-          let liveMode: ReportedMode = modeOptions(start).permissionMode;
-          let withheld: number | null = null;
-          const unreadStart = new UnreadStart(wasRead);
-          const report = (reports: ReadonlyArray<HarnessReport>) => {
-            Queue.offerAllUnsafe(beside, reports);
-          };
-          const handName = yield* namesOnQuery(started, report, {
-            handing: (name) => translation.namedByHost(name),
-            refused: (name) => translation.refusedToHost(name),
-          });
-          const after = (
-            limit: Duration.Duration,
-            reports: () => ReadonlyArray<HarnessReport>,
-          ): Effect.Effect<void> =>
-            Effect.sleep(limit).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  report(reports());
-                  return timeTheWaitBegun;
-                }),
-              ),
-              Effect.forkIn(scope),
-              Effect.asVoid,
-            );
-          const timeWait = (wait: number) =>
-            after(noticeTurnWithin, () => translation.tasks.waitOver(wait));
-          const timeTheWaitBegun = Effect.suspend(() => {
-            const wait = translation.tasks.takeWaitBegun();
-            return wait === null ? Effect.void : timeWait(wait);
-          });
-          const stopTurn = Effect.suspend(() => {
-            const stopped = translation.stopped();
-            waiting.stopAnswering();
-            return Effect.andThen(
-              Queue.offer(stops, undefined),
-              stopped === null ? Effect.void : after(stopLimit, () => translation.givenUp(stopped)),
-            );
-          });
-          const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
-            unreadStart.begun(next.message.id);
-            report(translation.turnHandedIn(next.message.id));
-            translation.messageHandedIn(next.message);
-            waiting.answerAgain();
-            current = next;
-            const turn = translation.turnNumber;
-            const mode = modeOptions(next).permissionMode;
-            const set =
-              mode === liveMode
-                ? Effect.succeed<ModeOfNextTurn>({ _tag: "Taken" })
-                : setModeOfNextTurn(started, mode);
-            return Effect.flatMap(set, (answer) =>
+const reportsOf = (
+  sdk: AgentSdk,
+  start: TurnStart,
+  inputs: Stream.Stream<StreamInput>,
+  handedIn: (next: Pick<TurnStart, "permissionMode" | "plan">) => void,
+): Stream.Stream<HarnessReport> =>
+  Stream.suspend(() => {
+    const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
+    const waiting = new WaitingRequests();
+    return Stream.unwrap(
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const translation = new Translation(
+          start.message.id,
+          start.resume !== null,
+          start.todoList,
+          () => clock.currentTimeMillisUnsafe(),
+        );
+        translation.messageHandedIn(start.message);
+        const scope = yield* Effect.scope;
+        const stops = yield* Queue.unbounded<void>();
+        const started = yield* Deferred.make<StartedQuery>();
+        yield* Deferred.await(started).pipe(
+          Effect.andThen(Effect.sync(claudeCodeStarted)),
+          Effect.forkScoped,
+        );
+        const beside = yield* Queue.unbounded<HarnessReport>();
+        const handIns = yield* Queue.unbounded<Effect.Effect<void>>();
+        yield* Queue.take(handIns).pipe(Effect.flatten, Effect.forever, Effect.forkScoped);
+        const taskStops = yield* Queue.unbounded<string | undefined>();
+        yield* Queue.take(taskStops).pipe(
+          Effect.flatMap((taskId) => stopTaskWithinTheLimit(started, taskId)),
+          Effect.forever,
+          Effect.forkScoped,
+        );
+        let current: Pick<TurnStart, "permissionMode" | "plan"> = start;
+        let liveMode: ReportedMode = modeOptions(start).permissionMode;
+        let withheld: number | null = null;
+        const unreadStart = new UnreadStart(wasRead);
+        const report = (reports: ReadonlyArray<HarnessReport>) => {
+          Queue.offerAllUnsafe(beside, reports);
+        };
+        const handName = yield* namesOnQuery(started, report, {
+          handing: (name) => translation.namedByHost(name),
+          refused: (name) => translation.refusedToHost(name),
+        });
+        const after = (
+          limit: Duration.Duration,
+          reports: () => ReadonlyArray<HarnessReport>,
+        ): Effect.Effect<void> =>
+          Effect.sleep(limit).pipe(
+            Effect.andThen(
               Effect.suspend(() => {
-                const then = afterTheMode(answer, translation.runs(turn), unreadStart.over);
-                switch (then._tag) {
-                  case "handIn":
-                    liveMode = mode;
-                    unreadStart.handedIn(handIn(next.message));
-                    return Effect.void;
-                  case "givenUp":
-                    withheld = turn;
-                    unreadStart.withheld();
-                    report(translation.givenUp(turn, { words: then.words }));
-                    return timeTheWaitBegun;
-                  case "withheld":
-                    withheld = turn;
-                    unreadStart.withheld();
-                    return Effect.void;
-                  case "queryOver":
-                    return Effect.void;
-                }
+                report(reports());
+                return timeTheWaitBegun;
               }),
-            );
-          };
-          const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
-            translation.handedIn(sent.message.id);
-            const turn = translation.turnNumber;
-            return Effect.sync(() => {
-              if (withheld !== turn) {
-                handIn(sent.message);
-              }
-            });
-          };
-          const consuming = yield* inputs.pipe(
-            Stream.runForEach((input) => {
-              switch (input._tag) {
-                case "SendMessage":
-                  return Effect.suspend(() => Queue.offer(handIns, sendNext(input)));
-                case "StopTurn":
-                  return stopTurn;
-                case "AnswerRequest": {
-                  const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
-                  if (
-                    input.answer._tag === "Approve" &&
-                    waiting.takes(input.request, input.answer)
-                  ) {
-                    const answerInPermissionMode = Effect.andThen(
-                      goOnInPermissionMode(started, current),
-                      answer,
-                    );
-                    return Effect.forkScoped(answerInPermissionMode).pipe(Effect.asVoid);
-                  }
-                  return answer;
-                }
-                case "StartTurn":
-                  return Effect.suspend(() => Queue.offer(handIns, startNext(input)));
-                case "StopTask":
-                  return Queue.offer(taskStops, translation.tasks.taskIdOf(input.task));
-                case "NameConversation":
-                  return handName(input);
+            ),
+            Effect.forkIn(scope),
+            Effect.asVoid,
+          );
+        const timeWait = (wait: number) =>
+          after(noticeTurnWithin, () => translation.tasks.waitOver(wait));
+        const timeTheWaitBegun = Effect.suspend(() => {
+          const wait = translation.tasks.takeWaitBegun();
+          return wait === null ? Effect.void : timeWait(wait);
+        });
+        const stopTurn = Effect.suspend(() => {
+          const stopped = translation.stopped();
+          waiting.stopAnswering();
+          return Effect.andThen(
+            Queue.offer(stops, undefined),
+            stopped === null ? Effect.void : after(stopLimit, () => translation.givenUp(stopped)),
+          );
+        });
+        const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
+          unreadStart.begun(next.message.id);
+          report(translation.turnHandedIn(next.message.id));
+          translation.messageHandedIn(next.message);
+          waiting.answerAgain();
+          current = next;
+          handedIn(next);
+          const turn = translation.turnNumber;
+          const mode = modeOptions(next).permissionMode;
+          const set =
+            mode === liveMode
+              ? Effect.succeed<ModeOfNextTurn>({ _tag: "Taken" })
+              : setModeOfNextTurn(started, mode);
+          return Effect.flatMap(set, (answer) =>
+            Effect.suspend(() => {
+              const then = afterTheMode(answer, translation.runs(turn), unreadStart.over);
+              switch (then._tag) {
+                case "handIn":
+                  liveMode = mode;
+                  unreadStart.handedIn(handIn(next.message));
+                  return Effect.void;
+                case "givenUp":
+                  withheld = turn;
+                  unreadStart.withheld();
+                  report(translation.givenUp(turn, { words: then.words }));
+                  return timeTheWaitBegun;
+                case "withheld":
+                  withheld = turn;
+                  unreadStart.withheld();
+                  return Effect.void;
+                case "queryOver":
+                  return Effect.void;
               }
             }),
-            Effect.forkScoped,
           );
-          const canUseTool = answerRequests(translation, waiting, (opened) => report([opened]));
-          return claudeCodeTurn(sdk, start, read, translation, {
-            canUseTool,
-            beside: Stream.fromQueue(beside),
-            stops,
-            started,
-            timeWait,
-            harnessTurnBegan: () => waiting.answerAgain(),
-            modeSeen: (mode) => {
-              liveMode = mode;
-            },
-            unread: () => unreadStart.unread,
-            queryOver: Effect.andThen(
-              Fiber.interrupt(consuming),
-              Effect.sync(() => unreadStart.queryEnded()),
-            ),
+        };
+        const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
+          translation.handedIn(sent.message.id);
+          const turn = translation.turnNumber;
+          return Effect.sync(() => {
+            if (withheld !== turn) {
+              handIn(sent.message);
+            }
           });
-        }),
-      ).pipe(
-        Stream.ensuring(
-          Effect.sync(() => {
-            waiting.abandonAll();
-            end();
+        };
+        const consuming = yield* inputs.pipe(
+          Stream.runForEach((input) => {
+            switch (input._tag) {
+              case "SendMessage":
+                return Effect.suspend(() => Queue.offer(handIns, sendNext(input)));
+              case "StopTurn":
+                return stopTurn;
+              case "AnswerRequest": {
+                const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
+                if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
+                  const answerInPermissionMode = Effect.andThen(
+                    goOnInPermissionMode(started, current),
+                    answer,
+                  );
+                  return Effect.forkScoped(answerInPermissionMode).pipe(Effect.asVoid);
+                }
+                return answer;
+              }
+              case "StartTurn":
+                return Effect.suspend(() => Queue.offer(handIns, startNext(input)));
+              case "StopTask":
+                return Queue.offer(taskStops, translation.tasks.taskIdOf(input.task));
+              case "NameConversation":
+                return handName(input);
+            }
           }),
+          Effect.forkScoped,
+        );
+        const canUseTool = answerRequests(translation, waiting, (opened) => report([opened]));
+        return claudeCodeTurn(sdk, start, read, translation, {
+          canUseTool,
+          beside: Stream.fromQueue(beside),
+          stops,
+          started,
+          timeWait,
+          harnessTurnBegan: () => waiting.answerAgain(),
+          modeSeen: (mode) => {
+            liveMode = mode;
+          },
+          unread: () => unreadStart.unread,
+          queryOver: Effect.andThen(
+            Fiber.interrupt(consuming),
+            Effect.sync(() => unreadStart.queryEnded()),
+          ),
+        });
+      }),
+    ).pipe(
+      Stream.ensuring(
+        Effect.sync(() => {
+          waiting.abandonAll();
+          end();
+        }),
+      ),
+    );
+  });
+
+// A new Permission Mode takes a new process, as in T3 Code and Orca (#93,
+// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4525-4534`, Orca's
+// `native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
+const runTurn =
+  (sdk: AgentSdk) =>
+  (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
+    let ranWith: Pick<TurnStart, "permissionMode"> = start;
+    return {
+      takesTurn: (next) =>
+        Effect.sync(
+          () =>
+            next.permissionMode === ranWith.permissionMode && samePicked(start.picks, next.picks),
         ),
-      );
-    });
+      reports: reportsOf(sdk, start, inputs, (next) => {
+        ranWith = next;
+      }),
+    };
+  };
 
 /**
  * How Claude Code took the mode set before a next Turn's message is handed in; `words` is null
@@ -341,81 +361,6 @@ const goOnInPermissionMode = (
       ),
     ),
   );
-
-/** Claude Code's small Model, by the name Claude Code gives it. */
-export const smallModel = "haiku";
-
-const titleOptions = (instruction: string) =>
-  ({
-    cwd: homedir(),
-    model: smallModel,
-    thinking: { type: "disabled" },
-    systemPrompt: instruction,
-    tools: [],
-    strictMcpConfig: true,
-    verbatimPrompts: true,
-    maxTurns: 1,
-    settingSources: ["user"],
-    settings: { disableAllHooks: true },
-    settingsDelivery: "argv",
-    persistSession: false,
-  }) satisfies OnceParams["options"];
-
-const TitleResult = Schema.Struct({
-  subtype: Schema.String,
-  is_error: Schema.Boolean,
-  result: Schema.optionalKey(Schema.String),
-  errors: Schema.optionalKey(Schema.Array(Schema.String)),
-});
-type TitleResult = typeof TitleResult.Type;
-
-const decodeTitleResult = Schema.decodeUnknownEffect(TitleResult);
-
-const titleNotMade = (message: string): TitleNotMade => ({ _tag: "TitleNotMade", message });
-
-const titleOf = (result: TitleResult): Effect.Effect<string, TitleNotMade> => {
-  if (result.subtype === "success" && !result.is_error && result.result !== undefined) {
-    return Effect.succeed(result.result);
-  }
-  const words = result.subtype === "success" ? result.result : result.errors?.join("\n");
-  return Effect.fail(
-    titleNotMade(
-      words === undefined || words === ""
-        ? `Claude Code ended the title call with ${result.subtype}.`
-        : words,
-    ),
-  );
-};
-
-const makeTitle =
-  (sdk: AgentSdk) =>
-  (asked: TitleAsked): Effect.Effect<string, TitleNotMade> =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const messages = yield* sdk.queryOnce({
-          prompt: asked.message,
-          options: titleOptions(asked.instruction),
-        });
-        const result = yield* messages.pipe(
-          Stream.filter((message) => message.type === "result"),
-          Stream.runHead,
-        );
-        if (Option.isNone(result)) {
-          return yield* Effect.fail(titleNotMade("Claude Code gave no result to the title call."));
-        }
-        const read = yield* decodeTitleResult(result.value).pipe(
-          Effect.mapError((issue) =>
-            titleNotMade(`Claude Code's result to the title call: ${issue.message}`),
-          ),
-        );
-        return yield* titleOf(read);
-      }),
-    ).pipe(
-      Effect.catchTags({
-        AgentSdkFailed: (error) => Effect.fail(titleNotMade(error.message)),
-        ClaudeMissing: () => Effect.fail(titleNotMade("No `claude` is on the PATH.")),
-      }),
-    );
 
 export interface ClaudeCodeOptions {
   /** Where the Agent SDK's messages come from: the real Agent SDK unless named. */

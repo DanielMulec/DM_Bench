@@ -380,21 +380,25 @@ describe("a background command in the Claude Code Harness Adapter", () => {
       }),
   );
 
-  it.effect("a change of the Model within the wait ends the process at once", () =>
-    Effect.gen(function* () {
-      const playback = replayRecording(recording, endingBeforeTheSecondMessage);
-      const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
-      const sessionId = yield* startSession(client);
-      yield* send(client, sessionId, startsTheCommand);
-      yield* playUntil(client, sessionId, (held) => turnsEnded(1)(held) && taskClosed(held));
-      const before = playback.queries();
+  it.effect(
+    "a change of the Model within the wait is saved and ends no process, also past the wait",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(recording, endingBeforeTheSecondMessage);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client);
+        yield* send(client, sessionId, startsTheCommand);
+        yield* playUntil(client, sessionId, (held) => turnsEnded(1)(held) && taskClosed(held));
 
-      yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
-      yield* client.DescribeHost();
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        yield* client.DescribeHost();
+        const atTheChange = playback.queries();
+        yield* TestClock.adjust(Duration.seconds(11));
+        yield* client.DescribeHost();
 
-      assert.deepStrictEqual(before, { started: 1, ended: 0 });
-      assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
-    }),
+        assert.deepStrictEqual(atTheChange, { started: 1, ended: 0 });
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
+      }),
   );
 
   it.effect(
@@ -471,43 +475,38 @@ describe("a background command in the Claude Code Harness Adapter", () => {
     }),
   );
 
-  for (const [change, mode, what] of [
-    [{ permissionMode: "askForApproval" }, "default", "the Permission Mode"],
-    [{ plan: true }, "plan", "Plan"],
-  ] as const) {
-    it.effect(
-      `a change of ${what} within the wait leaves the process, and the next message is handed in once Claude Code is set to its mode`,
-      () =>
-        Effect.gen(function* () {
-          const playback = replayRecording(recording, {
-            edit: (lines, place) => {
-              const edited = endingBeforeTheSecondMessage.edit?.(lines, place) ?? lines;
-              const second = edited.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? 0;
-              const before = edited[second];
-              const set: Played = {
-                t: before !== undefined && "t" in before ? before.t : 0,
-                call: { setPermissionMode: mode },
-              };
-              return [...edited.slice(0, second), set, ...edited.slice(second)];
-            },
-          });
-          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
-          const sessionId = yield* startSession(client);
-          yield* send(client, sessionId, startsTheCommand);
-          yield* playUntil(client, sessionId, (held) => turnsEnded(1)(held) && taskClosed(held));
+  it.effect(
+    "a change of Plan within the wait leaves the process, and the next message is handed in once Claude Code is set to its plan mode",
+    () =>
+      Effect.gen(function* () {
+        const playback = replayRecording(recording, {
+          edit: (lines, place) => {
+            const edited = endingBeforeTheSecondMessage.edit?.(lines, place) ?? lines;
+            const second = edited.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? 0;
+            const before = edited[second];
+            const set: Played = {
+              t: before !== undefined && "t" in before ? before.t : 0,
+              call: { setPermissionMode: "plan" },
+            };
+            return [...edited.slice(0, second), set, ...edited.slice(second)];
+          },
+        });
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const sessionId = yield* startSession(client);
+        yield* send(client, sessionId, startsTheCommand);
+        yield* playUntil(client, sessionId, (held) => turnsEnded(1)(held) && taskClosed(held));
 
-          yield* client.ChangeSessionSettings({ sessionId, ...change });
-          const afterTheChange = playback.queries();
-          yield* send(client, sessionId, meanwhile);
-          const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        const afterTheChange = playback.queries();
+        yield* send(client, sessionId, meanwhile);
+        const held = yield* playUntil(client, sessionId, turnsEnded(2));
 
-          assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
-          assert.strictEqual(answerOf(held, held.turns[1]?.id), "meanwhile");
-          assert.deepStrictEqual(held.turns[1]?.conversation, held.turns[0]?.conversation);
-          assert.strictEqual(playback.queries().started, 1);
-        }),
-    );
-  }
+        assert.deepStrictEqual(afterTheChange, { started: 1, ended: 0 });
+        assert.strictEqual(answerOf(held, held.turns[1]?.id), "meanwhile");
+        assert.deepStrictEqual(held.turns[1]?.conversation, held.turns[0]?.conversation);
+        assert.strictEqual(playback.queries().started, 1);
+      }),
+  );
 
   it.effect(
     "a stop of a Turn that Claude Code gives no result for in time ends the Turn and leaves the command running, whose end still starts Claude Code's own Turn",
@@ -566,8 +565,7 @@ describe("a background command in the Claude Code Harness Adapter", () => {
 });
 
 const stopped = "background-task-stopped";
-const [startsTwoAndWrites = "", writesUnderFullAccess = "", writesAtLength = ""] =
-  recordedMessages(stopped);
+const [startsTwoAndWrites = "", writesNotes = "", writesAtLength = ""] = recordedMessages(stopped);
 
 // Claude Code's line at the end of each task the user stopped, in the order they started.
 const stoppedSummaries = readRecording(stopped).flatMap((entry) =>
@@ -579,30 +577,64 @@ const stoppedSummaries = readRecording(stopped).flatMap((entry) =>
 const requestsIn = (held: Held, turnId: string | undefined) =>
   held.items.filter((item) => item.turnId === turnId && item.content._tag === "HarnessRequest");
 
+/** Plays the recording of the tasks the user stopped until its Turn asks, and allows that. */
+const allowingTheWrite = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  turns: number,
+) {
+  const asking = yield* playUntil(client, sessionId, (held) =>
+    held.items.some(
+      (item) =>
+        item.content._tag === "HarnessRequest" &&
+        item.closing === null &&
+        item.turnId === held.turns[turns - 1]?.id,
+    ),
+  );
+  const request = present(
+    asking.items.find((item) => item.content._tag === "HarnessRequest" && item.closing === null),
+  );
+  yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
+  return yield* playUntil(client, sessionId, turnsEnded(turns));
+});
+
 /**
  * Plays the recording of the tasks the user stopped through its first Turn, which starts two
  * commands in the background and asks to write a file under "Ask for approval", allowed.
  */
 const firstTurnOfTheStops = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* send(client, sessionId, startsTwoAndWrites);
-  const asking = yield* playUntil(client, sessionId, (held) =>
-    held.items.some((item) => item.content._tag === "HarnessRequest" && item.closing === null),
-  );
-  const request = present(asking.items.find((item) => item.content._tag === "HarnessRequest"));
-  yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
-  return yield* playUntil(client, sessionId, turnsEnded(1));
+  return yield* allowingTheWrite(client, sessionId, 1);
 });
 
 const turnsOfTheStops = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* firstTurnOfTheStops(client, sessionId);
-  yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
-  yield* send(client, sessionId, writesUnderFullAccess);
-  yield* playUntil(client, sessionId, turnsEnded(2));
+  yield* send(client, sessionId, writesNotes);
+  yield* allowingTheWrite(client, sessionId, 2);
   yield* send(client, sessionId, writesAtLength);
   yield* playUntil(client, sessionId, (held) => held.turns.length === 3);
   yield* client.StopTurn({ sessionId });
   return yield* playUntil(client, sessionId, turnsEnded(3));
 });
+
+/** Notes the mode each query of the recording played starts in. */
+const modeNoting = (playback: Playback) => {
+  const started: Array<{ readonly permissionMode: unknown; readonly bypass: unknown }> = [];
+  const sdk: AgentSdk = {
+    ...playback,
+    query: (params) =>
+      Effect.andThen(
+        Effect.sync(() =>
+          started.push({
+            permissionMode: params.options.permissionMode,
+            bypass: params.options.allowDangerouslySkipPermissions,
+          }),
+        ),
+        playback.query(params),
+      ),
+  };
+  return { sdk, started, queries: playback.queries };
+};
 
 /** Notes each message handed in as it is handed in, before the recording takes it. */
 const refusingTheMode = (sdk: AgentSdk) => {
@@ -699,15 +731,15 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "a mode Claude Code refuses for the next Turn fails that Turn in Claude Code's words, and neither its message nor one sent into it meanwhile is handed in",
+    "Plan switched on while the tasks run, which Claude Code refuses to set for the next Turn, fails that Turn in Claude Code's words, and neither its message nor one sent into it meanwhile is handed in",
     () =>
       Effect.gen(function* () {
         const refusing = refusingTheMode(replayRecording(stopped));
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, refusing.sdk));
         const sessionId = yield* startSession(client, stopped);
         yield* firstTurnOfTheStops(client, sessionId);
-        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
-        yield* send(client, sessionId, writesUnderFullAccess);
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        yield* send(client, sessionId, writesNotes);
         yield* playUntil(client, sessionId, (held) => held.turns.length === 2);
         const sentInto = yield* send(client, sessionId, "And then reply with another word.");
 
@@ -729,27 +761,34 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    'a process started with the option that permits Full access asks for a permission under "Ask for approval", and a change to Full access while the tasks run and no Turn does is in force for the next message, on the same process',
+    'a process under "Ask for approval" is started without the option that permits bypassing and asks for a permission; a change to Full access while the tasks run and no Turn does is saved, and the next message is refused with its reason, is not saved, and no query is started or ended',
     () =>
       Effect.gen(function* () {
-        const playback = replayRecording(stopped);
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
+        const noting = modeNoting(replayRecording(stopped));
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting.sdk));
         const sessionId = yield* startSession(client, stopped);
         const first = yield* firstTurnOfTheStops(client, sessionId);
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
-        yield* send(client, sessionId, writesUnderFullAccess);
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const itemId = SessionItemId.make(randomUUID());
+        const refused = yield* Effect.flip(
+          client.SendMessage({ sessionId, itemId, text: writesNotes }),
+        );
+        const held = yield* wholeOf(client, sessionId);
 
+        assert.deepStrictEqual(noting.started, [{ permissionMode: "default", bypass: undefined }]);
         assert.strictEqual(requestsIn(first, first.turns[0]?.id).length, 1);
-        assert.strictEqual(held.turns[1]?.end?.reason, "completed");
-        assert.deepStrictEqual(requestsIn(held, held.turns[1]?.id), []);
-        assert.strictEqual(answerOf(held, held.turns[1]?.id), "ok");
+        assert.strictEqual(
+          refused._tag === "SendRefused" && refused.reason,
+          "backgroundTasksRunning",
+        );
+        assert.isUndefined(held.items.find((item) => item.id === itemId));
+        assert.strictEqual(held.turns.length, 1);
         assert.deepStrictEqual(
           tasksIn(held).map((task) => task.closing),
           [null, null],
         );
-        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(noting.queries(), { started: 1, ended: 0 });
       }),
   );
 
@@ -832,7 +871,7 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "a change of the Model while a task is open is refused with its reason, and taken once the last task ended",
+    "a change of the Model while a task is open is saved and ends no process, before or after the last task ended",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(stopped);
@@ -840,21 +879,17 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         const sessionId = yield* startSession(client, stopped);
         yield* turnsOfTheStops(client, sessionId);
 
-        const refused = yield* Effect.flip(
-          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } }),
-        );
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        const whileOpen = playback.queries();
         yield* client.StopAllBackgroundTasks({ sessionId });
         yield* playUntil(client, sessionId, (now) =>
           tasksIn(now).every((task) => task.closing !== null),
         );
-        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
-        const after = yield* queriesOnceEnded(client, playback, 1);
+        yield* TestClock.adjust(Duration.seconds(11));
+        yield* client.DescribeHost();
 
-        assert.strictEqual(
-          refused._tag === "SettingsRefused" && refused.reason,
-          "backgroundTasksRunning",
-        );
-        assert.deepStrictEqual(after, { started: 1, ended: 1 });
+        assert.deepStrictEqual(whileOpen, { started: 1, ended: 0 });
+        assert.deepStrictEqual(playback.queries(), { started: 1, ended: 0 });
       }),
   );
 });

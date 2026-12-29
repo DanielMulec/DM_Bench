@@ -66,9 +66,9 @@ export class Sending extends Context.Service<
   Sending,
   {
     /**
-     * Sends the message after those sent to its Session before it; its images are found still
-     * stored and kept from removal until it is saved. A saved message starts or reaches a Turn,
-     * also when its Client goes away; one opening with a held-back command is refused unsaved.
+     * Sends the message after those sent to its Session before it, its images kept until it is
+     * saved; a saved one starts or reaches a Turn, also when its Client goes away. One with a
+     * held-back command, or that an open Background Task's stream cannot take, is refused unsaved.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -88,9 +88,9 @@ export class Sending extends Context.Service<
     readonly stopAllTasks: (sessionId: SessionId) => Effect.Effect<void>;
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
     /**
-     * Changes what the Session is set to from its next Turn on; refused while a Turn runs, for an
-     * undeclared value, and for new picks while a Background Task is open. New picks put each one
-     * left undeclared on Default; any other change leaves the picks as saved.
+     * Changes what the Session is set to from its next Turn on; refused while a Turn runs and for
+     * an undeclared value. New picks put each one left undeclared on Default; any other change
+     * leaves the picks as saved.
      */
     readonly changeSettings: (change: ChangeOfSession) => Effect.Effect<void, SettingsRefused>;
     /**

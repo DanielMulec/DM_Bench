@@ -51,6 +51,12 @@ export interface PlaybackOptions {
    */
   readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
   /**
+   * The start each query plays for, from the one the recording holds for it, by the query's place
+   * in the recording, as for a Turn on a new query after a change of the Permission Mode or the
+   * Model; as recorded when not named.
+   */
+  readonly startedWith?: (start: QueryStart, query: number) => QueryStart;
+  /**
    * Whether a query whose lines are played ends there, as Claude Code's process when it stops by
    * itself; else one that began its conversation waits for a next message, as Claude Code's process
    * does, and plays for it the next recorded query that resumes that conversation, or fails.
@@ -67,7 +73,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
   const recorded = recordedOf(readRecording(name));
   const { asked, titleCalls } = recorded;
   const queries = recorded.queries.map((query, place) => ({
-    start: query.start,
+    start: playback.startedWith?.(query.start, place) ?? query.start,
     entries: playback.edit?.(query.entries, place) ?? query.entries,
   }));
   const counted = { started: 0, ended: 0 };

@@ -113,7 +113,7 @@ const holdingHarness = () => {
         return { reports: [], ends: false };
     }
   };
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
       noted.push(`opened by ${start.message.text}${todosHanded(start.todoList)}`);
       folder = start.workingFolder;
@@ -124,6 +124,10 @@ const holdingHarness = () => {
         Stream.ensuring(Effect.sync(() => noted.push("ended"))),
       );
     });
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: reportsOf(start, inputs),
+    takesTurn: () => Effect.succeed(true),
+  });
   return {
     noted,
     module: {

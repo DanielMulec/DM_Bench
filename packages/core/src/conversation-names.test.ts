@@ -47,12 +47,14 @@ const namingHarness = Effect.gen(function* () {
         handed.push({ attempt: input.attempt, name: input.name });
       }
     });
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
-    Stream.fromIterable(answered(start.message)).pipe(
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: Stream.fromIterable(answered(start.message)).pipe(
       Stream.concat(
         Stream.merge(inputs.pipe(Stream.tap(note), Stream.drain), Stream.fromQueue(answers)),
       ),
-    );
+    ),
+    takesTurn: () => Effect.succeed(true),
+  });
   return {
     answers,
     handed,

@@ -96,6 +96,8 @@ const english = {
   "session.refused.tooManyImages": "Not sent: a message has 20 images at most.",
   "session.refused.imagesTooLarge":
     "Not sent: the images of a message are 80 MiB at most together.",
+  "session.refused.backgroundTasksRunning":
+    "Not sent: background tasks are still running in this Session, and this change would end them. Wait for them to finish, or stop them, then send again.",
   "session.attach": "Attach images",
   "session.attached": "Attached images",
   "session.attached.remove": "Remove {name}",
@@ -147,10 +149,6 @@ const english = {
   "session.settingsRefused.sessionNotFound": "Not changed: the Host no longer has this Session.",
   "session.settingsRefused.turnRunning": "Not changed: a Turn is still running in this Session.",
   "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that choice.",
-  "session.settingsRefused.backgroundTasksRunning":
-    "Not changed: background tasks are running in this Session. Stop them, or wait until they end, to change the Model or the thinking level.",
-  "session.settings.backgroundTasksRunning":
-    "Background tasks are running. To change the Model or the thinking level, stop them above the message box or wait until they end.",
   "session.notChanged.unreachable":
     "Not changed: DM Bench cannot reach its Host. Change it again when it is back.",
   "session.request": "Request",

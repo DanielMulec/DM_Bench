@@ -132,7 +132,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         return [];
     }
   };
-  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
+  const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.fromIterable([
       taken(start.message),
       item(
@@ -152,6 +152,10 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         ),
       ),
     );
+  const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
+    reports: reportsOf(start, inputs),
+    takesTurn: () => Effect.succeed(true),
+  });
   return {
     noted,
     control,

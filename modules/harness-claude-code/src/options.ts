@@ -87,6 +87,10 @@ export const pickedOptions = (
   };
 };
 
+/** Whether two Sessions' picks hand Claude Code the same Model and effort level. */
+export const samePicked = (a: OptionPicks, b: OptionPicks): boolean =>
+  JSON.stringify(pickedOptions(a)) === JSON.stringify(pickedOptions(b));
+
 /** The picks under which a Turn hands Claude Code that Model and effort level. */
 export const picksOf = (options: {
   readonly model?: string | undefined;

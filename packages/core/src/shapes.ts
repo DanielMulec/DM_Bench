@@ -168,7 +168,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 33;
+export const connectionVersion = 34;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

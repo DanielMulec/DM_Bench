@@ -75,11 +75,13 @@ const namingHarness = (
         permissionModes: ["askForApproval", "fullAccess"] as const,
         plan: false,
         askDeclarations: () => Effect.succeed(answerWith(slashCommands)),
-        runTurn: (start: TurnStart) =>
-          Stream.suspend(() => {
+        runTurn: (start: TurnStart) => ({
+          reports: Stream.suspend(() => {
             noted.push(`started with ${start.message.text}`);
             return Stream.fromIterable(reportsOf(start.message));
           }),
+          takesTurn: () => Effect.succeed(true),
+        }),
         makeTitle: () => Effect.as(Deferred.await(titleMade), "Made title"),
         nameConversation: ({ name }: { readonly name: string }) =>
           Effect.sync(() => {

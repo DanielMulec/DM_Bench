@@ -1,5 +1,5 @@
 {"about":{"made":"2026-12-26","messages":["Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok."],"requests":"stop","model":"claude-haiku-5-5","claudeCode":"2.1.358"}}
-{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":true}}
+{"query":{"resume":null,"resumeSessionAt":null,"permissionMode":"default","allowDangerouslySkipPermissions":false}}
 {"t":8,"in":{"type":"user","message":{"role":"user","content":"Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok."},"parent_tool_use_id":null,"uuid":"591db345-c836-4e3c-a92e-5706a3e58b9b"}}
 {"t":140,"out":{"type":"command_lifecycle","command_uuid":"591db345-c836-4e3c-a92e-5706a3e58b9b","state":"queued","uuid":"d93d542a-e897-498c-b358-5e34652015a6","session_id":"ee7f2241-4502-422d-b937-4c66bc6b7ae2","written_at":"2026-12-26T19:29:56.019Z"}}
 {"t":140,"out":{"type":"command_lifecycle","command_uuid":"591db345-c836-4e3c-a92e-5706a3e58b9b","state":"started","uuid":"93e733fd-42ab-48b2-a86c-24fd1c1d93f1","session_id":"ee7f2241-4502-422d-b937-4c66bc6b7ae2","written_at":"2026-12-26T19:29:56.019Z"}}

@@ -84,8 +84,9 @@ const refreshingHarness = (lookedUp: Deferred.Deferred<void>) => {
     permissionModes: ["askForApproval", "fullAccess"],
     plan: false,
     askDeclarations: () => Effect.succeed(null),
-    runTurn: (start, inputs) =>
-      Stream.merge(
+    runTurn: (start, inputs) => ({
+      takesTurn: () => Effect.succeed(true),
+      reports: Stream.merge(
         Stream.fromEffect(
           Effect.gen(function* () {
             const mark = host.environmentMark();
@@ -105,6 +106,7 @@ const refreshingHarness = (lookedUp: Deferred.Deferred<void>) => {
           Stream.map(() => ended("interrupted")),
         ),
       ).pipe(Stream.takeUntil((report) => report._tag === "TurnEnded")),
+    }),
   });
   return {
     module: { id: "refreshing", harnessAdapter: adapter } satisfies HostModule,
