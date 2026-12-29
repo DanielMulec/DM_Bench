@@ -1,8 +1,10 @@
 # DeepSeek Flash: what DeepSeek itself says
 
-For the agent about to launch or write for a child on `deepseek/deepseek-flash` (today `spec-parity-reviewer`). Claude children: `docs/agents/briefs.md`.
+For the agent about to launch or write for a child on `opencode-go/deepseek-v4.1-flash` (today `spec-parity-reviewer`). Claude children: `docs/agents/briefs.md`.
 
-Taken from DeepSeek's own pages as read on 29 December 2026; sources at the end. `deepseek-flash` is DeepSeek-V4.1-Flash-1214 there.
+Taken from DeepSeek's own pages as read on 29 December 2026; sources at the end. DeepSeek's API calls the model `deepseek-flash`, which is DeepSeek-V4.1-Flash-1214 there.
+
+A child reaches that model as `opencode-go/deepseek-v4.1-flash`, through Daniel's OpenCode Go subscription; pi's model list names it "DeepSeek V4.1 Flash 1214". DeepSeek's own API, pi's `deepseek` provider, bills each token, so `subagents.modelScope` in `.pi/settings.json` leaves it out. Whether OpenCode's gateway passes on each behaviour below unchanged is not run.
 
 ## What DeepSeek has not published
 

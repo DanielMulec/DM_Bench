@@ -14,7 +14,7 @@
         "model": "anthropic/claude-opus-5-5"
       },
       "spec-parity-reviewer": {
-        "model": "deepseek/deepseek-flash",
+        "model": "opencode-go/deepseek-v4.1-flash",
         "thinking": "max"
       }
     },
@@ -27,7 +27,7 @@
         "claude-sonnet-5-5",
         "claude-opus-5-5",
         "openai/*",
-        "deepseek/deepseek-flash"
+        "opencode-go/deepseek-v4.1-flash"
       ]
     },
     "worktreeSetupHook": "./scripts/setup-worktree.sh",

@@ -34,7 +34,7 @@ A section **"Departures from T3 Code and Orca"**, placed before the implementati
 
 Every session that writes a spec with `/to-spec` runs it between the finished draft and publishing, also when Daniel's Proxy steers the session. Tickets are published after it.
 
-- **Who**: the `spec-parity-reviewer` agent, in the background with a fresh context. `.pi/settings.json` pins it to `deepseek/deepseek-flash` at `max`.
+- **Who**: the `spec-parity-reviewer` agent, in the background with a fresh context. `.pi/settings.json` pins it to `opencode-go/deepseek-v4.1-flash` at `max`.
 - **What it gets**: the path of the draft and the paths of the reports on the two apps that the draft leans on. What it checks and returns is in its own file, `.pi/agents/spec-parity-reviewer.md`.
 - **The gate**: Daniel, or his Proxy in his place. After each round, give the gate the findings, in short and with the path of the full review, and wait. The gate says which findings are fixed and, after the fixes, whether another round runs. Start no round by yourself.
 - **A departure among the findings** is Daniel's alone to answer, as above; his Proxy passes it on.
