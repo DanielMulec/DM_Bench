@@ -1,7 +1,9 @@
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
+import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type { HostClient } from "@dm-bench/core/client";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Logger } from "effect";
+import { Deferred, Effect, Fiber, Logger, Stream } from "effect";
+import { randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
 
 import { tailReads } from "./outside-turns.ts";
@@ -9,18 +11,23 @@ import { recordedMessages } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import {
   answerLine,
+  appendConversation,
+  firstTurnOf,
   foldersOf,
   fromOutside,
   interruptNote,
   noMessagesFromOutside,
   outsideAnswer,
+  outsideAnswerWord,
   outsideWord,
   padding,
+  sizeName,
+  stalledInPlaceOf,
   throwawayClaudeFolder,
   userLine,
   writeConversation,
 } from "./test-support/conversation-lines.ts";
-import type { Line } from "./test-support/conversation-lines.ts";
+import type { FirstTurn, Line } from "./test-support/conversation-lines.ts";
 import {
   answersOf,
   connect,
@@ -34,31 +41,13 @@ import {
   turnsEnded,
   untilDeclared,
 } from "./test-support/next-message.ts";
+import type { NotingOptions } from "./test-support/next-message.ts";
 
-const [smallRead, read] = tailReads;
+const secondTurn = firstTurnOf("second-turn");
+const slashRename = firstTurnOf("slash-rename");
+const backgroundCommand = firstTurnOf("background-command-finished");
 
-/** A recording, the id of its conversation and of the answer its first query delivered last. */
-interface Played {
-  readonly recording: string;
-  readonly conversationId: string;
-  readonly lastAnswer: string;
-}
-
-const secondTurn: Played = {
-  recording: "second-turn",
-  conversationId: "7a0f6c63-a163-418b-b649-53bf1c2144b2",
-  lastAnswer: "743f25b5-aa5b-40ac-a47b-a4a7bebb20b1",
-};
-const slashRename: Played = {
-  recording: "slash-rename",
-  conversationId: "ceae931f-8f32-4a26-aed4-fdfab3ceb97c",
-  lastAnswer: "d2c353e3-366c-48d5-a466-6a60632db980",
-};
-const backgroundCommand: Played = {
-  recording: "background-command-finished",
-  conversationId: "b8a162e9-3651-4e6b-bd99-9a8be908d9b3",
-  lastAnswer: "f7be4128-076c-48cf-b10b-8491c5218571",
-};
+type Played = ReturnType<typeof noting>;
 
 /** The recording's second query as a new one plays it, resuming at `resumeAt`, null for none. */
 const secondQueryResumingAt = (resumeAt: string | null): PlaybackOptions => ({
@@ -66,41 +55,63 @@ const secondQueryResumingAt = (resumeAt: string | null): PlaybackOptions => ({
 });
 
 /**
- * A Session on `played` whose first Turn has ended, with Claude Code's own folder `claudeFolder`;
- * then the conversation's file the process's first message and last answer, and `after`.
+ * A Session on `turn`'s recording whose first Turn has ended, with Claude Code's own folder a
+ * throwaway one; then the conversation's file: the process's first message and last answer,
+ * unless `withOwn` is false, then `after`.
  */
 const afterTheFirstTurn = Effect.fnUntraced(function* (
+  turn: FirstTurn,
   played: Played,
-  sdk: ReturnType<typeof noting>,
   after: ReadonlyArray<Line | string>,
-  { halfWritten = "", whenEnded = turnsEnded(1) } = {},
+  { halfWritten = "", whenEnded = turnsEnded(1), withOwn = true } = {},
 ) {
-  const [first = ""] = recordedMessages(played.recording);
+  const [first = ""] = recordedMessages(turn.recording);
   const claudeFolder = yield* throwawayClaudeFolder;
   const client = yield* connect(
-    yield* hostOn(yield* throwawayDataFolder, sdk.sdk, foldersOf(claudeFolder)),
+    yield* hostOn(yield* throwawayDataFolder, played.sdk, foldersOf(claudeFolder)),
   );
-  const sessionId = yield* startSession(client, played.recording);
+  const sessionId = yield* startSession(client, turn.recording);
   yield* untilDeclared(client, sessionId);
   const ownMessage = yield* send(client, sessionId, first);
   yield* playUntil(client, sessionId, whenEnded);
-  const file = writeConversation(
-    claudeFolder,
-    played.conversationId,
-    [userLine(ownMessage, first), answerLine(played.lastAnswer, "ok"), ...after],
-    { halfWritten },
-  );
+  const own = withOwn ? [userLine(ownMessage, first), answerLine(turn.lastAnswer, "ok")] : [];
+  const file = writeConversation(claudeFolder, turn.conversationId, [...own, ...after], {
+    halfWritten,
+  });
   return { client, sessionId, file };
 });
 
 const sendAndEnd = (client: HostClient, sessionId: SessionId, text: string, turns: number) =>
   Effect.andThen(send(client, sessionId, text), playUntil(client, sessionId, turnsEnded(turns)));
 
+/** `played`, doing `whenEnded` as the messages of its first query end, before a next query starts. */
+const doingAsTheFirstQueryEnds = (played: Played, whenEnded: () => void): Played => {
+  let queries = 0;
+  return {
+    ...played,
+    sdk: {
+      ...played.sdk,
+      query: (params) =>
+        Effect.map(played.sdk.query(params), (running) => {
+          queries += 1;
+          return queries > 1
+            ? running
+            : {
+                ...running,
+                messages: running.messages.pipe(Stream.ensuring(Effect.sync(whenEnded))),
+              };
+        }),
+    },
+  };
+};
+
 const contentsOf = (whole: WholeSession): ReadonlyArray<string> =>
   whole.items.map((item) => JSON.stringify(item.content));
 
 const messagesOf = (whole: WholeSession): ReadonlyArray<string> =>
   whole.items.flatMap((item) => (item.content._tag === "UserMessage" ? [item.content.text] : []));
+
+const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason);
 
 const logged: Array<string> = [];
 const keepingTheLog = Logger.layer(
@@ -147,13 +158,14 @@ describe("a conversation that went on outside DM Bench while its process sat idl
             { resume: secondTurn.conversationId, resumeAt: null },
           ],
         );
-        assert.deepStrictEqual(
-          whole.turns.map((turn) => turn.end?.reason),
-          ["completed", "completed"],
-        );
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
         assert.deepStrictEqual(messagesOf(whole), [first, second]);
-        assert.isFalse(contentsOf(whole).some((content) => content.includes(outsideWord)));
+        assert.isFalse(
+          contentsOf(whole).some(
+            (content) => content.includes(outsideWord) || content.includes(outsideAnswerWord),
+          ),
+        );
       }),
   );
 
@@ -171,6 +183,85 @@ describe("a conversation that went on outside DM Bench while its process sat idl
 
         assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
         assert.strictEqual(played.started[1]?.resumeAt, outsideAnswer);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "an exchange from outside after the ask and before the new query starts: the new query resumes after it, at the conversation's end",
+    () =>
+      Effect.gen(function* () {
+        const later = [
+          userLine(randomUUID(), "And one more word."),
+          answerLine(randomUUID(), "ok"),
+        ];
+        const written = { file: "" };
+        const played = doingAsTheFirstQueryEnds(
+          noting(secondTurn.recording, secondQueryResumingAt(null)),
+          () => appendConversation(written.file, later),
+        );
+        const { client, sessionId, file } = yield* afterTheFirstTurn(secondTurn, played, [
+          ...fromOutside,
+          interruptNote,
+        ]);
+        written.file = file;
+
+        const whole = yield* sendAndEnd(client, sessionId, second, 2);
+
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.strictEqual(played.started[1]?.resumeAt, null);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "an ask again that finds nothing from outside, after one that found the outside answer: the new query resumes where DM Bench saw last",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const read = yield* Deferred.make<void>();
+        const written = { file: "", reads: 0 };
+        const readsTheProgram: NotingOptions = {
+          beforeProgramRead: Effect.suspend(() => {
+            written.reads += 1;
+            return written.reads === 1
+              ? Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(read))
+              : Effect.sync(() => chmodSync(written.file, 0o000));
+          }),
+        };
+        const played = noting(
+          secondTurn.recording,
+          {
+            startedWith: (start, query) =>
+              query === 1 ? { ...start, model: "sonnet", effort: "low" } : start,
+          },
+          readsTheProgram,
+        );
+        const { client, sessionId, file } = yield* afterTheFirstTurn(secondTurn, played, [
+          ...fromOutside,
+          interruptNote,
+        ]);
+        written.file = file;
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        played.replaceProgram();
+        const sending = yield* Effect.forkChild(send(client, sessionId, second));
+        yield* Deferred.await(reading);
+        yield* client.ChangeSessionSettings({
+          sessionId,
+          picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
+        });
+        yield* Deferred.succeed(read, undefined);
+        yield* Fiber.join(sending);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+        chmodSync(file, 0o600);
+
+        assert.strictEqual(written.reads, 2);
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(
+          played.started.map(({ resumeAt }) => resumeAt),
+          [null, secondTurn.lastAnswer],
+        );
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
@@ -217,10 +308,7 @@ describe("a conversation that went on outside DM Bench while its process sat idl
         [null, null],
       );
       assert.deepStrictEqual(played.handedIn.slice(1), [rename, renameAgain]);
-      assert.deepStrictEqual(
-        whole.turns.map((turn) => turn.end?.reason),
-        ["completed", "completed", "completed"],
-      );
+      assert.deepStrictEqual(endsOf(whole), ["completed", "completed", "completed"]);
     }),
   );
 
@@ -238,25 +326,27 @@ describe("a conversation that went on outside DM Bench while its process sat idl
     );
   }
 
-  it.effect("a file whose last line is half written is read without that line", () =>
-    Effect.gen(function* () {
-      const played = noting(secondTurn.recording);
-      const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, [], {
-        halfWritten: JSON.stringify(fromOutside[0]).slice(0, 60),
-      });
-
-      yield* sendAndEnd(client, sessionId, second, 2);
-
-      assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-    }),
-  );
-
-  for (const [what, between] of [
-    ["16 KB", smallRead],
-    ["2 MB", read],
+  for (const [what, halfWritten] of [
+    ["half written", JSON.stringify(fromOutside[0]).slice(0, 60)],
+    ["whole JSON with no end of line", JSON.stringify(fromOutside[0])],
   ] as const) {
+    it.effect(`a file whose last line is ${what} is read without that line`, () =>
+      Effect.gen(function* () {
+        const played = noting(secondTurn.recording);
+        const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, [], {
+          halfWritten,
+        });
+
+        yield* sendAndEnd(client, sessionId, second, 2);
+
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+      }),
+    );
+  }
+
+  for (const between of tailReads.slice(0, 2)) {
     it.effect(
-      `the known id lies further back than ${what}: the wider read finds it and decides`,
+      `the known id lies further back than ${sizeName(between)}: the wider read finds it and decides`,
       () =>
         Effect.gen(function* () {
           const played = noting(secondTurn.recording, secondQueryResumingAt(null));
@@ -271,6 +361,22 @@ describe("a conversation that went on outside DM Bench while its process sat idl
         }),
     );
   }
+
+  it.effect(
+    "a file that holds lines from outside and none of the process's: the running query is kept",
+    () =>
+      Effect.gen(function* () {
+        const played = noting(secondTurn.recording);
+        const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, fromOutside, {
+          withOwn: false,
+        });
+
+        const whole = yield* sendAndEnd(client, sessionId, second, 2);
+
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+      }),
+  );
 
   it.effect(
     "a process that reported no message yet, a file that is missing, and one that cannot be read: the running query is kept, and nothing fails",
@@ -289,8 +395,8 @@ describe("a conversation that went on outside DM Bench while its process sat idl
         const unreadable = noting(secondTurn.recording);
         const missing = noting(secondTurn.recording);
         const ran: Array<WholeSession> = [];
-        const first = yield* afterTheFirstTurn(secondTurn, reportedNone, fromOutside);
-        ran.push(yield* sendAndEnd(first.client, first.sessionId, second, 2));
+        const afterNone = yield* afterTheFirstTurn(secondTurn, reportedNone, fromOutside);
+        ran.push(yield* sendAndEnd(afterNone.client, afterNone.sessionId, second, 2));
         const notRead = yield* afterTheFirstTurn(secondTurn, unreadable, fromOutside);
         chmodSync(notRead.file, 0o000);
         ran.push(yield* sendAndEnd(notRead.client, notRead.sessionId, second, 2));
@@ -310,15 +416,33 @@ describe("a conversation that went on outside DM Bench while its process sat idl
             { started: 1, ended: 0 },
           ],
         );
-        assert.deepStrictEqual(
-          ran.map((whole) => whole.turns.map((turn) => turn.end?.reason)),
-          [
-            ["completed", "completed"],
-            ["completed", "completed"],
-            ["completed", "completed"],
-          ],
-        );
+        assert.deepStrictEqual(ran.map(endsOf), [
+          ["completed", "completed"],
+          ["completed", "completed"],
+          ["completed", "completed"],
+        ]);
       }),
+  );
+
+  it.effect(
+    "a file whose read does not end within the limit: the running query is kept, and a warning is logged",
+    () =>
+      Effect.gen(function* () {
+        const [, rename = "", renameAgain = ""] = recordedMessages(slashRename.recording);
+        const played = noting(slashRename.recording);
+        logged.length = 0;
+        const { client, sessionId, file } = yield* afterTheFirstTurn(slashRename, played, []);
+        yield* sendAndEnd(client, sessionId, rename, 2);
+
+        yield* stalledInPlaceOf(file);
+        const sending = yield* Effect.forkChild(send(client, sessionId, renameAgain));
+        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
+        yield* Fiber.join(sending);
+
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed", "completed"]);
+        assert.isTrue(logged.some((line) => line.includes("not read within the limit")));
+      }).pipe(Effect.provide(keepingTheLog)),
   );
 
   it.effect(

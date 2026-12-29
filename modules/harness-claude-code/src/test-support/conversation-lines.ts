@@ -1,11 +1,26 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { assert } from "@effect/vitest";
 import { Effect } from "effect";
 import type { Schema } from "effect";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { UUID } from "node:crypto";
+import {
+  appendFileSync,
+  chmodSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ClaudeCodeFolders } from "../project-trust.ts";
+import { readRecording } from "../recordings.ts";
+import { recordedOf } from "../replay/recorded.ts";
 
 /** A line of a conversation's file of Claude Code's, as a test writes it. */
 export type Line = Schema.JsonObject;
@@ -25,6 +40,45 @@ export const foldersOf = (claudeFolder: string): ClaudeCodeFolders => ({
   home: () => join(claudeFolder, "no-home"),
   configDir: () => claudeFolder,
 });
+
+/** What a recording's first query delivered up to its first result, with the ids of it a test's file needs. */
+export interface FirstTurn {
+  readonly recording: string;
+  readonly delivered: ReadonlyArray<SDKMessage>;
+  readonly conversationId: string;
+  /** The user's first message, as Claude Code sent it back. */
+  readonly ownMessage: string;
+  /** The main agent's last answer. */
+  readonly lastAnswer: string;
+}
+
+export const firstTurnOf = (recording: string): FirstTurn => {
+  const played =
+    recordedOf(readRecording(recording)).queries[0]?.entries.flatMap((entry) =>
+      "out" in entry ? [entry.out] : [],
+    ) ?? [];
+  const delivered = played.slice(0, played.findIndex((message) => message.type === "result") + 1);
+  const conversationId = delivered.find(
+    (message) => message.type === "system" && message.subtype === "init",
+  )?.session_id;
+  const ofTheMainAgent = delivered.flatMap((message) =>
+    (message.type === "user" || message.type === "assistant") &&
+    message.parent_tool_use_id === null &&
+    message.uuid !== undefined
+      ? [{ type: message.type, uuid: message.uuid }]
+      : [],
+  );
+  const ownMessage = ofTheMainAgent.find((message) => message.type === "user")?.uuid;
+  const lastAnswer = ofTheMainAgent.findLast((message) => message.type === "assistant")?.uuid;
+  if (conversationId === undefined || ownMessage === undefined || lastAnswer === undefined) {
+    return assert.fail(`The first Turn of ${recording} began no conversation or gave no answer.`);
+  }
+  return { recording, delivered, conversationId, ownMessage, lastAnswer };
+};
+
+/** A size as the tests name it: in KB, or in MB from one MB on. */
+export const sizeName = (bytes: number): string =>
+  bytes < 1024 * 1024 ? `${bytes / 1024} KB` : `${bytes / (1024 * 1024)} MB`;
 
 /** What Claude Code marks a line of its file with, beside its message. */
 interface Marks {
@@ -52,13 +106,19 @@ export const answerLine = (uuid: string, text: string, marks: Marks = {}): Line 
 /** The made-up word a test's conversation was told outside DM Bench. */
 export const outsideWord = "quillofrax";
 
+/** The word Claude Code answered with outside DM Bench. */
+export const outsideAnswerWord = "brindlewump";
+
 const outsideMessage = "0b5a1f3e-5f0a-4c55-9a43-6c1d0e7a9b21";
-export const outsideAnswer = "d4e2c8f1-2b7a-4f3e-8c1d-9e0a5b6c7d82";
+export const outsideAnswer: UUID = "d4e2c8f1-2b7a-4f3e-8c1d-9e0a5b6c7d82";
 
 /** A user's message and Claude Code's answer from outside DM Bench. */
 export const fromOutside: ReadonlyArray<Line> = [
-  userLine(outsideMessage, `The made-up word is ${outsideWord}. Reply with the single word ok.`),
-  answerLine(outsideAnswer, "ok"),
+  userLine(
+    outsideMessage,
+    `The made-up word is ${outsideWord}. Reply with the single word ${outsideAnswerWord}.`,
+  ),
+  answerLine(outsideAnswer, outsideAnswerWord),
 ];
 
 export const interruptNote = userLine(randomUUID(), [
@@ -104,6 +164,9 @@ export const noMessagesFromOutside: ReadonlyArray<readonly [string, ReadonlyArra
     ["a trailing note of an interrupt alone", [interruptNote]],
   ];
 
+const linesOf = (lines: ReadonlyArray<Line | string>) =>
+  lines.map((line) => `${typeof line === "string" ? line : JSON.stringify(line)}\n`).join("");
+
 /**
  * Writes the file of the conversation `conversationId` into `project` of Claude Code's folder of
  * projects, a line each, and `halfWritten` after the last line's end.
@@ -117,7 +180,30 @@ export const writeConversation = (
   const folder = join(claudeFolder, "projects", project);
   mkdirSync(folder, { recursive: true });
   const file = join(folder, `${conversationId}.jsonl`);
-  const text = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line)));
-  writeFileSync(file, `${text.join("\n")}\n${halfWritten}`);
+  writeFileSync(file, `${linesOf(lines)}${halfWritten}`);
   return file;
 };
+
+/** Adds `lines` to the end of a conversation's file. */
+export const appendConversation = (file: string, lines: ReadonlyArray<Line | string>): void => {
+  appendFileSync(file, linesOf(lines));
+};
+
+/**
+ * Puts a pipe in the place of a conversation's file, whose opening for a read waits for a writer,
+ * so that a read of it does not end; as the test's scope ends, a writer opens it and the read ends.
+ */
+export const stalledInPlaceOf = (file: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      rmSync(file);
+      execFileSync("mkfifo", [file], { timeout: 5000 });
+    }),
+    () =>
+      Effect.promise(() =>
+        open(file, constants.O_WRONLY | constants.O_NONBLOCK).then(
+          (writer) => writer.close(),
+          () => undefined,
+        ),
+      ),
+  );

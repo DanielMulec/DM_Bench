@@ -163,6 +163,8 @@ export interface TurnControls {
   readonly modeSeen: (mode: ReportedMode) => void;
   /** Takes each message Claude Code delivers, as it is read. */
   readonly seen: (message: SDKMessage) => void;
+  /** Takes Claude Code's id of its conversation at each of its starts, null where none is read. */
+  readonly startedOn: (conversationId: string | null) => void;
   /** Whether Claude Code has not read the message of the Turn that `StartTurn` began last. */
   readonly unread: () => boolean;
   /**
@@ -183,6 +185,7 @@ const claudeCodeQuery = (
     opened,
     seen,
     started,
+    startedOn,
     stops,
     timeWait,
     unread,
@@ -246,15 +249,15 @@ const claudeCodeQuery = (
           if (Option.isSome(reported)) {
             modeSeen(reported.value.permissionMode);
           }
-          return message.type === "system" && message.subtype === "init"
-            ? Deferred.succeed(started, {
-                ...running,
-                conversationId: Option.match(decodeStartedSession(message), {
-                  onNone: () => null,
-                  onSome: (init) => init.session_id,
-                }),
-              })
-            : Effect.void;
+          if (message.type !== "system" || message.subtype !== "init") {
+            return Effect.void;
+          }
+          const conversationId = Option.match(decodeStartedSession(message), {
+            onNone: () => null,
+            onSome: (init) => init.session_id,
+          });
+          startedOn(conversationId);
+          return Deferred.succeed(started, { ...running, conversationId });
         }),
         Stream.flatMap((message) => {
           const read = translation.read(message);

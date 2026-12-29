@@ -1,8 +1,9 @@
-import { Data, Effect, Option, Schema } from "effect";
+import { Duration, Effect, Option, Schema } from "effect";
 import { spawn } from "node:child_process";
 
 import type { AgentSdk } from "../../src/host.ts";
 import { recordingThrough } from "../../src/recordings.ts";
+import { ClaudeConversationId } from "../../src/uuid.ts";
 import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
@@ -21,70 +22,94 @@ const inDmBench = [
 ];
 const outsidePrompt = `Remember the made-up word ${madeUpWord}. Reply with the single word ok.`;
 
-const outsideTurnLimitMillis = 180_000;
-
-class OutsideTurnFailed extends Data.TaggedError("OutsideTurnFailed")<{
-  readonly message: string;
-}> {}
+const outsideTurnLimit = Duration.minutes(3);
+const endLimit = Duration.seconds(5);
 
 const OutsideAnswer = Schema.Struct({
-  session_id: Schema.String,
+  session_id: ClaudeConversationId,
   result: Schema.String,
   is_error: Schema.Boolean,
 });
 
 const decodeOutsideAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(OutsideAnswer));
+const decodeConversationId = Schema.decodeUnknownOption(ClaudeConversationId);
 
 /** What the turn outside DM Bench answered, as `claude -p --output-format json` prints it. */
-export interface OutsideTurn {
+interface OutsideTurn {
   readonly pid: number | undefined;
+  /** Null where `claude` did not end by itself within `outsideTurnLimit`, or did not start. */
   readonly exitCode: number | null;
   readonly answer: typeof OutsideAnswer.Type | undefined;
   readonly stderr: string;
 }
 
-const turnOutsideOfDmBench = (conversationId: string, workingFolder: string) =>
-  Effect.tryPromise({
-    try: () =>
-      new Promise<OutsideTurn>((done, failed) => {
-        const child = spawn(
-          "claude",
-          [
-            "-p",
-            "--resume",
-            conversationId,
-            "--model",
-            cheapestModel,
-            "--output-format",
-            "json",
-            outsidePrompt,
-          ],
-          {
-            cwd: workingFolder,
-            stdio: ["ignore", "pipe", "pipe"],
-            timeout: outsideTurnLimitMillis,
-          },
-        );
-        let stdout = "";
-        let stderr = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-          stdout += chunk.toString();
+const signalGroup = (pid: number | undefined, signal: NodeJS.Signals) => {
+  if (pid === undefined) {
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    return;
+  }
+};
+
+const claudeEndedWithItsGroup = (conversationId: string, workingFolder: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const child = spawn(
+        "claude",
+        [
+          "-p",
+          "--resume",
+          conversationId,
+          "--model",
+          cheapestModel,
+          "--output-format",
+          "json",
+          outsidePrompt,
+        ],
+        { cwd: workingFolder, detached: true, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const printed = { stdout: "", stderr: "" };
+      child.stdout.on("data", (chunk: Buffer) => {
+        printed.stdout += chunk.toString();
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        printed.stderr += chunk.toString();
+      });
+      const ended = new Promise<number | null>((done) => {
+        child.once("error", (error) => {
+          printed.stderr += String(error);
+          done(null);
         });
-        child.stderr.on("data", (chunk: Buffer) => {
-          stderr += chunk.toString();
-        });
-        child.on("error", failed);
-        child.on("close", (exitCode) => {
-          done({
-            pid: child.pid,
-            exitCode,
-            answer: Option.getOrUndefined(decodeOutsideAnswer(stdout.trim())),
-            stderr: stderr.slice(-2000),
-          });
-        });
+        child.once("close", done);
+      });
+      return { pid: child.pid, printed, ended };
+    }),
+    ({ pid, ended }) =>
+      Effect.gen(function* () {
+        signalGroup(pid, "SIGTERM");
+        yield* Effect.promise(() => ended).pipe(Effect.timeoutOption(endLimit));
+        signalGroup(pid, "SIGKILL");
       }),
-    catch: (cause) => new OutsideTurnFailed({ message: String(cause) }),
-  });
+  );
+
+const turnOutsideOfDmBench = (conversationId: string, workingFolder: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { pid, printed, ended } = yield* claudeEndedWithItsGroup(conversationId, workingFolder);
+      const exitCode = yield* Effect.promise(() => ended).pipe(
+        Effect.timeoutOption(outsideTurnLimit),
+      );
+      return {
+        pid,
+        exitCode: Option.getOrNull(exitCode),
+        answer: Option.getOrUndefined(decodeOutsideAnswer(printed.stdout.trim())),
+        stderr: printed.stderr.slice(-2000),
+      } satisfies OutsideTurn;
+    }),
+  );
 
 /** What the live check of #96 saw: the journey, its queries, the Turns' processes and the outside turn. */
 export interface OutsideTurnRun {
@@ -117,17 +142,9 @@ export const liveOutsideTurn = Effect.fnUntraced(function* (sdk: AgentSdk) {
       Effect.gen(function* () {
         afterTheFirst.push(...turnProcesses());
         seen.conversationId = conversationId;
-        if (conversationId !== null) {
-          seen.outside = yield* turnOutsideOfDmBench(conversationId, workingFolder).pipe(
-            Effect.catch((error) =>
-              Effect.succeed({
-                pid: undefined,
-                exitCode: null,
-                answer: undefined,
-                stderr: error.message,
-              }),
-            ),
-          );
+        const checked = decodeConversationId(conversationId);
+        if (Option.isSome(checked)) {
+          seen.outside = yield* turnOutsideOfDmBench(checked.value, workingFolder);
         }
         afterTheOutside.push(...turnProcesses());
       }),

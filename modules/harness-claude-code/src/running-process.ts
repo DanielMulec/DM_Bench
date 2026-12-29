@@ -90,7 +90,6 @@ export class RunningProcess {
     this.#tasksRun = tasksRun;
   }
 
-  /** Whether a Background Task runs on the process now. */
   runsTasks(): boolean {
     return this.#tasksRun();
   }

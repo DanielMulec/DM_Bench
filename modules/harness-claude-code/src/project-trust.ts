@@ -19,6 +19,13 @@ export const hostFolders: ClaudeCodeFolders = {
   configDir: () => process.env["CLAUDE_CONFIG_DIR"],
 };
 
+/** The folder `configDir` names, resolved against the Working Folder; undefined where it names none. */
+export const configFolderOf = (
+  configDir: string | undefined,
+  workingFolder: string,
+): string | undefined =>
+  configDir === undefined || configDir === "" ? undefined : resolve(workingFolder, configDir);
+
 // Claude Code looks up the NFC form of the path, normalized, as Orca writes it (#79,
 // `references/orca/src/main/claude/configuration/claude-folder-trust-file.ts:33-37`).
 const keyOf = (path: string): string => resolve(path.normalize("NFC"));
@@ -69,11 +76,7 @@ export const trustRecorder = (folders: ClaudeCodeFolders) => {
   return (workingFolder: string): Effect.Effect<void, TrustNotRecorded> =>
     Effect.gen(function* () {
       const home = folders.home();
-      const configDir = folders.configDir();
-      const file = join(
-        configDir === undefined || configDir === "" ? home : resolve(workingFolder, configDir),
-        ".claude.json",
-      );
+      const file = join(configFolderOf(folders.configDir(), workingFolder) ?? home, ".claude.json");
       const target = yield* targetOf(file);
       if (!(yield* isFolder(workingFolder))) {
         return yield* Effect.fail<TrustNotRecorded>({
