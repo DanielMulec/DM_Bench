@@ -1,3 +1,4 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Approve, modelOption, SessionItemId, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type {
   PermissionMode,
@@ -19,7 +20,9 @@ import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import {
   answersOf,
+  commandsNamed,
   connect,
+  firstResultOf,
   hostOn,
   noting,
   playUntil,
@@ -29,6 +32,7 @@ import {
   taskOpen,
   throwawayDataFolder,
   turnsEnded,
+  untilCommandListed,
   untilDeclared,
   wholeOf,
 } from "./test-support/next-message.ts";
@@ -126,6 +130,15 @@ const isOut = (line: Played, subtype: string) =>
   "subtype" in line.out &&
   line.out.subtype === subtype;
 
+/** Claude Code's word that a task of its own runs, which holds its process past a Stop of the Turn. */
+const aTaskLive: SDKMessage = {
+  type: "system",
+  subtype: "background_tasks_changed",
+  tasks: [{ task_id: "b0background", task_type: "local_bash", description: "sleep 8" }],
+  uuid: randomUUID(),
+  session_id: "",
+};
+
 /** The recording without the Turn of its second message: the command's end opens the next Turn. */
 const withoutTheMessageMeanwhile: PlaybackOptions = {
   edit: (lines) => {
@@ -174,7 +187,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         );
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.modesSet, []);
+        assert.deepStrictEqual(played.settingsSet, []);
       }),
   );
 
@@ -222,7 +235,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
           );
           assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
           assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-          assert.deepStrictEqual(played.modesSet, []);
+          assert.deepStrictEqual(played.settingsSet, []);
         }),
     );
   }
@@ -251,7 +264,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
           ["default", "acceptEdits"],
         );
         assert.isNotNull(played.started[1]?.resume ?? null);
-        assert.deepStrictEqual(played.modesSet, []);
+        assert.deepStrictEqual(played.settingsSet, []);
         assert.deepStrictEqual(
           whole.turns.map((turn) => turn.permissionMode),
           ["askForApproval", "acceptEdits"],
@@ -272,25 +285,23 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         const running = yield* wholeOf(client, sessionId);
         yield* client.ChangeSessionSettings({ sessionId, plan: true });
         yield* playUntil(client, sessionId, turnsEnded(1));
-        const modesSetInTheTurn = [...played.modesSet];
+        const setInTheTurn = [...played.settingsSet];
         yield* send(client, sessionId, second);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.isTrue(turnRuns(running));
-        assert.deepStrictEqual(modesSetInTheTurn, []);
-        assert.deepStrictEqual(played.modesSet, ["plan"]);
+        assert.deepStrictEqual(setInTheTurn, []);
+        assert.deepStrictEqual(played.settingsSet, [{ setPermissionMode: "plan" }]);
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
 
   it.effect(
-    "the Turn after a Model and a thinking level picked while the one before ran starts with them",
+    "the Turn after a Model and a thinking level picked while the one before ran is answered on the same query, which is told them before its message",
     () =>
       Effect.gen(function* () {
-        const played = noting(secondTurn, {
-          startedWith: secondQueryStartedWith({ model: "sonnet", effort: "low" }),
-        });
+        const played = noting(secondTurn);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
         const sessionId = yield* startSession(client, secondTurn);
         yield* untilDeclared(client, sessionId);
@@ -302,16 +313,22 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
           picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
         });
         yield* playUntil(client, sessionId, turnsEnded(1));
+        const setInTheTurn = [...played.settingsSet];
         yield* send(client, sessionId, second);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
         assert.isTrue(turnRuns(running));
+        assert.deepStrictEqual(setInTheTurn, []);
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.happened, [
+          { handedIn: first },
+          { setModel: "sonnet" },
+          { applyFlagSettings: { effortLevel: "low" } },
+          { handedIn: second },
+        ]);
         assert.deepStrictEqual(
-          played.started.map(({ effort, model }) => ({ model, effort })),
-          [
-            { model: undefined, effort: undefined },
-            { model: "sonnet", effort: "low" },
-          ],
+          whole.turns.map((turn) => turn.end?.reason),
+          ["completed", "completed"],
         );
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
@@ -347,7 +364,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         assert.isUndefined(whole.items.find((item) => item.id === itemId));
         assert.strictEqual(whole.turns[1]?.end?.reason, "completed");
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-        assert.deepStrictEqual(played.modesSet, []);
+        assert.deepStrictEqual(played.settingsSet, []);
       }),
   );
 
@@ -356,20 +373,26 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
     () =>
       Effect.gen(function* () {
         const modeTaken = yield* Deferred.make<void>();
-        const played = noting(planApprovedAcceptEdits, {}, Deferred.await(modeTaken));
+        const played = noting(
+          planApprovedAcceptEdits,
+          {},
+          { beforeSetting: () => Deferred.await(modeTaken) },
+        );
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
         const sessionId = yield* startSession(client, planApprovedAcceptEdits);
         const { request, waiting } = yield* planWaiting(client, sessionId);
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "acceptEdits" });
         yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
-        yield* playUntil(client, sessionId, () => played.modesSet.length === 1);
+        yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
         const whileSetting = yield* wholeOf(client, sessionId);
         yield* Deferred.succeed(modeTaken, undefined);
         const taken = yield* playUntil(
           client,
           sessionId,
-          (whole) => whole.turns[0]?.permissionMode === "acceptEdits",
+          (whole) =>
+            whole.turns[0]?.permissionMode === "acceptEdits" &&
+            whole.items.some((item) => item.id === request.id && item.closing !== null),
         );
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
         const { refused: pickedBack } = yield* sendRefused(client, sessionId, "Go on.");
@@ -381,7 +404,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         assert.isNull(whileSetting.turns[0]?.permissionMode);
         assert.isTrue(turnRuns(taken));
         assert.strictEqual(refusalOf(pickedBack), "permissionModeChanged");
-        assert.deepStrictEqual(played.modesSet, ["acceptEdits"]);
+        assert.deepStrictEqual(played.settingsSet, [{ setPermissionMode: "acceptEdits" }]);
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         assert.strictEqual(whole.turns[0]?.permissionMode, "acceptEdits");
         assert.strictEqual(
@@ -389,6 +412,45 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
           1,
         );
         assert.deepStrictEqual([after.permissionMode, after.plan], ["askForApproval", false]);
+      }),
+  );
+
+  it.effect(
+    "a Stop while Claude Code sets the Permission Mode of a plan approved in a mode picked during its Turn leaves the stopped Turn's mode not known, also once Claude Code took it",
+    () =>
+      Effect.gen(function* () {
+        const modeTaken = yield* Deferred.make<void>();
+        const played = noting(
+          planApprovedAcceptEdits,
+          {},
+          {
+            beforeSetting: () => Deferred.await(modeTaken),
+            answersInterruptWith: firstResultOf(planApprovedAcceptEdits),
+          },
+        );
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+        const sessionId = yield* startSession(client, planApprovedAcceptEdits);
+        const { request } = yield* planWaiting(client, sessionId);
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "acceptEdits" });
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
+        yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
+        yield* played.announce(aTaskLive);
+        yield* played.announce(commandsNamed("held"));
+        yield* untilCommandListed(client, sessionId, "held");
+        yield* client.StopTurn({ sessionId });
+        const stopped = yield* playUntil(client, sessionId, turnsEnded(1));
+        yield* Deferred.succeed(modeTaken, undefined);
+        yield* played.announce(commandsNamed("after-the-mode"));
+        yield* untilCommandListed(client, sessionId, "after-the-mode");
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(stopped.turns[0]?.end?.reason, "interrupted");
+        assert.isNull(stopped.turns[0]?.permissionMode);
+        assert.deepStrictEqual(played.settingsSet, [{ setPermissionMode: "acceptEdits" }]);
+        assert.lengthOf(whole.turns, 1);
+        assert.isNull(whole.turns[0]?.permissionMode);
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
       }),
   );
 
@@ -429,7 +491,11 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
     () =>
       Effect.gen(function* () {
         const modeTaken = yield* Deferred.make<void>();
-        const played = noting(planApprovedAcceptEdits, {}, Deferred.await(modeTaken));
+        const played = noting(
+          planApprovedAcceptEdits,
+          {},
+          { beforeSetting: () => Deferred.await(modeTaken) },
+        );
         const host = yield* hostOn(yield* throwawayDataFolder, played.sdk);
         const client = yield* connect(host);
         const other = yield* connect(host);
@@ -439,7 +505,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "acceptEdits" });
         yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
-        yield* playUntil(client, sessionId, () => played.modesSet.length === 1);
+        yield* playUntil(client, sessionId, () => played.settingsSet.length === 1);
         yield* other.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
         const picking = yield* Effect.forkChild(
           other.ChangeSessionSettings({ sessionId, picks: { [thinkingLevelOption]: "low" } }),

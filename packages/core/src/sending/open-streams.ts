@@ -137,6 +137,9 @@ export const turnRuns = ({ turn }: StreamState): boolean =>
 const isOver = (stream: StreamState): boolean =>
   stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
 
+/** Reports `take` takes by themselves, apart from the Turn's own. */
+type Aside = { readonly _tag: "ConversationNamed" | "MessageNeverRead" | "PermissionModeTaken" };
+
 const passedOver = (report: HarnessReport) =>
   Effect.logWarning(
     "The Harness Adapter reported what no Turn of its stream takes; the report was passed over.",
@@ -291,15 +294,24 @@ export const runStream = (
               );
         }),
       );
-    const planOffIfApproved = (report: HarnessReport) =>
-      report._tag === "ItemReported" && approvesPlan(report) ? run.planApproved : Effect.void;
+    // Plan turns off under its approval's permit, so a pick made once a Client sees it is kept (#94).
+    const saveTaken = (report: HarnessReport, turn: StreamTurn, taken: Effect.Effect<void>) => {
+      if (report._tag === "TurnEnded") {
+        return whileTaking(
+          taken.pipe(
+            Effect.andThen(stamp),
+            Effect.andThen(endIfStoppedUnheld(turn)),
+            Effect.andThen(afterIfItEnded(turn.started)),
+            Effect.andThen(run.turnSaved),
+          ),
+        );
+      }
+      return report._tag === "ItemReported" && approvesPlan(report)
+        ? whileTaking(taken.pipe(Effect.andThen(stamp), Effect.andThen(run.planApproved)))
+        : Effect.andThen(taken, whileTaking(stamp));
+    };
     const takeOfTurn = (
-      report: Exclude<
-        HarnessReport,
-        | DeclarationReport
-        | NameAnswer
-        | { readonly _tag: "ConversationNamed" | "MessageNeverRead" | "PermissionModeTaken" }
-      >,
+      report: Exclude<HarnessReport, DeclarationReport | NameAnswer | Aside>,
     ): Effect.Effect<void> => {
       const { turn } = stream;
       if (!turnRuns(stream) || report._tag === "StreamHeld" || report._tag === "TurnStarted") {
@@ -313,17 +325,7 @@ export const runStream = (
         turn.overtook = false;
         return passedOver(report);
       }
-      const taken = turn.started.take(report);
-      return report._tag === "TurnEnded"
-        ? whileTaking(
-            taken.pipe(
-              Effect.andThen(stamp),
-              Effect.andThen(endIfStoppedUnheld(turn)),
-              Effect.andThen(afterIfItEnded(turn.started)),
-              Effect.andThen(run.turnSaved),
-            ),
-          )
-        : Effect.andThen(taken, whileTaking(Effect.andThen(stamp, planOffIfApproved(report))));
+      return saveTaken(report, turn, turn.started.take(report));
     };
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
@@ -340,7 +342,9 @@ export const runStream = (
             }
             return Effect.andThen(
               stamp,
-              Effect.tap(savedInTheTaskTurn(report, ofTask), () => planOffIfApproved(report)),
+              Effect.tap(savedInTheTaskTurn(report, ofTask), () =>
+                approvesPlan(report) ? run.planApproved : Effect.void,
+              ),
             );
           }),
         ),
@@ -376,9 +380,14 @@ export const runStream = (
           return run.declared(report);
         case "ConversationNamed":
           return run.named(report.name);
+        // A report late for an ended Turn, or for the Turn before the running one, is passed over (#94).
         case "PermissionModeTaken":
           return whileTaking(
-            Effect.suspend(() => stream.turn.started.runsIn(report.permissionMode)),
+            Effect.suspend(() =>
+              turnRuns(stream) && stream.turn.started.permissionMode() === null
+                ? stream.turn.started.runsIn(report.permissionMode)
+                : passedOver(report),
+            ),
           );
         case "MessageNeverRead":
           return whileTaking(

@@ -616,6 +616,9 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(opened.window.getByText(line)).toBeVisible();
     await userEvent.unhover(mode);
     await shoot(opened, "108-permission-mode-next-message");
+    await expect
+      .element(opened.window.getByRole("button", { name: text("session.send") }))
+      .toBeEnabled();
     await box.click();
     await userEvent.keyboard("{Enter}");
     await expect

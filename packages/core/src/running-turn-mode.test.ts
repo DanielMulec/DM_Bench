@@ -59,7 +59,9 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const approved = yield* until(
           client,
           sessionId,
-          (whole) => whole.turns[0]?.permissionMode === "askForApproval",
+          (whole) =>
+            whole.turns[0]?.permissionMode === "askForApproval" &&
+            whole.items.some((item) => item.id === planRequestId && item.closing !== null),
         );
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
         const pickedBack = yield* refusalOf(client, sessionId, "Into the Turn, under Full access.");
@@ -109,6 +111,34 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
           ["fullAccess", "askForApproval"],
         );
         assert.strictEqual(fixture.seen.opened, 2);
+      }),
+  );
+
+  it.effect(
+    "a report that the Harness took a Permission Mode, late for an ended Turn or for the Turn after it, changes neither Turn's mode",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOn);
+        yield* until(client, sessionId, turnRuns);
+
+        yield* Queue.offerAll(fixture.control, [
+          "endsItsTurn",
+          "takesAskForApproval",
+          "startsATurn",
+        ]);
+        yield* until(client, sessionId, (whole) => whole.turns.length === 2 && turnRuns(whole));
+        yield* Queue.offerAll(fixture.control, ["takesAskForApproval", "endsItsTurn"]);
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        assert.isNotNull(whole.turns[1]?.harnessStarted ?? null);
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.permissionMode),
+          ["fullAccess", "fullAccess"],
+        );
+        assert.strictEqual(fixture.seen.opened, 1);
       }),
   );
 });

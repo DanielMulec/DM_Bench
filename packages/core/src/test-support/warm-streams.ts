@@ -214,7 +214,7 @@ const stepOf = (message: TurnStart["message"]): Step => {
 };
 
 const answeredStep = (input: Extract<StreamInput, { readonly _tag: "AnswerRequest" }>): Step =>
-  input.request === planRequestId
+  input.request === planRequestId && input.answer._tag === "Approve"
     ? {
         reports: [
           { _tag: "PermissionModeTaken", permissionMode: input.permissionMode },
@@ -224,8 +224,11 @@ const answeredStep = (input: Extract<StreamInput, { readonly _tag: "AnswerReques
       }
     : { reports: [subagentsRequest(new Allow({})), backgroundTask("completed")], ends: false };
 
-/** What the test has the stand-in do by itself: start a Turn, end it, or end its stream. */
-type Controlled = "startsATurn" | "endsItsTurn" | "ends";
+/**
+ * What the test has the stand-in do by itself: start a Turn, end it, end its stream, or report it
+ * took Ask for approval, as late as a Harness may.
+ */
+type Controlled = "startsATurn" | "endsItsTurn" | "ends" | "takesAskForApproval";
 
 const stepControlled = (happened: Controlled): Step => {
   switch (happened) {
@@ -235,6 +238,11 @@ const stepControlled = (happened: Controlled): Step => {
       return { reports: [ended("completed")], ends: false };
     case "ends":
       return { reports: [], ends: true };
+    case "takesAskForApproval":
+      return {
+        reports: [{ _tag: "PermissionModeTaken", permissionMode: "askForApproval" }],
+        ends: false,
+      };
   }
 };
 

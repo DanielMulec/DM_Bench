@@ -10,6 +10,7 @@ import type {
   SessionItem,
   SessionItemId,
   SettingsChange,
+  Turn,
 } from "@dm-bench/core/shapes";
 import { heldBackCommandOf, listedInTheMenu, startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Effect, Exit } from "effect";
@@ -91,13 +92,17 @@ const unreachableTexts = {
   NotChanged: "session.notChanged.unreachable",
 } as const;
 
-const refusalText = (failed: FailedRequest): string | undefined => {
+// A Turn whose mode is not known, as after a plan approved in a mode not taken, is not said to run
+// in a different one (#94).
+const refusalText = (failed: FailedRequest, openTurn: Turn | undefined): string | undefined => {
   if (failed.why._tag !== "Refused") {
     return undefined;
   }
   switch (failed._tag) {
     case "NotSent":
-      return text(`session.refused.${failed.why.reason}`);
+      return failed.why.reason === "permissionModeChanged" && openTurn?.permissionMode === null
+        ? text("session.refused.permissionModeUnknown")
+        : text(`session.refused.${failed.why.reason}`);
     case "NotAnswered":
       return text(`session.answerRefused.${failed.why.reason}`);
     case "NotChanged":
@@ -108,8 +113,8 @@ const refusalText = (failed: FailedRequest): string | undefined => {
   }
 };
 
-const failedRequestText = (failed: FailedRequest): string => {
-  const refusal = refusalText(failed);
+const failedRequestText = (failed: FailedRequest, openTurn: Turn | undefined): string => {
+  const refusal = refusalText(failed, openTurn);
   if (refusal !== undefined) {
     return refusal;
   }
@@ -297,7 +302,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       failed === undefined ? null : (
         <p role="alert" className="flex items-start gap-2 px-3 text-[13px] text-destructive">
           <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          {failedRequestText(failed)}
+          {failedRequestText(failed, openTurnOf(record))}
         </p>
       );
 

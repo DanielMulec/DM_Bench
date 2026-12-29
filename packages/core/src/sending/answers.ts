@@ -113,8 +113,9 @@ const waitingStream = (
     : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
 };
 
-// Until the Harness takes the mode of an approved plan, the Turn runs in a mode not known, unless
-// the mode is the one it ran in: a Claude Code that does not take it asks at least as much (#46).
+// Until the Harness takes an approved plan's mode, the running Turn's mode is not known, unless it
+// is the mode the Turn ran in: a Claude Code that does not take it asks at least as much (#46). A
+// subagent's plan is of the Turn that started its Background Task, not of the running one (#94).
 const approvesInAnotherMode = (
   found: Option.Option<SessionItem>,
   answer: RequestAnswer,
@@ -125,6 +126,7 @@ const approvesInAnotherMode = (
   Option.isSome(found) &&
   found.value.content._tag === "HarnessRequest" &&
   found.value.content.request._tag === "PlanApproval" &&
+  found.value.turnId === stream.turn.started.id &&
   stream.turn.started.permissionMode() !== permissionMode;
 
 const handAnswer = Effect.fnUntraced(function* (
@@ -142,17 +144,22 @@ const handAnswer = Effect.fnUntraced(function* (
     state.streams.get(sessionId),
     answer,
   );
-  stream.answered.add(itemId);
   const { permissionMode } = setTo.value;
-  if (approvesInAnotherMode(found, answer, permissionMode, stream)) {
-    yield* stream.turn.started.runsIn(null);
-  }
-  yield* Queue.offer(stream.inputs, {
-    _tag: "AnswerRequest",
-    request: itemId,
-    answer: tidiedAnswer(answer),
-    permissionMode,
-  });
+  // An answer taken reaches the Harness, also when its Client goes away meanwhile (#94).
+  yield* Effect.uninterruptible(
+    Effect.gen(function* () {
+      stream.answered.add(itemId);
+      if (approvesInAnotherMode(found, answer, permissionMode, stream)) {
+        yield* stream.turn.started.runsIn(null);
+      }
+      yield* Queue.offer(stream.inputs, {
+        _tag: "AnswerRequest",
+        request: itemId,
+        answer: tidiedAnswer(answer),
+        permissionMode,
+      });
+    }),
+  );
 });
 
 /**

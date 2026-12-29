@@ -219,9 +219,10 @@ const reportsOf = (
               case "AnswerRequest": {
                 const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
                 if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
+                  // After a Stop meanwhile, no mode is reported for a Turn that ended (#94).
                   const answerInPermissionMode = tookTheApprovedMode(started, input).pipe(
                     Effect.tap((taken) =>
-                      taken
+                      taken && waiting.takes(input.request, input.answer)
                         ? Effect.sync(() =>
                             report([
                               { _tag: "PermissionModeTaken", permissionMode: input.permissionMode },

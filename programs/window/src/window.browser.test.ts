@@ -2117,6 +2117,9 @@ describe("the Model and the thinking level in the message box", () => {
       .toHaveAccessibleName(modelPicked(nameOf(told, "model", picks["model"] ?? "")));
     await sendIn(window, await commands.recordedMessage(pickedModel));
     await expect.element(stopButtonIn(window)).toBeVisible();
+    await expect
+      .poll(async () => (await savedSession(host, sessionId()))?.turns.map((turn) => turn.end))
+      .toEqual([null]);
 
     await expect.element(modelIn(window)).toBeEnabled();
     await pickIn(window, modelIn(window), nameOf(told, "model", "sonnet"));

@@ -60,8 +60,7 @@ const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingM
 export const turnRunning = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
-): boolean =>
-  unsaved(record, pending).length > 0 || (record?.turns ?? []).some((turn) => turn.end === null);
+): boolean => unsaved(record, pending).length > 0 || openTurnOf(record) !== undefined;
 
 /** The Turn that runs in the Session as the session view holds it, if one does. */
 export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
