@@ -166,6 +166,11 @@ export const isDecision = (item: SessionItem): boolean =>
   item.content.request._tag !== "Permission" &&
   item.content.request.answer !== null;
 
+export const isAllowedForSession = (item: SessionItem | null): boolean =>
+  item?.content._tag === "HarnessRequest" &&
+  item.content.request._tag === "Permission" &&
+  item.content.request.answer?._tag === "AllowForSession";
+
 const askingToolCalls = (items: ReadonlyArray<SessionItem>): ReadonlySet<string> =>
   new Set(
     items.flatMap((item) =>

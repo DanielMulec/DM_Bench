@@ -10,6 +10,7 @@ import {
 import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import {
   Allow,
+  AllowForSession,
   Approve,
   AskedQuestion,
   ConversationGone,
@@ -1650,6 +1651,7 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
             sentence: null,
             reason: null,
             blockedPath: "/scratch/dm-bench-made-here",
+            offersAllowForSession: true,
             answer: null,
           }),
         );
@@ -2368,7 +2370,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
   );
 
   it.effect(
-    "refuses, with the reason, an answer that leaves a question out, picks two where one is allowed, picks an option not offered or gives empty words of its own, and an answer of another variant",
+    "refuses, with the reason, an answer that leaves a question out, picks two where one is allowed, picks an option not offered or gives empty words of its own, and an answer of another variant, Allow for this Session among them",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -2400,6 +2402,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
             new QuestionAnswers({ answers: [tea!, snacks!, new OwnAnswer({ text: "  " })] }),
           ),
           yield* answering(new Allow({})),
+          yield* answering(new AllowForSession({})),
         ];
 
         assert.deepStrictEqual(
@@ -2411,6 +2414,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
         assert.include(refused[2]?.message, "does not offer");
         assert.include(refused[4]?.message, "empty");
         assert.include(refused[5]?.message, "Allow");
+        assert.include(refused[6]?.message, "AllowForSession");
         // The refused answers changed nothing: the request still waits.
         const still = (yield* wholeOf(client, sessionId)).items.find(
           (item) => item.id === request.id,
@@ -2420,7 +2424,7 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
   );
 
   it.effect(
-    "a plan approval opens a Harness Request with the plan in Markdown as Claude Code presented it, and takes neither an allow nor answers",
+    "a plan approval opens a Harness Request with the plan in Markdown as Claude Code presented it, and takes no allow, no Allow for this Session and no answers",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -2435,10 +2439,15 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
           "## Context\nYou asked for a file `notes.txt` containing `hi`, followed by the one-word reply `ok`.\n\n## Change\nMake one Write call to create `/scratch/work/notes.txt` with the content `hi`. Then reply `ok`.\n\n## Verification\nA successful Write result confirms the file was created.\n",
         );
         assert.strictEqual(asked?.toolCall, toolCallOf(whole.items, "ExitPlanMode")?.item.id ?? "");
-        const refused = yield* Effect.forEach([new Allow({}), givenAnswers], (answer) =>
-          Effect.flip(client.AnswerRequest({ sessionId, itemId: request.id, answer })),
+        const refused = yield* Effect.forEach(
+          [new Allow({}), new AllowForSession({}), givenAnswers],
+          (answer) => Effect.flip(client.AnswerRequest({ sessionId, itemId: request.id, answer })),
         );
-        assert.deepStrictEqual(refused.map(refusalOf), ["answerNotOffered", "answerNotOffered"]);
+        assert.deepStrictEqual(refused.map(refusalOf), [
+          "answerNotOffered",
+          "answerNotOffered",
+          "answerNotOffered",
+        ]);
       }),
   );
 

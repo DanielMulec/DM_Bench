@@ -7,6 +7,15 @@ export class Allow extends Schema.TaggedClass<Allow, { readonly brand: unique sy
 ) {}
 
 /**
+ * An answer to a permission that offers it: as Allow, and the Harness takes standing rules for such
+ * calls that hold only while its process runs.
+ */
+export class AllowForSession extends Schema.TaggedClass<
+  AllowForSession,
+  { readonly brand: unique symbol }
+>()("AllowForSession", {}) {}
+
+/**
  * An answer to a permission: the Harness does not run the tool call and is told that the user
  * denied it, with the user's words when there are any.
  */
@@ -63,7 +72,7 @@ export class QuestionAnswers extends Schema.TaggedClass<
   answers: Schema.Array(QuestionAnswer),
 }) {}
 
-export const PermissionAnswer = Schema.Union([Allow, Deny]);
+export const PermissionAnswer = Schema.Union([Allow, AllowForSession, Deny]);
 export type PermissionAnswer = typeof PermissionAnswer.Type;
 
 export const PlanAnswer = Schema.Union([Approve, KeepPlanning]);
@@ -73,5 +82,12 @@ export type PlanAnswer = typeof PlanAnswer.Type;
  * An answer a Client gives to a Harness Request. Each variant of a Harness Request offers some
  * of them; the Host refuses one the request does not offer.
  */
-export const RequestAnswer = Schema.Union([Allow, Deny, Approve, KeepPlanning, QuestionAnswers]);
+export const RequestAnswer = Schema.Union([
+  Allow,
+  AllowForSession,
+  Deny,
+  Approve,
+  KeepPlanning,
+  QuestionAnswers,
+]);
 export type RequestAnswer = typeof RequestAnswer.Type;

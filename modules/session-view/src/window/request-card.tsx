@@ -1,5 +1,5 @@
 import { text } from "@dm-bench/core/texts";
-import { Allow, Approve, Deny, KeepPlanning } from "@dm-bench/core/shapes";
+import { Allow, AllowForSession, Approve, Deny, KeepPlanning } from "@dm-bench/core/shapes";
 import type { FileChange, Permission, PlanApproval } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { FileDiff } from "@dm-bench/ui/diff";
@@ -69,20 +69,31 @@ const PermissionCard = ({ request: permission, onAnswer, ...props }: CardProps<P
         <>
           <Button
             type="button"
+            className="min-w-20"
+            disabled={props.busy}
+            onClick={() => onAnswer(new Allow({}))}
+          >
+            {text("session.request.allow")}
+          </Button>
+          {permission.offersAllowForSession ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-w-20"
+              disabled={props.busy}
+              onClick={() => onAnswer(new AllowForSession({}))}
+            >
+              {text("session.request.allowForSession")}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
             variant="outline"
             className="min-w-20"
             disabled={props.busy}
             onClick={() => onAnswer(new Deny({ words: wordsOf(words) }))}
           >
             {text("session.request.deny")}
-          </Button>
-          <Button
-            type="button"
-            className="min-w-20"
-            disabled={props.busy}
-            onClick={() => onAnswer(new Allow({}))}
-          >
-            {text("session.request.allow")}
           </Button>
         </>
       }

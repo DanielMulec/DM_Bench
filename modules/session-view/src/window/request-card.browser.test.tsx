@@ -45,6 +45,7 @@ const permissionOf = (
     sentence: null,
     reason: null,
     blockedPath: null,
+    offersAllowForSession: true,
     answer: null,
   });
 

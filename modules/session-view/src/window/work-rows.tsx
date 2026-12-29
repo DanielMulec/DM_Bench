@@ -25,7 +25,7 @@ import {
   TraceTitle,
 } from "@dm-bench/ui/trace";
 
-import { isDecision } from "../client.ts";
+import { isAllowedForSession, isDecision } from "../client.ts";
 import type { WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 import { CompactionLine } from "./compaction-line.tsx";
@@ -181,10 +181,12 @@ const CallLine = ({
   call,
   state,
   startsSubagent,
+  allowedForSession = false,
 }: {
   readonly call: ToolCall;
   readonly state: CallState;
   readonly startsSubagent: boolean;
+  readonly allowedForSession?: boolean;
 }) => (
   <TraceLine status={state === "running" ? "running" : state === "failed" ? "error" : undefined}>
     <TraceIcon>
@@ -192,6 +194,11 @@ const CallLine = ({
     </TraceIcon>
     <span className="shrink-0 font-medium text-foreground/80">{call.tool}</span>
     <TraceTitle className="font-mono text-[13px]">{call.asked}</TraceTitle>
+    {allowedForSession ? (
+      <TraceDescription className="text-muted-foreground">
+        {text("session.tool.allowedForSession")}
+      </TraceDescription>
+    ) : null}
     <CallMark state={state} />
   </TraceLine>
 );
@@ -224,7 +231,12 @@ const ToolCallRow = ({
     <div className="flex flex-col gap-1.5">
       <TraceCollapsible {...itemData(item)} data-state={state}>
         <TraceCollapsibleTrigger>
-          <CallLine call={call} state={state} startsSubagent={startsSubagent} />
+          <CallLine
+            call={call}
+            state={state}
+            startsSubagent={startsSubagent}
+            allowedForSession={isAllowedForSession(permission)}
+          />
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <pre

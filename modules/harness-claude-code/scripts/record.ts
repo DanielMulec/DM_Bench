@@ -26,10 +26,11 @@ import type { JourneyOptions, RequestReply } from "./journey-types.ts";
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
 const usage =
-  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--without-project-trust] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop] [--image-while-running <file>]…] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
+  "Run it as: node scripts/record.ts <name> [--mode askForApproval|acceptEdits|approveForMe|fullAccess] [--without-project-trust] [--plan] [--model <model>] [--thinking <level>] [--ask <rule>]… [--own-command] [--stop-first-turn] [--stop-last-turn] [--mode-after-first askForApproval|acceptEdits|approveForMe|fullAccess] [--stop-tasks] [--stop-each-task] [--lose-conversation] [--answer allow|allow-for-session|deny|approve|keep-planning|pick|stop|stop-task]… [--words <words>] [--answer-after <seconds>] [--send-while-running <message> [--when tool|answer] [--then-stop] [--image-while-running <file>]…] [--await-title] [--await-background] [--image <file>]… <message> [<message>…]";
 
 const repliesByAnswerName = {
   allow: "allow",
+  "allow-for-session": "allowForSession",
   deny: "deny",
   approve: "approve",
   "keep-planning": "keepPlanning",
@@ -40,6 +41,7 @@ const repliesByAnswerName = {
 
 const Reply = Schema.Literals([
   "allow",
+  "allow-for-session",
   "deny",
   "approve",
   "keep-planning",

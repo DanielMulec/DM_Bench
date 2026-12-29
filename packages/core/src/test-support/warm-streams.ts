@@ -163,6 +163,7 @@ const subagentsRequest = (answer: Allow | null): HarnessReport => ({
       sentence: null,
       reason: null,
       blockedPath: null,
+      offersAllowForSession: true,
       answer,
     }),
   }),

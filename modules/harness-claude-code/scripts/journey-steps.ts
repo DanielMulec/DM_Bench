@@ -1,6 +1,7 @@
 import type { HostClient } from "@dm-bench/core/client";
 import {
   Allow,
+  AllowForSession,
   Approve,
   Deny,
   KeepPlanning,
@@ -45,6 +46,8 @@ const answerFor = (
   switch (reply) {
     case "allow":
       return new Allow({});
+    case "allowForSession":
+      return new AllowForSession({});
     case "deny":
       return new Deny({ words });
     case "approve":

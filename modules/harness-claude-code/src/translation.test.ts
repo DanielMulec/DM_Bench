@@ -233,9 +233,13 @@ describe("the translation of Claude Code's messages", () => {
   });
 });
 
-const permissionAsked = (ask: Omit<ToolAsk, "toolUseID">) => {
+const permissionAsked = (ask: Omit<ToolAsk, "toolUseID" | "standingRuleAllowed">) => {
   const translation = new Translation("a-message", false, [], () => 0);
-  const { request } = translation.requestOpened({ ...ask, toolUseID: "a-tool-call" });
+  const { request } = translation.requestOpened({
+    ...ask,
+    toolUseID: "a-tool-call",
+    standingRuleAllowed: true,
+  });
   const closed = translation.requestClosed("a-tool-call", new Allow({}));
   const answered = closed?.content._tag === "HarnessRequest" ? closed.content.request : undefined;
   return {

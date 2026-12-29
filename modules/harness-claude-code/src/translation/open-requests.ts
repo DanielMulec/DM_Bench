@@ -9,6 +9,11 @@ import type { AskedRequest, ToolAsk } from "./asked-requests.ts";
 import { itemReported, requestItemId, toolItemId } from "./items.ts";
 import type { ToolCalls } from "./tool-calls.ts";
 
+// A question asked as a permission offers no standing rule: T3 Code answers an `AskUserQuestion`
+// ask with its answers alone, never a rule (#97,
+// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:15528-15593`).
+const askUserQuestion = "AskUserQuestion";
+
 interface OpenRequest {
   readonly id: SessionItemId;
   readonly rawId: string | null;
@@ -55,6 +60,7 @@ export class OpenRequests {
         sentence: presentOrNull(ask.title),
         reason: presentOrNull(ask.decisionReason),
         blockedPath: presentOrNull(ask.blockedPath),
+        offersAllowForSession: ask.standingRuleAllowed && ask.tool !== askUserQuestion,
         answer: null,
       });
     const open: OpenRequest = {

@@ -4,12 +4,6 @@ Every place where DM Bench does what neither app does although at least one of t
 
 A line is a **candidate** until both apps were read for it and Daniel has answered. Then it is **in force**, with his answer and its date, or it names the ticket that removes it and leaves this file when that ticket has merged.
 
-## Being removed
-
-By the tickets of [Spec: Warm Harness processes](https://github.com/DanielMulec/DM_Bench/issues/88), which holds the paths and lines for what each app does. None of these was put to Daniel when it was built; he decided on 29 December 2026 that each goes.
-
-- **"Allow for this Session" is not offered on a permission request.** Spec 2 left it out because the rule died with the process at the Turn's end. Both apps offer it (`references/t3code/apps/web/src/components/chat/ComposerPendingApprovalActions.tsx:35-44`, `references/orca/src/main/claude/structured/journal/claude-structured-prompt-items.ts:19-28`). Removed by ["Allow for this Session" on a permission request](https://github.com/DanielMulec/DM_Bench/issues/97).
-
 ## Candidates
 
 Found on 29 December 2026 while the two apps were read for Spec: Warm Harness processes. Each is older than that spec and left as it is by it. None is checked further than the lines named, and none has Daniel's answer.

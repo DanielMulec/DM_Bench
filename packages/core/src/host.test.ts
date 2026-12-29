@@ -690,7 +690,7 @@ describe("the Host", () => {
   );
 
   it.effect(
-    "opens a permission saved before a permission had a detail or a change, with none",
+    "opens a permission saved before a permission had a detail, a change or its offer of Allow for this Session, with none",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -736,6 +736,7 @@ describe("the Host", () => {
                 sentence: null,
                 reason: null,
                 blockedPath: null,
+                offersAllowForSession: false,
                 answer: new Allow({}),
               }),
             }),

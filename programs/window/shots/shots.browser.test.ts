@@ -2,7 +2,7 @@
 import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { Allow, Deny, SessionItemId } from "@dm-bench/core/shapes";
+import { Allow, AllowForSession, Deny, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
@@ -260,7 +260,7 @@ const oneSession = async (recording: string, title: string, height = 900) => {
 const answerEach = async (
   host: RunningHost,
   id: SessionId,
-  answer: Allow | Deny,
+  answer: Allow | AllowForSession | Deny,
   done: (saved: Saved) => boolean,
 ) => {
   for (;;) {
@@ -277,6 +277,14 @@ const answerEach = async (
 
 const requestCard = (opened: OpenedWindow) =>
   opened.window.getByRole("region", { name: text("session.request") });
+
+/** The answers on a request's card, Stop aside, as they stand from left to right. */
+const answersOn = (opened: OpenedWindow) =>
+  requestCard(opened)
+    .getByRole("button")
+    .elements()
+    .map((button) => button.textContent)
+    .filter((name) => name !== text("session.stop"));
 
 const markIn = (opened: OpenedWindow, mark: Parameters<typeof text>[0]) =>
   opened.window.getByRole("navigation").getByRole("img", { name: text(mark) });
@@ -508,6 +516,39 @@ describe("the Window's states, in Light and Dark", () => {
       )
       .toBeVisible();
     await shoot(opened, "07-permissions-waiting");
+  });
+
+  it("a permission with its three answers, and its tool call allowed for the Session", async () => {
+    const recording = "permission-allowed-for-session";
+    const { host, id, opened } = await oneSession(recording, "Touch the marker file");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, requestWaiting);
+    await expect
+      .poll(() => answersOn(opened))
+      .toEqual([
+        text("session.request.allow"),
+        text("session.request.allowForSession"),
+        text("session.request.deny"),
+      ]);
+    await shoot(opened, "112-permission-three-answers");
+
+    await answerEach(host, id, new AllowForSession({}), turnEnded);
+    await workedLineIn(opened).click();
+    await expect
+      .element(opened.window.getByText(text("session.tool.allowedForSession")))
+      .toBeVisible();
+    await shoot(opened, "114-permission-allowed-for-session");
+  });
+
+  it("a permission for which the Harness allows no standing rule, with two answers", async () => {
+    const recording = "permission-no-standing-rule";
+    const { host, id, opened } = await oneSession(recording, "Write the notes file");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, requestWaiting);
+    await expect
+      .poll(() => answersOn(opened))
+      .toEqual([text("session.request.allow"), text("session.request.deny")]);
+    await shoot(opened, "113-permission-two-answers");
   });
 
   it("a question, page by page, and its answers", async () => {

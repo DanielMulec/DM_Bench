@@ -78,6 +78,7 @@ const request = (answered: boolean) =>
         sentence: null,
         reason: null,
         blockedPath: null,
+        offersAllowForSession: true,
         answer: answered ? new Allow({}) : null,
       }),
     }),

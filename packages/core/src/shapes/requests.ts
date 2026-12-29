@@ -47,7 +47,7 @@ export class FileChange extends Schema.Class<FileChange, { readonly brand: uniqu
 
 /**
  * A Harness Request's permission variant: the Harness asks whether a tool call may run. It
- * offers Allow and Deny.
+ * offers Allow and Deny, and Allow for this Session where `offersAllowForSession`.
  */
 export class Permission extends Schema.TaggedClass<Permission, { readonly brand: unique symbol }>()(
   "Permission",
@@ -81,6 +81,9 @@ export class Permission extends Schema.TaggedClass<Permission, { readonly brand:
     reason: Schema.NullOr(Schema.String),
     /** The path that made the Harness ask, when it names one. */
     blockedPath: Schema.NullOr(Schema.String),
+    offersAllowForSession: Schema.Boolean.pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    ),
     /** The user's answer, once given. */
     answer: Schema.NullOr(PermissionAnswer),
   },
@@ -149,13 +152,16 @@ export class HarnessRequest extends Schema.TaggedClass<
 }) {}
 
 /**
- * Whether the variant of a Harness Request takes an answer of that kind. Whether the answers
- * fit a question's questions is checked beside it.
+ * Whether the variant of a Harness Request takes an answer of that kind. Whether the answers fit a
+ * question's questions is checked beside it.
  */
 export const takesKindOf = (request: HarnessRequest["request"], answer: RequestAnswer): boolean => {
   switch (request._tag) {
     case "Permission":
-      return Schema.is(PermissionAnswer)(answer);
+      return (
+        Schema.is(PermissionAnswer)(answer) &&
+        (answer._tag !== "AllowForSession" || request.offersAllowForSession)
+      );
     case "Question":
       return Schema.is(QuestionAnswers)(answer);
     case "PlanApproval":

@@ -26,6 +26,7 @@ import {
 
 export {
   Allow,
+  AllowForSession,
   Deny,
   Approve,
   KeepPlanning,
@@ -170,7 +171,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 36;
+export const connectionVersion = 37;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

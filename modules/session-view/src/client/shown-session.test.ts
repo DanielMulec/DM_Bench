@@ -88,6 +88,7 @@ const permission = (id: string, position: number, toolCall: string) =>
         sentence: null,
         reason: null,
         blockedPath: null,
+        offersAllowForSession: true,
         answer: null,
       }),
     }),

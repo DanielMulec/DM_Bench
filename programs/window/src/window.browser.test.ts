@@ -65,6 +65,8 @@ const stoppedTurn = "stopped-turn";
 const permissionAllowed = "permission-allowed";
 const permissionDenied = "permission-denied";
 const permissionStopped = "permission-stopped";
+const permissionAllowedForSession = "permission-allowed-for-session";
+const permissionNoStandingRule = "permission-no-standing-rule";
 const subagentRequests = "subagent-requests";
 
 const shell: {
@@ -950,6 +952,14 @@ const requestCardIn = (window: FrameLocator) =>
 const buttonIn = (window: FrameLocator, name: Parameters<typeof text>[0]) =>
   window.getByRole("button", { name: text(name), exact: true });
 
+/** The answers on a request's card, Stop aside, as they stand from left to right. */
+const answersOn = (card: Locator) =>
+  card
+    .getByRole("button")
+    .elements()
+    .map((button) => button.textContent)
+    .filter((name) => name !== text("session.stop"));
+
 const denyingIn = (window: FrameLocator) => async () => {
   const deny = buttonIn(window, "session.request.deny").query();
   if (deny !== null && !deny.hasAttribute("disabled")) {
@@ -1293,6 +1303,44 @@ describe("a Harness Request in the session view", () => {
     await window.getByRole("button", { name: workedLineFor(finished) }).click();
     await expect.poll(() => rows().find((row) => row.id === write?.id)?.state).toBe("completed");
     expect(rows().filter((row) => row.kind === "HarnessRequest")).toEqual([]);
+  });
+
+  it("shows Allow, Allow for this Session and Deny on a permission that offers it; Allow for this Session closes the request, and the tool call says it was allowed for the Session", async () => {
+    const { playUntil, rows, window } = await sessionInWindow({
+      recording: permissionAllowedForSession,
+    });
+    await sendIn(window, await commands.recordedMessage(permissionAllowedForSession));
+    await playUntil(requestWaiting);
+
+    await expect
+      .poll(() => answersOn(requestCardIn(window)))
+      .toEqual([
+        text("session.request.allow"),
+        text("session.request.allowForSession"),
+        text("session.request.deny"),
+      ]);
+
+    await buttonIn(window, "session.request.allowForSession").click();
+    const finished = await playUntil(turnEnded);
+
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    const bash = toolCallIn(finished.items, "Bash");
+    expect(bash?.closing).toBe("completed");
+    await window.getByRole("button", { name: workedLineFor(finished) }).click();
+    await expect.poll(() => rows().find((row) => row.id === bash?.id)?.state).toBe("completed");
+    await expect
+      .poll(() => rows().find((row) => row.id === bash?.id)?.text)
+      .toContain(text("session.tool.allowedForSession"));
+  });
+
+  it("shows Allow and Deny alone on a permission for which the Harness allows no standing rule", async () => {
+    const { playUntil, window } = await sessionInWindow({ recording: permissionNoStandingRule });
+    await sendIn(window, await commands.recordedMessage(permissionNoStandingRule));
+    await playUntil(requestWaiting);
+
+    await expect
+      .poll(() => answersOn(requestCardIn(window)))
+      .toEqual([text("session.request.allow"), text("session.request.deny")]);
   });
 
   it("Deny with words refuses the tool call, which shows what the Harness was told, and the Turn goes on", async () => {

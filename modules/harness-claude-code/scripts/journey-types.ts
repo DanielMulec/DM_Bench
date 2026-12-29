@@ -19,6 +19,7 @@ import type { Duration, Effect } from "effect";
  */
 export type RequestReply =
   | "allow"
+  | "allowForSession"
   | "deny"
   | "approve"
   | "keepPlanning"

@@ -18,6 +18,11 @@ import {
   watchTaskLists,
 } from "./journey.ts";
 import type { JourneyOptions } from "./journey-types.ts";
+import {
+  allowForSessionChecks,
+  allowForSessionHeading,
+  liveAllowForSession,
+} from "./live-checks/allow-for-session.ts";
 import { backgroundChecks, backgroundCommand } from "./live-checks/background.ts";
 import {
   backgroundSubagent,
@@ -145,6 +150,7 @@ const program = Effect.gen(function* () {
       replies: ["allow"],
     }),
   );
+  const allowedForSession = yield* Effect.scoped(liveAllowForSession(agentSdk));
   const acceptEdits = yield* writeJourney({ permissionMode: "acceptEdits" });
   const fullAccess = yield* writeJourney({ permissionMode: "fullAccess" });
   const askedUnderFullAccess = yield* writeJourney({
@@ -221,6 +227,7 @@ const program = Effect.gen(function* () {
       'A tool call Claude Code asks about under "Ask for approval":',
       allowingChecks(allowed),
     )),
+    ...(yield* report(allowForSessionHeading, allowForSessionChecks(allowedForSession))),
     ...(yield* report('The same tool call under "Accept edits":', unaskedChecks(acceptEdits))),
     ...(yield* report("The same tool call under Full access:", unaskedChecks(fullAccess))),
     ...(yield* report(
@@ -313,6 +320,7 @@ const program = Effect.gen(function* () {
     ...stopped.leftAfterStop,
     ...stoppedTurn.leftAfterStop,
     ...allowed.leftAfterStop,
+    ...allowedForSession.result.leftAfterStop,
     ...acceptEdits.leftAfterStop,
     ...fullAccess.leftAfterStop,
     ...askedUnderFullAccess.leftAfterStop,

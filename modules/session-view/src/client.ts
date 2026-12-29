@@ -20,6 +20,7 @@ export type {
   SessionAtoms,
 } from "./client/session-atoms.ts";
 export {
+  isAllowedForSession,
   isDecision,
   openTaskOf,
   openTasksOf,

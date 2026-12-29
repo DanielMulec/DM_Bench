@@ -3,7 +3,7 @@ import { Clock, Effect, Option, Stream } from "effect";
 
 import type { AgentQuery, AgentSdk, OnceParams, QueryParams } from "../agent-sdk.ts";
 import type { SettableMode } from "../modes.ts";
-import { shownOf } from "./format.ts";
+import { askFieldsOf } from "./format.ts";
 import type { Ask, Call, Entry } from "./format.ts";
 import { startOf, titleCallOf } from "./recorded.ts";
 
@@ -64,7 +64,7 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
             canUseTool: (async (tool, input, asked) => {
               const t = since();
               const { toolUseID } = asked;
-              const ask: Ask = { tool, input, toolUseID, ...shownOf(asked) };
+              const ask: Ask = { tool, input, toolUseID, ...askFieldsOf(asked) };
               const place = entries.push({ t, ask, answer: null }) - 1;
               const answer = await canUseTool(tool, input, asked);
               entries[place] = { t, ask, answer };

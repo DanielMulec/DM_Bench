@@ -1,14 +1,16 @@
 import type {
   CanUseTool,
   PermissionResult,
+  PermissionUpdate as ClaudeCodePermissionUpdate,
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StartUpAnswer } from "../agent-sdk.ts";
+import { decodePermissionUpdates } from "../standing-rules.ts";
 import { settableModes } from "../modes.ts";
 import { effortLevels } from "../options.ts";
 import { ClaudeConversationId } from "../uuid.ts";
@@ -80,6 +82,8 @@ const Line = Schema.Union([
       title: Schema.optional(Schema.String),
       decisionReason: Schema.optional(Schema.String),
       blockedPath: Schema.optional(Schema.String),
+      suggestions: Schema.optional(Schema.Unknown),
+      suppressAlwaysAllowRule: Schema.optional(Schema.Boolean),
     }),
     answer: Schema.Unknown,
   }),
@@ -102,24 +106,39 @@ export const isMessage = (value: unknown): value is SDKMessage =>
 const isUserMessage = (value: unknown): value is SDKUserMessage =>
   isMessage(value) && value.type === "user";
 
-const isAnswerTexts = Schema.is(Schema.Record(Schema.String, Schema.String));
+const isDenial = Schema.is(Schema.Struct({ behavior: Schema.Literal("deny") }));
 
-const carriesNoAnswersOrTexts = (value: object): boolean => {
-  const input = "updatedInput" in value ? value.updatedInput : undefined;
+const isAllowance = Schema.is(
+  Schema.Struct({
+    behavior: Schema.Literal("allow"),
+    updatedInput: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    toolUseID: Schema.optionalKey(Schema.String),
+  }),
+);
+
+const isAnswerTexts = Schema.is(
+  Schema.Struct({ answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+);
+
+const handsBackNoneOrRules = (value: object): boolean =>
+  !("updatedPermissions" in value) ||
+  Option.isSome(decodePermissionUpdates(value.updatedPermissions));
+
+const isAnswer = (tool: string, value: unknown): value is PermissionResult | null => {
+  if (value === null) {
+    return true;
+  }
+  if (isDenial(value)) {
+    return handsBackNoneOrRules(value);
+  }
   return (
-    typeof input !== "object" ||
-    input === null ||
-    !("answers" in input) ||
-    isAnswerTexts(input.answers)
+    isAllowance(value) &&
+    handsBackNoneOrRules(value) &&
+    (tool !== "AskUserQuestion" ||
+      value.updatedInput === undefined ||
+      isAnswerTexts(value.updatedInput))
   );
 };
-
-const isAnswer = (value: unknown): value is PermissionResult | null =>
-  value === null ||
-  (typeof value === "object" &&
-    "behavior" in value &&
-    (value.behavior === "allow" || value.behavior === "deny") &&
-    carriesNoAnswersOrTexts(value));
 
 /**
  * What Claude Code asked when it asked whether a tool may run, with what a request shows of
@@ -133,6 +152,8 @@ export interface Ask {
   readonly title?: string;
   readonly decisionReason?: string;
   readonly blockedPath?: string;
+  readonly suggestions?: Array<ClaudeCodePermissionUpdate>;
+  readonly suppressAlwaysAllowRule?: boolean;
 }
 
 /** One line of a recording, as `recordings/README.md` gives its form. */
@@ -149,26 +170,50 @@ export type Entry =
   | { readonly t: number; readonly answered: string }
   | { readonly t: number; readonly call: Call };
 
-interface AskShown {
+interface RecordedAskFields {
   readonly agentID?: string | undefined;
   readonly title?: string | undefined;
   readonly decisionReason?: string | undefined;
   readonly blockedPath?: string | undefined;
+  readonly suggestions?: Array<ClaudeCodePermissionUpdate> | undefined;
+  readonly suppressAlwaysAllowRule?: boolean | undefined;
 }
 
-/** What an ask shows beside its tool call, without the fields Claude Code did not give. */
-export const shownOf = ({ agentID, blockedPath, decisionReason, title }: AskShown) => ({
+/** The fields of an ask a recording keeps beside its tool call. */
+export const askFieldsOf = ({
+  agentID,
+  blockedPath,
+  decisionReason,
+  suggestions,
+  suppressAlwaysAllowRule,
+  title,
+}: RecordedAskFields) => ({
   ...(agentID === undefined ? null : { agentID }),
   ...(title === undefined ? null : { title }),
   ...(decisionReason === undefined ? null : { decisionReason }),
   ...(blockedPath === undefined ? null : { blockedPath }),
+  ...(suggestions === undefined ? null : { suggestions }),
+  ...(suppressAlwaysAllowRule === undefined ? null : { suppressAlwaysAllowRule }),
 });
 
-const askOf = (ask: Extract<Line, { readonly ask: unknown }>["ask"]): Ask => ({
-  tool: ask.tool,
-  input: ask.input,
-  toolUseID: ask.toolUseID,
-  ...shownOf(ask),
+type AskLine = Extract<Line, { readonly ask: unknown }>;
+
+const proposedIn = (line: AskLine): Array<ClaudeCodePermissionUpdate> | undefined =>
+  line.ask.suggestions === undefined
+    ? undefined
+    : Option.getOrThrowWith(
+        decodePermissionUpdates(line.ask.suggestions),
+        () =>
+          new Error(
+            `A recording's ask holds suggestions that are no permission updates: ${JSON.stringify(line)}`,
+          ),
+      );
+
+const askOf = (line: AskLine): Ask => ({
+  tool: line.ask.tool,
+  input: line.ask.input,
+  toolUseID: line.ask.toolUseID,
+  ...askFieldsOf({ ...line.ask, suggestions: proposedIn(line) }),
 });
 
 const entryOf = (line: Line): ReadonlyArray<Entry> => {
@@ -194,12 +239,12 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
     return [{ t: line.t, out: line.out }];
   }
   if ("ask" in line) {
-    if (!isAnswer(line.answer)) {
+    if (!isAnswer(line.ask.tool, line.answer)) {
       throw new Error(
         `A recording's ask holds no answer of the Harness Adapter's: ${JSON.stringify(line)}`,
       );
     }
-    return [{ t: line.t, ask: askOf(line.ask), answer: line.answer }];
+    return [{ t: line.t, ask: askOf(line), answer: line.answer }];
   }
   return [];
 };
@@ -209,7 +254,11 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
  * recording and how one is made.
  */
 export const readRecording = (name: string): ReadonlyArray<Entry> =>
-  readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8")
+  entriesOf(readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8"));
+
+/** The entries of a recording given as its text. */
+export const entriesOf = (recording: string): ReadonlyArray<Entry> =>
+  recording
     .split("\n")
     .filter((line) => line.trim().length > 0)
     .flatMap((line) => entryOf(decodeLine(line)));

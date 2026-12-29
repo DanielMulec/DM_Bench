@@ -24,6 +24,7 @@ export interface ToolAsk {
   readonly decisionReason?: string | undefined;
   /** The path that made Claude Code ask. */
   readonly blockedPath?: string | undefined;
+  readonly standingRuleAllowed: boolean;
 }
 
 /** What a Harness Request asks, by variant, before the user answered. */
@@ -120,6 +121,7 @@ export const answeredRequest = (
         sentence,
         reason,
         blockedPath,
+        offersAllowForSession: request.offersAllowForSession,
         answer: Schema.is(PermissionAnswer)(answer) ? answer : null,
       });
     }
