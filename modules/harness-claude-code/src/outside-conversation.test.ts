@@ -438,6 +438,35 @@ describe("a conversation that went on outside DM Bench while its process sat idl
     }),
   );
 
+  it.effect(
+    "a file whose chain branches and ends on a note of an interrupt: the new query resumes at the answer on the chain, and the Turn after runs on it",
+    () =>
+      Effect.gen(function* () {
+        const [, rename = "", renameAgain = ""] = recordedMessages(slashRename.recording);
+        const onTheChain = randomUUID();
+        const turnDuration = randomUUID();
+        const played = noting(slashRename.recording, secondQueryResumingAt(onTheChain));
+        const { client, sessionId } = yield* afterTheFirstTurn(slashRename, played, [
+          answerLine(onTheChain, "A", { parentUuid: slashRename.lastAnswer }),
+          answerLine(randomUUID(), "B", { parentUuid: slashRename.lastAnswer }),
+          { type: "system", subtype: "turn_duration", uuid: turnDuration, parentUuid: onTheChain },
+          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
+            parentUuid: turnDuration,
+          }),
+        ]);
+
+        yield* sendAndEnd(client, sessionId, rename, 2);
+        const whole = yield* sendAndEnd(client, sessionId, renameAgain, 3);
+
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(
+          played.started.map(({ resumeAt }) => resumeAt),
+          [null, onTheChain],
+        );
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed", "completed"]);
+      }),
+  );
+
   for (const [what, lines] of noMessagesFromOutside) {
     it.effect(`${what} after the process's last message: the running query is kept`, () =>
       Effect.gen(function* () {

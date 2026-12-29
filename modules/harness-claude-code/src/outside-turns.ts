@@ -10,7 +10,7 @@ import {
   decodeLine,
   newestFileOf,
   resumePlaceOf,
-  tailReads,
+  widestRead,
   withinTheReadLimit,
 } from "./conversation-file.ts";
 import type { ConversationLine, TailReader } from "./conversation-file.ts";
@@ -66,24 +66,6 @@ const verdictOf = (
   }
   return beforeTrailingInterrupts(unseen) > 0 ? "wentOn" : "upToDate";
 };
-
-const readVerdict = Effect.fnUntraced(function* (
-  file: string,
-  reported: ReadonlySet<string>,
-  readTail: TailReader,
-) {
-  for (const maxBytes of tailReads) {
-    const read = yield* Effect.tryPromise(() => readTail(file, maxBytes));
-    const verdict = verdictOf(read.lines, reported);
-    if (verdict !== undefined) {
-      return verdict;
-    }
-    if (read.wholeFile) {
-      break;
-    }
-  }
-  return undefined;
-});
 
 /**
  * What one Claude Code process reported of its Harness Conversation, and the conversation's file,
@@ -152,12 +134,15 @@ export class ReportedConversation {
     const verdict = Effect.flatMap(found, (file) =>
       file === undefined
         ? Effect.succeed(inconclusive)
-        : Effect.map(readVerdict(file, reported, this.#readTail), (read): Outside => {
-            if (read === undefined || conversationId !== this.#conversation) {
-              return inconclusive;
-            }
-            return read === "wentOn" ? { _tag: "WentOn", conversationId, file } : upToDate;
-          }),
+        : Effect.map(
+            widestRead(file, this.#readTail, (read) => verdictOf(read.lines, reported)),
+            (read): Outside => {
+              if (read === undefined || conversationId !== this.#conversation) {
+                return inconclusive;
+              }
+              return read === "wentOn" ? { _tag: "WentOn", conversationId, file } : upToDate;
+            },
+          ),
     );
     return withinTheReadLimit(
       Effect.orElseSucceed(verdict, () => inconclusive),

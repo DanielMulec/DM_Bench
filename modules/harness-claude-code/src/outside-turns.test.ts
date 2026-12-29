@@ -453,6 +453,28 @@ describe("where a new process resumes after one ended for messages from outside"
   );
 
   it.effect(
+    "follows the chain from the last message that is no meta line, not from a meta line on another branch written after it",
+    () =>
+      Effect.gen(function* () {
+        const active = randomUUID();
+        const other = randomUUID();
+        const branched = [
+          answerLine(other, "B", { parentUuid: lastAnswer }),
+          answerLine(active, "A", { parentUuid: lastAnswer }),
+          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
+            parentUuid: active,
+          }),
+          userLine(randomUUID(), "<local-command-caveat>Caveat</local-command-caveat>", {
+            parentUuid: other,
+            isMeta: true,
+          }),
+        ];
+
+        assert.strictEqual(yield* placeAfter(branched), active);
+      }),
+  );
+
+  it.effect(
     "reads wider where the chain leaves the first read before its place, and needs no line of the process's",
     () =>
       Effect.gen(function* () {

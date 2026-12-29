@@ -14,7 +14,7 @@ export const tailReads = [16 * 1024, 2 * 1024 * 1024, 32 * 1024 * 1024] as const
 export const readLimit = Duration.seconds(2);
 
 /** The whole lines of at most `maxBytes` of a file's end, and whether they are the whole file. */
-interface TailRead {
+export interface TailRead {
   readonly lines: ReadonlyArray<string>;
   readonly wholeFile: boolean;
 }
@@ -62,6 +62,26 @@ export const readTailFromDisk: TailReader = async (file, maxBytes) => {
   }
 };
 
+/**
+ * What `decide` tells of the end of `file`, read wider each time it tells undefined, as far as the
+ * widest of `tailReads` or the whole file; it fails where the file cannot be read.
+ */
+export const widestRead = <A>(
+  file: string,
+  readTail: TailReader,
+  decide: (read: TailRead) => A | undefined,
+) =>
+  Effect.gen(function* () {
+    for (const maxBytes of tailReads) {
+      const read = yield* Effect.tryPromise(() => readTail(file, maxBytes));
+      const decided = decide(read);
+      if (decided !== undefined || read.wholeFile) {
+        return decided;
+      }
+    }
+    return undefined;
+  });
+
 /** The newest `<conversationId>.jsonl` among the folders of `projects`, by its time of change. */
 export const newestFileOf = (projects: string, conversationId: string) =>
   Effect.promise(async () => {
@@ -80,18 +100,18 @@ export const newestFileOf = (projects: string, conversationId: string) =>
     return newest?.file;
   });
 
-/** `look`, or `otherwise` with a warning in `words` where it takes longer than `readLimit`. */
+/** `look`, or `otherwise` with `warning` logged where it takes longer than `readLimit`. */
 export const withinTheReadLimit = <A>(
   look: Effect.Effect<A>,
   otherwise: A,
-  words: string,
+  warning: string,
   conversation: string,
 ): Effect.Effect<A> =>
   look.pipe(
     Effect.timeoutOption(readLimit),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.as(Effect.logWarning(words, { conversation }), otherwise),
+        onNone: () => Effect.as(Effect.logWarning(warning, { conversation }), otherwise),
         onSome: Effect.succeed,
       }),
     ),
@@ -182,21 +202,25 @@ interface Link {
 }
 
 const linksOf = (lines: ReadonlyArray<string>) => {
+  const decoded = lines.flatMap((text) => {
+    const line = Option.getOrUndefined(decodeChainLine(text));
+    return line === undefined || line.isSidechain === true
+      ? []
+      : [{ line, message: Option.getOrUndefined(decodeLine(text)) }];
+  });
+  const hasLinks = decoded.some(({ line }) => line.parentUuid !== undefined);
   const links = new Map<string, Link>();
   let previous: string | null = null;
   let last: string | undefined;
-  for (const text of lines) {
-    const line = Option.getOrUndefined(decodeChainLine(text));
-    if (line === undefined || line.isSidechain === true) {
-      continue;
-    }
-    const message = Option.getOrUndefined(decodeLine(text));
+  for (const { line, message } of decoded) {
     links.set(line.uuid, {
-      parent: line.parentUuid === undefined ? previous : line.parentUuid,
+      parent: line.parentUuid !== undefined ? line.parentUuid : hasLinks ? null : previous,
       message,
     });
     previous = line.uuid;
-    last = message === undefined ? last : line.uuid;
+    if (message !== undefined && message.isMeta !== true) {
+      last = line.uuid;
+    }
   }
   return { links, last };
 };
@@ -228,7 +252,7 @@ const placeIn = (lines: ReadonlyArray<string>, wholeFile: boolean): string | nul
   }
   const { chain, cut } = chainEndingAt(links, last);
   const end = beforeTrailingInterrupts(chain);
-  if (end === 0 && chain.length > 0) {
+  if (end === 0) {
     return cut && !wholeFile ? undefined : null;
   }
   const place = end === chain.length ? undefined : chain[end - 1]?.uuid;
@@ -245,16 +269,10 @@ export const resumePlaceOf = (
   conversation: string,
 ): Effect.Effect<string | null> =>
   withinTheReadLimit(
-    Effect.gen(function* () {
-      for (const maxBytes of tailReads) {
-        const read = yield* Effect.tryPromise(() => readTail(file, maxBytes));
-        const place = placeIn(read.lines, read.wholeFile);
-        if (place !== undefined) {
-          return place;
-        }
-      }
-      return null;
-    }).pipe(Effect.orElseSucceed(() => null)),
+    widestRead(file, readTail, (read) => placeIn(read.lines, read.wholeFile)).pipe(
+      Effect.map((place) => place ?? null),
+      Effect.orElseSucceed(() => null),
+    ),
     null,
     "Claude Code's conversation file was not read within the limit; the new process resumes at the conversation's end.",
     conversation,
