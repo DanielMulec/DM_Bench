@@ -256,7 +256,11 @@ export class BackgroundTasks {
 
   #notified(message: typeof TaskNotification.Type): ReadonlyArray<HarnessReport> {
     const seen = this.#seen.get(message.task_id);
-    if (seen === undefined || message.reason === "unfinished_at_resume") {
+    if (seen === undefined) {
+      return [];
+    }
+    if (message.reason === "unfinished_at_resume") {
+      this.#seen.delete(message.task_id);
       return [];
     }
     if (this.#live.has(message.task_id)) {

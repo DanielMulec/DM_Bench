@@ -12,7 +12,7 @@ import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 import type { SettableMode } from "./modes.ts";
@@ -20,6 +20,14 @@ import { orphanGuard, spawnGuarded } from "./orphan-guard.ts";
 
 /** The Agent SDK or Claude Code failed, in its own words. */
 export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
+  readonly message: string;
+}> {}
+
+/**
+ * Claude Code's query closed before Claude Code answered a call that sets what it goes on with;
+ * the words are the Agent SDK's, and none is an answer of Claude Code's.
+ */
+export class AgentQueryClosed extends Data.TaggedError("AgentQueryClosed")<{
   readonly message: string;
 }> {}
 
@@ -117,16 +125,18 @@ export interface AgentQuery {
    * Sets the mode Claude Code goes on in, as on an approved plan. Claude Code refuses a mode
    * its process was not started with the option for, such as `bypassPermissions`.
    */
-  readonly setPermissionMode: (mode: SettableMode) => Effect.Effect<void, AgentSdkFailed>;
+  readonly setPermissionMode: (
+    mode: SettableMode,
+  ) => Effect.Effect<void, AgentSdkFailed | AgentQueryClosed>;
   /** Sets the Model Claude Code answers the next messages with, by Claude Code's name of it. */
-  readonly setModel: (model: string) => Effect.Effect<void, AgentSdkFailed>;
+  readonly setModel: (model: string) => Effect.Effect<void, AgentSdkFailed | AgentQueryClosed>;
   /**
    * Sets Claude Code's flag settings, which sit above the user's own: its effort level, the
    * thinking level, for the next messages.
    */
   readonly applyFlagSettings: (settings: {
     readonly effortLevel: EffortLevel;
-  }) => Effect.Effect<void, AgentSdkFailed>;
+  }) => Effect.Effect<void, AgentSdkFailed | AgentQueryClosed>;
   /**
    * Whether the `claude` on the search path is now another program than the one the query's
    * process was started from, by its real path, its file's number, its size and its time of
@@ -222,11 +232,33 @@ const programAt = (executable: string): Effect.Effect<string | undefined> =>
     return [program, ino, size, mtimeMs].join("\0");
   }).pipe(Effect.orElseSucceed(() => undefined));
 
-const programOnSearchPath = (searchPath: () => string | undefined) =>
-  installedClaude(searchPath, () => null).pipe(
-    Effect.flatMap(programAt),
-    Effect.orElseSucceed(() => undefined),
+const executableAt = (file: string) =>
+  access(file, constants.X_OK).then(
+    () => true,
+    () => false,
   );
+
+const programOnSearchPath = (searchPath: () => string | undefined) =>
+  Effect.promise(async () => {
+    const folders = (searchPath() ?? "").split(delimiter).filter((folder) => folder.length > 0);
+    for (const folder of folders) {
+      const file = join(folder, "claude");
+      if (await executableAt(file)) {
+        return file;
+      }
+    }
+    return undefined;
+  }).pipe(Effect.flatMap((found) => (found === undefined ? Effect.undefined : programAt(found))));
+
+// The Agent SDK's words for a query that closed before Claude Code answered a call, which Orca
+// tells apart from Claude Code's refusal (#90,
+// `references/orca/src/main/claude/sdk-transport/claude-agent-sdk-control-requests.ts:34-68`).
+const queryClosedWords = "Query closed before response received";
+
+const settingFailed = (cause: unknown) =>
+  cause instanceof Error && cause.message === queryClosedWords
+    ? new AgentQueryClosed({ message: cause.message })
+    : failed(cause);
 
 // The Agent SDK signals Claude Code's process about two seconds after its query closes (#40).
 const processGrace = Duration.seconds(5);
@@ -385,13 +417,17 @@ const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =
         Effect.asVoid,
       ),
       setPermissionMode: (mode: SettableMode) =>
-        Effect.tryPromise({ try: () => running.setPermissionMode(mode), catch: failed }).pipe(
-          Effect.asVoid,
-        ),
+        Effect.tryPromise({
+          try: () => running.setPermissionMode(mode),
+          catch: settingFailed,
+        }).pipe(Effect.asVoid),
       setModel: (model: string) =>
-        Effect.tryPromise({ try: () => running.setModel(model), catch: failed }),
+        Effect.tryPromise({ try: () => running.setModel(model), catch: settingFailed }),
       applyFlagSettings: ({ effortLevel }) =>
-        Effect.tryPromise({ try: () => running.applyFlagSettings({ effortLevel }), catch: failed }),
+        Effect.tryPromise({
+          try: () => running.applyFlagSettings({ effortLevel }),
+          catch: settingFailed,
+        }),
       programReplaced: Effect.map(
         programOnSearchPath(searchPath),
         (now) => startedFrom !== undefined && now !== undefined && now !== startedFrom,

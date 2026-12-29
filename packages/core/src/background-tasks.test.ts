@@ -31,9 +31,10 @@ import {
   OptionValue,
   SessionId,
   SessionItemId,
+  SlashCommand,
   thinkingLevelOption,
 } from "./shapes.ts";
-import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
+import type { Capability, SessionRow, SettingsOfSession, WholeSession } from "./shapes.ts";
 import { samePicks } from "./sending/next-turn.ts";
 import { settingsOf, untilDeclared } from "./test-support/settings.ts";
 
@@ -94,7 +95,10 @@ const taken = (message: Pick<TurnStart["message"], "id">): HarnessReport => ({
   rawId: null,
 });
 
-type Control = "commandEnds" | "streamEnds";
+type Control = "commandEnds" | "streamEnds" | "heldWithNoTask";
+
+/** The Slash Command the stand-in reports after it reports its stream held with no task. */
+const heldMarker = "after-the-hold";
 
 interface Step {
   readonly reports: ReadonlyArray<HarnessReport>;
@@ -211,8 +215,28 @@ const taskingHarness = Effect.fnUntraced(function* (
         return { reports: [], ends: false };
     }
   };
-  const onControl = (happened: Control): Step =>
-    happened === "streamEnds"
+  const onControl = (happened: Control): Step => {
+    if (happened === "heldWithNoTask") {
+      return {
+        reports: [
+          { _tag: "StreamHeld", held: true },
+          {
+            _tag: "SlashCommandsChanged",
+            slashCommands: [
+              new SlashCommand({
+                name: heldMarker,
+                description: "A command of the test's own",
+                argumentHint: "",
+                otherNames: [],
+                origin: "user",
+              }),
+            ],
+          },
+        ],
+        ends: false,
+      };
+    }
+    return happened === "streamEnds"
       ? { reports: [], ends: true }
       : {
           reports: [
@@ -222,6 +246,7 @@ const taskingHarness = Effect.fnUntraced(function* (
           ],
           ends: false,
         };
+  };
   const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.suspend(() => {
       task = SessionItemId.make(randomUUID());
@@ -320,6 +345,19 @@ const until = Effect.fnUntraced(function* (
     }
   }
   return assert.fail("The Session did not come to the state awaited.");
+});
+
+const untilSettings = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  done: (settings: SettingsOfSession) => boolean,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    if (done(yield* settingsOf(client, sessionId))) {
+      return;
+    }
+  }
+  return assert.fail("The Session's settings did not come to the state awaited.");
 });
 
 const ended = (turns: number) => (whole: WholeSession) =>
@@ -705,6 +743,41 @@ describe("Background Tasks behind the Host's connection", () => {
         assert.strictEqual(harness.starts.length, 2);
         assert.strictEqual(harness.noted.filter((noted) => noted === "ended").length, 1);
         assert.notInclude(harness.noted, "StartTurn Go on.");
+      }),
+  );
+
+  it.effect(
+    "a no given before the stream was held with no Background Task is old: the stream is asked again, and its yes keeps the Turn on it",
+    () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const harness = yield* taskingHarness(withTasks, () => Queue.take(answers));
+        const client = yield* connect(yield* hostWith(harness));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* until(client, sessionId, ended(1));
+
+        const itemId = SessionItemId.make(randomUUID());
+        const sending = yield* Effect.forkChild(
+          client.SendMessage({ sessionId, itemId, text: "Go on." }),
+        );
+        yield* until(client, sessionId, () => harness.asked.length === 1);
+        yield* Queue.offer(harness.control, "heldWithNoTask");
+        yield* untilSettings(client, sessionId, ({ declared }) =>
+          declared.slashCommands.some((command) => command.name === heldMarker),
+        );
+        yield* Queue.offerAll(answers, [false, true]);
+        yield* Fiber.join(sending);
+        const whole = yield* until(client, sessionId, ended(2));
+
+        assert.strictEqual(harness.asked.length, 2);
+        assert.include(harness.noted, "StartTurn Go on.");
+        assert.notInclude(harness.noted, "ended");
+        assert.strictEqual(harness.starts.length, 1);
+        assert.strictEqual(
+          whole.items.find((item) => item.id === itemId)?.turnId,
+          whole.turns[1]?.id,
+        );
       }),
   );
 

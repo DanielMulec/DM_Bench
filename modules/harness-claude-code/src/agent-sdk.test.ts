@@ -151,4 +151,26 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
         });
       }).pipe(Effect.provide(NodeFileSystem.layer)),
   );
+
+  it.live(
+    "a call that sets a Model on a query whose Claude Code has ended fails as the query closed, not as Claude Code's refusal",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-agent-sdk-test-" });
+        const claude = join(folder, "claude");
+        yield* fs.writeFileString(claude, "#!/bin/sh\nsleep 1\nexit 0\n");
+        yield* fs.chmod(claude, 0o755);
+        const sdk = agentSdkSearching(() => folder);
+
+        const failure = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const running = yield* sdk.query({ prompt: noMessage(), options: {} });
+            return yield* Effect.flip(running.setModel("sonnet"));
+          }),
+        );
+
+        assert.strictEqual(failure._tag, "AgentQueryClosed");
+      }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
 });

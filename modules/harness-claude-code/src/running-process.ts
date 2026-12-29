@@ -2,7 +2,7 @@ import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { OptionPicks } from "@dm-bench/core/shapes";
 import { Deferred, Duration, Effect, Option } from "effect";
 
-import type { AgentQuery, AgentSdkFailed } from "./agent-sdk.ts";
+import type { AgentQuery } from "./agent-sdk.ts";
 import type { ReportedMode, SettableMode } from "./modes.ts";
 import { pickedOptions } from "./options.ts";
 import type { StartedQuery } from "./turn-query.ts";
@@ -11,42 +11,54 @@ import type { StartedQuery } from "./turn-query.ts";
 export const settingsChangeLimit = Duration.seconds(5);
 
 /** A call on the running query, within `settingsChangeLimit`. */
-export const setWithinTheLimit = (
+export const setWithinTheLimit = <E>(
   started: Deferred.Deferred<StartedQuery>,
-  call: (running: StartedQuery) => Effect.Effect<void, AgentSdkFailed>,
+  call: (running: StartedQuery) => Effect.Effect<void, E>,
 ) => Deferred.await(started).pipe(Effect.flatMap(call), Effect.timeoutOption(settingsChangeLimit));
 
 /**
- * How Claude Code took what was set before a next Turn's message is handed in; `words` is null
- * when it gave no answer within `settingsChangeLimit`. A Turn whose settings were not all taken
- * fails, and no message of it is handed in, as also once it was stopped while they were set.
+ * How Claude Code took what was set before a next Turn's message; `words` is null for no answer
+ * within `settingsChangeLimit`. `QueryClosed`: the query closed first, and no answer is Claude Code's.
  */
 export type SettingsOfNextTurn =
   | { readonly _tag: "Taken" }
-  | { readonly _tag: "NotTaken"; readonly words: string | null };
+  | { readonly _tag: "NotTaken"; readonly words: string | null }
+  | { readonly _tag: "QueryClosed" };
 
 const taken: SettingsOfNextTurn = { _tag: "Taken" };
 
 const unknownOnTheProcess = Symbol("unknownOnTheProcess");
 type Known<A> = A | typeof unknownOnTheProcess;
 
-interface OnTheProcess {
+interface RunsWith {
   readonly model: Known<string | undefined>;
   readonly effort: Known<EffortLevel | undefined>;
   /** Claude Code's mode, as it reported it or took it last. */
   readonly mode: Known<ReportedMode>;
 }
 
-type Field = keyof OnTheProcess;
-
 /** One setting a next Turn sets on the running query before its message. */
-interface Setting<F extends Field> {
-  readonly field: F;
-  readonly value: OnTheProcess[F];
-  readonly call: (running: StartedQuery) => Effect.Effect<void, AgentSdkFailed>;
-}
+type Setting =
+  | { readonly field: "model"; readonly value: string }
+  | { readonly field: "effort"; readonly value: EffortLevel }
+  | { readonly field: "mode"; readonly value: SettableMode };
 
-const fieldNames: Record<Field, string> = { model: "Model", effort: "effort level", mode: "mode" };
+const callOf = (setting: Setting) => (running: StartedQuery) => {
+  switch (setting.field) {
+    case "model":
+      return running.setModel(setting.value);
+    case "effort":
+      return running.applyFlagSettings({ effortLevel: setting.value });
+    case "mode":
+      return running.setPermissionMode(setting.value);
+  }
+};
+
+const fieldNames: Record<Setting["field"], string> = {
+  model: "Model",
+  effort: "effort level",
+  mode: "mode",
+};
 
 /**
  * What a stream's Claude Code process runs with, for the Turns after its first. A setting is unknown
@@ -57,14 +69,14 @@ export class RunningProcess {
   readonly started = Deferred.makeUnsafe<StartedQuery>();
   #query: AgentQuery | null = null;
   readonly #startedWithModel: string | undefined;
-  #now: OnTheProcess;
+  #runsWith: RunsWith;
   #tasksRun: () => boolean = () => false;
 
   /** `picks` and `mode` are those of the Turn that starts the process. */
   constructor(picks: OptionPicks, mode: ReportedMode) {
     const startedWith = pickedOptions(picks);
     this.#startedWithModel = startedWith.model;
-    this.#now = { model: startedWith.model, effort: startedWith.effort, mode };
+    this.#runsWith = { model: startedWith.model, effort: startedWith.effort, mode };
   }
 
   /** Notes Claude Code's query as the Agent SDK started it, before it began its conversation. */
@@ -79,7 +91,7 @@ export class RunningProcess {
 
   /** Notes the mode Claude Code says it is in, as a turn starts and when it changes. */
   modeSeen(mode: ReportedMode): void {
-    this.#now = { ...this.#now, mode };
+    this.#runsWith = { ...this.#runsWith, mode };
   }
 
   // A pick back to Default, or another Model on a program replaced on disk while no Background Task
@@ -89,10 +101,10 @@ export class RunningProcess {
   takesNextTurn(picks: OptionPicks): Effect.Effect<boolean> {
     return Effect.suspend(() => {
       const next = pickedOptions(picks);
-      const now = this.#now;
+      const runsWith = this.#runsWith;
       if (
-        (next.model === undefined && now.model !== undefined) ||
-        (next.effort === undefined && now.effort !== undefined)
+        (next.model === undefined && runsWith.model !== undefined) ||
+        (next.effort === undefined && runsWith.effort !== undefined)
       ) {
         return Effect.succeed(false);
       }
@@ -116,29 +128,22 @@ export class RunningProcess {
     goOn: () => boolean,
   ): Effect.Effect<SettingsOfNextTurn> {
     const { effort, model } = pickedOptions(picks);
-    const steps: ReadonlyArray<() => Setting<Field> | null> = [
+    const steps: ReadonlyArray<() => Setting | null> = [
       () =>
-        model === undefined || model === this.#now.model
+        model === undefined || model === this.#runsWith.model
           ? null
-          : { field: "model", value: model, call: (running) => running.setModel(model) },
+          : { field: "model", value: model },
       () =>
-        effort === undefined || effort === this.#now.effort
+        effort === undefined || effort === this.#runsWith.effort
           ? null
-          : {
-              field: "effort",
-              value: effort,
-              call: (running) => running.applyFlagSettings({ effortLevel: effort }),
-            },
-      () =>
-        mode === this.#now.mode
-          ? null
-          : { field: "mode", value: mode, call: (running) => running.setPermissionMode(mode) },
+          : { field: "effort", value: effort },
+      () => (mode === this.#runsWith.mode ? null : { field: "mode", value: mode }),
     ];
     return steps.reduce<Effect.Effect<SettingsOfNextTurn>>(
       (before, step) =>
         Effect.filterOrElse(
           before,
-          (answer) => answer._tag === "NotTaken" || !goOn(),
+          (answer) => answer._tag !== "Taken" || !goOn(),
           () => {
             const setting = step();
             return setting === null ? Effect.succeed(taken) : this.#set(setting);
@@ -148,40 +153,45 @@ export class RunningProcess {
     );
   }
 
-  #set<F extends Field>(setting: Setting<F>): Effect.Effect<SettingsOfNextTurn> {
+  #set(setting: Setting): Effect.Effect<SettingsOfNextTurn> {
     return Effect.suspend(() => {
-      const before = this.#now[setting.field];
+      const before = this.#runsWith[setting.field];
       this.#note(setting.field, unknownOnTheProcess);
-      return setWithinTheLimit(this.started, setting.call).pipe(
+      return setWithinTheLimit(this.started, callOf(setting)).pipe(
         Effect.map((set): SettingsOfNextTurn =>
           Option.isSome(set) ? taken : { _tag: "NotTaken", words: null },
+        ),
+        Effect.catchTag("AgentQueryClosed", () =>
+          Effect.succeed<SettingsOfNextTurn>({ _tag: "QueryClosed" }),
         ),
         Effect.catch((error) =>
           Effect.succeed<SettingsOfNextTurn>({ _tag: "NotTaken", words: error.message }),
         ),
         Effect.tap((answer) => {
-          if (answer._tag === "Taken") {
-            return Effect.sync(() => this.#note(setting.field, setting.value));
+          switch (answer._tag) {
+            case "Taken":
+              return Effect.sync(() => this.#note(setting.field, setting.value));
+            case "QueryClosed":
+              return Effect.logWarning(
+                `Claude Code's query closed before it answered the ${fieldNames[setting.field]} of the next Turn.`,
+              );
+            case "NotTaken":
+              if (answer.words === null) {
+                this.#note(setting.field, unknownOnTheProcess);
+              } else if (this.#runsWith[setting.field] === unknownOnTheProcess) {
+                this.#note(setting.field, before);
+              }
+              return Effect.logWarning(
+                `Claude Code did not take the ${fieldNames[setting.field]} of the next Turn.`,
+                { words: answer.words },
+              );
           }
-          if (answer.words !== null) {
-            this.#noteIfUnknown(setting.field, before);
-          }
-          return Effect.logWarning(
-            `Claude Code did not take the ${fieldNames[setting.field]} of the next Turn.`,
-            { words: answer.words },
-          );
         }),
       );
     });
   }
 
-  #note<F extends Field>(field: F, value: OnTheProcess[F]): void {
-    this.#now = { ...this.#now, [field]: value };
-  }
-
-  #noteIfUnknown<F extends Field>(field: F, value: OnTheProcess[F]): void {
-    if (this.#now[field] === unknownOnTheProcess) {
-      this.#note(field, value);
-    }
+  #note(field: Setting["field"], value: RunsWith[Setting["field"]]): void {
+    this.#runsWith = { ...this.#runsWith, [field]: value };
   }
 }

@@ -15,6 +15,8 @@ export interface Asked {
   readonly turn: StreamTurn;
   /** How many Background Tasks of the stream were open as it was asked: a change makes the answer old. */
   readonly tasksOpen: number;
+  /** Whether the stream was held as it was asked: a change makes the answer old. */
+  readonly held: boolean;
   readonly setTo: SessionSettings;
   readonly takes: boolean;
 }
@@ -41,7 +43,7 @@ const sameSettings = (a: SessionSettings, b: SessionSettings): boolean =>
 // T3 Code (#93, `references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6041-6056`).
 /**
  * Where the Session's next Turn, set to `setTo`, goes, by `asked` while it is the open stream's answer
- * for these settings, its last Turn and its open Background Tasks; a no while a Background Task of
+ * for these settings, its last Turn, its open Background Tasks and its hold; a no while a Background Task of
  * the stream is open refuses the message. Read under the permit of `taking`.
  */
 export const nextTurnOf = (
@@ -60,6 +62,7 @@ export const nextTurnOf = (
       asked.stream === open &&
       asked.turn === open.turn &&
       asked.tasksOpen === open.tasks.size &&
+      asked.held === open.held &&
       sameSettings(asked.setTo, setTo);
     if (!current) {
       return Effect.succeed({ _tag: "ask", stream: open });

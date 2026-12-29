@@ -25,7 +25,14 @@ export const afterTheSettings = (
   if (!runs) {
     return { _tag: "withheld" };
   }
-  return answer._tag === "Taken" ? { _tag: "handIn" } : { _tag: "givenUp", words: answer.words };
+  switch (answer._tag) {
+    case "Taken":
+      return { _tag: "handIn" };
+    case "QueryClosed":
+      return { _tag: "queryOver" };
+    case "NotTaken":
+      return { _tag: "givenUp", words: answer.words };
+  }
 };
 
 /**
@@ -58,16 +65,18 @@ export class UnreadStart {
     this.#handed = { id, place: null };
   }
 
-  /** Notes the place in the prompt at which that message was handed in. */
-  handedIn(place: number): void {
-    if (this.#handed !== null) {
+  /** Notes the place in the prompt at which the message `id` was handed in, while it is that one. */
+  handedIn(id: SessionItemId, place: number): void {
+    if (this.#handed?.id === id) {
       this.#handed.place = place;
     }
   }
 
-  /** Forgets that message, as when its Turn ended before it was handed in. */
-  withheld(): void {
-    this.#handed = null;
+  /** Forgets the message `id`, as when its Turn ended before it was handed in, while it is that one. */
+  withheld(id: SessionItemId): void {
+    if (this.#handed?.id === id) {
+      this.#handed = null;
+    }
   }
 
   /** Notes that the query is ending, so that nothing more is handed to it. */

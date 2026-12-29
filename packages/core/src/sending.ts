@@ -273,6 +273,7 @@ export class Sending extends Context.Service<
             stream: next.stream,
             turn: next.stream.turn,
             tasksOpen: next.stream.tasks.size,
+            held: next.stream.held,
             setTo,
           };
         }

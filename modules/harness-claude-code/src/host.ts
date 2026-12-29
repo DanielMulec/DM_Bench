@@ -184,16 +184,16 @@ const reportsOf = (
               const then = afterTheSettings(answer, translation.runs(turn), unreadStart.over);
               switch (then._tag) {
                 case "handIn":
-                  unreadStart.handedIn(handIn(next.message));
+                  unreadStart.handedIn(next.message.id, handIn(next.message));
                   return Effect.void;
                 case "givenUp":
                   withheld = turn;
-                  unreadStart.withheld();
+                  unreadStart.withheld(next.message.id);
                   report(translation.givenUp(turn, { words: then.words }));
                   return timeTheWaitBegun;
                 case "withheld":
                   withheld = turn;
-                  unreadStart.withheld();
+                  unreadStart.withheld(next.message.id);
                   return Effect.void;
                 case "queryOver":
                   return Effect.void;

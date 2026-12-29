@@ -11,6 +11,7 @@ import {
   commandsNamed,
   connect,
   hostOn,
+  modeReport,
   noting,
   playUntil,
   send,
@@ -166,45 +167,57 @@ describe("a change of what a Session is set to, with the next message, in the Cl
     );
   }
 
-  it.effect(
-    "a mode Claude Code gave no answer to in time is set again for a next Turn that runs in the mode it was in before",
-    () =>
-      Effect.gen(function* () {
-        const played = noting(
-          secondTurn,
-          {
-            startedWith: (start, query) =>
-              query === 0 ? { ...start, permissionMode: "plan" } : start,
-            edit: (lines, query) => (query === 0 ? lines.map(inPlanMode) : lines),
-          },
-          {
-            beforeSetting: (setting) =>
-              "setPermissionMode" in setting && setting.setPermissionMode === "default"
-                ? Effect.never
-                : Effect.void,
-          },
-        );
-        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
-        const sessionId = yield* startSession(client, secondTurn);
-        yield* client.ChangeSessionSettings({ sessionId, plan: true });
-        yield* send(client, sessionId, first);
-        yield* playUntil(client, sessionId, turnsEnded(1));
+  for (const [reported, reports] of [
+    ["", false],
+    [", also when Claude Code reported the mode before while that call waited", true],
+  ] as const) {
+    it.effect(
+      `a mode Claude Code gave no answer to in time is set again for a next Turn that runs in the mode it was in before${reported}`,
+      () =>
+        Effect.gen(function* () {
+          const asked = yield* Deferred.make<void>();
+          const played = noting(
+            secondTurn,
+            {
+              startedWith: (start, query) =>
+                query === 0 ? { ...start, permissionMode: "plan" } : start,
+              edit: (lines, query) => (query === 0 ? lines.map(inPlanMode) : lines),
+            },
+            {
+              beforeSetting: (setting) =>
+                "setPermissionMode" in setting && setting.setPermissionMode === "default"
+                  ? Effect.andThen(Deferred.succeed(asked, undefined), Effect.never)
+                  : Effect.void,
+            },
+          );
+          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+          const sessionId = yield* startSession(client, secondTurn);
+          yield* client.ChangeSessionSettings({ sessionId, plan: true });
+          yield* send(client, sessionId, first);
+          yield* playUntil(client, sessionId, turnsEnded(1));
 
-        yield* client.ChangeSessionSettings({ sessionId, plan: false });
-        yield* send(client, sessionId, second);
-        const timedOut = yield* playUntil(client, sessionId, turnsEnded(2));
-        yield* client.ChangeSessionSettings({ sessionId, plan: true });
-        yield* send(client, sessionId, second);
-        const whole = yield* playUntil(client, sessionId, turnsEnded(3));
+          yield* client.ChangeSessionSettings({ sessionId, plan: false });
+          yield* send(client, sessionId, second);
+          yield* Deferred.await(asked);
+          if (reports) {
+            yield* played.announce(modeReport("plan"));
+            yield* played.announce(commandsNamed("after-the-mode-report"));
+            yield* untilCommandListed(client, sessionId, "after-the-mode-report");
+          }
+          const timedOut = yield* playUntil(client, sessionId, turnsEnded(2));
+          yield* client.ChangeSessionSettings({ sessionId, plan: true });
+          yield* send(client, sessionId, second);
+          const whole = yield* playUntil(client, sessionId, turnsEnded(3));
 
-        assert.strictEqual(timedOut.turns[1]?.end?.reason, "failed");
-        assert.deepStrictEqual(played.settingsSet, [
-          { setPermissionMode: "default" },
-          { setPermissionMode: "plan" },
-        ]);
-        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-        assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
-        assert.strictEqual(answersOf(whole).at(-1), "teapot");
-      }),
-  );
+          assert.strictEqual(timedOut.turns[1]?.end?.reason, "failed");
+          assert.deepStrictEqual(played.settingsSet, [
+            { setPermissionMode: "default" },
+            { setPermissionMode: "plan" },
+          ]);
+          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+          assert.strictEqual(whole.turns[2]?.end?.reason, "completed");
+          assert.strictEqual(answersOf(whole).at(-1), "teapot");
+        }),
+    );
+  }
 });

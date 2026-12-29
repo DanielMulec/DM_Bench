@@ -13,12 +13,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { AgentQuery, AgentSdkFailed } from "../agent-sdk.ts";
+import type { AgentQuery, AgentQueryClosed, AgentSdkFailed } from "../agent-sdk.ts";
 import { claudeCodeAdapter } from "../host.ts";
 import type { AgentSdk } from "../host.ts";
-import { recordedSettings, replayRecording } from "../recordings.ts";
+import type { ReportedMode } from "../modes.ts";
+import { readRecording, recordedSettings, replayRecording } from "../recordings.ts";
 import type { SettingCall } from "../recordings.ts";
 import type { PlaybackOptions } from "../replay/playback.ts";
+import { recordedOf } from "../replay/recorded.ts";
 import { withoutTrust } from "./adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -115,7 +117,9 @@ type Happened = { readonly handedIn: unknown } | SettingCall;
 /** How the settings set on a running query, and the reads of Claude Code's program, are played. */
 export interface NotingOptions {
   /** Done before each setting takes effect; where it fails, the setting fails as Claude Code's refusal. */
-  readonly beforeSetting?: (setting: SettingCall) => Effect.Effect<void, AgentSdkFailed>;
+  readonly beforeSetting?: (
+    setting: SettingCall,
+  ) => Effect.Effect<void, AgentSdkFailed | AgentQueryClosed>;
   /** Done before each read of whether Claude Code's program on disk was replaced. */
   readonly beforeProgramRead?: Effect.Effect<void>;
   /** Whether Claude Code is deaf to an interrupt, which then neither ends its Turn nor its query. */
@@ -132,6 +136,24 @@ export const commandsNamed = (name: string): SDKMessage => ({
   type: "system",
   subtype: "commands_changed",
   commands: [{ name, description: "A command of the test's own", argumentHint: "" }],
+  uuid: randomUUID(),
+  session_id: "",
+});
+
+/** The first result a recording's first query delivered. */
+export const firstResultOf = (recording: string): SDKMessage => {
+  const line = recordedOf(readRecording(recording)).queries[0]?.entries.find(
+    (entry) => "out" in entry && entry.out.type === "result",
+  );
+  return line !== undefined && "out" in line ? line.out : assert.fail("No result was recorded.");
+};
+
+/** A message of Claude Code's that it is in `mode` now. */
+export const modeReport = (mode: ReportedMode): SDKMessage => ({
+  type: "system",
+  subtype: "status",
+  status: null,
+  permissionMode: mode,
   uuid: randomUUID(),
   session_id: "",
 });
@@ -180,7 +202,10 @@ export const noting = (
       yield message;
     }
   }
-  const set = (setting: SettingCall, call: Effect.Effect<void, AgentSdkFailed>) =>
+  const set = (
+    setting: SettingCall,
+    call: Effect.Effect<void, AgentSdkFailed | AgentQueryClosed>,
+  ) =>
     Effect.andThen(
       Effect.sync(() => {
         settingsSet.push(setting);
