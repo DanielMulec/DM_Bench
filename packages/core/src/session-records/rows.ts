@@ -5,6 +5,7 @@ import {
   ItemClosing,
   ItemContent,
   ItemSubagent,
+  PermissionMode,
   SessionItem,
   SessionItemId,
   StopReason,
@@ -40,6 +41,7 @@ export const TurnRow = Schema.Struct({
   snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)),
   changes: Schema.NullOr(Schema.fromJsonString(TurnChanges)),
   harness_started: Schema.NullOr(Schema.fromJsonString(HarnessStarted)),
+  permission_mode: Schema.NullOr(PermissionMode),
   conversation: Schema.String,
   harness: Schema.String,
   conversation_id: Schema.NullOr(Schema.String),
@@ -89,6 +91,7 @@ export const toTurn = (row: typeof TurnRow.Type) =>
     snapshots: row.snapshots,
     changes: row.changes,
     harnessStarted: row.harness_started,
+    permissionMode: row.permission_mode,
   });
 
 export const encodeContent = Schema.encodeSync(Schema.fromJsonString(ItemContent));

@@ -12,6 +12,7 @@ import type {
   SessionItemId,
 } from "../shapes.ts";
 import { refuseAnswer } from "./refusals.ts";
+import { settledSettings } from "./settings-change.ts";
 import { turnRuns } from "./open-streams.ts";
 import { taskOfSubagent } from "./stream-tasks.ts";
 import type { StreamState } from "./open-streams.ts";
@@ -118,6 +119,10 @@ const handAnswer = Effect.fnUntraced(function* (
   if (Option.isNone(yield* sessionHere(state, sessionId))) {
     return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
   }
+  const setTo = yield* settledSettings(state, sessionId);
+  if (Option.isNone(setTo)) {
+    return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
+  }
   const found = yield* state.records.item(sessionId, itemId);
   const stream = yield* waitingStream(
     Option.getOrUndefined(found),
@@ -129,12 +134,13 @@ const handAnswer = Effect.fnUntraced(function* (
     _tag: "AnswerRequest",
     request: itemId,
     answer: tidiedAnswer(answer),
+    permissionMode: setTo.value.permissionMode,
   });
 });
 
 /**
  * Hands the answer to the stream whose Turn waits on the Harness Request, with words that say
- * nothing taken as no words.
+ * nothing taken as no words, and with the Permission Mode the Session is set to at that moment.
  */
 export const takeAnswer = (state: SendingState, given: Answer) =>
   state.taking.withPermit(handAnswer(state, given));

@@ -97,6 +97,8 @@ const english = {
   "session.refused.turnRunning": "Not sent: a Turn is still running in this Session.",
   "session.refused.slashCommandWhileTurnRuns":
     "Not sent: a Slash Command is not sent into a running Turn. Send it when the Turn has ended.",
+  "session.refused.permissionModeChanged":
+    "Not sent: the Permission Mode was changed while this Turn runs. Stop the Turn to apply it now, or pick the mode back to send into this Turn.",
   "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
   "session.refused.imagesNotTaken": "Not sent: the Harness takes no images.",
   "session.refused.imageNotFound": "Not sent: the Host no longer has an image of the message.",
@@ -147,6 +149,8 @@ const english = {
   "session.permissionMode.fullAccess": "Full access",
   "session.permissionMode.unsupported":
     "The picked Model does not report that it can run this Permission Mode.",
+  "session.permissionMode.nextMessage":
+    "{mode} applies from your next message. Stop this reply to apply it now.",
   "session.plan": "Plan",
   "session.model": "Model",
   "session.thinkingLevel": "Thinking level",
@@ -156,10 +160,7 @@ const english = {
   "session.thinkingLevel.xhigh": "XHigh",
   "session.thinkingLevel.max": "Max",
   "session.option.default": "Default",
-  "session.settings.turnRunning":
-    "A Turn is running. The Model, the thinking level, the Permission Mode and Plan can be changed when it has ended.",
   "session.settingsRefused.sessionNotFound": "Not changed: the Host no longer has this Session.",
-  "session.settingsRefused.turnRunning": "Not changed: a Turn is still running in this Session.",
   "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that choice.",
   "session.notChanged.unreachable":
     "Not changed: DM Bench cannot reach its Host. Change it again when it is back.",

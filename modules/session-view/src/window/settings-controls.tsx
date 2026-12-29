@@ -22,12 +22,10 @@ import type { ReactNode } from "react";
 
 /**
  * What the controls of what the Session is set to are given. They draw only what the Harness
- * Adapter declares, and are disabled with `lockedBecause` while it holds a reason.
+ * Adapter declares.
  */
 export interface SettingsControlsProps {
   readonly shown: SettingsOfSession;
-  /** Why what the Session is set to cannot be changed now, or undefined when it can. */
-  readonly lockedBecause: string | undefined;
   readonly onChange: (change: SettingsChange) => void;
 }
 
@@ -66,17 +64,14 @@ interface PickerPillProps {
   readonly picked: string;
   readonly shown: string;
   readonly icon?: ReactNode;
-  readonly lockedBecause: string | undefined;
   readonly children: ReactNode;
 }
 
-const PickerPill = ({ name, picked, shown, icon, lockedBecause, children }: PickerPillProps) => (
+const PickerPill = ({ name, picked, shown, icon, children }: PickerPillProps) => (
   <Menu>
     <MenuTrigger
-      disabled={lockedBecause !== undefined}
       aria-label={text("session.option.picked", { option: name, value: picked })}
-      aria-description={lockedBecause}
-      title={lockedBecause ?? text("session.option.picked", { option: name, value: picked })}
+      title={text("session.option.picked", { option: name, value: picked })}
       render={
         <Button
           type="button"
@@ -100,14 +95,12 @@ const PickerPill = ({ name, picked, shown, icon, lockedBecause, children }: Pick
 );
 
 const OptionPicker = ({
-  lockedBecause,
   onChange,
   option,
   picked,
 }: {
   readonly option: HarnessOption;
   readonly picked: string | undefined;
-  readonly lockedBecause: string | undefined;
   readonly onChange: (change: SettingsChange) => void;
 }) => {
   const name = optionName(option);
@@ -118,7 +111,6 @@ const OptionPicker = ({
       name={name}
       picked={shownName ?? text("session.option.default")}
       shown={shownName ?? text("session.option.defaultOf", { option: name })}
-      lockedBecause={lockedBecause}
     >
       <MenuRadioGroup
         value={
@@ -143,7 +135,7 @@ const OptionPicker = ({
   );
 };
 
-const PermissionModePicker = ({ shown, lockedBecause, onChange }: SettingsControlsProps) => {
+const PermissionModePicker = ({ shown, onChange }: SettingsControlsProps) => {
   const { declared, settings } = shown;
   const unsupported = text("session.permissionMode.unsupported");
   const current = text(`session.permissionMode.${settings.permissionMode}`);
@@ -153,7 +145,6 @@ const PermissionModePicker = ({ shown, lockedBecause, onChange }: SettingsContro
       picked={current}
       shown={current}
       icon={<ShieldIcon aria-hidden className="size-3.5" />}
-      lockedBecause={lockedBecause}
     >
       <MenuRadioGroup
         value={settings.permissionMode}
@@ -185,21 +176,15 @@ const PermissionModePicker = ({ shown, lockedBecause, onChange }: SettingsContro
 };
 
 /** The Permission Mode and Plan, at the message box's start. */
-export const ModeControls = ({ lockedBecause, onChange, shown }: SettingsControlsProps) => {
+export const ModeControls = ({ onChange, shown }: SettingsControlsProps) => {
   const { declared, settings } = shown;
   return (
     <>
       {declared.permissionModes.length === 0 ? null : (
-        <PermissionModePicker shown={shown} lockedBecause={lockedBecause} onChange={onChange} />
+        <PermissionModePicker shown={shown} onChange={onChange} />
       )}
       {declared.plan ? (
-        <SwitchPill
-          aria-description={lockedBecause}
-          title={lockedBecause}
-          checked={settings.plan}
-          disabled={lockedBecause !== undefined}
-          onCheckedChange={(plan) => onChange({ plan })}
-        >
+        <SwitchPill checked={settings.plan} onCheckedChange={(plan) => onChange({ plan })}>
           <ClipboardListIcon aria-hidden />
           {text("session.plan")}
         </SwitchPill>
@@ -209,14 +194,13 @@ export const ModeControls = ({ lockedBecause, onChange, shown }: SettingsControl
 };
 
 /** The Harness Options, at the message box's end, beside Send. */
-export const OptionControls = ({ lockedBecause, onChange, shown }: SettingsControlsProps) => (
+export const OptionControls = ({ onChange, shown }: SettingsControlsProps) => (
   <>
     {shown.declared.options.map((option) => (
       <OptionPicker
         key={option.id}
         option={option}
         picked={shown.settings.picks[option.id]}
-        lockedBecause={lockedBecause}
         onChange={onChange}
       />
     ))}

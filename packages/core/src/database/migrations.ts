@@ -321,4 +321,13 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  /** `permission_mode`: the Permission Mode a Turn started in; null for a Turn saved before. */
+  {
+    id: 20,
+    name: "permission-modes-of-turns",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`ALTER TABLE turns ADD COLUMN permission_mode TEXT`;
+    }),
+  },
 ];

@@ -3,6 +3,7 @@ import type { HeldRecord, HostClient, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type {
   AnswerRefusal,
+  PermissionMode,
   TurnId,
   RequestAnswer,
   SendRefusal,
@@ -61,6 +62,10 @@ export const turnRunning = (
   pending: ReadonlyArray<PendingMessage>,
 ): boolean =>
   unsaved(record, pending).length > 0 || (record?.turns ?? []).some((turn) => turn.end === null);
+
+/** The Permission Mode the running Turn started in, or null while no Turn runs or none was kept. */
+export const turnPermissionMode = (record: HeldRecord | undefined): PermissionMode | null =>
+  (record?.turns ?? []).findLast((turn) => turn.end === null)?.permissionMode ?? null;
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 

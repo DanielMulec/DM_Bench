@@ -2105,7 +2105,7 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "refuses a change while a Turn runs in the Session, with the reason, and takes it once the Turn has ended",
+    "takes a change while a Turn runs in the Session, and the Turn, which started in the Session's Permission Mode, ends as it would have",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
@@ -2113,34 +2113,20 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId);
 
-        const refusedMode = yield* Effect.flip(
-          client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" }),
-        );
-        const refusedPlan = yield* Effect.flip(
-          client.ChangeSessionSettings({ sessionId, plan: true }),
-        );
+        const running = yield* wholeOf(client, sessionId);
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
         const during = yield* settingsOf(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower);
-        const takenAfter = yield* Effect.exit(
-          client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" }),
-        );
+        const ended = yield* wholeOf(client, sessionId);
 
-        for (const refused of [refusedMode, refusedPlan]) {
-          assert.strictEqual(
-            refused._tag === "SettingsRefused" ? refused.reason : refused._tag,
-            "turnRunning",
-          );
-          assert.include(refused.message, "Turn is running");
-        }
+        assert.isNull(running.turns[0]?.end ?? null);
         assert.deepStrictEqual(
           during.settings,
-          new SessionSettings({ permissionMode: "askForApproval", plan: false }),
+          new SessionSettings({ permissionMode: "fullAccess", plan: true }),
         );
-        assert.isTrue(Exit.isSuccess(takenAfter));
-        assert.strictEqual(
-          (yield* settingsOf(client, sessionId)).settings.permissionMode,
-          "fullAccess",
-        );
+        assert.strictEqual(ended.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(ended.turns[0]?.permissionMode, "askForApproval");
       }),
   );
 
@@ -3218,7 +3204,7 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "refuses a pick Claude Code does not declare and a pick while a Turn runs, with the reason, and puts an option back on Default",
+    "refuses a pick Claude Code does not declare, also while a Turn runs, with the reason, and puts an option back on Default while a Turn runs",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -3246,11 +3232,12 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId, recordedOf(pickedModel).message);
         const whileRunning = yield* Effect.flip(
-          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } }),
+          client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "no-such-model" } }),
         );
-        yield* playToTheEnd(client, sessionId, follower);
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: null } });
         const back = yield* settingsOf(client, sessionId);
+        const running = yield* wholeOf(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower);
 
         const reasons = [tooEarly, noSuchModel, noSuchLevel, whileRunning].map((refused) =>
           refused._tag === "SettingsRefused" ? refused.reason : refused._tag,
@@ -3259,11 +3246,12 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
           "notDeclared",
           "notDeclared",
           "notDeclared",
-          "turnRunning",
+          "notDeclared",
         ]);
         assert.include(noSuchModel.message, "no-such-model");
         assert.include(noSuchLevel.message, `Harness Option ${thinkingLevelOption}`);
-        assert.include(whileRunning.message, "Turn is running");
+        assert.include(whileRunning.message, "no-such-model");
+        assert.isNull(running.turns[0]?.end ?? null);
         assert.deepStrictEqual(back.settings.picks, {});
       }),
   );

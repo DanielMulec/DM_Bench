@@ -25,6 +25,7 @@ import {
   storedImagesOf,
   subagentTask,
   todoListOf,
+  turnPermissionMode,
   turnRunning,
   waitingRequests,
 } from "../client.ts";
@@ -392,6 +393,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 onStop={() => void stop("NotStopped", stopTurn)}
                 settings={settings}
                 settling={settingsChangesUnderway > 0}
+                turnMode={turnPermissionMode(record)}
                 onSettings={(change) => void changeSettings(change)}
               />
             )}

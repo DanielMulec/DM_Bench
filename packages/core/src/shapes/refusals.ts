@@ -25,8 +25,8 @@ export class SessionNotFound extends Schema.TaggedError<
 
 /**
  * Why a message was not taken: `turnRunning` only where a Turn takes no message, `imageTypeNotTaken`
- * for an image no longer of its stored type, `backgroundTasksRunning` for a stream that cannot take
- * the Turn while a Background Task of it is open, and `hostStopping` once the Host stops.
+ * for an image no longer of its stored type, `permissionModeChanged` into a Turn begun in another
+ * Permission Mode, `backgroundTasksRunning` for a stream with an open Background Task that cannot.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -35,6 +35,7 @@ export const SendRefusal = Schema.Literals([
   "requestOpen",
   "turnRunning",
   "slashCommandWhileTurnRuns",
+  "permissionModeChanged",
   "itemIdTaken",
   "imagesNotTaken",
   "imageNotFound",
@@ -77,7 +78,7 @@ export class AnswerRefused extends Schema.TaggedError<
  * Why a change of what a Session is set to was not taken. `notDeclared`: the Harness Adapter
  * does not declare the value.
  */
-export const SettingsRefusal = Schema.Literals(["sessionNotFound", "turnRunning", "notDeclared"]);
+export const SettingsRefusal = Schema.Literals(["sessionNotFound", "notDeclared"]);
 export type SettingsRefusal = typeof SettingsRefusal.Type;
 
 export class SettingsRefused extends Schema.TaggedError<

@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { SessionItemId, TurnId } from "./ids.ts";
+import { PermissionMode } from "./settings.ts";
 import { TurnChanges, TurnSnapshots } from "./snapshots.ts";
 
 /**
@@ -107,6 +108,14 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
    * How the Harness started the Turn by itself; null for a Turn a message of the user's started.
    */
   harnessStarted: Schema.NullOr(HarnessStarted).pipe(
+    Schema.withConstructorDefault(Effect.succeed(null)),
+  ),
+  /**
+   * The Permission Mode the Turn started in: what the Session was set to as a message of the user's
+   * started it, or that of the Turn before it on its Harness for a Turn the Harness started by
+   * itself; null for a Turn saved before DM Bench kept it.
+   */
+  permissionMode: Schema.NullOr(PermissionMode).pipe(
     Schema.withConstructorDefault(Effect.succeed(null)),
   ),
 }) {}

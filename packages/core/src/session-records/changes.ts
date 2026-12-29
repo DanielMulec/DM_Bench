@@ -5,6 +5,7 @@ import type {
   HarnessStarted,
   ItemClosing,
   ItemContent,
+  PermissionMode,
   SessionItemId,
   StopReason,
   TurnEndReason,
@@ -44,6 +45,8 @@ export interface TurnWrite {
   readonly changes: TurnChanges | null;
   /** How the Harness started it by itself; null for a Turn a message of the user's started. */
   readonly harnessStarted: HarnessStarted | null;
+  /** The Permission Mode it started in. */
+  readonly permissionMode: PermissionMode;
 }
 
 /** A Harness Conversation of a Session, by DM Bench's own id for it. */

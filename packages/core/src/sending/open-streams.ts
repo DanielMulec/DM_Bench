@@ -12,7 +12,7 @@ import type {
 } from "../harness-contract.ts";
 import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
-import type { SessionId, SessionItemId } from "../shapes.ts";
+import type { PermissionMode, SessionId, SessionItemId } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
 import { handedToTheAdapter, provablyUnread, reportedUnread } from "./hand-over.ts";
 import {
@@ -50,6 +50,8 @@ const stoppedBeforeTheHarness: HarnessReport = {
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
 export interface StreamTurn {
   readonly started: StartedTurn;
+  /** The Permission Mode it started in, as saved with it. */
+  readonly permissionMode: PermissionMode;
   /**
    * Whether the user's stop was handed to the Turn, after which it takes no answer, apart from
    * one to a Harness Request of a Background Task's subagent.

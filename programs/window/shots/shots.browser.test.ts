@@ -585,7 +585,7 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "16-message-taken");
   });
 
-  it("the message box, written in and while a Turn runs", async () => {
+  it("the message box, written in, while a Turn runs with a picker open, the line for a Permission Mode picked then, and a message refused for it", async () => {
     const { host, id, opened } = await oneSession("message-into-turn", "Two messages, one Turn");
     const [first = ""] = await commands.recordedMessages("message-into-turn");
     const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
@@ -598,8 +598,32 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByRole("button", { name: text("session.stop") }))
       .toBeVisible();
     await box.fill("Then also reply with second");
-    await opened.window.getByRole("switch", { name: text("session.plan") }).click({ force: true });
-    await shoot(opened, "18-message-box-running");
+    const mode = opened.window.getByRole("button", { name: /^Permission Mode: /u });
+    await mode.click();
+    await expect
+      .poll(() => opened.doc()?.querySelectorAll("[role=menuitemradio]").length ?? 0)
+      .toBeGreaterThan(0);
+    await shoot(opened, "18-message-box-running-picker-open");
+    await opened.window
+      .getByRole("menuitemradio", {
+        name: text("session.permissionMode.askForApproval"),
+        exact: true,
+      })
+      .click();
+    const line = text("session.permissionMode.nextMessage", {
+      mode: text("session.permissionMode.askForApproval"),
+    });
+    await expect.element(opened.window.getByText(line)).toBeVisible();
+    await userEvent.unhover(mode);
+    await shoot(opened, "108-permission-mode-next-message");
+    await box.click();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(opened.window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.permissionModeChanged"));
+    await expect.element(box).toHaveValue("Then also reply with second");
+    await userEvent.unhover(box);
+    await shoot(opened, "109-message-refused-permission-mode-changed");
   });
 
   it("the Model menu", async () => {

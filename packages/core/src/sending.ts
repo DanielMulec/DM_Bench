@@ -70,8 +70,8 @@ export class Sending extends Context.Service<
   {
     /**
      * Sends the message after those sent to its Session before it, its images kept until it is
-     * saved; a saved one starts or reaches a Turn, also when its Client goes away. One with a
-     * held-back command, or that an open Background Task's stream cannot take, is refused unsaved.
+     * saved; a saved one starts or reaches a Turn, also when its Client goes away. A refused one
+     * is not saved, whatever its `SendRefusal`.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -91,7 +91,7 @@ export class Sending extends Context.Service<
     readonly stopAllTasks: (sessionId: SessionId) => Effect.Effect<void>;
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused>;
     /**
-     * Changes what the Session is set to from its next Turn on; refused while a Turn runs and for
+     * Changes what the Session is set to from its next Turn on, also while a Turn runs; refused for
      * an undeclared value. New picks put each one left undeclared on Default; any other change
      * leaves the picks as saved.
      */
@@ -221,6 +221,15 @@ export class Sending extends Context.Service<
           return yield* refuse(
             "turnRunning",
             "The Turn in the Session is being stopped; a message can be sent when it has ended.",
+          );
+        }
+        // Refused as T3 Code refuses a message with another mode into an active turn (#94,
+        // `references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6011-6040`).
+        const { permissionMode } = yield* settingsForTurn(state, message.sessionId);
+        if (permissionMode !== last.permissionMode) {
+          return yield* refuse(
+            "permissionModeChanged",
+            `The Session's Permission Mode is ${permissionMode} and its running Turn started in ${last.permissionMode}; a message can be sent into the Turn once the mode is picked back, or after the Turn has ended.`,
           );
         }
         const taking = yield* last.started

@@ -102,6 +102,7 @@ const recordTurn = (
     ),
     (started): StreamTurn => ({
       started,
+      permissionMode: turn.permissionMode,
       stopping: false,
       stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
@@ -130,6 +131,7 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
     snapshots: null,
     changes: null,
     harnessStarted: new HarnessStarted({ task }),
+    permissionMode: stream.turn.permissionMode,
   };
   yield* state.records.save(sessionId, { turns: [turn] }).pipe(Effect.orDie);
   return yield* recordTurn(state, sessionId, folder, turn, conversation, null);
@@ -305,6 +307,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     snapshots: null,
     changes: null,
     harnessStarted: null,
+    permissionMode: setTo.permissionMode,
   };
   const userMessage: ItemWrite = {
     id: message.itemId,

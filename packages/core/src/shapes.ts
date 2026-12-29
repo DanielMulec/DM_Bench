@@ -170,7 +170,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 35;
+export const connectionVersion = 36;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -278,7 +278,10 @@ export const HostRpcs = RpcGroup.make(
     error: SessionNotFound,
     stream: true,
   }),
-  /** Changes what the Session is set to, from its next Turn on, as `SettingsChange` says. */
+  /**
+   * Changes what the Session is set to, from its next Turn on, as `SettingsChange` says, also while
+   * a Turn runs, which goes on with what it started with.
+   */
   Rpc.make("ChangeSessionSettings", {
     payload: { sessionId: SessionId, ...SettingsChange.fields },
     error: SettingsRefused,

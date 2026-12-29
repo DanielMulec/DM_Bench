@@ -115,13 +115,18 @@ interface StopTurn {
 
 /**
  * The user answered an open Harness Request with an answer it offers: of the running Turn, or of a
- * Background Task's subagent, which a stop of the Turn leaves open. An approved plan goes on in the
- * Turn's Permission Mode out of plan mode; the Harness reports the request closed with the answer.
+ * Background Task's subagent, which a stop of the Turn leaves open. An approved plan goes on in
+ * `permissionMode` out of plan mode; the Harness reports the request closed with the answer.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";
   readonly request: SessionItemId;
   readonly answer: RequestAnswer;
+  /**
+   * The Session's Permission Mode as the answer is given, which may be another than the one the
+   * Turn started in.
+   */
+  readonly permissionMode: PermissionMode;
 }
 
 /**

@@ -1,15 +1,19 @@
 import { text } from "@dm-bench/core/texts";
-import type { HarnessDescription, SettingsChange, SettingsOfSession } from "@dm-bench/core/shapes";
+import type {
+  HarnessDescription,
+  PermissionMode,
+  SettingsChange,
+  SettingsOfSession,
+} from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { ArrowUpIcon, SquareIcon } from "@dm-bench/ui/icons";
-import { useState } from "react";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 
 import type { AttachedImage } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { BoxNotices } from "./box-notices.tsx";
 import { AttachedThumbnails } from "./attached-thumbnails.tsx";
-import { HeldBackNotice } from "./held-back-notice.tsx";
+import { HeldBackNotice, NextMessageModeNotice } from "./quiet-notices.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
 
@@ -31,22 +35,8 @@ const placeholderOf = (
     : text("session.messageBox.placeholder", { harness: harness.name });
 };
 
-const LockableSettingsGroup = ({
-  lockedBecause,
-  onReach,
-  children,
-}: {
-  readonly lockedBecause: string | undefined;
-  readonly onReach: (lockedBecause: string) => void;
-  readonly children: ReactNode;
-}) => (
-  <div
-    className="flex min-w-0 flex-wrap items-center gap-0.5"
-    title={lockedBecause}
-    onPointerDown={lockedBecause === undefined ? undefined : () => onReach(lockedBecause)}
-  >
-    {children}
-  </div>
+const SettingsGroup = ({ children }: { readonly children: ReactNode }) => (
+  <div className="flex min-w-0 flex-wrap items-center gap-0.5">{children}</div>
 );
 
 const SendOrStop = ({
@@ -91,26 +81,37 @@ const SendOrStop = ({
 
 const AboveTheBox = ({
   heldBack,
+  nextMessageMode,
   said,
   notices,
 }: {
   readonly heldBack: string | null;
+  readonly nextMessageMode: PermissionMode | null;
   readonly said: string | undefined;
   readonly notices: ReadonlyArray<string>;
 }) => {
   const lines = heldBack !== null || said === undefined ? notices : [said, ...notices];
   return (
     <>
+      {nextMessageMode === null ? null : <NextMessageModeNotice mode={nextMessageMode} />}
       {heldBack === null ? null : <HeldBackNotice command={heldBack} />}
       <BoxNotices notices={lines} />
     </>
   );
 };
 
+const nextMessageModeOf = (
+  settings: SettingsOfSession | undefined,
+  turnMode: PermissionMode | null,
+): PermissionMode | null =>
+  settings === undefined || turnMode === null || turnMode === settings.settings.permissionMode
+    ? null
+    : settings.settings.permissionMode;
+
 /**
  * The message box. Send is disabled while nothing is written or attached, until `imagesReady`,
- * while `held` and while `settling`; a running Turn locks what the Session is set to, with the
- * reason on hover.
+ * while `held` and while `settling`. What the Session is set to can be changed at any time; a
+ * Permission Mode picked while a Turn runs that started in another says so above the box.
  */
 export const MessageBox = ({
   alert,
@@ -133,6 +134,7 @@ export const MessageBox = ({
   running,
   settings,
   settling,
+  turnMode,
 }: {
   /** What stands first above the box, such as why the last request failed. */
   readonly alert: ReactNode;
@@ -163,22 +165,22 @@ export const MessageBox = ({
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
   readonly settling: boolean;
+  /** The Permission Mode the running Turn started in, or null while none runs. */
+  readonly turnMode: PermissionMode | null;
 }) => {
   const empty = draft.trim().length === 0 && attached.length === 0;
-  const lockedBecause = running ? text("session.settings.turnRunning") : undefined;
-  const [reachedLocked, setReachedLocked] = useState<string | undefined>(undefined);
-  if (reachedLocked !== undefined && reachedLocked !== lockedBecause) {
-    setReachedLocked(undefined);
-  }
-  const controls =
-    settings === undefined ? undefined : { shown: settings, lockedBecause, onChange: onSettings };
-  const said = held ?? reachedLocked;
+  const controls = settings === undefined ? undefined : { shown: settings, onChange: onSettings };
 
   return (
     <div className="relative flex flex-col gap-2">
       {slashMenu.menu}
       {alert}
-      <AboveTheBox heldBack={heldBack} said={said} notices={notices} />
+      <AboveTheBox
+        heldBack={heldBack}
+        nextMessageMode={nextMessageModeOf(settings, turnMode)}
+        said={held}
+        notices={notices}
+      />
       <div className="flex flex-col">
         {docked}
         <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
@@ -206,15 +208,15 @@ export const MessageBox = ({
               <AttachButton onPick={onAttach} />
             ) : null}
             {controls === undefined ? null : (
-              <LockableSettingsGroup lockedBecause={lockedBecause} onReach={setReachedLocked}>
+              <SettingsGroup>
                 <ModeControls {...controls} />
-              </LockableSettingsGroup>
+              </SettingsGroup>
             )}
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
               {controls === undefined ? null : (
-                <LockableSettingsGroup lockedBecause={lockedBecause} onReach={setReachedLocked}>
+                <SettingsGroup>
                   <OptionControls {...controls} />
-                </LockableSettingsGroup>
+                </SettingsGroup>
               )}
               <SendOrStop
                 empty={empty}

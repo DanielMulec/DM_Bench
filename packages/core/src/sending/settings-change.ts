@@ -71,16 +71,28 @@ const withChange = (
 };
 
 /**
- * What the Session is set to, read as its Turn starts, with each pick that is no longer
- * declared back on Default; no change crosses it.
+ * What the Session is set to, with each pick that is no longer declared back on Default, if the
+ * Host has the Session; read under the permit of `taking`, no change crosses it.
  */
-export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
+export const settledSettings = (state: SendingState, sessionId: SessionId) =>
   Effect.flatMap(
     state.settings.of(sessionId),
     Option.match({
-      onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
+      onNone: () => Effect.succeedNone,
       onSome: (saved) =>
-        Effect.map(state.settings.declarations(sessionId), (now) => now.settle(saved).settings),
+        Effect.map(state.settings.declarations(sessionId), (now) =>
+          Option.some(now.settle(saved).settings),
+        ),
+    }),
+  );
+
+/** What the Session is set to as its Turn starts, or a message is sent into its running Turn. */
+export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
+  Effect.flatMap(
+    settledSettings(state, sessionId),
+    Option.match({
+      onNone: () => refuse("sessionNotFound", "The Host has no such Session."),
+      onSome: Effect.succeed,
     }),
   );
 
@@ -90,12 +102,6 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
     : yield* state.settings.of(change.sessionId);
   if (Option.isNone(current)) {
     return yield* refuseSettings("sessionNotFound", "The Host has no such Session.");
-  }
-  if (yield* state.records.hasOpenTurn(change.sessionId)) {
-    return yield* refuseSettings(
-      "turnRunning",
-      "A Turn is running in the Session; what it is set to can be changed when the Turn has ended.",
-    );
   }
   const now = yield* state.settings.declarations(change.sessionId);
   const { changed, saved } = withChange(current.value, change, now);
@@ -107,8 +113,9 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
 });
 
 /**
- * Checks the change and saves it, uninterruptibly once checked. It ends no stream: the next message
- * asks the Harness Adapter whether the open stream takes it.
+ * Checks the change and saves it, uninterruptibly once checked, also while a Turn runs, which goes
+ * on with what it started with. It ends no stream: the next message asks the Harness Adapter
+ * whether the open stream takes it.
  */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
   state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change)));

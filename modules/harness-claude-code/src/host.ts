@@ -13,6 +13,7 @@ import type {
   StreamInput,
   TurnStart,
 } from "@dm-bench/core/host";
+import type { PermissionMode } from "@dm-bench/core/shapes";
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from "effect";
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
@@ -128,7 +129,6 @@ const reportsOf = (
           Effect.forever,
           Effect.forkScoped,
         );
-        let current: Pick<TurnStart, "permissionMode" | "plan"> = start;
         let withheld: number | null = null;
         const unreadStart = new UnreadStart(wasRead);
         const report = (reports: ReadonlyArray<HarnessReport>) => {
@@ -171,7 +171,6 @@ const reportsOf = (
           report(translation.turnHandedIn(next.message.id));
           translation.messageHandedIn(next.message);
           waiting.answerAgain();
-          current = next;
           const turn = translation.turnNumber;
           const mode = modeOptions(next).permissionMode;
           const set = claudeCode.setForNextTurn(
@@ -221,7 +220,7 @@ const reportsOf = (
                 const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
                 if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
                   const answerInPermissionMode = Effect.andThen(
-                    goOnInPermissionMode(started, current),
+                    goOnInPermissionMode(started, input),
                     answer,
                   );
                   return Effect.forkScoped(answerInPermissionMode).pipe(Effect.asVoid);
@@ -307,10 +306,10 @@ const stopTaskWithinTheLimit = (
 // Code leaves its plan mode for, which asks at least as much as the Session's (#46).
 const goOnInPermissionMode = (
   started: Deferred.Deferred<StartedQuery>,
-  start: Pick<TurnStart, "permissionMode">,
+  approved: { readonly permissionMode: PermissionMode },
 ): Effect.Effect<void> =>
   setWithinTheLimit(started, (running) =>
-    running.setPermissionMode(claudeCodeMode(start.permissionMode)),
+    running.setPermissionMode(claudeCodeMode(approved.permissionMode)),
   ).pipe(
     Effect.flatMap((set) =>
       Option.isSome(set)

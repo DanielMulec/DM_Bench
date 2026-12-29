@@ -9,7 +9,7 @@ export type {
   NotStored,
   RefusedFile,
 } from "./client/attached-images.ts";
-export { makeSessionAtoms, turnRunning } from "./client/session-atoms.ts";
+export { makeSessionAtoms, turnPermissionMode, turnRunning } from "./client/session-atoms.ts";
 export type {
   ConnectionFailure,
   NotAnswered,

@@ -44,7 +44,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     Result: TurnRow,
     execute: ({ ids, sessionId }) =>
       sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message, t.stop_reason,
-            t.usage, t.snapshots, t.changes, t.harness_started,
+            t.usage, t.snapshots, t.changes, t.harness_started, t.permission_mode,
             c.id AS conversation, c.harness, c.conversation_id
           FROM turns t JOIN harness_conversations c ON c.id = t.harness_conversation_id
           WHERE t.session_id = ${sessionId}
@@ -79,12 +79,13 @@ export const recordStatements = (sql: Database["Service"]) => {
 
   const writeTurn = (sessionId: SessionId, turn: TurnWrite) =>
     sql`INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at,
-          end_reason, end_message, stop_reason, usage, snapshots, changes, harness_started)
+          end_reason, end_message, stop_reason, usage, snapshots, changes, harness_started,
+          permission_mode)
         VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
           ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
           ${encodeStopReason(turn.end?.stopReason ?? null)}, ${encodeUsage(turn.usage)},
           ${encodeSnapshots(turn.snapshots)}, ${encodeChanges(turn.changes)},
-          ${encodeHarnessStarted(turn.harnessStarted)})
+          ${encodeHarnessStarted(turn.harnessStarted)}, ${turn.permissionMode})
         ON CONFLICT (id) DO UPDATE SET
           harness_conversation_id = excluded.harness_conversation_id,
           ended_at = excluded.ended_at, end_reason = excluded.end_reason,
