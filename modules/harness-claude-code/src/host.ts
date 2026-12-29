@@ -21,7 +21,10 @@ import type { AgentSdk } from "./agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
-import { ReportedConversation, ResumesAfterOutside } from "./outside-turns.ts";
+import { readTailFromDisk } from "./conversation-file.ts";
+import type { TailReader } from "./conversation-file.ts";
+import { OutsideTurns } from "./outside-turns.ts";
+import type { Outside, ReportedConversation } from "./outside-turns.ts";
 import { hostFolders, trustRecorder } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import { promptOf } from "./prompt.ts";
@@ -100,6 +103,7 @@ const reportsOf = (
   inputs: Stream.Stream<StreamInput>,
   claudeCode: RunningProcess,
   conversation: ReportedConversation,
+  outside: OutsideTurns,
 ): Stream.Stream<HarnessReport> =>
   Stream.suspend(() => {
     const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
@@ -117,6 +121,7 @@ const reportsOf = (
         claudeCode.watchTasks(() => translation.tasks.running);
         const scope = yield* Effect.scope;
         const stops = yield* Queue.unbounded<void>();
+        const stopAsked = yield* Deferred.make<void>();
         const { started } = claudeCode;
         yield* Deferred.await(started).pipe(
           Effect.andThen(Effect.sync(claudeCodeStarted)),
@@ -164,7 +169,7 @@ const reportsOf = (
           const stopped = translation.stopped();
           waiting.stopAnswering();
           return Effect.andThen(
-            Queue.offer(stops, undefined),
+            Effect.andThen(Deferred.succeed(stopAsked, undefined), Queue.offer(stops, undefined)),
             stopped === null ? Effect.void : after(stopLimit, () => translation.givenUp(stopped)),
           );
         });
@@ -250,7 +255,16 @@ const reportsOf = (
           Effect.forkScoped,
         );
         const canUseTool = answerRequests(translation, waiting, (opened) => report([opened]));
-        return claudeCodeTurn(sdk, start, read, translation, {
+        const placed = yield* outside
+          .startOf(start)
+          .pipe(
+            Effect.asSome,
+            Effect.raceFirst(Effect.as(Deferred.await(stopAsked), Option.none())),
+          );
+        if (Option.isNone(placed)) {
+          return Stream.make(stoppedBeforeClaudeCode);
+        }
+        return claudeCodeTurn(sdk, placed.value, read, translation, {
           canUseTool,
           beside: Stream.fromQueue(beside),
           stops,
@@ -281,54 +295,77 @@ const reportsOf = (
     );
   });
 
+const wentOnBesideTasks = (conversationId: string) =>
+  Effect.logWarning(
+    "Claude Code's conversation went on outside DM Bench; its process is kept for a Background Task, and takes the Turn without what was said there.",
+    { conversation: conversationId },
+  );
+
+const answerTo = (
+  seen: Outside,
+  takes: boolean,
+  conversation: ReportedConversation,
+  outside: OutsideTurns,
+): boolean => {
+  if (seen._tag === "WentOn") {
+    outside.note(seen, conversation);
+    return false;
+  }
+  if (seen._tag === "UpToDate" || takes) {
+    outside.forget(conversation);
+  }
+  return takes;
+};
+
 const takesTurnOf =
   (
     start: TurnStart,
     claudeCode: RunningProcess,
     conversation: ReportedConversation,
-    resumes: ResumesAfterOutside,
+    outside: OutsideTurns,
   ) =>
   (next: TurnSettings): Effect.Effect<boolean> =>
     Effect.gen(function* () {
-      const tasksRun = claudeCode.runsTasks();
       // A new Permission Mode takes a new process, as in T3 Code and Orca (#93,
       // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4525-4534`,
       // `references/orca/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
-      const takes =
-        next.permissionMode === start.permissionMode &&
-        (yield* claudeCode.takesNextTurn(next.picks));
-      if (tasksRun && !takes) {
-        return false;
-      }
+      const takesTheSettings =
+        next.permissionMode === start.permissionMode
+          ? claudeCode.takesNextTurn(next.picks)
+          : Effect.succeed(false);
       // A process whose conversation went on outside is ended, and kept while a Background Task runs
       // on it, as in T3 Code (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16319-16360`).
-      const outside = yield* conversation.wentOnOutside;
-      if (outside._tag === "WentOn" && !tasksRun) {
-        resumes.note(outside, conversation);
-        return false;
+      if (claudeCode.runsTasks()) {
+        const takes = yield* takesTheSettings;
+        outside.forget(conversation);
+        const seen = takes ? yield* conversation.wentOnOutside : undefined;
+        if (seen?._tag === "WentOn") {
+          yield* wentOnBesideTasks(seen.conversationId);
+        }
+        return takes;
       }
-      resumes.forget(conversation);
-      if (outside._tag === "WentOn") {
-        yield* Effect.logWarning(
-          "Claude Code's conversation went on outside DM Bench; its process is kept for a Background Task, and takes the Turn without what was said there.",
-          { conversation: outside.conversationId },
-        );
-      }
-      return takes;
+      const [takes, seen] = yield* Effect.all([takesTheSettings, conversation.wentOnOutside], {
+        concurrency: "unbounded",
+      });
+      return answerTo(seen, takes, conversation, outside);
     });
 
+const stoppedBeforeClaudeCode: HarnessReport = {
+  _tag: "TurnEnded",
+  reason: "interrupted",
+  message: null,
+  stopReason: null,
+  usage: null,
+};
+
 const runTurn =
-  (sdk: AgentSdk, folders: ClaudeCodeFolders, resumes: ResumesAfterOutside) =>
+  (sdk: AgentSdk, outside: OutsideTurns) =>
   (start: TurnStart, inputs: Stream.Stream<StreamInput>): HarnessStream => {
     const claudeCode = new RunningProcess(start.picks, modeOptions(start).permissionMode);
-    const conversation = new ReportedConversation(folders, start.workingFolder);
+    const conversation = outside.reportedIn(start.workingFolder);
     return {
-      takesTurn: takesTurnOf(start, claudeCode, conversation, resumes),
-      reports: Stream.unwrap(
-        Effect.map(resumes.startOf(start), (resumed) =>
-          reportsOf(sdk, resumed, inputs, claudeCode, conversation),
-        ),
-      ),
+      takesTurn: takesTurnOf(start, claudeCode, conversation, outside),
+      reports: reportsOf(sdk, start, inputs, claudeCode, conversation, outside),
     };
   };
 
@@ -359,6 +396,8 @@ export interface ClaudeCodeOptions {
    * conversations' files: by the Host's home folder and `CLAUDE_CONFIG_DIR` unless named.
    */
   readonly folders?: ClaudeCodeFolders;
+  /** How the end of a conversation's file is read: from disk unless named. */
+  readonly readTail?: TailReader;
 }
 
 /** The Claude Code Harness Adapter, a Module that fills the Host's Slot for a Harness Adapter. */
@@ -376,7 +415,7 @@ export const claudeCodeAdapter = (options: ClaudeCodeOptions = {}): HostModule =
       permissionModes,
       plan: true,
       askDeclarations: askDeclarations(sdk),
-      runTurn: runTurn(sdk, folders, new ResumesAfterOutside()),
+      runTurn: runTurn(sdk, new OutsideTurns(folders, options.readTail ?? readTailFromDisk)),
       makeTitle: makeTitle(sdk),
       nameConversation: nameConversation(sdk),
       // A running query takes a name at any time, also while a turn runs (#91).

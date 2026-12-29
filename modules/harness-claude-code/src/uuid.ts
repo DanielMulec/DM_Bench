@@ -8,3 +8,8 @@ export const isUuid = (id: string): id is UUID =>
 export const ClaudeConversationId = Schema.String.check(
   Schema.makeFilter((id: string) => isUuid(id) || "Claude Code names a conversation by a UUID"),
 );
+
+/** Claude Code's id of a message in a conversation, which is a UUID. */
+export const ClaudeMessageId = Schema.String.check(
+  Schema.makeFilter((id: string) => isUuid(id) || "Claude Code names a message by a UUID"),
+);

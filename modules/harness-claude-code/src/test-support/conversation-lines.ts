@@ -18,6 +18,8 @@ import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readTailFromDisk } from "../conversation-file.ts";
+import type { TailReader } from "../conversation-file.ts";
 import type { ClaudeCodeFolders } from "../project-trust.ts";
 import { readRecording } from "../recordings.ts";
 import { recordedOf } from "../replay/recorded.ts";
@@ -82,6 +84,7 @@ export const sizeName = (bytes: number): string =>
 
 /** What Claude Code marks a line of its file with, beside its message. */
 interface Marks {
+  readonly parentUuid?: string | null;
   readonly isSidechain?: boolean;
   readonly isMeta?: boolean;
   readonly isCompactSummary?: boolean;
@@ -190,10 +193,10 @@ export const appendConversation = (file: string, lines: ReadonlyArray<Line | str
 };
 
 /**
- * Puts a pipe in the place of a conversation's file, whose opening for a read waits for a writer,
- * so that a read of it does not end; as the test's scope ends, a writer opens it and the read ends.
+ * Puts a pipe in the place of a conversation's file, whose opening for a read that waits would wait
+ * for a writer; as the test's scope ends, a writer opens it, which ends any such wait.
  */
-export const stalledInPlaceOf = (file: string) =>
+export const pipeInPlaceOf = (file: string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       rmSync(file);
@@ -207,3 +210,38 @@ export const stalledInPlaceOf = (file: string) =>
         ),
       ),
   );
+
+/** Reads of a conversation file's end from disk that a test holds: a read while held waits for the release. */
+export class HeldReads {
+  #held: PromiseWithResolvers<void> | undefined;
+  #waiting = Promise.withResolvers<void>();
+  #reached = false;
+
+  readonly read: TailReader = async (file, maxBytes) => {
+    const held = this.#held;
+    if (held !== undefined) {
+      this.#reached = true;
+      this.#waiting.resolve();
+      await held.promise;
+    }
+    return readTailFromDisk(file, maxBytes);
+  };
+
+  /** Holds the reads from now on. */
+  hold(): void {
+    this.#held = Promise.withResolvers();
+    if (this.#reached) {
+      this.#reached = false;
+      this.#waiting = Promise.withResolvers();
+    }
+  }
+
+  /** Waits until a read is held, since the last hold that followed one. */
+  readonly waiting: Effect.Effect<void> = Effect.promise(() => this.#waiting.promise);
+
+  /** Lets the held reads go on, and the reads from now on. */
+  release(): void {
+    this.#held?.resolve();
+    this.#held = undefined;
+  }
+}

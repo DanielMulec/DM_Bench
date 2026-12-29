@@ -6,7 +6,8 @@ import { Deferred, Effect, Fiber, Logger, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
 
-import { tailReads } from "./outside-turns.ts";
+import { readTailFromDisk, tailReads } from "./conversation-file.ts";
+import type { TailReader } from "./conversation-file.ts";
 import { recordedMessages } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import {
@@ -15,6 +16,7 @@ import {
   firstTurnOf,
   foldersOf,
   fromOutside,
+  HeldReads,
   interruptNote,
   noMessagesFromOutside,
   outsideAnswer,
@@ -22,7 +24,6 @@ import {
   outsideWord,
   padding,
   sizeName,
-  stalledInPlaceOf,
   throwawayClaudeFolder,
   userLine,
   writeConversation,
@@ -30,6 +31,7 @@ import {
 import type { FirstTurn, Line } from "./test-support/conversation-lines.ts";
 import {
   answersOf,
+  commandsNamed,
   connect,
   hostOn,
   noting,
@@ -39,6 +41,7 @@ import {
   taskOpen,
   throwawayDataFolder,
   turnsEnded,
+  untilCommandListed,
   untilDeclared,
 } from "./test-support/next-message.ts";
 import type { NotingOptions } from "./test-support/next-message.ts";
@@ -63,12 +66,25 @@ const afterTheFirstTurn = Effect.fnUntraced(function* (
   turn: FirstTurn,
   played: Played,
   after: ReadonlyArray<Line | string>,
-  { halfWritten = "", whenEnded = turnsEnded(1), withOwn = true } = {},
+  {
+    halfWritten = "",
+    whenEnded = turnsEnded(1),
+    withOwn = true,
+    readTail = readTailFromDisk,
+  }: {
+    readonly halfWritten?: string;
+    readonly whenEnded?: (whole: WholeSession) => boolean;
+    readonly withOwn?: boolean;
+    readonly readTail?: TailReader;
+  } = {},
 ) {
   const [first = ""] = recordedMessages(turn.recording);
   const claudeFolder = yield* throwawayClaudeFolder;
   const client = yield* connect(
-    yield* hostOn(yield* throwawayDataFolder, played.sdk, foldersOf(claudeFolder)),
+    yield* hostOn(yield* throwawayDataFolder, played.sdk, {
+      folders: foldersOf(claudeFolder),
+      readTail,
+    }),
   );
   const sessionId = yield* startSession(client, turn.recording);
   yield* untilDeclared(client, sessionId);
@@ -214,34 +230,54 @@ describe("a conversation that went on outside DM Bench while its process sat idl
       }),
   );
 
-  it.effect(
-    "an ask again that finds nothing from outside, after one that found the outside answer: the new query resumes where DM Bench saw last",
-    () =>
+  for (const [what, secondRead, resumeAt] of [
+    [
+      "cannot read the file: the new query still resumes at the conversation's end",
+      () => Promise.reject(new Error("The file cannot be read.")),
+      null,
+    ],
+    [
+      "finds the process's last message last: the note is forgotten, and the new query resumes where DM Bench saw last",
+      (file: string, maxBytes: number) =>
+        readTailFromDisk(file, maxBytes).then((read) => ({
+          ...read,
+          lines: read.lines.slice(0, 2),
+        })),
+      secondTurn.lastAnswer,
+    ],
+  ] as const) {
+    it.effect(`an ask again after one that found messages from outside, which ${what}`, () =>
       Effect.gen(function* () {
         const reading = yield* Deferred.make<void>();
         const read = yield* Deferred.make<void>();
-        const written = { file: "", reads: 0 };
+        const counted = { programReads: 0, fileReads: 0 };
+        const readTail: TailReader = (file, maxBytes) => {
+          counted.fileReads += 1;
+          return counted.fileReads === 2
+            ? secondRead(file, maxBytes)
+            : readTailFromDisk(file, maxBytes);
+        };
         const readsTheProgram: NotingOptions = {
           beforeProgramRead: Effect.suspend(() => {
-            written.reads += 1;
-            return written.reads === 1
+            counted.programReads += 1;
+            return counted.programReads === 1
               ? Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(read))
-              : Effect.sync(() => chmodSync(written.file, 0o000));
+              : Effect.void;
           }),
         };
         const played = noting(
           secondTurn.recording,
           {
             startedWith: (start, query) =>
-              query === 1 ? { ...start, model: "sonnet", effort: "low" } : start,
+              query === 1
+                ? { ...start, model: "sonnet", effort: "low", resumeSessionAt: resumeAt }
+                : start,
           },
           readsTheProgram,
         );
-        const { client, sessionId, file } = yield* afterTheFirstTurn(secondTurn, played, [
-          ...fromOutside,
-          interruptNote,
-        ]);
-        written.file = file;
+        const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, fromOutside, {
+          readTail,
+        });
 
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
         played.replaceProgram();
@@ -254,14 +290,104 @@ describe("a conversation that went on outside DM Bench while its process sat idl
         yield* Deferred.succeed(read, undefined);
         yield* Fiber.join(sending);
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
-        chmodSync(file, 0o600);
 
-        assert.strictEqual(written.reads, 2);
+        assert.strictEqual(counted.programReads, 2);
         assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
         assert.deepStrictEqual(
-          played.started.map(({ resumeAt }) => resumeAt),
-          [null, secondTurn.lastAnswer],
+          played.started.map((started) => started.resumeAt),
+          [null, resumeAt],
         );
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+    );
+  }
+
+  it.effect(
+    "a Stop while the new query's place is read: no query starts, the Turn ends as interrupted, and the next message's query still resumes at the conversation's end",
+    () =>
+      Effect.gen(function* () {
+        const reads = new HeldReads();
+        const played = doingAsTheFirstQueryEnds(
+          noting(secondTurn.recording, secondQueryResumingAt(null)),
+          () => reads.hold(),
+        );
+        const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, fromOutside, {
+          readTail: reads.read,
+        });
+
+        const sending = yield* Effect.forkChild(send(client, sessionId, second));
+        yield* reads.waiting;
+        yield* Fiber.join(sending);
+        yield* client.StopTurn({ sessionId });
+        const stopped = yield* playUntil(client, sessionId, turnsEnded(2));
+        const queriesWhenStopped = played.queries();
+        reads.release();
+        const whole = yield* sendAndEnd(client, sessionId, second, 3);
+
+        assert.deepStrictEqual(queriesWhenStopped, { started: 1, ended: 1 });
+        assert.deepStrictEqual(endsOf(stopped), ["completed", "interrupted"]);
+        assert.deepStrictEqual(played.queries(), { started: 2, ended: 1 });
+        assert.deepStrictEqual(
+          played.started.map((started) => started.resumeAt),
+          [null, null],
+        );
+        assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted", "completed"]);
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "a message Claude Code delivers while the file is read is taken as reported: the running query is kept",
+    () =>
+      Effect.gen(function* () {
+        const reads = new HeldReads();
+        const played = noting(secondTurn.recording);
+        const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, fromOutside, {
+          readTail: reads.read,
+        });
+        const replayed = secondTurn.delivered.find((message) => message.type === "user");
+        if (replayed === undefined) {
+          return assert.fail("The recording sent no message of the user's back.");
+        }
+
+        reads.hold();
+        const sending = yield* Effect.forkChild(send(client, sessionId, second));
+        yield* reads.waiting;
+        yield* played.announce({ ...replayed, uuid: outsideAnswer });
+        yield* played.announce(commandsNamed("after-the-outside-answer"));
+        yield* untilCommandListed(client, sessionId, "after-the-outside-answer");
+        reads.release();
+        yield* Fiber.join(sending);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.strictEqual(answersOf(whole).at(-1), "teapot");
+      }),
+  );
+
+  it.effect(
+    "a slow read of Claude Code's program and a read of the file that does not end within its limit, together within the Core's: the running query is kept",
+    () =>
+      Effect.gen(function* () {
+        const reads = new HeldReads();
+        const played = noting(
+          secondTurn.recording,
+          {},
+          { beforeProgramRead: Effect.sleep("3500 millis") },
+        );
+        const { client, sessionId } = yield* afterTheFirstTurn(secondTurn, played, fromOutside, {
+          readTail: reads.read,
+        });
+
+        yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        reads.hold();
+        const sending = yield* Effect.forkChild(send(client, sessionId, second));
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+        yield* Fiber.join(sending);
+        reads.release();
+
+        assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
+        assert.deepStrictEqual(played.settingsSet, [{ setModel: "sonnet" }]);
         assert.strictEqual(answersOf(whole).at(-1), "teapot");
       }),
   );
@@ -429,15 +555,19 @@ describe("a conversation that went on outside DM Bench while its process sat idl
     () =>
       Effect.gen(function* () {
         const [, rename = "", renameAgain = ""] = recordedMessages(slashRename.recording);
+        const reads = new HeldReads();
         const played = noting(slashRename.recording);
         logged.length = 0;
-        const { client, sessionId, file } = yield* afterTheFirstTurn(slashRename, played, []);
+        const { client, sessionId } = yield* afterTheFirstTurn(slashRename, played, [], {
+          readTail: reads.read,
+        });
         yield* sendAndEnd(client, sessionId, rename, 2);
 
-        yield* stalledInPlaceOf(file);
+        reads.hold();
         const sending = yield* Effect.forkChild(send(client, sessionId, renameAgain));
         const whole = yield* playUntil(client, sessionId, turnsEnded(3));
         yield* Fiber.join(sending);
+        reads.release();
 
         assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
         assert.deepStrictEqual(endsOf(whole), ["completed", "completed", "completed"]);

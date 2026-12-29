@@ -10,12 +10,9 @@ import { join } from "node:path";
 import type { TurnStart } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 
-import {
-  readLimit,
-  ReportedConversation,
-  ResumesAfterOutside,
-  tailReads,
-} from "./outside-turns.ts";
+import { readLimit, readTailFromDisk, resumePlaceOf, tailReads } from "./conversation-file.ts";
+import type { TailReader } from "./conversation-file.ts";
+import { OutsideTurns, ReportedConversation } from "./outside-turns.ts";
 import type { Outside } from "./outside-turns.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import {
@@ -24,12 +21,13 @@ import {
   firstTurnOf,
   foldersOf,
   fromOutside,
+  HeldReads,
   interruptNote,
   noMessagesFromOutside,
   outsideAnswer,
   padding,
+  pipeInPlaceOf,
   sizeName,
-  stalledInPlaceOf,
   throwawayClaudeFolder,
   userLine,
   writeConversation,
@@ -55,8 +53,7 @@ const own: ReadonlyArray<Line> = [
 const interruptForToolUse = userLine(randomUUID(), [
   { type: "text", text: "[Request interrupted by user for tool use]" },
 ]);
-const refusedToolCall = randomUUID();
-const refusedToolUse = userLine(refusedToolCall, [
+const refusedToolUse = userLine(randomUUID(), [
   {
     type: "tool_result",
     tool_use_id: "toolu_01",
@@ -75,8 +72,12 @@ const deliver = (conversation: ReportedConversation, message: SDKMessage) => {
 };
 
 /** What a process that delivered `messages` reported, with Claude Code's own folders `folders`. */
-const reporting = (folders: ClaudeCodeFolders, messages: ReadonlyArray<SDKMessage> = delivered) => {
-  const conversation = new ReportedConversation(folders, workingFolder);
+const reporting = (
+  folders: ClaudeCodeFolders,
+  messages: ReadonlyArray<SDKMessage> = delivered,
+  readTail: TailReader = readTailFromDisk,
+) => {
+  const conversation = new ReportedConversation(folders, workingFolder, readTail);
   for (const message of messages) {
     deliver(conversation, message);
   }
@@ -91,79 +92,58 @@ const answerDelivered = (uuid: UUID): SDKMessage => {
     : { ...answer, uuid };
 };
 
+const tagOf = (outside: Outside) => outside._tag;
+
 const outsideIn = Effect.fnUntraced(function* (
   lines: ReadonlyArray<Line | string>,
   { halfWritten = "" } = {},
 ) {
   const claudeFolder = yield* throwawayClaudeFolder;
   writeConversation(claudeFolder, conversationId, lines, { halfWritten });
-  return yield* reporting(foldersOf(claudeFolder)).wentOnOutside;
+  return tagOf(yield* reporting(foldersOf(claudeFolder)).wentOnOutside);
 });
 
-const nothing: Outside = { _tag: "Nothing" };
 const resumeAtOf = (started: TurnStart) => started.resume?.resumeAt;
-const wentOn = (resumeAt: string | null): Outside => ({ _tag: "WentOn", conversationId, resumeAt });
 
 describe("a conversation that went on outside DM Bench, in the end of its file", () => {
-  it.effect("is nothing from outside where the file ends with the process's own last message", () =>
+  it.effect("is up to date where the file ends with the process's own last message", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* outsideIn(own), nothing);
+      assert.strictEqual(yield* outsideIn(own), "UpToDate");
+    }),
+  );
+
+  it.effect("went on with a user's message and an answer from outside, in the file it read", () =>
+    Effect.gen(function* () {
+      const claudeFolder = yield* throwawayClaudeFolder;
+      const file = writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
+
+      assert.deepStrictEqual(yield* reporting(foldersOf(claudeFolder)).wentOnOutside, {
+        _tag: "WentOn",
+        conversationId,
+        file,
+      });
     }),
   );
 
   it.effect(
-    "went on with a user's message and an answer from outside, and resumes at the conversation's end",
+    "went on where a note of an interrupt follows the outside answer, also after a tool call Claude Code then refused, and where a summary of a compaction stands between",
     () =>
       Effect.gen(function* () {
-        assert.deepStrictEqual(yield* outsideIn([...own, ...fromOutside]), wentOn(null));
-      }),
-  );
-
-  it.effect(
-    "with a note of an interrupt after the outside answer, resumes at that answer; also after a tool call Claude Code then refused",
-    () =>
-      Effect.gen(function* () {
-        assert.deepStrictEqual(
-          yield* outsideIn([...own, ...fromOutside, interruptNote]),
-          wentOn(outsideAnswer),
-        );
-        assert.deepStrictEqual(
-          yield* outsideIn([...own, ...fromOutside, refusedToolUse, interruptForToolUse]),
-          wentOn(outsideAnswer),
-        );
-      }),
-  );
-
-  it.effect(
-    "resumes at a summary of a compaction after the outside answer that a note of an interrupt follows, and counts the summary with the note alone as nothing",
-    () =>
-      Effect.gen(function* () {
-        const compacted = randomUUID();
-        const summary = userLine(compacted, "This session is being continued…", {
+        const summary = userLine(randomUUID(), "This session is being continued…", {
           isCompactSummary: true,
         });
 
         assert.deepStrictEqual(
-          yield* outsideIn([...own, ...fromOutside, summary, interruptNote]),
-          wentOn(compacted),
+          [
+            yield* outsideIn([...own, ...fromOutside, interruptNote]),
+            yield* outsideIn([...own, ...fromOutside, refusedToolUse, interruptForToolUse]),
+            yield* outsideIn([...own, ...fromOutside, summary, interruptNote]),
+            yield* outsideIn([...own, refusedToolUse]),
+            yield* outsideIn([...own, refusedToolUse, interruptNote]),
+          ],
+          ["WentOn", "WentOn", "WentOn", "WentOn", "WentOn"],
         );
-        assert.deepStrictEqual(yield* outsideIn([...own, summary, interruptNote]), nothing);
-      }),
-  );
-
-  it.effect(
-    "counts a refused tool call that no note of an interrupt for tool use follows as a message",
-    () =>
-      Effect.gen(function* () {
-        const refusedAlone = yield* outsideIn([...own, refusedToolUse]);
-        const refusedBeforeAPlainInterrupt = yield* outsideIn([
-          ...own,
-          refusedToolUse,
-          interruptNote,
-        ]);
-
-        assert.deepStrictEqual(refusedAlone, wentOn(null));
-        assert.deepStrictEqual(refusedBeforeAPlainInterrupt, wentOn(refusedToolCall));
+        assert.strictEqual(yield* outsideIn([...own, summary, interruptNote]), "UpToDate");
       }),
   );
 
@@ -174,9 +154,9 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
       [refusedToolUse, interruptForToolUse],
     ] as const,
   ]) {
-    it.effect(`is nothing from outside with ${what} after the process's last message`, () =>
+    it.effect(`is up to date with ${what} after the process's last message`, () =>
       Effect.gen(function* () {
-        assert.deepStrictEqual(yield* outsideIn([...own, ...lines]), nothing);
+        assert.strictEqual(yield* outsideIn([...own, ...lines]), "UpToDate");
       }),
     );
   }
@@ -188,11 +168,13 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
         const cut = JSON.stringify(fromOutside[0]).slice(0, 60);
         const whole = JSON.stringify(fromOutside[0]);
 
-        assert.deepStrictEqual(yield* outsideIn(own, { halfWritten: cut }), nothing);
-        assert.deepStrictEqual(yield* outsideIn(own, { halfWritten: whole }), nothing);
         assert.deepStrictEqual(
-          yield* outsideIn([...own, ...fromOutside], { halfWritten: cut }),
-          wentOn(null),
+          [
+            yield* outsideIn(own, { halfWritten: cut }),
+            yield* outsideIn(own, { halfWritten: whole }),
+            yield* outsideIn([...own, ...fromOutside], { halfWritten: cut }),
+          ],
+          ["UpToDate", "UpToDate", "WentOn"],
         );
       }),
   );
@@ -204,8 +186,8 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
         Effect.gen(function* () {
           const far = [padding(between), padding(between / 4)];
 
-          assert.deepStrictEqual(yield* outsideIn([...own, ...far, ...fromOutside]), wentOn(null));
-          assert.deepStrictEqual(yield* outsideIn([...own, ...far, interruptNote]), nothing);
+          assert.strictEqual(yield* outsideIn([...own, ...far, ...fromOutside]), "WentOn");
+          assert.strictEqual(yield* outsideIn([...own, ...far, interruptNote]), "UpToDate");
         }),
     );
   }
@@ -214,9 +196,9 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
     Effect.gen(function* () {
       const longAnswer = answerLine(lastAnswer, "o".repeat(smallRead));
 
-      assert.deepStrictEqual(
+      assert.strictEqual(
         yield* outsideIn([...own.slice(0, 1), longAnswer, ...fromOutside]),
-        wentOn(null),
+        "WentOn",
       );
     }),
   );
@@ -225,23 +207,23 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
     "decides on the first read where it holds a known id, also after older lines from outside",
     () =>
       Effect.gen(function* () {
-        assert.deepStrictEqual(
+        assert.strictEqual(
           yield* outsideIn([...fromOutside, padding(smallRead), ...own]),
-          nothing,
+          "UpToDate",
         );
       }),
   );
 
-  it.effect("is nothing from outside where no known id lies in the widest read", () =>
+  it.effect("tells nothing where no known id lies in the widest read", () =>
     Effect.gen(function* () {
       const beyond = Array.from({ length: 34 }, () => padding(wideRead / 32));
 
-      assert.deepStrictEqual(yield* outsideIn([...own, ...beyond, ...fromOutside]), nothing);
+      assert.strictEqual(yield* outsideIn([...own, ...beyond, ...fromOutside]), "Inconclusive");
     }),
   );
 
   it.effect(
-    "is nothing from outside for a process that reported no message yet, a file that is missing and one that cannot be read",
+    "tells nothing for a process that reported no message yet, a file that is missing, one that cannot be read, and a pipe in its place, which it does not wait on",
     () =>
       Effect.gen(function* () {
         const claudeFolder = yield* throwawayClaudeFolder;
@@ -252,60 +234,64 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
         const file = writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
         const startOnly = delivered.filter((message) => message.type === "system");
         const reportedNone = yield* reporting(folders, startOnly).wentOnOutside;
-        const readable = yield* reporting(folders).wentOnOutside;
+        const conversation = reporting(folders);
+        const readable = yield* conversation.wentOnOutside;
         chmodSync(file, 0o000);
         const unreadable = yield* reporting(folders).wentOnOutside;
         chmodSync(file, 0o600);
+        yield* pipeInPlaceOf(file);
+        const pipe = yield* conversation.wentOnOutside;
 
         assert.deepStrictEqual(
-          [noFolderOfProjects, noFile, reportedNone, unreadable],
-          [nothing, nothing, nothing, nothing],
+          [noFolderOfProjects, noFile, reportedNone, unreadable, pipe].map(tagOf),
+          ["Inconclusive", "Inconclusive", "Inconclusive", "Inconclusive", "Inconclusive"],
         );
-        assert.deepStrictEqual(readable, wentOn(null));
+        assert.strictEqual(tagOf(readable), "WentOn");
       }),
   );
 
-  it.effect("counts a look at the file longer than the limit as nothing from outside", () =>
+  it.effect("tells nothing of a look at the file longer than the limit", () =>
     Effect.gen(function* () {
       const claudeFolder = yield* throwawayClaudeFolder;
-      const file = writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
-      const conversation = reporting(foldersOf(claudeFolder));
-      const beforeTheStall = yield* conversation.wentOnOutside;
-      yield* stalledInPlaceOf(file);
+      writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
+      const reads = new HeldReads();
+      const conversation = reporting(foldersOf(claudeFolder), delivered, reads.read);
+      reads.hold();
 
       const looking = yield* Effect.forkChild(conversation.wentOnOutside);
+      yield* reads.waiting;
       for (let waited = 0; looking.pollUnsafe() === undefined && waited < 30; waited += 1) {
         yield* TestClock.adjust("100 millis");
       }
+      reads.release();
 
-      assert.deepStrictEqual(beforeTheStall, wentOn(null));
       assert.isDefined(looking.pollUnsafe(), `The look did not end within ${readLimit}.`);
-      assert.deepStrictEqual(yield* Fiber.join(looking), nothing);
+      assert.strictEqual(tagOf(yield* Fiber.join(looking)), "Inconclusive");
     }),
   );
 
   it.effect(
-    "takes a message the process reported during the look as reported, and is nothing from outside where the process began another conversation meanwhile",
+    "takes a message the process reported during the look as reported, and tells nothing where the process began another conversation meanwhile",
     () =>
       Effect.gen(function* () {
         const claudeFolder = yield* throwawayClaudeFolder;
         writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
-        let meanwhile: (() => void) | undefined;
-        const folders: ClaudeCodeFolders = {
-          home: () => join(claudeFolder, "no-home"),
-          configDir: () => {
-            meanwhile?.();
-            return claudeFolder;
-          },
-        };
-        const anchored = reporting(folders);
-        meanwhile = () => anchored.seen(answerDelivered(outsideAnswer));
-        const anchoredMeanwhile = yield* anchored.wentOnOutside;
-        const moved = reporting(folders);
-        meanwhile = () => moved.startedOn(randomUUID());
-        const movedMeanwhile = yield* moved.wentOnOutside;
+        const reads = new HeldReads();
+        const anchored = reporting(foldersOf(claudeFolder), delivered, reads.read);
+        const moved = reporting(foldersOf(claudeFolder), delivered, reads.read);
+        reads.hold();
 
-        assert.deepStrictEqual([anchoredMeanwhile, movedMeanwhile], [nothing, nothing]);
+        const anchoring = yield* Effect.forkChild(anchored.wentOnOutside);
+        const moving = yield* Effect.forkChild(moved.wentOnOutside);
+        yield* reads.waiting;
+        anchored.seen(answerDelivered(outsideAnswer));
+        moved.startedOn(randomUUID());
+        reads.release();
+
+        assert.deepStrictEqual(
+          [tagOf(yield* Fiber.join(anchoring)), tagOf(yield* Fiber.join(moving))],
+          ["UpToDate", "Inconclusive"],
+        );
       }),
   );
 
@@ -324,7 +310,7 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
           configDir: () => ` ${claudeFolder} `,
         }).wentOnOutside;
 
-        assert.deepStrictEqual([spaces, padded], [wentOn(null), wentOn(null)]);
+        assert.deepStrictEqual([spaces, padded].map(tagOf), ["WentOn", "WentOn"]);
       }),
   );
 
@@ -337,7 +323,10 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
       utimesSync(older, aYearAgo, aYearAgo);
       writeConversation(claudeFolder, conversationId, own);
 
-      assert.deepStrictEqual(yield* reporting(foldersOf(claudeFolder)).wentOnOutside, nothing);
+      assert.strictEqual(
+        tagOf(yield* reporting(foldersOf(claudeFolder)).wentOnOutside),
+        "UpToDate",
+      );
     }),
   );
 
@@ -357,8 +346,7 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
         utimesSync(newer, aYearAhead, aYearAhead);
         const after = yield* conversation.wentOnOutside;
 
-        assert.deepStrictEqual(before, nothing);
-        assert.deepStrictEqual(after, wentOn(null));
+        assert.deepStrictEqual([before, after].map(tagOf), ["UpToDate", "WentOn"]);
       }),
   );
 
@@ -374,15 +362,15 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
       ]);
       const started = delivered.filter((message) => message.type === "system");
 
-      assert.deepStrictEqual(
-        yield* reporting(foldersOf(claudeFolder), [...started, ...subagents]).wentOnOutside,
-        nothing,
+      assert.strictEqual(
+        tagOf(yield* reporting(foldersOf(claudeFolder), [...started, ...subagents]).wentOnOutside),
+        "Inconclusive",
       );
     }),
   );
 });
 
-describe("where the next process of a conversation resumes after one ended for messages from outside", () => {
+describe("where a new process resumes after one ended for messages from outside", () => {
   const start: TurnStart = {
     workingFolder,
     message: { id: SessionItemId.make(randomUUID()), text: "Hello", images: [] },
@@ -393,82 +381,168 @@ describe("where the next process of a conversation resumes after one ended for m
     picks: {},
     todoList: [],
   };
-  /** A process's conversation, its file holding `lines` after its own messages, noted for its messages from outside. */
-  const noted = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>) {
+
+  /** The conversation's file holding `lines` after the process's own, noted for its messages from outside. */
+  const noted = Effect.fnUntraced(function* (
+    lines: ReadonlyArray<Line>,
+    readTail: TailReader = readTailFromDisk,
+  ) {
     const claudeFolder = yield* throwawayClaudeFolder;
     const file = writeConversation(claudeFolder, conversationId, [...own, ...lines]);
+    const outside = new OutsideTurns(foldersOf(claudeFolder), readTail);
     const conversation = reporting(foldersOf(claudeFolder));
-    const outside = yield* conversation.wentOnOutside;
-    const resumes = new ResumesAfterOutside();
-    if (outside._tag === "Nothing") {
+    const seen = yield* conversation.wentOnOutside;
+    if (seen._tag !== "WentOn") {
       return assert.fail("The file held nothing from outside.");
     }
-    resumes.note(outside, conversation);
-    return { file, conversation, resumes };
+    outside.note(seen, conversation);
+    return { file, conversation, outside };
+  });
+
+  const placeAfter = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>) {
+    const { outside } = yield* noted(lines);
+    return resumeAtOf(yield* outside.startOf(start));
   });
 
   it.effect(
-    "places the resume of the next start of that conversation alone as the file does, once",
+    "resumes at the conversation's end where it ends on a message, else at the message before its trailing notes of an interrupt, a summary of a compaction among them",
     () =>
       Effect.gen(function* () {
-        const { resumes } = yield* noted([...fromOutside, interruptNote]);
-        const otherConversation: TurnStart = {
-          ...start,
-          resume: { conversationId: randomUUID(), resumeAt: null },
-        };
+        const compacted = randomUUID();
+        const summary = userLine(compacted, "This session is being continued…", {
+          isCompactSummary: true,
+        });
+        const meta = userLine(randomUUID(), "<local-command-caveat>Caveat</local-command-caveat>", {
+          isMeta: true,
+        });
 
-        assert.deepStrictEqual(yield* resumes.startOf(otherConversation), otherConversation);
-        assert.deepStrictEqual(resumeAtOf(yield* resumes.startOf(start)), outsideAnswer);
-        assert.deepStrictEqual(yield* resumes.startOf(start), start);
+        assert.deepStrictEqual(
+          [
+            yield* placeAfter(fromOutside),
+            yield* placeAfter([...fromOutside, interruptNote]),
+            yield* placeAfter([...fromOutside, refusedToolUse, interruptForToolUse]),
+            yield* placeAfter([...fromOutside, summary, interruptNote]),
+            yield* placeAfter([...fromOutside, meta, interruptNote]),
+          ],
+          [null, outsideAnswer, outsideAnswer, compacted, outsideAnswer],
+        );
       }),
   );
 
   it.effect(
-    "reads the file again as the process starts: an exchange from outside after the note is in what it resumes",
+    "follows the chain of parentUuid from the last message, past lines that are no message, not the order of the file",
+    () =>
+      Effect.gen(function* () {
+        const ownUser = randomUUID();
+        const ownAnswer = randomUUID();
+        const onTheChain = randomUUID();
+        const turnDuration = randomUUID();
+        const branched = [
+          userLine(ownUser, "Hello.", { parentUuid: null }),
+          answerLine(ownAnswer, "Hello.", { parentUuid: ownUser }),
+          answerLine(onTheChain, "A", { parentUuid: ownAnswer }),
+          answerLine(randomUUID(), "B", { parentUuid: ownAnswer }),
+          { type: "system", subtype: "turn_duration", uuid: turnDuration, parentUuid: onTheChain },
+          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
+            parentUuid: turnDuration,
+          }),
+        ];
+
+        assert.strictEqual(yield* placeAfter(branched), onTheChain);
+      }),
+  );
+
+  it.effect(
+    "reads wider where the chain leaves the first read before its place, and needs no line of the process's",
+    () =>
+      Effect.gen(function* () {
+        const answer = randomUUID();
+        const interrupted = [
+          answerLine(answer, "A", { parentUuid: ownMessage }),
+          padding(smallRead),
+          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
+            parentUuid: answer,
+          }),
+        ];
+        const claudeFolder = yield* throwawayClaudeFolder;
+        const beyond = Array.from({ length: 34 }, () => padding(wideRead / 32));
+        const file = writeConversation(claudeFolder, conversationId, [
+          ...own,
+          ...beyond,
+          ...fromOutside,
+          interruptNote,
+        ]);
+
+        assert.strictEqual(yield* placeAfter(interrupted), answer);
+        assert.strictEqual(
+          yield* resumePlaceOf(file, readTailFromDisk, conversationId),
+          outsideAnswer,
+        );
+      }),
+  );
+
+  it.effect(
+    "resumes at the conversation's end where the place is no UUID, and where the file cannot be read or is a pipe",
+    () =>
+      Effect.gen(function* () {
+        const malformed = yield* placeAfter([
+          ...fromOutside,
+          answerLine("not-a-uuid", "ok"),
+          interruptNote,
+        ]);
+        const unreadable = yield* noted([...fromOutside, interruptNote]);
+        chmodSync(unreadable.file, 0o000);
+        const notRead = resumeAtOf(yield* unreadable.outside.startOf(start));
+        chmodSync(unreadable.file, 0o600);
+        const piped = yield* noted([...fromOutside, interruptNote]);
+        yield* pipeInPlaceOf(piped.file);
+        const pipe = resumeAtOf(yield* piped.outside.startOf(start));
+
+        assert.deepStrictEqual([malformed, notRead, pipe], [null, null, null]);
+      }),
+  );
+
+  it.effect(
+    "places the resume of the next start of that conversation alone, once, as the file is as it starts, also after the process reported a message or began another conversation",
     () =>
       Effect.gen(function* () {
         const laterAnswer = randomUUID();
         const later = [userLine(randomUUID(), "And one more word."), answerLine(laterAnswer, "ok")];
-        const ended = yield* noted([...fromOutside, interruptNote]);
-        appendConversation(ended.file, later);
-        const interrupted = yield* noted([...fromOutside, interruptNote]);
-        appendConversation(interrupted.file, [...later, interruptNote]);
+        const otherConversation: TurnStart = {
+          ...start,
+          resume: { conversationId: randomUUID(), resumeAt: null },
+        };
+        const once = yield* noted([...fromOutside, interruptNote]);
+        const grown = yield* noted([...fromOutside, interruptNote]);
+        appendConversation(grown.file, [...later, interruptNote]);
+        const reportedSince = yield* noted([...fromOutside, interruptNote]);
+        reportedSince.conversation.seen(answerDelivered(randomUUID()));
+        reportedSince.conversation.startedOn(randomUUID());
 
-        assert.strictEqual(resumeAtOf(yield* ended.resumes.startOf(start)), null);
-        assert.strictEqual(resumeAtOf(yield* interrupted.resumes.startOf(start)), laterAnswer);
+        assert.deepStrictEqual(yield* once.outside.startOf(otherConversation), otherConversation);
+        assert.strictEqual(resumeAtOf(yield* once.outside.startOf(start)), outsideAnswer);
+        assert.deepStrictEqual(yield* once.outside.startOf(start), start);
+        assert.strictEqual(resumeAtOf(yield* grown.outside.startOf(start)), laterAnswer);
+        assert.strictEqual(resumeAtOf(yield* reportedSince.outside.startOf(start)), outsideAnswer);
       }),
   );
 
-  it.effect("resumes at the conversation's end where the read as it starts finds no place", () =>
-    Effect.gen(function* () {
-      const { file, resumes } = yield* noted([...fromOutside, interruptNote]);
-      chmodSync(file, 0o000);
-      const started = yield* resumes.startOf(start);
-      chmodSync(file, 0o600);
-
-      assert.strictEqual(resumeAtOf(started), null);
-    }),
-  );
-
   it.effect(
-    "keeps the start as it is once the process took the Turn or found nothing, reported a message since, or began another conversation",
+    "keeps the start as it is once the process took the Turn or found none from outside, and keeps the note where the read as it starts is cut off",
     () =>
       Effect.gen(function* () {
         const forgotten = yield* noted(fromOutside);
-        forgotten.resumes.forget(forgotten.conversation);
-        const reportedSince = yield* noted(fromOutside);
-        reportedSince.conversation.seen(answerDelivered(randomUUID()));
-        const movedSince = yield* noted(fromOutside);
-        movedSince.conversation.startedOn(randomUUID());
+        forgotten.outside.forget(forgotten.conversation);
+        const reads = new HeldReads();
+        const stopped = yield* noted([...fromOutside, interruptNote], reads.read);
+        reads.hold();
+        const starting = yield* Effect.forkChild(stopped.outside.startOf(start));
+        yield* reads.waiting;
+        yield* Fiber.interrupt(starting);
+        reads.release();
 
-        assert.deepStrictEqual(
-          [
-            yield* forgotten.resumes.startOf(start),
-            yield* reportedSince.resumes.startOf(start),
-            yield* movedSince.resumes.startOf(start),
-          ],
-          [start, start, start],
-        );
+        assert.deepStrictEqual(yield* forgotten.outside.startOf(start), start);
+        assert.strictEqual(resumeAtOf(yield* stopped.outside.startOf(start)), outsideAnswer);
       }),
   );
 });

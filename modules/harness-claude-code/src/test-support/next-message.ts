@@ -15,9 +15,8 @@ import { join } from "node:path";
 
 import type { AgentQuery, AgentQueryClosed, AgentSdkFailed } from "../agent-sdk.ts";
 import { claudeCodeAdapter } from "../host.ts";
-import type { AgentSdk } from "../host.ts";
+import type { AgentSdk, ClaudeCodeOptions } from "../host.ts";
 import type { ReportedMode } from "../modes.ts";
-import type { ClaudeCodeFolders } from "../project-trust.ts";
 import { readRecording, recordedSettings, replayRecording } from "../recordings.ts";
 import type { SettingCall } from "../recordings.ts";
 import type { PlaybackOptions } from "../replay/playback.ts";
@@ -33,14 +32,17 @@ export const throwawayDataFolder = Effect.acquireRelease(
   (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true })),
 );
 
-export const hostOn = (dataFolder: string, sdk: AgentSdk, folders?: ClaudeCodeFolders) =>
+/** A Host on `sdk`, and on Claude Code's folders and reads of its files as `claudeCode` names them. */
+export const hostOn = (
+  dataFolder: string,
+  sdk: AgentSdk,
+  claudeCode: Omit<ClaudeCodeOptions, "sdk"> = {},
+) =>
   startHost({
     dataFolder,
     port: 0,
     access,
-    modules: [
-      withoutTrust(claudeCodeAdapter({ sdk, ...(folders === undefined ? null : { folders }) })),
-    ],
+    modules: [withoutTrust(claudeCodeAdapter({ ...claudeCode, sdk }))],
   });
 
 export const connect = (host: RunningHost) =>

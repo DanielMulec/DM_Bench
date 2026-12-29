@@ -117,6 +117,7 @@ const program = Effect.gen(function* () {
   );
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
+  const plansWritten = watchPlans();
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk));
   const titleEntries: Array<Entry> = [];
   const listed: ListedNames = {};
@@ -187,7 +188,6 @@ const program = Effect.gen(function* () {
   const todosSwitchedOn = yield* Effect.scoped(liveTodoJourney(agentSdk, true));
   const todosWithoutTheSwitch = yield* Effect.scoped(liveTodoJourney(agentSdk, false));
   const taskListsLeft = taskListsWritten(conversationsOf([todosSwitchedOn, todosWithoutTheSwitch]));
-  const plansWritten = watchPlans();
   const planned = yield* writeJourney({
     permissionMode: "fullAccess",
     plan: true,
