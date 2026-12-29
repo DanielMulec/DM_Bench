@@ -130,9 +130,10 @@ const runTurn =
           const report = (reports: ReadonlyArray<HarnessReport>) => {
             Queue.offerAllUnsafe(beside, reports);
           };
-          const handName = yield* namesOnQuery(started, report, (name) =>
-            translation.namedByHost(name),
-          );
+          const handName = yield* namesOnQuery(started, report, {
+            handing: (name) => translation.namedByHost(name),
+            refused: (name) => translation.refusedToHost(name),
+          });
           const after = (
             limit: Duration.Duration,
             reports: () => ReadonlyArray<HarnessReport>,

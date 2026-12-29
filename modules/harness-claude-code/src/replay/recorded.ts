@@ -2,13 +2,14 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Duration, Effect, Option, Stream } from "effect";
 
 import { SessionSettings } from "@dm-bench/core/shapes";
+import { randomUUID } from "node:crypto";
 
 import { AgentSdkFailed } from "../agent-sdk.ts";
 import type { OnceParams, StartUpAnswer } from "../agent-sdk.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "../modes.ts";
 import { picksOf } from "../options.ts";
 import { decodeTitleAnnounced } from "../translation/renaming.ts";
-import { readRecording } from "./format.ts";
+import { isMessage, readRecording } from "./format.ts";
 import type { Entry, Named, QueryStart, TitleCall } from "./format.ts";
 
 type TitleEntry = Extract<
@@ -222,17 +223,34 @@ export const titlesAnnounced = (entries: ReadonlyArray<Played>): ReadonlyArray<s
 
 /**
  * Whether Claude Code's running query in the conversation `current` takes a name handed to it, or
- * refuses it in its words, as the probe of #91 saw them.
+ * refuses it in its words, as the probe of #91 saw them; once taken, the announcement of the name
+ * that Claude Code then delivers.
  */
 export const renameTaken = (
   title: string,
   conversationId: string,
   current: string | null,
-): Effect.Effect<void, AgentSdkFailed> => {
+): Effect.Effect<ReadonlyArray<SDKMessage>, AgentSdkFailed> => {
   if (conversationId !== current) {
     return Effect.fail(new AgentSdkFailed({ message: "session_id is not the current session" }));
   }
-  return title.length === 0
-    ? Effect.fail(new AgentSdkFailed({ message: "title must be non-empty" }))
-    : Effect.void;
+  if (title.length === 0) {
+    return Effect.fail(new AgentSdkFailed({ message: "title must be non-empty" }));
+  }
+  const announced: unknown = {
+    type: "system",
+    subtype: "session_title_changed",
+    title,
+    uuid: randomUUID(),
+    session_id: conversationId,
+  };
+  return Effect.succeed(isMessage(announced) ? [announced] : []);
 };
+
+/** Claude Code's id of the conversation a query's lines begin, or null where they begin none. */
+export const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
+  entries.flatMap((entry) =>
+    "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
+      ? [entry.out.session_id]
+      : [],
+  )[0] ?? null;

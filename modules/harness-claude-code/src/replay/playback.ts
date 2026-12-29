@@ -7,6 +7,7 @@ import type { SettableMode } from "../modes.ts";
 import { readRecording } from "./format.ts";
 import type { Ask, Call, QueryStart } from "./format.ts";
 import {
+  conversationOf,
   playedTitleCall,
   recordedOf,
   recordedTime,
@@ -20,13 +21,6 @@ import type { Played } from "./recorded.ts";
 import { answerText, callText, whyUnlikeRecorded, withReplaced } from "./unlike.ts";
 
 const startMatchedOn = ({ title: _title, ...start }: QueryStart): string => JSON.stringify(start);
-
-const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
-  entries.flatMap((entry) =>
-    "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
-      ? [entry.out.session_id]
-      : [],
-  )[0] ?? null;
 
 /**
  * A name the Harness Adapter gave one of Claude Code's conversations, as a playback notes it: a
@@ -77,6 +71,10 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
     entries: playback.edit?.(query.entries, place) ?? query.entries,
   }));
   const counted = { started: 0, ended: 0 };
+  // A query that never began its conversation ends, as Claude Code does when it cannot resume
+  // one (`conversation-gone.jsonl`, #89).
+  const endsHere = (played: ReadonlyArray<Played>) =>
+    playback.endsAtItsEnd === true || conversationOf(played) === null;
   const titleCallsMadeByAsked = new Map<string, number>();
   const names: Array<NameNoted> = [];
   const waitingForNames = new Set<() => void>();
@@ -183,6 +181,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         note({ conversation, name: options.title, how: "startedWith" });
       }
       const calls = yield* Queue.unbounded<Call>();
+      const announcements = yield* Queue.unbounded<SDKMessage>();
       const callsMade: Array<Call> = [];
       let callsTaken = 0;
       let playingAt = 0;
@@ -364,10 +363,6 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         );
       };
       let playing = place;
-      // A query that never began its conversation ends, as Claude Code does when it cannot resume
-      // one (`conversation-gone.jsonl`, #89).
-      const endsHere = (played: ReadonlyArray<Played>) =>
-        playback.endsAtItsEnd === true || conversationOf(played) === null;
       const playLines = (
         played: ReadonlyArray<Played>,
       ): Stream.Stream<SDKMessage, AgentSdkFailed> =>
@@ -408,6 +403,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         startUpAnswer: Effect.sync(() => startedUp),
         messages: playLines(lines).pipe(
           Stream.interruptWhen(Deferred.await(stoppedWithoutInterruptAhead)),
+          Stream.merge(Stream.fromQueue(announcements), { haltStrategy: "left" }),
         ),
         interrupt: Effect.andThen(
           giveUpAsks,
@@ -419,12 +415,14 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         ).pipe(Effect.asVoid),
         setPermissionMode: (mode: SettableMode) => call({ setPermissionMode: mode }),
         renameSession: (title: string, conversationId: string) =>
-          Effect.andThen(
+          Effect.flatMap(
             renameTaken(title, conversationId, conversationOf(lines ?? [])),
-            Effect.sync(() => {
-              note({ conversation: conversationId, name: title, how: "handedToQuery" });
-              titlesKept.set(conversationId, title);
-            }),
+            (announced) =>
+              Effect.sync(() => {
+                note({ conversation: conversationId, name: title, how: "handedToQuery" });
+                titlesKept.set(conversationId, title);
+                Queue.offerAllUnsafe(announcements, announced);
+              }),
           ),
         stopTask: (taskId: string) =>
           Effect.andThen(call({ stopTask: taskId }), giveUpAsksOf(taskId)),

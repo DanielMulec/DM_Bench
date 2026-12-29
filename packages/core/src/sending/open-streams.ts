@@ -111,6 +111,16 @@ export interface StreamState extends StreamTasks {
   naming: NameHanded | null;
   /** How many names were handed to it, which numbers the next one's `attempt`. */
   namesHanded: number;
+  /**
+   * A name the Harness wrote into a conversation DM Bench had not recorded yet, as one the Harness
+   * went on in after it refused a resume, to be kept once that conversation is recorded.
+   */
+  namedAhead: { readonly conversationId: string; readonly name: string } | null;
+  /**
+   * Whether it waits for a name write to end before it starts, until then taking no name, and
+   * having none written into the conversation's file.
+   */
+  waitsForNaming: boolean;
 }
 
 export interface OpenStream extends StreamState {
@@ -188,6 +198,8 @@ export interface StreamRun {
    * conversation.
    */
   readonly named: (name: string) => Effect.Effect<void>;
+  /** Follows the end of a Turn on the stream, once it is saved. Run under the permit of `taking`. */
+  readonly turnSaved: Effect.Effect<void>;
   readonly hostStops: () => boolean;
   /** Waits for the second Snapshots of the stream before it in the Session. */
   readonly afterTheStreamBefore: Effect.Effect<void>;
@@ -319,6 +331,7 @@ export const runStream = (
               Effect.andThen(stamp),
               Effect.andThen(endIfStoppedUnheld(turn)),
               Effect.andThen(afterIfItEnded(turn.started)),
+              Effect.andThen(run.turnSaved),
             ),
           )
         : Effect.andThen(taken, whileTaking(stamp));

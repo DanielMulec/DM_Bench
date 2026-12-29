@@ -45,11 +45,11 @@ const nothing: RenameEnded = { _tag: "Nothing" };
 
 /**
  * The name Claude Code gives its conversation for the user's rename command: the last title it
- * announces once the command began, of those the Harness Adapter did not hand it, or, with none and a result that says the command ran, the
- * title to be read from the conversation after. A title announced at any other time names nothing.
+ * announces once the command began, apart from each name the Harness Adapter handed it, or else the
+ * title to be read after a result that says the command ran. Other announcements name nothing.
  */
 export class Renaming {
-  readonly #namedByHost = new Set<string>();
+  readonly #namedByHost = new Map<string, number>();
   #asked: string | null = null;
   #begun = false;
   #title: string | null = null;
@@ -62,15 +62,38 @@ export class Renaming {
   }
 
   /**
-   * Notes a name the Harness Adapter handed Claude Code: Claude Code announces it as it announces
-   * the name of a rename command (#91), and such an announcement names no command.
+   * Notes a name the Harness Adapter hands Claude Code: Claude Code announces each name it takes
+   * once, as it announces the name of a rename command (#91), and that announcement names no
+   * command.
    */
   namedByHost(name: string): void {
-    this.#namedByHost.add(name);
+    this.#namedByHost.set(name, (this.#namedByHost.get(name) ?? 0) + 1);
+  }
+
+  /** Notes that Claude Code refused a name the Harness Adapter handed it, which it announces not. */
+  refusedToHost(name: string): void {
+    this.#announcedByHost(name);
+  }
+
+  #announcedByHost(name: string): boolean {
+    const pending = this.#namedByHost.get(name) ?? 0;
+    if (pending === 0) {
+      return false;
+    }
+    if (pending === 1) {
+      this.#namedByHost.delete(name);
+    } else {
+      this.#namedByHost.set(name, pending - 1);
+    }
+    return true;
   }
 
   /** Notes a message Claude Code delivered. */
   read(message: SDKMessage): void {
+    const announced = decodeTitleAnnounced(message);
+    if (Option.isSome(announced) && this.#announcedByHost(announced.value.title)) {
+      return;
+    }
     if (this.#asked === null) {
       return;
     }
@@ -78,8 +101,7 @@ export class Renaming {
     if (Option.isSome(begun) && begun.value.command_uuid === this.#asked) {
       this.#begun = true;
     }
-    const announced = decodeTitleAnnounced(message);
-    if (this.#begun && Option.isSome(announced) && !this.#namedByHost.has(announced.value.title)) {
+    if (this.#begun && Option.isSome(announced)) {
       this.#title = announced.value.title;
     }
   }

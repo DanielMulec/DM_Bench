@@ -12,7 +12,7 @@ import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
 import { handedOf, storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
-import { writeTitle, titleCall } from "./naming.ts";
+import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
 import { endStream, keepWhileRunning, runStream, takesNextTurn } from "./open-streams.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
 import { noHandOver } from "./hand-over.ts";
@@ -172,6 +172,8 @@ const newStream = Effect.fnUntraced(function* (setTo: SessionSettings, turn: Str
     seconds: [],
     naming: null,
     namesHanded: 0,
+    namedAhead: null,
+    waitsForNaming: false,
   } satisfies StreamState;
 });
 
@@ -203,6 +205,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
           : state.settings.slashCommandsChanged(folder, report.slashCommands),
       ),
     named: (name) => takeName(state, stream, sessionId, name),
+    turnSaved: keepNamedAhead(state, stream, sessionId),
     hostStops: () => state.hostStops,
     handOver: (turn, handed) => handOverOnce(state, stream, turn, handed, place),
   });
@@ -211,12 +214,25 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       if (streams.get(sessionId) === stream) {
         streams.delete(sessionId);
       }
-      return writeTitle(state, sessionId);
+      return Effect.andThen(keepNamedAhead(state, stream, sessionId), writeTitle(state, sessionId));
     }),
   );
+  stream.waitsForNaming = before === undefined && waitsFor !== undefined;
   const runIfStillHere = Effect.flatMap(
-    taking.withPermit(Effect.suspend(() => sessionHere(state, sessionId))),
-    (here) => (Option.isSome(here) && !state.hostStops ? run : Effect.void),
+    taking.withPermit(
+      Effect.suspend(() => {
+        const waitedForNaming = stream.waitsForNaming;
+        stream.waitsForNaming = false;
+        return Effect.map(sessionHere(state, sessionId), (here) => ({ here, waitedForNaming }));
+      }),
+    ),
+    ({ here, waitedForNaming }) =>
+      Option.isSome(here) && !state.hostStops
+        ? Effect.andThen(
+            waitedForNaming ? taking.withPermit(writeTitle(state, sessionId)) : Effect.void,
+            run,
+          )
+        : Effect.void,
   );
   const fiber = yield* FiberSet.run(
     running,

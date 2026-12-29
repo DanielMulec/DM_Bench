@@ -3,12 +3,14 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { connectToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import { nameLimit } from "./conversation-names.ts";
 import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
-import { startHost } from "./host.ts";
+import { databaseFileName, startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import { AnswerText, SessionItemId } from "./shapes.ts";
 import type { SessionId, WholeSession } from "./shapes.ts";
@@ -81,8 +83,22 @@ const hostWith = (module: Effect.Success<typeof namingHarness>["module"]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-names-test-" });
-    return yield* startHost({ dataFolder, port: 0, access, modules: [module] });
+    const host = yield* startHost({ dataFolder, port: 0, access, modules: [module] });
+    return { host, dataFolder };
   }).pipe(Effect.provide(NodeFileSystem.layer));
+
+/** The names last written that the Host keeps for its Harness Conversations, read from its file. */
+const namesWrittenIn = (dataFolder: string): ReadonlyArray<string | null> => {
+  const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT name_written FROM harness_conversations")
+      .all()
+      .map((row) => (typeof row["name_written"] === "string" ? row["name_written"] : null));
+  } finally {
+    db.close();
+  }
+};
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
@@ -118,7 +134,8 @@ describe("a name handed to an open stream", () => {
     () =>
       Effect.gen(function* () {
         const harness = yield* namingHarness;
-        const client = yield* connect(yield* hostWith(harness.module));
+        const { dataFolder, host } = yield* hostWith(harness.module);
+        const client = yield* connect(host);
         const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
         const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
         yield* client.SendMessage({
@@ -145,7 +162,7 @@ describe("a name handed to an open stream", () => {
           attempt: second?.attempt ?? -1,
           conversationId: conversation,
         });
-        yield* client.DescribeHost();
+        yield* untilSeen(client, () => namesWrittenIn(dataFolder).includes("A"));
         yield* TestClock.adjust("35 minutes");
         yield* client.DescribeHost();
         yield* TestClock.adjust("1 minute");

@@ -235,6 +235,51 @@ const setResumeAt = (dataFolder: string, place: string) => {
   }
 };
 
+/**
+ * A Session's first Turn on one recorded conversation; its next, with the place to resume at gone,
+ * goes on afresh on another, while a name is handed to it, which Claude Code's query answers at
+ * once or, with `afterTheTurn`, once the Turn has ended; then the idle time ends the stream.
+ */
+const namedAfterARefusedResume = Effect.fnUntraced(function* (afterTheTurn: boolean) {
+  const dataFolder = yield* throwawayDataFolder;
+  const [task = ""] = recordedMessages(plainTextAnswer);
+  const [first = ""] = recordedMessages(secondTurn);
+  const stale = randomUUID();
+  const sessionId = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const client = yield* connect(yield* hostOn(dataFolder, replayRecording(plainTextAnswer)));
+      const sessionId = yield* startSession(client, plainTextAnswer);
+      yield* send(client, sessionId, task);
+      yield* playUntil(client, sessionId);
+      return sessionId;
+    }),
+  );
+  setResumeAt(dataFolder, stale);
+  const gate = yield* Deferred.make<void>();
+  if (!afterTheTurn) {
+    yield* Deferred.succeed(gate, undefined);
+  }
+  const playback = replayRecording(secondTurn);
+  const watched = noting(renamingWhenTold(playback, gate), stale);
+  const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+
+  yield* send(client, sessionId, first);
+  yield* client.RenameSession({ sessionId, title: "Our own name" });
+  const after = yield* playUntil(client, sessionId);
+  yield* Deferred.succeed(gate, undefined);
+  const named = yield* playback.namesUpTo(2);
+  yield* client.DescribeHost();
+  yield* TestClock.adjust("35 minutes");
+  yield* client.DescribeHost();
+  yield* TestClock.adjust("1 minute");
+  return {
+    afresh: conversationOf(secondTurn) ?? null,
+    named,
+    names: [...playback.names],
+    turns: [...turnsIn(after).values()].map((turn) => turn.conversation.conversationId),
+  };
+});
+
 describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () => {
   it.effect(
     "the Host's stop interrupts Claude Code as the user's stop does; the cut Turn keeps what Claude Code wrote, is ended as cut at the next start, and the next message resumes where Claude Code noted the interruption, knowing it",
@@ -431,46 +476,12 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
   );
 
   it.effect(
-    "a name handed while a refused resume goes on in a new Harness Conversation is kept as the name of the conversation Claude Code named, so that nothing is written into that conversation's file once the idle time has ended the stream",
+    "a name Claude Code writes, after a refused resume, into the new Harness Conversation before DM Bench has recorded it is kept as that conversation's once it is, so that nothing is written into its file once the idle time has ended the stream",
     () =>
       Effect.gen(function* () {
-        const dataFolder = yield* throwawayDataFolder;
-        // The first Turn on one recorded conversation, the Turn afresh on another.
-        const [task = ""] = recordedMessages(plainTextAnswer);
-        const [first = ""] = recordedMessages(secondTurn);
-        const stale = randomUUID();
-        const sessionId = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const client = yield* connect(
-              yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
-            );
-            const sessionId = yield* startSession(client, plainTextAnswer);
-            yield* send(client, sessionId, task);
-            yield* playUntil(client, sessionId);
-            return sessionId;
-          }),
-        );
-        setResumeAt(dataFolder, stale);
-        const gate = yield* Deferred.make<void>();
-        const playback = replayRecording(secondTurn);
-        const watched = noting(renamingWhenTold(playback, gate), stale);
-        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+        const { afresh, named, names, turns } = yield* namedAfterARefusedResume(false);
 
-        yield* send(client, sessionId, first);
-        yield* client.RenameSession({ sessionId, title: "Our own name" });
-        const after = yield* playUntil(client, sessionId);
-        yield* Deferred.succeed(gate, undefined);
-        const named = yield* playback.namesUpTo(2);
-        yield* client.DescribeHost();
-        yield* TestClock.adjust("35 minutes");
-        yield* client.DescribeHost();
-        yield* TestClock.adjust("1 minute");
-
-        assert.deepStrictEqual(
-          [...turnsIn(after).values()].map((turn) => turn.conversation.conversationId),
-          [conversationOf(plainTextAnswer) ?? null, conversationOf(secondTurn) ?? null],
-        );
-        const afresh = conversationOf(secondTurn) ?? null;
+        assert.deepStrictEqual(turns, [conversationOf(plainTextAnswer) ?? null, afresh]);
         assert.deepStrictEqual(
           named.map(({ conversation, how }) => [how, conversation]),
           [
@@ -478,7 +489,25 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
             ["handedToQuery", afresh],
           ],
         );
-        assert.deepStrictEqual(playback.names, named);
+        assert.deepStrictEqual(names, named);
+      }),
+  );
+
+  it.effect(
+    "a name Claude Code writes, after a refused resume, into the new Harness Conversation once DM Bench has recorded it is kept as that conversation's, so that nothing is written into its file once the idle time has ended the stream",
+    () =>
+      Effect.gen(function* () {
+        const { afresh, named, names, turns } = yield* namedAfterARefusedResume(true);
+
+        assert.deepStrictEqual(turns, [conversationOf(plainTextAnswer) ?? null, afresh]);
+        assert.deepStrictEqual(
+          named.map(({ conversation, how }) => [how, conversation]),
+          [
+            ["startedWith", afresh],
+            ["handedToQuery", afresh],
+          ],
+        );
+        assert.deepStrictEqual(names, named);
       }),
   );
 

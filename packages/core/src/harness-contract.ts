@@ -165,6 +165,11 @@ interface NameConversation {
   /** DM Bench's number of this hand-over on the stream, which its answer names. */
   readonly attempt: number;
   readonly name: string;
+  /**
+   * When DM Bench gives the name up, in milliseconds on Effect's clock: the Harness Adapter hands
+   * it to the Harness only before then.
+   */
+  readonly until: number;
 }
 
 /**

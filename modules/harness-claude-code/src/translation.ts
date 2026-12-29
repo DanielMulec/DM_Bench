@@ -191,6 +191,11 @@ export class Translation {
     this.#renaming.namedByHost(name);
   }
 
+  /** Notes that Claude Code refused a name the Harness Adapter handed it. */
+  refusedToHost(name: string): void {
+    this.#renaming.refusedToHost(name);
+  }
+
   /**
    * The conversation whose title is to be read, once, as when Claude Code ran the user's rename
    * command and announced no title for it; null when none is.

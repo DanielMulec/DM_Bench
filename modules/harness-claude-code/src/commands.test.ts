@@ -64,6 +64,9 @@ const untilEnded = Effect.fnUntraced(function* (
   return assert.fail(`The Session did not hold ${turns} ended Turns.`);
 });
 
+const sendText = (client: HostClient, sessionId: SessionId, text: string) =>
+  client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
+
 const listedTitle = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -101,22 +104,6 @@ const titlesAnnouncedAs = (title: string) => (lines: ReadonlyArray<Played>) =>
   lines.map((entry) =>
     "out" in entry && isTitleAnnounced(entry) ? { ...entry, out: { ...entry.out, title } } : entry,
   );
-
-/**
- * The query's lines with Claude Code's announcement of `title` once more after its last one, as it
- * announces a name the Harness Adapter hands it while a rename command runs (#91).
- */
-const announcedAfterTheCommand = (title: string) => (lines: ReadonlyArray<Played>) => {
-  const last = lines.findLastIndex(isTitleAnnounced);
-  const announced = lines[last];
-  return announced === undefined || !("out" in announced)
-    ? lines
-    : [
-        ...lines.slice(0, last + 1),
-        { ...announced, out: { ...announced.out, title } },
-        ...lines.slice(last + 1),
-      ];
-};
 
 const answersOf = (whole: WholeSession, turn: number): ReadonlyArray<string> =>
   whole.items.flatMap((item: SessionItem) =>
@@ -183,32 +170,27 @@ describe("Claude Code's /rename", () => {
   );
 
   it.effect(
-    "takes no name DM Bench handed Claude Code as the command's: Claude Code's announcement of it while the command runs leaves the command's name",
+    "takes no name DM Bench hands Claude Code while the command runs as the command's: Claude Code's announcement of it after the command's own leaves the command's name",
     () =>
       Effect.gen(function* () {
         const handed = "A name DM Bench handed Claude Code";
         const [first = "", rename = ""] = recordedMessages("slash-rename");
-        const sdk = replayRecording("slash-rename", {
-          edit: (lines, query) => (query === 1 ? announcedAfterTheCommand(handed)(lines) : lines),
-        });
+        const sdk = replayRecording("slash-rename");
         const client = yield* connectedOn(sdk);
         const sessionId = yield* startSession(client);
-        yield* client.SendMessage({
-          sessionId,
-          itemId: SessionItemId.make(randomUUID()),
-          text: first,
-        });
+        yield* sendText(client, sessionId, first);
         yield* untilEnded(client, sessionId, 1);
+
+        yield* sendText(client, sessionId, rename);
+        yield* client.DescribeHost();
+        // Past Claude Code's announcement of the command's name, before its result (`slash-rename.jsonl`).
+        yield* TestClock.adjust("167 millis");
+        const runningThen = yield* wholeOf(client, sessionId);
         yield* client.RenameSession({ sessionId, title: handed });
         yield* sdk.namesUpTo(2);
-
-        yield* client.SendMessage({
-          sessionId,
-          itemId: SessionItemId.make(randomUUID()),
-          text: rename,
-        });
         yield* untilEnded(client, sessionId, 2);
 
+        assert.isNull(runningThen.turns[1]?.end ?? null);
         assert.strictEqual(yield* listedTitle(client, sessionId), "Lighthouse notes");
         assert.deepStrictEqual(
           sdk.names.map(({ how, name }) => [how, name]),
@@ -216,6 +198,33 @@ describe("Claude Code's /rename", () => {
             ["startedWith", first],
             ["handedToQuery", handed],
           ],
+        );
+      }),
+  );
+
+  it.effect(
+    "takes the command's name where DM Bench handed Claude Code the same name earlier, and another one since",
+    () =>
+      Effect.gen(function* () {
+        const [first = "", rename = ""] = recordedMessages("slash-rename");
+        const playback = replayRecording("slash-rename");
+        // No title is read from the conversation's file: the command's own announcement must name it.
+        const client = yield* connectedOn({ ...playback, readTitle: () => Effect.succeed(null) });
+        const sessionId = yield* startSession(client);
+        yield* sendText(client, sessionId, first);
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.RenameSession({ sessionId, title: "Lighthouse notes" });
+        yield* playback.namesUpTo(2);
+        yield* client.RenameSession({ sessionId, title: "Another name" });
+        yield* playback.namesUpTo(3);
+
+        yield* sendText(client, sessionId, rename);
+        yield* untilEnded(client, sessionId, 2);
+
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Lighthouse notes");
+        assert.deepStrictEqual(
+          playback.names.map(({ how }) => how),
+          ["startedWith", "handedToQuery", "handedToQuery"],
         );
       }),
   );

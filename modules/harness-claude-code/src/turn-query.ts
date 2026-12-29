@@ -9,7 +9,7 @@ import { modeOptions, ReportedMode } from "./modes.ts";
 import { harnessAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
 import { changedSlashCommands } from "./slash-commands.ts";
-import { isUuid } from "./uuid.ts";
+import { ClaudeConversationId } from "./uuid.ts";
 import type { TitleToRead, Translation } from "./translation.ts";
 
 const decodeModeReport = Schema.decodeUnknownOption(
@@ -137,9 +137,7 @@ export interface StartedQuery extends AgentQuery {
 
 const decodeStartedSession = Schema.decodeUnknownOption(
   Schema.Struct({
-    session_id: Schema.String.check(
-      Schema.makeFilter((id: string) => isUuid(id) || "Claude Code names a conversation by a UUID"),
-    ),
+    session_id: ClaudeConversationId,
   }),
 );
 

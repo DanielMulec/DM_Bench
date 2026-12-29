@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 import { StartUpAnswer } from "../agent-sdk.ts";
 import { settableModes } from "../modes.ts";
-import { isUuid } from "../uuid.ts";
+import { ClaudeConversationId } from "../uuid.ts";
 
 export const recordingsFolder = join(import.meta.dirname, "../../recordings");
 
@@ -27,9 +27,7 @@ const QueryStart = Schema.Struct({
 export type QueryStart = typeof QueryStart.Type;
 
 const Named = Schema.Struct({
-  conversation: Schema.String.check(
-    Schema.makeFilter((id: string) => isUuid(id) || "Claude Code names a conversation by a UUID"),
-  ),
+  conversation: ClaudeConversationId,
   name: Schema.String,
 });
 /** A name the Harness Adapter wrote into a conversation, or handed the query that runs it. */

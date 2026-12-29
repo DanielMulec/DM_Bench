@@ -60,8 +60,8 @@ export const triedAgain =
 
 /**
  * Writes the Session's title into its newest Harness Conversation's file once the Harness has
- * reported its id, as `nameToWrite` says. A failure goes to the log; a write given up at its limit
- * may still finish, so no name is kept as written after it.
+ * reported its id, as `nameToWrite` says. A failure, or a write given up at its limit, goes to the
+ * log and keeps the name last written.
  */
 export const writeNameIntoFile = Effect.fnUntraced(function* (
   nameConversation: NonNullable<HarnessAdapter["nameConversation"]>,
@@ -84,7 +84,6 @@ export const writeNameIntoFile = Effect.fnUntraced(function* (
     );
   }
   if (Option.isNone(named.success)) {
-    yield* write.records.keepNameWritten(conversation.id, null);
     return yield* Effect.logWarning(
       `Naming the Harness Conversation was given up at its limit; ${triedAgain}.`,
     );

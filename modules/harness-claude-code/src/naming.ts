@@ -32,13 +32,11 @@ export const nameConversation =
 
 type NameAsked = Extract<StreamInput, { readonly _tag: "NameConversation" }>;
 
-/** A name handed to the stream, to be handed to Claude Code's query before `until`. */
-interface NameDue extends NameAsked {
-  /** Milliseconds on Effect's clock. */
-  readonly until: number;
+/** What the Harness Adapter notes of the names it hands Claude Code. */
+interface HostNames {
+  readonly handing: (name: string) => void;
+  readonly refused: (name: string) => void;
 }
-
-const renameLimit = Duration.seconds(5);
 
 const refused = (asked: NameAsked, message: string): ReadonlyArray<HarnessReport> => [
   { _tag: "NameRefused", attempt: asked.attempt, message },
@@ -46,8 +44,8 @@ const refused = (asked: NameAsked, message: string): ReadonlyArray<HarnessReport
 
 const nameOnQuery = (
   started: Deferred.Deferred<StartedQuery>,
-  due: NameDue,
-  handing: (name: string) => void,
+  due: NameAsked,
+  host: HostNames,
 ): Effect.Effect<ReadonlyArray<HarnessReport>> =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => {
     if (now >= due.until) {
@@ -62,12 +60,17 @@ const nameOnQuery = (
         if (conversationId === null) {
           return Effect.succeed(refused(due, "Claude Code named no conversation as it started."));
         }
-        handing(due.name);
+        host.handing(due.name);
         return running.renameSession(due.name, conversationId).pipe(
           Effect.as<ReadonlyArray<HarnessReport>>([
             { _tag: "NameWritten", attempt: due.attempt, conversationId },
           ]),
-          Effect.catch((error) => Effect.succeed(refused(due, error.message))),
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              host.refused(due.name);
+              return refused(due, error.message);
+            }),
+          ),
         );
       }),
     );
@@ -87,24 +90,21 @@ const nameOnQuery = (
 
 /**
  * Hands the names handed to the stream to Claude Code's query one at a time, in their order, once
- * it has started its session, as renames by the user, each by `renameLimit` after it was handed or
- * not at all; tells `handing` each name before it is handed over, and `report` each answer.
+ * it has started its session, as renames by the user, each before its `until` or not at all; tells
+ * `host` of each name as it is handed over and as Claude Code refuses it, and `report` each answer.
  */
 export const namesOnQuery = (
   started: Deferred.Deferred<StartedQuery>,
   report: (reports: ReadonlyArray<HarnessReport>) => void,
-  handing: (name: string) => void,
+  host: HostNames,
 ): Effect.Effect<(asked: NameAsked) => Effect.Effect<void>, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const names = yield* Queue.unbounded<NameDue>();
+    const names = yield* Queue.unbounded<NameAsked>();
     yield* Queue.take(names).pipe(
-      Effect.flatMap((due) => nameOnQuery(started, due, handing)),
+      Effect.flatMap((due) => nameOnQuery(started, due, host)),
       Effect.flatMap((reports) => Effect.sync(() => report(reports))),
       Effect.forever,
       Effect.forkScoped,
     );
-    return (asked: NameAsked) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        Queue.offer(names, { ...asked, until: now + Duration.toMillis(renameLimit) }),
-      ).pipe(Effect.asVoid);
+    return (asked: NameAsked) => Effect.asVoid(Queue.offer(names, asked));
   });
