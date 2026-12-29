@@ -116,7 +116,7 @@ interface StopTurn {
 /**
  * The user answered an open Harness Request with an answer it offers: of the running Turn, or of a
  * Background Task's subagent, which a stop of the Turn leaves open. An approved plan goes on in
- * `permissionMode` out of plan mode; the Harness reports the request closed with the answer.
+ * `permissionMode` out of plan mode (`PermissionModeTaken`); the request is reported closed.
  */
 interface AnswerRequest {
   readonly _tag: "AnswerRequest";
@@ -327,6 +327,15 @@ interface MessageNeverRead {
   readonly id: SessionItemId;
 }
 
+/**
+ * The Harness runs on in this Permission Mode, which it took for an approved plan (`AnswerRequest`).
+ * It is not reported when the Harness did not take the mode, which DM Bench then holds unknown.
+ */
+interface PermissionModeTaken {
+  readonly _tag: "PermissionModeTaken";
+  readonly permissionMode: PermissionMode;
+}
+
 /** What a Session is set to, as the next Turn on a stream would run with it. */
 export type TurnSettings = Pick<TurnStart, "permissionMode" | "plan" | "picks">;
 
@@ -383,6 +392,7 @@ export type HarnessReport =
   | TurnStarted
   | ConversationNamed
   | MessageNeverRead
+  | PermissionModeTaken
   | NameAnswer;
 
 /** The stream a Turn's start opens on a Harness Adapter. */

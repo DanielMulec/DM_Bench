@@ -91,7 +91,7 @@ export const recordStatements = (sql: Database["Service"]) => {
           ended_at = excluded.ended_at, end_reason = excluded.end_reason,
           end_message = excluded.end_message, stop_reason = excluded.stop_reason,
           usage = excluded.usage, snapshots = excluded.snapshots, changes = excluded.changes,
-          harness_started = excluded.harness_started`;
+          harness_started = excluded.harness_started, permission_mode = excluded.permission_mode`;
 
   const endsATurn = Effect.fnUntraced(function* (
     sessionId: SessionId,

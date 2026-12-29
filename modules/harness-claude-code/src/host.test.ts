@@ -2120,7 +2120,8 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
         yield* playToTheEnd(client, sessionId, follower);
         const ended = yield* wholeOf(client, sessionId);
 
-        assert.isNull(running.turns[0]?.end ?? null);
+        assert.strictEqual(running.turns.length, 1);
+        assert.isNull(running.turns[0]?.end);
         assert.deepStrictEqual(
           during.settings,
           new SessionSettings({ permissionMode: "fullAccess", plan: true }),
@@ -3251,7 +3252,8 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         assert.include(noSuchModel.message, "no-such-model");
         assert.include(noSuchLevel.message, `Harness Option ${thinkingLevelOption}`);
         assert.include(whileRunning.message, "no-such-model");
-        assert.isNull(running.turns[0]?.end ?? null);
+        assert.strictEqual(running.turns.length, 1);
+        assert.isNull(running.turns[0]?.end);
         assert.deepStrictEqual(back.settings.picks, {});
       }),
   );

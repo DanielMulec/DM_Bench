@@ -5,6 +5,7 @@ import type {
   AnswerRefused,
   AskedQuestion,
   HarnessRequest,
+  PermissionMode,
   QuestionAnswer,
   RequestAnswer,
   SessionId,
@@ -112,14 +113,26 @@ const waitingStream = (
     : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
 };
 
+// Until the Harness takes the mode of an approved plan, the Turn runs in a mode not known, unless
+// the mode is the one it ran in: a Claude Code that does not take it asks at least as much (#46).
+const approvesInAnotherMode = (
+  found: Option.Option<SessionItem>,
+  answer: RequestAnswer,
+  permissionMode: PermissionMode,
+  stream: StreamState,
+): boolean =>
+  answer._tag === "Approve" &&
+  Option.isSome(found) &&
+  found.value.content._tag === "HarnessRequest" &&
+  found.value.content.request._tag === "PlanApproval" &&
+  stream.turn.started.permissionMode() !== permissionMode;
+
 const handAnswer = Effect.fnUntraced(function* (
   state: SendingState,
   { answer, itemId, sessionId }: Answer,
 ) {
-  if (Option.isNone(yield* sessionHere(state, sessionId))) {
-    return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
-  }
-  const setTo = yield* settledSettings(state, sessionId);
+  const here = yield* sessionHere(state, sessionId);
+  const setTo = Option.isSome(here) ? yield* settledSettings(state, sessionId) : Option.none();
   if (Option.isNone(setTo)) {
     return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
   }
@@ -130,11 +143,15 @@ const handAnswer = Effect.fnUntraced(function* (
     answer,
   );
   stream.answered.add(itemId);
+  const { permissionMode } = setTo.value;
+  if (approvesInAnotherMode(found, answer, permissionMode, stream)) {
+    yield* stream.turn.started.runsIn(null);
+  }
   yield* Queue.offer(stream.inputs, {
     _tag: "AnswerRequest",
     request: itemId,
     answer: tidiedAnswer(answer),
-    permissionMode: setTo.value.permissionMode,
+    permissionMode,
   });
 });
 

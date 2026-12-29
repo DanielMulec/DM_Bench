@@ -12,7 +12,8 @@ import type {
 } from "../harness-contract.ts";
 import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
-import type { PermissionMode, SessionId, SessionItemId } from "../shapes.ts";
+import type { SessionId, SessionItemId } from "../shapes.ts";
+import { approvesPlan } from "../turn-items.ts";
 import type { StartedTurn } from "../turns.ts";
 import { handedToTheAdapter, provablyUnread, reportedUnread } from "./hand-over.ts";
 import {
@@ -50,8 +51,6 @@ const stoppedBeforeTheHarness: HarnessReport = {
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
 export interface StreamTurn {
   readonly started: StartedTurn;
-  /** The Permission Mode it started in, as saved with it. */
-  readonly permissionMode: PermissionMode;
   /**
    * Whether the user's stop was handed to the Turn, after which it takes no answer, apart from
    * one to a Harness Request of a Background Task's subagent.
@@ -189,6 +188,11 @@ export interface StreamRun {
    * permit of `taking`.
    */
   readonly handOver: (turn: StreamTurn, start: HandedStart) => Effect.Effect<boolean>;
+  /**
+   * Turns the Session's Plan off once the Harness reported a plan approval closed with the user's
+   * Approve. Run under the permit of `taking`.
+   */
+  readonly planApproved: Effect.Effect<void>;
 }
 
 /**
@@ -287,10 +291,14 @@ export const runStream = (
               );
         }),
       );
+    const planOffIfApproved = (report: HarnessReport) =>
+      report._tag === "ItemReported" && approvesPlan(report) ? run.planApproved : Effect.void;
     const takeOfTurn = (
       report: Exclude<
         HarnessReport,
-        DeclarationReport | NameAnswer | { readonly _tag: "ConversationNamed" | "MessageNeverRead" }
+        | DeclarationReport
+        | NameAnswer
+        | { readonly _tag: "ConversationNamed" | "MessageNeverRead" | "PermissionModeTaken" }
       >,
     ): Effect.Effect<void> => {
       const { turn } = stream;
@@ -315,7 +323,7 @@ export const runStream = (
               Effect.andThen(run.turnSaved),
             ),
           )
-        : Effect.andThen(taken, whileTaking(stamp));
+        : Effect.andThen(taken, whileTaking(Effect.andThen(stamp, planOffIfApproved(report))));
     };
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
@@ -330,7 +338,10 @@ export const runStream = (
             if (opensARequestOfAnEndedTask(stream, report, ofTask)) {
               return Effect.as(passedOver(report), Effect.void);
             }
-            return Effect.andThen(stamp, savedInTheTaskTurn(report, ofTask));
+            return Effect.andThen(
+              stamp,
+              Effect.tap(savedInTheTaskTurn(report, ofTask), () => planOffIfApproved(report)),
+            );
           }),
         ),
       );
@@ -365,6 +376,10 @@ export const runStream = (
           return run.declared(report);
         case "ConversationNamed":
           return run.named(report.name);
+        case "PermissionModeTaken":
+          return whileTaking(
+            Effect.suspend(() => stream.turn.started.runsIn(report.permissionMode)),
+          );
         case "MessageNeverRead":
           return whileTaking(
             Effect.sync(() => {

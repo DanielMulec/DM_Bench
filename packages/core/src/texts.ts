@@ -98,7 +98,7 @@ const english = {
   "session.refused.slashCommandWhileTurnRuns":
     "Not sent: a Slash Command is not sent into a running Turn. Send it when the Turn has ended.",
   "session.refused.permissionModeChanged":
-    "Not sent: the Permission Mode was changed while this Turn runs. Stop the Turn to apply it now, or pick the mode back to send into this Turn.",
+    "Not sent: this Turn is running in a different Permission Mode. Stop the Turn to apply the new one now, or pick the Turn's mode back to send into this Turn.",
   "session.refused.itemIdTaken": "Not sent: the Session already holds a message with this id.",
   "session.refused.imagesNotTaken": "Not sent: the Harness takes no images.",
   "session.refused.imageNotFound": "Not sent: the Host no longer has an image of the message.",

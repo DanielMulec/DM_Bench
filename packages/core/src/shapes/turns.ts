@@ -111,9 +111,9 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
     Schema.withConstructorDefault(Effect.succeed(null)),
   ),
   /**
-   * The Permission Mode the Turn started in: what the Session was set to as a message of the user's
-   * started it, or that of the Turn before it on its Harness for a Turn the Harness started by
-   * itself; null for a Turn saved before DM Bench kept it.
+   * The Permission Mode the Turn runs in: the Session's as a message of the user's started it, the
+   * one of the Turn before it on its Harness for a Turn the Harness started by itself, and the one
+   * the Harness took for an approved plan; null while it is not known, and for a Turn saved before.
    */
   permissionMode: Schema.NullOr(PermissionMode).pipe(
     Schema.withConstructorDefault(Effect.succeed(null)),

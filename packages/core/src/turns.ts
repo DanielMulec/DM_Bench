@@ -17,8 +17,10 @@ import type {
   TurnWrite,
 } from "./session-records/changes.ts";
 import { HarnessStarted, TurnSnapshots, TurnUsage } from "./shapes.ts";
+import { isTask, isUntakenBut, isWorkOfSubagentStartedBy, toolCallOfTask } from "./turn-items.ts";
 import type {
   ItemClosing,
+  PermissionMode,
   SessionId,
   SessionItemId,
   StopReason,
@@ -33,15 +35,7 @@ export interface TurnToRecord {
   readonly conversation: ConversationWrite;
   /** The message the Turn started with, as saved; null for a Turn the Harness started. */
   readonly message: ItemWrite | null;
-  /** What follows once the Harness reports a plan approval closed with the user's Approve. */
-  readonly planApproved: Effect.Effect<void>;
 }
-
-const approvesPlan = (report: ItemReported): boolean =>
-  report.closing === "completed" &&
-  report.content._tag === "HarnessRequest" &&
-  report.content.request._tag === "PlanApproval" &&
-  report.content.request.answer?._tag === "Approve";
 
 interface TurnEnding {
   readonly reason: TurnEndReason;
@@ -72,7 +66,8 @@ const usageOfBothEnds = (before: TurnUsage | null, after: TurnUsage | null): Tur
 export type MessageTaking =
   | { readonly _tag: "saved"; readonly firstTitle: string | null }
   | { readonly _tag: "turnEnded" }
-  | { readonly _tag: "requestOpen" };
+  | { readonly _tag: "requestOpen" }
+  | { readonly _tag: "permissionModeChanged" };
 
 /** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
@@ -98,11 +93,18 @@ export interface StartedTurn {
    */
   readonly afterTheHarness: (reported: Exit.Exit<void>) => Effect.Effect<void>;
   /**
-   * Saves a further message of the user's open in the Turn, after what it reported before, unless
-   * it has ended or a Harness Request of it waits. A saved one holds a completed end up until the
-   * Harness took it, then closes as completed, or as interrupted when the Turn ended first.
+   * Saves a further message of the user's open in the Turn unless it has ended, a Harness Request of
+   * it waits, or it runs in another mode than `permissionMode`. A saved one holds a completed end up
+   * until the Harness took it, then closes as completed, or as interrupted if the Turn ended first.
    */
-  readonly saveMessage: (message: ItemWrite) => Effect.Effect<MessageTaking, ItemIdTaken>;
+  readonly saveMessage: (
+    message: ItemWrite,
+    permissionMode: PermissionMode,
+  ) => Effect.Effect<MessageTaking, ItemIdTaken>;
+  /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
+  readonly permissionMode: () => PermissionMode | null;
+  /** Saves the Permission Mode the Turn runs in from now on, or null while it is not known. */
+  readonly runsIn: (permissionMode: PermissionMode | null) => Effect.Effect<void>;
   /**
    * Hands the Turn the Host's stop with `handTheStop`, in one step with the check that its end is
    * not saved yet. The interrupted end that follows is no end of the Turn's: what the Harness
@@ -133,33 +135,6 @@ export interface StartedTurn {
    */
   readonly captureAfter: Effect.Effect<void>;
 }
-
-const isUntakenBut = (kept: ReadonlySet<SessionItemId>) => (item: ItemWrite) =>
-  item.content._tag === "UserMessage" && item.closing === null && !kept.has(item.id);
-
-const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
-
-const toolCallOfTask = (item: ItemWrite): SessionItemId | null =>
-  item.content._tag === "BackgroundTask" ? item.content.toolCall : null;
-
-const isWorkOfSubagentStartedBy = (
-  calls: ReadonlySet<SessionItemId>,
-  item: ItemWrite,
-  items: ReadonlyMap<SessionItemId, ItemWrite>,
-): boolean => {
-  const passed = new Set<SessionItemId>();
-  for (let subagent = item.subagent; subagent !== null;) {
-    if (calls.has(subagent.id)) {
-      return true;
-    }
-    if (passed.has(subagent.id)) {
-      return false;
-    }
-    passed.add(subagent.id);
-    subagent = items.get(subagent.id)?.subagent ?? null;
-  }
-  return false;
-};
 
 /** Starts recording a Turn, from the moment its message is saved. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
@@ -283,7 +258,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       (item) => item.content._tag === "HarnessRequest" && item.closing === null,
     );
 
-  const saveMessage = (message: ItemWrite): Effect.Effect<MessageTaking, ItemIdTaken> =>
+  const saveMessage = (
+    message: ItemWrite,
+    permissionMode: PermissionMode,
+  ): Effect.Effect<MessageTaking, ItemIdTaken> =>
     saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
@@ -292,6 +270,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           }
           if (requestOpen()) {
             return Effect.succeed<MessageTaking>({ _tag: "requestOpen" });
+          }
+          if (turn.permissionMode !== permissionMode) {
+            return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });
           }
           return saveChanged.pipe(
             Effect.andThen(records.save(run.sessionId, { newItems: [message] })),
@@ -333,8 +314,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     if (report.closing !== null && toolCallOfTask(item) !== null) {
       return closedWithItsSubagent(item);
     }
-    const saved = Effect.andThen(change(item), save);
-    return approvesPlan(report) ? Effect.andThen(saved, run.planApproved) : saved;
+    return Effect.andThen(change(item), save);
   };
 
   const openedBy = (task: SessionItemId) =>
@@ -419,6 +399,18 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       }),
     );
 
+  const runsIn = (permissionMode: PermissionMode | null) =>
+    saving.withPermit(
+      Effect.suspend(() => {
+        if (turn.permissionMode === permissionMode) {
+          return Effect.void;
+        }
+        turn = { ...turn, permissionMode };
+        turnChanged = true;
+        return saveChanged;
+      }),
+    );
+
   const closeUntaken = (kept: ReadonlySet<SessionItemId>) =>
     saving.withPermit(
       Effect.andThen(
@@ -482,6 +474,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     conversation: () => conversation,
     afterTheHarness,
     saveMessage,
+    permissionMode: () => turn.permissionMode,
+    runsIn,
     stopForHost,
     closeTasks,
     captureBefore,

@@ -4,6 +4,7 @@ import type {
   PermissionMode,
   SettingsChange,
   SettingsOfSession,
+  Turn,
 } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { ArrowUpIcon, SquareIcon } from "@dm-bench/ui/icons";
@@ -102,16 +103,18 @@ const AboveTheBox = ({
 
 const nextMessageModeOf = (
   settings: SettingsOfSession | undefined,
-  turnMode: PermissionMode | null,
+  openTurn: Pick<Turn, "permissionMode"> | undefined,
 ): PermissionMode | null =>
-  settings === undefined || turnMode === null || turnMode === settings.settings.permissionMode
+  settings === undefined ||
+  openTurn === undefined ||
+  openTurn.permissionMode === settings.settings.permissionMode
     ? null
     : settings.settings.permissionMode;
 
 /**
  * The message box. Send is disabled while nothing is written or attached, until `imagesReady`,
  * while `held` and while `settling`. What the Session is set to can be changed at any time; a
- * Permission Mode picked while a Turn runs that started in another says so above the box.
+ * Permission Mode another than the running Turn runs in says so above the box.
  */
 export const MessageBox = ({
   alert,
@@ -134,7 +137,7 @@ export const MessageBox = ({
   running,
   settings,
   settling,
-  turnMode,
+  openTurn,
 }: {
   /** What stands first above the box, such as why the last request failed. */
   readonly alert: ReactNode;
@@ -165,8 +168,8 @@ export const MessageBox = ({
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
   readonly settling: boolean;
-  /** The Permission Mode the running Turn started in, or null while none runs. */
-  readonly turnMode: PermissionMode | null;
+  /** The Turn that runs, whose Permission Mode is null while it is not known. */
+  readonly openTurn: Pick<Turn, "permissionMode"> | undefined;
 }) => {
   const empty = draft.trim().length === 0 && attached.length === 0;
   const controls = settings === undefined ? undefined : { shown: settings, onChange: onSettings };
@@ -177,7 +180,7 @@ export const MessageBox = ({
       {alert}
       <AboveTheBox
         heldBack={heldBack}
-        nextMessageMode={nextMessageModeOf(settings, turnMode)}
+        nextMessageMode={nextMessageModeOf(settings, openTurn)}
         said={held}
         notices={notices}
       />

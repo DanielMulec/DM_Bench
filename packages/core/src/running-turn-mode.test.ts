@@ -1,0 +1,114 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Queue } from "effect";
+import { randomUUID } from "node:crypto";
+
+import type { HostClient } from "./client/connection.ts";
+import { Approve, SessionItemId } from "./shapes.ts";
+import type { SessionId, WholeSession } from "./shapes.ts";
+import {
+  hostWith,
+  connect,
+  newSession,
+  planRequestId,
+  presentsAPlan,
+  send,
+  untilEnded,
+  untilTurns,
+  warmAdapterFixture,
+  wholeOf,
+  worksOn,
+} from "./test-support/warm-streams.ts";
+
+const turnRuns = (whole: WholeSession) => whole.turns.some((turn) => turn.end === null);
+
+const until = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  holds: (whole: WholeSession) => boolean,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole = yield* wholeOf(client, sessionId);
+    if (holds(whole)) {
+      return whole;
+    }
+  }
+  return assert.fail("The Session did not come to the state awaited.");
+});
+
+const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
+  Effect.map(
+    Effect.flip(client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text })),
+    (refused) => (refused._tag === "SendRefused" ? refused.reason : refused._tag),
+  );
+
+describe("the Permission Mode a running Turn runs in, at the Host's connection", () => {
+  it.effect(
+    "after a plan approved in a Permission Mode picked during its Turn, a message in that mode is taken into the Turn, the mode picked back is refused, and a Turn the Harness then starts runs in the approved mode",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, presentsAPlan);
+        yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === planRequestId && item.closing === null),
+        );
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        yield* client.AnswerRequest({ sessionId, itemId: planRequestId, answer: new Approve({}) });
+        const approved = yield* until(
+          client,
+          sessionId,
+          (whole) => whole.turns[0]?.permissionMode === "askForApproval",
+        );
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        const pickedBack = yield* refusalOf(client, sessionId, "Into the Turn, under Full access.");
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const taken = yield* send(client, sessionId, "Into the Turn, asking first.");
+        const first = yield* untilEnded(client, sessionId, 1);
+        yield* Queue.offer(fixture.control, "startsATurn");
+        yield* untilTurns(client, sessionId, 2);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.isTrue(turnRuns(approved));
+        assert.strictEqual(pickedBack, "permissionModeChanged");
+        assert.strictEqual(
+          first.items.find((item) => item.id === taken)?.turnId,
+          first.turns[0]?.id,
+        );
+        assert.isNotNull(whole.turns[1]?.harnessStarted ?? null);
+        assert.strictEqual(whole.turns[1]?.permissionMode, "askForApproval");
+        assert.strictEqual(fixture.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a message after the Turn ended with its stream, while another Permission Mode was picked, starts a new Turn in that mode",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const client = yield* connect(yield* hostWith(fixture));
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOn);
+        const running = yield* wholeOf(client, sessionId);
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        yield* Queue.offer(fixture.control, "ends");
+        const ended = yield* untilEnded(client, sessionId, 1);
+        const itemId = yield* send(client, sessionId, "After the end.");
+        const whole = yield* untilEnded(client, sessionId, 2);
+
+        assert.isTrue(turnRuns(running));
+        assert.strictEqual(ended.turns[0]?.end?.reason, "failed");
+        assert.strictEqual(
+          whole.items.find((item) => item.id === itemId)?.turnId,
+          whole.turns[1]?.id,
+        );
+        assert.deepStrictEqual(
+          whole.turns.map((turn) => turn.permissionMode),
+          ["fullAccess", "askForApproval"],
+        );
+        assert.strictEqual(fixture.seen.opened, 2);
+      }),
+  );
+});

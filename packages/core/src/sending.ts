@@ -223,31 +223,35 @@ export class Sending extends Context.Service<
             "The Turn in the Session is being stopped; a message can be sent when it has ended.",
           );
         }
-        // Refused as T3 Code refuses a message with another mode into an active turn (#94,
-        // `references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6011-6040`).
         const { permissionMode } = yield* settingsForTurn(state, message.sessionId);
-        if (permissionMode !== last.permissionMode) {
-          return yield* refuse(
-            "permissionModeChanged",
-            `The Session's Permission Mode is ${permissionMode} and its running Turn started in ${last.permissionMode}; a message can be sent into the Turn once the mode is picked back, or after the Turn has ended.`,
-          );
-        }
         const taking = yield* last.started
-          .saveMessage({
-            id: message.itemId,
-            rawId: null,
-            turnId: last.started.id,
-            closing: null,
-            subagent: null,
-            content: new UserMessage({
-              text: message.text,
-              sentBy: windowAccess,
-              images: storedOf(named),
-            }),
-          })
+          .saveMessage(
+            {
+              id: message.itemId,
+              rawId: null,
+              turnId: last.started.id,
+              closing: null,
+              subagent: null,
+              content: new UserMessage({
+                text: message.text,
+                sentBy: windowAccess,
+                images: storedOf(named),
+              }),
+            },
+            permissionMode,
+          )
           .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
         if (taking._tag === "requestOpen") {
           return yield* refuseRequestOpen;
+        }
+        // #88 takes T3 Code's refusal of a change of the mode while a turn is active
+        // (`references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6011-6040`) as the
+        // refusal of a message into a Turn that runs in another Permission Mode than the Session's.
+        if (taking._tag === "permissionModeChanged") {
+          return yield* refuse(
+            "permissionModeChanged",
+            `The Session's Permission Mode is ${permissionMode} and its running Turn runs in ${last.started.permissionMode() ?? "a mode not known yet"}; a message can be sent into the Turn once the modes are the same, or after the Turn has ended.`,
+          );
         }
         if (taking._tag === "saved") {
           yield* Queue.offer(stream.inputs, {

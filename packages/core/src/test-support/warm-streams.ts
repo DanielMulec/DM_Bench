@@ -32,12 +32,14 @@ import type { RunningHost } from "../host.ts";
 import {
   Allow,
   AnswerText,
+  Approve,
   BackgroundTask,
   HarnessOption,
   HarnessRequest,
   modelOption,
   OptionValue,
   Permission,
+  PlanApproval,
   SessionItemId,
 } from "../shapes.ts";
 import type { SessionId, TurnEndReason, WholeSession } from "../shapes.ts";
@@ -66,6 +68,11 @@ export const neverRead = "Never read.";
 export const neverReadAtTheGate = "Never read, at the gate.";
 /** Never read by any stream, also as the message a stream opens with. */
 export const neverReadAnywhere = "Never read anywhere.";
+/**
+ * Its Turn presents a plan and runs on; an Approve has the Harness take the answer's Permission
+ * Mode and close the plan approved, and the Turn runs on.
+ */
+export const presentsAPlan = "Present a plan.";
 
 export const conversation = "the-conversation";
 
@@ -102,6 +109,22 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
 const agentCall = SessionItemId.make("2c4e6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d");
 const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
 export const requestId = SessionItemId.make("5b0c1e7a-3f4d-4e2a-9c8b-7a6d5e4f3a2b");
+export const planRequestId = SessionItemId.make("8e1d3c5b-7a9f-4b2e-9d4c-6f8a0b2c4e6d");
+
+const planRequest = (answer: Approve | null): HarnessReport => ({
+  _tag: "ItemReported",
+  id: planRequestId,
+  rawId: null,
+  subagent: null,
+  content: new HarnessRequest({
+    request: new PlanApproval({
+      plan: "Write the file.",
+      toolCall: SessionItemId.make("0f2e4d6c-8b1a-4c3e-a5d7-9e1f3b5c7d9e"),
+      answer,
+    }),
+  }),
+  closing: answer === null ? null : "completed",
+});
 
 const backgroundTask = (closing: "completed" | null): HarnessReport => ({
   _tag: "ItemReported",
@@ -173,6 +196,8 @@ const stepOf = (message: TurnStart["message"]): Step => {
         ],
         ends: false,
       };
+    case presentsAPlan:
+      return { reports: [taken(message.id), planRequest(null)], ends: false };
     case holdsOn:
       return { reports: [held(true), ...answered(message)], ends: false };
     case letsGo:
@@ -187,6 +212,17 @@ const stepOf = (message: TurnStart["message"]): Step => {
       return { reports: answered(message), ends: false };
   }
 };
+
+const answeredStep = (input: Extract<StreamInput, { readonly _tag: "AnswerRequest" }>): Step =>
+  input.request === planRequestId
+    ? {
+        reports: [
+          { _tag: "PermissionModeTaken", permissionMode: input.permissionMode },
+          planRequest(new Approve({})),
+        ],
+        ends: false,
+      }
+    : { reports: [subagentsRequest(new Allow({})), backgroundTask("completed")], ends: false };
 
 /** What the test has the stand-in do by itself: start a Turn, end it, or end its stream. */
 type Controlled = "startsATurn" | "endsItsTurn" | "ends";
@@ -256,10 +292,7 @@ export const warmAdapterFixture = (
         });
       }
       case "AnswerRequest":
-        return Effect.succeed({
-          reports: [subagentsRequest(new Allow({})), backgroundTask("completed")],
-          ends: false,
-        });
+        return Effect.succeed(answeredStep(input));
       default:
         return Effect.succeed({ reports: [], ends: false });
     }

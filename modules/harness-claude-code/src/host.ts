@@ -219,9 +219,17 @@ const reportsOf = (
               case "AnswerRequest": {
                 const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
                 if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
-                  const answerInPermissionMode = Effect.andThen(
-                    goOnInPermissionMode(started, input),
-                    answer,
+                  const answerInPermissionMode = tookTheApprovedMode(started, input).pipe(
+                    Effect.tap((taken) =>
+                      taken
+                        ? Effect.sync(() =>
+                            report([
+                              { _tag: "PermissionModeTaken", permissionMode: input.permissionMode },
+                            ]),
+                          )
+                        : Effect.void,
+                    ),
+                    Effect.andThen(answer),
                   );
                   return Effect.forkScoped(answerInPermissionMode).pipe(Effect.asVoid);
                 }
@@ -304,22 +312,28 @@ const stopTaskWithinTheLimit = (
 
 // After the limit, or on a refusal, an approved plan is allowed all the same, in the mode Claude
 // Code leaves its plan mode for, which asks at least as much as the Session's (#46).
-const goOnInPermissionMode = (
+const tookTheApprovedMode = (
   started: Deferred.Deferred<StartedQuery>,
   approved: { readonly permissionMode: PermissionMode },
-): Effect.Effect<void> =>
+): Effect.Effect<boolean> =>
   setWithinTheLimit(started, (running) =>
     running.setPermissionMode(claudeCodeMode(approved.permissionMode)),
   ).pipe(
     Effect.flatMap((set) =>
       Option.isSome(set)
-        ? Effect.void
-        : Effect.logWarning("Claude Code did not set the mode for the approved plan in time."),
+        ? Effect.succeed(true)
+        : Effect.as(
+            Effect.logWarning("Claude Code did not set the mode for the approved plan in time."),
+            false,
+          ),
     ),
     Effect.catch((error) =>
-      Effect.logWarning(
-        "Claude Code did not take the Permission Mode for the approved plan.",
-        error.message,
+      Effect.as(
+        Effect.logWarning(
+          "Claude Code did not take the Permission Mode for the approved plan.",
+          error.message,
+        ),
+        false,
       ),
     ),
   );

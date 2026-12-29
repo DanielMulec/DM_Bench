@@ -95,14 +95,12 @@ const recordTurn = (
       turn,
       conversation,
       message,
-      planApproved: planOffOnceApproved(state, sessionId),
     }).pipe(
       Effect.provideService(SessionRecords, state.records),
       Effect.provideService(Snapshots, state.snapshots),
     ),
     (started): StreamTurn => ({
       started,
-      permissionMode: turn.permissionMode,
       stopping: false,
       stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
@@ -131,7 +129,7 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
     snapshots: null,
     changes: null,
     harnessStarted: new HarnessStarted({ task }),
-    permissionMode: stream.turn.permissionMode,
+    permissionMode: stream.turn.started.permissionMode(),
   };
   yield* state.records.save(sessionId, { turns: [turn] }).pipe(Effect.orDie);
   return yield* recordTurn(state, sessionId, folder, turn, conversation, null);
@@ -213,6 +211,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     turnSaved: keepNamedAhead(state, stream, sessionId),
     hostStops: () => state.hostStops,
     handOver: (turn, handed) => handOverOnce(state, stream, turn, handed, place),
+    planApproved: Effect.uninterruptible(planOffOnceApproved(state, sessionId)),
   });
   const nameAfterStream = taking.withPermit(
     Effect.suspend(() => {

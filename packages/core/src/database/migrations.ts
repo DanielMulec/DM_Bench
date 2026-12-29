@@ -321,7 +321,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
-  /** `permission_mode`: the Permission Mode a Turn started in; null for a Turn saved before. */
+  /** `permission_mode`: the Permission Mode a Turn runs in; null while unknown or saved before. */
   {
     id: 20,
     name: "permission-modes-of-turns",

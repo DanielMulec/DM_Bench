@@ -1,0 +1,37 @@
+import type { ItemReported } from "./harness-contract.ts";
+import type { ItemWrite } from "./session-records/changes.ts";
+import type { SessionItemId } from "./shapes.ts";
+
+/** Whether the Harness reports a plan approval closed with the user's Approve. */
+export const approvesPlan = (report: ItemReported): boolean =>
+  report.closing === "completed" &&
+  report.content._tag === "HarnessRequest" &&
+  report.content.request._tag === "PlanApproval" &&
+  report.content.request.answer?._tag === "Approve";
+
+export const isUntakenBut = (kept: ReadonlySet<SessionItemId>) => (item: ItemWrite) =>
+  item.content._tag === "UserMessage" && item.closing === null && !kept.has(item.id);
+
+export const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
+
+export const toolCallOfTask = (item: ItemWrite): SessionItemId | null =>
+  item.content._tag === "BackgroundTask" ? item.content.toolCall : null;
+
+export const isWorkOfSubagentStartedBy = (
+  calls: ReadonlySet<SessionItemId>,
+  item: ItemWrite,
+  items: ReadonlyMap<SessionItemId, ItemWrite>,
+): boolean => {
+  const passed = new Set<SessionItemId>();
+  for (let subagent = item.subagent; subagent !== null;) {
+    if (calls.has(subagent.id)) {
+      return true;
+    }
+    if (passed.has(subagent.id)) {
+      return false;
+    }
+    passed.add(subagent.id);
+    subagent = items.get(subagent.id)?.subagent ?? null;
+  }
+  return false;
+};

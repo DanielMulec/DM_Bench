@@ -3,7 +3,7 @@ import type { HeldRecord, HostClient, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type {
   AnswerRefusal,
-  PermissionMode,
+  Turn,
   TurnId,
   RequestAnswer,
   SendRefusal,
@@ -63,9 +63,9 @@ export const turnRunning = (
 ): boolean =>
   unsaved(record, pending).length > 0 || (record?.turns ?? []).some((turn) => turn.end === null);
 
-/** The Permission Mode the running Turn started in, or null while no Turn runs or none was kept. */
-export const turnPermissionMode = (record: HeldRecord | undefined): PermissionMode | null =>
-  (record?.turns ?? []).findLast((turn) => turn.end === null)?.permissionMode ?? null;
+/** The Turn that runs in the Session as the session view holds it, if one does. */
+export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
+  (record?.turns ?? []).findLast((turn) => turn.end === null);
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 

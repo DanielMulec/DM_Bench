@@ -1,16 +1,20 @@
 import { Approve, modelOption, SessionItemId, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type {
+  PermissionMode,
   SessionId,
+  SessionSettings,
   SettingsChange,
   SettingsOfSession,
   WholeSession,
 } from "@dm-bench/core/shapes";
 import type { HostClient } from "@dm-bench/core/client";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Queue, Stream } from "effect";
+import { Deferred, Effect, Fiber, Queue, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
-import { recordedMessages } from "./recordings.ts";
+import { AgentSdkFailed } from "./agent-sdk.ts";
+import type { AgentSdk } from "./host.ts";
+import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import {
@@ -54,17 +58,54 @@ const toldTo = Effect.fnUntraced(function* (client: HostClient, sessionId: Sessi
   return told;
 });
 
-/** Takes what the Client is told until it is told that Permission Mode. */
-const toldMode = Effect.fnUntraced(function* (
+/** Takes what the Client is told until what it is told holds. */
+const toldUntil = Effect.fnUntraced(function* (
   told: Queue.Queue<SettingsOfSession>,
-  permissionMode: string,
+  holds: (settings: SessionSettings) => boolean,
 ) {
   for (;;) {
-    const settings = yield* Queue.take(told);
-    if (settings.settings.permissionMode === permissionMode) {
+    const { settings } = yield* Queue.take(told);
+    if (holds(settings)) {
       return settings;
     }
   }
+});
+
+const toldMode = (told: Queue.Queue<SettingsOfSession>, permissionMode: PermissionMode) =>
+  toldUntil(told, (settings) => settings.permissionMode === permissionMode);
+
+/** Plays `plan-approved-accept-edits` up to its plan approval, the Session on Ask for approval. */
+const planWaiting = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+  yield* send(client, sessionId, planned);
+  const waiting = yield* playUntil(client, sessionId, (whole) =>
+    whole.items.some((item) => item.content._tag === "HarnessRequest" && item.closing === null),
+  );
+  const request = waiting.items.find((item) => item.content._tag === "HarnessRequest");
+  assert.isDefined(request);
+  return { waiting, request };
+});
+
+const refusalOf = (refused: { readonly _tag: string; readonly message: string }) =>
+  "reason" in refused && typeof refused.reason === "string" ? refused.reason : refused._tag;
+
+/**
+ * The recording's query, on which Claude Code refuses `bypassPermissions`, as a process started
+ * without the option that permits it does; the recorded mode change is made in its place.
+ */
+const refusingBypass = (sdk: AgentSdk): AgentSdk => ({
+  ...sdk,
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => ({
+      ...running,
+      setPermissionMode: (mode) =>
+        mode === "bypassPermissions"
+          ? Effect.andThen(
+              running.setPermissionMode("acceptEdits"),
+              Effect.fail(new AgentSdkFailed({ message: "Cannot set permission mode." })),
+            )
+          : running.setPermissionMode(mode),
+    })),
 });
 
 const sendRefused = (client: HostClient, sessionId: SessionId, text: string) =>
@@ -118,7 +159,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         const whole = yield* playUntil(client, sessionId, turnsEnded(1));
 
         assert.strictEqual(running.turns[0]?.permissionMode, "fullAccess");
-        assert.strictEqual(toldWhileRunning.settings.permissionMode, "askForApproval");
+        assert.strictEqual(toldWhileRunning.permissionMode, "askForApproval");
         assert.strictEqual(
           refused._tag === "SendRefused" ? refused.reason : refused._tag,
           "permissionModeChanged",
@@ -126,7 +167,7 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         assert.include(refused.message, "askForApproval");
         assert.isTrue(turnRuns(afterTheRefusal));
         assert.isUndefined(afterTheRefusal.items.find((item) => item.id === itemId));
-        assert.strictEqual(toldBack.settings.permissionMode, "fullAccess");
+        assert.strictEqual(toldBack.permissionMode, "fullAccess");
         assert.strictEqual(
           whole.items.find((item) => item.id === taken)?.turnId,
           whole.turns[0]?.id,
@@ -147,21 +188,34 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
       () =>
         Effect.gen(function* () {
           const played = noting(messageIntoTurn);
-          const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
+          const host = yield* hostOn(yield* throwawayDataFolder, played.sdk);
+          const client = yield* connect(host);
+          const other = yield* connect(host);
           const sessionId = yield* startSession(client, messageIntoTurn);
           yield* untilDeclared(client, sessionId);
+          const told = yield* toldTo(other, sessionId);
           yield* send(client, sessionId, startsTheTool);
           yield* playUntil(client, sessionId, toolRunning);
 
           yield* client.ChangeSessionSettings({ sessionId, ...change });
+          const expected = { plan: change.plan ?? false, picks: change.picks ?? {} };
+          const toldWhileRunning = yield* toldUntil(
+            told,
+            (settings) =>
+              settings.plan === expected.plan &&
+              JSON.stringify(settings.picks) === JSON.stringify(expected.picks),
+          );
+          const running = yield* wholeOf(client, sessionId);
           const saved = (yield* settingsOf(client, sessionId)).settings;
           const taken = yield* send(client, sessionId, intoTheTurn);
           const whole = yield* playUntil(client, sessionId, turnsEnded(1));
 
+          assert.isTrue(turnRuns(running));
           assert.deepStrictEqual(
-            { plan: saved.plan, picks: saved.picks },
-            { plan: change.plan ?? false, picks: change.picks ?? {} },
+            { plan: toldWhileRunning.plan, picks: toldWhileRunning.picks },
+            expected,
           );
+          assert.deepStrictEqual({ plan: saved.plan, picks: saved.picks }, expected);
           assert.strictEqual(
             whole.items.find((item) => item.id === taken)?.turnId,
             whole.turns[0]?.id,
@@ -298,38 +352,116 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "a plan approved after the Permission Mode was changed during its Turn goes on in the new Permission Mode, and Plan turns off",
+    "a plan approved after the Permission Mode was changed during its Turn goes on in the new Permission Mode: until Claude Code took it the Turn's mode is not known, then it is the new one, and a message after the old one was picked back is refused; Plan turns off",
     () =>
       Effect.gen(function* () {
-        const played = noting(planApprovedAcceptEdits);
+        const modeTaken = yield* Deferred.make<void>();
+        const played = noting(planApprovedAcceptEdits, {}, Deferred.await(modeTaken));
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
         const sessionId = yield* startSession(client, planApprovedAcceptEdits);
-        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
-        yield* send(client, sessionId, planned);
-        const waiting = yield* playUntil(client, sessionId, (whole) =>
-          whole.items.some(
-            (item) => item.content._tag === "HarnessRequest" && item.closing === null,
-          ),
-        );
-        const request = waiting.items.find((item) => item.content._tag === "HarnessRequest");
+        const { request, waiting } = yield* planWaiting(client, sessionId);
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "acceptEdits" });
-        yield* client.AnswerRequest({
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
+        yield* playUntil(client, sessionId, () => played.modesSet.length === 1);
+        const whileSetting = yield* wholeOf(client, sessionId);
+        yield* Deferred.succeed(modeTaken, undefined);
+        const taken = yield* playUntil(
+          client,
           sessionId,
-          itemId: request?.id ?? SessionItemId.make(randomUUID()),
-          answer: new Approve({}),
-        });
+          (whole) => whole.turns[0]?.permissionMode === "acceptEdits",
+        );
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const { refused: pickedBack } = yield* sendRefused(client, sessionId, "Go on.");
         const whole = yield* playUntil(client, sessionId, turnsEnded(1));
         const after = (yield* settingsOf(client, sessionId)).settings;
 
         assert.strictEqual(waiting.turns[0]?.permissionMode, "askForApproval");
+        assert.isTrue(turnRuns(whileSetting));
+        assert.isNull(whileSetting.turns[0]?.permissionMode);
+        assert.isTrue(turnRuns(taken));
+        assert.strictEqual(refusalOf(pickedBack), "permissionModeChanged");
         assert.deepStrictEqual(played.modesSet, ["acceptEdits"]);
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(whole.turns[0]?.permissionMode, "acceptEdits");
         assert.strictEqual(
           whole.items.filter((item) => item.content._tag === "HarnessRequest").length,
           1,
         );
-        assert.deepStrictEqual([after.permissionMode, after.plan], ["acceptEdits", false]);
+        assert.deepStrictEqual([after.permissionMode, after.plan], ["askForApproval", false]);
+      }),
+  );
+
+  it.effect(
+    "a plan approved after Full access was picked during its Turn, which Claude Code's process refuses, leaves the Turn's mode not known: a message under Full access is refused, and the plan goes on",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connect(
+          yield* hostOn(
+            yield* throwawayDataFolder,
+            refusingBypass(replayRecording(planApprovedAcceptEdits)),
+          ),
+        );
+        const sessionId = yield* startSession(client, planApprovedAcceptEdits);
+        const { request } = yield* planWaiting(client, sessionId);
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
+        const approved = yield* playUntil(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === request.id && item.closing === "completed"),
+        );
+        const { itemId, refused } = yield* sendRefused(client, sessionId, "Go on.");
+        const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+        const after = (yield* settingsOf(client, sessionId)).settings;
+
+        assert.isTrue(turnRuns(approved));
+        assert.isNull(approved.turns[0]?.permissionMode);
+        assert.strictEqual(refusalOf(refused), "permissionModeChanged");
+        assert.isUndefined(whole.items.find((item) => item.id === itemId));
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.isNull(whole.turns[0]?.permissionMode);
+        assert.deepStrictEqual([after.permissionMode, after.plan], ["fullAccess", false]);
+      }),
+  );
+
+  it.effect(
+    "a pick made while a plan is approved, by another Client, is kept beside Plan turned off",
+    () =>
+      Effect.gen(function* () {
+        const modeTaken = yield* Deferred.make<void>();
+        const played = noting(planApprovedAcceptEdits, {}, Deferred.await(modeTaken));
+        const host = yield* hostOn(yield* throwawayDataFolder, played.sdk);
+        const client = yield* connect(host);
+        const other = yield* connect(host);
+        const sessionId = yield* startSession(client, planApprovedAcceptEdits);
+        yield* untilDeclared(client, sessionId);
+        const { request } = yield* planWaiting(client, sessionId);
+
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "acceptEdits" });
+        yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Approve({}) });
+        yield* playUntil(client, sessionId, () => played.modesSet.length === 1);
+        yield* other.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
+        const picking = yield* Effect.forkChild(
+          other.ChangeSessionSettings({ sessionId, picks: { [thinkingLevelOption]: "low" } }),
+        );
+        yield* Deferred.succeed(modeTaken, undefined);
+        yield* Fiber.join(picking);
+        const ended = yield* playUntil(client, sessionId, turnsEnded(1));
+        const after = (yield* settingsOf(client, sessionId)).settings;
+
+        assert.strictEqual(
+          ended.items.find((item) => item.id === request.id)?.closing,
+          "completed",
+        );
+        assert.strictEqual(ended.turns[0]?.end?.reason, "completed");
+        assert.deepStrictEqual(
+          { permissionMode: after.permissionMode, plan: after.plan, picks: after.picks },
+          {
+            permissionMode: "acceptEdits",
+            plan: false,
+            picks: { [modelOption]: "sonnet", [thinkingLevelOption]: "low" },
+          },
+        );
       }),
   );
 });

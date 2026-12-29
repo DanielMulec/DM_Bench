@@ -1897,23 +1897,28 @@ describe("the Permission Mode and Plan in the message box", () => {
     const { all, host, playUntil, sessionId, window } = await sessionInWindow();
     await sendIn(window, await commands.recordedMessage());
     await expect.element(stopButtonIn(window)).toBeVisible();
+    await expect
+      .poll(async () => (await savedSession(host, sessionId()))?.turns.map((turn) => turn.end))
+      .toEqual([null]);
     const lines = () => all("[data-next-message-mode]").map((shown) => shown.textContent);
+    const lineBeforeTheBox = () =>
+      (all("[data-next-message-mode]")[0]?.compareDocumentPosition(
+        all("textarea")[0] ?? document.body,
+      ) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING;
 
     await expect.element(planSwitchIn(window)).toBeEnabled();
     await planSwitchIn(window).click();
     await expect.element(planSwitchIn(window)).toBeChecked();
     await expect.poll(async () => (await settingsOfSession(host, sessionId()))?.plan).toBe(true);
-    expect(lines()).toEqual([]);
+    await expect.poll(lines).toEqual([]);
     await expect.element(permissionModeIn(window)).toBeEnabled();
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.acceptEdits"));
     await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("acceptEdits"));
     await expect.poll(lines).toEqual([nextMessageLine("acceptEdits")]);
-    expect((await settingsOfSession(host, sessionId()))?.permissionMode).toBe("acceptEdits");
-    const lineAt = all("[data-next-message-mode]")[0];
-    expect(
-      (lineAt?.compareDocumentPosition(all("textarea")[0] ?? document.body) ?? 0) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    await expect
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("acceptEdits");
+    await expect.poll(lineBeforeTheBox).toBeTruthy();
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
     await expect.poll(lines).toEqual([]);
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
@@ -2126,7 +2131,7 @@ describe("the Model and the thinking level in the message box", () => {
     await expect
       .poll(async () => (await settingsOfSession(host, sessionId()))?.picks)
       .toEqual({ model: "sonnet", thinkingLevel: "low" });
-    expect(all("[data-next-message-mode]")).toHaveLength(0);
+    await expect.poll(() => all("[data-next-message-mode]").length).toBe(0);
     const saved = await playUntil(turnEnded);
 
     expect(saved.turns[0]?.end?.reason).toBe("completed");
@@ -2213,33 +2218,39 @@ describe("a message sent into a running Turn", () => {
   });
 
   it("refuses a message sent into the Turn after another Permission Mode was picked, says why above the message box and keeps it in the box; once the mode is picked back, it is sent into the Turn", async () => {
-    const { host, playUntil, sessionId, window } = await sessionInWindow({
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
       recording: messageIntoTurn,
     });
     const [first = "", second = ""] = await commands.recordedMessages(messageIntoTurn);
     await sendIn(window, first);
-    await playUntil(toolRunning);
+    const running = await playUntil(toolRunning);
+    expect(userMessagesIn(running)).toHaveLength(1);
+    expect(running.turns.map((turn) => turn.end)).toEqual([null]);
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.askForApproval"));
+    await expect.element(window.getByText(nextMessageLine("askForApproval"))).toBeVisible();
     await expect
-      .element(
-        window.getByText(
-          text("session.permissionMode.nextMessage", {
-            mode: text("session.permissionMode.askForApproval"),
-          }),
-        ),
-      )
-      .toBeVisible();
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("askForApproval");
+    await messageBoxIn(window).fill(second);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
 
-    await sendIn(window, second);
+    await userEvent.keyboard("{Enter}");
 
     await expect
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.refused.permissionModeChanged"));
     await expect.element(messageBoxIn(window)).toHaveValue(second);
-    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
+      .toBe(1);
 
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect
+      .poll(async () => (await settingsOfSession(host, sessionId()))?.permissionMode)
+      .toBe("fullAccess");
+    await expect.poll(() => all("[data-next-message-mode]").length).toBe(0);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
     await userEvent.click(messageBoxIn(window));
     await userEvent.keyboard("{Enter}");
     await expect.element(messageBoxIn(window)).toHaveValue("");
