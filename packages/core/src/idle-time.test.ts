@@ -1,10 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Duration, Effect } from "effect";
+import { Deferred, Duration, Effect, Semaphore } from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { HostClient } from "./client/connection.ts";
 import { databaseFileName } from "./host.ts";
+import { sweepIdleStreams } from "./sending/idle-sweep.ts";
+import type { SendingState } from "./sending/state.ts";
+import { SessionId } from "./shapes.ts";
+import type { IdleTime } from "./shapes.ts";
 import {
   hostOfItsOwn,
   isOpen,
@@ -39,6 +45,78 @@ const onTheDatabase = (dataFolder: string, statement: string) =>
       db.close();
     }
   });
+
+/**
+ * Takes `table` away from the Host's database a minute after a Session's Turn ended, and back at
+ * 36 minutes: the stream is open at 35, past its 30 minutes, and at 39:59, and ended at 40.
+ */
+const idleWhileTableAway = (table: string) =>
+  Effect.gen(function* () {
+    const fixture = warmAdapterFixture();
+    const dataFolder = yield* throwawayDataFolder;
+    const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+    yield* toMinutes(0, 1);
+    yield* idleSession(client);
+
+    yield* toMinutes(1);
+    yield* onTheDatabase(dataFolder, `ALTER TABLE ${table} RENAME TO ${table}_away`);
+    yield* toMinutes(35);
+    const whileAway = yield* isOpen(client, fixture);
+    yield* toMinutes(36);
+    yield* onTheDatabase(dataFolder, `ALTER TABLE ${table}_away RENAME TO ${table}`);
+    yield* toMinutes(39, 59);
+    const beforeTheNextLook = yield* isOpen(client, fixture);
+    yield* toMinutes(40);
+    yield* untilSeen(client, () => fixture.seen.open === 0);
+
+    assert.isTrue(whileAway);
+    assert.isTrue(beforeTheNextLook);
+  });
+
+/** A stream whose Turn ended at the clock's start and that is open, as the sweep reads one. */
+const idleStreamAtTheStart = () =>
+  ({
+    phase: "open",
+    held: false,
+    lastWork: 0,
+    turn: { started: { ended: () => true, cutByHost: () => false } },
+    endNow: Deferred.makeUnsafe<void>(),
+  }) as const;
+
+/**
+ * Sweeps one idle stream up to the look at 15 minutes, with the idle time reading as `reads`
+ * gives, one by one, and 15 minutes after them; tells whether the sweep had the stream end.
+ */
+const sweptAtFifteen = (reads: ReadonlyArray<IdleTime>) =>
+  Effect.gen(function* () {
+    const stream = idleStreamAtTheStart();
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, quality/no-chained-type-assertions -- the sweep reads only these three fields and these fields of a stream
+    const state = {
+      streams: new Map([[SessionId.make(randomUUID()), stream]]),
+      taking: yield* Semaphore.make(1),
+      records: { hasOpenRequest: () => Effect.succeed(false) },
+    } as unknown as SendingState;
+    const left = [...reads];
+    const idleTime = Effect.sync((): IdleTime => (left.length === 0 ? 15 : (left.shift() ?? null)));
+    yield* Effect.forkChild(sweepIdleStreams(state, idleTime));
+    yield* TestClock.adjust("15 minutes");
+    return { ended: stream.phase !== "open", readsLeft: left.length };
+  });
+
+describe("the idle sweep's second read", () => {
+  it.effect(
+    "keeps a stream past its time when the idle time reads never right before its end, and ends it when it still reads its time",
+    () =>
+      Effect.gen(function* () {
+        // The looks at 5, 10 and 15 minutes read 15 at their start; the one at 15 reads again.
+        const turnedNever = yield* sweptAtFifteen([15, 15, 15, null]);
+        const stillFifteen = yield* sweptAtFifteen([15, 15, 15, 15]);
+
+        assert.deepStrictEqual(turnedNever, { ended: false, readsLeft: 0 });
+        assert.deepStrictEqual(stillFifteen, { ended: true, readsLeft: 0 });
+      }),
+  );
+});
 
 describe("the idle time", () => {
   it.effect(
@@ -157,57 +235,10 @@ describe("the idle time", () => {
 
   it.effect(
     "that cannot be read at a look ends no stream then, and the looks after it go on once it can be read again",
-    () =>
-      Effect.gen(function* () {
-        const fixture = warmAdapterFixture();
-        const dataFolder = yield* throwawayDataFolder;
-        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-        yield* toMinutes(0, 1);
-        yield* idleSession(client);
-
-        yield* toMinutes(1);
-        yield* onTheDatabase(
-          dataFolder,
-          "ALTER TABLE bench_settings RENAME TO bench_settings_away",
-        );
-        yield* toMinutes(35);
-        const whileUnreadable = yield* isOpen(client, fixture);
-        yield* toMinutes(36);
-        yield* onTheDatabase(
-          dataFolder,
-          "ALTER TABLE bench_settings_away RENAME TO bench_settings",
-        );
-        yield* toMinutes(39, 59);
-        const beforeTheNextLook = yield* isOpen(client, fixture);
-        yield* toMinutes(40);
-        yield* untilSeen(client, () => fixture.seen.open === 0);
-
-        assert.isTrue(whileUnreadable);
-        assert.isTrue(beforeTheNextLook);
-      }),
+    () => idleWhileTableAway("bench_settings"),
   );
 
   it.effect("a look that fails ends nothing, and the looks after it go on", () =>
-    Effect.gen(function* () {
-      const fixture = warmAdapterFixture();
-      const dataFolder = yield* throwawayDataFolder;
-      const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-      yield* toMinutes(0, 1);
-      yield* idleSession(client);
-
-      yield* toMinutes(1);
-      yield* onTheDatabase(dataFolder, "ALTER TABLE session_items RENAME TO session_items_away");
-      yield* toMinutes(35);
-      const whileFailing = yield* isOpen(client, fixture);
-      yield* toMinutes(36);
-      yield* onTheDatabase(dataFolder, "ALTER TABLE session_items_away RENAME TO session_items");
-      yield* toMinutes(39, 59);
-      const beforeTheNextLook = yield* isOpen(client, fixture);
-      yield* toMinutes(40);
-      yield* untilSeen(client, () => fixture.seen.open === 0);
-
-      assert.isTrue(whileFailing);
-      assert.isTrue(beforeTheNextLook);
-    }),
+    idleWhileTableAway("session_items"),
   );
 });

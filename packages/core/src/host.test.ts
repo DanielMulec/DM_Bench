@@ -1497,6 +1497,18 @@ const followBenchSettings = Effect.fnUntraced(function* (client: HostClient) {
   return follower;
 });
 
+/** Reads the follower into `told` until it was told `settings`, as when a new subscribe gets them. */
+const toldUntil = Effect.fnUntraced(function* (
+  follower: { readonly next: Effect.Effect<BenchSettings> },
+  settings: BenchSettings,
+  told: Array<BenchSettings> = [],
+) {
+  while (told.length === 0 || !Equal.equals(told.at(-1), settings)) {
+    told.push(yield* follower.next);
+  }
+  return told;
+});
+
 describe("DM Bench's own settings", () => {
   it.effect("has notifications on at first, on a new Data Folder", () =>
     Effect.gen(function* () {
@@ -1772,29 +1784,23 @@ describe("the idle time in DM Bench's own settings", () => {
           { concurrency: "unbounded" },
         );
         const last = yield* benchSettingsOf(yield* connected(host));
-        // Each follower is read until it is told the settings a new subscribe gets.
-        const told = yield* Effect.forEach(followers, (follower) =>
-          Effect.gen(function* () {
-            const seen: Array<BenchSettings> = [];
-            while (seen.length === 0 || !Equal.equals(seen.at(-1), last)) {
-              seen.push(yield* follower.next);
-            }
-            return seen;
-          }),
-        );
+        const told = yield* Effect.forEach(followers, (follower) => toldUntil(follower, last));
+        const competing = (told[0] ?? [])
+          .slice((told[0] ?? []).findIndex((settings) => Equal.equals(settings, both)) + 1)
+          .map((settings) => settings.idleTime);
 
         assert.deepStrictEqual(
           both,
           new BenchSettings({ notifications: false, projectTrust: true, idleTime: 15 }),
         );
         assert.deepStrictEqual(told[0], told[1]);
-        assert.isTrue((told[0] ?? []).some((settings) => Equal.equals(settings, both)));
-        assert.include([60, null, 240, 1440], last.idleTime);
+        assert.sameMembers(competing, [60, null, 240, 1440]);
+        assert.strictEqual(competing.at(-1), last.idleTime);
       }),
   );
 
   it.effect(
-    "keeps a change of the idle time the Host took and tells it to every subscribed Client, also when its requester is interrupted before the answer",
+    "keeps a change of the idle time the Host took and told every subscribed Client, also when its requester is interrupted after that, and a Client that subscribes later gets it",
     () =>
       Effect.gen(function* () {
         const host = yield* hostOn(yield* throwawayDataFolder);
@@ -1823,14 +1829,9 @@ describe("the idle time in DM Bench's own settings", () => {
         const reader = yield* connected(host);
         const asked: Array<IdleTime> = [];
         const told: Array<BenchSettings> = [];
-        // Reads the follower until it was told the settings a new subscribe gets.
-        const toldUpToNow = Effect.gen(function* () {
-          const now = yield* benchSettingsOf(reader);
-          while (told.length === 0 || !Equal.equals(told.at(-1), now)) {
-            told.push(yield* follower.next);
-          }
-          return now;
-        });
+        const toldUpToNow = Effect.tap(benchSettingsOf(reader), (now) =>
+          toldUntil(follower, now, told),
+        );
 
         for (const [round, idleTime] of ([15, 60, 240, 1440, null] as const).entries()) {
           const requester = yield* Scope.make();
