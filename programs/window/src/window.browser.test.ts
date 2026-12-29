@@ -4626,16 +4626,16 @@ describe("the Settings page", () => {
 const turnChangingFiles = async (
   files: Readonly<Record<string, string>>,
   changes: FileChanges,
-  { width = "100%" } = {},
+  { width = "100%", recording }: { readonly width?: string; readonly recording?: string } = {},
 ) => {
   const folder = await commands.makeRepository(files);
-  const host = await startHost();
+  const host = await startHost(recording === undefined ? {} : { recording });
   const [session] = await startSessions(host, [folder]);
   const sessionId = () => session?.id ?? SessionId.make("");
   const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900, { width });
   await expect.element(messageBoxIn(opened.window)).toBeVisible();
-  await setAsRecorded(host, sessionId(), opened.window);
-  await sendIn(opened.window, await commands.recordedMessage());
+  await setAsRecorded(host, sessionId(), opened.window, recording);
+  await sendIn(opened.window, await commands.recordedMessage(recording));
   await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
   await commands.changeRepository(folder, changes);
   const playUntil = playUntilIn(host, sessionId);
@@ -4908,6 +4908,7 @@ describe("the diff panel", () => {
     const { all, playUntil, window } = await turnChangingFiles(
       { "a.txt": "a\n" },
       { write: { "a.txt": "a\nb\n", "b.txt": "b\n" } },
+      { recording: secondTurn },
     );
     await changesCardIn(window, "2 files changed")
       .getByRole("button", { name: /^b\.txt/u })
@@ -4918,7 +4919,8 @@ describe("the diff panel", () => {
     await expect.poll(() => panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
     await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
 
-    await sendIn(window, await commands.recordedMessage());
+    const [, second = ""] = await commands.recordedMessages(secondTurn);
+    await sendIn(window, second);
     await expect.poll(() => all("[data-state=running]").length).toBe(1);
     expect(panelPartsOf(all)).toEqual(["b.txt true", "a.txt true"]);
     await playUntil(
