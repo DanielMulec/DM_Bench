@@ -21,6 +21,7 @@ Where T3 Code or Orca shows how a thing is done, DM Bench does it that way, and 
 - **A new Git worktree:** run `pnpm install` in it before any work. It fetches the pinned Node and installs the Git hooks, and without it Git runs no hook there.
 - **Before reporting done:** run `pnpm check` and see it pass; after a change to what the Window draws, also the screenshot check in `docs/agents/interface.md`.
 - **The Window's look:** Variant A of the session view prototype is the design; read `docs/agents/interface.md` before planning or building anything the Window draws.
+- **QA journeys:** `docs/agents/qa-journeys.md` lists every journey a user can take, and how to drive one. Read it before writing a QA brief or running a QA: the brief names journeys by id, and the runner reads their lines in the file itself, not a digest. A commit that adds, changes or removes a journey edits its line.
 - **Hooks:** every commit runs the pre-commit hook. When it fails, fix what it reports and commit again; never skip a hook (`--no-verify`, `VP_GIT_HOOKS=0`).
 - **Commit messages:** a commit's message names its ticket as `#<number>`, or holds a line `No ticket: <why>`.
 - **Closing words:** `Fixes` or `Closes` before a number in a commit's message closes that issue when the commit reaches `main`; write them only for a ticket the commit finishes.
