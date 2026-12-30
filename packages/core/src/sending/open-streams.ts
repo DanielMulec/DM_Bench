@@ -15,8 +15,9 @@ import { approvesPlan } from "../turn-items.ts";
 import type { StartedTurn } from "../started-turn.ts";
 import { leaveTheList } from "./owed-message.ts";
 import type { FirstMessage } from "./owed-message.ts";
-import { handingOverOn, inputsHandedOver } from "./handing.ts";
-import { movesOnAfter, takingMessageReports } from "./message-reports.ts";
+import { givingTheInputs, handingOverOn, inputsTaken, takeBackNotTaken } from "./handing.ts";
+import { takingMessageReports } from "./message-reports.ts";
+import { stoppedBeforeTheHarness, takingTurnEnds } from "./turn-ends.ts";
 import { takeTheMode } from "./taken-mode.ts";
 import {
   closeOpenTasks,
@@ -25,7 +26,7 @@ import {
   savedInTheTaskTurn,
   taskOfSubagentNoted,
 } from "./stream-tasks.ts";
-import { giveTurn, isOver, messagesOf, turnRuns } from "./stream-state.ts";
+import { giveTurn, isOver, messagesOf, turnRuns, turnTakesReports } from "./stream-state.ts";
 import type { StreamState, StreamTurn } from "./stream-state.ts";
 
 /**
@@ -42,14 +43,6 @@ export const stopGrace = Duration.seconds(10);
 export const turnsStopWithin = Duration.seconds(6);
 
 const textSaveInterval = Duration.millis(400);
-
-const stoppedBeforeTheHarness: HarnessReport = {
-  _tag: "TurnEnded",
-  reason: "interrupted",
-  message: null,
-  stopReason: null,
-  usage: null,
-};
 
 /** Reports `take` takes by themselves, apart from the Turn's own. */
 type NonTurnReport = {
@@ -183,7 +176,8 @@ export const runStream = (
       whileTaking(
         Effect.suspend(() => {
           const holder =
-            stream.tasks.get(report.id) ?? (turnRuns(stream) ? stream.turn.started : undefined);
+            stream.tasks.get(report.id) ??
+            (turnTakesReports(stream) ? stream.turn.started : undefined);
           noteHolder(stream, report, holder);
           return holder === undefined
             ? passedOver(report)
@@ -209,23 +203,20 @@ export const runStream = (
         ),
       );
     // Plan turns off under its approval's permit, so a pick made once a Client sees it is kept (#94).
-    const saveTaken = (report: HarnessReport, turn: StreamTurn, taken: Effect.Effect<void>) => {
-      if (report._tag === "TurnEnded") {
-        return savedWithItsEnd(turn, taken);
-      }
-      return report._tag === "ItemReported" && approvesPlan(report)
+    const saveTaken = (report: HarnessReport, taken: Effect.Effect<void>) =>
+      report._tag === "ItemReported" && approvesPlan(report)
         ? whileTaking(taken.pipe(Effect.andThen(stamp), Effect.andThen(run.planApproved)))
         : Effect.andThen(taken, whileTaking(stamp));
-    };
     const endIfOver = Effect.sync(() => {
       if (isOver(stream)) {
         Deferred.doneUnsafe(stream.endNow, Effect.void);
       }
     });
-    const handedOver = inputsHandedOver(
-      stream,
+    const adapterOpened = yield* Deferred.make<void>();
+    const givesTheInputs = givingTheInputs(stream, {
+      whileTaking,
       handsOver,
-      {
+      declined: {
         start: (turn) =>
           Effect.uninterruptible(
             Effect.andThen(
@@ -242,28 +233,22 @@ export const runStream = (
           ),
       },
       afterTheLast,
-    );
-    const takeOfMessage = takingMessageReports(stream, {
-      whileTaking,
-      stamp,
-      savedWithItsEnd,
-      passedOver,
     });
+    const steps = { whileTaking, stamp, savedWithItsEnd, passedOver };
+    const takeOfMessage = takingMessageReports(stream, steps);
+    const takeEnd = takingTurnEnds(stream, steps);
     const takeOfTurn = (
       report: Exclude<HarnessReport, DeclarationReport | NameAnswer | NonTurnReport>,
     ): Effect.Effect<void> => {
-      const { turn } = stream;
       if (!turnRuns(stream) || report._tag === "StreamHeld" || report._tag === "TurnStarted") {
         return passedOver(report);
       }
-      if (report._tag === "TurnEnded" && turn.overtook) {
-        turn.overtook = false;
-        return passedOver(report);
+      if (report._tag === "TurnEnded") {
+        return takeEnd(report);
       }
-      if (movesOnAfter(stream, report)) {
-        return Effect.logInfo("The Turn's first message was never read; a new stream takes it.");
-      }
-      return saveTaken(report, turn, turn.started.take(report));
+      return stream.draining
+        ? passedOver(report)
+        : saveTaken(report, stream.turn.started.take(report));
     };
     const ofTasks = (report: HarnessReport, step: Effect.Effect<void>) =>
       withTasks ? step : passedOver(report);
@@ -323,7 +308,7 @@ export const runStream = (
             Effect.suspend(() =>
               takeTheMode(
                 stream.turn,
-                turnRuns(stream) && !stream.turn.stopping,
+                turnTakesReports(stream) && !stream.turn.stopping,
                 report,
                 passedOver,
               ),
@@ -355,9 +340,10 @@ export const runStream = (
       }),
     );
     const openedOnTheAdapter = Effect.sync(() => {
-      const harnessStream = adapter.runTurn(start, handedOver);
+      const harnessStream = adapter.runTurn(start, inputsTaken(stream));
       stream.takesTurn = harnessStream.takesTurn;
       leaveTheList(stream.turn.first === null ? [] : [stream.turn.first.owed]);
+      Deferred.doneUnsafe(adapterOpened, Effect.void);
       return harnessStream.reports;
     });
     const opened = Stream.suspend(() => {
@@ -396,6 +382,7 @@ export const runStream = (
       Stream.runDrain,
       Effect.raceFirst(Deferred.await(stream.endNow)),
       Effect.raceFirst(saveWhileATurnRuns),
+      Effect.raceFirst(Effect.andThen(Deferred.await(adapterOpened), givesTheInputs)),
       Effect.onInterrupt(() => saveTurn),
       Effect.exit,
     );
@@ -403,7 +390,7 @@ export const runStream = (
       return yield* Effect.interrupt;
     }
     const { handed, last, unread } = yield* whileTaking(
-      Effect.suspend(() => {
+      Effect.flatMap(takeBackNotTaken(stream), () => {
         stream.phase = "ended";
         if (stream.naming !== null) {
           Deferred.doneUnsafe(stream.naming.answered, Effect.succeed(null));

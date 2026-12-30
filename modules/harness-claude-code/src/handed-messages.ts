@@ -49,13 +49,16 @@ interface Prompt {
 export class HandedMessages {
   readonly #prompt: Prompt;
   readonly #places = new Map<SessionItemId, number | null>();
-  #first: SessionItemId | null;
+  readonly #turnsBegunWith = new Map<SessionItemId, number>();
+  #first: SessionItemId;
   readonly #closedTurns = new Set<number>();
   #over = false;
 
-  constructor(opensThePrompt: SessionItemId, prompt: Prompt) {
+  /** `opensThePrompt` is the message the Turn numbered `turn`, the stream's first, starts with. */
+  constructor(opensThePrompt: SessionItemId, turn: number, prompt: Prompt) {
     this.#prompt = prompt;
     this.#first = opensThePrompt;
+    this.#turnsBegunWith.set(opensThePrompt, turn);
     this.#places.set(opensThePrompt, 0);
   }
 
@@ -65,7 +68,7 @@ export class HandedMessages {
 
   /** Whether Claude Code has not read the message of the Turn begun last. */
   get firstUnread(): boolean {
-    return this.#first !== null && this.#isUnread(this.#first);
+    return this.#isUnread(this.#first);
   }
 
   #isUnread(id: SessionItemId): boolean {
@@ -73,8 +76,10 @@ export class HandedMessages {
     return place !== undefined && (place === null || !this.#prompt.wasRead(place));
   }
 
-  begun(id: SessionItemId): void {
+  /** Notes the message that the user's Turn numbered `turn` starts with. */
+  begun(id: SessionItemId, turn: number): void {
     this.#first = id;
+    this.#turnsBegunWith.set(id, turn);
     this.#places.set(id, null);
   }
 
@@ -82,13 +87,17 @@ export class HandedMessages {
     this.#places.set(id, null);
   }
 
-  /** Has Claude Code handed no message sent into the Turn numbered `turn` that it has not got yet. */
   closeTurn(turn: number): void {
     this.#closedTurns.add(turn);
   }
 
-  isClosed(turn: number): boolean {
-    return this.#closedTurns.has(turn);
+  /**
+   * Whether the Turn that started with the message `intoTurnOf` takes no message any more; without
+   * one, that of a Turn Claude Code began by itself, which is the one numbered `lastBegun`.
+   */
+  isClosedTo(intoTurnOf: SessionItemId | null, lastBegun: number): boolean {
+    const started = intoTurnOf === null ? undefined : this.#turnsBegunWith.get(intoTurnOf);
+    return this.#closedTurns.has(started ?? lastBegun);
   }
 
   /** Hands a message in with `handIn`, which gives its place, unless it was taken back meanwhile. */
@@ -146,12 +155,15 @@ export const unreadBeforeTheEnd = (
 ): ReadonlyArray<HarnessReport> => {
   const place = reports.findIndex(({ _tag }) => _tag === "TurnEnded");
   const end = reports[place];
-  if (end?._tag !== "TurnEnded" || !idle || (messages.firstUnread && !isStopped)) {
+  if (end?._tag !== "TurnEnded" || !idle) {
     return reports;
   }
   // Claude Code takes a message handed in just after it completed its work, too (#48).
   if (end.reason !== "completed") {
     messages.closeTurn(turnNumber);
+  }
+  if (messages.firstUnread && !isStopped) {
+    return reports;
   }
   return [...reports.slice(0, place), ...messages.takeBackUnread(), ...reports.slice(place)];
 };

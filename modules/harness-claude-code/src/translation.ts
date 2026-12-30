@@ -142,13 +142,14 @@ export class Translation {
   /**
    * The reports once Claude Code's query has ended: the stream is no longer held, and a Turn that
    * has not ended ends as interrupted where the user stopped it, or with its end kept back.
+   * `firstUnread` tells whether Claude Code never read the message the Turn starts with.
    */
-  queryEnded(): ReadonlyArray<HarnessReport> {
+  queryEnded(firstUnread: boolean): ReadonlyArray<HarnessReport> {
     return [
       ...this.tasks.release(),
       ...(this.#stopped && this.#turn !== null
         ? this.givenUp(this.#turnsBegun)
-        : this.keptBackEnd()),
+        : this.keptBackEnd(firstUnread)),
     ];
   }
 
@@ -174,6 +175,7 @@ export class Translation {
    * the user's, and the wait for a Turn of Claude Code's own is over.
    */
   turnHandedIn(id: string): ReadonlyArray<HarnessReport> {
+    this.#untaken.turnOver();
     const held = this.#beginTurn("user");
     this.#untaken.startsATurn(id);
     return held;
@@ -225,7 +227,6 @@ export class Translation {
   }
 
   #beginTurn(turn: RunningTurn): ReadonlyArray<HarnessReport> {
-    this.#untaken.turnOver();
     this.#turn = turn;
     this.#keptBack = null;
     this.#turnsBegun += 1;
@@ -237,6 +238,8 @@ export class Translation {
     return this.tasks.turnBegan(turn);
   }
 
+  // Claude Code takes a message handed in just after a turn in the one it then begins by itself
+  // (`message-at-finish.jsonl`, #48), so that message counts as this Turn's.
   #harnessTurnBegan(): ReadonlyArray<HarnessReport> {
     const task = this.tasks.opener();
     this.#openedBy = task;
@@ -463,8 +466,8 @@ export class Translation {
     const ties = tiesOf(message);
     const isOfAnotherTurn =
       this.#turn === null ||
-      (this.#turn === "user" &&
-        (Option.isSome(decodeTaskNotice(message)) || this.#untaken.areOfEndedTurns(ties)));
+      this.#untaken.areOfEndedTurns(ties) ||
+      (this.#turn === "user" && Option.isSome(decodeTaskNotice(message)));
     const taken = ties.filter((id) => this.#untaken.taken(id)).map(takenAs);
     if (isOfAnotherTurn) {
       return taken;
@@ -503,10 +506,10 @@ export class Translation {
 
   /**
    * The failed end kept back, once no other can follow it: nothing where there is none, or where
-   * Claude Code took the message the Turn starts with, or the user stopped the Turn, since.
+   * Claude Code read the message the Turn starts with, or the user stopped the Turn, since.
    */
-  keptBackEnd(): ReadonlyArray<TurnEnd> {
+  keptBackEnd(firstUnread: boolean): ReadonlyArray<TurnEnd> {
     const end = this.#keptBack;
-    return end === null || this.#stopped || !this.#untaken.firstIsUntaken ? [] : [this.#ended(end)];
+    return end === null || this.#stopped || !firstUnread ? [] : [this.#ended(end)];
   }
 }

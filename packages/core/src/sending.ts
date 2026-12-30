@@ -283,7 +283,11 @@ export class Sending extends Context.Service<
         }
         if (taking._tag === "saved") {
           last.sentInto = [...last.sentInto, owed];
-          yield* Queue.offer(stream.inputs, { _tag: "SendMessage", message: owed.message });
+          yield* Queue.offer(stream.inputs, {
+            _tag: "SendMessage",
+            intoTurnOf: last.first?.owed.message.id ?? null,
+            message: owed.message,
+          });
           yield* handOverNext(state, message.sessionId, owed);
           yield* startTitleCall(state, message, taking.firstTitle);
         }

@@ -5,17 +5,26 @@
  */
 import type { HostClient } from "@dm-bench/core/client";
 import type { HostModule } from "@dm-bench/core/host";
-import type { SessionId, SessionItemId, WholeSession } from "@dm-bench/core/shapes";
+import { ClientRequestId, SessionItemId } from "@dm-bench/core/shapes";
+import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
+import { servedRequests } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Stream } from "effect";
 import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
 
 import { AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
-import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
+import {
+  readRecording,
+  recordedMessages,
+  recordedSettings,
+  replayRecording,
+} from "./recordings.ts";
 import type { AgentSdk } from "./host.ts";
 import type { Played } from "./replay/recorded.ts";
-import { withAdapter } from "./test-support/adapters.ts";
+import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
 import {
+  breakingOnTheNextMessage,
   endingUnread,
   neverConfirming,
   noteOf,
@@ -60,6 +69,13 @@ const sessionOn = Effect.fnUntraced(function* (sdk: AgentSdk, recording: string)
 const goneConversation = readRecording("conversation-gone").flatMap((entry) =>
   "out" in entry && "startup_failure_reason" in entry.out ? [entry.out] : [],
 );
+
+/** The first `init` of a recording, with which Claude Code begins a turn. */
+const initOf = (recording: string) =>
+  readRecording(recording)
+    .flatMap((entry) => ("out" in entry ? [entry.out] : []))
+    .find((message) => message.type === "system" && message.subtype === "init") ??
+  assert.fail("The recording holds no start.");
 
 const secondMessageAfterTheFirstResult = (lines: ReadonlyArray<Played>): ReadonlyArray<Played> => {
   const second = lines.filter((line) => "in" in line)[1];
@@ -111,6 +127,52 @@ const holdingTheEnd = () => {
     goOn: Deferred.succeed(goOn, undefined),
   };
 };
+
+/**
+ * A Turn whose message went to `sdk`, with a further one saved into it whose answer is held on its way
+ * out, and with the Turn's end held on its way to the Host, as `held` tells.
+ */
+const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
+  sdk: AgentSdk,
+  untilItEnds: Effect.Effect<unknown>,
+) {
+  const held = holdingTheEnd();
+  const served = yield* servedRequests(
+    adapterWithoutTrust(sdk, held.change),
+    yield* throwawayDataFolder,
+  );
+  const sessionId = yield* served.session;
+  const messageOf = (text: string) => ({
+    sessionId,
+    itemId: SessionItemId.make(randomUUID()),
+    text,
+  });
+  const further = messageOf("And this.");
+  const { permissionMode, plan } = recordedSettings(plainAnswer);
+  yield* served.ask(0, "0", "ChangeSessionSettings", {
+    requestId: ClientRequestId.make(randomUUID()),
+    sessionId,
+    permissionMode,
+    plan,
+  });
+  const answer = served.holdAnswer("2");
+  yield* served.send(0, "1", messageOf("First."));
+  yield* served.send(0, "2", further);
+  yield* answer.reached;
+  yield* untilItEnds;
+  const until = Effect.fnUntraced(function* (done: (whole: WholeSession) => boolean) {
+    for (let step = 0; step <= 600; step += 1) {
+      const whole = yield* served.whole(sessionId);
+      if (done(whole)) {
+        return whole;
+      }
+      yield* TestClock.adjust("100 millis");
+    }
+    return assert.fail("The Session did not come to the state awaited.");
+  });
+  yield* until(held.endHeld);
+  return { answer, further, held, messageOf, served, sessionId, until };
+});
 
 /** Sends the recording's two messages, the second once the first one's answer streams. */
 const bothSent = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
@@ -360,6 +422,60 @@ describe("a Turn's first message on a new stream", () => {
       }),
   );
 
+  it.effect(
+    "that Claude Code drops leaves one not taken either whose answer comes only once Claude Code began a Turn of its own, before the first Turn's end is saved, and a message into that later Turn is Claude Code's",
+    () =>
+      Effect.gen(function* () {
+        const dropping = readingOneMessage(replayRecording(plainAnswer), (id) => [
+          noteOf(id, "cancelled"),
+          initOf(plainAnswer),
+        ]);
+        const { answer, further, held, messageOf, served, sessionId, until } =
+          yield* answerHeldIntoTheFailedTurn(dropping.sdk, dropping.goesOn);
+        yield* dropping.saidAll;
+
+        yield* answer.letGo;
+        yield* held.sentInto;
+        yield* held.goOn;
+        const whole = yield* until((found) => closingOf(found, further.itemId) === "interrupted");
+        yield* until(({ turns }) => turns.length === 2);
+        const into = messageOf("Into its own.");
+        yield* served.send(0, "3", into);
+        yield* until(() => dropping.read.length === 2);
+        yield* served.ask(0, "4", "StopTurn", {
+          requestId: ClientRequestId.make(randomUUID()),
+          sessionId,
+        });
+        yield* until(turnsEnded(2));
+
+        assert.strictEqual(whole.turns[0]?.end?.reason, "failed");
+        assert.deepStrictEqual(dropping.read, ["First.", "Into its own."]);
+      }),
+  );
+
+  it.effect(
+    "whose process says before it read the message that the conversation is gone leaves one not taken either whose answer comes before the Turn's end is saved",
+    () =>
+      Effect.gen(function* () {
+        const unread = endingUnread(replayRecording(plainAnswer), {
+          ends: yield* Deferred.make<void>(),
+          says: goneConversation.slice(0, 1),
+        });
+        const { answer, further, held, until } = yield* answerHeldIntoTheFailedTurn(
+          unread.sdk,
+          Effect.void,
+        );
+
+        yield* answer.letGo;
+        yield* held.sentInto;
+        yield* held.goOn;
+        const whole = yield* until((found) => closingOf(found, further.itemId) === "interrupted");
+
+        assert.strictEqual(endOf(whole)?.stopReason?._tag, "ConversationGone");
+        assert.strictEqual(unread.started.queries, 1);
+      }),
+  );
+
   it.effect("whose process could not be started is answered once, by a new process", () =>
     Effect.gen(function* () {
       const failure = new AgentSdkFailed({ message: "spawn EAGAIN" });
@@ -424,6 +540,38 @@ describe("a Turn's first message on a new stream", () => {
         }),
     );
   }
+});
+
+describe("a message that starts a Turn on an open stream", () => {
+  it.effect(
+    "that Claude Code read after a failed result tied to nothing, and broke on with no word of it, fails its Turn in the words it broke with",
+    () =>
+      Effect.gen(function* () {
+        const words = "Claude Code broke.";
+        const breaking = breakingOnTheNextMessage(
+          replayRecording(plainAnswer),
+          "said-after-it",
+          words,
+        );
+        const { client, sessionId } = yield* sessionOn(breaking.sdk, plainAnswer);
+        yield* send(client, sessionId, "First.");
+        yield* playUntil(client, sessionId, turnsEnded(1));
+        const sent = yield* send(client, sessionId, "Next.");
+        yield* playUntil(client, sessionId, (found) => found.turns.length === 2);
+
+        yield* breaking.fails;
+        yield* untilCommandListed(client, sessionId, "said-after-it");
+        const beforeItsRead = [...breaking.read];
+        yield* breaking.readsOn;
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(beforeItsRead, ["First."]);
+        assert.deepStrictEqual(breaking.read, ["First.", "Next."]);
+        assert.strictEqual(endOf(whole)?.reason, "failed");
+        assert.strictEqual(endOf(whole)?.message, words);
+        assert.strictEqual(closingOf(whole, sent), "cancelled");
+      }),
+  );
 });
 
 describe("a message sent into a running Turn", () => {

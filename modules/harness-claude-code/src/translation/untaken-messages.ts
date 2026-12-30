@@ -63,11 +63,6 @@ export class UntakenMessages {
     return ids.length > 0 && ids.every((id) => (this.#turnOf.get(id) ?? this.#turn) < this.#turn);
   }
 
-  /** Whether Claude Code has told nothing yet of the message the running Turn started with. */
-  get firstIsUntaken(): boolean {
-    return this.#first !== null;
-  }
-
   /** Notes that Claude Code took a message; whether it was one of them. */
   taken(id: string): boolean {
     const ofTheTurn = this.#remove(id);

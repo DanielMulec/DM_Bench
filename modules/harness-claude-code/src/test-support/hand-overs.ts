@@ -7,7 +7,7 @@ import type { ClaudeMissing } from "../agent-sdk.ts";
 import type { AgentSdk } from "../host.ts";
 import { isMessage } from "../replay/format.ts";
 import type { Played } from "../replay/recorded.ts";
-import { firstResultOf } from "./next-message.ts";
+import { commandsNamed, firstResultOf } from "./next-message.ts";
 
 /** What Claude Code notes of a message it was handed, by the message's id. */
 export type NoteState = "queued" | "started" | "completed" | "cancelled" | "discarded" | "refused";
@@ -46,7 +46,6 @@ export const noteOf = (id: string, state: NoteState): SDKMessage => {
   return note;
 };
 
-/** The words `resultThat` fails in. */
 export const wordsOfAFailedResult = "The credit is used up.";
 
 /** A result of Claude Code's, failed or not, that names as taken the messages `ties`, or none. */
@@ -139,9 +138,9 @@ export const endingUnread = (
 };
 
 /**
- * Claude Code that reads the first message of its prompt and no more, until `goesOn` is done or it
- * is interrupted: it then delivers what `says` gives for that message, and reads on, delivering
- * nothing more, or fails with `breaksWith`. `read` holds the texts it read.
+ * Claude Code that reads the first message of its prompt and no more, until `goesOn` or an interrupt:
+ * it then delivers what `says` gives for that message, `saidAll` done as the last of it is taken, and
+ * reads on, delivering nothing more, or fails with `breaksWith`. `read` holds the texts it read.
  */
 export const readingOneMessage = (
   sdk: AgentSdk,
@@ -149,6 +148,8 @@ export const readingOneMessage = (
   breaksWith?: string,
 ) => {
   const goesOn = Deferred.makeUnsafe<void>();
+  const saidAll = Deferred.makeUnsafe<void>();
+  let said: ReadonlyArray<SDKMessage> = [];
   const read = new Array<unknown>();
   const reading: AgentSdk = {
     ...sdk,
@@ -167,11 +168,18 @@ export const readingOneMessage = (
         );
         const saidOfTheFirst = readNext.pipe(
           Effect.tap(() => Deferred.await(goesOn)),
-          Effect.map((id) => says(Option.getOrElse(id, () => ""))),
+          Effect.map((id) => {
+            said = says(Option.getOrElse(id, () => ""));
+            return said;
+          }),
         );
         return {
           ...running,
           messages: Stream.fromIterableEffect(saidOfTheFirst).pipe(
+            Stream.rechunk(1),
+            Stream.tap((message) =>
+              message === said.at(-1) ? Deferred.succeed(saidAll, undefined) : Effect.void,
+            ),
             Stream.concat(
               breaksWith === undefined
                 ? Stream.fromEffectRepeat(readNext).pipe(
@@ -185,7 +193,56 @@ export const readingOneMessage = (
         };
       }),
   };
-  return { sdk: reading, read, goesOn: Deferred.succeed(goesOn, undefined) };
+  return {
+    sdk: reading,
+    read,
+    goesOn: Deferred.succeed(goesOn, undefined),
+    saidAll: Deferred.await(saidAll),
+  };
+};
+
+/**
+ * Claude Code that completes the first message of its prompt, gives a failed result tied to nothing
+ * and lists the command `listed` at `fails`, reads the next message at `readsOn` and then breaks in
+ * `words`, with no word of that message. `read` holds the texts it read.
+ */
+export const breakingOnTheNextMessage = (sdk: AgentSdk, listed: string, words: string) => {
+  const [fails, readsOn] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+  const read = new Array<unknown>();
+  const breaking: AgentSdk = {
+    ...sdk,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => {
+        const prompt = params.prompt[Symbol.asyncIterator]();
+        const readNext = Effect.map(
+          Effect.promise(() => prompt.next()),
+          (next) => {
+            if (next.done !== true) {
+              read.push(next.value.message.content);
+            }
+            return next.done === true ? "" : (next.value.uuid ?? "");
+          },
+        );
+        return {
+          ...running,
+          messages: Stream.fromEffect(
+            Effect.map(readNext, (id) => resultThat("completed", [id])),
+          ).pipe(
+            Stream.concat(Stream.fromEffectDrain(Deferred.await(fails))),
+            Stream.concat(Stream.make(resultThat("failed"), commandsNamed(listed))),
+            Stream.concat(Stream.fromEffectDrain(Deferred.await(readsOn))),
+            Stream.concat(Stream.fromEffectDrain(readNext)),
+            Stream.concat(Stream.fail(new AgentSdkFailed({ message: words }))),
+          ),
+        };
+      }),
+  };
+  return {
+    sdk: breaking,
+    read,
+    fails: Deferred.succeed(fails, undefined),
+    readsOn: Deferred.succeed(readsOn, undefined),
+  };
 };
 
 /** An Agent SDK whose first `times` queries are not started, as `failure` says; the later are `sdk`'s. */

@@ -136,6 +136,11 @@ interface AnswerRequest {
  */
 interface SendMessage {
   readonly _tag: "SendMessage";
+  /**
+   * The message that the Turn it is sent into started with, or null for a Turn the Harness started:
+   * a Turn that failed or was interrupted meanwhile takes it no more, whatever runs by then.
+   */
+  readonly intoTurnOf: SessionItemId | null;
   readonly message: TurnMessage;
 }
 

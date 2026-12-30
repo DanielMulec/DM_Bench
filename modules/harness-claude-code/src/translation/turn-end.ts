@@ -31,7 +31,6 @@ const stopReasonOf = (message: ResultMessage, before: BeforeTheResult): StopReas
     : new UsageLimit({ resetsAt: before.rejectedLimitResetsAt });
 };
 
-/** The end of a Turn that a result of Claude Code's is. */
 export const turnEndOf = (
   message: ResultMessage,
   before: BeforeTheResult,
@@ -53,7 +52,6 @@ export const turnEndOf = (
   };
 };
 
-/** The ids of the user's messages that Claude Code ties the result to. */
 export const tiesOf = (message: ResultMessage): ReadonlyArray<string> =>
   message.user_message_uuids ??
   (message.user_message_uuid === undefined ? [] : [message.user_message_uuid]);

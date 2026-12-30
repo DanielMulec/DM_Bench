@@ -1,14 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Layer, Queue } from "effect";
-import { RpcSerialization, RpcServer } from "effect/rpc";
-import type { RpcMessage } from "effect/rpc";
+import { Effect, Queue } from "effect";
 
-import { HostIdentity } from "./host-identity.ts";
-import { hostHandlers, serveRequests } from "./host-requests.ts";
-import type { Receipts } from "./receipts.ts";
-import type { SessionRecords } from "./session-records.ts";
-import { Access } from "./shapes.ts";
-import type { SessionId, SessionItemId } from "./shapes.ts";
 import {
   inDatabase,
   knownOf,
@@ -16,139 +8,23 @@ import {
   newRequestId,
   savedOf,
 } from "./test-support/client-requests.ts";
-import { servicesOn, startedSession } from "./test-support/host-services.ts";
-import { throwawayDataFolder, warmAdapterFixture, worksOn } from "./test-support/warm-streams.ts";
+import { held, servedRequests, until } from "./test-support/served-requests.ts";
+import {
+  breaksAndGoesOn,
+  neverReadAtFirst,
+  startsATask,
+  taskId,
+  throwawayDataFolder,
+  warmAdapterFixture,
+  worksOn,
+} from "./test-support/warm-streams.ts";
 
-type Exited = Extract<RpcMessage.FromServerEncoded, { readonly _tag: "Exit" }>;
-
-interface Answered {
-  readonly client: number;
-  readonly id: string;
-  readonly how: Exited["exit"]["_tag"];
-}
-
-/** Something under way that a test holds: `reached` once it is there, until it is let go. */
-const held = () => {
-  const [reached, goesOn] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
-  return {
-    pass: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(goesOn)),
-    reached: Deferred.await(reached),
-    letGo: Effect.asVoid(Deferred.succeed(goesOn, undefined)),
-  };
-};
-type Held = ReturnType<typeof held>;
-
-/**
- * The Host's requests as it answers them, on connections of three Clients. The answer to each request
- * whose id is in `answersHeld` is held on its way out; `nextMark`, where a test sets it, holds the
- * next hand-over once its first mark is saved, and `stopTaken` is done once a stop is carried out.
- */
-const servedRequests = Effect.gen(function* () {
+/** The Host's requests, served on the stand-in below the Core whose stream stays open. */
+const servedOnTheStandIn = Effect.gen(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const fixture = warmAdapterFixture();
-  const answersHeld = new Map<string, Held>();
-  const holding: { nextMark: Held | null } = { nextMark: null };
-  const stopTaken = yield* Deferred.make<void>();
-  const out = new Array<Answered>();
-  const disconnects = yield* Queue.unbounded<number>();
-  let request:
-    | ((client: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>)
-    | undefined;
-  const { codecFor } = yield* RpcSerialization.RpcSerialization.pipe(
-    Effect.provide(RpcSerialization.layerJson),
-  );
-  const protocol = yield* RpcServer.Protocol.make((take) => {
-    request = take;
-    return Effect.succeed({
-      disconnects,
-      send: (client, answer) =>
-        Effect.gen(function* () {
-          if (answer._tag === "Exit") {
-            const id = String(answer.requestId);
-            yield* answersHeld.get(id)?.pass ?? Effect.void;
-            out.push({ client, id, how: answer.exit._tag });
-          }
-        }),
-      end: () => Effect.void,
-      clientIds: Effect.succeed(new Set([0, 1, 2])),
-      initialMessage: Effect.succeedNone,
-      supportsAck: true,
-      supportsTransferables: false,
-      supportsSpanPropagation: true,
-      supportsNotifications: true,
-      codecFor,
-    });
-  });
-  const records = (service: SessionRecords["Service"]): SessionRecords["Service"] => ({
-    ...service,
-    markHanding: (sessionId, message) =>
-      Effect.tap(service.markHanding(sessionId, message), () =>
-        Effect.suspend(() => holding.nextMark?.pass ?? Effect.void),
-      ),
-  });
-  const receipts = (service: Receipts["Service"]): Receipts["Service"] => ({
-    once: (asked, carryOut) =>
-      service.once(asked, (keep, holdId) =>
-        Effect.andThen(
-          asked.kind.name === "StopTurn" ? Deferred.succeed(stopTaken, undefined) : Effect.void,
-          carryOut(keep, holdId),
-        ),
-      ),
-  });
-  const services = yield* Layer.build(
-    Layer.merge(
-      hostHandlers,
-      Layer.succeed(Access)((effect) => effect),
-    ).pipe(
-      Layer.provide(HostIdentity.layer),
-      Layer.provideMerge(
-        servicesOn(fixture.module.harnessAdapter(), dataFolder, { receipts, records }),
-      ),
-    ),
-  );
-  yield* serveRequests.pipe(
-    Effect.provideService(RpcServer.Protocol, protocol),
-    Effect.provideContext(services),
-    Effect.forkScoped,
-  );
-  const ask = (client: number, id: string, tag: string, payload: unknown) =>
-    Effect.suspend(
-      () =>
-        request?.(client, { _tag: "Request", id, tag, payload, headers: [] }) ??
-        assert.fail("The Host serves no requests yet."),
-    );
-  return {
-    answersHeld,
-    ask,
-    dataFolder,
-    disconnect: (client: number) => Queue.offer(disconnects, client),
-    fixture,
-    holding,
-    out,
-    send: (
-      client: number,
-      id: string,
-      message: { sessionId: SessionId; itemId: SessionItemId; text: string },
-    ) => ask(client, id, "SendMessage", message),
-    session: startedSession.pipe(Effect.provideContext(services)),
-    stopTaken: Deferred.await(stopTaken),
-  };
+  return { dataFolder, fixture, ...(yield* servedRequests(fixture.module, dataFolder)) };
 });
-
-const until = Effect.fnUntraced(function* (done: () => boolean) {
-  for (let step = 0; !done(); step += 1) {
-    if (step === 10_000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* Effect.yieldNow;
-  }
-});
-
-const answerHeld = (answersHeld: Map<string, Held>, id: string) => {
-  const answer = held();
-  answersHeld.set(id, answer);
-  return answer;
-};
 
 const endsIn = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
@@ -163,12 +39,12 @@ describe("the answer to a sent message and its hand-over", () => {
     "a Harness Adapter that is ready gets the message only once the Host's answer is out, with no word of the Client's, while a message sent later to another Session goes ahead",
     () =>
       Effect.gen(function* () {
-        const { answersHeld, dataFolder, fixture, out, send, session } = yield* servedRequests;
+        const { holdAnswer, dataFolder, fixture, out, send, session } = yield* servedOnTheStandIn;
         const [message, later] = [
           { sessionId: yield* session, itemId: newMessageId(), text: "Hello." },
           { sessionId: yield* session, itemId: newMessageId(), text: "Elsewhere." },
         ];
-        const answer = answerHeld(answersHeld, "1");
+        const answer = holdAnswer("1");
 
         yield* send(0, "1", message);
         yield* answer.reached;
@@ -198,14 +74,14 @@ describe("the answer to a sent message and its hand-over", () => {
     "no other request under the message's id lets it go: neither one refused, nor the same one sent again, nor one whose Client is gone",
     () =>
       Effect.gen(function* () {
-        const { answersHeld, dataFolder, disconnect, fixture, out, send, session } =
-          yield* servedRequests;
+        const { holdAnswer, dataFolder, disconnect, fixture, out, send, session } =
+          yield* servedOnTheStandIn;
         const [message, later] = [
           { sessionId: yield* session, itemId: newMessageId(), text: "Hello." },
           { sessionId: yield* session, itemId: newMessageId(), text: "Elsewhere." },
         ];
         const other = { ...message, text: "Something else." };
-        const [answer, unheard] = [answerHeld(answersHeld, "1"), answerHeld(answersHeld, "3")];
+        const [answer, unheard] = [holdAnswer("1"), holdAnswer("3")];
 
         yield* send(0, "1", message);
         yield* answer.reached;
@@ -245,8 +121,8 @@ describe("the answer to a sent message and its hand-over", () => {
 
   it.effect("the message is handed over also where its Client is gone before the answer", () =>
     Effect.gen(function* () {
-      const { answersHeld, disconnect, fixture, send, session } = yield* servedRequests;
-      const answer = answerHeld(answersHeld, "1");
+      const { holdAnswer, disconnect, fixture, send, session } = yield* servedOnTheStandIn;
+      const answer = holdAnswer("1");
 
       yield* send(0, "1", { sessionId: yield* session, itemId: newMessageId(), text: "Hello." });
       yield* answer.reached;
@@ -259,13 +135,89 @@ describe("the answer to a sent message and its hand-over", () => {
   );
 });
 
+describe("a message sent into a Turn whose first message is never read, its answer still held", () => {
+  it.effect("does not keep the first one from the new stream, and follows it there", () =>
+    Effect.gen(function* () {
+      const { dataFolder, fixture, holdAnswer, out, send, session } = yield* servedOnTheStandIn;
+      const sessionId = yield* session;
+      const [first, further] = [newMessageId(), newMessageId()];
+      const answer = holdAnswer("2");
+      yield* send(0, "1", { sessionId, itemId: first, text: neverReadAtFirst });
+      yield* until(() => fixture.starts.length === 1);
+      yield* send(0, "2", { sessionId, itemId: further, text: "And this." });
+      yield* answer.reached;
+
+      yield* fixture.openTheGate;
+      yield* until(() => knownOf(dataFolder, first) === "confirmed");
+      const whileHeld = {
+        started: fixture.starts.map(({ message: { id } }) => id),
+        further: knownOf(dataFolder, further),
+        out: out.map(({ id }) => id),
+      };
+      yield* answer.letGo;
+      yield* until(() => endsIn(dataFolder)[0] === "completed");
+
+      assert.deepStrictEqual(whileHeld, {
+        started: [first, first],
+        further: "never handed over",
+        out: ["1"],
+      });
+      assert.deepStrictEqual(fixture.seen.sentInto, ["And this."]);
+      assert.strictEqual(knownOf(dataFolder, further), "confirmed");
+    }),
+  );
+
+  it.effect(
+    "is not handed to a stream that is only read to its end, once its answer is out, but to the new one",
+    () =>
+      Effect.gen(function* () {
+        const { ask, dataFolder, fixture, holdAnswer, send, session } = yield* servedOnTheStandIn;
+        const sessionId = yield* session;
+        const [first, further] = [newMessageId(), newMessageId()];
+        const [begins, answer] = [holdAnswer("2"), holdAnswer("3")];
+        yield* send(0, "1", { sessionId, itemId: newMessageId(), text: startsATask });
+        yield* until(() => endsIn(dataFolder)[0] === "completed");
+        yield* send(0, "2", { sessionId, itemId: first, text: breaksAndGoesOn });
+        yield* begins.reached;
+        yield* send(0, "3", { sessionId, itemId: further, text: "And this." });
+        yield* answer.reached;
+        yield* begins.letGo;
+        yield* until(
+          () => fixture.seen.emittedReportTags.filter((tag) => tag === "TurnEnded").length === 2,
+        );
+
+        yield* answer.letGo;
+        yield* ask(0, "4", "StopBackgroundTask", {
+          requestId: newRequestId(),
+          sessionId,
+          itemId: taskId,
+        });
+        yield* until(() => fixture.seen.inputs.includes("StopTask"));
+        const beforeItsEnd = [[...fixture.seen.inputs], knownOf(dataFolder, further)];
+        yield* Queue.offer(fixture.control, "ends");
+        yield* until(() => endsIn(dataFolder)[1] === "completed");
+
+        assert.deepStrictEqual(beforeItsEnd, [
+          [`StartTurn ${breaksAndGoesOn}`, "StopTask"],
+          "never handed over",
+        ]);
+        assert.deepStrictEqual(
+          fixture.starts.map(({ message }) => message.text),
+          [startsATask, breaksAndGoesOn],
+        );
+        assert.deepStrictEqual(fixture.seen.sentInto, ["And this."]);
+        assert.strictEqual(knownOf(dataFolder, further), "confirmed");
+      }),
+  );
+});
+
 describe("a stop that comes as a message is handed to an open stream", () => {
   it.effect(
     "and waits from its first mark on finds it with the Harness Adapter, which gets the message and then the stop, each once",
     () =>
       Effect.gen(function* () {
         const { ask, dataFolder, fixture, holding, send, session, stopTaken } =
-          yield* servedRequests;
+          yield* servedOnTheStandIn;
         const sessionId = yield* session;
         yield* send(0, "1", { sessionId, itemId: newMessageId(), text: "Hello." });
         yield* until(() => endsIn(dataFolder)[0] === "completed");
@@ -276,12 +228,17 @@ describe("a stop that comes as a message is handed to an open stream", () => {
         yield* send(0, "2", { sessionId, itemId, text: worksOn });
         yield* mark.reached;
         const marked = [knownOf(dataFolder, itemId), [...fixture.seen.inputs]];
+        const atTheStop = new Array<ReadonlyArray<string>>();
+        holding.stopCarriedOut = () => {
+          atTheStop.push([...fixture.seen.inputs]);
+        };
         yield* ask(1, "3", "StopTurn", { requestId: newRequestId(), sessionId });
         yield* stopTaken;
         yield* mark.letGo;
         yield* until(() => endsIn(dataFolder)[1] === "interrupted");
 
         assert.deepStrictEqual(marked, ["possibly handed over", []]);
+        assert.deepStrictEqual(atTheStop, [[`StartTurn ${worksOn}`]]);
         assert.deepStrictEqual(fixture.seen.inputs, [`StartTurn ${worksOn}`, "StopTurn"]);
         assert.strictEqual(knownOf(dataFolder, itemId), "confirmed");
         assert.strictEqual(fixture.starts.length, 1);

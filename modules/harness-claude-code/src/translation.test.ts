@@ -303,18 +303,26 @@ describe("the translation of Claude Code's messages", () => {
       assert.isTrue(translation.idle);
     });
 
-    it("begun again by Claude Code itself, ends with the result tied to the message", () => {
+    it("tells also while a Turn of Claude Code's own runs, by a result that does not end that one, whose own result does", () => {
       const { ids, translation } = turnThat("failed");
       const [init] = queryOf("plain-text-answer", "first");
       const begun = translation.read(init ?? assert.fail("The recording holds no start."));
 
-      const reports = translation.read(resultThat("completed", ids));
+      const late = translation.read(resultThat("completed", ids));
+      const stillRuns = !translation.idle;
+      const own = translation.read(resultThat("completed"));
 
       assert.deepStrictEqual(
         begun.map(({ _tag }) => _tag),
         ["TurnStarted"],
       );
-      assert.strictEqual(reports.at(-1)?._tag, "TurnEnded");
+      assert.deepStrictEqual(late, ids.map(takenAs));
+      assert.isTrue(stillRuns);
+      assert.deepStrictEqual(
+        own.map(({ _tag }) => _tag),
+        ["TurnEnded"],
+      );
+      assert.isTrue(translation.idle);
     });
 
     it("also once the next Turn runs, which goes on", () => {
@@ -339,7 +347,7 @@ describe("the translation of Claude Code's messages", () => {
       const { id, translation } = keptBack();
 
       const taken = translation.read(copyOf(id));
-      const atTheEnd = translation.queryEnded();
+      const atTheEnd = translation.queryEnded(false);
       const own = translation.read(resultThat("completed", [id]));
 
       assert.deepStrictEqual(taken, [takenAs(id)]);
@@ -347,16 +355,22 @@ describe("the translation of Claude Code's messages", () => {
       assert.strictEqual(turnEnd(own)?._tag === "TurnEnded" && own.length, 1);
     });
 
+    it("tells nothing once Claude Code read the message, also with no word of it", () => {
+      const { translation } = keptBack();
+
+      assert.deepStrictEqual(translation.queryEnded(false), []);
+    });
+
     it("ends the Turn once the query has ended, once", () => {
       const { translation } = keptBack();
 
-      const end = turnEnd(translation.queryEnded());
+      const end = turnEnd(translation.queryEnded(true));
 
       assert.deepStrictEqual(end?._tag === "TurnEnded" ? [end.reason, end.message] : undefined, [
         "failed",
         wordsOfAFailedResult,
       ]);
-      assert.deepStrictEqual(translation.queryEnded(), []);
+      assert.deepStrictEqual(translation.queryEnded(true), []);
     });
 
     it("gives its words to the end of a Turn whose message Claude Code then drops", () => {
@@ -367,14 +381,14 @@ describe("the translation of Claude Code's messages", () => {
 
       assert.strictEqual(reports[0]?._tag, "MessageNeverRead");
       assert.strictEqual(end?._tag === "TurnEnded" ? end.message : null, wordsOfAFailedResult);
-      assert.deepStrictEqual(translation.queryEnded(), []);
+      assert.deepStrictEqual(translation.queryEnded(true), []);
     });
 
     it("does not count once the user stopped the Turn, which is interrupted", () => {
       const { translation } = keptBack();
       translation.stopped();
 
-      const end = turnEnd(translation.queryEnded());
+      const end = turnEnd(translation.queryEnded(true));
 
       assert.strictEqual(end?._tag === "TurnEnded" ? end.reason : null, "interrupted");
     });

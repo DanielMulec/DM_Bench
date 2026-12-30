@@ -43,6 +43,18 @@ export interface StreamTurn {
 export const messagesOf = ({ first, sentInto }: StreamTurn): ReadonlyArray<OwedMessage> =>
   first === null ? sentInto : [first.owed, ...sentInto];
 
+/** A message of the user's as it is handed over, with the Turn it is of. */
+export interface HandedMessage {
+  readonly turn: StreamTurn;
+  readonly owed: OwedMessage;
+}
+
+interface GivenInput {
+  readonly input: StreamInput;
+  /** The message the input hands over; null for an input that hands over none. */
+  readonly handed: HandedMessage | null;
+}
+
 /** A name handed to the stream (`NameConversation`) whose answer is waited for. */
 export interface NameHanded {
   readonly attempt: number;
@@ -66,10 +78,10 @@ type StreamPhase = "open" | "ending" | "ended";
 export interface StreamState extends StreamTasks {
   readonly inputs: Queue.Queue<StreamInput>;
   /**
-   * The inputs its Harness Adapter has been given, from which the adapter takes its next one: a
-   * message is put here in the step that saves its first mark.
+   * The Harness Adapter's own inputs, which it takes as it asks for them: a message is put here in
+   * the step that saves its first mark.
    */
-  readonly given: Queue.Queue<StreamInput>;
+  readonly given: Queue.Queue<GivenInput>;
   /** Asks its Harness Adapter whether it takes the next Turn, set once the adapter opened it. */
   takesTurn: HarnessStream["takesTurn"] | undefined;
   /** The Turn that runs on it or ran on it last, which `giveTurn` alone replaces. */
@@ -96,6 +108,11 @@ export interface StreamState extends StreamTasks {
   readonly unsettled: Map<SessionItemId, StreamTurn>;
   /** Whether its Harness Adapter told that it ends, with a message the Harness never read. */
   endsUnread: boolean;
+  /**
+   * Whether it is only read to its end, after which a new stream takes its Turn (`takingTurnEnds`): it
+   * is handed no message, and what the Harness still reports of a Turn is none of that Turn's.
+   */
+  draining: boolean;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
   /** When it last had work, in milliseconds on Effect's clock, as the idle sweep counts it. */
@@ -128,6 +145,10 @@ export interface OpenStream extends StreamState {
 export const turnRuns = ({ turn }: StreamState): boolean =>
   !turn.started.ended() && !turn.started.cutByHost();
 
+/** Whether the Turn on the stream takes what the Harness reports of the Turn that runs. */
+export const turnTakesReports = (stream: StreamState): boolean =>
+  turnRuns(stream) && !stream.draining;
+
 /** Gives the stream its next Turn. Run under the permit of `taking`. */
 export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
   const given = { turn, namesHandedAtTurn: stream.namesHanded } satisfies Partial<StreamState>;
@@ -150,7 +171,7 @@ export const openForNextTurn = (stream: StreamState): boolean =>
 export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
   return {
     inputs: yield* Queue.unbounded<StreamInput>(),
-    given: yield* Queue.unbounded<StreamInput>(),
+    given: yield* Queue.unbounded<GivenInput>(),
     takesTurn: undefined,
     turn,
     turnRunning: Latch.makeUnsafe(true),
@@ -164,6 +185,7 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     answered: new Map(),
     unsettled: new Map(),
     endsUnread: false,
+    draining: false,
     endNow: yield* Deferred.make<void>(),
     lastWork: yield* Clock.currentTimeMillis,
     seconds: [],

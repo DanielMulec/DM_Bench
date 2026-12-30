@@ -26,8 +26,9 @@ const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
 const keptBackOrFailed = (
   translation: Translation,
   message: string,
+  firstUnread: boolean,
 ): Stream.Stream<HarnessReport> => {
-  const keptBack = translation.keptBackEnd();
+  const keptBack = translation.keptBackEnd(firstUnread);
   return keptBack.length > 0 ? Stream.fromIterable(keptBack) : failedTurn(message);
 };
 
@@ -279,7 +280,7 @@ const claudeCodeQuery = (
               )
             : Stream.concat(
                 Stream.fromIterableEffect(queryOver),
-                keptBackOrFailed(translation, error.message),
+                keptBackOrFailed(translation, error.message, firstUnread()),
               );
         }),
       );
@@ -321,11 +322,15 @@ export const claudeCodeTurn = (
     ),
     Stream.merge(controls.beside, { haltStrategy: "left" }),
     Stream.concat(
-      Stream.unwrap(
-        Effect.map(controls.queryOver, (reports) =>
-          Stream.fromIterable([...reports, ...translation.queryEnded()]),
-        ),
-      ),
+      Stream.suspend(() => {
+        const firstUnread = controls.firstUnread();
+        return Stream.fromIterableEffect(
+          Effect.map(controls.queryOver, (reports) => [
+            ...reports,
+            ...translation.queryEnded(firstUnread),
+          ]),
+        );
+      }),
     ),
   );
 };

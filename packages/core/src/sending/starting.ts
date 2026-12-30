@@ -265,7 +265,11 @@ const handOverOnce = Effect.fnUntraced(function* (
   yield* Queue.clear(from.inputs);
   yield* Queue.offerAll(
     stream.inputs,
-    taken.map(({ message }) => ({ _tag: "SendMessage" as const, message })),
+    taken.map(({ message }) => ({
+      _tag: "SendMessage" as const,
+      intoTurnOf: first.owed.message.id,
+      message,
+    })),
   );
   yield* openStreamAfterTheOneBefore(state, stream, place, {
     ...first.start,

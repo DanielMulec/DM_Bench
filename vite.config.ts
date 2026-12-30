@@ -113,7 +113,7 @@ export default defineConfig({
         rules: switchedOff(["dm-bench/no-harness-name"]),
       },
       {
-        files: testFiles,
+        files: [...testFiles, "packages/core/src/test-support/served-requests.ts"],
         rules: switchedOff(["effecttsgo/unstable-api-usage"]),
       },
       {

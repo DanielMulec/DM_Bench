@@ -133,7 +133,7 @@ const reportsOf = (
           Effect.forever,
           Effect.forkScoped,
         );
-        const messages = new HandedMessages(start.message.id, prompt);
+        const messages = new HandedMessages(start.message.id, translation.turnNumber, prompt);
         const settled = (reports: ReadonlyArray<HarnessReport>) =>
           unreadBeforeTheEnd(reports, messages, translation);
         const report = (reports: ReadonlyArray<HarnessReport>) => {
@@ -172,10 +172,11 @@ const reportsOf = (
           );
         });
         const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
-          messages.begun(next.message.id);
-          report(translation.turnHandedIn(next.message.id));
-          translation.messageHandedIn(next.message);
+          const heldForTasks = translation.turnHandedIn(next.message.id);
           const turn = translation.turnNumber;
+          messages.begun(next.message.id, turn);
+          report(heldForTasks);
+          translation.messageHandedIn(next.message);
           const mode = modeOptions(next).permissionMode;
           const set = claudeCode.setForNextTurn(
             next.picks,
@@ -209,12 +210,13 @@ const reportsOf = (
         const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
           const { id } = sent.message;
           const turn = translation.turnNumber;
+          const isClosed = () => messages.isClosedTo(sent.intoTurnOf, turn);
           messages.sentInto(id);
-          if (!messages.isClosed(turn)) {
+          if (!isClosed()) {
             translation.handedIn(id);
           }
           return Effect.sync(() => {
-            if (messages.isClosed(turn)) {
+            if (isClosed()) {
               report(messages.withheld(id));
             } else {
               messages.handIn(id, () => prompt.handIn(sent.message));

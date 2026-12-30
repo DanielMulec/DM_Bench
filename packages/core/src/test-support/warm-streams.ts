@@ -131,16 +131,18 @@ export const notRead = (id: SessionItemId, streamEnds: boolean): HarnessReport =
 
 const held = (on: boolean): HarnessReport => ({ _tag: "StreamHeld", held: on });
 
+export const says = (text: string): HarnessReport => ({
+  _tag: "ItemReported",
+  id: SessionItemId.make(randomUUID()),
+  rawId: null,
+  subagent: null,
+  content: new AnswerText({ text }),
+  closing: "completed",
+});
+
 const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> => [
   taken(message.id),
-  {
-    _tag: "ItemReported",
-    id: SessionItemId.make(randomUUID()),
-    rawId: null,
-    subagent: null,
-    content: new AnswerText({ text: message.text }),
-    closing: "completed",
-  },
+  says(message.text),
   { _tag: "ResumePositionMoved", conversationId: conversation, position: randomUUID() },
   ended("completed"),
 ];
@@ -167,9 +169,9 @@ const planRequest = (answer: PlanAnswer | null, id = planRequestId): HarnessRepo
   closing: answer === null ? null : "completed",
 });
 
-const backgroundTask = (closing: "completed" | null): HarnessReport => ({
+export const backgroundTask = (closing: "completed" | null, id = taskId): HarnessReport => ({
   _tag: "ItemReported",
-  id: taskId,
+  id,
   rawId: null,
   subagent: null,
   content: new BackgroundTask({
