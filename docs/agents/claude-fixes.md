@@ -2,13 +2,13 @@
 
 For the agent whose Claude child shows a symptom listed here, and for the agent that briefs a session on Fable 5.2. The allowed models: `AGENTS.md`. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
 
-The rule for every text below: run the plain brief first, and add a text only for a symptom you have seen. The Opus 5.6, Sonnet 5.6 and Fable 5.2 pages say so themselves (lines 13, 13 and 217 of their copies); the one exception is in the Fable 5.2 section. A text's price is listed with it where Anthropic states one. The texts are Anthropic's wording, copied from its pages as fetched on 30 December 2026. Their results and prices are Anthropic's measurements, not run here. Each entry links its section and gives that section's line in the page's local copy under `references/snapshots/2026-12-30/claude-prompting/`.
+This repo's rule for every text below: run the plain brief first, and add a text only for a symptom you have seen. Anthropic's Opus 5.6, Sonnet 5.6 and Fable 5.2 pages give the matching advice for a migration: keep the prompts you have, and change them only for a behaviour you observe (lines 13, 13 and 217 of their copies). The one exception is in the Fable 5.2 section. A text's price is listed with it where Anthropic states one. The texts are Anthropic's wording, copied from its pages as fetched on 30 December 2026. Their results and prices are Anthropic's measurements, not run here. Each entry links its section and gives that section's line in the page's local copy under `references/snapshots/2026-12-30/claude-prompting/`.
 
 Read "Where a text goes", "Any model", and the model's own section. A section's texts are tested on that model.
 
 ## Where a text goes
 
-- **Anthropic's place for a text.** The system prompt, unless the entry names another place (a system message, a user message) or says that Anthropic names none. Where Anthropic asks for the start or the end of the system prompt, the entry says so.
+- **Anthropic's place for a text** is the one its entry names: the system prompt, its start or its end, a system message or a user message. An entry that names no place has a text for which Anthropic names none.
 - **For one launch.** Append the text to the end of the brief. The brief reaches the child as its first user message. Where that differs from Anthropic's place, the text in a brief is not run here.
 - **For every launch of an agent.** The text belongs in the agent's file under `.pi/agents/`, which is its system prompt.
 - **For a running child.** Send the text with `subagent_steer`. A system prompt changes only between conversations.
@@ -25,14 +25,14 @@ Your task list still has open items: migrate the remaining two endpoints and upd
 
 Give up after two or three resumes of the same task and read the run. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5#unattended-agentic-runs), line 53
 
-**Refused.** A safety classifier stopped the child (`stop_reason: "refusal"` with a category; how pi shows it is not run here).
+**Refused.** A safety classifier stopped the child (`stop_reason: "refusal"`, with a category when one is returned; how pi shows it is not run here).
 
 - `reasoning_extraction`: the brief asks for written-out reasoning. Ask for what it did and found.
 - Any other category (`cyber`, `cryptanalysis`, `bio`, `frontier_llm`, `general_harms`) or none: tell Daniel the refusal and its category, stop the refused work, and go on only with work that is allowed on its own. The refused request stays unsent, on this model and on every other.
 
-Benign work can be refused too. On the 5.6 models `cryptanalysis` also covers math research that seems unrelated to cryptography, Sonnet 5.6 runs classifiers that Sonnet 5.5 leaves out, and Opus 5.6 can decline biology requests that Opus 5.5 answers. Anthropic's handling table names a retry on another model for a benign request only. Whether a refused request was benign is Daniel's decision, and such a retry is not run here.
+Benign work can be refused too. On the 5.6 models `cryptanalysis` can also flag some math research that seems unrelated to cryptography, Sonnet 5.6 runs classifiers that Sonnet 5.5 leaves out, and Opus 5.6 can decline biology requests that Opus 5.5 answers.
 
-[Source](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/categories), lines 35 to 43, 58 and 79 to 87; the Sonnet 5.6 page, line 258; for `reasoning_extraction` the [Sonnet 5.5 page](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5#safeguard-refusals), line 177
+[Source](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/categories), lines 40, 58 and 79 to 87; the Sonnet 5.6 page, line 258; for `reasoning_extraction` also the [Sonnet 5.5 page](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5#safeguard-refusals), line 177
 
 **Runs commands in parallel and loads the Mac.** These models start independent tool calls at once. Anthropic's sentence for the opposite, given without a place:
 
@@ -52,7 +52,7 @@ A standing instruction from the user, the person you are working for. It is abou
 
 Price: somewhat more tool calls and output tokens, and it carries on where it used to check in, so the rules for risky steps stay in the brief. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5#unattended-agentic-runs), line 53
 
-**A group of children should finish sooner.** Opus 5.5 responds strongly to time. Without a time budget to show it, one sentence:
+**A group of children should finish sooner.** Opus 5.5 responds strongly to time. Without a time budget to show it, one sentence for the system prompt:
 
 ```text
 Time matters here: do not spend time that can be avoided, and the earlier a correct result is obtained, the better.
@@ -64,7 +64,7 @@ Price: under time pressure it searches and verifies a little less. [Source](http
 
 ## Sonnet 5.5
 
-**Checks in before the work is done.** Seen at `low` and `medium`: it confirms a plan, asks what it could answer itself, or stops after one part. Raise the level first. To keep the level:
+**Checks in before the work is done.** Seen at `low` and `medium`: it confirms a plan, asks what it could answer itself, or stops after one part. Raise the level first. To keep the level, in the system prompt:
 
 ```text
 Keep working until everything the user asked for is done, and only stop to ask when you can't go on without the user or before a risky step.
@@ -74,9 +74,9 @@ When the work the user asked for is done and checked, stop and report. Don't add
 
 Price: longer and more expensive runs at those levels. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5#steer-initiative-and-scope), line 37
 
-**Adds tests, docs and small files nobody asked for.** It does so at every level, more at higher ones. Add only the second paragraph of the text above. Same source.
+**Adds tests, docs and small files nobody asked for.** It does so at every level, more at higher ones. Add only the second paragraph of the text above, in the same place. Same source.
 
-**Starts review rounds, reviewer subagents or related fixes of its own.** Seen at `xhigh` and `max`.
+**Starts review rounds, reviewer subagents or related fixes of its own.** Seen at `xhigh` and `max`. In the system prompt:
 
 ```text
 When the work the user asked for is done and its checks pass, stop and report. Don't start extra rounds of review or hardening on your own, and don't launch reviewer subagents unless the user asked for a review. If you think a deeper review is worth doing, say so at the end.
@@ -84,7 +84,7 @@ When the work the user asked for is done and its checks pass, stop and report. D
 
 Result in Anthropic's test at `max`: no reviewer subagents, about a third cheaper, same quality. Its own review rounds get rarer and do not disappear. Same source.
 
-**Starts building when you wanted ideas.**
+**Starts building when you wanted ideas.** In the system prompt:
 
 ```text
 When the user asks for ideas, options, or a plan, give them that and stop. Don't start building or changing anything until they say to go ahead.
@@ -92,7 +92,7 @@ When the user asks for ideas, options, or a plan, give them that and stop. Don't
 
 Same source.
 
-**Reports a change as done without running a check.** Seen at `low`.
+**Reports a change as done without running a check.** Seen at `low`. In the system prompt:
 
 ```text
 When you change code that can be run, built, or type-checked, run a real check that exercises the change before reporting it done: the project's tests, type-checker, or build, or the changed command itself. A syntax-only check, or a check command that failed to start, does not count; if all that is missing is the project's declared dependencies, install them with its own package manager and lockfile (for example, npm install or pip install -r requirements.txt), never through sudo or the system package manager, unless told not to. Only if no real check can run here, say which one you did not run and why instead of reporting the change as done.
@@ -100,7 +100,7 @@ When you change code that can be run, built, or type-checked, run a real check t
 
 Price: a slightly higher cost per task. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5#verification-on-coding-tasks), line 156
 
-**Answers from training knowledge where a search would catch what has changed.** Take wording such as "minimize tool calls" out of the brief, then add:
+**Answers from training knowledge where a search would catch what has changed.** Take wording such as "minimize tool calls" out of the brief, then add in the system prompt:
 
 ```text
 Use the search tool to check specifics that may have changed since your training, such as what is allowed, required, or charged, even when you feel confident. For researched work such as a report or a comparison, gather current sources rather than writing from your training knowledge.
@@ -229,7 +229,7 @@ If you notice yourself inviting the user to redirect you or offering to wait, in
 If someone clearly decided something is a hard blocker, such as a file marked not to be touched, access that was intentionally withheld, or a safety guardrail, leave it alone, say plainly what you found, and look for another safe way to finish the task. Stopping before the task is complete is very rarely merited, as in when the task can't move forward without user input, or where the blocker is deliberate and should not be worked past. This does not override the need for confirmation on risky or destructive actions.
 ```
 
-Result at `medium`, with a version of this text: about half as many sessions ended with unfinished work that could have been continued. Endings that list what remains and then stop stayed. Price: about 30 percent more output tokens, and it asks less often, so Anthropic says to keep your own confirmation step for risky or irreversible actions. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2#finish-the-whole-task), line 49
+Result when Anthropic replayed recorded sessions from an agentic coding product at `medium`, with a version of this text: about half as many sessions ended with unfinished work that could have been continued. Endings that list what remains and then stop stayed. Price: about 30 percent more output tokens, and it asks less often, so Anthropic says to keep your own confirmation step for risky or irreversible actions. [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2#finish-the-whole-task), line 49
 
 **Asks for approvals it does not need, or holds routine work.** Cautious instructions build up in memory, notes and instruction files, and Fable 5.2 follows them closely. Anthropic saw this mostly when several agents worked together. No text; Anthropic's remedies:
 
