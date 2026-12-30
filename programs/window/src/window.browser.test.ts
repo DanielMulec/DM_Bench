@@ -5202,11 +5202,8 @@ const turnLabels = [
 // The recording of two Turns, each answering its own message.
 const secondTurn = "second-turn";
 
-/**
- * A text reads "whole" only when its laid-out width, to the subpixel, fits the box it sits in:
- * `scrollWidth` and `clientWidth` round to whole pixels (CSSOM View, §7).
- */
-const shownIn = (element: Element | undefined) => {
+/** `scrollWidth` and `clientWidth` round to whole pixels (CSSOM View, §7). */
+const textAndFitOf = (element: Element | undefined) => {
   if (element === undefined) {
     return "";
   }
@@ -5216,21 +5213,53 @@ const shownIn = (element: Element | undefined) => {
   return `${element.textContent ?? ""} ${whole ? "whole" : "cut"}`;
 };
 
+const whole = (text: string) => `${text} whole`;
+const cut = (text: string) => `${text} cut`;
+
+// Chromium lays out in multiples of 1/64 px (Blink's LayoutUnit), and a sum of three such lengths
+// may round apart.
+const subpixel = 0.05;
+const near = (length: number, to: number) => Math.abs(length - to) <= subpixel;
+
 const headAsDrawnIn = (all: (selector: string) => ReadonlyArray<Element>) => {
-  const header = all("main header")[0]?.getBoundingClientRect().width ?? 0;
+  const header = all("main header")[0];
   const heading = all("main header h1")[0];
   const folder = all("main header h2")[0];
-  const titleBox = heading?.getBoundingClientRect();
-  const folderBox = folder?.getBoundingClientRect();
-  const folderWidth = folderBox?.width ?? 0;
+  const style = header?.ownerDocument.defaultView?.getComputedStyle(header);
+  if (
+    header === undefined ||
+    heading === undefined ||
+    folder === undefined ||
+    style === undefined
+  ) {
+    return undefined;
+  }
+  const content =
+    header.getBoundingClientRect().width -
+    ["padding-left", "padding-right", "border-left-width", "border-right-width"].reduce(
+      (sum, side) => sum + Number.parseFloat(style.getPropertyValue(side)),
+      0,
+    );
+  const titleBox = heading.getBoundingClientRect();
+  const folderBox = folder.getBoundingClientRect();
+  const cap = 0.4 * content;
+  const used = folderBox.right - titleBox.left;
   return {
-    title: shownIn(heading),
-    titleShare: (titleBox?.width ?? 0) / header,
-    folder: shownIn(folder?.querySelector("span") ?? undefined),
-    folderWidth,
-    folderAtMostTwoFifths: folderWidth <= 0.4 * header,
-    folderAtLeast4rem: folderWidth >= 64,
-    gap: (folderBox?.left ?? 0) - (titleBox?.right ?? 0),
+    title: textAndFitOf(heading),
+    folder: textAndFitOf(folder.querySelector("span") ?? undefined),
+    folderWidth: near(folderBox.width, 64)
+      ? "4rem floor"
+      : near(folderBox.width, cap)
+        ? "two-fifths cap"
+        : folderBox.width > 64 && folderBox.width < cap
+          ? "between"
+          : `${folderBox.width}px, outside 4rem to ${cap}px`,
+    room: near(used, content)
+      ? "filled"
+      : used < content
+        ? "left"
+        : `overflowing by ${used - content}px`,
+    gap: folderBox.left - titleBox.right,
   };
 };
 
@@ -5259,6 +5288,72 @@ const twoTurnsChangingFiles = async ({
   }
   await expect.element(changesCardIn(opened.window, "2 files changed")).toBeVisible();
   return { ...opened, folder, host, sessionId };
+};
+
+const headTitles = {
+  tiny: "QA",
+  short: "QA renamed via slash",
+  long: "Tests for the record checks, the docs site, and the sensor archive importer",
+} as const;
+
+const headGap = expect.closeTo(12, 1);
+
+type HeadDrawn = Exclude<ReturnType<typeof headAsDrawnIn>, undefined>;
+
+/** The head under the tiny, the short and the long title, in that order. */
+type HeadUnderTitles = readonly [HeadDrawn, HeadDrawn, HeadDrawn];
+
+const bothWhole = (title: string, folder: string): HeadDrawn => ({
+  title: whole(title),
+  folder: whole(folder),
+  folderWidth: "between",
+  room: "left",
+  gap: headGap,
+});
+
+const longTitleCutBeside = (folder: string): HeadDrawn => ({
+  title: cut(headTitles.long),
+  folder: cut(folder),
+  folderWidth: "4rem floor",
+  room: "filled",
+  gap: headGap,
+});
+
+const headUnderEachTitle = async (
+  { all, host, sessionId }: Awaited<ReturnType<typeof twoTurnsChangingFiles>>,
+  drawn: HeadUnderTitles,
+) => {
+  for (const [at, title] of [headTitles.tiny, headTitles.short, headTitles.long].entries()) {
+    await renamedByHost(host, all, sessionId(), title);
+    await expect.poll(() => headAsDrawnIn(all)).toEqual(drawn[at]);
+  }
+};
+
+const headAtEachWidth = async (
+  fixture: Awaited<ReturnType<typeof twoTurnsChangingFiles>>,
+  drawn: {
+    readonly panelOpen: HeadUnderTitles;
+    readonly panelClosed: HeadUnderTitles;
+    readonly wide: HeadUnderTitles;
+  },
+) => {
+  const { view, window } = fixture;
+  await changesControlIn(window).click();
+  await expect.element(panelIn(window)).toBeVisible();
+  await headUnderEachTitle(fixture, drawn.panelOpen);
+
+  await changesControlIn(window).click();
+  await expect.poll(() => panelIn(window).query()).toBeNull();
+  await headUnderEachTitle(fixture, drawn.panelClosed);
+
+  await changesControlIn(window).click();
+  const frame = document.querySelector<HTMLIFrameElement>("iframe");
+  if (frame !== null) {
+    frame.style.width = "2400px";
+  }
+  await expect.poll(() => view()?.innerWidth).toBe(2400);
+  await expect.element(panelIn(window)).toBeVisible();
+  await headUnderEachTitle(fixture, drawn.wide);
 };
 
 describe("the Changes control and the pick of Turns", () => {
@@ -5463,94 +5558,62 @@ describe("the Changes control and the pick of Turns", () => {
     "weather-station-sensor-readings-archive",
     "dm-bench-qa-b-repo-a-longname-tO4WNP",
   ]) {
-    it(`at the width the Shell opens the Window with the panel open, the long folder name ${folderName} is cut first, to at most two fifths of the head and no less than 4rem, so a short title shows whole to the subpixel and a long one keeps most of the head`, async () => {
-      const { all, host, sessionId, window } = await twoTurnsChangingFiles({
-        width: "1100px",
-        folderName,
+    it(`the long folder name ${folderName} is cut first, to at most two fifths of the head and no less than 4rem, so a title that fits shows whole to the subpixel, at the width the Shell opens the Window with the panel open and closed and in a wide one`, async () => {
+      const fixture = await twoTurnsChangingFiles({ width: "1100px", folderName });
+      await headAtEachWidth(fixture, {
+        panelOpen: [
+          {
+            title: whole(headTitles.tiny),
+            folder: cut(folderName),
+            folderWidth: "two-fifths cap",
+            room: "left",
+            gap: headGap,
+          },
+          {
+            title: whole(headTitles.short),
+            folder: cut(folderName),
+            folderWidth: "between",
+            room: "filled",
+            gap: headGap,
+          },
+          longTitleCutBeside(folderName),
+        ],
+        panelClosed: [
+          bothWhole(headTitles.tiny, folderName),
+          bothWhole(headTitles.short, folderName),
+          {
+            title: whole(headTitles.long),
+            folder: cut(folderName),
+            folderWidth: "between",
+            room: "filled",
+            gap: headGap,
+          },
+        ],
+        wide: [
+          bothWhole(headTitles.tiny, folderName),
+          bothWhole(headTitles.short, folderName),
+          bothWhole(headTitles.long, folderName),
+        ],
       });
-      await changesControlIn(window).click();
-      await expect.element(panelIn(window)).toBeVisible();
-
-      const short = "QA renamed via slash";
-      await renamedByHost(host, all, sessionId(), short);
-      await expect
-        .poll(() => {
-          const { title, folder, folderAtMostTwoFifths, folderAtLeast4rem } = headAsDrawnIn(all);
-          return { title, folder, folderAtMostTwoFifths, folderAtLeast4rem };
-        })
-        .toEqual({
-          title: `${short} whole`,
-          folder: `${folderName} cut`,
-          folderAtMostTwoFifths: true,
-          folderAtLeast4rem: true,
-        });
-      await changesControlIn(window).click();
-      await expect.poll(() => panelIn(window).query()).toBeNull();
-      await expect.poll(() => headAsDrawnIn(all).title).toBe(`${short} whole`);
-      await changesControlIn(window).click();
-      await expect.element(panelIn(window)).toBeVisible();
-
-      const long = "Tests for the record checks, the docs site, and the sensor archive importer";
-      await renamedByHost(host, all, sessionId(), long);
-      await expect
-        .poll(() => {
-          const { title, titleShare, folder, folderWidth } = headAsDrawnIn(all);
-          return { title, mostOfTheHead: titleShare >= 0.55, folder, folderWidth };
-        })
-        .toEqual({
-          title: `${long} cut`,
-          mostOfTheHead: true,
-          folder: `${folderName} cut`,
-          folderWidth: 64,
-        });
-
-      const frame = document.querySelector<HTMLIFrameElement>("iframe");
-      if (frame !== null) {
-        frame.style.width = "2400px";
-      }
-      await expect
-        .poll(() => {
-          const { title, folder, gap } = headAsDrawnIn(all);
-          return { title, folder, gap };
-        })
-        .toEqual({
-          title: `${long} whole`,
-          folder: `${folderName} whole`,
-          gap: expect.closeTo(12, 2),
-        });
     });
   }
 
-  it("at the width the Shell opens the Window with the panel open, a short folder name sits beside a short title, both whole, and is cut to 4rem before a long title is cut", async () => {
-    const { all, host, sessionId, window } = await twoTurnsChangingFiles({
-      width: "1100px",
-      folderName: "dm-bench",
+  it("a short folder name sits beside a title that fits, both whole, and is cut to 4rem before a long title is cut, at the width the Shell opens the Window with the panel open and closed and in a wide one", async () => {
+    const fixture = await twoTurnsChangingFiles({ width: "1100px", folderName: "dm-bench" });
+    const everyTitleWhole: HeadUnderTitles = [
+      bothWhole(headTitles.tiny, "dm-bench"),
+      bothWhole(headTitles.short, "dm-bench"),
+      bothWhole(headTitles.long, "dm-bench"),
+    ];
+    await headAtEachWidth(fixture, {
+      panelOpen: [
+        bothWhole(headTitles.tiny, "dm-bench"),
+        bothWhole(headTitles.short, "dm-bench"),
+        longTitleCutBeside("dm-bench"),
+      ],
+      panelClosed: everyTitleWhole,
+      wide: everyTitleWhole,
     });
-    await changesControlIn(window).click();
-    await expect.element(panelIn(window)).toBeVisible();
-
-    const short = "QA renamed via slash";
-    await renamedByHost(host, all, sessionId(), short);
-    await expect
-      .poll(() => {
-        const { title, folder, gap } = headAsDrawnIn(all);
-        return { title, folder, gap };
-      })
-      .toEqual({ title: `${short} whole`, folder: "dm-bench whole", gap: expect.closeTo(12, 2) });
-
-    const long = "Tests for the record checks, the docs site, and the sensor archive importer";
-    await renamedByHost(host, all, sessionId(), long);
-    await expect
-      .poll(() => {
-        const { title, titleShare, folder, folderWidth } = headAsDrawnIn(all);
-        return { title, mostOfTheHead: titleShare >= 0.55, folder, folderWidth };
-      })
-      .toEqual({
-        title: `${long} cut`,
-        mostOfTheHead: true,
-        folder: "dm-bench cut",
-        folderWidth: 64,
-      });
   });
 
   it("keeps the sheet closed while the Settings page covers the Session, also once the Window narrows, and shows it again when the page closes", async () => {
