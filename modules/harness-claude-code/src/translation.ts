@@ -23,6 +23,7 @@ import { TodoTracking } from "./translation/todo-list.ts";
 import { ToolCalls } from "./translation/tool-calls.ts";
 import { resultText, toolResultsOf } from "./translation/tool-results.ts";
 import type { ToolResult, UserMessage } from "./translation/tool-results.ts";
+import { takenAs, UntakenMessages } from "./translation/untaken-messages.ts";
 import { standInModel, usageOf } from "./translation/usage.ts";
 import type { ResultMessage } from "./translation/usage.ts";
 
@@ -91,7 +92,7 @@ export class Translation {
   #signInFailed = false;
   #rejectedLimitResetsAt: DateTime.Utc | null = null;
   #stopped = false;
-  readonly #untakenMessages = new Set<string>();
+  readonly #untaken: UntakenMessages;
   #resultsGiven = 0;
   readonly #position = new ResumePosition();
   readonly #renaming = new Renaming();
@@ -109,6 +110,7 @@ export class Translation {
     now: () => number,
   ) {
     this.#messageId = messageId;
+    this.#untaken = new UntakenMessages(messageId);
     this.#resumed = resumed;
     this.#todos = new TodoTracking(todoList);
     this.#blocks = new AssistantBlocks(this.#toolCalls, this.#todos);
@@ -174,7 +176,7 @@ export class Translation {
    */
   turnHandedIn(id: string): ReadonlyArray<HarnessReport> {
     const held = this.#beginTurn("user");
-    this.#untakenMessages.add(id);
+    this.#untaken.startsATurn(id);
     return held;
   }
 
@@ -218,12 +220,12 @@ export class Translation {
 
   #turnOver(): void {
     this.#turn = null;
-    this.#untakenMessages.clear();
+    this.#untaken.clear();
     this.tasks.turnEnded();
   }
 
   #beginTurn(turn: RunningTurn): ReadonlyArray<HarnessReport> {
-    this.#untakenMessages.clear();
+    this.#untaken.clear();
     this.#turn = turn;
     this.#turnsBegun += 1;
     this.#stopped = false;
@@ -263,7 +265,7 @@ export class Translation {
 
   /** Notes the user's message handed in while the Turn runs, under its id. */
   handedIn(id: string): void {
-    this.#untakenMessages.add(id);
+    this.#untaken.sentIntoTheTurn(id);
   }
 
   /**
@@ -293,9 +295,9 @@ export class Translation {
   }
 
   /**
-   * The reports of one message of Claude Code's. It hands back each user message it takes under
-   * its id (#38), but names one of blank text consumed in its result (#35). A Turn can get more
-   * than one result (`message-at-finish.jsonl`), a task's notice one (`background-command-*`).
+   * The reports of one message of Claude Code's. It hands back each user message it takes under its
+   * id (#38), but names one of blank text (#35) or an unknown command in its result alone. A Turn can
+   * get more than one result (`message-at-finish.jsonl`), a notice one (`background-command-*`).
    */
   read(message: SDKMessage): ReadonlyArray<HarnessReport> {
     const opened = this.#turn === null && opensATurn(message) ? this.#harnessTurnBegan() : [];
@@ -337,8 +339,24 @@ export class Translation {
       case "rate_limit_event":
         return this.#rateLimit(message);
       default:
-        return [];
+        return this.#dropped(message);
     }
+  }
+
+  #dropped(message: unknown): ReadonlyArray<HarnessReport> {
+    const dropped = this.#untaken.dropped(message);
+    if (dropped === undefined) {
+      return [];
+    }
+    const neverRead = { _tag: "MessageNeverRead", id: SessionItemId.make(dropped.id) } as const;
+    if (dropped.isFirst) {
+      const end = this.givenUp(this.#turnsBegun, this.#stopped ? undefined : { words: null });
+      return [neverRead, ...end];
+    }
+    if (this.#untaken.letsTheEndGo) {
+      this.#turnOver();
+    }
+    return [neverRead];
   }
 
   #rateLimit(message: RateLimitEvent): ReadonlyArray<HarnessReport> {
@@ -387,10 +405,9 @@ export class Translation {
   #user(message: UserMessage): ReadonlyArray<HarnessReport> {
     if ("isReplay" in message && message.isReplay) {
       const id = message.uuid;
-      if (id === undefined || (id !== this.#messageId && !this.#untakenMessages.delete(id))) {
-        return [];
-      }
-      return [{ _tag: "MessageTaken", id: SessionItemId.make(id), rawId: id }];
+      return id !== undefined && (this.#untaken.taken(id) || id === this.#messageId)
+        ? [takenAs(id)]
+        : [];
     }
     return toolResultsOf(message).flatMap((result) => this.#toolResult(result));
   }
@@ -451,15 +468,11 @@ export class Translation {
     const consumed =
       message.user_message_uuids ??
       (message.user_message_uuid === undefined ? [] : [message.user_message_uuid]);
-    return consumed.flatMap((id) =>
-      this.#untakenMessages.delete(id)
-        ? [{ _tag: "MessageTaken" as const, id: SessionItemId.make(id), rawId: id }]
-        : [],
-    );
+    return consumed.filter((id) => this.#untaken.taken(id)).map(takenAs);
   }
 
   #ended(ending: Extract<HarnessReport, { readonly _tag: "TurnEnded" }>): HarnessReport {
-    if (ending.reason !== "completed" || this.#untakenMessages.size === 0) {
+    if (ending.reason !== "completed" || !this.#untaken.holdsTheEnd()) {
       this.#turnOver();
     }
     return ending;

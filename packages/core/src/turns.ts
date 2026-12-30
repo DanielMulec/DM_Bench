@@ -9,46 +9,26 @@ import { randomUUID } from "node:crypto";
 import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { SavedBeside } from "./session-records.ts";
+import { RecordedItems } from "./recorded-items.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
-import type {
-  ConversationWrite,
-  ItemIdTaken,
-  ItemWrite,
-  TurnWrite,
-} from "./session-records/changes.ts";
+import type { ItemWrite } from "./session-records/changes.ts";
+import type { MessageTaking, StartedTurn, TaskClosing, TurnToRecord } from "./started-turn.ts";
 import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
 import {
   isOpenRequest,
   isTaskOrItsWork,
-  isUntakenBut,
   isWorkOfSubagentStartedBy,
   toolCallOfTask,
 } from "./turn-items.ts";
 import { usageOfBothEnds } from "./turn-usage.ts";
 import type {
-  AnswerRefused,
-  ItemClosing,
   PermissionMode,
-  SessionId,
   SessionItemId,
   StopReason,
   TurnEndReason,
-  TurnId,
   TurnUsage,
 } from "./shapes.ts";
-
-/** How DM Bench closes a Background Task left open: interrupted by the user's stop, else cancelled. */
-export type TaskClosing = Extract<ItemClosing, "interrupted" | "cancelled">;
-
-export interface TurnToRecord {
-  readonly sessionId: SessionId;
-  readonly workingFolder: string;
-  readonly turn: TurnWrite;
-  readonly conversation: ConversationWrite;
-  /** The message the Turn started with, as saved; null for a Turn the Harness started. */
-  readonly message: ItemWrite | null;
-}
 
 interface TurnEnding {
   readonly reason: TurnEndReason;
@@ -57,121 +37,32 @@ interface TurnEnding {
   readonly usage: TurnUsage | null;
 }
 
-/**
- * What saving a further message into a Turn came to; a saved one has the title it gave the
- * Session as its first message with words.
- */
-export type MessageTaking =
-  | { readonly _tag: "saved"; readonly firstTitle: string | null }
-  | { readonly _tag: "turnEnded" }
-  | { readonly _tag: "requestOpen"; readonly itemId: SessionItemId }
-  | { readonly _tag: "permissionModeChanged" };
-
-/** A Turn that DM Bench started, from the moment its message is saved. */
-export interface StartedTurn {
-  readonly id: TurnId;
-  /**
-   * Saves what the Harness reported of the Turn; its end closes its open Session Items as
-   * interrupted, apart from Background Tasks and their subagents' items. A resume position in
-   * another conversation starts a new Harness Conversation, so that the Turns before keep theirs.
-   */
-  readonly take: (report: TurnReport) => Effect.Effect<void>;
-  /** Saves what changed of the Turn and its Session Items since the last save. */
-  readonly save: Effect.Effect<void>;
-  /** Whether the Turn has ended: its end is taken, and saved or being saved. */
-  readonly ended: () => boolean;
-  /** Whether the Host's stop cut the Turn, which stays open for the Host's next start. */
-  readonly cutByHost: () => boolean;
-  /** The Harness Conversation the Turn runs on, as it stands. */
-  readonly conversation: () => ConversationWrite;
-  /**
-   * Ends the Turn once its stream ended before the Turn's end, as `reported` says: at an end it
-   * held up when the Harness Adapter stopped without failing, else as failed with no message,
-   * since only the Harness writes an end's message. After the Host's stop it stays open.
-   */
-  readonly afterTheHarness: (reported: Exit.Exit<void>) => Effect.Effect<void>;
-  /**
-   * Saves a further message open in the Turn, with `keep`, unless it has ended, a Harness Request of
-   * it waits, or it runs in another mode than `permissionMode`. A saved one holds a completed end up
-   * until the Harness took it, then closes as completed, or as interrupted if the Turn ended first.
-   */
-  readonly saveMessage: (
-    message: ItemWrite,
-    permissionMode: PermissionMode,
-    keep: Effect.Effect<void>,
-  ) => Effect.Effect<MessageTaking, ItemIdTaken>;
-  /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
-  readonly permissionMode: () => PermissionMode | null;
-  /** Saves the Permission Mode the Turn runs in from now on; a failure leaves it in the one it had. */
-  readonly runsIn: (permissionMode: PermissionMode) => Effect.Effect<void>;
-  /**
-   * Saves that the Turn's Permission Mode is not known from now on, where `admits` says yes, and
-   * `keep` in either case, all in one transaction in that order; whether it was admitted. A failure
-   * of any leaves the Turn in the mode it had.
-   */
-  readonly losesItsMode: (
-    admits: Effect.Effect<boolean, AnswerRefused>,
-    keep: Effect.Effect<void>,
-  ) => Effect.Effect<boolean, AnswerRefused>;
-  /**
-   * Hands the Turn the Host's stop with `handTheStop`, in one step with the check that its end is
-   * not saved yet. The interrupted end that follows is no end of the Turn's: what the Harness
-   * reports is saved and the Turn stays open, to be ended as cut at the Host's next start.
-   */
-  readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
-  /**
-   * Closes the Turn's Background Tasks still open as `closing` says, with their subagents' Session
-   * Items still open, and saves them, as when a Turn the user stopped on their stream ends, or that
-   * stream does; tasks closed already stay as they are. A Turn's own end leaves them open.
-   */
-  readonly closeTasks: (closing: TaskClosing) => Effect.Effect<void>;
-  /**
-   * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
-   * done within the first Snapshot's limit, before the message is handed to the Harness; once only,
-   * and to its end once begun. A Snapshot of a Turn that is gone keeps no ref.
-   */
-  readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
-  /**
-   * Closes the further messages of the user's still open in the Turn as interrupted, apart from
-   * those in `kept`, and saves them, as when they were handed to a stream that has ended.
-   */
-  readonly closeUntaken: (kept: ReadonlySet<SessionItemId>) => Effect.Effect<void>;
-  /**
-   * Once the Turn's end is saved, captures its second Snapshot and list of changes and saves both,
-   * uninterruptibly, once only; nothing for a Turn the Host cut, captured at the Host's next start,
-   * nor for one whose first capture found no repository or no Git.
-   */
-  readonly captureAfter: Effect.Effect<void>;
-}
-
 /** Starts recording a Turn, from the moment its message is saved. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const records = yield* SessionRecords;
   const snapshots = yield* Snapshots;
-  const items = new Map<SessionItemId, ItemWrite>(
-    run.message === null ? [] : [[run.message.id, run.message]],
-  );
-  const changedItems = new Set<SessionItemId>();
+  const items = new RecordedItems(run.message);
+  const { messages } = items;
   let turn = run.turn;
   let conversation = run.conversation;
   let turnChanged = false;
   let heldEnd: TurnEnding | null = null;
+  let takenSinceTheHeldEnd = false;
   let hostStopping = false;
   let cutByHost = false;
 
   const saving = yield* Semaphore.make(1);
   const saveChanged = Effect.uninterruptible(
     Effect.suspend(() => {
-      const changed = [...changedItems].flatMap((id) => items.get(id) ?? []);
+      const changed = items.takeChanges();
       const withTurn = turnChanged;
-      changedItems.clear();
       turnChanged = false;
-      if (changed.length === 0 && !withTurn) {
+      if (changed.items.length === 0 && !withTurn) {
         return Effect.void;
       }
       return records
         .save(run.sessionId, {
-          items: changed,
+          ...changed,
           ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
         })
         .pipe(Effect.asVoid, Effect.orDie);
@@ -179,11 +70,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   );
   const save = saving.withPermit(saveChanged);
 
-  const change = (item: ItemWrite) =>
-    Effect.sync(() => {
-      items.set(item.id, item);
-      changedItems.add(item.id);
-    });
+  const change = (item: ItemWrite) => Effect.sync(() => items.change(item));
 
   const moveResumePosition = (conversationId: string, position: string) =>
     Effect.sync(() => {
@@ -195,19 +82,13 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       turnChanged = true;
     });
 
-  const messageUntaken = () => [...items.values()].some(isUntakenBut(new Set()));
-
-  const closeOpen = (closing: ItemClosing, closes: (item: ItemWrite) => boolean) => {
-    for (const item of items.values()) {
-      if (item.closing === null && closes(item)) {
-        items.set(item.id, { ...item, closing });
-        changedItems.add(item.id);
-      }
-    }
-  };
+  const messageUntaken = () => items.some((item) => messages.holdsTheEnd(item));
 
   const closeTurn = (ending: TurnEnding, at: number) => {
-    closeOpen("interrupted", Predicate.not(isTaskOrItsWork(items)));
+    items.close(
+      (item) => messages.closingAtTheEnd(item),
+      Predicate.not(isTaskOrItsWork(items.byId)),
+    );
     turn = {
       ...turn,
       end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
@@ -238,6 +119,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         };
         if (mayHold && ending.reason === "completed" && messageUntaken()) {
           heldEnd = ending;
+          takenSinceTheHeldEnd = false;
           return Effect.void;
         }
         closeTurn(ending, at);
@@ -246,8 +128,6 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
   });
 
-  const openRequest = () => [...items.values()].find(isOpenRequest);
-
   const saveMessage: StartedTurn["saveMessage"] = (message, permissionMode, keep) =>
     saving.withPermit(
       Effect.uninterruptible(
@@ -255,7 +135,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           if (turn.end !== null) {
             return Effect.succeed<MessageTaking>({ _tag: "turnEnded" });
           }
-          const waiting = openRequest();
+          const waiting = items.find(isOpenRequest);
           if (waiting !== undefined) {
             return Effect.succeed<MessageTaking>({ _tag: "requestOpen", itemId: waiting.id });
           }
@@ -265,7 +145,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           return saveChanged.pipe(
             Effect.andThen(records.save(run.sessionId, { newItems: [message] }, { keep })),
             Effect.map(({ firstTitle }): MessageTaking => {
-              items.set(message.id, message);
+              items.addSaved(message);
               return { _tag: "saved", firstTitle };
             }),
           );
@@ -279,9 +159,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         Effect.suspend(() => {
           const call = toolCallOfTask(task);
           const ended = new Set(call === null ? [] : [call]);
-          closeOpen("interrupted", (open) => isWorkOfSubagentStartedBy(ended, open, items));
-          items.set(task.id, task);
-          changedItems.add(task.id);
+          items.close("interrupted", (open) => isWorkOfSubagentStartedBy(ended, open, items.byId));
+          items.change(task);
           return saveChanged;
         }),
       ),
@@ -318,12 +197,13 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       case "ResumePositionMoved":
         return Effect.andThen(moveResumePosition(report.conversationId, report.position), save);
       case "MessageTaken": {
-        const message = items.get(report.id);
-        if (message === undefined) {
+        const message = items.byId.get(report.id);
+        if (message?.closing !== null) {
           return Effect.void;
         }
-        const taken = change({ ...message, rawId: report.rawId, closing: "completed" });
-        return message.closing === null ? Effect.andThen(taken, save) : taken;
+        items.confirm({ ...message, rawId: report.rawId });
+        takenSinceTheHeldEnd = true;
+        return save;
       }
       case "ItemReported":
         return takeItem(report);
@@ -419,13 +299,54 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const closeUntaken = (kept: ReadonlySet<SessionItemId>) =>
+  const handing = (message: SessionItemId) =>
     saving.withPermit(
-      Effect.andThen(
-        Effect.sync(() => closeOpen("interrupted", isUntakenBut(kept))),
-        saveChanged,
+      Effect.uninterruptible(
+        Effect.suspend(() =>
+          turn.end !== null || cutByHost
+            ? Effect.succeed(false)
+            : Effect.andThen(
+                records.markHanding(run.sessionId, message),
+                Effect.sync(() => {
+                  messages.set(message, "handed");
+                  return true;
+                }),
+              ),
+        ),
       ),
     );
+
+  const neverRead = Effect.fnUntraced(function* (message: SessionItemId) {
+    const at = yield* Clock.currentTimeMillis;
+    yield* saving.withPermit(
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          if (!messages.is(message, "handed")) {
+            return Effect.void;
+          }
+          messages.set(message, "neverRead");
+          const item = items.byId.get(message);
+          if (item?.closing === "cancelled" && messages.closingAtTheEnd(item) === "interrupted") {
+            items.change({ ...item, closing: "interrupted" });
+          }
+          if (turn.end === null && heldEnd !== null && !takenSinceTheHeldEnd && !messageUntaken()) {
+            closeTurn(heldEnd, at);
+          }
+          return Effect.andThen(records.markNeverRead(run.sessionId, message), saveChanged);
+        }),
+      ),
+    );
+  });
+
+  const movesOn = saving.withPermit(
+    Effect.andThen(
+      Effect.sync(() => {
+        messages.oweAgain();
+        items.close("cancelled", (item) => messages.isInDoubt(item));
+      }),
+      saveChanged,
+    ),
+  );
 
   let afterBegun = false;
   const captureAfter = Effect.uninterruptible(
@@ -457,7 +378,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const closeTasks = (closing: TaskClosing) =>
     saving.withPermit(
       Effect.andThen(
-        Effect.sync(() => closeOpen(closing, isTaskOrItsWork(items))),
+        Effect.sync(() => items.close(closing, isTaskOrItsWork(items.byId))),
         saveChanged,
       ),
     );
@@ -489,6 +410,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     closeTasks,
     captureBefore,
     captureAfter,
-    closeUntaken,
+    handing,
+    neverRead,
+    neverHanded: (message) => messages.neverHanded(message),
+    reportedNeverRead: (message) => messages.is(message, "neverRead"),
+    movesOn,
   } satisfies StartedTurn;
 });

@@ -3,8 +3,8 @@ import type { Fiber } from "effect";
 
 import type { HarnessStream, NameAnswer, StreamInput } from "../harness-contract.ts";
 import type { RequestAnswer, SessionItemId } from "../shapes.ts";
-import type { StartedTurn } from "../turns.ts";
-import type { HandOver } from "./hand-over.ts";
+import type { StartedTurn } from "../started-turn.ts";
+import type { FirstMessage, OwedMessage } from "./owed-message.ts";
 import type { StreamTasks } from "./stream-tasks.ts";
 
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
@@ -33,8 +33,17 @@ export interface StreamTurn {
    * is not known; null for none.
    */
   pendingModeRequest: SessionItemId | null;
-  handOver: HandOver;
+  /** The user's message it started with; null for a Turn the Harness started. */
+  first: FirstMessage | null;
+  /** The user's messages sent into it, in their order. */
+  sentInto: ReadonlyArray<OwedMessage>;
+  /** Whether it goes on on a new stream, as its first message was never read; this one then ends. */
+  movesOn: boolean;
 }
+
+/** The messages of the user's in a Turn, in the order they were sent. */
+export const messagesOf = ({ first, sentInto }: StreamTurn): ReadonlyArray<OwedMessage> =>
+  first === null ? sentInto : [first.owed, ...sentInto];
 
 /** A name handed to the stream (`NameConversation`) whose answer is waited for. */
 export interface NameHanded {
@@ -118,7 +127,9 @@ export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
 
 /** Whether the stream has nothing more to run. */
 export const isOver = (stream: StreamState): boolean =>
-  stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
+  stream.turn.movesOn ||
+  stream.turn.started.cutByHost() ||
+  (!turnRuns(stream) && stream.phase !== "open");
 
 /**
  * Whether the stream may take the Session's next Turn, as its Harness Adapter is then asked: it is

@@ -1,34 +1,43 @@
-import type { TurnStart } from "../harness-contract.ts";
-import type { SessionItemId } from "../shapes.ts";
+import { Deferred, Effect, Schema } from "effect";
 
-/** What a new stream starts a Turn with that `StartTurn` handed to an open stream. */
-export type HandedStart = Omit<TurnStart, "resume">;
+import { owedWorkKind } from "../owed-work.ts";
+import { SessionItemId } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
+import type { OwedMessage } from "./owed-message.ts";
+import type { SendingState } from "./state.ts";
 
 /**
- * Where the message of a Turn that `StartTurn` handed to an open stream is: still in the stream's
- * inputs or its first Snapshot (`pending`), with the Harness Adapter (`withAdapter`), or reported
- * never read by it (`unread`); `none` for every other Turn, and once one was handed on (ADR 0025).
+ * Handing a message to a Harness, as the start of a Turn or into a running one, by the message's
+ * id: it is lost with the stream that was to take it.
  */
-export type HandOver =
-  | { readonly _tag: "none" }
-  | { readonly _tag: "pending" | "withAdapter" | "unread"; readonly start: HandedStart };
+export const handingOver = (
+  state: Pick<SendingState, "owedMessages" | "taking">,
+): SendingState["handingOver"] =>
+  owedWorkKind({
+    name: "handOver",
+    atHostStart: "cancelled",
+    piece: Schema.Struct({ message: SessionItemId }),
+    carryOut: (_sessionId, { message }) =>
+      Effect.gen(function* () {
+        const owed = yield* state.taking.withPermit(
+          Effect.sync(() => state.owedMessages.get(message)),
+        );
+        if (owed === undefined) {
+          return;
+        }
+        yield* Deferred.succeed(owed.go, undefined);
+        yield* Deferred.await(owed.left);
+        state.owedMessages.delete(message);
+      }),
+  });
 
-export const noHandOver: HandOver = { _tag: "none" };
+/** Puts the hand-over of a message on the list, inside the transaction that saves the message. */
+export const oweHandOver = (state: SendingState, sessionId: SessionId, message: SessionItemId) =>
+  state.owedWork.owe(sessionId, state.handingOver.owes({ message }));
 
-/** Its message left DM Bench for the Harness Adapter; the Harness may have read it from then. */
-export const handedToTheAdapter = (handOver: HandOver): HandOver =>
-  handOver._tag === "pending" ? { _tag: "withAdapter", start: handOver.start } : handOver;
-
-/** The Harness Adapter reported the message `id` never read, for the Turn whose start it is. */
-export const reportedUnread = (
-  handOver: HandOver,
-  id: SessionItemId,
-  untakenStart: SessionItemId | null,
-): HandOver =>
-  handOver._tag === "withAdapter" && id === untakenStart
-    ? { _tag: "unread", start: handOver.start }
-    : handOver;
-
-/** What a new stream starts the Turn with, while its message provably never reached the Harness. */
-export const provablyUnread = (handOver: HandOver): HandedStart | undefined =>
-  handOver._tag === "pending" || handOver._tag === "unread" ? handOver.start : undefined;
+/** Has the list hand over a message just saved, its stream set to it. Run under `taking`'s permit. */
+export const handOverNext = (state: SendingState, sessionId: SessionId, owed: OwedMessage) =>
+  Effect.andThen(
+    Effect.sync(() => state.owedMessages.set(owed.message.id, owed)),
+    state.owedWork.wake(sessionId),
+  );

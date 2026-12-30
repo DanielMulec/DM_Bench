@@ -13,6 +13,7 @@ import { HarnessSlot } from "../harness-slot.ts";
 import type { HarnessAdapter, HarnessAnswer } from "../harness-contract.ts";
 import { coreMigrations, databaseFileName } from "../host.ts";
 import type { HostModule } from "../host.ts";
+import { OwedWork } from "../owed-work.ts";
 import { Projects } from "../projects.ts";
 import { Receipts } from "../receipts.ts";
 import { Sending } from "../sending.ts";
@@ -59,6 +60,7 @@ const liveSending = Effect.fnUntraced(function* (adapter: HarnessAdapter, dataFo
       Layer.provideMerge(StoredImages.layer(dataFolder)),
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
+      Layer.provideMerge(OwedWork.layer([])),
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(Receipts.layer),
       Layer.provide([

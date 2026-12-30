@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import type { HarnessReport } from "../harness-contract.ts";
 import type { SessionItemId } from "../shapes.ts";
-import type { StartedTurn } from "../turns.ts";
+import type { StartedTurn } from "../started-turn.ts";
 
 type PermissionModeTaken = Extract<HarnessReport, { readonly _tag: "PermissionModeTaken" }>;
 

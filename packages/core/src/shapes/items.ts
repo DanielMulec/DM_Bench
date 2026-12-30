@@ -4,8 +4,9 @@ import { StoredImage } from "./images.ts";
 import { HarnessRequest } from "./requests.ts";
 
 /**
- * How a Session Item closed: as completed or failed, interrupted when its Turn ended before
- * it finished, or cancelled when DM Bench closed it at its next start.
+ * How a Session Item closed: as completed or failed, interrupted when its Turn ended before it
+ * finished, or cancelled when DM Bench closed it: at its next start, or a message of the user's
+ * as its Turn ended, where the Harness may have it and never said so.
  */
 export const ItemClosing = Schema.Literals(["completed", "failed", "interrupted", "cancelled"]);
 export type ItemClosing = typeof ItemClosing.Type;

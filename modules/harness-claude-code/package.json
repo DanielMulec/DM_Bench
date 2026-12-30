@@ -10,6 +10,7 @@
   "scripts": {
     "live-check": "node scripts/live-check.ts",
     "record": "node scripts/record.ts",
+    "live-check:hand-over": "node scripts/hand-over-live-check.ts",
     "live-check:warm": "node scripts/warm-live-check.ts",
     "live-check:mode": "node scripts/mode-live-check.ts",
     "live-check:model": "node scripts/model-live-check.ts",

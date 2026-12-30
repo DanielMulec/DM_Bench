@@ -73,6 +73,14 @@ export const replayingHostModulesWithoutCapabilities = (
   );
 
 /**
+ * The Modules of a test Host whose Harness answers with the recording of that name and stops by
+ * itself after each Turn, so that it never reads a message sent into one.
+ */
+export const stoppingHostModules = (recording: string): ReadonlyArray<HostModule> => [
+  withoutTrust(claudeCodeAdapter({ sdk: replayRecording(recording, { endsAtItsEnd: true }) })),
+];
+
+/**
  * The Modules of a test Host whose Harness is not installed: the real Harness Adapter finds
  * no `claude` on a search path that names no folder, and starts nothing.
  */

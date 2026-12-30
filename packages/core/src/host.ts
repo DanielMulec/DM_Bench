@@ -18,6 +18,8 @@ import { HostIdentity } from "./host-identity.ts";
 import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
 import { startingWhenReady, startShellEnvironment } from "./login-shell.ts";
 import type { LoginShell, ShellEnvironment } from "./login-shell.ts";
+import { OwedWork } from "./owed-work.ts";
+import type { OwedWorkKind } from "./owed-work.ts";
 import { Projects } from "./projects.ts";
 import { Receipts } from "./receipts.ts";
 import { catchUpSecondSnapshots } from "./second-snapshots.ts";
@@ -44,12 +46,16 @@ export { titleInstruction } from "./titles.ts";
 export { nameLimit } from "./conversation-names.ts";
 export { usersLoginShell } from "./login-shell.ts";
 export type { LoginShell } from "./login-shell.ts";
+export { owedWorkKind } from "./owed-work.ts";
+export type { OwedWorkKind } from "./owed-work.ts";
 export type * from "./harness-contract.ts";
 
 export interface HostModule {
   readonly id: string;
   /** Fills the Slot for a Harness Adapter, unless a Module before it in the list does. */
   readonly harnessAdapter?: (host: AdapterHost) => HarnessAdapter;
+  /** The kinds of work it adds to what the Host can owe, each with its rule for a crash. */
+  readonly owedWork?: ReadonlyArray<OwedWorkKind>;
 }
 
 const noShell: AdapterHost = {
@@ -211,8 +217,8 @@ const serveConnection = Effect.fnUntraced(function* (
 
 /**
  * Starts the Host: one WebSocket carrying Effect RPC (ADR 0008), and images over HTTP on its port.
- * Before a Client can connect, it closes what the last run left open without continuing a cut
- * Turn, and removes the stored files older than a day that no saved message names, then daily.
+ * Before a Client can connect, it closes what the last run left open, continuing no cut Turn, takes
+ * up the list of owed work, and removes old stored files that no saved message names, then daily.
  */
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
@@ -290,6 +296,7 @@ export const startHost = Effect.fn("startHost")(function* (
       Layer.provideMerge(StoredImages.layer(options.dataFolder)),
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
+      Layer.provideMerge(OwedWork.layer(options.modules.flatMap(({ owedWork = [] }) => owedWork))),
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(Receipts.layer),
       Layer.provide([database, Layer.succeed(HarnessSlot)(slot)]),
@@ -297,6 +304,9 @@ export const startHost = Effect.fn("startHost")(function* (
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 
   yield* Effect.flatMap(SessionRecords, (records) => records.closeLeftOpen).pipe(
+    Effect.provideContext(services),
+  );
+  yield* Effect.flatMap(OwedWork, (owedWork) => owedWork.takeUp).pipe(
     Effect.provideContext(services),
   );
   yield* catchUpSecondSnapshots.pipe(Effect.provideContext(services), Effect.forkScoped);

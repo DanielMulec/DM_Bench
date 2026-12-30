@@ -163,10 +163,11 @@ export interface TurnControls {
   readonly seen: (message: SDKMessage) => void;
   /** Takes Claude Code's id of its conversation at each of its starts, null where none is read. */
   readonly startedOn: (conversationId: string | null) => void;
-  /** Whether Claude Code has not read the message of the Turn that `StartTurn` began last. */
-  readonly unread: () => boolean;
+  /** Whether Claude Code has not read the message of the Turn begun last. */
+  readonly firstUnread: () => boolean;
   /**
-   * Takes no more input once Claude Code's query has ended; a `MessageNeverRead` while `unread`.
+   * Takes no more input once Claude Code's query has ended; a `MessageNeverRead` for each message
+   * it never read, once.
    */
   readonly queryOver: Effect.Effect<ReadonlyArray<HarnessReport>>;
 }
@@ -176,11 +177,13 @@ const claudeCodeQuery = (
   start: TurnStart,
   read: () => AsyncIterable<SDKUserMessage>,
   translation: Translation,
-  { canUseTool, modeSeen, opened, seen, started, startedOn, stops, timeWait, unread }: TurnControls,
+  controls: TurnControls,
   conversation: ReturnType<typeof conversationOptions>,
   onRefusedPlace: () => void,
-): Stream.Stream<HarnessReport> =>
-  Stream.unwrap(
+): Stream.Stream<HarnessReport> => {
+  const { canUseTool, firstUnread, modeSeen, opened, queryOver } = controls;
+  const { seen, started, startedOn, stops, timeWait } = controls;
+  return Stream.unwrap(
     Effect.gen(function* () {
       const running = yield* sdk.query({
         prompt: read(),
@@ -260,13 +263,8 @@ const claudeCodeQuery = (
               Effect.logWarning("Claude Code failed after the user stopped it.", error.message),
             );
           }
-          if (unread()) {
-            return Stream.fromEffectDrain(
-              Effect.logWarning(
-                "Claude Code failed before it read the Turn's message.",
-                error.message,
-              ),
-            );
+          if (firstUnread()) {
+            return Stream.concat(Stream.fromIterableEffect(queryOver), failedTurn(error.message));
           }
           return translation.idle
             ? Stream.fromEffectDrain(
@@ -277,6 +275,7 @@ const claudeCodeQuery = (
       );
     }),
   ).pipe(Stream.catch(notStarted));
+};
 
 /**
  * Claude Code's stream as the Agent SDK runs it, translated into reports of the Harness Contract.

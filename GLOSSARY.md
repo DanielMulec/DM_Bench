@@ -94,6 +94,10 @@ _Avoid_: Command, operation, mutation
 What the **Host** keeps of a **Client Request** it has accepted or refused, so that the same **Client Request** arriving a second time is not carried out again.
 _Avoid_: Acknowledgement, command receipt
 
+**Owed Work**:
+What the **Host** still has to do because of a change it saved, such as handing a message to a **Harness**, kept on one list with that change until it is done.
+_Avoid_: Effect, outbox, job, task
+
 **List of Changes**:
 What the **Host** keeps beside a **Session Record** for a while, so that it can tell a **Client** what changed in that **Session** since the Client last held it. It is no part of the Session Record.
 _Avoid_: Event log, journal, change log

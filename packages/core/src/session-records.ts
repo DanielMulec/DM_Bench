@@ -1,8 +1,7 @@
-import { Clock, Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
 
 import { Database } from "./database/database.ts";
 import { Projects } from "./projects.ts";
-import { firstTitle } from "./titles.ts";
 import { SessionId, SessionItemId, SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
 import type {
   ChangedTurns,
@@ -17,10 +16,11 @@ import type {
 import { changedTurnsStatements, sameChangedTurns } from "./session-records/changed-turns.ts";
 import { ItemIdTaken } from "./session-records/changes.ts";
 import type { Changes, ConversationWrite, ItemWrite } from "./session-records/changes.ts";
+import { handOverStatements } from "./session-records/hand-overs.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
 import type { AwaitingSecondSnapshot } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
-import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
+import { inOneStepOf, recordStatements, rowChangeOf } from "./session-records/statements.ts";
 
 /** A Session's Harness Conversation with the name DM Bench last wrote into it. */
 export interface ConversationName {
@@ -128,6 +128,13 @@ export class SessionRecords extends Context.Service<
      * and no Client is told.
      */
     readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
+    /**
+     * Saves the first mark of a message of the user's, before it is handed to the Harness Adapter
+     * (ADR 0025). Like the second, it is no change of the Session Record, and no Client is told.
+     */
+    readonly markHanding: (sessionId: SessionId, message: SessionItemId) => Effect.Effect<void>;
+    /** Takes the first mark back from a message that the Harness never read. */
+    readonly markNeverRead: (sessionId: SessionId, message: SessionItemId) => Effect.Effect<void>;
     /** The Turn of the Session that has not ended, if one has not. */
     readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
     /** The number of the Session's newest saved change, 0 while it has none or is gone. */
@@ -182,6 +189,7 @@ export class SessionRecords extends Context.Service<
       const published = yield* PubSub.unbounded<Published>();
       const savesInOrder = yield* Semaphore.make(1);
       const statements = recordStatements(sql);
+      const handOvers = handOverStatements(sql);
       const inOneStep = inOneStepOf(sql);
       const leftOpen = leftOpenStatements(sql, statements);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
@@ -199,19 +207,6 @@ export class SessionRecords extends Context.Service<
               changedTurns: Option.getOrNull(listed),
             }),
         );
-
-      const rowChangeBeforeWriting = Effect.fnUntraced(function* (
-        newItems: ReadonlyArray<ItemWrite>,
-        turnEnds: boolean,
-      ) {
-        const messages = newItems.flatMap((item) =>
-          item.content._tag === "UserMessage" ? [item.content.text] : [],
-        );
-        return {
-          activityAt: messages.length > 0 || turnEnds ? yield* Clock.currentTimeMillis : null,
-          title: messages.map(firstTitle).find((title) => title !== null) ?? null,
-        };
-      });
 
       const conversationOf = (sessionId: SessionId, harness: string) =>
         statements.newestConversation({ sessionId, harness }).pipe(
@@ -300,7 +295,7 @@ export class SessionRecords extends Context.Service<
         yield* refuseTaken(sessionId, newItems);
         const items = [...newItems, ...(changes.items ?? [])];
         const turns = changes.turns ?? [];
-        const rowChange = yield* rowChangeBeforeWriting(
+        const rowChange = yield* rowChangeOf(
           newItems,
           yield* statements.endsATurn(sessionId, turns),
         );
@@ -309,6 +304,8 @@ export class SessionRecords extends Context.Service<
         );
         yield* Effect.forEach(turns, (turn) => statements.writeTurn(sessionId, turn));
         yield* Effect.forEach(items, (item) => statements.writeItem(sessionId, item));
+        yield* handOvers.unmarked(sessionId, newItems);
+        yield* handOvers.confirmed(sessionId, changes.confirmed ?? []);
         const titled = yield* statements.writeRow(sessionId, rowChange);
         const change = yield* statements.nextChange(
           sessionId,
@@ -488,6 +485,8 @@ export class SessionRecords extends Context.Service<
         conversationOf,
         conversationNameOf,
         keepNameWritten,
+        markHanding: handOvers.handing,
+        markNeverRead: handOvers.neverRead,
         openTurnOf,
         newestChangeOf,
         openRequestOf,

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import type { ItemReported } from "../harness-contract.ts";
 import type { SessionItemId } from "../shapes.ts";
-import type { StartedTurn, TaskClosing } from "../turns.ts";
+import type { StartedTurn, TaskClosing } from "../started-turn.ts";
 
 export interface SubagentOfTask {
   readonly task: SessionItemId;

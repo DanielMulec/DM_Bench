@@ -4,10 +4,13 @@ import { startHost } from "../host.ts";
 import { tellTheTest, throwawayFolderAt } from "./host-process.ts";
 import { access, warmAdapterFixture } from "./warm-streams.ts";
 
-const [, , dataFolder = ""] = process.argv;
-const fixture = warmAdapterFixture(Duration.zero, () =>
-  Effect.andThen(Console.log(tellTheTest({ _tag: "StreamAsked" })), Effect.never),
-);
+const [, , dataFolder = "", nextMessage] = process.argv;
+const fixture =
+  nextMessage === "waitsForTheStreamsEnd"
+    ? warmAdapterFixture("1 hour", () => Effect.succeed(false))
+    : warmAdapterFixture(Duration.zero, () =>
+        Effect.andThen(Console.log(tellTheTest({ _tag: "StreamAsked" })), Effect.never),
+      );
 
 const runHostOn = (folder: string) =>
   Effect.scoped(

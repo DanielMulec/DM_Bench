@@ -1,0 +1,105 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Deferred, Effect, Stream } from "effect";
+import { randomUUID } from "node:crypto";
+
+import { AgentSdkFailed } from "../agent-sdk.ts";
+import type { AgentSdk } from "../host.ts";
+import { isMessage } from "../replay/format.ts";
+import type { Played } from "../replay/recorded.ts";
+
+/** What Claude Code notes of a message it was handed, by the message's id. */
+export type NoteState = "queued" | "started" | "completed" | "cancelled" | "discarded" | "refused";
+
+const isAbout = (line: Played, id: string) =>
+  "out" in line && JSON.stringify(line.out).includes(id);
+
+const isResult = (line: Played) => "out" in line && line.out.type === "result";
+
+const withoutTheTie = (line: Played, id: string): Played => {
+  if (!("out" in line) || line.out.type !== "result") {
+    return line;
+  }
+  const { user_message_uuid: one, user_message_uuids: all, ...result } = line.out;
+  return {
+    ...line,
+    out: {
+      ...result,
+      ...(one === undefined || one === id ? null : { user_message_uuid: one }),
+      ...(all === undefined ? null : { user_message_uuids: all.filter((tied) => tied !== id) }),
+    },
+  };
+};
+
+const noteOf = (id: string, state: NoteState): SDKMessage => {
+  const note: unknown = {
+    type: "command_lifecycle",
+    command_uuid: id,
+    state,
+    uuid: randomUUID(),
+    session_id: "",
+  };
+  if (!isMessage(note)) {
+    throw new Error("A note is no message of the Agent SDK's.");
+  }
+  return note;
+};
+
+/**
+ * The lines of a query in which Claude Code takes the message handed in `at` that place and never
+ * confirms it: of what it said about it, `notes` alone are left, right after it was handed in or
+ * after the first result where one comes later.
+ */
+export const neverConfirming = (
+  lines: ReadonlyArray<Played>,
+  at: number,
+  notes: ReadonlyArray<NoteState> = [],
+): ReadonlyArray<Played> => {
+  const handedIn = lines.flatMap((line, place) => ("in" in line ? [{ line, place }] : []))[at];
+  const id = handedIn?.line.in.uuid;
+  if (handedIn === undefined || id === undefined) {
+    throw new Error(`The query was handed no message at place ${at}, or one with no id.`);
+  }
+  const results = lines.flatMap((line, place) =>
+    isResult(line) && place > handedIn.place ? [place] : [],
+  );
+  const firstAnswered = at === 0 ? handedIn.place : (results[0] ?? handedIn.place);
+  const kept = lines
+    .slice(0, firstAnswered + 1)
+    .flatMap((line) => (!isAbout(line, id) || isResult(line) ? [withoutTheTie(line, id)] : []));
+  const last = lines[firstAnswered];
+  const t = last !== undefined && "t" in last ? last.t : 0;
+  return [...kept, ...notes.map((state) => ({ t, out: noteOf(id, state) }))];
+};
+
+/** How a stand-in's first query ends before Claude Code read anything of its prompt. */
+interface EndsUnread {
+  /** Once it is done, the query ends. */
+  readonly ends: Deferred.Deferred<void>;
+  /** The words it fails with; without them it ends without failing. */
+  readonly words?: string;
+  /** How many queries, from the first, end so; one unless named. */
+  readonly queries?: number;
+}
+
+/** Claude Code whose first queries end without having read a message; the later are `sdk`'s own. */
+export const endingUnread = (sdk: AgentSdk, { ends, queries = 1, words }: EndsUnread) => {
+  const started = { queries: 0 };
+  const ending: AgentSdk = {
+    ...sdk,
+    query: (params) => {
+      started.queries += 1;
+      if (started.queries > queries) {
+        return sdk.query(params);
+      }
+      const end = Stream.fromEffectDrain(Deferred.await(ends));
+      return Effect.map(sdk.query(params), (running) => ({
+        ...running,
+        messages:
+          words === undefined
+            ? end
+            : Stream.concat(end, Stream.fail(new AgentSdkFailed({ message: words }))),
+      }));
+    },
+  };
+  return { sdk: ending, started };
+};

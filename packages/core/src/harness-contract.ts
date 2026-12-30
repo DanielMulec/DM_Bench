@@ -247,8 +247,8 @@ export interface ItemReported {
 
 /**
  * The Harness's main agent ended its work; a subagent's end does not count. It ends the Turn,
- * unless it completed while a message sent into the Turn is still untaken: the Harness then
- * takes that message next and reports another end, whose usage counts from this one.
+ * unless it completed while a message sent into the Turn is still untaken: the Harness then takes
+ * that message next and reports another end, whose usage counts from this one, or never read it.
  */
 interface TurnEnded {
   readonly _tag: "TurnEnded";
@@ -325,9 +325,9 @@ interface ConversationNamed {
 }
 
 /**
- * The stream ends before the Harness read the message of the Turn `StartTurn` handed it, which never
- * reached it (ADR 0025); nothing more of that Turn is reported. DM Bench hands it once to a new
- * stream, as it does a `StartTurn` that the stream ended before the Harness Adapter took it.
+ * The Harness provably never read a message (ADR 0025): its stream ends first, or the Harness dropped
+ * it unstarted; one with no report may have been read. DM Bench hands one that starts a Turn to a new
+ * stream, once, with those sent into the Turn; a failed end reported next then does not count.
  */
 interface MessageNeverRead {
   readonly _tag: "MessageNeverRead";

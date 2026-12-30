@@ -2723,7 +2723,7 @@ describe("a message sent into a running Turn", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("/compact keep it short");
   });
 
-  it("says on its bubble that the Harness did not take a message when the user stopped the Turn first", async () => {
+  it("leaves a message an ordinary bubble when the user stopped the Turn and nothing tells whether the Harness took it", async () => {
     const { host, playUntil, sessionId, window } = await sessionInWindow({
       recording: messageNotTaken,
     });
@@ -2738,13 +2738,30 @@ describe("a message sent into a running Turn", () => {
     await stopButtonIn(window).click();
     const stopped = await playUntil(turnEnded);
 
-    const notTaken = userMessagesIn(stopped)[1];
+    const inDoubt = userMessagesIn(stopped)[1];
+    expect(inDoubt?.closing).toBe("cancelled");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
+    expect(bubbleOf(inDoubt?.id)?.dataset["state"]).toBe("saved");
+    expect(regionIn(window).getByText(text("session.message.notTaken")).query()).toBeNull();
+  });
+
+  it("says on its bubble that the Harness did not take a message when the Harness stopped before it read it", async () => {
+    const { playUntil, window } = await sessionInWindow({ harnessStops: true });
+    await sendIn(window, await commands.recordedMessage());
+    await expect.element(stopButtonIn(window)).toBeVisible();
+
+    await sendIn(window, "And one more thing");
+    await playUntil((saved) => userMessagesIn(saved).length === 2);
+    const ended = await playUntil(turnEnded);
+
+    const notTaken = userMessagesIn(ended)[1];
+    expect(ended.turns[0]?.end?.reason).toBe("completed");
     expect(notTaken?.closing).toBe("interrupted");
     await expect.poll(() => bubbleOf(notTaken?.id)?.dataset["state"]).toBe("notTaken");
     await expect
       .element(regionIn(window).getByText(text("session.message.notTaken")))
       .toBeVisible();
-    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
   });
 
   it("keeps a message that starts with a Slash Command in the message box with a note while a Turn runs, and sends a path as an ordinary message", async () => {

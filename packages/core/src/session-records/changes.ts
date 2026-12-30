@@ -65,6 +65,8 @@ export interface Changes {
   readonly turns?: ReadonlyArray<TurnWrite>;
   readonly items?: ReadonlyArray<ItemWrite>;
   readonly newItems?: ReadonlyArray<ItemWrite>;
+  /** Messages of the user's that the Harness confirmed, whose second mark is saved (ADR 0025). */
+  readonly confirmed?: ReadonlyArray<SessionItemId>;
 }
 
 /** A Session Item that was to be new already is in its Session. */

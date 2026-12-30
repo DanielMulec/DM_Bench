@@ -1,0 +1,38 @@
+import { Clock, Effect } from "effect";
+
+import type { Database } from "../database/database.ts";
+import type { SessionId, SessionItemId } from "../shapes.ts";
+import type { ItemWrite } from "./changes.ts";
+
+/** The two marks of each message of the user's on its way to a Harness (ADR 0025). */
+export const handOverStatements = (sql: Database["Service"]) => {
+  const unmarked = (sessionId: SessionId, newItems: ReadonlyArray<ItemWrite>) =>
+    Effect.forEach(
+      newItems.filter(({ content }) => content._tag === "UserMessage"),
+      ({ id }) =>
+        sql`INSERT INTO message_hand_overs (session_id, item_id) VALUES (${sessionId}, ${id})`,
+      { discard: true },
+    );
+
+  const handing = (sessionId: SessionId, id: SessionItemId) =>
+    Effect.flatMap(
+      Clock.currentTimeMillis,
+      (now) => sql`UPDATE message_hand_overs SET handing_at = ${now}
+                   WHERE session_id = ${sessionId} AND item_id = ${id}`,
+    ).pipe(Effect.asVoid, Effect.orDie);
+
+  const neverRead = (sessionId: SessionId, id: SessionItemId) =>
+    sql`UPDATE message_hand_overs SET handing_at = NULL
+        WHERE session_id = ${sessionId} AND item_id = ${id}`.pipe(Effect.asVoid, Effect.orDie);
+
+  const confirmed = (sessionId: SessionId, ids: ReadonlyArray<SessionItemId>) =>
+    ids.length === 0
+      ? Effect.void
+      : Effect.flatMap(
+          Clock.currentTimeMillis,
+          (now) => sql`UPDATE message_hand_overs SET confirmed_at = ${now}
+                       WHERE session_id = ${sessionId} AND item_id IN ${sql.in(ids)}`,
+        );
+
+  return { unmarked, handing, neverRead, confirmed };
+};

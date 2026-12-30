@@ -18,6 +18,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from 
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentSdk } from "./agent-sdk.ts";
+import { afterTheSettings, HandedMessages } from "./handed-messages.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
@@ -33,7 +34,6 @@ import { makeTitle } from "./title-call.ts";
 import { Translation } from "./translation.ts";
 import { claudeCodeTurn } from "./turn-query.ts";
 import type { StartedQuery } from "./turn-query.ts";
-import { afterTheSettings, UnreadStart } from "./unread-start.ts";
 
 export type { AgentSdk } from "./agent-sdk.ts";
 export { settingsChangeLimit } from "./running-process.ts";
@@ -134,7 +134,7 @@ const reportsOf = (
           Effect.forkScoped,
         );
         let withheld: number | null = null;
-        const unreadStart = new UnreadStart(wasRead);
+        const messages = new HandedMessages(start.message.id, wasRead);
         const report = (reports: ReadonlyArray<HarnessReport>) => {
           Queue.offerAllUnsafe(beside, reports);
         };
@@ -171,7 +171,7 @@ const reportsOf = (
           );
         });
         const startNext = (next: Extract<StreamInput, { readonly _tag: "StartTurn" }>) => {
-          unreadStart.begun(next.message.id);
+          messages.begun(next.message.id);
           report(translation.turnHandedIn(next.message.id));
           translation.messageHandedIn(next.message);
           const turn = translation.turnNumber;
@@ -179,23 +179,25 @@ const reportsOf = (
           const set = claudeCode.setForNextTurn(
             next.picks,
             mode,
-            () => translation.runs(turn) && !unreadStart.over,
+            () => translation.runs(turn) && !messages.over,
           );
           return Effect.flatMap(set, (answer) =>
             Effect.suspend(() => {
-              const then = afterTheSettings(answer, translation.runs(turn), unreadStart.over);
+              const then = afterTheSettings(answer, translation.runs(turn), messages.over);
               switch (then._tag) {
                 case "handIn":
-                  unreadStart.handedIn(next.message.id, handIn(next.message));
+                  messages.handedIn(next.message.id, handIn(next.message));
                   return Effect.void;
                 case "givenUp":
                   withheld = turn;
-                  unreadStart.withheld(next.message.id);
-                  report(translation.givenUp(turn, { words: then.words }));
+                  report([
+                    ...translation.givenUp(turn, { words: then.words }),
+                    ...messages.withheld(next.message.id),
+                  ]);
                   return timeTheWaitBegun;
                 case "withheld":
                   withheld = turn;
-                  unreadStart.withheld(next.message.id);
+                  report(messages.withheld(next.message.id));
                   return Effect.void;
                 case "queryOver":
                   return Effect.void;
@@ -204,11 +206,15 @@ const reportsOf = (
           );
         };
         const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
-          translation.handedIn(sent.message.id);
+          const { id } = sent.message;
+          translation.handedIn(id);
+          messages.sentInto(id);
           const turn = translation.turnNumber;
           return Effect.sync(() => {
-            if (withheld !== turn) {
-              handIn(sent.message);
+            if (withheld === turn) {
+              report(messages.withheld(id));
+            } else {
+              messages.handedIn(id, handIn(sent.message));
             }
           });
         };
@@ -262,12 +268,12 @@ const reportsOf = (
           modeSeen: (mode) => claudeCode.modeSeen(mode),
           seen: (message) => conversation.seen(message),
           startedOn: (conversationId) => conversation.startedOn(conversationId),
-          unread: () => unreadStart.unread,
+          firstUnread: () => messages.firstUnread,
           queryOver: Effect.suspend(() => {
-            unreadStart.queryEnding();
+            messages.queryEnding();
             return Effect.andThen(
               Fiber.interrupt(consuming),
-              Effect.sync(() => unreadStart.queryEnded()),
+              Effect.sync(() => messages.queryEnded()),
             );
           }),
         });

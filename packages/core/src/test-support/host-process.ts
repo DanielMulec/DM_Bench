@@ -63,10 +63,16 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
   );
 };
 
-const startProcess = (dataFolder: string) => {
+/**
+ * What a Session's next message meets in the Host's process once its first Turn has ended: a stream
+ * that is asked whether it takes it and never answers, or one that does not, whose end takes an hour.
+ */
+type NextMessage = "asksTheStream" | "waitsForTheStreamsEnd";
+
+const startProcess = (dataFolder: string, nextMessage: NextMessage) => {
   const child = spawn(
     process.execPath,
-    [join(import.meta.dirname, "killable-host.ts"), dataFolder],
+    [join(import.meta.dirname, "killable-host.ts"), dataFolder, nextMessage],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   const ended = Deferred.makeUnsafe<NodeJS.Signals | null, Error>();
@@ -114,9 +120,12 @@ const untilTold = <A>(host: HostProcess, told: Deferred.Deferred<A>) => {
  * A Host in a process of its own on the Data Folder, with a Client of it. `kill` ends it at once,
  * with no stop of its own, as the test's end does where it still runs.
  */
-export const killableHost = Effect.fnUntraced(function* (dataFolder: string) {
+export const killableHost = Effect.fnUntraced(function* (
+  dataFolder: string,
+  nextMessage: NextMessage = "asksTheStream",
+) {
   const host = yield* Effect.acquireRelease(
-    Effect.sync(() => startProcess(dataFolder)),
+    Effect.sync(() => startProcess(dataFolder, nextMessage)),
     signalOnceKilled,
   );
   const url = yield* untilTold(host, host.ready);

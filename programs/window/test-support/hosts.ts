@@ -8,6 +8,7 @@ import {
   recordedSettings,
   replayingHostModules,
   replayingHostModulesWithoutCapabilities,
+  stoppingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import type { UsersOwnCommand } from "@dm-bench/host-program/test-modules";
 import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
@@ -36,6 +37,8 @@ export interface HostOptions {
   readonly harnessMissing?: boolean;
   /** Whether the Harness Adapter declares no Capability, as if it took no message into a Turn. */
   readonly withoutCapabilities?: boolean;
+  /** Whether the Harness stops by itself after each Turn, reading no message sent into one. */
+  readonly harnessStops?: boolean;
   /**
    * The commands of the user's own that the Harness lists beside the recorded ones where it is
    * asked without a message; none when not named.
@@ -57,6 +60,22 @@ interface Started {
   readonly scope: Scope.Closeable;
 }
 
+const modulesOf = (options: HostOptions) => {
+  const recording = options.recording === undefined ? plainTextAnswer : options.recording;
+  if (options.harnessMissing === true) {
+    return missingHarnessModules();
+  }
+  if (recording === null) {
+    return [];
+  }
+  if (options.withoutCapabilities === true) {
+    return replayingHostModulesWithoutCapabilities(recording);
+  }
+  return options.harnessStops === true
+    ? stoppingHostModules(recording)
+    : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom);
+};
+
 const running = new Map<string, Started>();
 const throwaway = new Set<string>();
 const hostsOnFolder = new Map<string, number>();
@@ -75,7 +94,6 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
   throwaway.add(dataFolder);
   hostsOnFolder.set(dataFolder, (hostsOnFolder.get(dataFolder) ?? 0) + 1);
   const access = options.access ?? randomBytes(24).toString("base64url");
-  const recording = options.recording === undefined ? plainTextAnswer : options.recording;
   const started: Started = {
     dataFolder,
     runtime: ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" })),
@@ -88,14 +106,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
         dataFolder,
         port: options.port ?? 0,
         access: Redacted.make(access),
-        modules:
-          options.harnessMissing === true
-            ? missingHarnessModules()
-            : recording === null
-              ? []
-              : options.withoutCapabilities === true
-                ? replayingHostModulesWithoutCapabilities(recording)
-                : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom),
+        modules: modulesOf(options),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);

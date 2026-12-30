@@ -15,6 +15,7 @@ import type { Result } from "effect";
 
 import { BenchSettingsStore } from "./bench-settings.ts";
 import { HarnessSlot } from "./harness-slot.ts";
+import { OwedWork } from "./owed-work.ts";
 import { Projects } from "./projects.ts";
 import { Receipts } from "./receipts.ts";
 import type { KeepReceipt } from "./receipts.ts";
@@ -43,6 +44,8 @@ import type {
   SessionRequest,
 } from "./sending/client-requests.ts";
 import { deleteSession } from "./sending/deleting.ts";
+import { handingOver, handOverNext, oweHandOver } from "./sending/hand-over.ts";
+import { owedMessage } from "./sending/owed-message.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
 import { askTheStream, nextTurnOf } from "./sending/next-turn.ts";
 import type { Asked } from "./sending/next-turn.ts";
@@ -77,9 +80,9 @@ export class Sending extends Context.Service<
   Sending,
   {
     /**
-     * Sends the message after those sent to its Session before it, its images kept until it is
-     * saved; a saved one starts or reaches a Turn, also when its Client goes away. A refused one
-     * is not saved, whatever its `SendRefusal`. Its own id is the request's, from its arrival on.
+     * Saves the message after those sent to its Session before it, its images kept until then, with
+     * the hand-over the Host owes, which follows also when its Client goes away. A refused one is
+     * not saved, whatever its `SendRefusal`. Its own id is the request's, from its arrival on.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -136,7 +139,10 @@ export class Sending extends Context.Service<
       const snapshots = yield* Snapshots;
       const images = yield* StoredImages;
       const benchSettings = yield* BenchSettingsStore;
+      const owedWork = yield* OwedWork;
       const turnsScope = yield* Scope.make();
+      const taking = yield* Semaphore.make(1);
+      const owedMessages: SendingState["owedMessages"] = new Map();
       const state: SendingState = {
         slot,
         projects,
@@ -145,8 +151,11 @@ export class Sending extends Context.Service<
         settings,
         snapshots,
         images,
+        owedWork,
+        handingOver: handingOver({ owedMessages, taking }),
+        owedMessages,
         running: yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope)),
-        taking: yield* Semaphore.make(1),
+        taking,
         streams: new Map(),
         namings: new Map(),
         queuedNamings: new Set(),
@@ -154,7 +163,8 @@ export class Sending extends Context.Service<
         deletions: new Map(),
         hostStops: false,
       };
-      const { streams, taking } = state;
+      const { streams } = state;
+      yield* owedWork.add(state.handingOver);
       yield* FiberSet.run(
         state.running,
         sweepIdleStreams(
@@ -260,7 +270,7 @@ export class Sending extends Context.Service<
               }),
             },
             permissionMode,
-            keep(undefined),
+            Effect.andThen(keep(undefined), oweHandOver(state, message.sessionId, message.itemId)),
           )
           .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
         if (taking._tag === "requestOpen") {
@@ -282,14 +292,14 @@ export class Sending extends Context.Service<
           );
         }
         if (taking._tag === "saved") {
-          yield* Queue.offer(stream.inputs, {
-            _tag: "SendMessage",
-            message: {
-              id: message.itemId,
-              text: message.text,
-              images: handedOf(named),
-            },
+          const owed = owedMessage({
+            id: message.itemId,
+            text: message.text,
+            images: handedOf(named),
           });
+          last.sentInto = [...last.sentInto, owed];
+          yield* Queue.offer(stream.inputs, { _tag: "SendMessage", message: owed.message });
+          yield* handOverNext(state, message.sessionId, owed);
           yield* startTitleCall(state, message, taking.firstTitle);
         }
         return taking._tag === "saved";

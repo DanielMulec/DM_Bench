@@ -25,6 +25,11 @@ import {
 } from "./live-checks/allow-for-session.ts";
 import { backgroundChecks, backgroundCommand } from "./live-checks/background.ts";
 import {
+  liveTwoMessages,
+  twoMessagesChecks,
+  twoMessagesHeading,
+} from "./live-checks/hand-overs.ts";
+import {
   backgroundSubagent,
   backgroundSubagentChecks,
   backgroundSubagentOptions,
@@ -99,8 +104,6 @@ import type { ListedNames } from "./live-checks/titles.ts";
 import {
   intoRunningTurn,
   longTask,
-  rememberingChecks,
-  remembering,
   sentIntoChecks,
   stoppedTask,
   stoppedTurnChecks,
@@ -121,7 +124,7 @@ const cuts: ReadonlyArray<CutJourneyOptions> = [
 
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check against the real Claude Code on ${cheapestModel}…`);
-  const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
+  const twoMessages = yield* liveTwoMessages(agentSdk);
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const plansWritten = watchPlans();
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
@@ -209,7 +212,7 @@ const program = Effect.gen(function* () {
   const modelChanged = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.model));
   const levelChanged = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.thinkingLevel));
   const results = [
-    ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
+    ...(yield* report(twoMessagesHeading, twoMessagesChecks(twoMessages))),
     ...(yield* report(
       "Claude Code's process between the Turns of a Session, idle for three minutes, then ended from outside:",
       warmChecks(warm),
@@ -309,7 +312,7 @@ const program = Effect.gen(function* () {
     yield* Console.log(`Left after the stopped Turn ended: ${left}`);
   }
   for (const left of [
-    ...twoTurns.leftAfterStop,
+    ...twoMessages.result.leftAfterStop,
     ...warm.leftAfterStop,
     ...wentOnOutside.result.leftAfterStop,
     ...wentOnOutsideOnceEnded.result.leftAfterStop,

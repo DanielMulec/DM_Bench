@@ -15,10 +15,11 @@ import type { ImageOfMessage } from "./images.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
 import { keepWhileRunning, runStream } from "./open-streams.ts";
 import { endStream } from "./stream-stops.ts";
-import { giveTurn, newStream } from "./stream-state.ts";
+import { giveTurn, messagesOf, newStream } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
-import { noHandOver } from "./hand-over.ts";
-import type { HandedStart } from "./hand-over.ts";
+import { handOverNext, oweHandOver } from "./hand-over.ts";
+import { leaveTheList, owedMessage } from "./owed-message.ts";
+import type { FirstMessage, HandedStart } from "./owed-message.ts";
 import { refuseTaken } from "./refusals.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -110,7 +111,9 @@ const recordTurn = (
       untakenStart: message?.id ?? null,
       overtook: false,
       pendingModeRequest: null,
-      handOver: noHandOver,
+      first: null,
+      sentInto: [],
+      movesOn: false,
     }),
   );
 
@@ -192,7 +195,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     named: (name) => takeName(state, stream, sessionId, name),
     turnSaved: keepNamedAhead(state, stream, sessionId),
     hostStops: () => state.hostStops,
-    handOver: (turn, handed) => handOverOnce(state, stream, turn, handed, place),
+    handOver: (turn, first) => handOverOnce(state, stream, turn, first, place),
     planApproved: Effect.uninterruptible(planOffOnceApproved(state, sessionId)),
   });
   const nameAfterStream = taking.withPermit(
@@ -230,20 +233,21 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   const opened: OpenStream = Object.assign(stream, { fiber });
   streams.set(sessionId, opened);
   fiber.addObserver(() => {
+    leaveTheList(messagesOf(opened.turn));
     if (streams.get(sessionId) === opened) {
       streams.delete(sessionId);
     }
   });
 });
 
-// A message the Harness provably never read goes to a new stream once, with the further messages
-// the old stream's Harness Adapter never took; one it took may have been read and is closed (ADR
+// A first message the Harness provably never read goes to a new stream once, with the messages sent
+// into its Turn that were never handed over either; one that may have been read is closed (ADR
 // 0025), as in Orca after its idle process died (#88, "A Harness that died while idle").
 const handOverOnce = Effect.fnUntraced(function* (
   state: SendingState,
   from: StreamState,
   turn: StreamTurn,
-  start: HandedStart,
+  first: FirstMessage,
   place: StreamPlace,
 ) {
   if (
@@ -253,21 +257,32 @@ const handOverOnce = Effect.fnUntraced(function* (
   ) {
     return false;
   }
-  const stream = yield* newStream({ ...turn, handOver: noHandOver });
-  const untaken = (yield* Queue.clear(from.inputs)).filter((input) => input._tag === "SendMessage");
-  yield* Queue.offerAll(stream.inputs, untaken);
-  yield* turn.started.closeUntaken(new Set(untaken.map((input) => input.message.id)));
+  const taken = turn.sentInto.filter(({ message }) => turn.started.neverHanded(message.id));
+  const stream = yield* newStream({
+    ...turn,
+    first: { ...first, moved: true },
+    sentInto: taken,
+    movesOn: false,
+  });
+  turn.first = null;
+  turn.sentInto = [];
+  yield* Queue.clear(from.inputs);
+  yield* Queue.offerAll(
+    stream.inputs,
+    taken.map(({ message }) => ({ _tag: "SendMessage" as const, message })),
+  );
+  yield* turn.started.movesOn;
   yield* openStreamAfterTheOneBefore(state, stream, place, {
-    ...start,
+    ...first.start,
     resume: resumeOf(turn.started.conversation()),
   });
   return true;
 });
 
 /**
- * Saves the user's message as a new Turn's first Session Item, started on `onOpen`, the open stream
- * that takes it, else on its own once the open stream ended; a message giving the first title also
- * starts the title call. `keep` runs in the save's transaction. Run under the permit of `taking`.
+ * Saves the user's message as a new Turn's first Session Item with the hand-over owed: on `onOpen`,
+ * the open stream that takes it, else on its own once the open stream ended; a first title starts
+ * the title call. `keep` runs in the save's transaction. Run under the permit of `taking`.
  */
 export const startTurnFor = Effect.fnUntraced(function* (
   state: SendingState,
@@ -295,7 +310,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     id: message.itemId,
     rawId: null,
     turnId: turn.id,
-    closing: "completed",
+    closing: null,
     subagent: null,
     content: new UserMessage({
       text: message.text,
@@ -307,25 +322,30 @@ export const startTurnFor = Effect.fnUntraced(function* (
     .save(
       sessionId,
       { conversations: [conversation], turns: [turn], newItems: [userMessage] },
-      { keep },
+      { keep: Effect.andThen(keep, oweHandOver(state, sessionId, message.itemId)) },
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
   const title = Option.match(yield* state.projects.session(sessionId), {
     onNone: () => null,
     onSome: (found) => found.title,
   });
-  const streamTurn = yield* recordTurn(state, sessionId, folder, turn, conversation, userMessage);
+  const owed = owedMessage({
+    id: message.itemId,
+    text: message.text,
+    images: handedOf(images),
+  });
   const next = {
-    message: {
-      id: message.itemId,
-      text: message.text,
-      images: handedOf(images),
-    },
+    message: owed.message,
     title,
     permissionMode: setTo.permissionMode,
     plan: setTo.plan,
     picks: setTo.picks,
     todoList: yield* records.todoListOf(sessionId, conversation.id),
+  };
+  const start: HandedStart = { ...next, workingFolder: folder };
+  const streamTurn: StreamTurn = {
+    ...(yield* recordTurn(state, sessionId, folder, turn, conversation, userMessage)),
+    first: { owed, start, moved: false },
   };
   if (onOpen === undefined) {
     if (open !== undefined) {
@@ -336,16 +356,15 @@ export const startTurnFor = Effect.fnUntraced(function* (
       yield* records.keepNameWritten(conversation.id, title);
     }
     yield* openStreamAfterTheOneBefore(state, yield* newStream(streamTurn), toStart, {
-      ...next,
-      workingFolder: folder,
+      ...start,
       resume,
     });
   } else {
-    const handed = { ...next, workingFolder: folder };
-    giveTurn(onOpen, { ...streamTurn, handOver: { _tag: "pending", start: handed } });
+    giveTurn(onOpen, streamTurn);
     onOpen.lastWork = turn.startedAt;
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }
+  yield* handOverNext(state, sessionId, owed);
   yield* startTitleCall(state, message, saved.firstTitle);
 });
 

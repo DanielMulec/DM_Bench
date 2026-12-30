@@ -350,4 +350,34 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`CREATE INDEX receipts_by_session ON receipts (session_id)`;
     }),
   },
+  /**
+   * `owed_work.piece`: what the kind of work is told, as JSON. `message_hand_overs`: a message's two
+   * marks, by the Host's clock in milliseconds since 1970; a message saved before has no row.
+   */
+  {
+    id: 22,
+    name: "owed-work-and-hand-over-marks",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE owed_work (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          kind TEXT NOT NULL,
+          piece TEXT NOT NULL
+        ) STRICT
+      `;
+      yield* sql`CREATE INDEX owed_work_by_session ON owed_work (session_id)`;
+      yield* sql`
+        CREATE TABLE message_hand_overs (
+          session_id TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          handing_at INTEGER,
+          confirmed_at INTEGER,
+          PRIMARY KEY (session_id, item_id),
+          FOREIGN KEY (session_id, item_id) REFERENCES session_items (session_id, id)
+        ) STRICT
+      `;
+    }),
+  },
 ];

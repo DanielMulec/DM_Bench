@@ -13,9 +13,6 @@ export const approvesPlan = (report: ItemReported): boolean =>
   isPlanApproval(report.content) &&
   report.content.request.answer?._tag === "Approve";
 
-export const isUntakenBut = (kept: ReadonlySet<SessionItemId>) => (item: ItemWrite) =>
-  item.content._tag === "UserMessage" && item.closing === null && !kept.has(item.id);
-
 export const isOpenRequest = (item: ItemWrite) =>
   item.content._tag === "HarnessRequest" && item.closing === null;
 

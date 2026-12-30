@@ -3773,7 +3773,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
   );
 
   it.effect(
-    "a message Claude Code had not taken when the Turn was stopped closes as interrupted, the Turn ends at Claude Code's first result, and the message is handed to no later Turn",
+    "a message Claude Code had read and not confirmed when the Turn was stopped stays an ordinary message, the Turn ends at Claude Code's first result, and the message is handed to no later Turn",
     () =>
       Effect.gen(function* () {
         const watched = watchedSdk(replayRecording(messageNotTaken));
@@ -3810,10 +3810,10 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         // Claude Code's first result after the stop ended it: the limit of the stop was not
         // needed.
         assert.isBelow(endedAt(stopped.turns[0]) - stoppedAt, 1000);
-        const notTaken = whole.items.find((item) => item.id === secondId);
-        assert.strictEqual(notTaken?.closing, "interrupted");
-        assert.isNull(notTaken?.rawId);
-        assert.strictEqual(notTaken?.turnId, whole.turns[0]?.id);
+        const inDoubt = whole.items.find((item) => item.id === secondId);
+        assert.strictEqual(inDoubt?.closing, "cancelled");
+        assert.isNull(inDoubt?.rawId);
+        assert.strictEqual(inDoubt?.turnId, whole.turns[0]?.id);
         // Claude Code was ended after its first result.
         assert.deepStrictEqual(happenedByThen, ["interrupt", "query ended"]);
       }),

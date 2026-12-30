@@ -1,14 +1,16 @@
 import { Effect } from "effect";
 import type { Fiber, FiberSet, Semaphore } from "effect";
 
+import type { OwedWork, OwedWorkKindOf } from "../owed-work.ts";
 import type { HarnessSlot } from "../harness-slot.ts";
 import type { Projects } from "../projects.ts";
 import type { Receipts } from "../receipts.ts";
 import type { SessionRecords } from "../session-records.ts";
 import type { Settings } from "../settings.ts";
 import type { Snapshots } from "../snapshots.ts";
-import type { SessionId } from "../shapes.ts";
+import type { SessionId, SessionItemId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
+import type { OwedMessage } from "./owed-message.ts";
 import type { OpenStream } from "./stream-state.ts";
 
 export interface SendingState {
@@ -19,6 +21,11 @@ export interface SendingState {
   readonly settings: Settings["Service"];
   readonly snapshots: Snapshots["Service"];
   readonly images: StoredImages["Service"];
+  readonly owedWork: OwedWork["Service"];
+  /** The kind of owed work that hands a message to a Harness (`handingOver`). */
+  readonly handingOver: OwedWorkKindOf<{ readonly message: SessionItemId }>;
+  /** The messages whose hand-over is on the list of owed work, from their save on. */
+  readonly owedMessages: Map<SessionItemId, OwedMessage>;
   /**
    * The open streams, the idle sweep, the asks whether a stream takes the next Turn, title calls,
    * name writes and deletes, in a scope the Host's stop closes.

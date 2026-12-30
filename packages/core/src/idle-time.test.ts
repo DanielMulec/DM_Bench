@@ -8,7 +8,6 @@ import { DatabaseSync } from "node:sqlite";
 import type { HostClient } from "./client/connection.ts";
 import type { HarnessReport } from "./harness-contract.ts";
 import { databaseFileName } from "./host.ts";
-import { noHandOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
 import { runStream } from "./sending/open-streams.ts";
 import { giveTurn, newStream } from "./sending/stream-state.ts";
@@ -145,7 +144,11 @@ const countedTurn = () => {
     captureAfter: Effect.void,
     afterTheHarness: notAsked,
     closeTasks: notAsked,
-    closeUntaken: notAsked,
+    movesOn: Effect.void,
+    handing: notAsked,
+    neverHanded: notAsked,
+    neverRead: notAsked,
+    reportedNeverRead: notAsked,
     conversation: notAsked,
     permissionMode: notAsked,
     runsIn: notAsked,
@@ -160,7 +163,9 @@ const countedTurn = () => {
     untakenStart: null,
     overtook: false,
     pendingModeRequest: null,
-    handOver: noHandOver,
+    first: null,
+    sentInto: [],
+    movesOn: false,
   };
   return { counted, ended, turn };
 };
