@@ -32,12 +32,13 @@ describe("copyText", () => {
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
       new DOMException("Write permission denied.", "NotAllowedError"),
     );
-    vi.spyOn(document, "execCommand").mockImplementation(() => {
+    const execCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
       throw new TypeError("No copying here");
     });
 
     await expect(copyText("Some text", askedBy)).resolves.toBe(false);
 
+    expect(execCommand).toHaveBeenCalledWith("copy");
     expect(document.querySelector("textarea")).toBeNull();
     expect(document.activeElement).toBe(askedBy);
   });

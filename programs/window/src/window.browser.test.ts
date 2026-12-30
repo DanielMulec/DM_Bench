@@ -184,7 +184,7 @@ const noteRequests = (sent: string) => {
 
 /**
  * The page's WebSocket, on which what is `shell.held` waits, so that an answer can arrive before
- * an update the Host sent first, or after one it sent later. It notes what the page asks.
+ * an update the Host sent first, or after one it sent later.
  */
 const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
   class extends Native {
@@ -3726,19 +3726,23 @@ describe("renaming a Session", () => {
   });
 });
 
+interface ClipboardTakes {
+  api: boolean;
+  /** What comes of a text field's copy. */
+  field: "writes" | "refuses" | "throws";
+}
+
 /**
- * Stands in for the page's clipboard, by the browser's API and by a text field's copy, each of
- * which takes what it is handed or refuses it. Tells what was taken, and leaves the computer's
- * own clipboard alone.
+ * Stands in for the page's clipboard, by the browser's API and by a text field's copy. Tells
+ * what was taken and which commands the document was given, and leaves the computer's own
+ * clipboard alone.
  */
-const clipboardOf = (
-  view: Window | null,
-  takes: { api: boolean; field: boolean; fieldThrows?: boolean },
-) => {
+const clipboardOf = (view: Window | null, takes: ClipboardTakes) => {
   if (view === null) {
     throw new Error("The Window's page is not there.");
   }
   const taken: Array<{ readonly by: "api" | "field"; readonly text: string }> = [];
+  const given: Array<string> = [];
   Object.defineProperty(view.navigator.clipboard, "writeText", {
     value: async (written: string) => {
       if (!takes.api) {
@@ -3749,18 +3753,24 @@ const clipboardOf = (
   });
   Object.defineProperty(view.document, "execCommand", {
     value: (command: string) => {
-      if (takes.fieldThrows === true) {
+      given.push(command);
+      if (takes.field === "throws") {
         throw new TypeError("No copying here.");
       }
       const field = view.document.activeElement;
-      if (command !== "copy" || !takes.field || field === null || !("value" in field)) {
+      if (
+        command !== "copy" ||
+        takes.field === "refuses" ||
+        field === null ||
+        !("value" in field)
+      ) {
         return false;
       }
       taken.push({ by: "field", text: String(field.value) });
       return true;
     },
   });
-  return taken;
+  return { taken, given };
 };
 
 const menuControlIn = (window: FrameLocator, title: string) =>
@@ -3776,8 +3786,8 @@ const idLinkedFrom = (row: Locator) =>
 
 // In the Shell's Window the API refuses: `refuseRequests` in programs/shell/src/safety.ts.
 const waysToCopy = [
-  { by: "api", takes: { api: true, field: false } },
-  { by: "field", takes: { api: false, field: true } },
+  { by: "api", takes: { api: true, field: "refuses" } },
+  { by: "field", takes: { api: false, field: "writes" } },
 ] as const;
 
 describe("copying a Session's ID", () => {
@@ -3802,7 +3812,7 @@ describe("copying a Session's ID", () => {
     async ({ by, takes }) => {
       const { all, host, sessionId, view, window } = await sessionInWindow();
       await renamedByHost(host, all, sessionId(), "Tea notes");
-      const taken = clipboardOf(view(), takes);
+      const { taken } = clipboardOf(view(), takes);
 
       await copyIdInMenu(window, "Tea notes");
 
@@ -3822,7 +3832,7 @@ describe("copying a Session's ID", () => {
     async ({ by, key, takes }) => {
       const { all, host, sessionId, view, window } = await sessionInWindow();
       await renamedByHost(host, all, sessionId(), "Tea notes");
-      const taken = clipboardOf(view(), takes);
+      const { taken } = clipboardOf(view(), takes);
       const entry = window.getByRole("menuitem", { name: text("frame.copySessionId") });
 
       menuControlIn(window, "Tea notes").element().focus();
@@ -3848,7 +3858,7 @@ describe("copying a Session's ID", () => {
     await renamedByHost(host, all, inSite, "Working in site");
     await expect.poll(() => marksOf(all)[inSite]?.[0]).toBe("working");
     await expect.poll(() => rowIn(all, inApp)?.open).toBe(true);
-    const taken = clipboardOf(view(), { api: false, field: true });
+    const { taken } = clipboardOf(view(), { api: false, field: "writes" });
     const askedBefore = shell.requests.length;
 
     await copyIdInMenu(window, "Working in site");
@@ -3867,15 +3877,12 @@ describe("copying a Session's ID", () => {
     expect(shell.requests.slice(askedBefore)).toEqual(["RenameSession"]);
   });
 
-  it.each([
-    { refuses: "refuses", fieldThrows: false },
-    { refuses: "throws", fieldThrows: true },
-  ])(
-    "says that the id was not copied when the API refuses and the text field's copy $refuses, each time until it is dismissed",
-    async ({ fieldThrows }) => {
+  it.each([{ field: "refuses" }, { field: "throws" }] as const)(
+    "says that the id was not copied when the API refuses and the text field's copy $field, each time until it is dismissed",
+    async ({ field }) => {
       const { all, host, sessionId, view, window } = await sessionInWindow();
       await renamedByHost(host, all, sessionId(), "Tea notes");
-      const taken = clipboardOf(view(), { api: false, field: false, fieldThrows });
+      const { given, taken } = clipboardOf(view(), { api: false, field });
       const alert = window.getByRole("alert");
       const fieldsBefore = all("textarea").length;
 
@@ -3887,6 +3894,7 @@ describe("copying a Session's ID", () => {
         await alert.getByRole("button", { name: text("frame.dismiss") }).click();
         await expect.poll(() => alert.query()).toBeNull();
       }
+      expect(given).toEqual(["copy", "copy"]);
       expect(taken).toEqual([]);
     },
   );
@@ -3894,11 +3902,11 @@ describe("copying a Session's ID", () => {
   it("leaves an alert standing when a copy works after it, of a copy that failed as of a refused rename, until it is dismissed", async () => {
     const { all, host, sessionId, view, window } = await sessionInWindow();
     await renamedByHost(host, all, sessionId(), "Tea notes");
-    const takes = { api: false, field: false };
-    const taken = clipboardOf(view(), takes);
+    const takes: ClipboardTakes = { api: false, field: "refuses" };
+    const { taken } = clipboardOf(view(), takes);
     const alert = window.getByRole("alert");
     const copyWorks = async (times: number) => {
-      takes.field = true;
+      takes.field = "writes";
       await copyIdInMenu(window, "Tea notes");
       await expect.poll(() => taken.length).toBe(times);
       await expect.poll(() => window.getByRole("menu").query()).toBeNull();
