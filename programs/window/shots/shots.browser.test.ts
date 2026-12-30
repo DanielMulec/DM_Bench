@@ -1300,8 +1300,8 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(phone.opened, "63-changes-sheet-phone");
   });
 
-  it("the diff panel open in a Window as wide as the Shell opens it, beside a Project folder with a long name", async () => {
-    const { opened } = await twoTurnsChanging(
+  it("the diff panel open in a Window as wide as the Shell opens it, beside a Project folder with a long name, under a long title and a short one", async () => {
+    const { host, id, opened } = await twoTurnsChanging(
       1100,
       "weather-station-sensor-readings-archive",
       "picked-model",
@@ -1318,6 +1318,11 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByRole("heading", { name: text("frame.openProject") }))
       .toHaveAttribute("title", expect.stringContaining("weather-station-sensor-readings-archive"));
     await shoot(opened, "115-diff-panel-default-width-long-folder");
+    await rename(host, id, "QA renamed via slash");
+    await expect
+      .element(opened.window.getByRole("heading", { level: 1 }))
+      .toHaveTextContent("QA renamed via slash");
+    await shoot(opened, "116-diff-panel-default-width-long-folder-short-title");
   });
 
   it("a subagent in the background: open with its own rows while no Turn runs, its permission card then, and the Turn after it", async () => {

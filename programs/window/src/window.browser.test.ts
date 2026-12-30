@@ -5202,6 +5202,38 @@ const turnLabels = [
 // The recording of two Turns, each answering its own message.
 const secondTurn = "second-turn";
 
+/**
+ * A text reads "whole" only when its laid-out width, to the subpixel, fits the box it sits in:
+ * `scrollWidth` and `clientWidth` round to whole pixels (CSSOM View, §7).
+ */
+const shownIn = (element: Element | undefined) => {
+  if (element === undefined) {
+    return "";
+  }
+  const range = element.ownerDocument.createRange();
+  range.selectNodeContents(element);
+  const whole = range.getBoundingClientRect().width <= element.getBoundingClientRect().width;
+  return `${element.textContent ?? ""} ${whole ? "whole" : "cut"}`;
+};
+
+const headAsDrawnIn = (all: (selector: string) => ReadonlyArray<Element>) => {
+  const header = all("main header")[0]?.getBoundingClientRect().width ?? 0;
+  const heading = all("main header h1")[0];
+  const folder = all("main header h2")[0];
+  const titleBox = heading?.getBoundingClientRect();
+  const folderBox = folder?.getBoundingClientRect();
+  const folderWidth = folderBox?.width ?? 0;
+  return {
+    title: shownIn(heading),
+    titleShare: (titleBox?.width ?? 0) / header,
+    folder: shownIn(folder?.querySelector("span") ?? undefined),
+    folderWidth,
+    folderAtMostTwoFifths: folderWidth <= 0.4 * header,
+    folderAtLeast4rem: folderWidth >= 64,
+    gap: (folderBox?.left ?? 0) - (titleBox?.right ?? 0),
+  };
+};
+
 const twoTurnsChangingFiles = async ({
   width = "100%",
   folderName,
@@ -5427,41 +5459,98 @@ describe("the Changes control and the pick of Turns", () => {
     await expect.poll(() => sheetIn(window).query()).toBeNull();
   });
 
-  it("at the width the Shell opens the Window with the panel open, a long folder name takes at most two fifths of the head, a short title shows whole and a long one most of the head", async () => {
+  for (const folderName of [
+    "weather-station-sensor-readings-archive",
+    "dm-bench-qa-b-repo-a-longname-tO4WNP",
+  ]) {
+    it(`at the width the Shell opens the Window with the panel open, the long folder name ${folderName} is cut first, to at most two fifths of the head and no less than 4rem, so a short title shows whole to the subpixel and a long one keeps most of the head`, async () => {
+      const { all, host, sessionId, window } = await twoTurnsChangingFiles({
+        width: "1100px",
+        folderName,
+      });
+      await changesControlIn(window).click();
+      await expect.element(panelIn(window)).toBeVisible();
+
+      const short = "QA renamed via slash";
+      await renamedByHost(host, all, sessionId(), short);
+      await expect
+        .poll(() => {
+          const { title, folder, folderAtMostTwoFifths, folderAtLeast4rem } = headAsDrawnIn(all);
+          return { title, folder, folderAtMostTwoFifths, folderAtLeast4rem };
+        })
+        .toEqual({
+          title: `${short} whole`,
+          folder: `${folderName} cut`,
+          folderAtMostTwoFifths: true,
+          folderAtLeast4rem: true,
+        });
+      await changesControlIn(window).click();
+      await expect.poll(() => panelIn(window).query()).toBeNull();
+      await expect.poll(() => headAsDrawnIn(all).title).toBe(`${short} whole`);
+      await changesControlIn(window).click();
+      await expect.element(panelIn(window)).toBeVisible();
+
+      const long = "Tests for the record checks, the docs site, and the sensor archive importer";
+      await renamedByHost(host, all, sessionId(), long);
+      await expect
+        .poll(() => {
+          const { title, titleShare, folder, folderWidth } = headAsDrawnIn(all);
+          return { title, mostOfTheHead: titleShare >= 0.55, folder, folderWidth };
+        })
+        .toEqual({
+          title: `${long} cut`,
+          mostOfTheHead: true,
+          folder: `${folderName} cut`,
+          folderWidth: 64,
+        });
+
+      const frame = document.querySelector<HTMLIFrameElement>("iframe");
+      if (frame !== null) {
+        frame.style.width = "2400px";
+      }
+      await expect
+        .poll(() => {
+          const { title, folder, gap } = headAsDrawnIn(all);
+          return { title, folder, gap };
+        })
+        .toEqual({
+          title: `${long} whole`,
+          folder: `${folderName} whole`,
+          gap: expect.closeTo(12, 2),
+        });
+    });
+  }
+
+  it("at the width the Shell opens the Window with the panel open, a short folder name sits beside a short title, both whole, and is cut to 4rem before a long title is cut", async () => {
     const { all, host, sessionId, window } = await twoTurnsChangingFiles({
       width: "1100px",
-      folderName: "weather-station-sensor-readings-archive",
+      folderName: "dm-bench",
     });
     await changesControlIn(window).click();
     await expect.element(panelIn(window)).toBeVisible();
-    const headOf = (title: string) => {
-      const header = all("main header")[0]?.getBoundingClientRect().width ?? 0;
-      const heading = all("main header h1")[0];
-      const folder = all("main header h2")[0]?.getBoundingClientRect().width;
-      return {
-        shown: heading?.textContent === title,
-        whole: heading !== undefined && heading.scrollWidth <= heading.clientWidth,
-        titleShare: (heading?.getBoundingClientRect().width ?? 0) / header,
-        folderAtMostTwoFifths: folder !== undefined && folder <= 0.4 * header,
-      };
-    };
 
     const short = "QA renamed via slash";
     await renamedByHost(host, all, sessionId(), short);
     await expect
       .poll(() => {
-        const { shown, whole, folderAtMostTwoFifths } = headOf(short);
-        return { shown, whole, folderAtMostTwoFifths };
+        const { title, folder, gap } = headAsDrawnIn(all);
+        return { title, folder, gap };
       })
-      .toEqual({ shown: true, whole: true, folderAtMostTwoFifths: true });
+      .toEqual({ title: `${short} whole`, folder: "dm-bench whole", gap: expect.closeTo(12, 2) });
+
     const long = "Tests for the record checks, the docs site, and the sensor archive importer";
     await renamedByHost(host, all, sessionId(), long);
     await expect
       .poll(() => {
-        const { shown, whole, titleShare, folderAtMostTwoFifths } = headOf(long);
-        return { shown, whole, mostOfTheHead: titleShare >= 0.55, folderAtMostTwoFifths };
+        const { title, titleShare, folder, folderWidth } = headAsDrawnIn(all);
+        return { title, mostOfTheHead: titleShare >= 0.55, folder, folderWidth };
       })
-      .toEqual({ shown: true, whole: false, mostOfTheHead: true, folderAtMostTwoFifths: true });
+      .toEqual({
+        title: `${long} cut`,
+        mostOfTheHead: true,
+        folder: "dm-bench cut",
+        folderWidth: 64,
+      });
   });
 
   it("keeps the sheet closed while the Settings page covers the Session, also once the Window narrows, and shows it again when the page closes", async () => {

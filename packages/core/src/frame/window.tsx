@@ -175,11 +175,13 @@ const SessionFrame = ({
 }) => {
   const head = (
     <header role="banner" className="flex h-12 shrink-0 items-center gap-3 px-4">
-      <h1 className="min-w-10 truncate text-sm font-medium">{titleOf(open.session)}</h1>
+      <h1 className="max-w-[calc(100%-4rem-0.75rem)] min-w-10 shrink-0 truncate text-sm font-medium">
+        {titleOf(open.session)}
+      </h1>
       <h2
         aria-label={text("frame.openProject")}
         title={open.project.folder}
-        className="flex max-w-[40%] min-w-16 shrink-[999] items-center gap-1.5 text-xs text-muted-foreground"
+        className="flex max-w-[40%] min-w-16 items-center gap-1.5 text-xs text-muted-foreground"
       >
         <FolderIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{folderNameOf(open.project)}</span>
