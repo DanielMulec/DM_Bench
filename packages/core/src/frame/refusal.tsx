@@ -23,6 +23,8 @@ export const problemText = (problem: Problem): string => {
       return text("problem.projectGone");
     case "RenameRefused":
       return text(renameRefusalTexts[problem.reason]);
+    case "NotCopied":
+      return text("problem.notCopied");
     case "HostUnreachable":
       return text("problem.hostUnreachable", { detail: problem.detail });
   }

@@ -8,7 +8,8 @@ import {
 import { Badge } from "@dm-bench/ui/badge";
 import { Button } from "@dm-bench/ui/button";
 import { cn } from "@dm-bench/ui/class-names";
-import { EllipsisIcon, PencilIcon, Trash2Icon } from "@dm-bench/ui/icons";
+import { copyText } from "@dm-bench/ui/copy-text";
+import { CopyIcon, EllipsisIcon, PencilIcon, Trash2Icon } from "@dm-bench/ui/icons";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@dm-bench/ui/menu";
 import {
   SidebarMenuItem,
@@ -178,6 +179,8 @@ export interface SessionRowProps {
   readonly seenNow: boolean;
   readonly onOpen: () => void;
   readonly onRename: (title: string) => void;
+  /** Says whether the Session's id, which the user asked to copy, reached the clipboard. */
+  readonly onCopied: (copied: boolean) => void;
   readonly onDelete: () => void;
 }
 
@@ -192,11 +195,13 @@ export const SessionRow = ({
   seenNow,
   onOpen,
   onRename,
+  onCopied,
   onDelete,
 }: SessionRowProps) => {
   const [editing, setEditing] = useState(false);
   const [askingToDelete, setAskingToDelete] = useState(false);
   const menuLeavesFocusToChoice = useRef(false);
+  const menuControl = useRef<HTMLButtonElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
   const focusRowAfterEdit = useRef(false);
   // oxlint-disable-next-line dm-bench/no-use-effect -- hands the focus back to the row in the DOM
@@ -213,6 +218,11 @@ export const SessionRow = ({
   const startEdit = () => {
     editEnded.current = false;
     setEditing(true);
+  };
+  const copyId = () => {
+    if (menuControl.current !== null) {
+      void copyText(session.ref.sessionId, menuControl.current).then(onCopied);
+    }
   };
   const done = (written: Option.Option<string>, byKey: boolean) => {
     if (editEnded.current) {
@@ -271,6 +281,7 @@ export const SessionRow = ({
         }}
       >
         <MenuTrigger
+          ref={menuControl}
           aria-label={text("frame.sessionMenu", { session: title })}
           title={text("frame.sessionMenu", { session: title })}
           render={
@@ -292,6 +303,10 @@ export const SessionRow = ({
           >
             <PencilIcon />
             {text("frame.rename")}
+          </MenuItem>
+          <MenuItem onClick={copyId}>
+            <CopyIcon />
+            {text("frame.copySessionId")}
           </MenuItem>
           <MenuItem
             variant="destructive"

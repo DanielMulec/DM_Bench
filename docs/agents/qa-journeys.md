@@ -23,7 +23,7 @@ Each line has the journey's id, how it is run, what the user does, and after "�
 
 - **The folder picker** is a native panel that takes the focus. A second Client makes the two calls the Window makes once the picker has answered: `ProjectForFolder`, then `StartSession`.
 - **A second Client:** `connectToHost` in `packages/core/src/client/connection.ts`, with the address and access that `dmBenchShell.hostAddress()` gives in the page.
-- **The file picker of `+`:** CDP's `Page.setInterceptFileChooserDialog`. **A paste:** a synthetic `ClipboardEvent`, which leaves Daniel's clipboard alone.
+- **The file picker of `+`:** CDP's `Page.setInterceptFileChooserDialog`. **A paste:** a synthetic `ClipboardEvent`, which leaves Daniel's clipboard alone. **A copy:** a stand-in for `navigator.clipboard.writeText` and `document.execCommand` in the page, which is handed what is copied and leaves Daniel's clipboard alone.
 - **An upload that is slow or fails:** CDP's network throttling, and its `Fetch` interception.
 - **An unreachable Host:** CDP's offline mode leaves the open WebSocket open. Wrap `WebSocket` in the page instead: close the open one, and send new ones to a path that refuses them.
 - **Light and Dark:** emulate `prefers-color-scheme`. The system's own switch belongs to J-014.
@@ -153,6 +153,7 @@ List these before the run, compare after it, and remove what the run added:
 - **J-088** · H · **Deleted by another Client.** Delete the open Session from a second Client → the view goes to the Project's Session with the newest activity, without any notice.
 - **J-089** · V · **Notifications.** With the Window behind another app, and closed → one for each Turn that finishes or fails and for each new Harness Request, with the Session's title and "Finished in <folder>.", "Failed in <folder>." or "Waiting for your answer in <folder>.", and nothing of the tool or the Harness. None while the Window is in front, for a Turn the user stopped, on connecting, or with Notifications off.
 - **J-090** · V · **Click a notification.** → DM Bench comes to the front with that Session open.
+- **J-137** · H · **Copy a Session's ID.** Choose "Copy Session ID" in a row's "…" menu, by pointer and by keyboard, on the open Session and on another, also while a Turn runs → the clipboard is handed DM Bench's id of that Session, the one after `session=` in the page's address when the Session is open, and nothing else. The menu closes with the focus on "…"; no Session opens and no notice shows.
 
 ## G. Snapshots, changed files and the diff panel
 

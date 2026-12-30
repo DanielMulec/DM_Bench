@@ -107,6 +107,11 @@ export class WindowClient extends Context.Service<
      */
     readonly delete: (ref: SessionRef) => Effect.Effect<void>;
     /**
+     * Takes in whether what the user copied reached the clipboard, so that the refusal is about
+     * a copy that did not, and is gone after one that did.
+     */
+    readonly tellCopied: (copied: boolean) => Effect.Effect<void>;
+    /**
      * Opens a Session the list holds, in its turn among what the user asked for, so that one still
      * being started does not take the place of one opened later. Of the opens that succeed, the
      * last is named in the page's address and, where it can be written, the browser storage.
@@ -328,6 +333,10 @@ export class WindowClient extends Context.Service<
             : current,
         );
 
+      const nothingRefused = SubscriptionRef.update(state, (current) =>
+        current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
+      );
+
       const asked = <E extends Failure>(effect: Effect.Effect<void, E>) =>
         oneAtATime.withPermit(Effect.catch(effect, refused));
 
@@ -360,9 +369,7 @@ export class WindowClient extends Context.Service<
           Effect.gen(function* () {
             const { client } = yield* Deferred.await(connection);
             yield* ask(client);
-            yield* SubscriptionRef.update(state, (current) =>
-              current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
-            );
+            yield* nothingRefused;
           }).pipe(Effect.catch(refused)),
         );
 
@@ -414,6 +421,7 @@ export class WindowClient extends Context.Service<
         startSession,
         rename,
         delete: deleteSession,
+        tellCopied: (copied) => (copied ? nothingRefused : refused({ _tag: "NotCopied" })),
         open: (ref) => oneAtATime.withPermit(show(ref)),
         connection: Deferred.await(connection),
       };

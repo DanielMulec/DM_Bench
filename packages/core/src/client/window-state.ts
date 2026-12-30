@@ -14,6 +14,7 @@ export type Problem =
   | { readonly _tag: "HostRefused"; readonly detail: string }
   | { readonly _tag: "ProjectGone" }
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
+  | { readonly _tag: "NotCopied" }
   | { readonly _tag: "HostUnreachable"; readonly detail: string };
 
 export type SettingsAt =
@@ -84,19 +85,22 @@ export const openSession = (state: WindowState): Option.Option<OpenSession> => {
   );
 };
 
-/** What the Shell's channel, the Host and the connection fail with. */
+/** What the Shell's channel, the Host, the connection and the clipboard fail with. */
 export type Failure =
   | { readonly _tag: "NoShellChannel" }
   | { readonly _tag: "ShellFailed"; readonly detail: string }
   | { readonly _tag: "FolderRefused" | "AccessRefused"; readonly message: string }
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "ProjectNotFound" }
+  | { readonly _tag: "NotCopied" }
   | { readonly _tag: "RpcClientError"; readonly message: string };
 
 export const problemOf = (failure: Failure): Problem => {
   switch (failure._tag) {
     case "NoShellChannel":
       return { _tag: "NoShellChannel" };
+    case "NotCopied":
+      return { _tag: "NotCopied" };
     case "ProjectNotFound":
       return { _tag: "ProjectGone" };
     case "ShellFailed":

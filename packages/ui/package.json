@@ -11,6 +11,7 @@
     "./choice": "./src/choice.tsx",
     "./class-names": "./src/class-names.ts",
     "./code-block": "./src/code-block.tsx",
+    "./copy-text": "./src/copy-text.ts",
     "./diff": "./src/diff.tsx",
     "./error-boundary": "./src/error-boundary.tsx",
     "./highlight": "./src/highlight.ts",

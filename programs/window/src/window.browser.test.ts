@@ -101,6 +101,8 @@ const shell: {
   held: "Chunk" | "Exit" | undefined;
   /** What the Host sent the page while held, each to be handed on in its order. */
   heldMessages: Array<() => void>;
+  /** The requests the page sent the Host, by name. */
+  requests: Array<string>;
 } = {
   host: undefined,
   picks: [],
@@ -118,6 +120,7 @@ const shell: {
   styleElements: 0,
   held: undefined,
   heldMessages: [],
+  requests: [],
 };
 
 /** Hands the page what the Host sent it while held, in its order, and holds no more. */
@@ -161,15 +164,38 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
   }
 };
 
+const noteRequests = (sent: string) => {
+  const parsed: unknown = JSON.parse(sent);
+  const messages: ReadonlyArray<unknown> = Array.isArray(parsed) ? parsed : [parsed];
+  for (const message of messages) {
+    if (
+      typeof message === "object" &&
+      message !== null &&
+      "_tag" in message &&
+      message._tag === "Request" &&
+      "tag" in message
+    ) {
+      shell.requests.push(String(message.tag));
+    }
+  }
+};
+
 /**
  * The page's WebSocket, on which what is `shell.held` waits, so that an answer can arrive before
- * an update the Host sent first, or after one it sent later.
+ * an update the Host sent first, or after one it sent later. It notes what the page asks.
  */
 const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
   class extends Native {
     constructor(...args: ConstructorParameters<typeof WebSocket>) {
       super(...args);
       this.addEventListener("message", (event) => holdBack(this, event));
+    }
+
+    override send(data: Parameters<WebSocket["send"]>[0]) {
+      if (typeof data === "string") {
+        noteRequests(data);
+      }
+      super.send(data);
     }
   };
 
@@ -271,6 +297,7 @@ afterEach(async () => {
   shell.storageBreaks = false;
   shell.held = undefined;
   shell.heldMessages = [];
+  shell.requests = [];
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
   shell.picking = Promise.resolve();
@@ -3694,6 +3721,164 @@ describe("renaming a Session", () => {
       .toBe(visibleText(textOfAnswer(finished.items)));
     expect(finished.turns[0]?.end?.reason).toBe("completed");
     expect(rowIn(all, sessionId())?.title).toBe("Renamed while working");
+  });
+});
+
+/**
+ * Stands in for the page's clipboard, by the browser's API and by a text field's copy, each of
+ * which takes what it is handed or refuses it. Tells what was taken, and leaves the computer's
+ * own clipboard alone.
+ */
+const clipboardOf = (view: Window | null, takes: { api: boolean; field: boolean }) => {
+  if (view === null) {
+    throw new Error("The Window's page is not there.");
+  }
+  const taken: Array<{ readonly by: "api" | "field"; readonly text: string }> = [];
+  Object.defineProperty(view.navigator.clipboard, "writeText", {
+    value: async (written: string) => {
+      if (!takes.api) {
+        throw new DOMException("Write permission denied.", "NotAllowedError");
+      }
+      taken.push({ by: "api", text: written });
+    },
+  });
+  Object.defineProperty(view.document, "execCommand", {
+    value: (command: string) => {
+      const field = view.document.activeElement;
+      if (command !== "copy" || !takes.field || field === null || !("value" in field)) {
+        return false;
+      }
+      taken.push({ by: "field", text: String(field.value) });
+      return true;
+    },
+  });
+  return taken;
+};
+
+const menuControlIn = (window: FrameLocator, title: string) =>
+  sidebarIn(window).getByRole("button", { name: text("frame.sessionMenu", { session: title }) });
+
+const copyIdInMenu = async (window: FrameLocator, title: string) => {
+  await menuControlIn(window, title).click();
+  await window.getByRole("menuitem", { name: text("frame.copySessionId") }).click();
+};
+
+/** The id of the Session that a row's link names. */
+const idLinkedFrom = (row: Locator) =>
+  sessionIdIn(new URL(row.element().getAttribute("href") ?? "", location.href).search);
+
+// The Shell's Window grants the page no clipboard permission, so there the API refuses.
+const waysToCopy = [
+  { by: "api", takes: { api: true, field: false } },
+  { by: "field", takes: { api: false, field: true } },
+] as const;
+
+describe("copying a Session's ID", () => {
+  it("stands in the row's menu between Rename and Delete", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+
+    await menuControlIn(window, "Tea notes").click();
+
+    await expect.element(window.getByRole("menu")).toBeVisible();
+    expect(
+      window
+        .getByRole("menuitem")
+        .elements()
+        .map((entry) => entry.textContent),
+    ).toEqual([text("frame.rename"), text("frame.copySessionId"), text("frame.delete")]);
+  });
+
+  it.each(waysToCopy)(
+    "hands the clipboard, by its $by, exactly the id the row's link names, closes the menu, returns the focus to the menu's control and shows no notice",
+    async ({ by, takes }) => {
+      const { all, host, sessionId, view, window } = await sessionInWindow();
+      await renamedByHost(host, all, sessionId(), "Tea notes");
+      const taken = clipboardOf(view(), takes);
+
+      await copyIdInMenu(window, "Tea notes");
+
+      await expect
+        .poll(() => taken)
+        .toEqual([{ by, text: idLinkedFrom(rowNamed(window, "Tea notes")) }]);
+      expect(taken[0]?.text).toBe(sessionId());
+      await expect.poll(() => window.getByRole("menu").query()).toBeNull();
+      await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
+      expect(window.getByRole("alert").query()).toBeNull();
+      expect(window.getByRole("status").query()).toBeNull();
+    },
+  );
+
+  it.each(waysToCopy.flatMap((way) => ["{Enter}", " "].map((key) => ({ ...way, key }))))(
+    "is reached with the arrow keys and chosen with '$key', by the clipboard's $by, and the focus is back on the menu's control",
+    async ({ by, key, takes }) => {
+      const { all, host, sessionId, view, window } = await sessionInWindow();
+      await renamedByHost(host, all, sessionId(), "Tea notes");
+      const taken = clipboardOf(view(), takes);
+      const entry = window.getByRole("menuitem", { name: text("frame.copySessionId") });
+
+      menuControlIn(window, "Tea notes").element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .element(window.getByRole("menuitem", { name: text("frame.rename") }))
+        .toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(entry).toHaveFocus();
+      await userEvent.keyboard(key);
+
+      await expect.poll(() => taken).toEqual([{ by, text: sessionId() }]);
+      await expect.poll(() => window.getByRole("menu").query()).toBeNull();
+      await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
+    },
+  );
+
+  it("copies the id of a Session that is not open while its Turn runs, leaves the open one open and asks the Host nothing", async () => {
+    const { address, all, host, inApp, inSite, view, window } = await twoSessionsInWindow();
+    await sendIn(window, await commands.recordedMessage());
+    await switchTo(window, "app");
+    await playUntilIn(host, () => inSite)(answerArriving);
+    await renamedByHost(host, all, inSite, "Working in site");
+    await expect.poll(() => marksOf(all)[inSite]?.[0]).toBe("working");
+    const taken = clipboardOf(view(), { api: false, field: true });
+    const askedBefore = [...shell.requests];
+
+    await copyIdInMenu(window, "Working in site");
+
+    await expect.poll(() => taken).toEqual([{ by: "field", text: inSite }]);
+    await expect.poll(() => window.getByRole("menu").query()).toBeNull();
+    await expect.element(menuControlIn(window, "Working in site")).toHaveFocus();
+    expect(sessionIdIn(address())).toBe(inApp);
+    expect(rowIn(all, inApp)?.open).toBe(true);
+    expect(rowIn(all, inSite)?.open).toBe(false);
+    expect(marksOf(all)[inSite]?.[0]).toBe("working");
+    expect(shell.requests).toEqual(askedBefore);
+    // What opening it asks is noted, so that a request of the copy would have been.
+    await switchTo(window, "site");
+    await expect.poll(() => shell.requests.length).toBeGreaterThan(askedBefore.length);
+  });
+
+  it("says that the id was not copied when the clipboard takes it neither way, each time until it is dismissed or a copy works", async () => {
+    const { all, host, sessionId, view, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+    const takes = { api: false, field: false };
+    const taken = clipboardOf(view(), takes);
+    const alert = window.getByRole("alert");
+
+    await copyIdInMenu(window, "Tea notes");
+
+    await expect.element(alert).toHaveTextContent(text("problem.notCopied"));
+    await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
+    await alert.getByRole("button", { name: text("frame.dismiss") }).click();
+    await expect.poll(() => alert.query()).toBeNull();
+
+    await copyIdInMenu(window, "Tea notes");
+    await expect.element(alert).toHaveTextContent(text("problem.notCopied"));
+    expect(taken).toEqual([]);
+
+    takes.field = true;
+    await copyIdInMenu(window, "Tea notes");
+    await expect.poll(() => taken).toEqual([{ by: "field", text: sessionId() }]);
+    await expect.poll(() => alert.query()).toBeNull();
   });
 });
 
