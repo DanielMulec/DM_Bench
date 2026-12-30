@@ -97,20 +97,37 @@ const secondMessageAfterTheFirstResult = (lines: ReadonlyArray<Played>): Readonl
 const answerStreams = (whole: WholeSession) =>
   whole.items.some((item) => item.content._tag === "AnswerText" && item.closing === null);
 
-/** The Harness Adapter with how each end it reports ends a Turn noted in `ends`. */
-const notingTheEnds = (module: HostModule, ends: Array<string>): HostModule =>
+const notingTheEnds = () => {
+  const ends = new Array<string>();
+  const over = Deferred.makeUnsafe<void>();
+  const change = (module: HostModule): HostModule =>
+    withAdapter(module, (adapter) => ({
+      ...adapter,
+      runTurn: (start, inputs) => {
+        const stream = adapter.runTurn(start, inputs);
+        const reports = stream.reports.pipe(
+          Stream.tap((report) =>
+            Effect.sync(() => {
+              if (report._tag === "TurnEnded") {
+                ends.push(report.reason);
+              }
+            }),
+          ),
+          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(over, undefined))),
+        );
+        return { ...stream, reports };
+      },
+    }));
+  return { change, ends, reportedAll: () => Deferred.isDoneUnsafe(over) };
+};
+
+/** The Harness Adapter that goes on reporting, however long the Host takes for a report. */
+const reportingAhead = (module: HostModule): HostModule =>
   withAdapter(module, (adapter) => ({
     ...adapter,
     runTurn: (start, inputs) => {
       const stream = adapter.runTurn(start, inputs);
-      const reports = Stream.tap(stream.reports, (report) =>
-        Effect.sync(() => {
-          if (report._tag === "TurnEnded") {
-            ends.push(report.reason);
-          }
-        }),
-      );
-      return { ...stream, reports };
+      return { ...stream, reports: Stream.buffer(stream.reports, { capacity: "unbounded" }) };
     },
   }));
 
@@ -153,13 +170,13 @@ const holdingTheEnd = (holds: (end: TurnEnded) => boolean = () => true) => {
   };
 };
 
-/** A Session on `sdk` in a Host whose answers can be held, with the ends of Turns held as `held` says. */
+/** A Session on `sdk` in a Host whose answers can be held, with the Harness Adapter as `change` makes it. */
 const servedSessionOn = Effect.fnUntraced(function* (
   sdk: AgentSdk,
-  held: ReturnType<typeof holdingTheEnd>,
+  change: (module: HostModule) => HostModule,
 ) {
   const served = yield* servedRequests(
-    adapterWithoutTrust(sdk, held.change),
+    adapterWithoutTrust(sdk, change),
     yield* throwawayDataFolder,
   );
   const sessionId = yield* served.session;
@@ -197,7 +214,7 @@ const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
   untilItEnds: Effect.Effect<unknown>,
 ) {
   const held = holdingTheEnd();
-  const session = yield* servedSessionOn(sdk, held);
+  const session = yield* servedSessionOn(sdk, held.change);
   const { messageOf, served, until } = session;
   const further = messageOf("And this.");
   const answer = served.holdAnswer("2");
@@ -591,10 +608,8 @@ describe("a message that starts a Turn on an open stream", () => {
             "said-after-it",
             words,
           );
-          const ends = new Array<string>();
-          const { client, sessionId } = yield* sessionOn(ending.sdk, plainAnswer, (module) =>
-            notingTheEnds(module, ends),
-          );
+          const { change, ends, reportedAll } = notingTheEnds();
+          const { client, sessionId } = yield* sessionOn(ending.sdk, plainAnswer, change);
           yield* send(client, sessionId, "First.");
           yield* playUntil(client, sessionId, turnsEnded(1));
           const sent = yield* send(client, sessionId, "Next.");
@@ -604,6 +619,7 @@ describe("a message that starts a Turn on an open stream", () => {
           yield* untilCommandListed(client, sessionId, "said-after-it");
           const beforeItsRead = [...ending.read];
           yield* ending.readsOn;
+          yield* playUntil(client, sessionId, reportedAll);
           const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
           assert.deepStrictEqual(beforeItsRead, ["First."]);
@@ -627,7 +643,10 @@ describe("a message sent into a running Turn", () => {
           initOf(plainAnswer),
         );
         const held = holdingTheEnd(({ reason }) => reason === "failed");
-        const { messageOf, served, sessionId, until } = yield* servedSessionOn(beginning.sdk, held);
+        const { messageOf, served, sessionId, until } = yield* servedSessionOn(
+          beginning.sdk,
+          (module) => held.change(reportingAhead(module)),
+        );
         const further = messageOf("And this.");
         const answer = served.holdAnswer("2");
         yield* served.send(0, "1", messageOf("First."));

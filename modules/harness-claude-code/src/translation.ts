@@ -149,7 +149,7 @@ export class Translation {
       ...this.tasks.release(),
       ...(this.#stopped && this.#turn !== null
         ? this.givenUp(this.#turnsBegun)
-        : this.keptBackEnd()),
+        : this.takeKeptBackEnd()),
     ];
   }
 
@@ -505,10 +505,11 @@ export class Translation {
   }
 
   /**
-   * The failed end kept back, once no other can follow it: nothing where there is none, or where
-   * Claude Code took the message the Turn starts with, or the user stopped the Turn, since.
+   * Ends the Turn with the failed end kept back, once no other can follow it: nothing where there is
+   * none, or where Claude Code took the message the Turn starts with, or the user stopped the Turn,
+   * since.
    */
-  keptBackEnd(): ReadonlyArray<TurnEnd> {
+  takeKeptBackEnd(): ReadonlyArray<TurnEnd> {
     const end = this.#keptBack;
     return end === null || this.#stopped || !this.#untaken.firstIsUntaken ? [] : [this.#ended(end)];
   }

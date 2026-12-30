@@ -28,7 +28,7 @@ const keptBackOrFailed = (
   message: string,
   firstUnread: boolean,
 ): Stream.Stream<HarnessReport> => {
-  const keptBack = translation.keptBackEnd();
+  const keptBack = translation.takeKeptBackEnd();
   return firstUnread && keptBack.length > 0 ? Stream.fromIterable(keptBack) : failedTurn(message);
 };
 

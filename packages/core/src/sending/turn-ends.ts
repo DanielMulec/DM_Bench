@@ -30,9 +30,9 @@ const newStreamTakesTheTurn = (stream: StreamState, end: TurnEnded): boolean => 
 };
 
 /**
- * Takes an end the Harness Adapter reports of the Turn that runs on the stream. In place of one after
- * which a new stream takes the Turn, the stream drains: until it has ended it can tell what became of
- * earlier messages, and how its Background Tasks closed. A Turn stopped by then ends as it does.
+ * Takes an end reported of the Turn on the stream. In place of one after which a new stream takes the
+ * Turn, the stream drains: no end and no message never read then ends the Turn before the stream does,
+ * so that no report behind them, of an earlier message or a Background Task, is lost.
  */
 export const takingTurnEnds =
   (stream: StreamState, { passedOver, savedWithItsEnd, whileTaking }: StreamSteps) =>

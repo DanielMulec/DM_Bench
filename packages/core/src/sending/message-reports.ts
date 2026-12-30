@@ -39,6 +39,8 @@ export const takingMessageReports =
         return Effect.andThen(turn.started.take(report), whileTaking(stamp));
       }
       stream.endsUnread ||= report.streamEnds;
-      const noted = turn.started.neverRead(report.id, report.streamEnds);
+      const noted = Effect.suspend(() =>
+        turn.started.neverRead(report.id, report.streamEnds || stream.draining),
+      );
       return turn === stream.turn ? savedWithItsEnd(turn, noted) : whileTaking(noted);
     });

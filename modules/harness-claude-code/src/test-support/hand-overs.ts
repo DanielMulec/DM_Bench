@@ -248,8 +248,8 @@ export const endingOnTheNextMessage = (sdk: AgentSdk, listed: string, words?: st
 
 /**
  * Claude Code that completes the first message of its prompt and begins a Turn of its own with `init`;
- * at `fails` that Turn fails and it begins another, `begunAgain` done as it does, and it reads on,
- * delivering nothing more. `read` holds the texts it read.
+ * at `fails` that Turn fails and it begins another, `begunAgain` done once the Harness Adapter asks for
+ * more after that one's `init`, and it reads on, delivering nothing more. `read` holds the texts it read.
  */
 export const beginningTwoTurnsOfItsOwn = (sdk: AgentSdk, init: SDKMessage) => {
   const [fails, begunAgain] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
@@ -268,9 +268,8 @@ export const beginningTwoTurnsOfItsOwn = (sdk: AgentSdk, init: SDKMessage) => {
           messages: Stream.fromIterableEffect(first).pipe(
             Stream.concat(Stream.fromEffectDrain(Deferred.await(fails))),
             Stream.concat(Stream.make(resultThat("failed"))),
-            Stream.concat(
-              Stream.fromEffect(Effect.as(Deferred.succeed(begunAgain, undefined), init)),
-            ),
+            Stream.concat(Stream.make(init)),
+            Stream.concat(Stream.fromEffectDrain(Deferred.succeed(begunAgain, undefined))),
             Stream.concat(readingToTheEnd(readNext)),
           ),
         };

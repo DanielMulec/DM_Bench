@@ -37,7 +37,6 @@ export class UntakenMessages {
     this.#turnOf.set(first, this.#turn);
   }
 
-  /** Whether Claude Code has not taken the message the running Turn started with. */
   get firstIsUntaken(): boolean {
     return this.#first !== null;
   }

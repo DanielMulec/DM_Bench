@@ -90,6 +90,16 @@ const sessionWhoseNextTurnWaits = Effect.fnUntraced(function* (client: HostClien
   return sessionId;
 });
 
+/** Moves the clock until the Host, stopping in `stopping`, has stopped. */
+const untilStopped = Effect.fnUntraced(function* (stopping: Fiber.Fiber<void>) {
+  for (let step = 0; stopping.pollUnsafe() === undefined; step += 1) {
+    if (step === 1000) {
+      return assert.fail("The Host did not stop.");
+    }
+    yield* TestClock.adjust("100 millis");
+  }
+});
+
 const waitingFixture = () => warmAdapterFixture("1 second", () => Effect.succeed(false));
 
 describe("a sent message and the hand-over the Host owes it", () => {
@@ -232,10 +242,9 @@ describe("a sent message and the hand-over the Host owes it", () => {
         ) {
           yield* Effect.yieldNow;
         }
+        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
         yield* fixture.openTheGate;
-        while (stopping.pollUnsafe() === undefined) {
-          yield* TestClock.adjust("100 millis");
-        }
+        yield* untilStopped(stopping);
         const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
         const whole = yield* wholeOf(again, sessionId);
 
@@ -392,8 +401,8 @@ describe("a completed end held up on a stream that then never read the Turn's fi
 });
 
 describe("a stream that failed with a Turn's first message never read, and has not ended yet", () => {
-  /** Such a stream, with a Background Task open on it and an earlier message in doubt. */
-  const draining = Effect.fnUntraced(function* () {
+  /** A stream with a Background Task open on it and a message of an ended Turn in doubt. */
+  const withAnEarlierMessage = Effect.fnUntraced(function* () {
     const fixture = warmAdapterFixture();
     fixture.holdTheStop();
     const dataFolder = yield* throwawayDataFolder;
@@ -406,9 +415,15 @@ describe("a stream that failed with a Turn's first message never read, and has n
     yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
     yield* Queue.offer(fixture.control, ended("failed", itsWords));
     yield* untilEnded(client, sessionId, 2);
+    return { client, dataFolder, earlier, fixture, sessionId };
+  });
+
+  const draining = Effect.fnUntraced(function* () {
+    const stream = yield* withAnEarlierMessage();
+    const { client, fixture, sessionId } = stream;
     const sent = yield* send(client, sessionId, breaksAndGoesOn);
     yield* untilSeen(client, () => endsReported(fixture) === 3);
-    return { client, dataFolder, earlier, fixture, sent, sessionId };
+    return { ...stream, sent };
   });
 
   it.effect(
@@ -474,6 +489,58 @@ describe("a stream that failed with a Turn's first message never read, and has n
         assert.deepStrictEqual(handedTexts(fixture), [startsATask]);
       }),
   );
+
+  for (const [when, stopped, end, handed] of [
+    ["once the user stopped the Turn, which is then interrupted", true, "interrupted", []],
+    ["while a new stream is to take the Turn", false, "failed", [takenInSilence]],
+  ] as const) {
+    it.effect(
+      `also tells of both behind the word that it never read the message which held a completed end up, and only its own end decides the Turn's: ${when}`,
+      () =>
+        Effect.gen(function* () {
+          const { client, dataFolder, earlier, fixture, sessionId } = yield* withAnEarlierMessage();
+          const first = yield* send(client, sessionId, takenInSilence);
+          const further = yield* send(client, sessionId, takenInSilence);
+          yield* untilSeen(client, () => fixture.seen.sentInto.length === 2);
+          yield* Queue.offerAll(fixture.control, [
+            ended("completed"),
+            notRead(first, true),
+            ended("failed", itsWords),
+            says(itsOwnWords),
+          ]);
+          yield* untilSeen(client, () => fixture.seen.emittedReportTags.at(-1) === "ItemReported");
+          const heldUp = yield* wholeOf(client, sessionId);
+
+          if (stopped) {
+            yield* client.StopTurn({ sessionId });
+            yield* untilSeen(client, () => fixture.seen.inputs.at(-1) === "StopTurn");
+          }
+          yield* Queue.offerAll(fixture.control, [
+            notRead(further, false),
+            taken(earlier),
+            "closesTheTask",
+          ]);
+          yield* untilSeen(client, () => knownOf(dataFolder, earlier) === "confirmed");
+          const beforeItsEnd = yield* untilClosing(client, sessionId, taskId);
+          const knownBeforeItsEnd = knownOf(dataFolder, further);
+          yield* Queue.offer(fixture.control, "ends");
+          if (!stopped) {
+            yield* untilSeen(client, () => fixture.starts.length === 2);
+            yield* Queue.offer(fixture.control, "ends");
+          }
+          const whole = yield* untilEnded(client, sessionId, 3);
+
+          assert.deepStrictEqual(endsOf(heldUp), ["completed", "failed", null]);
+          assert.strictEqual(knownBeforeItsEnd, "never handed over");
+          assert.strictEqual(closingOf(beforeItsEnd, earlier), "completed");
+          assert.strictEqual(closingOf(beforeItsEnd, taskId), "completed");
+          assert.deepStrictEqual(endsOf(beforeItsEnd), ["completed", "failed", null]);
+          assert.deepStrictEqual(endsOf(whole), ["completed", "failed", end]);
+          assert.deepStrictEqual(answersIn(whole), []);
+          assert.deepStrictEqual(handedTexts(fixture), [startsATask, ...handed]);
+        }),
+    );
+  }
 });
 
 describe("a stream that ends after it took a message and confirmed nothing", () => {
@@ -667,9 +734,7 @@ describe("a completed end held up for a message the Harness is still to take", (
         }
         const handedTheStop = fixture.seen.inputs.at(-1);
         yield* Queue.offerAll(fixture.control, [notRead(further, false), ended("interrupted")]);
-        while (stopping.pollUnsafe() === undefined) {
-          yield* TestClock.adjust("100 millis");
-        }
+        yield* untilStopped(stopping);
         const leftOpen = inDatabase(dataFolder, (db) =>
           db.prepare("SELECT end_reason FROM turns").all(),
         );
