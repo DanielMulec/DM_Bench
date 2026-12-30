@@ -11,8 +11,11 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../../src/host.ts";
 import type { AgentSdk } from "../../src/host.ts";
+import { throwawayWorkingFolder } from "../claude-folder.ts";
 import { heldOf } from "../held.ts";
+import { cheapPicks } from "../journey.ts";
 import { claudeProcesses } from "../processes.ts";
+import { cheapestModelCheck } from "./check.ts";
 import type { Check } from "./check.ts";
 
 const writtenByShell = "made-by-shell.txt";
@@ -48,11 +51,10 @@ const repositoryStateBesideDmBenchsRefs = (folder: string) => ({
 
 type RepositoryState = ReturnType<typeof repositoryStateBesideDmBenchsRefs>;
 
-const throwawayFolder = (prefix: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => mkdtempSync(join(tmpdir(), prefix))),
-    (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
-  );
+const throwawayDataFolder = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-live-data-"))),
+  (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
+);
 
 export interface SnapshotJourneyResult {
   readonly updates: ReadonlyArray<SessionUpdate>;
@@ -68,8 +70,8 @@ export interface SnapshotJourneyResult {
  * real time and spends the user's usage.
  */
 export const liveSnapshotJourney = Effect.fn("liveSnapshotJourney")(function* (sdk: AgentSdk) {
-  const dataFolder = yield* throwawayFolder("dm-bench-live-data-");
-  const folder = yield* throwawayFolder("dm-bench-live-repository-");
+  const dataFolder = yield* throwawayDataFolder;
+  const folder = yield* throwawayWorkingFolder("dm-bench-live-repository-");
   gitIn(folder, "init", "--quiet", "--initial-branch=main");
   writeFileSync(join(folder, "README.md"), "# A throwaway repository\n");
   writeFileSync(join(folder, ".gitignore"), "*.log\n");
@@ -91,6 +93,7 @@ export const liveSnapshotJourney = Effect.fn("liveSnapshotJourney")(function* (s
       yield* client.ChangeSessionSettings({
         sessionId: session.id,
         permissionMode: "fullAccess",
+        picks: cheapPicks,
       });
       const received = yield* Queue.unbounded<SessionUpdate>();
       yield* client.OpenSession({ sessionId: session.id }).pipe(
@@ -128,6 +131,7 @@ export const snapshotChecks = (result: SnapshotJourneyResult): ReadonlyArray<Che
   const [turn] = heldOf(result.updates).turns.values();
   const { after, before } = result;
   return [
+    cheapestModelCheck(result),
     ["the Turn ended as completed", turn?.end?.reason === "completed"],
     [
       "the Turn recorded its two Snapshots",

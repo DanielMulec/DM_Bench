@@ -9,7 +9,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
+import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
+import { cheapPicks } from "./journey.ts";
 import { claudeProcesses, isClaudeCodeItself, stillRunning } from "./processes.ts";
 
 export interface SessionsAtOnceResult {
@@ -57,7 +59,7 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
-  const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   let runningTogether: ReadonlyArray<string> = [];
   const seenAtAnyLook = new Set<string>();
@@ -72,7 +74,9 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
       const client = yield* connectToHost({ url: host.url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const sessions = yield* Effect.forEach(messagesOfEach, () =>
-        client.StartSession({ projectId: project.id }),
+        Effect.tap(client.StartSession({ projectId: project.id }), ({ id }) =>
+          client.ChangeSessionSettings({ sessionId: id, picks: cheapPicks }),
+        ),
       );
       const sessionsRunning = new Set<SessionId>();
       const look = Effect.sync(() => {

@@ -80,7 +80,7 @@ One JSON object per line; `t` is milliseconds since its query or title call star
 
 ## Making a recording
 
-On a Mac where `claude` is on the `PATH` and signed in, from `modules/harness-claude-code`, `pnpm run record <name> [options] "<message>"…` drives `scripts/journey.ts` through a Host on a throwaway Data Folder and writes `recordings/<name>.jsonl`, on `haiku` unless `ANTHROPIC_MODEL` names another; a run spends a little of the subscription's usage. To make a recording of the table again with the messages its `about` line holds, define `again` and run it with the recording's name, without `.jsonl`, and its options; a `VAR=value` at their start goes before `again`. It refuses one written by hand:
+On a Mac where `claude` is on the `PATH` and signed in, from `modules/harness-claude-code`, `pnpm run record <name> [options] "<message>"…` drives `scripts/journey.ts` through a Host on a throwaway Data Folder and writes `recordings/<name>.jsonl`, on `haiku` unless `--model` names another Model, or `default` for the user's own; a run spends a little of the subscription's usage. To make a recording of the table again with the messages its `about` line holds, define `again` and run it with the recording's name, without `.jsonl`, and its options; a `VAR=value` at their start goes before `again`. It refuses one written by hand:
 
 ```sh
 again() {
@@ -108,4 +108,4 @@ The recorder keeps what concerns the scratch folder: it leaves out the account's
 
 After making one, read it through: it holds only what Claude Code said about the scratch folder, so ask for nothing that brings other people's pages into it. Remove the plan files and task lists the recorder names in `~/.claude/plans/` and `~/.claude/tasks/`. Run `pnpm check`, which may need new text, times or ids in a test, and add the recording to the table with its options.
 
-When Claude Code changes the form of its messages, make the recordings again and run `pnpm run live-check` (always on `haiku`), which drives the real Claude Code through the paths in `scripts/live-checks/` and checks that no `claude` process is left; remove the plan files and task lists it names. It and the recordings with Harness Requests need a Claude Code whose own settings do not allow Write in a new folder.
+When Claude Code changes the form of its messages, make the recordings again and run `pnpm run live-check` (on `haiku`, apart from its checks of another Model), which drives the real Claude Code through the paths in `scripts/live-checks/` and checks that no `claude` process is left; remove the plan files and task lists it names. It and the recordings with Harness Requests need a Claude Code whose own settings do not allow Write in a new folder.

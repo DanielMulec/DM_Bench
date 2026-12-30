@@ -46,7 +46,10 @@ export interface JourneyOptions {
   readonly plan?: boolean;
   /** Whether Project Trust is on, as the Settings page sets it; on when not named. */
   readonly projectTrust?: boolean;
-  /** The picks of Harness Options the Session is set to, as Claude Code names their values. */
+  /**
+   * The picks of Harness Options the Session is set to, as Claude Code names their values;
+   * `cheapPicks` when not named, and none, which is Default, when named empty.
+   */
   readonly picks?: OptionPicks;
   /** Rules of Claude Code's own that ask about a tool, such as `Write`, in the scratch folder. */
   readonly askRules?: ReadonlyArray<string>;

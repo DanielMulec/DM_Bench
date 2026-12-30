@@ -13,7 +13,9 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
+import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
+import { cheapPicks } from "./journey.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 
 const markerFile = "redo-marker.txt";
@@ -186,7 +188,7 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
-  const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const hostHere = startHost({
     dataFolder,
@@ -202,6 +204,7 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
       const client = yield* connectToHost({ url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
+      yield* client.ChangeSessionSettings({ sessionId: session.id, picks: cheapPicks });
       const first = SessionItemId.make(randomUUID());
       yield* client.SendMessage({ sessionId: session.id, itemId: first, text: firstMessage });
       yield* followUntil(client, session.id, turnEnded(first));

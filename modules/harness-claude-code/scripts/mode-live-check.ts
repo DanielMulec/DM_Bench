@@ -11,7 +11,6 @@ import { liveModeChange, modeChangeChecks, modeChangeHeading } from "./live-chec
 import { passedOrFailed, report } from "./live-checks/report.ts";
 
 const program = Effect.gen(function* () {
-  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(`Live check of a changed Permission Mode on ${cheapestModel}…`);
   const plansWritten = watchPlans();
   const run = yield* Effect.scoped(liveModeChange(agentSdk));

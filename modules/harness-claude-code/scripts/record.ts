@@ -296,8 +296,7 @@ const program = Effect.gen(function* () {
     thenStop,
     images: imagesWhileRunning,
   });
-  const picks = picksOf({ model, effort: thinking });
-  process.env["ANTHROPIC_MODEL"] ??= cheapestModel;
+  const picks = picksOf({ model: model ?? cheapestModel, effort: thinking });
   const entries: Array<Entry> = [];
   const plansWritten = watchPlans();
   const taskListsWritten = watchTaskLists();
@@ -306,7 +305,7 @@ const program = Effect.gen(function* () {
       projectTrust: !withoutProjectTrust,
       ...(permissionMode === undefined ? null : { permissionMode }),
       plan,
-      ...(Object.keys(picks).length === 0 ? null : { picks }),
+      picks,
       ...(askRules.length === 0 ? null : { askRules }),
       ownCommand,
       stopFirstTurn,

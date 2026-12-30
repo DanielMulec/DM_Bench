@@ -8,7 +8,7 @@ import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
 import { claudeProcesses, goneLookedForEvery, isClaudeCodeItself } from "../processes.ts";
-import { streamChecks, textOf } from "./check.ts";
+import { cheapestModelCheck, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 
 const lateFile = "late.txt";
@@ -101,6 +101,7 @@ export const turnStopChecks = ({
     .join("\n");
   return [
     ...streamChecks(result),
+    cheapestModelCheck(result),
     [
       "Claude Code ran the command in the background when the user stopped the Turn",
       result.runningWhenStopped.some(isClaudeCodeItself) && command !== undefined,

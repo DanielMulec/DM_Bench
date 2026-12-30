@@ -10,7 +10,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
+import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
+import { cheapPicks } from "./journey.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { codeWord } from "./live-checks/turns.ts";
 import { awaitGone, claudeProcesses, isClaudeCodeItself, pidOf } from "./processes.ts";
@@ -73,7 +75,7 @@ export const liveWarmJourney = Effect.fn("liveWarmJourney")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
-  const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const seen = yield* Effect.scoped(
     Effect.gen(function* () {
@@ -88,6 +90,7 @@ export const liveWarmJourney = Effect.fn("liveWarmJourney")(function* (
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
       yield* awaitStartUp(client, sessionId);
+      yield* client.ChangeSessionSettings({ sessionId, picks: cheapPicks });
       const received = yield* Queue.unbounded<SessionUpdate>();
       yield* client.OpenSession({ sessionId }).pipe(
         Stream.runForEach((update) => Queue.offer(received, update)),

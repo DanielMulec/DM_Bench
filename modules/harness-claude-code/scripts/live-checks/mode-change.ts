@@ -7,7 +7,7 @@ import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcesses } from "../processes.ts";
-import { structuredCallsOf, streamChecks, turnProcessChecks } from "./check.ts";
+import { cheapestModelCheck, structuredCallsOf, streamChecks, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 // A Turn under "Ask for approval", then the Session set to "Accept edits" while no Turn runs, then
@@ -55,6 +55,7 @@ export const modeChangeChecks = ({
   const queries = entries.flatMap((entry) => ("query" in entry ? [entry.query] : []));
   return [
     ...streamChecks(result),
+    cheapestModelCheck(result),
     [
       "the two Turns ended as completed",
       held.turns.size === 2 &&

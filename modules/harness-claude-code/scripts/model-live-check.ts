@@ -36,7 +36,6 @@ const told = Effect.fnUntraced(function* (run: ModelChangeRun) {
 });
 
 const program = Effect.gen(function* () {
-  delete process.env["ANTHROPIC_MODEL"];
   yield* Console.log(`Live check of a changed Model and thinking level, from ${cheapestModel}…`);
   const plansWritten = watchPlans();
   const model = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.model));

@@ -1,7 +1,7 @@
 import { heldOf } from "../held.ts";
 import { isClaudeCodeItself } from "../processes.ts";
 import type { WarmResult } from "../warm-journey.ts";
-import { streamChecks, textOf } from "./check.ts";
+import { cheapestModelCheck, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 import { codeWord } from "./turns.ts";
 
@@ -14,6 +14,7 @@ export const warmChecks = (result: WarmResult): ReadonlyArray<Check> => {
   );
   return [
     ...streamChecks(result),
+    cheapestModelCheck(result),
     [
       "the four Turns ended as completed",
       ordered.length === 4 && ordered.every((turn) => turn.end?.reason === "completed"),

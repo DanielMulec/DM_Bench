@@ -8,7 +8,7 @@ import { projectsOwnFile } from "../journey.ts";
 import { heldOf } from "../held.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import type { SessionsAtOnceResult } from "../sessions-at-once.ts";
-import { streamChecks, textOf } from "./check.ts";
+import { cheapestModelCheck, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 import { codeWord, remembering } from "./turns.ts";
 
@@ -35,6 +35,7 @@ export const sessionsAtOnceChecks = (result: SessionsAtOnceResult): ReadonlyArra
   const [first, second] = turnsOf.map((turns) => turns[0]);
   return [
     ...result.updates.flatMap((updates) => streamChecks({ updates })),
+    ...result.updates.map((updates) => cheapestModelCheck({ updates })),
     [
       "both Sessions' Turns ran at the same time",
       first !== undefined &&

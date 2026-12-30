@@ -15,7 +15,6 @@ import {
 import { passedOrFailed, report } from "./live-checks/report.ts";
 
 const program = Effect.gen(function* () {
-  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(
     `Live check of a conversation that went on outside DM Bench, on ${cheapestModel}…`,
   );

@@ -8,7 +8,7 @@ import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcesses } from "../processes.ts";
-import { streamChecks, turnProcessChecks } from "./check.ts";
+import { cheapestModelCheck, streamChecks, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 const command = "touch marker.txt";
@@ -92,6 +92,7 @@ export const allowForSessionChecks = ({
   const asks = asksOf(entries);
   return [
     ...streamChecks(result),
+    cheapestModelCheck(result),
     [
       "the two Turns ended as completed",
       held.turns.size === 2 &&

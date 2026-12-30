@@ -16,7 +16,6 @@ import {
 import { passedOrFailed, report } from "./live-checks/report.ts";
 
 const program = Effect.gen(function* () {
-  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(`Live check of "Allow for this Session" on ${cheapestModel}…`);
   const plansWritten = watchPlans();
   const run = yield* Effect.scoped(liveAllowForSession(agentSdk));

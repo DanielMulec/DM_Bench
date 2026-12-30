@@ -12,6 +12,7 @@ import { Console, Data, Duration, Effect, FileSystem, Queue, Redacted, Stream } 
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { agentSdk, claudeCodeAdapter } from "../src/host.ts";
+import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { tellWhatToRemove, watchPlans } from "./journey.ts";
@@ -81,7 +82,7 @@ const offeredModelNotIn = (
 const journey = Effect.fn("defaultModelJourney")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
-  const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const onHost = <A, E, R>(use: (client: HostClient) => Effect.Effect<A, E, R>) =>
     Effect.scoped(

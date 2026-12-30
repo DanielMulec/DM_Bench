@@ -4,13 +4,19 @@ import { NodeFileSystem } from "@effect/platform-node";
 import { Console, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { modelOption } from "@dm-bench/core/shapes";
+import type { OptionPicks } from "@dm-bench/core/shapes";
+
 import { claudeCodeAdapter } from "../src/host.ts";
-import { projectFolderName } from "../src/scrubbing.ts";
 import { isUuid } from "../src/uuid.ts";
 import type { AgentSdk } from "../src/host.ts";
+import {
+  claudeCodesOwnFolder,
+  conversationsFolderOf,
+  throwawayWorkingFolder,
+} from "./claude-folder.ts";
 import {
   awaitStartUp,
   deleteNow,
@@ -24,8 +30,8 @@ import { claudeProcesses, stillRunning } from "./processes.ts";
 /** The cheapest Model. */
 export const cheapestModel = "haiku";
 
-const claudeCodesOwnFolder = (name: string) =>
-  join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), name);
+/** What a live check sets its Sessions to, unless it checks a Model itself: Default is the user's own. */
+export const cheapPicks: OptionPicks = { [modelOption]: cheapestModel };
 
 const entriesNow = (folder: string): ReadonlySet<string> => {
   try {
@@ -111,7 +117,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
-  const workingFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-work-" });
+  const workingFolder = yield* throwawayWorkingFolder();
   if (options.ownCommand === true) {
     writeOwnCommand(workingFolder);
   }
@@ -132,9 +138,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       if (conversationId === null || !isUuid(conversationId)) {
         return yield* new NoConversationNamed({ workingFolder });
       }
-      const claudeFolder = process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude");
-      const projectFolder = projectFolderName(realpathSync(workingFolder));
-      const file = join(claudeFolder, "projects", projectFolder, `${conversationId}.jsonl`);
+      const file = join(conversationsFolderOf(workingFolder), `${conversationId}.jsonl`);
       yield* fs.rename(file, join(lostFolder, `${conversationId}.jsonl`));
     });
   const hostOn = startHost({
@@ -172,7 +176,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
           ? null
           : { permissionMode: options.permissionMode }),
         ...(options.plan === undefined ? null : { plan: options.plan }),
-        ...(options.picks === undefined ? null : { picks: options.picks }),
+        picks: options.picks ?? cheapPicks,
       });
       const sent = yield* sendEach(
         client,

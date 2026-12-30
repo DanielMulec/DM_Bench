@@ -3,6 +3,7 @@ import type { SessionItem } from "@dm-bench/core/shapes";
 
 import { heldOf } from "../held.ts";
 import type { Entry } from "../../src/recordings.ts";
+import { cheapestModel } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcessIds } from "../processes.ts";
 
@@ -22,6 +23,17 @@ export const streamChecks = (result: Pick<JourneyResult, "updates">): ReadonlyAr
       "each saved change is numbered one more than the one before",
       numbers.every((number, index) => index === 0 || number === (numbers[index - 1] ?? 0) + 1),
     ],
+  ];
+};
+
+/** That every Turn's usage names Models of the cheapest kind alone, and that one Turn has a usage. */
+export const cheapestModelCheck = (result: Pick<JourneyResult, "updates">): Check => {
+  const models = [...heldOf(result.updates).turns.values()].flatMap(
+    (turn) => turn.usage?.models ?? [],
+  );
+  return [
+    `the Turns' usage names a ${cheapestModel} Model and no other kind (${models.join(", ")})`,
+    models.length > 0 && models.every((model) => model.includes(cheapestModel)),
   ];
 };
 

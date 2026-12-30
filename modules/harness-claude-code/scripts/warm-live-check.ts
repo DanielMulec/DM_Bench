@@ -12,7 +12,6 @@ import { warmChecks } from "./live-checks/warm.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
 
 const program = Effect.gen(function* () {
-  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(`Live check of a warm Claude Code on ${cheapestModel}…`);
   const result = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const checks = yield* report(

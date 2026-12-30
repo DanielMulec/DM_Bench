@@ -2,11 +2,11 @@ import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Console, DateTime, Effect } from "effect";
 import { existsSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { smallModel } from "../../src/host.ts";
 import type { Entry } from "../../src/recordings.ts";
+import { claudeCodesOwnFolder } from "../claude-folder.ts";
 import { cheapestModel } from "../journey.ts";
 import { heldOf } from "../held.ts";
 import { titlesOf } from "../journey-steps.ts";
@@ -22,7 +22,7 @@ export const afterTheRename = "What was the story you wrote about? Reply in one 
 const renamedTo = "The baking cat, as named in DM Bench";
 
 const conversationFilesInAnyProject = (conversationId: string): ReadonlyArray<string> => {
-  const projects = join(process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"), "projects");
+  const projects = claudeCodesOwnFolder("projects");
   const folders = existsSync(projects) ? readdirSync(projects) : [];
   return folders
     .map((folder) => join(projects, folder, `${conversationId}.jsonl`))

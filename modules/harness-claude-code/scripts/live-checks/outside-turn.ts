@@ -9,7 +9,7 @@ import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcesses } from "../processes.ts";
-import { streamChecks, textOf, turnProcessChecks } from "./check.ts";
+import { cheapestModelCheck, streamChecks, textOf, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 const madeUpWord = "quillofrax";
@@ -169,6 +169,7 @@ export const outsideTurnChecks = (run: OutsideTurnRun): ReadonlyArray<Check> => 
   );
   return [
     ...streamChecks(run.result),
+    cheapestModelCheck(run.result),
     [
       "the two Turns ended as completed",
       ordered.length === 2 && ordered.every((turn) => turn.end?.reason === "completed"),

@@ -109,8 +109,6 @@ import {
 } from "./live-checks/turns.ts";
 import { liveSessionsAtOnce } from "./sessions-at-once.ts";
 
-const claudeCodesModelVariable = "ANTHROPIC_MODEL";
-
 const writeJourney = (options: JourneyOptions) =>
   Effect.scoped(liveJourney(agentSdk, allowedWrite, options));
 
@@ -122,10 +120,7 @@ const cuts: ReadonlyArray<CutJourneyOptions> = [
 ];
 
 const program = Effect.gen(function* () {
-  process.env[claudeCodesModelVariable] = cheapestModel;
-  yield* Console.log(
-    `Live check against the real Claude Code on ${process.env[claudeCodesModelVariable]}…`,
-  );
+  yield* Console.log(`Live check against the real Claude Code on ${cheapestModel}…`);
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const plansWritten = watchPlans();
@@ -207,13 +202,11 @@ const program = Effect.gen(function* () {
     replies: ["approve"],
   });
   const plansLeft = plansWritten();
-  delete process.env[claudeCodesModelVariable];
   const picked = yield* Effect.scoped(
     liveJourney(agentSdk, ["Reply with the single word ok."], { picks }),
   );
   const modelChanged = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.model));
   const levelChanged = yield* Effect.scoped(liveModelChange(agentSdk, modelChange.thinkingLevel));
-  process.env[claudeCodesModelVariable] = cheapestModel;
   const results = [
     ...(yield* report("Two messages in one Session:", rememberingChecks(twoTurns))),
     ...(yield* report(

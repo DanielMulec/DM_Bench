@@ -16,7 +16,6 @@ import {
 } from "./live-checks/turn-stop.ts";
 
 const program = Effect.gen(function* () {
-  process.env["ANTHROPIC_MODEL"] = cheapestModel;
   yield* Console.log(`Live check of a Turn stopped while a command runs, on ${cheapestModel}…`);
   const plansWritten = watchPlans();
   const stopped = yield* liveTurnStop(agentSdk);
