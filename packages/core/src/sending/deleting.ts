@@ -2,7 +2,7 @@ import { Effect, Fiber, FiberSet, Option } from "effect";
 
 import type { ImageId, SessionId } from "../shapes.ts";
 import { deleteRequest } from "./client-requests.ts";
-import type { OfSession } from "./client-requests.ts";
+import type { SessionRequest } from "./client-requests.ts";
 import { keepWhileRunning, stopGrace } from "./open-streams.ts";
 import { endStream, stopOnce } from "./stream-stops.ts";
 import type { OpenStream } from "./stream-state.ts";
@@ -28,6 +28,9 @@ const endRunning = ({ naming, stream, titleCall }: RunningForSession): Effect.Ef
     { concurrency: "unbounded", discard: true },
   );
 
+// The stop of what the Session runs is saved before its removal, not with it: a Host that ends in
+// between keeps the Session, stopped, until a delete is asked again. What lies outside the database
+// is removed after it, once, and no work is owed for it here (#100, #102).
 const removeOnceStopped = (
   state: SendingState,
   sessionId: SessionId,
@@ -90,16 +93,29 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
     ),
   );
 
+const beginUnderItsId = (state: SendingState, asked: SessionRequest) =>
+  Effect.uninterruptible(
+    Effect.gen(function* () {
+      const request = deleteRequest(asked);
+      const release = yield* state.receipts.holdId(request);
+      const removal = yield* state.receipts
+        .once(request, () => beginDelete(state, asked.sessionId))
+        .pipe(Effect.onError(() => Effect.sync(release)));
+      if (Option.isSome(removal)) {
+        removal.value.addObserver(release);
+      } else {
+        release();
+      }
+      return removal;
+    }),
+  );
+
 /**
- * Deletes the Session as `Sending.delete` promises. The request keeps no Receipt, which would go
- * with the Session: asked again, it joins the delete on its way, begins one the Host's end cut, or
- * finds no Session.
+ * Deletes the Session as `Sending.delete` promises, its id held for it until the Session is removed.
+ * It keeps no Receipt, which would go with it: asked again, it joins that delete or finds none.
  */
-export const deleteSession = (state: SendingState, asked: OfSession) =>
+export const deleteSession = (state: SendingState, asked: SessionRequest) =>
   Effect.flatMap(
-    Effect.andThen(
-      state.receipts.answered(deleteRequest(asked)),
-      beginDelete(state, asked.sessionId),
-    ),
+    beginUnderItsId(state, asked),
     Option.match({ onNone: () => Effect.void, onSome: Fiber.join }),
   );

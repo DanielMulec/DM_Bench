@@ -2,8 +2,7 @@ import type { ItemReported } from "./harness-contract.ts";
 import type { ItemWrite } from "./session-records/changes.ts";
 import type { HarnessRequest, ItemContent, PlanApproval, SessionItemId } from "./shapes.ts";
 
-/** Whether a Session Item's content is the Harness Request of a plan's approval. */
-export const isPlanApproval = (
+const isPlanApproval = (
   content: ItemContent,
 ): content is HarnessRequest & { readonly request: PlanApproval } =>
   content._tag === "HarnessRequest" && content.request._tag === "PlanApproval";

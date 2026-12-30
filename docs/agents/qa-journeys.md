@@ -109,7 +109,7 @@ List these before the run, compare after it, and remove what the run added:
 - **J-053** · H · **Claude Code plans by itself.** With Plan off, ask it to enter its plan mode → the plan's card shows and works as in J-051 and J-052, and Plan stays off.
 - **J-054** · H · **Another Permission Mode before the plan is approved.** Pick "Accept edits" while Claude Code plans, then approve → it carries the plan out in the new mode.
 - **J-055** · H · **A request under Full access.** Have Claude Code ask a question, or call a tool for which the Project's `.claude/settings.local.json` has an `ask` rule → the card shows and waits; DM Bench never answers by itself.
-- **J-056** · T · **An answer that cannot count.** To a request that is closed or unknown, with an answer not offered, or after another Client's: the Host refuses it with the reason, and the first answer stands. The interface sends none of these: `modules/harness-claude-code/src/host.test.ts`.
+- **J-056** · T · **An answer that cannot count.** To a request that is closed or unknown, with an answer not offered, or after another Client's that differs: the Host refuses it with the reason, and the first answer stands. An answer equal to the first one, in its choice and words, succeeds and is not handed to the Harness again. The interface sends none of these: `modules/harness-claude-code/src/host.test.ts`, `packages/core/src/receipts.test.ts`.
 
 ## D. Stop, Permission Modes, Plan, Model and thinking level
 

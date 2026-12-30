@@ -10,19 +10,21 @@ import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
+import { isItemIdTaken } from "./session-records/changes.ts";
 import type {
   ConversationWrite,
   ItemIdTaken,
   ItemWrite,
   TurnWrite,
 } from "./session-records/changes.ts";
-import { HarnessStarted, TurnSnapshots, TurnUsage } from "./shapes.ts";
+import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
 import {
   isTaskOrItsWork,
   isUntakenBut,
   isWorkOfSubagentStartedBy,
   toolCallOfTask,
 } from "./turn-items.ts";
+import { usageOfBothEnds } from "./turn-usage.ts";
 import type {
   ItemClosing,
   PermissionMode,
@@ -31,6 +33,7 @@ import type {
   StopReason,
   TurnEndReason,
   TurnId,
+  TurnUsage,
 } from "./shapes.ts";
 
 /** How DM Bench closes a Background Task left open: interrupted by the user's stop, else cancelled. */
@@ -51,21 +54,6 @@ interface TurnEnding {
   readonly stopReason: StopReason | null;
   readonly usage: TurnUsage | null;
 }
-
-const usageOfBothEnds = (before: TurnUsage | null, after: TurnUsage | null): TurnUsage | null =>
-  before === null || after === null
-    ? (after ?? before)
-    : new TurnUsage({
-        inputTokens: before.inputTokens + after.inputTokens,
-        outputTokens: before.outputTokens + after.outputTokens,
-        cacheReadTokens: before.cacheReadTokens + after.cacheReadTokens,
-        cacheWriteTokens: before.cacheWriteTokens + after.cacheWriteTokens,
-        models: [...new Set([...before.models, ...after.models])],
-        otherTokens:
-          before.otherTokens === null || after.otherTokens === null
-            ? null
-            : before.otherTokens + after.otherTokens,
-      });
 
 /**
  * What saving a further message into a Turn came to; a saved one has the title it gave the
@@ -112,8 +100,14 @@ export interface StartedTurn {
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
   readonly permissionMode: () => PermissionMode | null;
-  /** Saves the Permission Mode the Turn runs in from now on, or null while it is not known. */
-  readonly runsIn: (permissionMode: PermissionMode | null) => Effect.Effect<void>;
+  /**
+   * Saves the Permission Mode the Turn runs in from now on, or null while it is not known, in one
+   * transaction with `keep`; a failure of either leaves the Turn in the mode it had.
+   */
+  readonly runsIn: <E = never>(
+    permissionMode: PermissionMode | null,
+    keep?: Effect.Effect<void, E>,
+  ) => Effect.Effect<void, E>;
   /**
    * Hands the Turn the Host's stop with `handTheStop`, in one step with the check that its end is
    * not saved yet. The interrupted end that follows is no end of the Turn's: what the Harness
@@ -402,16 +396,24 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       }),
     );
 
-  const runsIn = (permissionMode: PermissionMode | null) =>
+  const runsIn: StartedTurn["runsIn"] = (permissionMode, keep = Effect.void) =>
     saving.withPermit(
-      Effect.suspend(() => {
-        if (turn.permissionMode === permissionMode) {
-          return Effect.void;
-        }
-        turn = { ...turn, permissionMode };
-        turnChanged = true;
-        return saveChanged;
-      }),
+      Effect.uninterruptible(
+        Effect.suspend(() => {
+          if (turn.permissionMode === permissionMode) {
+            return records.inOneStep(keep);
+          }
+          const changes = { turns: [{ ...turn, permissionMode }], conversations: [conversation] };
+          return records.save(run.sessionId, changes, keep).pipe(
+            Effect.catchIf(isItemIdTaken, Effect.die),
+            Effect.andThen(
+              Effect.sync(() => {
+                turn = { ...turn, permissionMode };
+              }),
+            ),
+          );
+        }),
+      ),
     );
 
   const closeUntaken = (kept: ReadonlySet<SessionItemId>) =>

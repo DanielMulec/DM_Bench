@@ -89,19 +89,22 @@ const checkAndSave = Effect.fnUntraced(function* (
   change: ChangeOfSession,
   keep: KeepReceipt<void>,
 ) {
-  const current = state.deletions.has(change.sessionId)
-    ? Option.none()
-    : yield* state.settings.of(change.sessionId);
-  if (Option.isNone(current)) {
+  const here =
+    !state.deletions.has(change.sessionId) &&
+    (yield* state.settings.change(
+      change.sessionId,
+      (current, now) => {
+        const { changed, saved } = withChange(current, change, now);
+        const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks));
+        return notDeclared === undefined
+          ? Effect.succeed(saved)
+          : refuseSettings("notDeclared", notDeclared);
+      },
+      keep(),
+    ));
+  if (!here) {
     return yield* refuseSettings("sessionNotFound", "The Host has no such Session.");
   }
-  const now = yield* state.settings.declarations(change.sessionId);
-  const { changed, saved } = withChange(current.value, change, now);
-  const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks));
-  if (notDeclared !== undefined) {
-    return yield* refuseSettings("notDeclared", notDeclared);
-  }
-  yield* state.settings.save(change.sessionId, saved, keep());
 });
 
 /**

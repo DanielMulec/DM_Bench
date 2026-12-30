@@ -330,10 +330,6 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN permission_mode TEXT`;
     }),
   },
-  /**
-   * `project_id`: as the request named it, also one the Host does not have. `answered`: what the
-   * Client was answered, a success or a refusal, as JSON. `turn_id`: the Turn a stop meant.
-   */
   {
     id: 21,
     name: "receipts",

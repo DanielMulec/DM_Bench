@@ -71,6 +71,13 @@ const permissionAllowedForSession = "permission-allowed-for-session";
 const permissionNoStandingRule = "permission-no-standing-rule";
 const subagentRequests = "subagent-requests";
 
+interface RequestSent {
+  readonly name: string;
+  readonly id: string;
+  /** Its whole payload as sent. */
+  readonly asked: string;
+}
+
 const shell: {
   host: RunningHost | undefined;
   picks: Array<string>;
@@ -103,8 +110,10 @@ const shell: {
   heldMessages: Array<() => void>;
   /** The requests the page sent the Host, by name. */
   requests: Array<string>;
-  /** The Client Requests the page sent, each with the id it carried. */
-  requestIds: Array<{ readonly name: string; readonly id: string }>;
+  /** The Client Requests the page sent, each with the id it carried and with what it asked. */
+  requestIds: Array<RequestSent>;
+  /** What each change of DM Bench's own settings the page sent held. */
+  benchChanges: Array<object>;
 } = {
   host: undefined,
   picks: [],
@@ -124,6 +133,7 @@ const shell: {
   heldMessages: [],
   requests: [],
   requestIds: [],
+  benchChanges: [],
 };
 
 /** Hands the page what the Host sent it while held, in its order, and holds no more. */
@@ -183,12 +193,13 @@ const withoutAnId = new Set([
   "ChangeBenchSettings",
 ]);
 
+const payloadOf = (message: object): object =>
+  "payload" in message && typeof message.payload === "object" && message.payload !== null
+    ? message.payload
+    : {};
+
 /** The id a Client Request carries, a message's its own; an empty one when it carries none. */
-const idCarriedBy = (name: string, message: object): string => {
-  const payload = "payload" in message ? message.payload : undefined;
-  if (typeof payload !== "object" || payload === null) {
-    return "";
-  }
+const idCarriedBy = (name: string, payload: object): string => {
   if (name === "SendMessage") {
     return "itemId" in payload ? String(payload.itemId) : "";
   }
@@ -206,8 +217,16 @@ const noteRequests = (sent: string) => {
     ) {
       const name = String(message.tag);
       shell.requests.push(name);
+      const payload = payloadOf(message);
+      if (name === "ChangeBenchSettings") {
+        shell.benchChanges.push(payload);
+      }
       if (!withoutAnId.has(name)) {
-        shell.requestIds.push({ name, id: idCarriedBy(name, message) });
+        shell.requestIds.push({
+          name,
+          id: idCarriedBy(name, payload),
+          asked: JSON.stringify(payload),
+        });
       }
     }
   }
@@ -332,6 +351,7 @@ afterEach(async () => {
   shell.heldMessages = [];
   shell.requests = [];
   const requestIds = shell.requestIds.splice(0);
+  shell.benchChanges = [];
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
   shell.picking = Promise.resolve();
@@ -343,11 +363,17 @@ afterEach(async () => {
     refused: [],
     styleElements: 0,
   });
-  expect(requestIds.filter(({ id }) => !uuid.test(id))).toEqual([]);
-  expect(new Set(requestIds.map(({ id }) => id)).size).toBe(requestIds.length);
+  expectIdsOfTheirOwn(requestIds);
 });
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/** Each request carries a UUID that no other one carries; one sent again unchanged is the same one. */
+const expectIdsOfTheirOwn = (sent: ReadonlyArray<RequestSent>) => {
+  const distinct = new Map(sent.map((request) => [`${request.name} ${request.asked}`, request.id]));
+  expect(sent.filter(({ id }) => !uuid.test(id))).toEqual([]);
+  expect(new Set(distinct.values()).size).toBe(distinct.size);
+};
 
 // A page opened `beside` is a second window of the same Host, which shares its browser storage;
 // it follows the Shell in place of the first one until that loads again.
@@ -617,9 +643,7 @@ describe("the Window", () => {
     await expect
       .poll(sent)
       .toEqual(expect.arrayContaining(["ProjectForFolder", "StartSession", "SendMessage"]));
-    const ids = shell.requestIds.map(({ id }) => id);
-    expect(ids.every((id) => uuid.test(id))).toBe(true);
-    expect(new Set(ids).size).toBe(ids.length);
+    expectIdsOfTheirOwn(shell.requestIds);
   });
 
   it("files a Session under its Host: an address naming it under another Host opens this Host's latest", async () => {
@@ -4669,6 +4693,7 @@ describe("the switch for notifications", () => {
     await notificationsSwitchIn(window).click();
     await expectSwitchShows(window, false);
     expect(await notificationsAtHost(host)).toBe(false);
+    expect(shell.benchChanges).toEqual([{ notifications: false }]);
     await switchedByHost(host, true);
     await expectSwitchShows(window, true);
     await switchedByHost(host, false);

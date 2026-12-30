@@ -3,13 +3,13 @@ import { Effect, Queue } from "effect";
 import type { ClientRequest } from "../receipts.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
 import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requests.ts";
-import type { OfItem, OfSession } from "./client-requests.ts";
+import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
 import { turnRuns } from "./stream-state.ts";
 import { stopOnce } from "./stream-stops.ts";
 import type { SendingState } from "./state.ts";
 
 /** Stops the Session's running Turn as `Sending.stop` promises; its Receipt names that Turn. */
-export const stopTurn = (state: SendingState, asked: OfSession) =>
+export const stopTurn = (state: SendingState, asked: SessionRequest) =>
   state.receipts.once(stopRequest(asked), (keep) =>
     state.taking.withPermit(
       Effect.uninterruptible(
@@ -56,9 +56,9 @@ const handStops = (
   );
 
 /** Hands the Harness the stop of one Background Task as `Sending.stopTask` promises. */
-export const stopTask = (state: SendingState, asked: OfItem) =>
+export const stopTask = (state: SendingState, asked: SessionItemRequest) =>
   handStops(state, asked.sessionId, taskStopRequest(asked), asked.itemId);
 
 /** Hands the Harness the stop of each Background Task as `Sending.stopAllTasks` promises. */
-export const stopAllTasks = (state: SendingState, asked: OfSession) =>
+export const stopAllTasks = (state: SendingState, asked: SessionRequest) =>
   handStops(state, asked.sessionId, allTasksStopRequest(asked), undefined);

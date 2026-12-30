@@ -20,7 +20,7 @@ const refusedFor = (
   turnModeUnknown = false,
 ): FailedRequest => ({
   _tag: "NotSent",
-  why: { _tag: "Refused", reason, turnModeUnknown, refusedFor },
+  why: { _tag: "Refused", reason, detail: "The Host's words.", turnModeUnknown, refusedFor },
 });
 
 const holding = ({
@@ -68,6 +68,14 @@ describe("what the session view says of a message refused for the running Turn's
   it("says the Turn's Permission Mode could not be confirmed when it was not known as the refusal arrived, whatever the record holds later", () => {
     expect(failedRequestText(refusedFor("permissionModeChanged", undefined, true))).toBe(
       text("session.refused.permissionModeUnknown"),
+    );
+  });
+});
+
+describe("what the session view says of a message whose id the Host refused", () => {
+  it("says so with the Host's words, and not that the Session holds the message already", () => {
+    expect(failedRequestText(refusedFor("itemIdTaken", undefined))).toBe(
+      "Not sent: the Host refused the message's id: The Host's words.",
     );
   });
 });

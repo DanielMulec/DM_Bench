@@ -5,6 +5,7 @@ import type { ItemIdTaken } from "../session-records/changes.ts";
 import {
   AnswerRefused,
   heldBackCommandOf,
+  RenameRefused,
   SendRefused,
   SettingsRefused,
   startsWithSlashCommand,
@@ -12,6 +13,7 @@ import {
 import type {
   AnswerRefusal,
   RefusedFor,
+  RenameRefusal,
   SendRefusal,
   SessionItemId,
   SettingsRefusal,
@@ -29,6 +31,9 @@ export const refuseAnswer = (reason: AnswerRefusal, message: string) =>
 
 export const refuseSettings = (reason: SettingsRefusal, message: string) =>
   Effect.fail(new SettingsRefused({ reason, message }));
+
+export const refuseRename = (reason: RenameRefusal, message: string) =>
+  Effect.fail(new RenameRefused({ reason, message }));
 
 export const refuseTaken = (taken: ItemIdTaken) =>
   refuse("itemIdTaken", `The Session already holds a Session Item with the id ${taken.id}.`);

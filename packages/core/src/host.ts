@@ -266,8 +266,7 @@ export const startHost = Effect.fn("startHost")(function* (
         OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
         ChangeSessionSettings: (change) => sending.changeSettings(change),
         RenameSession: (asked) => sending.rename(asked),
-        TellSessionSeen: ({ endedTurn, requestId, sessionId }) =>
-          projects.seen(requestId, sessionId, endedTurn),
+        TellSessionSeen: (asked) => sending.seen(asked),
         OpenBenchSettings: () => benchSettings.open,
         ChangeBenchSettings: (change) => benchSettings.change(change),
         ChangeProjectTrust: ({ projectId, projectTrust, requestId }) =>

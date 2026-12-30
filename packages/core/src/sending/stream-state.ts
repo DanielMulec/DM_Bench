@@ -2,7 +2,7 @@ import { Clock, Deferred, Effect, Latch, Queue } from "effect";
 import type { Fiber } from "effect";
 
 import type { HarnessStream, NameAnswer, StreamInput } from "../harness-contract.ts";
-import type { SessionItemId } from "../shapes.ts";
+import type { RequestAnswer, SessionItemId } from "../shapes.ts";
 import type { StartedTurn } from "../turns.ts";
 import type { HandOver } from "./hand-over.ts";
 import type { StreamTasks } from "./stream-tasks.ts";
@@ -72,8 +72,8 @@ export interface StreamState extends StreamTasks {
    * its open Background Tasks close as interrupted as that Turn ends, or as the stream does.
    */
   stoppedByUser: boolean;
-  /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
-  readonly answered: Set<SessionItemId>;
+  /** The answer each Harness Request was given on it, also once the Harness reported it closed. */
+  readonly answered: Map<SessionItemId, RequestAnswer>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
   /** When it last had work, in milliseconds on Effect's clock, as the idle sweep counts it. */
@@ -138,7 +138,7 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     stopsHanded: new Set(),
     subagents: new Map(),
     parents: new Map(),
-    answered: new Set(),
+    answered: new Map(),
     endNow: yield* Deferred.make<void>(),
     lastWork: yield* Clock.currentTimeMillis,
     seconds: [],

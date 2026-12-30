@@ -69,8 +69,7 @@ export class Settings extends Context.Service<
     readonly of: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionSettings>>;
     /**
      * What is declared in the Session's Working Folder with what the Harness declared there, as
-     * kept now, and with nothing kept for a Session that is gone; a check and a save that use
-     * one of these agree on what was declared.
+     * kept now, and with nothing kept for a Session that is gone.
      */
     readonly declarations: (sessionId: SessionId) => Effect.Effect<Declarations>;
     /**
@@ -80,14 +79,19 @@ export class Settings extends Context.Service<
     readonly settledNow: (sessionId: SessionId) => Effect.Effect<Option.Option<SettingsOfSession>>;
     /**
      * Saves what the Session is set to, its picks replaced whole, and tells the Clients after
-     * the save, also when the saver is interrupted; a Session that is gone takes nothing. `keep`
-     * runs in the save's transaction.
+     * the save, also when the saver is interrupted; a Session that is gone takes nothing.
      */
-    readonly save: (
+    readonly save: (sessionId: SessionId, settings: SessionSettings) => Effect.Effect<void>;
+    /**
+     * Saves as `save` does what `next` makes of the settings as saved and of what is declared, with
+     * no save and no declaration between that and the save. `keep` runs in its transaction, and a
+     * failed `next` saves nothing. Whether there is such a Session.
+     */
+    readonly change: <E>(
       sessionId: SessionId,
-      settings: SessionSettings,
-      keep?: Effect.Effect<void>,
-    ) => Effect.Effect<void>;
+      next: (current: SessionSettings, now: Declarations) => Effect.Effect<SessionSettings, E>,
+      keep: Effect.Effect<void>,
+    ) => Effect.Effect<boolean, E>;
     /**
      * What the Session is set to with what is declared, then again after every change of either,
      * until `gone` ends it with "not found"; none is missed or comes twice. Opening it asks the
@@ -219,42 +223,60 @@ export class Settings extends Context.Service<
             ),
         });
 
-      const save = (
+      const writeInOrder = (
         sessionId: SessionId,
         settings: SessionSettings,
-        keep: Effect.Effect<void> = Effect.void,
+        keep: Effect.Effect<void>,
       ) =>
-        savesInOrder.withPermit(
-          sql
-            .withTransaction(
-              Effect.flatMap(
-                sql<{ readonly id: string }>`UPDATE sessions
+        sql
+          .withTransaction(
+            Effect.flatMap(
+              sql<{ readonly id: string }>`UPDATE sessions
                     SET permission_mode = ${settings.permissionMode}, plan = ${settings.plan ? 1 : 0}
                     WHERE id = ${sessionId} RETURNING id`,
-                (saved) =>
-                  saved.length === 0
-                    ? Effect.succeed(false)
-                    : Effect.as(Effect.andThen(writePicks(sessionId, settings.picks), keep), true),
-              ),
-            )
-            .pipe(
-              Effect.flatMap((saved) =>
-                saved
-                  ? Effect.suspend(() => {
-                      revision += 1;
-                      return PubSub.publish(published, {
-                        _tag: "Saved",
-                        sessionId,
-                        settings,
-                        revision,
-                      });
-                    })
-                  : Effect.void,
-              ),
-              Effect.asVoid,
-              Effect.orDie,
-              Effect.uninterruptible,
+              (saved) =>
+                saved.length === 0
+                  ? Effect.succeed(false)
+                  : Effect.as(Effect.andThen(writePicks(sessionId, settings.picks), keep), true),
             ),
+          )
+          .pipe(
+            Effect.flatMap((saved) =>
+              saved
+                ? Effect.suspend(() => {
+                    revision += 1;
+                    return PubSub.publish(published, {
+                      _tag: "Saved",
+                      sessionId,
+                      settings,
+                      revision,
+                    });
+                  })
+                : Effect.void,
+            ),
+            Effect.asVoid,
+            Effect.orDie,
+            Effect.uninterruptible,
+          );
+
+      const save = (sessionId: SessionId, settings: SessionSettings) =>
+        savesInOrder.withPermit(writeInOrder(sessionId, settings, Effect.void));
+
+      const change = <E>(
+        sessionId: SessionId,
+        next: (current: SessionSettings, now: Declarations) => Effect.Effect<SessionSettings, E>,
+        keep: Effect.Effect<void>,
+      ) =>
+        savesInOrder.withPermit(
+          Effect.gen(function* () {
+            const current = yield* of(sessionId);
+            if (Option.isNone(current)) {
+              return false;
+            }
+            const now = yield* declarations(sessionId);
+            yield* writeInOrder(sessionId, yield* next(current.value, now), keep);
+            return true;
+          }),
         );
 
       const gone = (sessionId: SessionId) =>
@@ -396,6 +418,7 @@ export class Settings extends Context.Service<
         declarations,
         settledNow,
         save,
+        change,
         open,
         answered,
         slashCommandsChanged,

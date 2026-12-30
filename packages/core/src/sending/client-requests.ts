@@ -1,12 +1,13 @@
 import { Schema } from "effect";
 
 import { requestKind } from "../receipts.ts";
-import type { ClientRequest } from "../receipts.ts";
+import type { ClientRequest, RequestKind } from "../receipts.ts";
 import {
   AnswerRefused,
   RenameRefused,
   RequestAnswer,
   SendRefused,
+  SessionNotFound,
   SettingsRefused,
 } from "../shapes.ts";
 import type {
@@ -15,30 +16,36 @@ import type {
   SessionId,
   SessionItemId,
   SettingsChange,
+  TurnId,
 } from "../shapes.ts";
 import type { Message } from "./starting.ts";
 
 /** A Client Request of a Session, by the id its Client made for it. */
-export interface OfSession {
+export interface SessionRequest {
   readonly requestId: ClientRequestId;
   readonly sessionId: SessionId;
 }
 
 /** A Client Request about one Session Item. */
-export interface OfItem extends OfSession {
+export interface SessionItemRequest extends SessionRequest {
   readonly itemId: SessionItemId;
 }
 
-export interface Answer extends OfItem {
+export interface Answer extends SessionItemRequest {
   /** The Harness Request's answer; `itemId` names the request's Session Item. */
   readonly answer: RequestAnswer;
 }
 
-export interface Rename extends OfSession {
+export interface Rename extends SessionRequest {
   readonly title: string;
 }
 
-export type ChangeOfSession = OfSession & SettingsChange;
+export interface Seen extends SessionRequest {
+  /** The newest ended Turn on the Session's row as the user saw it, or null for none. */
+  readonly endedTurn: TurnId | null;
+}
+
+export type ChangeOfSession = SessionRequest & SettingsChange;
 
 const message = requestKind("SendMessage", Schema.Undefined, SendRefused);
 const stop = requestKind("StopTurn", Schema.Void, Schema.Never);
@@ -47,7 +54,8 @@ const allTasksStop = requestKind("StopAllBackgroundTasks", Schema.Void, Schema.N
 const answer = requestKind("AnswerRequest", Schema.Void, AnswerRefused);
 const settingsChange = requestKind("ChangeSessionSettings", Schema.Void, SettingsRefused);
 const rename = requestKind("RenameSession", Schema.Void, RenameRefused);
-const deletion = requestKind("DeleteSession", Schema.Void, Schema.Never);
+const seen = requestKind("TellSessionSeen", Schema.Void, SessionNotFound);
+const deletion = requestKind("DeleteSession", Schema.Never, Schema.Never);
 
 const encodeAnswer = Schema.encodeSync(Schema.toCodecJson(RequestAnswer));
 
@@ -60,48 +68,49 @@ const liftable: ReadonlySet<SendRefusal> = new Set<SendRefusal>([
   "hostStopping",
 ]);
 
-export const messageRequest = ({
-  images = [],
-  itemId,
-  sessionId,
-  text,
-}: Message): ClientRequest<undefined, SendRefused> => ({
-  id: itemId,
+const withoutContent =
+  <A, E>(kind: RequestKind<A, E>) =>
+  ({ requestId, sessionId }: SessionRequest): ClientRequest<A, E> => ({
+    id: requestId,
+    kind,
+    of: { sessionId },
+    content: null,
+  });
+
+/** The request that sends the message, under the message's own id as `id` has it checked. */
+export const messageRequest = (
+  id: ClientRequestId,
+  { images = [], sessionId, text }: Message,
+): ClientRequest<undefined, SendRefused> => ({
+  id,
   kind: message,
   of: { sessionId },
   content: { text, images },
   liftable: ({ reason }) => liftable.has(reason),
 });
 
-export const stopRequest = ({ requestId, sessionId }: OfSession): ClientRequest<void, never> => ({
-  id: requestId,
-  kind: stop,
-  of: { sessionId },
-  content: null,
-});
+export const stopRequest = withoutContent(stop);
+
+export const allTasksStopRequest = withoutContent(allTasksStop);
+
+/** The request that deletes a Session, which is never accepted with a Receipt. */
+export const deleteRequest = withoutContent(deletion);
 
 export const taskStopRequest = ({
   itemId,
   requestId,
   sessionId,
-}: OfItem): ClientRequest<void, never> => ({
+}: SessionItemRequest): ClientRequest<void, never> => ({
   id: requestId,
   kind: taskStop,
   of: { sessionId },
   content: { itemId },
 });
 
-export const allTasksStopRequest = ({
-  requestId,
-  sessionId,
-}: OfSession): ClientRequest<void, never> => ({
-  id: requestId,
-  kind: allTasksStop,
-  of: { sessionId },
-  content: null,
-});
-
-/** The request that gives an answer; one refused while the Host stops keeps no Receipt. */
+/**
+ * The request that gives an answer, with its words as the Client sent them: under one id they stay
+ * the same to the letter. One refused while the Host stops keeps no Receipt.
+ */
 export const answerRequest = (
   given: Answer,
   hostStops: () => boolean,
@@ -137,9 +146,13 @@ export const renameRequest = ({
   content: { title },
 });
 
-export const deleteRequest = ({ requestId, sessionId }: OfSession): ClientRequest<void, never> => ({
+export const seenRequest = ({
+  endedTurn,
+  requestId,
+  sessionId,
+}: Seen): ClientRequest<void, SessionNotFound> => ({
   id: requestId,
-  kind: deletion,
+  kind: seen,
   of: { sessionId },
-  content: null,
+  content: { endedTurn },
 });

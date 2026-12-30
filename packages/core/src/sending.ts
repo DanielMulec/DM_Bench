@@ -7,6 +7,7 @@ import {
   Layer,
   Option,
   Queue,
+  Schema,
   Scope,
   Semaphore,
 } from "effect";
@@ -21,23 +22,25 @@ import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
 import { Snapshots } from "./snapshots.ts";
 import { StoredImages } from "./stored-images.ts";
-import { UserMessage } from "./shapes.ts";
+import { ClientRequestId, UserMessage } from "./shapes.ts";
 import type {
   AnswerRefused,
   RenameRefused,
   RequestIdUsed,
   SendRefused,
   SessionId,
+  SessionNotFound,
   SettingsRefused,
 } from "./shapes.ts";
 import { takeAnswer } from "./sending/answers.ts";
-import { messageRequest, renameRequest } from "./sending/client-requests.ts";
+import { messageRequest } from "./sending/client-requests.ts";
 import type {
   Answer,
   ChangeOfSession,
-  OfItem,
-  OfSession,
   Rename,
+  Seen,
+  SessionItemRequest,
+  SessionRequest,
 } from "./sending/client-requests.ts";
 import { deleteSession } from "./sending/deleting.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
@@ -45,7 +48,6 @@ import { askTheStream, nextTurnOf } from "./sending/next-turn.ts";
 import type { Asked } from "./sending/next-turn.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
-import { writeTitle } from "./sending/naming.ts";
 import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { turnRuns } from "./sending/stream-state.ts";
 import { stopAllTasks, stopTask, stopTurn } from "./sending/stops.ts";
@@ -57,13 +59,14 @@ import {
   refuseTaken,
   refuseWhileRunning,
 } from "./sending/refusals.ts";
+import { renameSession, tellSeen } from "./sending/row-changes.ts";
 import { settingsForTurn, takeSettings } from "./sending/settings-change.ts";
 import { startTitleCall, startTurnFor, windowAccess } from "./sending/starting.ts";
 import type { Message } from "./sending/starting.ts";
 import { sessionHere } from "./sending/state.ts";
 import type { SendingState } from "./sending/state.ts";
 
-const clientMadeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const clientMadeId = Schema.decodeUnknownOption(ClientRequestId);
 
 /**
  * Sending a message: the Host saves it under the id its Client made and hands it to a new Turn, on
@@ -76,7 +79,7 @@ export class Sending extends Context.Service<
     /**
      * Sends the message after those sent to its Session before it, its images kept until it is
      * saved; a saved one starts or reaches a Turn, also when its Client goes away. A refused one
-     * is not saved, whatever its `SendRefusal`. Its own id is the request's.
+     * is not saved, whatever its `SendRefusal`. Its own id is the request's, from its arrival on.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
     /**
@@ -84,17 +87,17 @@ export class Sending extends Context.Service<
      * open Background Tasks close as interrupted, and its stream ends, held or not. When no Turn
      * runs, it does nothing.
      */
-    readonly stop: (asked: OfSession) => Effect.Effect<void, RequestIdUsed>;
+    readonly stop: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
      * Hands the Harness the stop of one open Background Task of the Session, once; the running
      * Turn and the other tasks go on. When the task is not open, it does nothing.
      */
-    readonly stopTask: (asked: OfItem) => Effect.Effect<void, RequestIdUsed>;
+    readonly stopTask: (asked: SessionItemRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
      * Hands the Harness the stop of each open Background Task of the Session, one after another,
      * in the order they started, each once; the running Turn goes on.
      */
-    readonly stopAllTasks: (asked: OfSession) => Effect.Effect<void, RequestIdUsed>;
+    readonly stopAllTasks: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused | RequestIdUsed>;
     /**
      * Changes what the Session is set to from its next Turn on, also while a Turn runs; refused for
@@ -110,12 +113,14 @@ export class Sending extends Context.Service<
      * to their end also when the Client goes away.
      */
     readonly rename: (asked: Rename) => Effect.Effect<void, RenameRefused | RequestIdUsed>;
+    /** Keeps that the user sees the Session as `Projects.seen` does. */
+    readonly seen: (asked: Seen) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
     /**
-     * Deletes the Session: from its start, its messages, answers and changes are refused; once its
-     * Turn, stream, title call and name write end or reach the Host's limit, it is removed, then
+     * Deletes the Session: from its start, its messages, answers, changes, renames and tellings that
+     * it was seen are refused as of a Session the Host does not have; once its Turn, stream, title call and name write end or reach the Host's limit, it is removed, then
      * its Snapshot refs and the files only it names where it can. The Host's stop alone cuts it.
      */
-    readonly delete: (asked: OfSession) => Effect.Effect<void, RequestIdUsed>;
+    readonly delete: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
   }
 >()("dm-bench/core/Sending") {
   static readonly layer = Layer.effect(
@@ -321,10 +326,11 @@ export class Sending extends Context.Service<
       // asked, so that no delete waits on an answer (#93).
       const step = (
         message: Message,
+        request: ReturnType<typeof messageRequest>,
         read: Result.Result<ReadonlyArray<ImageOfMessage>, SendRefused>,
         asked: Asked | undefined,
       ) =>
-        receipts.once(messageRequest(message), (keep) =>
+        receipts.once(request, (keep) =>
           Effect.gen(function* () {
             const named = yield* Effect.fromResult(read);
             const taken = yield* images.keeping(
@@ -337,11 +343,11 @@ export class Sending extends Context.Service<
           }),
         );
 
-      const take = Effect.fn("Sending.take")(function* (message: Message) {
-        if (!clientMadeUuid.test(message.itemId)) {
-          return yield* refuse("itemIdInvalid", "A message's id is a UUID its Client made.");
-        }
-        if (Option.isSome(yield* receipts.answered(messageRequest(message)))) {
+      const take = Effect.fn("Sending.take")(function* (
+        message: Message,
+        request: ReturnType<typeof messageRequest>,
+      ) {
+        if (Option.isSome(yield* receipts.answered(request))) {
           return;
         }
         const read = yield* Effect.result(
@@ -352,7 +358,7 @@ export class Sending extends Context.Service<
         );
         let asked: Asked | undefined;
         for (;;) {
-          const toAsk = yield* step(message, read, asked);
+          const toAsk = yield* step(message, request, read, asked);
           if (toAsk === undefined) {
             return;
           }
@@ -385,20 +391,21 @@ export class Sending extends Context.Service<
             }),
         );
 
-      const send = (message: Message) =>
-        afterTheMessagesBefore(message.sessionId, take(message)).pipe(
-          Effect.catchTag("RequestIdUsed", (used) => refuse("itemIdTaken", used.message)),
-        );
+      const sendUnder = (id: ClientRequestId, message: Message) => {
+        const request = messageRequest(id, message);
+        return Effect.acquireUseRelease(
+          receipts.holdId(request),
+          () => afterTheMessagesBefore(message.sessionId, take(message, request)),
+          (release) => Effect.sync(release),
+        ).pipe(Effect.catchTag("RequestIdUsed", (used) => refuse("itemIdTaken", used.message)));
+      };
 
-      const rename = (asked: Rename) =>
-        receipts.once(renameRequest(asked), (keep) =>
-          Effect.uninterruptible(
-            Effect.andThen(
-              projects.rename(asked.sessionId, asked.title, keep()),
-              taking.withPermit(writeTitle(state, asked.sessionId)),
-            ),
-          ),
-        );
+      // An id that is no UUID names no request, so its refusal keeps no Receipt (#100).
+      const send = (message: Message) =>
+        Option.match(clientMadeId(message.itemId), {
+          onNone: () => refuse("itemIdInvalid", "A message's id is a UUID its Client made."),
+          onSome: (id) => sendUnder(id, message),
+        });
 
       return Sending.of({
         send,
@@ -407,7 +414,8 @@ export class Sending extends Context.Service<
         stopAllTasks: (asked) => stopAllTasks(state, asked),
         answer: (given) => takeAnswer(state, given),
         changeSettings: (change) => takeSettings(state, change),
-        rename,
+        rename: (asked) => renameSession(state, asked),
+        seen: (asked) => tellSeen(state, asked),
         delete: (asked) => deleteSession(state, asked),
       });
     }),

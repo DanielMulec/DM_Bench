@@ -36,7 +36,6 @@ import { fittedTitle } from "./titles.ts";
 const projectForFolder = requestKind("ProjectForFolder", Project, FolderRefused);
 const projectTrustChange = requestKind("ChangeProjectTrust", Schema.Void, ProjectNotFound);
 const sessionStart = requestKind("StartSession", SessionRow, ProjectNotFound);
-const sessionSeen = requestKind("TellSessionSeen", Schema.Void, SessionNotFound);
 
 /**
  * The Projects and their Sessions in the Core's database, and their list that Clients subscribe
@@ -116,15 +115,15 @@ export class Projects extends Context.Service<
       keep?: Effect.Effect<void>,
     ) => Effect.Effect<void, RenameRefused>;
     /**
-     * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later or
-     * a Turn other than `endedTurn` is its newest that ended; of two tellings the later one stands.
-     * A telling naming the newest ended Turn has seen its end, also one set in the clock's future.
+     * Keeps, with `keep` in one transaction, that the user sees the Session now, by the Host's clock,
+     * unless it was seen later or a Turn other than `endedTurn` is its newest that ended. A telling
+     * naming the newest ended Turn has seen its end, also one set in the clock's future.
      */
     readonly seen: (
-      requestId: ClientRequestId,
       sessionId: SessionId,
       endedTurn: TurnId | null,
-    ) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
+      keep: Effect.Effect<void>,
+    ) => Effect.Effect<void, SessionNotFound>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
@@ -373,31 +372,25 @@ export class Projects extends Context.Service<
         }
       });
 
-      const noteSeen = (sessionId: SessionId, endedTurn: TurnId | null, keep: KeepReceipt<void>) =>
-        savingSession(
-          sessionId,
-          Effect.gen(function* () {
-            const row = yield* Effect.orDie(rowById(sessionId));
-            if (Option.isNone(row)) {
-              return yield* new SessionNotFound({ sessionId });
-            }
-            yield* keep();
-            if (row.value.turn_ended_id !== endedTurn) {
-              return;
-            }
-            const now = Math.max(yield* Clock.currentTimeMillis, row.value.turn_ended_at ?? 0);
-            yield* Effect.orDie(
-              sql`UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
-                  WHERE id = ${sessionId}`,
-            );
-          }).pipe(sql.withTransaction, Effect.catchTag("SqlError", Effect.die)),
-        );
-
       const seen = Effect.fn("Projects.seen")(
-        (requestId: ClientRequestId, sessionId: SessionId, endedTurn: TurnId | null) =>
-          receipts.once(
-            { id: requestId, kind: sessionSeen, of: { sessionId }, content: { endedTurn } },
-            (keep) => noteSeen(sessionId, endedTurn, keep),
+        (sessionId: SessionId, endedTurn: TurnId | null, keep: Effect.Effect<void>) =>
+          savingSession(
+            sessionId,
+            Effect.gen(function* () {
+              const row = yield* Effect.orDie(rowById(sessionId));
+              if (Option.isNone(row)) {
+                return yield* new SessionNotFound({ sessionId });
+              }
+              yield* keep;
+              if (row.value.turn_ended_id !== endedTurn) {
+                return;
+              }
+              const now = Math.max(yield* Clock.currentTimeMillis, row.value.turn_ended_at ?? 0);
+              yield* Effect.orDie(
+                sql`UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
+                  WHERE id = ${sessionId}`,
+              );
+            }).pipe(sql.withTransaction, Effect.catchTag("SqlError", Effect.die)),
           ),
       );
 

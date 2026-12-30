@@ -225,7 +225,7 @@ const requestId = ClientRequestId.pipe(Schema.withConstructorDefault(newClientRe
 /**
  * What a Client asks of the Host. A Client Request, which changes something, carries an id its
  * Client made: `requestId`, or a message's own. Its Receipt answers the same request again as the
- * first time. `ChangeBenchSettings` alone has none.
+ * first time. `ChangeBenchSettings` alone has no id, and a delete's id is kept until it is done.
  */
 export const HostRpcs = RpcGroup.make(
   Rpc.make("DescribeHost", { success: HostDescription }),

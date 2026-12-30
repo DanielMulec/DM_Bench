@@ -1,5 +1,6 @@
 import { Clock, Effect, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
+import { isSqlError } from "effect/sql/SqlError";
 
 import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
@@ -20,6 +21,12 @@ import {
   toTurn,
   TurnRow,
 } from "./rows.ts";
+
+/** Runs a step in one transaction, which keeps nothing of a step that fails. */
+export const inOneStepOf =
+  (sql: Database["Service"]) =>
+  <A, E>(step: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+    Effect.catchIf(sql.withTransaction(step), isSqlError, Effect.die);
 
 export const recordStatements = (sql: Database["Service"]) => {
   const itemsOf = SqlSchema.findAll({

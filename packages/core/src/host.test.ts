@@ -1244,7 +1244,7 @@ describe("renaming a Session", () => {
   );
 
   it.effect(
-    "keeps no Receipt: the same rename asked again is carried out again, after another one",
+    "under fresh request ids, the same rename asked again is carried out again, after another one",
     () =>
       Effect.gen(function* () {
         const client = yield* connected(yield* hostOn(yield* throwawayDataFolder));

@@ -1,17 +1,15 @@
-import { Effect, Option, Queue } from "effect";
+import { Effect, Option, Queue, Schema } from "effect";
 
 import type { KeepReceipt } from "../receipts.ts";
-import { Deny, KeepPlanning, takesKindOf } from "../shapes.ts";
+import { Deny, KeepPlanning, RequestAnswer, takesKindOf } from "../shapes.ts";
 import type {
   AnswerRefused,
   AskedQuestion,
   HarnessRequest,
   PermissionMode,
   QuestionAnswer,
-  RequestAnswer,
   SessionItem,
 } from "../shapes.ts";
-import { isPlanApproval } from "../turn-items.ts";
 import { answerRequest } from "./client-requests.ts";
 import type { Answer } from "./client-requests.ts";
 import { refuseAnswer } from "./refusals.ts";
@@ -114,16 +112,22 @@ const waitingStream = (
 // is the mode the Turn ran in: a Claude Code that does not take it asks at least as much (#46). A
 // subagent's plan too, as its mode is the process's (#94).
 const approvesInAnotherMode = (
-  found: Option.Option<SessionItem>,
   answer: RequestAnswer,
   permissionMode: PermissionMode,
   stream: StreamState,
 ): boolean =>
   answer._tag === "Approve" &&
-  Option.isSome(found) &&
-  isPlanApproval(found.value.content) &&
   turnRuns(stream) &&
   stream.turn.started.permissionMode() !== permissionMode;
+
+const sameAnswer = Schema.toEquivalence(RequestAnswer);
+
+const answerHandedOrRecorded = (
+  item: SessionItem,
+  stream: StreamState | undefined,
+): RequestAnswer | null =>
+  stream?.answered.get(item.id) ??
+  (item.content._tag === "HarnessRequest" ? item.content.request.answer : null);
 
 const handAnswer = Effect.fnUntraced(function* (
   state: SendingState,
@@ -136,28 +140,31 @@ const handAnswer = Effect.fnUntraced(function* (
   if (Option.isNone(setTo)) {
     return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
   }
-  if (yield* state.receipts.equalAccepted(answerRequest(given, () => state.hostStops))) {
+  const stream = state.streams.get(sessionId);
+  const before = Option.flatMapNullishOr(yield* state.records.item(sessionId, itemId), (item) =>
+    answerHandedOrRecorded(item, stream),
+  );
+  if (Option.isSome(before) && sameAnswer(before.value, answer)) {
     return yield* keep();
   }
-  const found = yield* state.records.item(sessionId, itemId);
-  const stream = yield* waitingStream(
-    Option.getOrUndefined(found),
-    state.streams.get(sessionId),
-    answer,
-  );
   const { permissionMode } = setTo.value.settings;
+  const admitted = state.records.item(sessionId, itemId).pipe(
+    Effect.flatMap((item) => waitingStream(Option.getOrUndefined(item), stream, answer)),
+    Effect.tap(keep()),
+  );
   // An answer taken reaches the Harness, also when its Client goes away meanwhile (#94).
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      if (!(yield* state.records.whileOpen(sessionId, itemId, keep()))) {
-        return yield* refuseNotOpen;
+      const losesItsMode =
+        stream !== undefined && approvesInAnotherMode(answer, permissionMode, stream);
+      const waiting = yield* losesItsMode
+        ? Effect.as(stream.turn.started.runsIn(null, Effect.asVoid(admitted)), stream)
+        : state.records.inOneStep(admitted);
+      waiting.answered.set(itemId, answer);
+      if (losesItsMode) {
+        waiting.turn.pendingModeRequest = itemId;
       }
-      stream.answered.add(itemId);
-      if (approvesInAnotherMode(found, answer, permissionMode, stream)) {
-        stream.turn.pendingModeRequest = itemId;
-        yield* stream.turn.started.runsIn(null);
-      }
-      yield* Queue.offer(stream.inputs, {
+      yield* Queue.offer(waiting.inputs, {
         _tag: "AnswerRequest",
         request: itemId,
         answer,
@@ -172,10 +179,11 @@ const handAnswer = Effect.fnUntraced(function* (
  * nothing taken as no words, and with the Permission Mode the Session is set to at that moment. An
  * answer equal to the one the Harness Request was given is taken as given, and not handed again.
  */
-export const takeAnswer = (state: SendingState, asked: Answer) => {
-  const given = { ...asked, answer: tidiedAnswer(asked.answer) };
-  return state.receipts.once(
-    answerRequest(given, () => state.hostStops),
-    (keep) => state.taking.withPermit(handAnswer(state, given, keep)),
+export const takeAnswer = (state: SendingState, asked: Answer) =>
+  state.receipts.once(
+    answerRequest(asked, () => state.hostStops),
+    (keep) =>
+      state.taking.withPermit(
+        handAnswer(state, { ...asked, answer: tidiedAnswer(asked.answer) }, keep),
+      ),
   );
-};

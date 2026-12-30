@@ -30,7 +30,7 @@ const refusalText = (failed: FailedRequest): string | undefined => {
     case "NotSent":
       return failed.why.reason === "permissionModeChanged" && failed.why.turnModeUnknown
         ? text("session.refused.permissionModeUnknown")
-        : text(`session.refused.${failed.why.reason}`);
+        : text(`session.refused.${failed.why.reason}`, { detail: failed.why.detail });
     case "NotAnswered":
       return text(`session.answerRefused.${failed.why.reason}`);
     case "NotChanged":

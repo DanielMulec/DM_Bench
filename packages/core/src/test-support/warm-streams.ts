@@ -39,6 +39,7 @@ import {
   modelOption,
   OptionValue,
   Permission,
+  PermissionAnswer,
   PlanAnswer,
   PlanApproval,
   SessionItemId,
@@ -51,6 +52,8 @@ export const access = Redacted.make("the-windows-access-for-this-test");
 export const worksOn = "Work on.";
 /** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
 export const asksInTheBackground = "Ask in the background.";
+/** Its Turn asks for a permission, which offers Allow for this Session, and runs on. */
+export const asksInItsTurn = "Ask in the Turn.";
 /** Its Turn opens a Background Task, which holds the stream, and ends; the task's subagent may ask. */
 export const startsATask = "Start a task.";
 /** Its Turn's end leaves the stream held. */
@@ -80,6 +83,9 @@ export const presentsAPlan = "Present a plan.";
 export const presentsAPlanTakenLate = "Present a plan, its mode taken late.";
 
 export const conversation = "the-conversation";
+
+/** What `killable-host.ts` prints once a stream is asked whether it takes the next Turn. */
+export const streamAsked = "asked";
 
 const ended = (reason: TurnEndReason): HarnessReport => ({
   _tag: "TurnEnded",
@@ -115,6 +121,7 @@ const agentCall = SessionItemId.make("2c4e6a8b-1d3f-4a5b-8c7d-9e0f1a2b3c4d");
 export const taskId = SessionItemId.make("7d9f1b3c-5e7a-4c2d-8b6f-0a1c3e5f7b9d");
 export const requestId = SessionItemId.make("5b0c1e7a-3f4d-4e2a-9c8b-7a6d5e4f3a2b");
 export const planRequestId = SessionItemId.make("8e1d3c5b-7a9f-4b2e-9d4c-6f8a0b2c4e6d");
+export const turnRequestId = SessionItemId.make("6c2e8a4d-9b1f-4d7c-8e3a-1f5b7d9c0a2e");
 export const latePlanRequestId = SessionItemId.make("3a5c7e9b-1d2f-4e6a-8b0c-2d4f6a8c0e1b");
 
 const planRequest = (answer: PlanAnswer | null, id = planRequestId): HarnessReport => ({
@@ -150,11 +157,15 @@ const backgroundTask = (closing: "completed" | null): HarnessReport => ({
   closing,
 });
 
-const subagentsRequest = (answer: Allow | null): HarnessReport => ({
+const permissionRequest = (
+  answer: PermissionAnswer | null,
+  id = requestId,
+  offersAllowForSession = true,
+): HarnessReport => ({
   _tag: "ItemReported",
-  id: requestId,
+  id,
   rawId: null,
-  subagent: { id: agentCall, parent: null },
+  subagent: id === requestId ? { id: agentCall, parent: null } : null,
   content: new HarnessRequest({
     request: new Permission({
       tool: "Write",
@@ -163,7 +174,7 @@ const subagentsRequest = (answer: Allow | null): HarnessReport => ({
       sentence: null,
       reason: null,
       blockedPath: null,
-      offersAllowForSession: true,
+      offersAllowForSession,
       answer,
     }),
   }),
@@ -204,8 +215,13 @@ const stepOf = (message: TurnStart["message"]): Step => {
           taken(message.id),
           backgroundTask(null),
           ended("completed"),
-          subagentsRequest(null),
+          permissionRequest(null),
         ],
+        ends: false,
+      };
+    case asksInItsTurn:
+      return {
+        reports: [taken(message.id), permissionRequest(null, turnRequestId)],
         ends: false,
       };
     case presentsAPlan:
@@ -233,7 +249,14 @@ const answeredStep = ({
   request,
 }: Extract<StreamInput, { readonly _tag: "AnswerRequest" }>): Step => {
   if (request !== planRequestId && request !== latePlanRequestId) {
-    return { reports: [subagentsRequest(new Allow({})), backgroundTask("completed")], ends: false };
+    const given = Schema.is(PermissionAnswer)(answer) ? answer : new Allow({});
+    return {
+      reports: [
+        permissionRequest(given, request),
+        ...(request === requestId ? [backgroundTask("completed")] : []),
+      ],
+      ends: false,
+    };
   }
   const closed = planRequest(Schema.is(PlanAnswer)(answer) ? answer : null, request);
   const takesNow = answer._tag === "Approve" && request === planRequestId;
@@ -252,12 +275,15 @@ type Controlled =
   | "ends"
   | "takesAskForApproval"
   | "asks"
+  | "offersNoAllowForSession"
   | "stopEnds";
 
 const stepControlled = (happened: Controlled): Step => {
   switch (happened) {
     case "asks":
-      return { reports: [subagentsRequest(null)], ends: false };
+      return { reports: [permissionRequest(null)], ends: false };
+    case "offersNoAllowForSession":
+      return { reports: [permissionRequest(null, turnRequestId, false)], ends: false };
     case "stopEnds":
       return { reports: [ended("interrupted")], ends: false };
     case "startsATurn":

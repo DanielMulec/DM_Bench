@@ -31,6 +31,8 @@ export type NotSent =
   | {
       readonly _tag: "Refused";
       readonly reason: SendRefusal;
+      /** The refusal in the Host's words. */
+      readonly detail: string;
       readonly turnModeUnknown: boolean;
       readonly refusedFor: RefusedFor | undefined;
     }
@@ -78,10 +80,13 @@ export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
-const connectionFailureOf = (failure: {
+/** How a Client Request of any kind fails, whatever it asked. */
+interface FailureOfAnyRequest {
   readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
   readonly message: string;
-}): ConnectionFailure => ({
+}
+
+const connectionFailureOf = (failure: FailureOfAnyRequest): ConnectionFailure => ({
   _tag: failure._tag === "RpcClientError" ? "NotReached" : failure._tag,
   detail: failure.message,
 });
@@ -93,26 +98,23 @@ const notSentOf =
       | {
           readonly _tag: "SendRefused";
           readonly reason: SendRefusal;
+          readonly message: string;
           readonly refusedFor?: RefusedFor;
         }
-      | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+      | FailureOfAnyRequest,
   ): NotSent =>
     failure._tag === "SendRefused"
       ? {
           _tag: "Refused",
           reason: failure.reason,
+          detail: failure.message,
           turnModeUnknown: openTurn()?.permissionMode === null,
           refusedFor: failure.refusedFor,
         }
       : connectionFailureOf(failure);
 
 const notAnsweredOf = (
-  failure:
-    | { readonly _tag: "AnswerRefused"; readonly reason: AnswerRefusal }
-    | {
-        readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
-        readonly message: string;
-      },
+  failure: { readonly _tag: "AnswerRefused"; readonly reason: AnswerRefusal } | FailureOfAnyRequest,
 ): NotAnswered =>
   failure._tag === "AnswerRefused"
     ? { _tag: "Refused", reason: failure.reason }
@@ -121,10 +123,7 @@ const notAnsweredOf = (
 const notChangedOf = (
   failure:
     | { readonly _tag: "SettingsRefused"; readonly reason: SettingsRefusal }
-    | {
-        readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
-        readonly message: string;
-      },
+    | FailureOfAnyRequest,
 ): NotChanged =>
   failure._tag === "SettingsRefused"
     ? { _tag: "Refused", reason: failure.reason }
