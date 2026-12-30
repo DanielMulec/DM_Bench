@@ -1,6 +1,6 @@
 # Briefs: what a Claude child is told, and at which thinking level
 
-For the agent about to launch a subagent on Opus 5.5 or Sonnet 5.5. Launching, permissions and babysitting: `docs/agents/subagents.md`. A child that already shows a problem: `docs/agents/claude-fixes.md`.
+For the agent about to launch a Claude child. The allowed models: `AGENTS.md`. Launching, permissions and babysitting: `docs/agents/subagents.md`. A child that already shows a problem: `docs/agents/claude-fixes.md`.
 
 Taken from Anthropic's prompting pages as read on 24 December 2026; sources at the end.
 
@@ -36,7 +36,10 @@ The suffix on the model id (`anthropic/claude-sonnet-5-5:high`) is what Anthropi
 | ---------- | --------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Opus 5.5   | `medium`                                                              | to `xhigh` for a gain you have seen | `xhigh` and `max`: longer turns and more output                                                                                                                                                   |
 | Sonnet 5.5 | `medium` for a well-specified task, `high` for a harder or longer one | to `xhigh` for a gain you have seen | `low`: can skip verifying a change. `low` and `medium`: stops to check in during a long task. `xhigh` and `max`: much longer thinking and replies, and review rounds and related fixes of its own |
+| Opus 5.6   | `medium`; `low` where the quality holds                               | when the gain is worth the cost     | none recorded                                                                                                                                                                                     |
+| Sonnet 5.6 | `medium`                                                              | to `high`, then `xhigh`             | `low`: checks its work less. `max`: can use many more tokens for no gain                                                                                                                          |
 
+- **The 5.6 rows are Anthropic's recommendations, not run in Pi.** They come from the effort page, lines 318 and 333 of `references/snapshots/2026-12-24/claude-prompting/build-with-claude_effort.md`. Set `medium` explicitly and test other levels on the task.
 - **A level name means a different amount of work on each model.** Pick the level again when the model changes.
 - **Level before wording.** For less thinking, lower the level: on the 5.5 models that works more reliably than asking in the prompt. On Sonnet 5.5, raise the level for early check-ins before adding text.
 

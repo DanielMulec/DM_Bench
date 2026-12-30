@@ -1,10 +1,10 @@
 # Claude children: symptom and tested text
 
-For the agent whose child on Opus 5.5 or Sonnet 5.5 shows a symptom listed here. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
+For the agent whose Claude child shows a symptom listed here. The allowed models: `AGENTS.md`. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
 
 Anthropic's rule for every text below: run the plain brief first, and add a text only for a symptom you have seen. Each text has a price, listed with it. The texts are Anthropic's wording, copied on 24 December 2026; each entry links its section.
 
-Read "Where a text goes", "Any model", and the section of the child's model.
+Read "Where a text goes", "Any model", and the child's model's section if it has one. Opus 5.6 and Sonnet 5.6 have no section here, and the texts in a 5.5 section are tested on that model alone.
 
 ## Where a text goes
 
@@ -28,7 +28,8 @@ Give up after two or three resumes of the same task and read the run. [Source](h
 **Refused.** A safety classifier stopped the child (`stop_reason: "refusal"` with a category; how pi shows it is not run here).
 
 - `reasoning_extraction`: the brief asks for written-out reasoning. Ask for what it did and found.
-- Any other category: relaunch fresh on the other 5.5 model. Anthropic's own remedy is a retry on another model.
+- `cyber` or `frontier_llm`: relaunch fresh on another of the Claude models `AGENTS.md` allows. Anthropic's server-side fallback retries these two categories, on Claude Sonnet 5; a retry on an allowed model is not run here.
+- `bio` or `general_harms`: report the category, and read Anthropic's [guidance for it](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/categories) before any retry. Anthropic's fallback does not retry these.
 
 [Source](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5#safeguard-refusals)
 
