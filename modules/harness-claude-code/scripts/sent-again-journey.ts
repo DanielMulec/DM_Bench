@@ -3,7 +3,7 @@ import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Console, Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import { Cause, Console, Effect, Exit, FileSystem, Queue, Redacted, Stream } from "effect";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,9 +70,29 @@ export interface SentAgainResult {
   readonly leftAfterStop: ReadonlyArray<string>;
 }
 
+const tellLeftovers = Effect.fnUntraced(function* (
+  plansWritten: () => ReadonlyArray<string>,
+  running: Exit.Exit<ReadonlyArray<string>>,
+) {
+  yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
+  const looks = yield* Effect.forEach(
+    [Effect.flatMap(running, awaitGone), Effect.sync(claudeProcesses)],
+    Effect.exit,
+  );
+  const left = new Set(looks.flatMap((look) => (Exit.isSuccess(look) ? look.value : [])));
+  for (const entry of left) {
+    yield* Console.log(`Left after the Host stopped: ${entry}`);
+  }
+  const failed = looks.filter(Exit.isFailure);
+  for (const { cause } of failed) {
+    yield* Console.log(`Could not look for processes left: ${Cause.pretty(cause)}`);
+  }
+  return failed[0] ?? Exit.succeed([...left]);
+});
+
 /**
  * Sends one message as the Window does, its connection lost twice, with Project Trust off. Tells
- * what it left on the machine once its Host has stopped, also when it fails.
+ * what it left on the machine once its Host has stopped, also when it fails or is interrupted.
  */
 export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk) {
   const fs = yield* FileSystem.FileSystem;
@@ -81,8 +101,9 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const itemId = SessionItemId.make(randomUUID());
   const plansWritten = watchPlans();
-  let running: ReadonlyArray<string> = [];
-  const outcome = yield* withinThreeMinutes(
+  let running: Exit.Exit<ReadonlyArray<string>> = Exit.succeed([]);
+  let left = running;
+  const { frames, ...seen } = yield* withinThreeMinutes(
     Effect.gen(function* () {
       const host = yield* startHost({
         dataFolder,
@@ -91,8 +112,8 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
         modules: [claudeCodeAdapter({ sdk })],
       });
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          running = claudeProcesses();
+        Effect.map(Effect.exit(Effect.sync(claudeProcesses)), (looked) => {
+          running = looked;
         }),
       );
       const watching = (yield* linkToHost({ url: host.url, access })).client;
@@ -112,18 +133,18 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
       const updates = yield* sentAndAnswered({ ask, connectionOpen }, received);
       return { sessionId, updates, frames };
     }),
-  ).pipe(Effect.exit);
-  const leftAfterStop = [...new Set([...(yield* awaitGone(running)), ...claudeProcesses()])];
-  yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
-  for (const left of leftAfterStop) {
-    yield* Console.log(`Left after the Host stopped: ${left}`);
-  }
-  const { frames, ...seen } = yield* outcome;
+  ).pipe(
+    Effect.onExit(() =>
+      Effect.map(tellLeftovers(plansWritten, running), (looked) => {
+        left = looked;
+      }),
+    ),
+  );
   return {
     ...seen,
     itemId,
     sent: yield* messagesSentBy(frames),
     userEntries: yield* userEntriesOf(conversationsFolderOf(workingFolder)),
-    leftAfterStop,
+    leftAfterStop: yield* left,
   } satisfies SentAgainResult;
 }, Effect.provide(NodeFileSystem.layer));

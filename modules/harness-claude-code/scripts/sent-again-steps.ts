@@ -1,4 +1,5 @@
 import { askAgainOnceBack } from "@dm-bench/core/client";
+import { HostRpcs } from "@dm-bench/core/shapes";
 import type { SessionUpdate } from "@dm-bench/core/shapes";
 import { Effect, Option, Queue, Schema } from "effect";
 
@@ -11,16 +12,16 @@ const decodeTag = Schema.decodeUnknownOption(
 /** Whether a WebSocket frame is one that sends a message, be it well formed or not. */
 export const isMessageFrame = (frame: unknown): boolean => Option.isSome(decodeTag(frame));
 
+const sendMessage = HostRpcs.requests.get("SendMessage");
+if (sendMessage?._tag !== "SendMessage") {
+  throw new Error("The Host has no request named SendMessage.");
+}
+
 const MessageFrame = Schema.fromJsonString(
   Schema.TaggedStruct("Request", {
     id: Schema.Union([Schema.String, Schema.Finite]),
     tag: Schema.Literal("SendMessage"),
-    payload: Schema.Struct({
-      sessionId: Schema.String,
-      itemId: Schema.String,
-      text: Schema.String,
-      images: Schema.optionalKey(Schema.Array(Schema.String)),
-    }),
+    payload: Schema.toCodecJson(sendMessage.payloadSchema),
     headers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
     isNotification: Schema.optionalKey(Schema.Literal(true)),
     discard: Schema.optionalKey(Schema.Literal(true)),

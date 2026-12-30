@@ -3,7 +3,7 @@
  * signed in, and in no hook, not in `pnpm check` and not in CI.
  */
 import { NodeRuntime } from "@effect/platform-node";
-import { Console, Duration, Effect, Exit } from "effect";
+import { Console, Duration, Effect } from "effect";
 
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough } from "../src/recordings.ts";
@@ -128,7 +128,7 @@ const program = Effect.gen(function* () {
   yield* Console.log(`Live check against the real Claude Code on ${cheapestModel}…`);
   const twoMessages = yield* liveTwoMessages(agentSdk);
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
-  const sentAgain = yield* Effect.exit(Effect.scoped(liveSentAgain(agentSdk)));
+  const sentAgain = yield* Effect.scoped(liveSentAgain(agentSdk));
   const plansWritten = watchPlans();
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
   const wentOnOutsideOnceEnded = yield* Effect.scoped(liveOutsideTurn(agentSdk, "ended"));
@@ -220,9 +220,7 @@ const program = Effect.gen(function* () {
       "Claude Code's process between the Turns of a Session, idle for three minutes, then ended from outside:",
       warmChecks(warm),
     )),
-    ...(Exit.isSuccess(sentAgain)
-      ? yield* report(sentAgainHeading, sentAgainChecks(sentAgain.value))
-      : []),
+    ...(yield* report(sentAgainHeading, sentAgainChecks(sentAgain))),
     ...(yield* report(outsideTurnHeading.idle, outsideTurnChecks(wentOnOutside))),
     ...(yield* report(outsideTurnHeading.ended, outsideTurnChecks(wentOnOutsideOnceEnded))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
@@ -354,7 +352,6 @@ const program = Effect.gen(function* () {
   ]) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }
-  yield* sentAgain;
   yield* passedOrFailed(results);
 });
 

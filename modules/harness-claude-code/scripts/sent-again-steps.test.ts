@@ -113,15 +113,38 @@ const planOfItsOwn = Effect.gen(function* () {
     mkdirSync(join(folder, "plans"), { recursive: true });
     writeFileSync(plan, "A plan.");
   };
-  return { plan, leave };
+  return { folder, plan, leave };
 });
 
 const planToRemove = (plan: string) => `Plan mode left this plan file; remove it: ${plan}`;
 
-/** The plans told on the console as to be removed, without what the Host logs there. */
-const told = Effect.map(TestConsole.logLines, (lines) =>
-  lines.filter((line) => typeof line === "string" && line.startsWith(planToRemove(""))),
-);
+/** The lines told on the console that start so, without what the Host logs there. */
+const toldFrom = (start: string) =>
+  Effect.map(TestConsole.logLines, (lines) =>
+    lines.filter((line) => typeof line === "string" && line.startsWith(start)),
+  );
+
+const toldPlans = toldFrom(planToRemove(""));
+
+const toldFailedLooks = toldFrom("Could not look for processes left: ");
+
+/** Has every look at the processes fail from now until the test ends: no `ps` is to be found. */
+const withNoPs = (folder: string) => {
+  vi.stubEnv("PATH", folder);
+};
+
+/** Claude Code that writes that line in its conversation and leaves what it does, and fails the Turn. */
+const claudeCodeWriting = (line: object, leave: () => void): AgentSdk => ({
+  ...replayRecording("picked-model"),
+  query: ({ options }) =>
+    Effect.suspend(() => {
+      const conversations = conversationsFolderOf(options.cwd ?? "");
+      mkdirSync(conversations, { recursive: true });
+      writeFileSync(join(conversations, "a.jsonl"), JSON.stringify(line));
+      leave();
+      return Effect.fail(new AgentSdkFailed({ message: "It ended." }));
+    }),
+});
 
 const frame = (tag: string, payload: object) =>
   JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] });
@@ -188,40 +211,93 @@ describe("the live check of a message sent again", () => {
       assert.strictEqual(failureOf(yield* Fiber.await(checking))?._tag, "TimeoutError");
       assert.notStrictEqual(socket.readyState, WebSocket.OPEN);
       assert.isFalse(yield* canBeReached(socket.url));
-      assert.deepStrictEqual(yield* told, [planToRemove(plan)]);
+      assert.deepStrictEqual(yield* toldPlans, [planToRemove(plan)]);
+      assert.deepStrictEqual(yield* toldFailedLooks, []);
+    }),
+  );
+
+  it.effect("tells the plan and keeps its time-out also when no look works", () =>
+    Effect.gen(function* () {
+      const asked = withNoReplyTo("ChangeBenchSettings");
+      const { folder, leave, plan } = yield* planOfItsOwn;
+      const checking = yield* Effect.forkChild(liveSentAgain(agentSdkSearching(() => "")));
+      yield* Effect.promise(() => asked);
+      leave();
+      withNoPs(folder);
+
+      yield* TestClock.adjust("3 minutes");
+      const ended = yield* Fiber.await(checking);
+
+      assert.strictEqual(failureOf(ended)?._tag, "TimeoutError");
+      assert.isFalse(Exit.hasDies(ended));
+      assert.deepStrictEqual(yield* toldPlans, [planToRemove(plan)]);
+      assert.include(String((yield* toldFailedLooks)[0]), "ps ENOENT");
+    }),
+  );
+
+  it.effect("tells the plan also when it is interrupted and no look works", () =>
+    Effect.gen(function* () {
+      const asked = withNoReplyTo("ChangeBenchSettings");
+      const { folder, leave, plan } = yield* planOfItsOwn;
+      const checking = yield* Effect.forkChild(liveSentAgain(agentSdkSearching(() => "")));
+      const socket = yield* Effect.promise(() => asked);
+      leave();
+      withNoPs(folder);
+
+      yield* Fiber.interrupt(checking);
+      const ended = yield* Fiber.await(checking);
+
+      assert.isTrue(Exit.hasInterrupts(ended));
+      assert.isFalse(Exit.hasDies(ended));
+      assert.isFalse(yield* canBeReached(socket.url));
+      assert.deepStrictEqual(yield* toldPlans, [planToRemove(plan)]);
     }),
   );
 
   it.live(
-    "tells what is left also when it refuses malformed evidence, and fails with that refusal",
+    "tells the plan and keeps its refusal of malformed evidence also when no look works",
     () =>
       Effect.gen(function* () {
-        const { leave, plan } = yield* planOfItsOwn;
-        const sdk: AgentSdk = {
-          ...replayRecording("picked-model"),
-          // Claude Code writes a user's line with no id and a plan, and then ends the Turn as failed.
-          query: ({ options }) =>
-            Effect.suspend(() => {
-              const conversations = conversationsFolderOf(options.cwd ?? "");
-              mkdirSync(conversations, { recursive: true });
-              writeFileSync(
-                join(conversations, "a.jsonl"),
-                JSON.stringify({ type: "user", message: { role: "user", content: text } }),
-              );
-              leave();
-              return Effect.fail(new AgentSdkFailed({ message: "It ended." }));
-            }),
-        };
+        const { folder, leave, plan } = yield* planOfItsOwn;
+        const withNoId = { type: "user", message: { role: "user", content: text } };
+        const sdk = claudeCodeWriting(withNoId, () => {
+          leave();
+          withNoPs(folder);
+        });
 
         const refused = yield* Effect.exit(liveSentAgain(sdk));
 
         assert.strictEqual(failureOf(refused)?._tag, "SchemaError");
-        assert.deepStrictEqual(yield* told, [planToRemove(plan)]);
+        assert.deepStrictEqual(yield* toldPlans, [planToRemove(plan)]);
       }).pipe(Effect.provide(TestConsole.layer)),
     20_000,
   );
 
-  const payload = { sessionId: "a-session", itemId: "an-item", text };
+  it.live(
+    "does not pass when nothing failed but the look at the processes",
+    () =>
+      Effect.gen(function* () {
+        const { folder } = yield* planOfItsOwn;
+        const wellFormed = {
+          type: "user",
+          uuid: "an-id",
+          message: { role: "user", content: text },
+        };
+        const sdk = claudeCodeWriting(wellFormed, () => withNoPs(folder));
+
+        const ended = yield* Effect.exit(liveSentAgain(sdk));
+
+        assert.isTrue(Exit.hasDies(ended));
+        assert.include(String((yield* toldFailedLooks)[0]), "ps ENOENT");
+      }).pipe(Effect.provide(TestConsole.layer)),
+    20_000,
+  );
+
+  const payload = {
+    sessionId: SessionId.make("a-session"),
+    itemId: SessionItemId.make("an-item"),
+    text,
+  };
 
   it.effect("reads what the frames of messages send, and tells them from every other frame", () =>
     Effect.gen(function* () {
@@ -245,7 +321,6 @@ describe("the live check of a message sent again", () => {
   );
 
   const valid = { _tag: "Request", id: "1", tag: "SendMessage", payload, headers: [["a", "b"]] };
-  // JSON leaves out a field that is undefined.
   for (const [flaw, malformed] of [
     ["no request id", { ...valid, id: undefined }],
     ["another kind", { ...valid, _tag: "Ack" }],
