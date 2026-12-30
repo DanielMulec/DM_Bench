@@ -1980,6 +1980,145 @@ describe("the Window's states, in Light and Dark", () => {
   });
 });
 
+const queueTo = async (
+  host: RunningHost,
+  sessionId: SessionId,
+  messages: ReadonlyArray<{ readonly text: string; readonly images?: ReadonlyArray<string> }>,
+) => {
+  for (const message of messages) {
+    const itemId = SessionItemId.make(crypto.randomUUID());
+    await askHost(host, (client) =>
+      client.SendMessage({ sessionId, itemId, queue: true, ...message }),
+    );
+  }
+};
+
+const queueOf = ({ window }: OpenedWindow) =>
+  window.getByRole("region", { name: text("session.queue") });
+
+const headOfQueue = (opened: OpenedWindow) => queueOf(opened).getByRole("button").first();
+
+const linedUp = [
+  {
+    text: "Then run the whole test suite, and where a test fails, tell me first which one and why before you change anything in the code it covers, please.",
+  },
+  { text: "/compact keep the decisions" },
+  { text: "Update the changelog.\nOne line per change, the newest first." },
+];
+
+const sessionAtWork = async (recording = "message-into-turn") => {
+  const session = await oneSession(recording, "Tests for the scripts and a docs site");
+  const [first = ""] = await commands.recordedMessages(recording);
+  await sendTo(session.host, session.id, first);
+  await playUntil(session.host, session.id, toolCallRunning);
+  return session;
+};
+
+describe("the queue above the message box, in Light and Dark", () => {
+  it("open, with a message shown whole, folded, and paused", async () => {
+    const { host, id, opened, window } = await sessionAtWork();
+    const { store } = hostImagesOf({ url: host.url, access: Redacted.make(host.access) });
+    const stored = async (accent: string) =>
+      (await Effect.runPromise(store(bytesOf(await drawnPicture(640, 400, accent))))).id;
+    const pictures = [await stored("#2563eb"), await stored("#16a34a")];
+    await queueTo(host, id, [
+      ...linedUp,
+      { text: "Compare these two screenshots.", images: pictures },
+      { text: "", images: pictures.slice(1) },
+    ]);
+    await expect.element(queueOf(opened)).toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "119-queue-open");
+
+    await queueOf(opened)
+      .getByRole("button", { name: text("session.queue.showWhole") })
+      .first()
+      .click();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "120-queue-message-shown-whole");
+    await queueOf(opened)
+      .getByRole("button", { name: text("session.queue.showLess") })
+      .click();
+
+    await headOfQueue(opened).click();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "121-queue-folded");
+    await headOfQueue(opened).click();
+
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, turnEnded);
+    await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "122-queue-paused");
+  });
+
+  it("a message being saved", async () => {
+    const { host, id, opened, window } = await sessionAtWork();
+    await queueTo(host, id, linedUp.slice(0, 2));
+    await expect.element(queueOf(opened)).toBeVisible();
+    const page = opened.doc()?.defaultView;
+    if (page !== null && page !== undefined) {
+      page.WebSocket.prototype.send = () => {};
+    }
+    await window
+      .getByRole("textbox", { name: text("session.messageBox") })
+      .fill("Then open the docs site and check its links.");
+    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+    await expect.element(queueOf(opened).getByText(text("session.queue.saving"))).toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "123-queue-message-being-saved");
+  });
+
+  it("long, scrolling", async () => {
+    const { host, id, opened, window } = await sessionAtWork();
+    await queueTo(host, id, [
+      ...linedUp,
+      ...Array.from({ length: 14 }, (_, at) => ({ text: `Go through part ${at + 1} of the docs` })),
+    ]);
+    await expect.poll(() => opened.doc()?.querySelectorAll("[data-queued]").length ?? 0).toBe(17);
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "124-queue-long");
+  });
+
+  it("under the background tasks' line, with a row that says why it waits for them", async () => {
+    const recording = "background-task-stopped";
+    const { host, id, opened, window } = await oneSession(
+      recording,
+      "Two sleeps in the background",
+    );
+    const [first = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await playUntil(host, id, requestWaiting);
+    await queueTo(host, id, linedUp.slice(0, 2));
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: id, permissionMode: "fullAccess" }),
+    );
+    await expect.element(requestCard(opened)).toBeVisible();
+    await expect.element(queueOf(opened)).toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "129-queue-above-request-card");
+    await answerEach(host, id, new Allow({}), (saved) => saved.queue.held);
+    await expect
+      .element(queueOf(opened).getByText(text("session.queue.waitsForBackgroundTasks")))
+      .toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "125-queue-waits-for-background-tasks");
+  });
+
+  it("under the todo list's line", async () => {
+    const recording = "todo-list-long";
+    const { host, id, opened, window } = await oneSession(recording, "Twelve steps");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, (saved) =>
+      saved.items.some((item) => item.content._tag === "TodoList"),
+    );
+    await queueTo(host, id, linedUp.slice(0, 2));
+    await expect.element(queueOf(opened)).toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "126-queue-under-todo-list");
+  });
+});
+
 const sidebarOf = ({ window }: OpenedWindow) =>
   window.getByRole("navigation", { name: text("frame.sidebar") });
 
@@ -2076,6 +2215,24 @@ describe("the Settings page, in Light and Dark", () => {
       opened.window.getByRole("option", { name: text("settings.idleTime.60") }),
     );
     await shoot(opened, "107-settings-idle-time-open");
+  });
+
+  it("the row of what Enter does while a Turn runs, closed and with its two choices open", async () => {
+    const { opened } = await threeProjects();
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    const enter = opened.window.getByRole("combobox", { name: text("settings.enter") });
+    await expect.element(enter).toHaveTextContent(text("settings.enter.send"));
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "127-settings-enter");
+
+    await enter.click();
+    await expect.poll(() => opened.window.getByRole("option").elements().length).toBe(2);
+    await userEvent.hover(
+      opened.window.getByRole("option", { name: text("settings.enter.queue") }),
+    );
+    await shoot(opened, "128-settings-enter-open");
   });
 
   it("the soft message of a fault in the Settings page", async () => {

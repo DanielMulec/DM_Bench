@@ -1,6 +1,7 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { ProjectId, SessionId } from "./ids.ts";
 import { SessionItem } from "./items.ts";
+import { emptyQueue, SessionQueue } from "./queue.ts";
 import { Turn } from "./turns.ts";
 
 export class Project extends Schema.Class<Project, { readonly brand: unique symbol }>("Project")({
@@ -33,6 +34,7 @@ export class WholeSession extends Schema.TaggedClass<
   session: Session,
   items: Schema.Array(SessionItem),
   turns: Schema.Array(Turn),
+  queue: SessionQueue.pipe(Schema.withConstructorDefault(Effect.succeed(emptyQueue))),
 }) {}
 
 /**
@@ -46,6 +48,8 @@ export class SessionChange extends Schema.TaggedClass<
   number: Schema.Int,
   items: Schema.Array(SessionItem),
   turns: Schema.Array(Turn),
+  /** Null where the change left the queue as it was. */
+  queue: Schema.NullOr(SessionQueue).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
 }) {}
 
 /** What opening a Session streams: the whole Session first, then every later change. */

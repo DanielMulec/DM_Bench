@@ -10,7 +10,6 @@ import type { FailedRequest, RefusalGrounds } from "./failed-requests.ts";
 
 const turn = TurnId.make("turn-1");
 const nextTurn = TurnId.make("turn-2");
-const request = SessionItemId.make("request-1");
 const [task, otherTask] = [SessionItemId.make("task-1"), SessionItemId.make("task-2")];
 const ended = new TurnEnd({ at: DateTime.makeUnsafe(9000), reason: "completed", message: null });
 
@@ -81,19 +80,21 @@ describe("what the session view says of a message whose id the Host refused", ()
 });
 
 describe("how long the session view says why a message was not sent", () => {
-  for (const reason of ["turnRunning", "slashCommandWhileTurnRuns"] as const) {
-    it(`says ${reason} until the Window holds that the Turn it was refused for ended, also while the Window does not hold that Turn yet or holds another`, () => {
-      const failed = refusedFor(reason, { _tag: "Turn", turnId: turn });
-
-      expect(stillHolds(failed, holding({}))).toBe(true);
-      expect(stillHolds(failed, { record: undefined, settings: undefined })).toBe(true);
-      expect(stillHolds(failed, holding({ turns: [{ id: nextTurn }] }))).toBe(true);
-      expect(stillHolds(failed, holding({ turns: [{ id: turn }] }))).toBe(true);
-      expect(
-        stillHolds(failed, holding({ turns: [{ id: turn, ended: true }, { id: nextTurn }] })),
-      ).toBe(false);
+  it("says a Turn runs in another Permission Mode also while the Window does not hold that Turn yet or holds another, until it holds that the Turn ended", () => {
+    const failed = refusedFor("permissionModeChanged", {
+      _tag: "TurnInAnotherMode",
+      turnId: turn,
+      settingsRevision: 4,
+      recordChange: 0,
     });
-  }
+    const nextRuns = [{ id: turn, ended: true }, { id: nextTurn }];
+
+    expect(stillHolds(failed, holding({}))).toBe(true);
+    expect(stillHolds(failed, { record: undefined, settings: undefined })).toBe(true);
+    expect(stillHolds(failed, holding({ turns: [{ id: nextTurn }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ turns: [{ id: turn }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ turns: nextRuns }))).toBe(false);
+  });
 
   it("says a Turn runs in another Permission Mode until the Turn ended, or until the Window holds settings as late as those refused, or later, on the Turn's mode", () => {
     const failed = refusedFor("permissionModeChanged", {
@@ -145,14 +146,6 @@ describe("how long the session view says why a message was not sent", () => {
     expect(stillHolds(failed, { ...recordAt(7), record: undefined })).toBe(true);
     expect(stillHolds(failed, recordAt(7))).toBe(false);
     expect(stillHolds(failed, recordAt(9))).toBe(false);
-  });
-
-  it("says a request waits until the Window holds it answered, also while it does not hold it yet", () => {
-    const failed = refusedFor("requestOpen", { _tag: "Request", itemId: request });
-
-    expect(stillHolds(failed, holding({}))).toBe(true);
-    expect(stillHolds(failed, holding({ items: [{ id: request }] }))).toBe(true);
-    expect(stillHolds(failed, holding({ items: [{ id: request, closed: true }] }))).toBe(false);
   });
 
   it("says Background Tasks run until the Window holds each of them ended", () => {

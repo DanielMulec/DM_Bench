@@ -9,6 +9,10 @@ const inProgressOrElseFirstOpen = (todos: ReadonlyArray<Todo>): Todo | undefined
   todos.find((todo) => todo.status === "inProgress") ??
   todos.find((todo) => todo.status === "open");
 
+/** Whether the todo list is docked: while a todo of it is not done. */
+export const hasOpenTodo = (todos: ReadonlyArray<Todo>): boolean =>
+  inProgressOrElseFirstOpen(todos) !== undefined;
+
 /**
  * The Session's todo list, docked above the message box while a todo of it is not done, folded
  * at first to the current todo and how many are done.

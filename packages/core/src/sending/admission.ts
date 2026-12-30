@@ -1,0 +1,167 @@
+import { Effect, Option, Queue } from "effect";
+
+import type { SlotFilling } from "../harness-slot.ts";
+import type { KeepReceipt } from "../receipts.ts";
+import { startsWithSlashCommand } from "../shapes.ts";
+import { handOverNext, oweHandOver } from "./hand-over.ts";
+import { storedOf } from "./images.ts";
+import type { ImageOfMessage } from "./images.ts";
+import { savedAndOwed } from "./message.ts";
+import type { SentMessage } from "./message.ts";
+import { nextTurnOf } from "./next-turn.ts";
+import type { Asked } from "./next-turn.ts";
+import { refuse, refuseHeldBack, refuseTaken } from "./refusals.ts";
+import { settingsForTurn } from "./settings-change.ts";
+import { startTitleCall, startTurnFor } from "./starting.ts";
+import { sessionHere } from "./state.ts";
+import type { SendingState } from "./state.ts";
+
+const checkMessage = Effect.fnUntraced(function* (state: SendingState, message: SentMessage) {
+  const { records, settings, slot } = state;
+  if (Option.isNone(slot)) {
+    return yield* refuse(
+      "noHarness",
+      "No Harness Adapter is registered, so no Harness can take a message.",
+    );
+  }
+  const found = yield* sessionHere(state, message.sessionId);
+  if (Option.isNone(found)) {
+    return yield* refuse("sessionNotFound", "The Host has no such Session.");
+  }
+  yield* refuseHeldBack(
+    message.text,
+    (yield* settings.declarations(message.sessionId)).slashCommands,
+  );
+  return {
+    harness: slot.value,
+    folder: found.value.folder,
+    requestOpen: Option.isSome(yield* records.openRequestOf(message.sessionId)),
+    turnOpen: Option.isSome(yield* records.openTurnOf(message.sessionId)),
+  };
+});
+
+const waitsForTheTurnsEnd = (
+  state: SendingState,
+  { adapter }: SlotFilling,
+  { queue = false, sessionId, text }: SentMessage,
+): boolean =>
+  queue ||
+  startsWithSlashCommand(text) ||
+  !adapter.capabilities.includes("messageWhileTurnRuns") ||
+  state.streams.get(sessionId)?.turn.stopping === true;
+
+const queueMessage = Effect.fnUntraced(function* (
+  state: SendingState,
+  { itemId: id, sentBy, sessionId, text }: SentMessage,
+  named: ReadonlyArray<ImageOfMessage>,
+  keep: KeepReceipt<undefined>,
+) {
+  const { picks, plan } = (yield* settingsForTurn(state, sessionId)).settings;
+  const message = { id, text, images: storedOf(named), sentBy, picks, plan };
+  yield* state.records
+    .save(
+      sessionId,
+      { queue: [{ _tag: "Released" }, { _tag: "AddedLast", message }] },
+      { keep: keep(undefined) },
+    )
+    .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
+});
+
+const sendIntoRunningTurn = Effect.fnUntraced(function* (
+  state: SendingState,
+  message: SentMessage,
+  named: ReadonlyArray<ImageOfMessage>,
+  keep: KeepReceipt<undefined>,
+) {
+  const { records, streams } = state;
+  const stream = streams.get(message.sessionId);
+  if (stream === undefined) {
+    return "turnEnded";
+  }
+  const last = stream.turn;
+  const { settings: setTo, revision } = yield* settingsForTurn(state, message.sessionId);
+  const { owed, saved } = savedAndOwed(message, named, last.started.id);
+  const taking = yield* last.started
+    .saveMessage(
+      saved,
+      setTo,
+      Effect.andThen(keep(undefined), oweHandOver(state, message.sessionId, message.itemId)),
+    )
+    .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
+  // #88 takes T3 Code's refusal of a change of the mode while a turn is active as the refusal
+  // of a message into a Turn that runs in another Permission Mode than the Session's.
+  if (taking._tag === "permissionModeChanged") {
+    const recordChange = yield* records.newestChangeOf(message.sessionId);
+    return yield* refuse(
+      "permissionModeChanged",
+      `The Session's Permission Mode is ${setTo.permissionMode} and its running Turn runs in ${last.started.permissionMode() ?? "a mode not known yet"}; a message can be sent into the Turn once the modes are the same, or after the Turn has ended.`,
+      {
+        _tag: "TurnInAnotherMode",
+        turnId: last.started.id,
+        settingsRevision: revision,
+        recordChange,
+      },
+    );
+  }
+  if (taking._tag === "saved") {
+    last.sentInto = [...last.sentInto, owed];
+    yield* Queue.offer(stream.inputs, {
+      _tag: "SendMessage",
+      intoTurn: last.identity,
+      message: owed.message,
+    });
+    yield* handOverNext(state, message.sessionId, owed);
+    yield* startTitleCall(state, message, taking.firstTitle);
+  }
+  return taking._tag;
+});
+
+/**
+ * Takes a sent message: into the running Turn, as a Queued Message, or as the start of a Turn, ahead
+ * of what waits in a held queue, which the start releases. It answers what the open stream is to be
+ * asked before, if anything. Run under the permit of `taking`.
+ */
+export const takeSent = Effect.fnUntraced(function* (
+  state: SendingState,
+  message: SentMessage,
+  named: ReadonlyArray<ImageOfMessage>,
+  asked: Asked | undefined,
+  keep: KeepReceipt<undefined>,
+) {
+  if (state.hostStops) {
+    return yield* refuse("hostStopping", "The Host is stopping; it takes no message.");
+  }
+  const { folder, harness, requestOpen, turnOpen } = yield* checkMessage(state, message);
+  if (requestOpen || (turnOpen && waitsForTheTurnsEnd(state, harness, message))) {
+    yield* queueMessage(state, message, named, keep);
+    return undefined;
+  }
+  const taking = turnOpen ? yield* sendIntoRunningTurn(state, message, named, keep) : "turnEnded";
+  if (taking === "requestOpen") {
+    yield* queueMessage(state, message, named, keep);
+  }
+  if (taking !== "turnEnded") {
+    return undefined;
+  }
+  const setTo = (yield* settingsForTurn(state, message.sessionId)).settings;
+  const next = yield* nextTurnOf(state, message.sessionId, setTo, asked);
+  if (next._tag === "ask") {
+    return next.toAsk;
+  }
+  // A message that would end a stream while a Background Task runs on it is refused, as in T3 Code
+  // (#93).
+  if (next._tag === "wouldEndTasks") {
+    return yield* refuse(
+      "backgroundTasksRunning",
+      "A Background Task of the Session is open, and the stream it runs on cannot take a Turn with what the Session is set to now; its end would end the task.",
+      { _tag: "BackgroundTasks", itemIds: next.tasks },
+    );
+  }
+  yield* startTurnFor(
+    state,
+    { message, images: named, harness, folder, setTo, queue: { _tag: "Released" } },
+    next._tag === "take" ? next.stream : undefined,
+    keep(undefined),
+  );
+  return undefined;
+});

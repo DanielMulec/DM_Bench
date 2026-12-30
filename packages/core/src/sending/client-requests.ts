@@ -18,7 +18,7 @@ import type {
   SettingsChange,
   TurnId,
 } from "../shapes.ts";
-import type { Message } from "./message.ts";
+import type { SentMessage } from "./message.ts";
 
 /** A Client Request of a Session, by the id its Client made for it. */
 export interface SessionRequest {
@@ -63,9 +63,6 @@ const encodeAnswer = Schema.encodeSync(Schema.toCodecJson(RequestAnswer));
 // is not reached; one it really does not have keeps no Receipt either (#100).
 const liftable: ReadonlySet<SendRefusal> = new Set<SendRefusal>([
   "sessionNotFound",
-  "requestOpen",
-  "turnRunning",
-  "slashCommandWhileTurnRuns",
   "permissionModeChanged",
   "backgroundTasksRunning",
   "hostStopping",
@@ -83,12 +80,12 @@ const withoutContent =
 /** The request that sends the message, under the message's own id as `id` has it checked. */
 export const messageRequest = (
   id: ClientRequestId,
-  { images = [], sessionId, text }: Pick<Message, "images" | "sessionId" | "text">,
+  { images = [], queue = false, sessionId, text }: SentMessage,
 ): ClientRequest<undefined, SendRefused> => ({
   id,
   kind: message,
   of: { sessionId },
-  content: { text, images },
+  content: { text, images, queue },
   liftable: ({ reason }) => liftable.has(reason),
 });
 

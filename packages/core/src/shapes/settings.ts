@@ -115,6 +115,13 @@ export const IdleTime = Schema.NullOr(IdleMinutes);
 export type IdleTime = typeof IdleTime.Type;
 
 /**
+ * What Enter does with a message while a Turn runs, where ⌘Enter does the other: it sends it into
+ * the Turn or queues it.
+ */
+export const EnterWhileTurnRuns = Schema.Literals(["send", "queue"]);
+export type EnterWhileTurnRuns = typeof EnterWhileTurnRuns.Type;
+
+/**
  * DM Bench's own settings, which the Host keeps for every Client alike: a device keeps no
  * copy of its own that could differ (ADR 0005).
  */
@@ -132,6 +139,7 @@ export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand:
    * it is never ended for being idle.
    */
   idleTime: IdleTime,
+  enterWhileTurnRuns: EnterWhileTurnRuns,
 }) {}
 
 /** A change of DM Bench's own settings; what it does not name stays as it is. */
@@ -139,6 +147,7 @@ export const BenchSettingsChange = Schema.Struct({
   notifications: Schema.optionalKey(Schema.Boolean),
   projectTrust: Schema.optionalKey(Schema.Boolean),
   idleTime: Schema.optionalKey(IdleTime),
+  enterWhileTurnRuns: Schema.optionalKey(EnterWhileTurnRuns),
 });
 export type BenchSettingsChange = typeof BenchSettingsChange.Type;
 

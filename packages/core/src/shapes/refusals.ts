@@ -38,7 +38,7 @@ export class SessionNotFound extends Schema.TaggedError<
 }) {}
 
 /**
- * Why a message was not taken: `turnRunning` where a Turn takes none, `imageTypeNotTaken` for an
+ * Why a message was neither taken nor queued: `imageTypeNotTaken` for an
  * image no longer of its type, `itemIdTaken` for an id used before, `permissionModeChanged` into a Turn in another or an unknown mode,
  * `backgroundTasksRunning` where a task's stream cannot take the Turn, `hostStopping` as it stops.
  */
@@ -46,9 +46,6 @@ export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
   "noHarness",
   "sessionNotFound",
-  "requestOpen",
-  "turnRunning",
-  "slashCommandWhileTurnRuns",
   "permissionModeChanged",
   "itemIdTaken",
   "imagesNotTaken",
@@ -64,7 +61,6 @@ export const SendRefusal = Schema.Literals([
 export type SendRefusal = typeof SendRefusal.Type;
 
 export const RefusedFor = Schema.Union([
-  Schema.TaggedStruct("Turn", { turnId: TurnId }),
   Schema.TaggedStruct("TurnInAnotherMode", {
     turnId: TurnId,
     /** The `revision` of the Session's settings the Turn's mode was compared with. */
@@ -72,7 +68,6 @@ export const RefusedFor = Schema.Union([
     /** The number of the Session Record's newest change as the Turn's mode was compared. */
     recordChange: Count,
   }),
-  Schema.TaggedStruct("Request", { itemId: SessionItemId }),
   Schema.TaggedStruct("BackgroundTasks", { itemIds: Schema.NonEmptyArray(SessionItemId) }),
 ]);
 export type RefusedFor = typeof RefusedFor.Type;

@@ -347,7 +347,7 @@ interface MessageNeverRead {
   /**
    * Whether the stream ends with it. Once it has, DM Bench hands a message that starts a Turn to a
    * new one, once, with those sent into the Turn never read either; a failed end without a stop
-   * reason reported between does not count. On a stream that goes on it hands none over again.
+   * reason reported between does not count. One sent into a Turn that ended starts a later one.
    */
   readonly streamEnds: boolean;
 }
@@ -496,7 +496,7 @@ export interface HarnessAdapter {
   /** The Harness's name, as the interface shows it. */
   readonly name: string;
   /**
-   * What the Harness can do. Without `messageWhileTurnRuns` the Host refuses a message sent
+   * What the Harness can do. Without `messageWhileTurnRuns` the Host queues a message sent
    * while a Turn runs; without `backgroundTasks` it passes over the Background Tasks and the
    * Turns the Harness starts by itself, and hands it no stop of one task.
    */

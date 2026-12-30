@@ -171,6 +171,7 @@ export default defineConfig({
           "packages/core/src/host-identity.ts",
           "packages/core/src/session-records/statements.ts",
           "packages/core/src/session-records/left-open.ts",
+          "packages/core/src/session-records/queue.ts",
           "packages/core/src/session-records/changed-turns.ts",
           "packages/core/src/settings.ts",
           "packages/core/src/bench-settings.ts",

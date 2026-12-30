@@ -521,6 +521,8 @@ describe("a message with images", () => {
           text: "What is in these?",
           sentBy: "window",
           images: [first, second].map(({ id, size, type }) => ({ id, type, size })),
+          queuedAs: null,
+          backInQueue: false,
         });
         assert.deepStrictEqual(
           harness.started.map(({ images, text: said }) => [

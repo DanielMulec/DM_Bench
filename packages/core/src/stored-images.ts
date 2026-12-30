@@ -56,9 +56,9 @@ export class StoredImages extends Context.Service<
     readonly find: (id: string) => Effect.Effect<Option.Option<StoredImage>>;
     /** The bytes of the image with that id, none where `find` finds none. */
     readonly read: (id: string) => Effect.Effect<Option.Option<ImageBytes>>;
-    /** The images the Session's saved messages name; none, logged, where they cannot be read. */
+    /** The images the Session's saved messages name, queued or not; none, logged, where they cannot be read. */
     readonly namedIn: (sessionId: SessionId) => Effect.Effect<ReadonlyArray<ImageId>>;
-    /** Removes each of these images that no saved message names, its file and its listing. */
+    /** Removes each of these images that no saved message names, queued or not, its file and its listing. */
     readonly removeUnnamed: (ids: ReadonlyArray<ImageId>) => Effect.Effect<void>;
     /**
      * Runs `use` while no stored file is removed, once each of these images is still listed and
@@ -153,10 +153,13 @@ export class StoredImages extends Context.Service<
 
         const namedImageIds = (sessionId: SessionId | null) =>
           sql<{ readonly id: unknown }>`
-            SELECT DISTINCT json_extract(image.value, '$.id') AS id
+            SELECT image.value ->> '$.id' AS id
             FROM session_items AS item, json_each(item.content, '$.images') AS image
             WHERE item.kind = 'UserMessage'
-              AND (${sessionId} IS NULL OR item.session_id = ${sessionId})`.pipe(
+              AND (${sessionId} IS NULL OR item.session_id = ${sessionId})
+            UNION SELECT image.value ->> '$.id'
+            FROM queued_messages AS queued, json_each(queued.images) AS image
+            WHERE ${sessionId} IS NULL OR queued.session_id = ${sessionId}`.pipe(
             Effect.map((rows) => rows.flatMap(({ id }) => (isImageId(id) ? [id] : []))),
           );
 

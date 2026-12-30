@@ -15,6 +15,8 @@ export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
   readonly images: ReadonlyArray<StoredImage>;
+  /** Whether it is sent to wait as a Queued Message, as far as this Client can tell. */
+  readonly queued: boolean;
   /** Set once the Client's wait for the Host's answer is over: the message is no longer on its way. */
   readonly unanswered?: Unanswered;
 }
@@ -26,6 +28,35 @@ interface Unanswered {
    */
   readonly after?: string | null;
 }
+
+/** The messages the Host has not shown to have: as a Session Item, or queued. */
+export const unsavedOf = (
+  record: HeldRecord | undefined,
+  pending: ReadonlyArray<PendingMessage>,
+): ReadonlyArray<PendingMessage> => {
+  const saved = new Set<string | null>([
+    ...(record?.queue.messages ?? []).map(({ id }) => id),
+    ...(record?.items ?? []).flatMap(({ content, id }) =>
+      content._tag === "UserMessage" ? [id, content.queuedAs] : [id],
+    ),
+  ]);
+  return pending.filter(({ id }) => !saved.has(id));
+};
+
+/**
+ * Whether a Turn runs in the Session as the session view holds it, or a sent message is still
+ * on its way to start one.
+ */
+export const turnRunning = (
+  record: HeldRecord | undefined,
+  pending: ReadonlyArray<PendingMessage>,
+): boolean =>
+  openTurnOf(record) !== undefined ||
+  unsavedOf(record, pending).some(({ unanswered }) => unanswered === undefined);
+
+/** The Turn that runs in the Session as the session view holds it, if one does. */
+export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
+  (record?.turns ?? []).findLast((turn) => turn.end === null);
 
 /**
  * One row of a Turn's work. A subagent's rows leave out its report, which the task's end line
@@ -107,7 +138,8 @@ export const workedFor = (turn: Turn): number =>
     ? 0
     : DateTime.toEpochMillis(turn.end.at) - DateTime.toEpochMillis(turn.startedAt);
 
-const isKnown = (item: SessionItem): boolean => item.content._tag !== "OtherKind";
+const isShown = ({ content }: SessionItem): boolean =>
+  content._tag !== "OtherKind" && !(content._tag === "UserMessage" && content.backInQueue);
 
 const subagentStartedBy = (item: SessionItem): string =>
   item.content._tag === "BackgroundTask" && item.content.toolCall !== null
@@ -365,29 +397,6 @@ const withItemlessTurnsAfterTheTurnBefore = (
   return entries;
 };
 
-const unsaved = (
-  record: HeldRecord | undefined,
-  pending: ReadonlyArray<PendingMessage>,
-): ReadonlyArray<PendingMessage> => {
-  const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
-  return pending.filter(({ id }) => !savedIds.has(id));
-};
-
-/** The Turn that runs in the Session as the session view holds it, if one does. */
-export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
-  (record?.turns ?? []).findLast((turn) => turn.end === null);
-
-/**
- * Whether a Turn runs in the Session as the session view holds it, or a sent message is still
- * on its way to start one: then the message box does not send.
- */
-export const turnRunning = (
-  record: HeldRecord | undefined,
-  pending: ReadonlyArray<PendingMessage>,
-): boolean =>
-  openTurnOf(record) !== undefined ||
-  unsaved(record, pending).some(({ unanswered }) => unanswered === undefined);
-
 const shownUnsaved = (message: PendingMessage): ShownMessage => ({
   _tag: "Message",
   id: message.id,
@@ -416,13 +425,13 @@ const amongTheSaved = (
 /**
  * What the session view shows of a Session, in the order it happened, the messages still on their
  * way last. A Turn the Harness started by itself follows the Turn before it; a Session Item of a
- * kind this Client does not know is left out.
+ * kind this Client does not know is left out, and so is a message that is queued.
  */
 export const shownSession = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
 ): ReadonlyArray<ShownEntry> => {
-  const saved = (record?.items ?? []).filter(isKnown);
+  const saved = (record?.items ?? []).filter(isShown);
   const turns = new Map((record?.turns ?? []).map((turn) => [turn.id, turn]));
   const messagesAndTurnsInOrder: Array<InOrder> = [];
   const turnItems = new Map<TurnId, Array<SessionItem>>();
@@ -461,7 +470,7 @@ export const shownSession = (
         ? shownTurn(entry.id, turns.get(entry.id), turnItems.get(entry.id) ?? [], saved)
         : entry,
     ),
-    unsaved(record, pending),
+    unsavedOf(record, pending).filter(({ queued }) => !queued),
   );
 };
 

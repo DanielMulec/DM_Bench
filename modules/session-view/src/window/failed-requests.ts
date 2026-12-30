@@ -66,9 +66,9 @@ export interface RefusalGrounds {
 }
 
 /**
- * Whether a refusal still holds: until the Window holds its Turn, request or tasks ended, and for
- * the Turn's mode also until it holds settings and the Session Record as late as the Host compared,
- * or later, on the Turn's mode.
+ * Whether a refusal still holds: until the Window holds its Turn or tasks ended, and for the Turn's
+ * mode also until it holds settings and the Session Record as late as the Host compared, or later,
+ * on the Turn's mode.
  */
 export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
   const refusedFor =
@@ -77,21 +77,15 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
   switch (refusedFor?._tag) {
     case undefined:
       return true;
-    case "Turn":
     case "TurnInAnotherMode": {
       const turn = now.record?.turns.find(({ id }) => id === refusedFor.turnId);
       const onTheTurnsMode =
-        refusedFor._tag === "TurnInAnotherMode" &&
         now.settings !== undefined &&
         now.settings.revision >= refusedFor.settingsRevision &&
         now.record !== undefined &&
         now.record.newestChange >= refusedFor.recordChange &&
         now.settings.settings.permissionMode === turn?.permissionMode;
       return turn === undefined || (turn.end === null && !onTheTurnsMode);
-    }
-    case "Request": {
-      const request = itemOf(refusedFor.itemId);
-      return request === undefined || request.closing === null;
     }
     case "BackgroundTasks":
       return refusedFor.itemIds.some((id) => {

@@ -5,6 +5,7 @@ import type {
   ConversationWrite,
   ItemIdTaken,
   ItemWrite,
+  SentWith,
   TurnWrite,
 } from "./session-records/changes.ts";
 import type {
@@ -35,16 +36,16 @@ export interface TurnToRecord {
 export type MessageTaking =
   | { readonly _tag: "saved"; readonly firstTitle: string | null }
   | { readonly _tag: "turnEnded" }
-  | { readonly _tag: "requestOpen"; readonly itemId: SessionItemId }
+  | { readonly _tag: "requestOpen" }
   | { readonly _tag: "permissionModeChanged" };
 
 /** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
   readonly id: TurnId;
   /**
-   * Saves what the Harness reported of the Turn; its end closes its open Session Items, apart from
-   * Background Tasks and their subagents' items, messages as `TurnMessages` says. A resume position
-   * in another conversation starts a new Harness Conversation, so that the Turns before keep theirs.
+   * Saves what the Harness reported of the Turn. Its end closes its open Session Items as
+   * `RecordedItems.closeAtTheEnd` says, no Background Task's; a failed one holds the queue. A resume
+   * position in another conversation starts a new one, so that the Turns before keep theirs.
    */
   readonly take: (report: TurnReport) => Effect.Effect<void>;
   /** Saves what changed of the Turn and its Session Items since the last save. */
@@ -63,12 +64,12 @@ export interface StartedTurn {
   readonly afterTheHarness: (reported: Exit.Exit<void>) => Effect.Effect<void>;
   /**
    * Saves a further message open in the Turn, with `keep`, unless it has ended, a Harness Request of
-   * it waits, or it runs in another mode than `permissionMode`. A saved one holds a completed end up
+   * it waits, or it runs in another mode than the Session is set to. A saved one holds a completed end up
    * until the Harness took it or is known never to have read it.
    */
   readonly saveMessage: (
     message: ItemWrite,
-    permissionMode: PermissionMode,
+    setTo: SentWith & { readonly permissionMode: PermissionMode },
     keep: Effect.Effect<void>,
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
@@ -114,7 +115,7 @@ export interface StartedTurn {
   readonly handing: (message: SessionItemId) => Effect.Effect<boolean>;
   /**
    * Saves that the Harness never read a message, unless that is known, also after the Turn's end,
-   * which stays. Where none holds a completed end up any more, the Turn ends, unless `keepEndHeld`:
+   * which stays: the message then goes back to the queue as at that end. Where none holds a completed end up any more, the Turn ends, unless `keepEndHeld`:
    * its stream's own end then decides, which can be a failure (`afterTheHarness`).
    */
   readonly neverRead: (message: SessionItemId, keepEndHeld: boolean) => Effect.Effect<void>;

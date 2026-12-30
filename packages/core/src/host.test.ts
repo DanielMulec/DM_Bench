@@ -1520,7 +1520,12 @@ describe("DM Bench's own settings", () => {
 
       assert.deepStrictEqual(
         told,
-        new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+        new BenchSettings({
+          notifications: true,
+          projectTrust: true,
+          idleTime: 30,
+          enterWhileTurnRuns: "send",
+        }),
       );
     }),
   );
@@ -1535,7 +1540,12 @@ describe("DM Bench's own settings", () => {
 
       assert.deepStrictEqual(
         told,
-        new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+        new BenchSettings({
+          notifications: true,
+          projectTrust: true,
+          idleTime: 30,
+          enterWhileTurnRuns: "send",
+        }),
       );
     }),
   );
@@ -1571,8 +1581,18 @@ describe("DM Bench's own settings", () => {
         const toldOn = yield* switched(true);
         const afterRestartOn = yield* afterRestart;
 
-        const off = new BenchSettings({ notifications: false, projectTrust: true, idleTime: 30 });
-        const on = new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 });
+        const off = new BenchSettings({
+          notifications: false,
+          projectTrust: true,
+          idleTime: 30,
+          enterWhileTurnRuns: "send",
+        });
+        const on = new BenchSettings({
+          notifications: true,
+          projectTrust: true,
+          idleTime: 30,
+          enterWhileTurnRuns: "send",
+        });
         assert.deepStrictEqual(toldOff, [off, off]);
         assert.deepStrictEqual(afterRestartOff, off);
         assert.deepStrictEqual(toldOn, [on, on]);
@@ -1602,8 +1622,18 @@ describe("DM Bench's own settings", () => {
         assert.deepStrictEqual(
           [yield* follower.next, yield* follower.next],
           [
-            new BenchSettings({ notifications: false, projectTrust: true, idleTime: 30 }),
-            new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+            new BenchSettings({
+              notifications: false,
+              projectTrust: true,
+              idleTime: 30,
+              enterWhileTurnRuns: "send",
+            }),
+            new BenchSettings({
+              notifications: true,
+              projectTrust: true,
+              idleTime: 30,
+              enterWhileTurnRuns: "send",
+            }),
           ],
         );
       }),
@@ -1624,8 +1654,18 @@ describe("DM Bench's own settings", () => {
         assert.deepStrictEqual(
           [first, yield* follower.next],
           [
-            new BenchSettings({ notifications: false, projectTrust: true, idleTime: 30 }),
-            new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+            new BenchSettings({
+              notifications: false,
+              projectTrust: true,
+              idleTime: 30,
+              enterWhileTurnRuns: "send",
+            }),
+            new BenchSettings({
+              notifications: true,
+              projectTrust: true,
+              idleTime: 30,
+              enterWhileTurnRuns: "send",
+            }),
           ],
         );
       }),
@@ -1729,7 +1769,12 @@ describe("the idle time in DM Bench's own settings", () => {
         assert.strictEqual(toldFifteen, 15);
         assert.deepStrictEqual(
           fifteenAfterRestart,
-          new BenchSettings({ notifications: true, projectTrust: true, idleTime: 15 }),
+          new BenchSettings({
+            notifications: true,
+            projectTrust: true,
+            idleTime: 15,
+            enterWhileTurnRuns: "send",
+          }),
         );
         assert.strictEqual(toldNever, null);
         assert.strictEqual(neverAfterRestart.idleTime, null);
@@ -1793,7 +1838,12 @@ describe("the idle time in DM Bench's own settings", () => {
 
         assert.deepStrictEqual(
           both,
-          new BenchSettings({ notifications: false, projectTrust: true, idleTime: 15 }),
+          new BenchSettings({
+            notifications: false,
+            projectTrust: true,
+            idleTime: 15,
+            enterWhileTurnRuns: "send",
+          }),
         );
         assert.deepStrictEqual(told[0], told[1]);
         assert.sameMembers(competing, [60, null, 240, 1440]);
@@ -1878,7 +1928,12 @@ describe("the switches for Project Trust", () => {
         assert.deepStrictEqual(yield* benchSettingsOf(fresh), yield* benchSettingsOf(saved));
         assert.deepStrictEqual(
           yield* benchSettingsOf(saved),
-          new BenchSettings({ notifications: true, projectTrust: true, idleTime: 30 }),
+          new BenchSettings({
+            notifications: true,
+            projectTrust: true,
+            idleTime: 30,
+            enterWhileTurnRuns: "send",
+          }),
         );
         assert.deepStrictEqual(
           (yield* projectsOf(saved)).map(({ folder, projectTrust }) => [folder, projectTrust]),
@@ -1998,11 +2053,13 @@ describe("the switches for Project Trust", () => {
           notifications: false,
           projectTrust: true,
           idleTime: 30,
+          enterWhileTurnRuns: "send",
         });
         const bothOff = new BenchSettings({
           notifications: false,
           projectTrust: false,
           idleTime: 30,
+          enterWhileTurnRuns: "send",
         });
         assert.deepStrictEqual(told, [
           [notificationsOff, bothOff],

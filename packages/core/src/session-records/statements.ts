@@ -6,7 +6,7 @@ import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
 import { firstTitle } from "../titles.ts";
 import { HarnessRequest, SessionChange, TodoList } from "../shapes.ts";
-import type { SessionId } from "../shapes.ts";
+import type { SessionId, SessionQueue } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
   ConversationRow,
@@ -32,13 +32,14 @@ export const inOneStepOf =
 /** What a save changes of its Session's row, read before the save is written. */
 export const rowChangeOf = Effect.fnUntraced(function* (
   newItems: ReadonlyArray<ItemWrite>,
-  turnEnds: boolean,
+  turnEndsOrMessageQueued: boolean,
 ) {
   const messages = newItems.flatMap((item) =>
     item.content._tag === "UserMessage" ? [item.content.text] : [],
   );
   return {
-    activityAt: messages.length > 0 || turnEnds ? yield* Clock.currentTimeMillis : null,
+    activityAt:
+      messages.length > 0 || turnEndsOrMessageQueued ? yield* Clock.currentTimeMillis : null,
     title: messages.map(firstTitle).find((title) => title !== null) ?? null,
   };
 });
@@ -211,11 +212,13 @@ export const recordStatements = (sql: Database["Service"]) => {
     sessionId: SessionId,
     itemIds: ReadonlyArray<string>,
     turnIds: ReadonlyArray<string>,
+    queue: SessionQueue | null = null,
   ) {
     return new SessionChange({
       number: yield* nextNumber(sessionId),
       items: yield* savedItems(sessionId, itemIds),
       turns: yield* savedTurns(sessionId, turnIds),
+      queue,
     });
   });
 
@@ -228,6 +231,7 @@ export const recordStatements = (sql: Database["Service"]) => {
   const removeWhole = Effect.fnUntraced(function* (sessionId: SessionId) {
     yield* sql`DELETE FROM receipts WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM owed_work WHERE session_id = ${sessionId}`;
+    yield* sql`DELETE FROM queued_messages WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM message_hand_overs WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM session_items WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM turns WHERE session_id = ${sessionId}`;

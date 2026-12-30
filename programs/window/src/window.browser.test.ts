@@ -11,7 +11,7 @@ import { text } from "@dm-bench/core/texts";
 import { Allow, ClientRequestId, SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
-import { DateTime, Effect, ManagedRuntime, Redacted, Stream } from "effect";
+import { DateTime, Effect, ManagedRuntime, Option, Redacted, Stream } from "effect";
 import type { Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -1135,25 +1135,19 @@ describe("the session view", () => {
     expect(items()).toEqual([]);
   });
 
-  it("with a Harness that takes no message while a Turn runs, does not send while a Turn runs and says so, and sends again once it has ended, on the Harness Conversation of the first Turn", async () => {
-    const { host, items, playUntil, sessionId, window } = await sessionInWindow({
+  it("with a Harness that takes no message while a Turn runs, says that Enter queues, queues a message sent meanwhile, and shows it answered once the Turn has ended, on the Harness Conversation of the first Turn", async () => {
+    const { all, items, playUntil, window } = await sessionInWindow({
       recording: "second-turn",
       withoutCapabilities: true,
     });
     const [first = "", second = ""] = await commands.recordedMessages("second-turn");
     await sendIn(window, first);
-    await expect.element(window.getByText(text("session.turnRunning"))).toBeVisible();
+    await expectEnterSays(window, "session.messageBox.waits");
 
     await sendIn(window, second);
 
-    await expect.element(messageBoxIn(window)).toHaveValue(second);
-    await expect.element(sendButtonIn(window)).toBeDisabled();
-    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
-    await playUntil(allTurnsEnded);
-    await expect.poll(() => window.getByText(text("session.turnRunning")).query()).toBeNull();
-    await messageBoxIn(window).click();
-    await userEvent.keyboard("{Enter}");
     await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: second }]);
     const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
     // The Harness remembered the code word of the first message.
     await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
@@ -1165,7 +1159,7 @@ describe("the session view", () => {
     const [first = "", second = ""] = await commands.recordedMessages("second-turn");
     await sendIn(window, first);
     await playUntil(allTurnsEnded);
-    await expect.poll(() => window.getByText(text("session.turnRunning")).query()).toBeNull();
+    await expect.poll(() => stopButtonIn(window).query()).toBeNull();
 
     await sendIn(window, second);
 
@@ -1217,7 +1211,7 @@ describe("the session view", () => {
     await expect.element(answerIn(again.window)).toBeVisible();
     await messageBoxIn(again.window).fill("And now?");
     await expect.element(sendButtonIn(again.window)).toBeEnabled();
-    expect(again.window.getByText(text("session.turnRunning")).query()).toBeNull();
+    expect(stopButtonIn(again.window).query()).toBeNull();
   });
 
   it("shows Stop beside Send while a Turn runs; Stop ends the Turn, which says the user stopped it with its answer so far, and the next message goes on", async () => {
@@ -1294,6 +1288,21 @@ const sendButtonIn = (window: FrameLocator) =>
 
 const stopButtonIn = (window: FrameLocator) =>
   window.getByRole("button", { name: text("session.stop") });
+
+/** The rows of the opened queue, each as its state and the first line it shows. */
+const queuedRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
+  all("[data-queued]").map((row) => ({
+    state: row.getAttribute("data-state"),
+    line: row.querySelector("p")?.textContent,
+  }));
+
+const queueIn = (window: FrameLocator) =>
+  window.getByRole("region", { name: text("session.queue") });
+
+const expectEnterSays = (
+  window: FrameLocator,
+  says: `session.messageBox.${"enterSends" | "enterQueues" | "waits"}`,
+) => expect.element(messageBoxIn(window)).toHaveAttribute("placeholder", text(says));
 
 const userMessagesIn = (saved: { readonly items: ReadonlyArray<SessionItem> } | undefined) =>
   (saved?.items ?? []).filter((item) => item.content._tag === "UserMessage");
@@ -2628,7 +2637,7 @@ describe("a message sent into a running Turn", () => {
     const running = await playUntil(toolRunning);
     const tool = running.items.find((item) => item.content._tag === "ToolCall");
     await expect.poll(() => rows().find((row) => row.id === tool?.id)?.visible).toBe(true);
-    expect(window.getByText(text("session.turnRunning")).query()).toBeNull();
+    await expectEnterSays(window, "session.messageBox.enterSends");
     await messageBoxIn(window).fill(second);
     await expect.element(sendButtonIn(window)).toBeEnabled();
 
@@ -2796,8 +2805,8 @@ describe("a message sent into a running Turn", () => {
     expect(saved?.turns[0]?.end).toBeNull();
   });
 
-  it("keeps why a message was not sent while the request it was refused for waits, also when the refusal arrives before the request, and takes it back once another Client answered it", async () => {
-    const { host, playUntil, sessionId, window } = await sessionInWindow({
+  it("shows a message sent into the Turn in the queue where a Harness Request that the Window does not show yet had it queued, above the request's card, and no bubble of it", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
       recording: permissionAllowed,
     });
     const [first = ""] = await commands.recordedMessages(permissionAllowed);
@@ -2812,15 +2821,15 @@ describe("a message sent into a running Turn", () => {
 
     await messageBoxIn(window).fill("one more");
     await userEvent.keyboard("{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect
-      .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.refused.requestOpen"));
+      .poll(async () => (await savedSession(host, sessionId()))?.queue.messages.length)
+      .toBe(1);
     expect(requestCardIn(window).query()).toBeNull();
     letThrough();
     await expect.element(requestCardIn(window)).toBeVisible();
-    await expect
-      .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.refused.requestOpen"));
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "one more" }]);
+    expect(regionIn(window).getByText("one more", { exact: true }).query()).toBeNull();
     await askHost(host, (client) =>
       client.AnswerRequest({
         sessionId: sessionId(),
@@ -2831,11 +2840,12 @@ describe("a message sent into a running Turn", () => {
 
     await expect.element(requestCardIn(window)).not.toBeInTheDocument();
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
-    await expect.element(messageBoxIn(window)).toHaveValue("one more");
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    expect(queuedRowsIn(all)).toEqual([{ state: "waiting", line: "one more" }]);
   });
 
-  it("keeps why a message was not sent while the Turn it was refused for runs, also when another Client started that Turn after the Window last heard, and takes it back once that Turn has ended", async () => {
-    const { host, playUntil, sessionId, window } = await sessionInWindow({
+  it("shows a Slash Command in the queue, and no bubble of it, where another Client started a Turn after the Window last heard", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
       recording: "second-turn",
     });
     const [first = "", second = ""] = await commands.recordedMessages("second-turn");
@@ -2854,18 +2864,17 @@ describe("a message sent into a running Turn", () => {
     await messageBoxIn(window).fill("/compact keep it short");
     await userEvent.keyboard("{Enter}");
     await expect
-      .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.refused.slashCommandWhileTurnRuns"));
+      .poll(async () => (await savedSession(host, sessionId()))?.queue.messages.length)
+      .toBe(1);
     letThrough();
+
     await expect.element(stopButtonIn(window)).toBeVisible();
     await expect
-      .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.refused.slashCommandWhileTurnRuns"));
-    const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
-
-    expect(finished.turns[1]?.end?.reason).toBe("completed");
-    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
-    await expect.element(messageBoxIn(window)).toHaveValue("/compact keep it short");
+      .poll(() => queuedRowsIn(all))
+      .toEqual([{ state: "waiting", line: "/compact keep it short" }]);
+    expect(regionIn(window).getByText("/compact keep it short").query()).toBeNull();
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    expect(window.getByRole("alert").query()).toBeNull();
   });
 
   it("leaves a message an ordinary bubble when the user stopped the Turn and nothing tells whether the Harness took it", async () => {
@@ -2906,45 +2915,287 @@ describe("a message sent into a running Turn", () => {
       .toEqual({ bubble: "saved", shown: true, sentWhile: 1, notTaken: 0 });
   });
 
-  it("says on its bubble that the Harness did not take a message when the Harness stopped before it read it", async () => {
+  it("starts the next Turn with a message the Harness stopped before it read, whose bubble then stands there alone", async () => {
     const { playUntil, window } = await sessionInWindow({ harnessStops: true });
     await sendIn(window, await commands.recordedMessage());
     await expect.element(stopButtonIn(window)).toBeVisible();
 
     await sendIn(window, "And one more thing");
     await playUntil((saved) => userMessagesIn(saved).length === 2);
-    const ended = await playUntil(turnEnded);
+    const next = await playUntil((saved) => saved.turns.length === 2);
 
-    const notTaken = userMessagesIn(ended)[1];
-    expect(ended.turns[0]?.end?.reason).toBe("completed");
-    expect(notTaken?.closing).toBe("interrupted");
-    await expect.poll(() => bubbleOf(notTaken?.id)?.dataset["state"]).toBe("notTaken");
-    await expect
-      .element(regionIn(window).getByText(text("session.message.notTaken")))
-      .toBeVisible();
+    const [, unread, sentAgain] = userMessagesIn(next);
+    expect(next.turns[0]?.end?.reason).toBe("completed");
+    expect(sentAgain?.turnId).toBe(next.turns[1]?.id);
+    await expect.poll(() => bubbleOf(sentAgain?.id)?.dataset["state"]).toBe("saved");
+    expect(bubbleOf(unread?.id)).toBeUndefined();
+    expect(
+      regionIn(window).getByText("And one more thing", { exact: true }).elements(),
+    ).toHaveLength(1);
   });
 
-  it("keeps a message that starts with a Slash Command in the message box with a note while a Turn runs, and sends a path as an ordinary message", async () => {
-    const { host, sessionId, window } = await sessionInWindow();
+  it("queues a message that starts with a Slash Command while a Turn runs, and says that Enter does; sends a path into the Turn", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
     await sendIn(window, await commands.recordedMessage());
     await expect.element(stopButtonIn(window)).toBeVisible();
 
-    await sendIn(window, "/compact");
+    await messageBoxIn(window).fill("/compact");
+    await expect
+      .element(sendButtonIn(window))
+      .toHaveAttribute("title", text("session.messageBox.waits"));
+    await userEvent.keyboard("{Enter}");
 
-    await expect.element(messageBoxIn(window)).toHaveValue("/compact");
-    await expect.element(window.getByText(text("session.slashCommandWhileTurnRuns"))).toBeVisible();
-    await expect.element(sendButtonIn(window)).toBeDisabled();
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "/compact" }]);
     expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
 
     await sendIn(window, "/Users/someone/file needs a look too");
 
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(window.getByText(text("session.slashCommandWhileTurnRuns")).query()).toBeNull();
     await expect
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(2);
   });
 });
+
+const commandEnter = "{Meta>}{Enter}{/Meta}";
+
+/** Has another Client queue messages in the Session, whose Turn runs. */
+const queueByHost = async (
+  host: RunningHost,
+  sessionId: SessionId,
+  texts: ReadonlyArray<string>,
+) => {
+  for (const each of texts) {
+    const itemId = SessionItemId.make(crypto.randomUUID());
+    await askHost(host, (client) =>
+      client.SendMessage({ sessionId, itemId, text: each, queue: true }),
+    );
+  }
+};
+
+/** A Session whose Turn runs for as long as the journey does not move the clock. */
+const sessionAtWork = async (recording = "second-turn") => {
+  const opened = await sessionInWindow({ recording });
+  const [first = "", second = ""] = await commands.recordedMessages(recording);
+  await sendIn(opened.window, first);
+  await expect.element(stopButtonIn(opened.window)).toBeVisible();
+  await opened.playUntil((saved) => saved.turns.length === 1);
+  return { ...opened, second };
+};
+
+describe("the queue above the message box", () => {
+  it("⌘Enter queues while a Turn runs: the message stands in the queue and not in the conversation, and once the Turn has ended it starts the next one and leaves the queue", async () => {
+    const { all, host, playUntil, second, sessionId, window } = await sessionAtWork();
+    await expectEnterSays(window, "session.messageBox.enterSends");
+
+    await messageBoxIn(window).fill(second);
+    await userEvent.keyboard(commandEnter);
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: second }]);
+    await expect
+      .element(queueIn(window).getByRole("button", { name: text("session.queue.queued") }))
+      .toHaveAttribute("aria-expanded", "true");
+    expect(regionIn(window).getByText(second, { exact: true }).query()).toBeNull();
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
+    const next = await playUntil((saved) => saved.turns.length === 2);
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
+    const taken = userMessagesIn(next)[1];
+    await expect.poll(() => bubbleOf(taken?.id)?.dataset["state"]).toBe("saved");
+    const finished = await playUntil(allTurnsEnded);
+    expect(finished.turns).toHaveLength(2);
+    await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
+  });
+
+  it("with the setting swapped, also by another Client, Enter queues and ⌘Enter sends into the Turn, and the message box says so", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: messageIntoTurn,
+    });
+    const [first = "", second = ""] = await commands.recordedMessages(messageIntoTurn);
+    await sendIn(window, first);
+    await playUntil(toolRunning);
+    await expectEnterSays(window, "session.messageBox.enterSends");
+
+    await askHost(host, (client) => client.ChangeBenchSettings({ enterWhileTurnRuns: "queue" }));
+    await expectEnterSays(window, "session.messageBox.enterQueues");
+    await sendIn(window, "Later.");
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
+    await messageBoxIn(window).fill(second);
+    await expect
+      .element(sendButtonIn(window))
+      .toHaveAttribute("title", text("session.messageBox.enterQueues"));
+    await userEvent.keyboard(commandEnter);
+
+    await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
+      .toBe(2);
+    expect(queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
+  });
+
+  it("⌘Enter sends as Enter does while no Turn runs, and Shift+Enter makes a new line while one does", async () => {
+    const { playUntil, window } = await sessionInWindow();
+    await messageBoxIn(window).fill(await commands.recordedMessage());
+    await userEvent.keyboard(commandEnter);
+    await playUntil((saved) => saved.turns.length === 1);
+    await expect.element(stopButtonIn(window)).toBeVisible();
+
+    await messageBoxIn(window).fill("one");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}two");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("one\ntwo");
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
+  });
+
+  it("shows a message being saved in the queue at once, with an empty message box and no bubble, and as waiting once the Host saved it", async () => {
+    const { all, window } = await sessionAtWork();
+    shell.held = "Chunk";
+
+    await messageBoxIn(window).fill("Next.");
+    await userEvent.keyboard(commandEnter);
+
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "saving", line: "Next." }]);
+    await expect.element(queueIn(window).getByText(text("session.queue.saving"))).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    expect(regionIn(window).getByText("Next.", { exact: true }).query()).toBeNull();
+    letThrough();
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Next." }]);
+  });
+
+  it("puts a message the Host does not queue back into the message box, with its image and the reason", async () => {
+    const { all, host, sessionId, view, window } = await sessionAtWork();
+    pickFiles(view(), await imageFilesOf(imageDescribed));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    const [id = ""] = await untilImagesKept(sessionId());
+    await commands.removeStoredImage(host.dataFolder, id);
+
+    await messageBoxIn(window).fill("Look at this.");
+    await userEvent.keyboard(commandEnter);
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.imageNotFound"));
+    await expect.element(messageBoxIn(window)).toHaveValue("Look at this.");
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    expect(queuedRowsIn(all)).toEqual([]);
+  });
+
+  it("shows a message's images as a count beside its first line, and one of images alone as that count", async () => {
+    const { all, view, window } = await sessionAtWork();
+    const [circle] = await imageFilesOf(imageDescribed);
+    const twice = circle === undefined ? [] : [circle, { ...circle, name: "second.png" }];
+
+    pickFiles(view(), twice);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    await messageBoxIn(window).fill("Look at these.");
+    await userEvent.keyboard(commandEnter);
+    await expect
+      .element(
+        queueIn(window).getByRole("img", { name: text("session.queue.images", { count: "2" }) }),
+      )
+      .toBeVisible();
+    pickFiles(view(), twice.slice(1));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await messageBoxIn(window).click();
+    await userEvent.keyboard(commandEnter);
+
+    await expect
+      .poll(() => queuedRowsIn(all).map(({ line }) => line))
+      .toEqual(["Look at these.", text("session.queue.oneImage")]);
+  });
+
+  it("folds to its head with how many wait and opens again, cuts a message to its first line and shows all of it on demand, and scrolls when long", async () => {
+    const { all, host, sessionId, window } = await sessionAtWork();
+    const long = `${"A first line that goes on ".repeat(12).trim()}\nand a second one`;
+    await queueByHost(host, sessionId(), [
+      long,
+      "Short.",
+      ...Array.from({ length: 18 }, (_, place) => `Message ${place + 3}`),
+    ]);
+    await expect.poll(() => queuedRowsIn(all)).toHaveLength(20);
+
+    const list = all("[data-queue-dock] ul")[0];
+    expect((list?.scrollHeight ?? 0) > (list?.clientHeight ?? 0)).toBe(true);
+    expect(queuedRowsIn(all)[0]?.line).toBe(long.split("\n")[0]);
+    const showsWhole = queueIn(window).getByRole("button", {
+      name: text("session.queue.showWhole"),
+    });
+    await expect.poll(() => showsWhole.elements().length).toBe(1);
+    await showsWhole.click();
+    await expect.poll(() => queuedRowsIn(all)[0]?.line).toBe(long);
+    await queueIn(window)
+      .getByRole("button", { name: text("session.queue.showLess") })
+      .click();
+    await expect.poll(() => queuedRowsIn(all)[0]?.line).toBe(long.split("\n")[0]);
+
+    const head = queueIn(window).getByRole("button").first();
+    await head.click();
+    await expect.element(head).toHaveAttribute("aria-expanded", "false");
+    await expect.element(head).toMatchTextContent(text("session.queue.waiting", { count: "20" }));
+    expect(queuedRowsIn(all)).toEqual([]);
+    await head.click();
+    await expect.poll(() => queuedRowsIn(all)).toHaveLength(20);
+  });
+
+  it("reads Paused after a Stop, also after a reload and a restart of the Host, until a message is sent, which goes first", async () => {
+    const { host, playUntil, reload, second, sessionId, window } = await sessionAtWork(stoppedTurn);
+    await playUntil(answerArriving);
+    await queueByHost(host, sessionId(), ["Behind it."]);
+    await expect.element(queueIn(window)).toBeVisible();
+
+    await stopButtonIn(window).click();
+    await playUntil(turnEnded);
+
+    const pausedIn = (shown: FrameLocator) =>
+      queueIn(shown).getByRole("button", { name: text("session.queue.paused") });
+    await expect.element(pausedIn(window)).toBeVisible();
+    await reload();
+    await expect.element(pausedIn(window)).toBeVisible();
+    await commands.stopHost(host.url);
+    const next = await startHost({ dataFolder: host.dataFolder, recording: stoppedTurn });
+    const again = openWindow();
+    await expect.element(pausedIn(again.window)).toBeVisible();
+    expect(queuedRowsIn(again.all)).toEqual([{ state: "waiting", line: "Behind it." }]);
+    await sendIn(again.window, second);
+
+    await expect.element(regionIn(again.window).getByText(second, { exact: true })).toBeVisible();
+    await expect
+      .element(queueIn(again.window).getByRole("button", { name: text("session.queue.queued") }))
+      .toBeVisible();
+    const saved = await savedSession(next, sessionIdIn(again.address()));
+    expect(saved?.queue).toMatchObject({ held: false, messages: [{ text: "Behind it." }] });
+  });
+
+  it("says on the row of a message that waits for the background tasks why it does, while the head reads Paused and gives no reason", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: backgroundTaskStopped,
+    });
+    const [first = ""] = await commands.recordedMessages(backgroundTaskStopped);
+    await sendIn(window, first);
+    await playUntil(requestWaiting);
+    await queueByHost(host, sessionId(), ["In another mode."]);
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), permissionMode: "fullAccess" }),
+    );
+    await buttonIn(window, "session.request.allow").click();
+    await playUntil((saved) => saved.queue.held);
+
+    await expect
+      .element(queueIn(window).getByText(text("session.queue.waitsForBackgroundTasks")))
+      .toBeVisible();
+    await expect
+      .element(queueIn(window).getByRole("button", { name: text("session.queue.paused") }))
+      .toHaveTextContent(text("session.queue.paused"));
+    await expect.element(tasksDockIn(window)).toBeVisible();
+    expect(queuedRowsIn(all)).toEqual([{ state: "waiting", line: "In another mode." }]);
+  });
+});
+
+const untilImagesKept = async (sessionId: SessionId) => {
+  await expect.poll(() => imagesKeptOf(sessionId)).not.toHaveLength(0);
+  return imagesKeptOf(sessionId);
+};
 
 // The recording of a scratch folder with a command of its own: Claude Code's start-up answer
 // with its own commands and the folder's, and that command sent with a name.
@@ -3170,7 +3421,7 @@ describe("the menu of Slash Commands", () => {
   });
 
   it("Escape closes the menu until the word changes and stops no Turn; the command picked and sent is answered, its bubble in the monospace font", async () => {
-    const { all, harnessName, playUntil, window } = await sessionWithSlashCommands();
+    const { all, playUntil, window } = await sessionWithSlashCommands();
     const [message = ""] = await commands.recordedMessages(slashCommands);
 
     await messageBoxIn(window).fill("/scr");
@@ -3186,12 +3437,7 @@ describe("the menu of Slash Commands", () => {
     await userEvent.keyboard("{Enter}");
 
     await expect.element(stopButtonIn(window)).toBeVisible();
-    await expect
-      .element(messageBoxIn(window))
-      .toHaveAttribute(
-        "placeholder",
-        text("session.messageBox.placeholderWhileWorking", { harness: harnessName }),
-      );
+    await expectEnterSays(window, "session.messageBox.enterSends");
     await messageBoxIn(window).fill("/");
     await expect.element(slashMenuIn(window)).toBeVisible();
     await userEvent.keyboard("{Escape}");
@@ -5360,6 +5606,32 @@ describe("the Settings page", () => {
     await expect.poll(() => idleTimeAtHost(host)).toBe(1440);
   });
 
+  it("shows what Enter does while a Turn runs, sending into it at first, keeps a pick across a reload, and shows another Client's change", async () => {
+    const host = await startHost();
+    await startSessions(host, [app]);
+    const { reload, window } = openWindow();
+    const shown = settingsPageIn(window).getByRole("combobox", { name: text("settings.enter") });
+    const atHost = async () =>
+      (await askHost(host, (client) => client.OpenBenchSettings().pipe(Stream.runHead))).pipe(
+        Option.map(({ enterWhileTurnRuns }) => enterWhileTurnRuns),
+        Option.getOrUndefined,
+      );
+
+    await openSettingsIn(window);
+    await expect.element(shown).toHaveTextContent(text("settings.enter.send"));
+    await expect.element(shown).toHaveAccessibleDescription(text("settings.enter.about"));
+    await shown.click();
+    await window.getByRole("option", { name: text("settings.enter.queue") }).click();
+    await expect.element(shown).toHaveTextContent(text("settings.enter.queue"));
+    await expect.poll(atHost).toBe("queue");
+
+    await reload();
+    await openSettingsIn(window);
+    await expect.element(shown).toHaveTextContent(text("settings.enter.queue"));
+    await askHost(host, (client) => client.ChangeBenchSettings({ enterWhileTurnRuns: "send" }));
+    await expect.element(shown).toHaveTextContent(text("settings.enter.send"));
+  });
+
   it("a pick of the idle time that does not reach the Host leaves it as it was, and the frame says why", async () => {
     const host = await startHost();
     await startSessions(host, [app]);
@@ -6482,12 +6754,9 @@ describe("the list of background tasks above the message box", () => {
     await expect.element(pickerIn(window, text("session.thinkingLevel"))).toBeEnabled();
     await expect.element(permissionModeIn(window)).toBeEnabled();
     await expect.element(planSwitchIn(window)).toBeEnabled();
-    await expect.element(messageBoxIn(window)).not.toHaveAttribute(
-      "placeholder",
-      text("session.messageBox.placeholderWhileWorking", {
-        harness: (await harnessOf(host)).name,
-      }),
-    );
+    await expect
+      .element(messageBoxIn(window))
+      .not.toHaveAttribute("placeholder", text("session.messageBox.enterSends"));
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
     await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     await expect

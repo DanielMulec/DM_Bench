@@ -9,6 +9,7 @@ import {
   TurnConversation,
   TurnEnd,
   TurnId,
+  UserMessage,
 } from "@dm-bench/core/shapes";
 import type { StopReason } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
@@ -52,12 +53,17 @@ const failedTurn = (words: string | null, stopReason: StopReason | null) =>
     usage: null,
   });
 
-const itemOf = (id: string, position: number, content: SessionItem["content"]) =>
+const itemOf = (
+  id: string,
+  position: number,
+  content: SessionItem["content"],
+  closing: SessionItem["closing"] = "completed",
+) =>
   new SessionItem({
     id: SessionItemId.make(id),
     rawId: null,
     turnId: TurnId.make("a-turn"),
-    closing: "completed",
+    closing,
     position,
     subagent: null,
     content,
@@ -147,6 +153,17 @@ const workedLineOf = (container: HTMLElement) =>
   [...container.querySelectorAll("button")].find((button) =>
     button.textContent.startsWith(text("session.workedFor", { duration: "" }).trim()),
   );
+
+describe("a message sent into a Turn that the user stopped", () => {
+  it("says that the Harness did not take it where it provably never got it", async () => {
+    const message = new UserMessage({ text: "And this.", sentBy: "window" });
+    const unread = itemOf("a-message", 1, message, "interrupted");
+    const container = draw(completedTurn, harness, { work: [unread] });
+
+    await expect.poll(() => container.textContent).toContain(text("session.message.notTaken"));
+    expect(container.querySelector("[data-state=notTaken]")).not.toBeNull();
+  });
+});
 
 describe("the fold of a Turn's work", () => {
   it("is not drawn for a Turn that did no work, whose answer shows alone", async () => {

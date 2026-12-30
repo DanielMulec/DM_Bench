@@ -87,10 +87,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const messageUntaken = () => items.some((item) => messages.holdsTheEnd(item));
 
   const closeTurn = (ending: TurnEnding, at: number) => {
-    items.close(
-      (item) => messages.closingAtTheEnd(item),
-      Predicate.not(isTaskOrItsWork(items.byId)),
-    );
+    items.closeAtTheEnd(Predicate.not(isTaskOrItsWork(items.byId)), !stopping);
+    if (ending.reason === "failed") {
+      items.holdTheQueue();
+    }
     turn = {
       ...turn,
       end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
@@ -135,22 +135,23 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
   });
 
-  const saveMessage: StartedTurn["saveMessage"] = (message, permissionMode, keep) =>
+  const saveMessage: StartedTurn["saveMessage"] = (message, setTo, keep) =>
     saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
           if (turn.end !== null) {
             return Effect.succeed<MessageTaking>({ _tag: "turnEnded" });
           }
-          const waiting = items.find(isOpenRequest);
-          if (waiting !== undefined) {
-            return Effect.succeed<MessageTaking>({ _tag: "requestOpen", itemId: waiting.id });
+          if (items.some(isOpenRequest)) {
+            return Effect.succeed<MessageTaking>({ _tag: "requestOpen" });
           }
-          if (turn.permissionMode !== permissionMode) {
+          if (turn.permissionMode !== setTo.permissionMode) {
             return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });
           }
           return saveChanged.pipe(
-            Effect.andThen(records.save(run.sessionId, { newItems: [message] }, { keep })),
+            Effect.andThen(
+              records.save(run.sessionId, { newItems: [message], sentWith: setTo }, { keep }),
+            ),
             Effect.map(({ firstTitle }): MessageTaking => {
               items.addSaved(message);
               return { _tag: "saved", firstTitle };
@@ -331,7 +332,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     yield* saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
-          const before = items.neverRead(message);
+          const before = items.neverRead(message, !stopping);
           if (before === null && !messages.is(message, "neverRead")) {
             return Effect.void;
           }

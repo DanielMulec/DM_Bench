@@ -6,6 +6,7 @@ import { makeChangeLines } from "./change-lines.ts";
 import { HostIdentity } from "./host-identity.ts";
 import { Projects } from "./projects.ts";
 import { Sending } from "./sending.ts";
+import { windowAccess } from "./sending/message.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
 import { HostRpcs } from "./shapes.ts";
@@ -30,7 +31,9 @@ export const hostHandlers = HostRpcs.toLayer(
       StartSession: ({ projectId, requestId }) => projects.startSession(requestId, projectId),
       OpenSession: ({ sessionId }) => records.open(sessionId),
       SendMessage: (message) =>
-        Effect.flatMap(AnswerIsOut, (answered) => sending.send({ ...message, answered })),
+        Effect.flatMap(AnswerIsOut, (answered) =>
+          sending.send({ ...message, answered, sentBy: windowAccess, queuedAs: null }),
+        ),
       StopTurn: (asked) => sending.stop(asked),
       StopBackgroundTask: (asked) => sending.stopTask(asked),
       StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),

@@ -137,6 +137,7 @@ export {
   HarnessRequest,
   takesKindOf,
 } from "./shapes/requests.ts";
+export { emptyQueue, QueuedMessage, SessionQueue } from "./shapes/queue.ts";
 export { Project, Session, WholeSession, SessionChange, SessionUpdate } from "./shapes/sessions.ts";
 export {
   PermissionMode,
@@ -152,6 +153,7 @@ export {
   BenchSettingsChange,
   IdleMinutes,
   IdleTime,
+  EnterWhileTurnRuns,
   SettingsChange,
 } from "./shapes/settings.ts";
 export {
@@ -188,7 +190,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 38;
+export const connectionVersion = 39;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -259,9 +261,9 @@ export const HostRpcs = RpcGroup.make(
     stream: true,
   }),
   /**
-   * Sends a message to a Session under an id its Client made, with the images the Host stored
-   * for it, by their ids in the order attached. It starts a Turn with the message, or hands it
-   * to the Turn that runs, where the Harness takes a message while a Turn runs.
+   * Sends a message to a Session under an id its Client made, with the ids of its images in their
+   * order. It starts a Turn, ahead of a held queue, which it releases; or it goes into the running
+   * one, or is queued, also without `queue` where the Turn, or an open Harness Request, takes none.
    */
   Rpc.make("SendMessage", {
     payload: {
@@ -269,12 +271,14 @@ export const HostRpcs = RpcGroup.make(
       itemId: SessionItemId,
       text: Schema.String,
       images: Schema.optionalKey(Schema.Array(Schema.String)),
+      /** Whether the user chose to queue it where a Turn runs; without it, he did not. */
+      queue: Schema.optionalKey(Schema.Boolean),
     },
     error: SendRefused,
   }),
   /**
-   * Stops the Session's running Turn, which ends as interrupted, and leaves its Background Tasks
-   * running; when no Turn runs, it does nothing. It means the Turn that runs as it is first
+   * Stops the Session's running Turn, which ends as interrupted, and holds the Session's queue, also
+   * when no Turn runs, as when it ended just before. It means the Turn that runs as it is first
    * carried out: asked again, it stops no later one.
    */
   Rpc.make("StopTurn", { payload: { requestId, sessionId: SessionId }, error: RequestIdUsed }),

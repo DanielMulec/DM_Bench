@@ -5,7 +5,12 @@ import type { ResumedConversation, TurnStart } from "../harness-contract.ts";
 import type { SlotFilling } from "../harness-slot.ts";
 import { SessionRecords } from "../session-records.ts";
 import { Snapshots } from "../snapshots.ts";
-import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records/changes.ts";
+import type {
+  ConversationWrite,
+  ItemWrite,
+  QueueChange,
+  TurnWrite,
+} from "../session-records/changes.ts";
 import { HarnessStarted, SessionSettings, TurnId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import { fittedTitle } from "../titles.ts";
@@ -33,6 +38,8 @@ export interface TurnToStart {
   readonly harness: SlotFilling;
   readonly folder: string;
   readonly setTo: SessionSettings;
+  /** What its start changes of the Session's queue. */
+  readonly queue: QueueChange;
 }
 
 // Every start resumes at the conversation's end, with what was said in it outside DM Bench, as in
@@ -294,7 +301,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   keep: Effect.Effect<void>,
 ) {
   const { records } = state;
-  const { folder, images, message, setTo } = toStart;
+  const { folder, images, message, queue, setTo } = toStart;
   const { sessionId } = message;
   const open = state.streams.get(sessionId);
   const conversation = yield* conversationFor(state, toStart, onOpen);
@@ -313,7 +320,13 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const saved = yield* records
     .save(
       sessionId,
-      { conversations: [conversation], turns: [turn], newItems: [userMessage] },
+      {
+        conversations: [conversation],
+        turns: [turn],
+        newItems: [userMessage],
+        sentWith: setTo,
+        queue: [queue],
+      },
       { keep: Effect.andThen(keep, oweHandOver(state, sessionId, message.itemId)) },
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));

@@ -219,7 +219,8 @@ describe("a request taken by the Host", () => {
       const presenting = newMessageId();
       const answered = yield* Deferred.make<void>();
       yield* Deferred.succeed(answered, undefined);
-      yield* sending.send({ sessionId, itemId: presenting, text: presentsAPlan, answered });
+      const from = { answered, sentBy: "window", queuedAs: null };
+      yield* sending.send({ sessionId, itemId: presenting, text: presentsAPlan, ...from });
       yield* until(Effect.map(records.item(sessionId, planRequestId), Option.exists(isOpen)));
       fixture.holdTheStop();
       const message = { sessionId, itemId: newMessageId(), text: "Hello." };
@@ -232,7 +233,7 @@ describe("a request taken by the Host", () => {
 
       const stopping = yield* Effect.forkChild(stop);
       yield* until(Effect.sync(() => fixture.seen.inputs.includes("StopTurn")));
-      const sent = yield* Effect.exit(sending.send({ ...message, answered }));
+      const sent = yield* Effect.exit(sending.send({ ...message, ...from }));
       const approved = yield* Effect.exit(sending.answer(approve));
       const kept = receiptsIn(dataFolder).map(([requestId]) => requestId);
       const stillStopping = stopping.pollUnsafe() === undefined;
@@ -492,7 +493,14 @@ describe("one id asked for by two requests", () => {
         return { receipts: yield* Receipts, sessionId: yield* startedSession };
       }).pipe(Effect.provideContext(services));
       const requestId = newRequestId();
-      const message = { sessionId, itemId: newMessageId(), text: "Hello." };
+      const message = {
+        sessionId,
+        itemId: newMessageId(),
+        text: "Hello.",
+        sentBy: "window",
+        queuedAs: null,
+        answered: Deferred.makeUnsafe<void>(),
+      };
       const [begun, holds] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
 
       const deleting = yield* Effect.forkChild(

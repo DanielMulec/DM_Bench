@@ -36,13 +36,7 @@ import {
   UsageLimit,
   UserMessage,
 } from "@dm-bench/core/shapes";
-import type {
-  ListUpdate,
-  RefusedFor,
-  RequestAnswer,
-  SessionItem,
-  SessionUpdate,
-} from "@dm-bench/core/shapes";
+import type { ListUpdate, RequestAnswer, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -296,6 +290,15 @@ const playToTheEnd = Effect.fnUntraced(function* (
   }
   return steps;
 });
+
+const userMessagesIn = (items: ReadonlyArray<SessionItem>) =>
+  items.filter((item) => item.content._tag === "UserMessage");
+
+/** The ids of the Queued Messages, in their order. */
+const queuedIn = ({ queue }: SessionUpdate) => (queue?.messages ?? []).map(({ id }) => id);
+
+const queuedAsOf = (item: SessionItem | undefined) =>
+  item?.content._tag === "UserMessage" ? item.content.queuedAs : undefined;
 
 const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   openRequestsIn(received).length > 0;
@@ -609,7 +612,7 @@ describe("the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "with a Harness Adapter that declares no Capability, refuses a message while a Turn runs in the Session, with the reason, and takes one once it has ended",
+    "with a Harness Adapter that declares no Capability, queues a message sent while a Turn runs in the Session, and takes it once the Turn has ended",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -619,21 +622,19 @@ describe("the Claude Code Harness Adapter", () => {
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId);
 
-        const refused = yield* Effect.flip(send(client, sessionId));
-        yield* playToTheEnd(client, sessionId, follower);
-        const takenAfter = yield* Effect.exit(send(client, sessionId));
+        const second = yield* send(client, sessionId);
+        const waiting = yield* wholeOf(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, {
+          until: (_steps, received) => userMessagesIn([...itemsIn(received).values()]).length === 2,
+        });
+        const whole = yield* wholeOf(client, sessionId);
 
-        assert.strictEqual(
-          refused._tag === "SendRefused" ? refused.reason : refused._tag,
-          "turnRunning",
-        );
-        assert.include(refused.message, "Turn is running");
-        assert.isTrue(Exit.isSuccess(takenAfter));
-        const whole = yield* client.OpenSession({ sessionId }).pipe(Stream.runHead);
-        const messages = Option.getOrThrow(whole).items.filter(
-          (item) => item.content._tag === "UserMessage",
-        );
-        assert.strictEqual(messages.length, 2);
+        assert.deepStrictEqual(queuedIn(waiting), [second]);
+        assert.strictEqual(userMessagesIn(waiting.items).length, 1);
+        assert.deepStrictEqual(queuedIn(whole), []);
+        assert.strictEqual(queuedAsOf(userMessagesIn(whole.items)[1]), second);
+        assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
+        assert.strictEqual(whole.turns.length, 2);
       }),
   );
 
@@ -1541,11 +1542,6 @@ const refusalOf = (
 ): string =>
   error._tag === "AnswerRefused" || error._tag === "SendRefused" ? error.reason : error._tag;
 
-const refusedForOf = (error: {
-  readonly _tag: string;
-  readonly refusedFor?: RefusedFor;
-}): RefusedFor | undefined => (error._tag === "SendRefused" ? error.refusedFor : undefined);
-
 /**
  * The Agent SDK of a recording whose Claude Code gives its own sentence and reason with each
  * ask about a tool, as it does for some tools and some of the user's own rules.
@@ -1877,7 +1873,7 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
   );
 
   it.effect(
-    "refuses a message while a request is open in the Session, with the reason and the request",
+    "queues a message sent while a request is open in the Session, and shows it as no Session Item",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -1885,14 +1881,12 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         );
         const { sessionId, request } = yield* waitingSession(client, permissionAllowed);
 
-        const refused = yield* Effect.flip(send(client, sessionId, "Something else"));
+        const sent = yield* send(client, sessionId, "Something else");
+        const whole = yield* wholeOf(client, sessionId);
 
-        assert.strictEqual(refusalOf(refused), "requestOpen");
-        assert.include(refused.message, "waits for its answer");
-        assert.deepStrictEqual(refusedForOf(refused), {
-          _tag: "Request",
-          itemId: request.id,
-        });
+        assert.strictEqual(whole.items.find(({ id }) => id === request.id)?.closing, null);
+        assert.deepStrictEqual(queuedIn(whole), [sent]);
+        assert.strictEqual(userMessagesIn(whole.items).length, 1);
       }),
   );
 
@@ -3634,9 +3628,6 @@ const messageIntoTurn = "message-into-turn";
 const messageNotTaken = "message-not-taken";
 const messageAtFinish = "message-at-finish";
 
-const userMessagesIn = (items: ReadonlyArray<SessionItem>) =>
-  items.filter((item) => item.content._tag === "UserMessage");
-
 const toolRunning = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(received).values()].some(
     (item) => item.content._tag === "ToolCall" && item.closing === null,
@@ -3872,7 +3863,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
   );
 
   it.effect(
-    "refuses a message that starts with a Slash Command while a Turn runs, with the reason, and takes a path as an ordinary message",
+    "queues a message that starts with a Slash Command while a Turn runs, takes a path into the Turn, and queues it behind once the Turn ended without Claude Code having read it",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -3884,33 +3875,42 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId);
 
-        const refused = yield* Effect.flip(send(client, sessionId, "/compact keep it short"));
+        const command = yield* send(client, sessionId, "/compact keep it short");
         const path = yield* send(client, sessionId, "/Users/someone/file needs a look too");
-        yield* playToTheEnd(client, sessionId, follower);
+        const waiting = yield* wholeOf(client, sessionId);
+        yield* playToTheEnd(client, sessionId, follower, {
+          until: (_steps, received) => ended(received),
+        });
         const whole = yield* wholeOf(client, sessionId);
 
-        assert.strictEqual(refusalOf(refused), "slashCommandWhileTurnRuns");
-        assert.include(refused.message, "Slash Command");
-        assert.deepStrictEqual<unknown>(refusedForOf(refused), {
-          _tag: "Turn",
-          turnId: whole.turns[0]?.id,
-        });
+        assert.deepStrictEqual(queuedIn(waiting), [command]);
+        const [running] = waiting.turns;
         assert.deepStrictEqual(
-          userMessagesIn(whole.items).map(
-            (item) => item.content._tag === "UserMessage" && item.content.text,
-          ),
-          [recorded.message, "/Users/someone/file needs a look too"],
+          userMessagesIn(waiting.items).map(({ content, turnId }) => ({
+            text: content._tag === "UserMessage" ? content.text : null,
+            inTheRunningTurn: turnId === running?.id,
+          })),
+          [
+            { text: recorded.message, inTheRunningTurn: true },
+            { text: "/Users/someone/file needs a look too", inTheRunningTurn: true },
+          ],
         );
-        assert.strictEqual(
-          whole.items.find((item) => item.id === path)?.turnId,
-          whole.turns[0]?.id,
-        );
-        assert.strictEqual(whole.turns.length, 1);
         // The recording's Claude Code ends after its result without taking the message, which
         // held the Turn's end up until then: the Turn ends as that result says, and the message
-        // closes as not taken.
+        // waits behind the one queued before it.
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
-        assert.strictEqual(whole.items.find((item) => item.id === path)?.closing, "interrupted");
+        const back = whole.items.find((item) => item.id === path);
+        assert.strictEqual(back?.closing, "interrupted");
+        assert.isTrue(back?.content._tag === "UserMessage" && back.content.backInQueue);
+        assert.deepStrictEqual(
+          [
+            ...userMessagesIn(whole.items.filter(({ turnId }) => turnId !== running?.id)).map(
+              queuedAsOf,
+            ),
+            ...queuedIn(whole),
+          ],
+          [command, path],
+        );
       }),
   );
 
@@ -3944,7 +3944,7 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
   );
 
   it.effect(
-    "refuses a message while the running Turn is being stopped, with the reason and the Turn",
+    "queues a message sent while the running Turn is being stopped, as no Session Item of that Turn",
     () =>
       Effect.gen(function* () {
         // Claude Code does not end the Turn at the stop, so that it is still being stopped.
@@ -3957,14 +3957,12 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         yield* send(client, sessionId);
         yield* client.StopTurn({ sessionId });
 
-        const refused = yield* Effect.flip(send(client, sessionId, "One more thing"));
+        const sent = yield* send(client, sessionId, "One more thing");
         const whole = yield* wholeOf(client, sessionId);
 
-        assert.strictEqual(refusalOf(refused), "turnRunning");
-        assert.deepStrictEqual<unknown>(refusedForOf(refused), {
-          _tag: "Turn",
-          turnId: whole.turns[0]?.id,
-        });
+        assert.isNull(whole.turns[0]?.end);
+        assert.deepStrictEqual(queuedIn(whole), [sent]);
+        assert.strictEqual(userMessagesIn(whole.items).length, 1);
       }),
   );
 

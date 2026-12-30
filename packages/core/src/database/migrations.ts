@@ -377,4 +377,43 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  /**
+   * `place`: the order in which a Session's messages were sent, over both tables. `picks` and `plan`:
+   * what the Session was set to as a message was sent. `images`: as the Host stored them, as JSON.
+   * A row of `message_hand_overs` from before lacks all three.
+   */
+  {
+    id: 23,
+    name: "queued-messages",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE queued_messages (
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          id TEXT NOT NULL,
+          place INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          images TEXT NOT NULL,
+          sent_by TEXT NOT NULL,
+          picks TEXT NOT NULL,
+          plan INTEGER NOT NULL CHECK (plan IN (0, 1)),
+          waits_for_background_tasks INTEGER NOT NULL DEFAULT 0
+            CHECK (waits_for_background_tasks IN (0, 1)),
+          PRIMARY KEY (session_id, id)
+        ) STRICT
+      `;
+      yield* sql`
+        ALTER TABLE sessions ADD COLUMN
+          queue_held INTEGER NOT NULL DEFAULT 0 CHECK (queue_held IN (0, 1))
+      `;
+      yield* sql`ALTER TABLE message_hand_overs ADD COLUMN place INTEGER`;
+      yield* sql`ALTER TABLE message_hand_overs ADD COLUMN picks TEXT`;
+      yield* sql`ALTER TABLE message_hand_overs ADD COLUMN plan INTEGER`;
+      yield* sql`
+        ALTER TABLE bench_settings ADD COLUMN
+          enter_while_turn_runs TEXT NOT NULL DEFAULT 'send'
+            CHECK (enter_while_turn_runs IN ('send', 'queue'))
+      `;
+    }),
+  },
 ];

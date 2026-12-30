@@ -11,8 +11,8 @@ import type {
   SessionItemId,
   SettingsChange,
 } from "@dm-bench/core/shapes";
-import { heldBackCommandOf, listedInTheMenu, startsWithSlashCommand } from "@dm-bench/core/shapes";
-import { Effect, Exit, Option } from "effect";
+import { heldBackCommandOf, listedInTheMenu } from "@dm-bench/core/shapes";
+import { Effect, Exit, Option, Stream, SubscriptionRef } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -20,13 +20,14 @@ import type { KeyboardEvent } from "react";
 import {
   makeSessionAtoms,
   openTasksOf,
+  shownQueue,
   shownSession,
   openTaskOf,
   subagentTask,
   todoListOf,
   openTurnOf,
-  turnRunning,
   waitingRequests,
+  whileTurnRunsOf,
 } from "../client.ts";
 import type { NotCarriedOut, PanelOpening, ShownEntry } from "../client.ts";
 import { failedRequestText, useFailedRequest } from "./failed-requests.ts";
@@ -38,11 +39,12 @@ import { BoxNotices } from "./box-notices.tsx";
 import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { MessageImageReader, MessageImages } from "./message-images.tsx";
+import { QueueDock } from "./queue-dock.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { openedAt, SessionColumns } from "./session-columns.tsx";
 import { useSlashMenu } from "./slash-menu.tsx";
 import { OpenTaskRows } from "./task-rows-open.tsx";
-import { TodoDock } from "./todo-dock.tsx";
+import { hasOpenTodo, TodoDock } from "./todo-dock.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
 
@@ -78,23 +80,14 @@ const failureOrNotReached = <E,>(
     : { _tag: "NotReached", detail: String(exit.cause) };
 };
 
-const heldBecause = (
-  draft: string,
-  running: boolean,
-  harness: MainViewProps["harness"],
-): string | undefined => {
-  if (!running) {
-    return undefined;
-  }
-  if (harness?.capabilities.includes("messageWhileTurnRuns") !== true) {
-    return text("session.turnRunning");
-  }
-  return startsWithSlashCommand(draft) ? text("session.slashCommandWhileTurnRuns") : undefined;
-};
-
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
+  const benchSettings = runtime.atom(
+    Stream.unwrap(
+      Effect.map(WindowClient, (window) => SubscriptionRef.changes(window.benchSettings)),
+    ),
+  );
   const startSessionInProject = Atom.keepAlive(
     runtime.fn(
       (projectId: ProjectId) =>
@@ -131,9 +124,22 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const stopTask = useAtomSet(atoms.stopTask, { mode: "promiseExit" });
     const stopAllTasks = useAtomSet(atoms.stopAllTasks, { mode: "promiseExit" });
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
-    const running = turnRunning(record, pending);
+    const enterSetting = Option.match(
+      AsyncResult.getOrElse(useAtomValue(benchSettings), () => Option.none()),
+      { onNone: () => "send" as const, onSome: (now) => now.enterWhileTurnRuns },
+    );
+    const stopAsked = useAtomValue(atoms.stopAsked);
+    const whileTurnRuns = whileTurnRunsOf({
+      record,
+      pending,
+      draft,
+      harness,
+      setting: enterSetting,
+      stopAsked,
+    });
+    const [queueOpen, setQueueOpen] = useAtom(atoms.queueOpen);
     const openTurn = openTurnOf(record);
-    const held = heldBecause(draft, running, harness);
+    const todos = todoListOf(record);
     const [settingsChangesUnderway, setSettingsChangesUnderway] = useState(0);
     const waiting = waitingRequests(record);
     const request = waiting[0];
@@ -148,19 +154,20 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const declaredCommands = settings?.declared.slashCommands ?? [];
     const heldBack = heldBackCommandOf(draft, declaredCommands);
 
-    const submit = () => {
+    const submit = (theOther = false) => {
       const staysInTheMessageBox =
         (draft.trim().length === 0 && attached.length === 0) ||
         !imagesReady ||
         heldBack !== null ||
-        held !== undefined ||
         settingsChangesUnderway > 0;
       if (staysInTheMessageBox) {
         return;
       }
       setFailed(undefined);
       setSendAttempts((count) => count + 1);
-      send();
+      const chosen = (enterSetting === "queue") !== (theOther && whileTurnRuns !== null);
+      const queued = whileTurnRuns !== null && (chosen || !whileTurnRuns.offersBoth);
+      send({ chosen, queued });
     };
 
     const stop = async (
@@ -233,11 +240,17 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           }
         />
         <TodoDock
-          todos={todoListOf(record)}
-          active={running}
+          todos={todos}
+          active={whileTurnRuns !== null}
           open={todoListOpen}
           onOpen={setTodoListOpen}
           under={openTasks.length > 0}
+        />
+        <QueueDock
+          queue={shownQueue(record, pending)}
+          open={queueOpen}
+          onOpen={setQueueOpen}
+          under={openTasks.length > 0 || hasOpenTodo(todos)}
         />
       </>
     );
@@ -262,7 +275,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault();
-        submit();
+        submit(event.metaKey);
       }
     };
 
@@ -327,7 +340,6 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 docked={docked}
                 harness={harness}
                 draft={draft}
-                held={held}
                 heldBack={heldBack}
                 slashMenu={slashMenu}
                 attached={attached}
@@ -339,7 +351,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 onRemoveAttached={removeAttached}
                 onDraft={setDraft}
                 onKeyDown={onKeyDown}
-                running={running}
+                whileTurnRuns={whileTurnRuns}
                 onStop={() => void stop("NotStopped", stopTurn)}
                 settings={settings}
                 settling={settingsChangesUnderway > 0}

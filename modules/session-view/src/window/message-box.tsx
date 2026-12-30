@@ -10,7 +10,7 @@ import { Button } from "@dm-bench/ui/button";
 import { ArrowUpIcon, SquareIcon } from "@dm-bench/ui/icons";
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
 
-import type { AttachedImage } from "../client.ts";
+import type { AttachedImage, WhileTurnRuns } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { BoxNotices } from "./box-notices.tsx";
 import { AttachedThumbnails } from "./attached-thumbnails.tsx";
@@ -19,18 +19,25 @@ import { HeldBackNotice, NextMessageModeNotice } from "./quiet-notices.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
 
+const enterText = ({ enter, offersBoth }: WhileTurnRuns): string => {
+  if (!offersBoth) {
+    return text("session.messageBox.waits");
+  }
+  return text(
+    enter === "queue" ? "session.messageBox.enterQueues" : "session.messageBox.enterSends",
+  );
+};
+
 const placeholderOf = (
   harness: HarnessDescription | null,
-  running: boolean,
+  whileTurnRuns: WhileTurnRuns | null,
   slashCommands: boolean,
 ): string => {
   if (harness === null) {
     return text("session.messageBox");
   }
-  if (running) {
-    return harness.capabilities.includes("messageWhileTurnRuns")
-      ? text("session.messageBox.placeholderWhileWorking", { harness: harness.name })
-      : text("session.messageBox.placeholder", { harness: harness.name });
+  if (whileTurnRuns !== null) {
+    return enterText(whileTurnRuns);
   }
   return slashCommands
     ? text("session.messageBox.placeholderWithSlashCommands", { harness: harness.name })
@@ -43,17 +50,17 @@ const SettingsGroup = ({ children }: { readonly children: ReactNode }) => (
 
 const SendOrStop = ({
   empty,
-  running,
+  whileTurnRuns,
   sendable,
   onStop,
 }: {
   readonly empty: boolean;
-  readonly running: boolean;
+  readonly whileTurnRuns: WhileTurnRuns | null;
   readonly sendable: boolean;
   readonly onStop: () => void;
 }) => (
   <>
-    {running ? (
+    {whileTurnRuns === null ? null : (
       <Button
         type="button"
         variant={empty ? "default" : "outline"}
@@ -65,14 +72,14 @@ const SendOrStop = ({
       >
         <SquareIcon aria-hidden className="size-3 fill-current" />
       </Button>
-    ) : null}
-    {running && empty ? null : (
+    )}
+    {whileTurnRuns !== null && empty ? null : (
       <Button
         type="submit"
         size="icon-sm"
         className="ml-1 rounded-full"
         aria-label={text("session.send")}
-        title={text("session.send")}
+        title={whileTurnRuns === null ? text("session.send") : enterText(whileTurnRuns)}
         disabled={!sendable}
       >
         <ArrowUpIcon aria-hidden />
@@ -84,23 +91,18 @@ const SendOrStop = ({
 const AboveTheBox = ({
   heldBack,
   nextMessageMode,
-  said,
   notices,
 }: {
   readonly heldBack: string | null;
   readonly nextMessageMode: PermissionMode | null;
-  readonly said: string | undefined;
   readonly notices: ReadonlyArray<string>;
-}) => {
-  const lines = heldBack !== null || said === undefined ? notices : [said, ...notices];
-  return (
-    <>
-      {nextMessageMode === null ? null : <NextMessageModeNotice mode={nextMessageMode} />}
-      {heldBack === null ? null : <HeldBackNotice command={heldBack} />}
-      <BoxNotices notices={lines} />
-    </>
-  );
-};
+}) => (
+  <>
+    {nextMessageMode === null ? null : <NextMessageModeNotice mode={nextMessageMode} />}
+    {heldBack === null ? null : <HeldBackNotice command={heldBack} />}
+    <BoxNotices notices={notices} />
+  </>
+);
 
 const nextMessageModeOf = (
   settings: SettingsOfSession | undefined,
@@ -114,7 +116,7 @@ const nextMessageModeOf = (
 
 /**
  * The message box. Send is disabled while nothing is written or attached, until `imagesReady`,
- * while `held` and while `settling`. What the Session is set to can be changed at any time; a
+ * and while `settling`. What the Session is set to can be changed at any time; a
  * Permission Mode another than the running Turn runs in says so above the box.
  */
 export const MessageBox = ({
@@ -123,7 +125,6 @@ export const MessageBox = ({
   docked,
   draft,
   harness,
-  held,
   heldBack,
   imageAt,
   imagesReady,
@@ -136,7 +137,7 @@ export const MessageBox = ({
   onRemoveAttached,
   onSettings,
   onStop,
-  running,
+  whileTurnRuns,
   settings,
   settling,
   openTurn,
@@ -149,8 +150,6 @@ export const MessageBox = ({
   readonly docked: ReactNode;
   readonly draft: string;
   readonly harness: HarnessDescription | null;
-  /** Why the message is not sent now, when it is not. */
-  readonly held: string | undefined;
   /** The command DM Bench holds back that the message starts with, or null. */
   readonly heldBack: string | null;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
@@ -166,7 +165,8 @@ export const MessageBox = ({
   readonly onRemoveAttached: (key: string) => void;
   readonly onSettings: (change: SettingsChange) => void;
   readonly onStop: () => void;
-  readonly running: boolean;
+  /** What Enter does with the message while a Turn runs, or null while none does. */
+  readonly whileTurnRuns: WhileTurnRuns | null;
   /** What the Session is set to, once the Host has told it. */
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
@@ -184,7 +184,6 @@ export const MessageBox = ({
       <AboveTheBox
         heldBack={heldBack}
         nextMessageMode={nextMessageModeOf(settings, openTurn)}
-        said={held}
         notices={notices}
       />
       <div className="flex flex-col">
@@ -196,7 +195,7 @@ export const MessageBox = ({
             {...slashMenu.field}
             placeholder={placeholderOf(
               harness,
-              running,
+              whileTurnRuns,
               (settings?.declared.slashCommands.length ?? 0) > 0,
             )}
             rows={1}
@@ -226,10 +225,8 @@ export const MessageBox = ({
               )}
               <SendOrStop
                 empty={empty}
-                running={running}
-                sendable={
-                  !empty && imagesReady && heldBack === null && held === undefined && !settling
-                }
+                whileTurnRuns={whileTurnRuns}
+                sendable={!empty && imagesReady && heldBack === null && !settling}
                 onStop={onStop}
               />
             </div>

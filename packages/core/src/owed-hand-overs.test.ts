@@ -280,7 +280,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
   );
 
   it.effect(
-    "a message sent into a Turn that fails before its Harness Adapter asks for the message is never handed over, and was not taken",
+    "a message sent into a Turn that fails before its Harness Adapter asks for the message is not handed over into it, and waits as a Queued Message, which goes out after the next one",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -295,11 +295,15 @@ describe("a sent message and the hand-over the Host owes it", () => {
         const whole = yield* untilEnded(client, sessionId, 1);
         yield* fixture.openTheGate;
         yield* send(client, sessionId, "Next.");
-        yield* untilEnded(client, sessionId, 2);
+        yield* untilEnded(client, sessionId, 3);
 
         assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.deepStrictEqual(
+          whole.queue.messages.map(({ id }) => id),
+          [further],
+        );
         assert.strictEqual(knownOf(dataFolder, further), "never handed over");
-        assert.deepStrictEqual(fixture.seen.inputs, ["StartTurn Next."]);
+        assert.deepStrictEqual(fixture.seen.inputs, ["StartTurn Next.", "StartTurn And this."]);
       }),
   );
 
@@ -650,7 +654,7 @@ describe("a message that a Harness which works on dropped before it started on i
     }),
   );
 
-  it.effect("no longer holds up the end of the Turn it was sent into", () =>
+  it.effect("no longer holds up the end of the Turn it was sent into, and starts the next", () =>
     Effect.gen(function* () {
       const fixture = warmAdapterFixture();
       const client = yield* connect(yield* hostWith(fixture));
@@ -658,11 +662,12 @@ describe("a message that a Harness which works on dropped before it started on i
       yield* send(client, sessionId, worksOn);
 
       const further = yield* send(client, sessionId, dropped);
-      const whole = yield* untilEnded(client, sessionId, 1);
+      const whole = yield* untilEnded(client, sessionId, 2);
 
-      assert.deepStrictEqual(endsOf(whole), ["completed"]);
+      // The stand-in drops it as the start of a Turn too, which then fails.
+      assert.deepStrictEqual(endsOf(whole), ["completed", "failed"]);
       assert.strictEqual(closingOf(whole, further), "interrupted");
-      assert.deepStrictEqual(fixture.seen.sentInto, [dropped]);
+      assert.deepStrictEqual(fixture.seen.inputs, ["SendMessage", `StartTurn ${dropped}`]);
     }),
   );
 });
@@ -683,22 +688,41 @@ describe("a completed end held up for a message the Harness is still to take", (
     return { client, dataFolder, fixture, further, run, sessionId };
   });
 
-  for (const [how, last, end, message] of [
-    ["fails", [ended("failed", itsWords), "ends"], "failed", itsWords],
-    ["ends without failing", ["ends"], "completed", null],
+  for (const [how, last, end, message, then, ends, opened] of [
+    [
+      "fails",
+      [ended("failed", itsWords), "ends"],
+      "failed",
+      itsWords,
+      "the message waits in the held queue",
+      ["failed"],
+      1,
+    ],
+    [
+      "ends without failing",
+      ["ends"],
+      "completed",
+      null,
+      "the message starts the next one",
+      ["completed", null],
+      2,
+    ],
   ] as const) {
-    it.effect(`where the stream then ${how}, the message never read: the Turn is ${end}`, () =>
+    it.effect(`where the stream then ${how}: the Turn is ${end}, and ${then}`, () =>
       Effect.gen(function* () {
         const { client, dataFolder, fixture, further, sessionId } = yield* heldUp();
 
         yield* Queue.offerAll(fixture.control, [notRead(further, true), ...last]);
-        const whole = yield* untilEnded(client, sessionId, 1);
+        yield* untilSeen(client, () => fixture.seen.open === opened - 1);
+        yield* untilSeen(client, () => fixture.seen.opened === opened);
+        const whole = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(endsOf(whole), [end]);
+        assert.deepStrictEqual<ReadonlyArray<string | null>>(endsOf(whole), ends);
         assert.strictEqual(whole.turns[0]?.end?.message, message);
         assert.strictEqual(knownOf(dataFolder, further), "never handed over");
         assert.strictEqual(closingOf(whole, further), "interrupted");
-        assert.strictEqual(fixture.seen.opened, 1);
+        assert.strictEqual(whole.queue.held, end === "failed");
+        assert.strictEqual(whole.queue.messages.length, end === "failed" ? 1 : 0);
       }),
     );
   }

@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 
-import type { HarnessAdapter } from "../harness-contract.ts";
 import type { ItemIdTaken } from "../session-records/changes.ts";
 import {
   AnswerRefused,
@@ -8,17 +7,14 @@ import {
   RenameRefused,
   SendRefused,
   SettingsRefused,
-  startsWithSlashCommand,
 } from "../shapes.ts";
 import type {
   AnswerRefusal,
   RefusedFor,
   RenameRefusal,
   SendRefusal,
-  SessionItemId,
   SettingsRefusal,
   SlashCommand,
-  TurnId,
 } from "../shapes.ts";
 
 export const refuse = (reason: SendRefusal, message: string, refusedFor?: RefusedFor) =>
@@ -37,35 +33,6 @@ export const refuseRename = (reason: RenameRefusal, message: string) =>
 
 export const refuseTaken = (taken: ItemIdTaken) =>
   refuse("itemIdTaken", `The Session already holds a Session Item with the id ${taken.id}.`);
-
-export const refuseRequestOpen = (itemId: SessionItemId) =>
-  refuse(
-    "requestOpen",
-    "A Harness Request waits for its answer in the Session; a message can be sent once it is answered.",
-    { _tag: "Request", itemId },
-  );
-
-/**
- * Refuses a message while the Turn `turnId` runs, unless the Harness Adapter declares that its
- * Harness takes one, and a message that starts with a Slash Command, which is not dropped
- * into running work.
- */
-export const refuseWhileRunning = (adapter: HarnessAdapter, text: string, turnId: TurnId) => {
-  if (!adapter.capabilities.includes("messageWhileTurnRuns")) {
-    return refuse(
-      "turnRunning",
-      "A Turn is running in the Session; a message can be sent when it has ended.",
-      { _tag: "Turn", turnId },
-    );
-  }
-  return startsWithSlashCommand(text)
-    ? refuse(
-        "slashCommandWhileTurnRuns",
-        "A Turn is running in the Session; a message that starts with a Slash Command can be sent when it has ended.",
-        { _tag: "Turn", turnId },
-      )
-    : Effect.void;
-};
 
 /**
  * Refuses a message that starts with a command DM Bench holds back, with the Slash Commands the

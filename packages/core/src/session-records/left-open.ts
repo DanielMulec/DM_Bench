@@ -25,13 +25,16 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
           UNION SELECT session_id FROM session_items WHERE closing IS NULL`,
   });
 
-  const sessionRecordTables = SqlSchema.findAll({
+  const tables = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ name: Schema.String }),
     execute: () =>
       sql`SELECT name FROM sqlite_schema
-          WHERE type = 'table' AND name IN ('turns', 'session_items')`,
+          WHERE type = 'table' AND name IN ('turns', 'session_items', 'queued_messages')`,
   });
+
+  const sessionRecordTables = () =>
+    Effect.map(tables(), (rows): ReadonlySet<string> => new Set(rows.map(({ name }) => name)));
 
   const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
     const items = yield* sql<{ readonly id: string }>`

@@ -1,4 +1,5 @@
-import type { ItemWrite } from "./session-records/changes.ts";
+import type { ItemWrite, QueueChange } from "./session-records/changes.ts";
+import { UserMessage } from "./shapes.ts";
 import type { ItemClosing, SessionItemId } from "./shapes.ts";
 import { TurnMessages } from "./turn-messages.ts";
 
@@ -7,6 +8,7 @@ export class RecordedItems {
   readonly #items = new Map<SessionItemId, ItemWrite>();
   readonly #changed = new Set<SessionItemId>();
   readonly #confirmed = new Set<SessionItemId>();
+  #queue: ReadonlyArray<QueueChange> = [];
   readonly messages: TurnMessages;
 
   /** `first` is the message the Turn started with, as saved, or null for none. */
@@ -41,9 +43,10 @@ export class RecordedItems {
 
   /**
    * Notes that the Harness never read a message, which its closing then says, also after the Turn's
-   * end. How far its hand-over had come before; null, and nothing is noted, once that is settled.
+   * end, as `closeAtTheEnd` closes it. How far its hand-over had come before; null, and nothing is
+   * noted, once that is settled.
    */
-  neverRead(id: SessionItemId): "owed" | "handed" | null {
+  neverRead(id: SessionItemId, goesBack: boolean): "owed" | "handed" | null {
     const before = this.messages.is(id, "handed") ? "handed" : "owed";
     if (!this.messages.is(id, before)) {
       return null;
@@ -51,24 +54,46 @@ export class RecordedItems {
     this.messages.set(id, "neverRead");
     const item = this.#items.get(id);
     if (item?.closing === "cancelled" && this.messages.closingAtTheEnd(item) === "interrupted") {
-      this.change({ ...item, closing: "interrupted" });
+      this.#closeAsItEnds(item, goesBack);
     }
     return before;
   }
 
-  close(
-    closing: ItemClosing | ((item: ItemWrite) => ItemClosing),
-    closes: (item: ItemWrite) => boolean,
-  ): void {
+  close(closing: ItemClosing, closes: (item: ItemWrite) => boolean): void {
     for (const item of this.#items.values()) {
       if (item.closing === null && closes(item)) {
-        this.change({ ...item, closing: typeof closing === "string" ? closing : closing(item) });
+        this.change({ ...item, closing });
       }
     }
   }
 
-  find(is: (item: ItemWrite) => boolean): ItemWrite | undefined {
-    return [...this.#items.values()].find(is);
+  /**
+   * Closes what the Turn's end closes, messages as `TurnMessages` says. With `goesBack`, as where no
+   * stop was handed to the Turn, a message sent into it and never handed over goes back to the queue.
+   */
+  closeAtTheEnd(closes: (item: ItemWrite) => boolean, goesBack: boolean): void {
+    for (const item of this.#items.values()) {
+      if (item.closing === null && closes(item)) {
+        this.#closeAsItEnds(item, goesBack);
+      }
+    }
+  }
+
+  #closeAsItEnds(item: ItemWrite, goesBack: boolean): void {
+    const closing = this.messages.closingAtTheEnd(item);
+    const { content } = item;
+    if (content._tag !== "UserMessage" || closing !== "interrupted" || !goesBack) {
+      this.change({ ...item, closing });
+      return;
+    }
+    const { images, queuedAs, sentBy, text } = content;
+    const waits = new UserMessage({ images, queuedAs, sentBy, text, backInQueue: true });
+    this.change({ ...item, closing, content: waits });
+    this.#queue = [...this.#queue, { _tag: "BackFromItsTurn", item: item.id }];
+  }
+
+  holdTheQueue(): void {
+    this.#queue = [...this.#queue, { _tag: "Held", byWaitingForTasks: null }];
   }
 
   some(is: (item: ItemWrite) => boolean): boolean {
@@ -79,8 +104,10 @@ export class RecordedItems {
   takeChanges() {
     const items = [...this.#changed].flatMap((id) => this.#items.get(id) ?? []);
     const confirmed = [...this.#confirmed];
+    const queue = this.#queue;
     this.#changed.clear();
     this.#confirmed.clear();
-    return { items, confirmed };
+    this.#queue = [];
+    return { items, confirmed, queue };
   }
 }

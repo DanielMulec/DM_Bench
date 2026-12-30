@@ -19,6 +19,8 @@ export type {
   PanelOpening,
   SessionAtoms,
 } from "./client/session-atoms.ts";
+export { shownQueue, whileTurnRunsOf } from "./client/shown-queue.ts";
+export type { ShownQueue, ShownQueued, WhileTurnRuns } from "./client/shown-queue.ts";
 export {
   isAllowedForSession,
   isDecision,

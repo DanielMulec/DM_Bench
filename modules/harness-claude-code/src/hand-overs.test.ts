@@ -1,7 +1,7 @@
 /**
  * What the Claude Code Harness Adapter reports of each message it was given, as a Client sees it: a
- * message never read is handed over once more or said not to have been taken, one that may have been
- * read stays an ordinary message (#101).
+ * message never read is handed over once more or goes back to the queue, one that may have been read
+ * stays an ordinary message (#101, #103).
  */
 import type { HostClient } from "@dm-bench/core/client";
 import type { HarnessReport, HostModule } from "@dm-bench/core/host";
@@ -754,7 +754,7 @@ describe("a message sent into a running Turn", () => {
 
   for (const state of ["cancelled", "discarded", "refused"] as const) {
     it.effect(
-      `that Claude Code notes ${state} before it started was not taken, and holds the Turn's end up no longer`,
+      `that Claude Code notes ${state} before it started holds the Turn's end up no longer, and starts the next Turn on the same process`,
       () =>
         Effect.gen(function* () {
           const played = noting(atFinish, {
@@ -762,13 +762,16 @@ describe("a message sent into a running Turn", () => {
           });
           const { client, sessionId } = yield* sessionOn(played.sdk, atFinish);
 
+          const [first = "", second = ""] = recordedMessages(atFinish);
           const further = yield* bothSent(client, sessionId);
-          const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+          const whole = yield* playUntil(client, sessionId, () => played.handedIn.length === 3);
 
-          assert.deepStrictEqual(played.queries(), { started: 1, ended: 0 });
-          assert.strictEqual(endOf(whole)?.reason, "completed");
+          assert.strictEqual(played.queries().started, 1);
+          // The recording holds no answer to it there, so how the next Turn ends says nothing.
+          assert.strictEqual(whole.turns.length, 2);
+          assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
           assert.strictEqual(closingOf(whole, further), "interrupted");
-          assert.strictEqual(played.handedIn.length, 2);
+          assert.deepStrictEqual(played.handedIn, [first, second, second]);
         }),
     );
   }

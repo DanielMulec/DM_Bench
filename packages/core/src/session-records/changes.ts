@@ -5,7 +5,9 @@ import type {
   HarnessStarted,
   ItemClosing,
   ItemContent,
+  OptionPicks,
   PermissionMode,
+  QueuedMessage,
   SessionItemId,
   StopReason,
   TurnEndReason,
@@ -59,14 +61,38 @@ export interface ConversationWrite {
   readonly resumeAt: string | null;
 }
 
+/** What a Session was set to as a message was sent, which the message keeps while it waits. */
+export interface SentWith {
+  readonly picks: OptionPicks;
+  readonly plan: boolean;
+}
+
+type QueuedWrite = Pick<QueuedMessage, "id" | "images" | "sentBy" | "text"> & SentWith;
+
+/**
+ * What a save changes of the Session's queue. A message back from its Turn waits where it was sent,
+ * behind those sent before it. `byWaitingForTasks`: the message whose Turn would end the open
+ * Background Tasks, where that holds the queue.
+ */
+export type QueueChange =
+  | { readonly _tag: "AddedLast"; readonly message: QueuedWrite }
+  | { readonly _tag: "BackFromItsTurn"; readonly item: SessionItemId }
+  | { readonly _tag: "Taken"; readonly message: SessionItemId }
+  | { readonly _tag: "Held"; readonly byWaitingForTasks: SessionItemId | null }
+  | { readonly _tag: "Released" };
+
 /** What one save changes. `newItems` must not be in the Session yet. */
 export interface Changes {
   readonly conversations?: ReadonlyArray<ConversationWrite>;
   readonly turns?: ReadonlyArray<TurnWrite>;
   readonly items?: ReadonlyArray<ItemWrite>;
   readonly newItems?: ReadonlyArray<ItemWrite>;
+  /** What the Session is set to as the messages of the user's in `newItems` are sent. */
+  readonly sentWith?: SentWith;
   /** Messages of the user's that the Harness confirmed, whose second mark is saved (ADR 0025). */
   readonly confirmed?: ReadonlyArray<SessionItemId>;
+  /** Written in their order, after everything else. */
+  readonly queue?: ReadonlyArray<QueueChange>;
 }
 
 /** A Session Item that was to be new already is in its Session. */

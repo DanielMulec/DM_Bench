@@ -2,15 +2,23 @@ import { Clock, Effect } from "effect";
 
 import type { Database } from "../database/database.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
-import type { ItemWrite } from "./changes.ts";
+import type { ItemWrite, SentWith } from "./changes.ts";
+import { encodePicks, nextPlace } from "./queue.ts";
 
 /** The two marks of each message of the user's on its way to a Harness (ADR 0025). */
 export const handOverStatements = (sql: Database["Service"]) => {
-  const unmarked = (sessionId: SessionId, newItems: ReadonlyArray<ItemWrite>) =>
+  const unmarked = (
+    sessionId: SessionId,
+    newItems: ReadonlyArray<ItemWrite>,
+    sentWith: SentWith | undefined,
+  ) =>
     Effect.forEach(
       newItems.filter(({ content }) => content._tag === "UserMessage"),
       ({ id }) =>
-        sql`INSERT INTO message_hand_overs (session_id, item_id) VALUES (${sessionId}, ${id})`,
+        sql`INSERT INTO message_hand_overs (session_id, item_id, place, picks, plan)
+            VALUES (${sessionId}, ${id}, ${nextPlace(sql, sessionId)}, 
+              ${sentWith === undefined ? null : encodePicks(sentWith.picks)},
+              ${sentWith === undefined ? null : sentWith.plan ? 1 : 0})`,
       { discard: true },
     );
 

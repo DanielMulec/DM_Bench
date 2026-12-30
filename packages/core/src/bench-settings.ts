@@ -2,13 +2,14 @@ import { Context, Effect, Layer, PubSub, Schema, Semaphore, Stream } from "effec
 import { SqlSchema } from "effect/sql";
 
 import { Database } from "./database/database.ts";
-import { BenchSettings, IdleTime } from "./shapes.ts";
+import { BenchSettings, EnterWhileTurnRuns, IdleTime } from "./shapes.ts";
 import type { BenchSettingsChange } from "./shapes.ts";
 
 const SettingsInDatabase = Schema.Struct({
   notifications: Schema.Literals([0, 1]),
   project_trust: Schema.Literals([0, 1]),
   idle_minutes: IdleTime,
+  enter_while_turn_runs: EnterWhileTurnRuns,
 });
 
 const asColumn = (value: boolean | undefined) => (value === undefined ? undefined : value ? 1 : 0);
@@ -19,6 +20,7 @@ const columnsNamed = (asked: BenchSettingsChange) =>
       notifications: asColumn(asked.notifications),
       project_trust: asColumn(asked.projectTrust),
       idle_minutes: asked.idleTime,
+      enter_while_turn_runs: asked.enterWhileTurnRuns,
     }).filter(([, value]) => value !== undefined),
   );
 
@@ -55,7 +57,8 @@ export class BenchSettingsStore extends Context.Service<
         Request: Schema.Void,
         Result: SettingsInDatabase,
         execute: () =>
-          sql`SELECT notifications, project_trust, idle_minutes FROM bench_settings WHERE id = 1`,
+          sql`SELECT notifications, project_trust, idle_minutes, enter_while_turn_runs
+              FROM bench_settings WHERE id = 1`,
       });
       const current = Effect.map(
         saved(),
@@ -64,6 +67,7 @@ export class BenchSettingsStore extends Context.Service<
             notifications: row.notifications === 1,
             projectTrust: row.project_trust === 1,
             idleTime: row.idle_minutes,
+            enterWhileTurnRuns: row.enter_while_turn_runs,
           }),
       ).pipe(Effect.orDie);
 
@@ -86,11 +90,13 @@ export class BenchSettingsStore extends Context.Service<
                 notifications: asked.notifications ?? before.notifications,
                 projectTrust: asked.projectTrust ?? before.projectTrust,
                 idleTime: asked.idleTime === undefined ? before.idleTime : asked.idleTime,
+                enterWhileTurnRuns: asked.enterWhileTurnRuns ?? before.enterWhileTurnRuns,
               });
               if (
                 after.notifications === before.notifications &&
                 after.projectTrust === before.projectTrust &&
-                after.idleTime === before.idleTime
+                after.idleTime === before.idleTime &&
+                after.enterWhileTurnRuns === before.enterWhileTurnRuns
               ) {
                 return;
               }

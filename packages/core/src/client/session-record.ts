@@ -1,6 +1,6 @@
 import { Stream } from "effect";
 
-import type { SessionChange, SessionItem, SessionUpdate, Turn } from "../shapes.ts";
+import type { SessionChange, SessionItem, SessionQueue, SessionUpdate, Turn } from "../shapes.ts";
 import { whileConnectionLost } from "./connection.ts";
 
 /**
@@ -12,6 +12,7 @@ export interface HeldRecord {
   /** The Session Items in their order. */
   readonly items: ReadonlyArray<SessionItem>;
   readonly turns: ReadonlyArray<Turn>;
+  readonly queue: SessionQueue;
 }
 
 const replacedById = <A extends { readonly id: string }>(
@@ -31,6 +32,7 @@ const applyChange = (held: HeldRecord, change: SessionChange): HeldRecord | unde
         newestChange: change.number,
         items: replacedById(held.items, change.items).toSorted((a, b) => a.position - b.position),
         turns: replacedById(held.turns, change.turns),
+        queue: change.queue ?? held.queue,
       }
     : undefined;
 
@@ -59,6 +61,7 @@ const appliedInOrder = <E, R>(
                 newestChange: update.session.newestChange,
                 items: update.items,
                 turns: update.turns,
+                queue: update.queue,
               }
             : held === undefined
               ? undefined

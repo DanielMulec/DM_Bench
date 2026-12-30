@@ -24,6 +24,19 @@ export class UserMessage extends Schema.TaggedClass<
     Schema.withDecodingDefaultKey(Effect.succeed([])),
     Schema.withConstructorDefault(Effect.succeed([])),
   ),
+  /** The id it was sent under where it waited as a Queued Message, else null. */
+  queuedAs: Schema.NullOr(SessionItemId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+    Schema.withConstructorDefault(Effect.succeed(null)),
+  ),
+  /**
+   * Whether it was never handed to the Harness and went back to wait as a Queued Message, under its
+   * id: the Session Record keeps it, and no view shows it.
+   */
+  backInQueue: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false)),
+  ),
 }) {}
 
 /** The text of a Harness's answer, as far as it has arrived. */

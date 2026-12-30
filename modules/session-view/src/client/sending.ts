@@ -8,7 +8,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { AttachedImage, AttachedAtoms } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
-import { openTurnOf, unansweredFromNow } from "./shown-session.ts";
+import { openTurnOf, unansweredFromNow, unsavedOf } from "./shown-session.ts";
 import type { PendingMessage } from "./shown-session.ts";
 import { keptImagesOf } from "./unsent-message.ts";
 
@@ -55,6 +55,14 @@ const notSentOf = (
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
+/** How a message is sent while a Turn runs, or while this page takes one to. */
+export interface Queueing {
+  /** Whether the user chose to queue it. */
+  readonly chosen: boolean;
+  /** Whether it will wait as a Queued Message, chosen or not, as far as this page can tell. */
+  readonly queued: boolean;
+}
+
 interface MessageBoxAtoms {
   readonly draft: Atom.Writable<string>;
   readonly attached: Atom.Writable<ReadonlyArray<AttachedImage>>;
@@ -66,7 +74,7 @@ interface SendingAtoms {
   /** Keeps a message sent from this page also once the Host saved it, but not one handed back. */
   readonly pending: Atom.Writable<ReadonlyArray<PendingMessage>>;
   readonly notSent: Atom.Writable<NotSent | undefined>;
-  readonly send: Atom.AtomResultFn<void, void>;
+  readonly send: Atom.AtomResultFn<Queueing, void>;
 }
 
 export const makeSendingAtoms = (
@@ -117,10 +125,10 @@ export const makeSendingAtoms = (
       registry.set(notSent, why);
     });
 
-  const untilSaved = (registry: AtomRegistry.AtomRegistry, id: SessionItemId) =>
+  const untilSaved = (registry: AtomRegistry.AtomRegistry, message: PendingMessage) =>
     AtomRegistry.toStream(registry, record).pipe(
       Stream.filter(
-        (held) => AsyncResult.isSuccess(held) && held.value.items.some((item) => item.id === id),
+        (held) => AsyncResult.isSuccess(held) && unsavedOf(held.value, [message]).length === 0,
       ),
       Stream.runHead,
       Effect.as(undefined),
@@ -128,7 +136,7 @@ export const makeSendingAtoms = (
 
   const send = Atom.keepAlive(
     runtime.fn(
-      (_: void, get) =>
+      ({ chosen, queued }: Queueing, get) =>
         Effect.gen(function* () {
           const registry = yield* AtomRegistry.AtomRegistry;
           const { unsent } = yield* WindowClient;
@@ -146,7 +154,7 @@ export const makeSendingAtoms = (
             return;
           }
           const id = SessionItemId.make(globalThis.crypto.randomUUID());
-          const message: PendingMessage = { id, text, images: images.value };
+          const message: PendingMessage = { id, text, images: images.value, queued };
           get.set(draft, "");
           get.set(attached, []);
           unsent.clear(box);
@@ -159,6 +167,7 @@ export const makeSendingAtoms = (
               itemId: id,
               text,
               images: images.value.map((image) => image.id),
+              queue: chosen,
             }),
             connectionOpen,
             onWaitOver: leaveUnanswered(registry, id),
@@ -172,7 +181,7 @@ export const makeSendingAtoms = (
               Effect.sync(() => notSentOf(error, openTurnOf(heldRecord(registry)))),
             ),
           );
-          const why = yield* Effect.raceFirst(settled, untilSaved(registry, id));
+          const why = yield* Effect.raceFirst(settled, untilSaved(registry, message));
           yield* why === undefined
             ? attachedAtoms.release(sent)
             : handBack(registry, message, sent, why);

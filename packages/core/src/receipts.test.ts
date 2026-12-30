@@ -672,52 +672,6 @@ describe("a refusal", () => {
     }),
   );
 
-  it.effect("for an open Harness Request is lifted by its answer", () =>
-    Effect.gen(function* () {
-      const { client } = yield* openTestHost();
-      const sessionId = yield* newSession(client);
-      yield* send(client, sessionId, asksInTheBackground);
-      yield* untilOpen(client, sessionId, openRequest);
-      const message = { sessionId, itemId: newMessageId(), text: "Hello." };
-
-      const refused = yield* Effect.exit(client.SendMessage(message));
-      yield* client.AnswerRequest({ sessionId, itemId: openRequest, answer: new Allow({}) });
-      yield* untilClosed(client, sessionId, openRequest);
-      const taken = yield* Effect.exit(client.SendMessage(message));
-
-      assert.strictEqual(refusalOf(refused), "requestOpen");
-      assert.isTrue(Exit.isSuccess(taken));
-      assert.include(messagesOf(yield* wholeOf(client, sessionId)), "Hello.");
-    }),
-  );
-
-  it.effect("for a running Turn, or one being stopped, is lifted by its end", () =>
-    Effect.gen(function* () {
-      const { client, fixture } = yield* openTestHost();
-      const sessionId = yield* newSession(client);
-      yield* send(client, sessionId, worksOn);
-      yield* untilTurns(client, sessionId, 1);
-      const command = { sessionId, itemId: newMessageId(), text: "/compact" };
-      const message = { sessionId, itemId: newMessageId(), text: "Hello." };
-
-      const whileRunning = yield* Effect.exit(client.SendMessage(command));
-      fixture.holdTheStop();
-      yield* client.StopTurn({ sessionId });
-      const whileStopping = yield* Effect.exit(client.SendMessage(message));
-      yield* Queue.offer(fixture.control, "stopEnds");
-      yield* untilEnded(client, sessionId, 1);
-      const commandTaken = yield* Effect.exit(client.SendMessage(command));
-      yield* untilEnded(client, sessionId, 2);
-      const messageTaken = yield* Effect.exit(client.SendMessage(message));
-      const whole = yield* untilEnded(client, sessionId, 3);
-
-      assert.strictEqual(refusalOf(whileRunning), "slashCommandWhileTurnRuns");
-      assert.strictEqual(refusalOf(whileStopping), "turnRunning");
-      assert.isTrue([commandTaken, messageTaken].every(Exit.isSuccess));
-      assert.deepStrictEqual(messagesOf(whole), [worksOn, "/compact", "Hello."]);
-    }),
-  );
-
   it.effect("for a Permission Mode other than the running Turn's is lifted by picking it", () =>
     Effect.gen(function* () {
       const { client } = yield* openTestHost();

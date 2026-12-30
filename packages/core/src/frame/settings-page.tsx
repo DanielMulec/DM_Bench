@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
 
 import { folderNameOf } from "../client.ts";
 import type { HeldProject, SettingsAt, WindowAtoms } from "../client.ts";
-import { IdleMinutes } from "../shapes.ts";
+import { EnterWhileTurnRuns, IdleMinutes } from "../shapes.ts";
 import type { BenchSettings, IdleTime } from "../shapes.ts";
 import { text } from "../texts.ts";
 
@@ -120,6 +120,32 @@ const IdleTimeRow = ({
   />
 );
 
+const EnterRow = ({
+  enter,
+  onPick,
+}: {
+  readonly enter: EnterWhileTurnRuns;
+  readonly onPick: (enter: EnterWhileTurnRuns) => void;
+}) => (
+  <SettingRow
+    label={text("settings.enter")}
+    about={text("settings.enter.about")}
+    control={({ describedBy }) => (
+      <Select
+        label={text("settings.enter")}
+        describedBy={describedBy}
+        value={enter}
+        options={EnterWhileTurnRuns.literals.map((value) => ({
+          value,
+          label: text(`settings.enter.${value}`),
+        }))}
+        onPick={onPick}
+        className="-mt-1.5 -mr-1 w-44 shrink-0"
+      />
+    )}
+  />
+);
+
 const Group = ({ children }: { readonly children: ReactNode }) => (
   <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card text-card-foreground">
     {children}
@@ -149,6 +175,10 @@ const BenchRows = ({
         onChange={(on) => change({ projectTrust: on })}
       />
       <IdleTimeRow idleTime={settings.idleTime} onPick={(idleTime) => change({ idleTime })} />
+      <EnterRow
+        enter={settings.enterWhileTurnRuns}
+        onPick={(enterWhileTurnRuns) => change({ enterWhileTurnRuns })}
+      />
     </Group>
   );
 };

@@ -1,4 +1,5 @@
 import {
+  emptyQueue,
   AnswerText,
   AskedQuestion,
   BackgroundTask,
@@ -143,7 +144,10 @@ const backgroundSubagent = (closing: SessionItem["closing"]) =>
 
 describe("what the session view shows", () => {
   it("shows a Turn as soon as it has started, before its Harness reported anything", () => {
-    const shown = shownSession({ newestChange: 1, items: [message], turns: [turn(false)] }, []);
+    const shown = shownSession(
+      { queue: emptyQueue, newestChange: 1, items: [message], turns: [turn(false)] },
+      [],
+    );
 
     expect(shown.map((entry) => [entry._tag, entry.id])).toEqual([
       ["Message", "the-message"],
@@ -153,7 +157,12 @@ describe("what the session view shows", () => {
 
   it("keeps the main agent's answer below the line when a subagent's work comes after it", () => {
     const [, shownTurn] = shownSession(
-      { newestChange: 4, items: [message, agent, answer, late], turns: [turn(true)] },
+      {
+        queue: emptyQueue,
+        newestChange: 4,
+        items: [message, agent, answer, late],
+        turns: [turn(true)],
+      },
       [],
     );
 
@@ -197,8 +206,14 @@ describe("what the session view shows", () => {
     const ended = item("the-end", 4, new AnswerText({ text: "Tea it is." }));
     const items = [message, agent, asking, question, ended];
 
-    const [, running] = shownSession({ newestChange: 5, items, turns: [turn(false)] }, []);
-    const [, finished] = shownSession({ newestChange: 5, items, turns: [turn(true)] }, []);
+    const [, running] = shownSession(
+      { queue: emptyQueue, newestChange: 5, items, turns: [turn(false)] },
+      [],
+    );
+    const [, finished] = shownSession(
+      { queue: emptyQueue, newestChange: 5, items, turns: [turn(true)] },
+      [],
+    );
 
     expect(
       running?._tag === "Turn"
@@ -230,8 +245,14 @@ describe("what the session view shows", () => {
     const ended = item("the-end", 3, new AnswerText({ text: "Done, and then this." }));
     const items = [message, tool, sentInto, ended];
 
-    const running = shownSession({ newestChange: 4, items, turns: [turn(false)] }, []);
-    const [, finished] = shownSession({ newestChange: 4, items, turns: [turn(true)] }, []);
+    const running = shownSession(
+      { queue: emptyQueue, newestChange: 4, items, turns: [turn(false)] },
+      [],
+    );
+    const [, finished] = shownSession(
+      { queue: emptyQueue, newestChange: 4, items, turns: [turn(true)] },
+      [],
+    );
 
     expect(running.map((entry) => [entry._tag, entry.id])).toEqual([
       ["Message", "the-message"],
@@ -263,6 +284,7 @@ describe("what the session view shows", () => {
     const asked = permission("the-permission", 2, "the-write");
     const elsewhere = permission("another-permission", 3, "a-call-of-another-turn");
     const record = {
+      queue: emptyQueue,
       newestChange: 4,
       items: [message, write, asked, elsewhere],
       turns: [turn(false)],
@@ -293,6 +315,7 @@ describe("what the session view shows", () => {
     const ended = (closing: SessionItem["closing"]) => {
       const [, shown] = shownSession(
         {
+          queue: emptyQueue,
           newestChange: 4,
           items: [
             message,
@@ -346,7 +369,7 @@ describe("what the session view shows", () => {
     });
 
     const shown = shownSession(
-      { newestChange: 3, items: [message, task], turns: [turn(true), later] },
+      { queue: emptyQueue, newestChange: 3, items: [message, task], turns: [turn(true), later] },
       [],
     );
 
@@ -367,7 +390,12 @@ describe("what the session view shows", () => {
       content: new UserMessage({ text: "And then?", sentBy: "window" }),
     });
     const withMessage = shownSession(
-      { newestChange: 4, items: [message, task, sentInto], turns: [turn(true), later] },
+      {
+        queue: emptyQueue,
+        newestChange: 4,
+        items: [message, task, sentInto],
+        turns: [turn(true), later],
+      },
       [],
     );
     expect(withMessage.map((entry) => [entry._tag, entry.id])).toEqual([
@@ -401,7 +429,10 @@ describe("what the session view shows", () => {
     });
     const shownOf = (closing: SessionItem["closing"], ended: boolean) => {
       const items = [message, agent, backgroundSubagent(closing), answer, write, report];
-      const [, shown] = shownSession({ newestChange: 6, items, turns: [turn(ended)] }, []);
+      const [, shown] = shownSession(
+        { queue: emptyQueue, newestChange: 6, items, turns: [turn(ended)] },
+        [],
+      );
       if (shown?._tag !== "Turn") {
         return undefined;
       }
@@ -414,6 +445,7 @@ describe("what the session view shows", () => {
       };
     };
     const record = {
+      queue: emptyQueue,
       newestChange: 6,
       items: [message, agent, backgroundSubagent(null), write, asked],
       turns: [turn(true)],
@@ -434,9 +466,11 @@ const pendingOf = (id: string): PendingMessage => ({
   id: SessionItemId.make(id),
   text: id,
   images: [],
+  queued: false,
 });
 
 const recordOf = (items: ReadonlyArray<SessionItem>, turns: ReadonlyArray<Turn>) => ({
+  queue: emptyQueue,
   newestChange: items.length,
   items,
   turns,

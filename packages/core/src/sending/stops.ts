@@ -3,23 +3,33 @@ import { Effect, Queue } from "effect";
 import type { SessionItemId } from "../shapes.ts";
 import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requests.ts";
 import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
+import { holdQueue } from "./queue.ts";
 import { turnRuns } from "./stream-state.ts";
 import { stopOnce } from "./stream-stops.ts";
 import type { SendingState } from "./state.ts";
 
-/** Stops the Session's running Turn as `Sending.stop` promises; its Receipt names that Turn. */
+// Both apps hold the queue at a stop that finds no work running too, as one that comes just after
+// the Turn's end: what was queued is not to start then either (#103).
+/**
+ * Stops the Session's running Turn and holds its queue as `Sending.stop` promises; its Receipt names
+ * that Turn.
+ */
 export const stopTurn = (state: SendingState, asked: SessionRequest) =>
   state.receipts.once(stopRequest(asked), (keep) =>
     state.taking.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
           const stream = state.streams.get(asked.sessionId);
-          return stream === undefined || !turnRuns(stream)
-            ? keep()
-            : Effect.andThen(
-                keep(undefined, { turnId: stream.turn.started.id }),
-                stopOnce(stream, "user"),
-              );
+          const stopped = stream !== undefined && turnRuns(stream) ? stream : undefined;
+          return Effect.andThen(
+            holdQueue(
+              state,
+              asked.sessionId,
+              null,
+              stopped === undefined ? keep() : keep(undefined, { turnId: stopped.turn.started.id }),
+            ),
+            stopped === undefined ? Effect.void : stopOnce(stopped, "user"),
+          );
         }),
       ),
     ),

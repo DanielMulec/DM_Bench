@@ -50,6 +50,11 @@ const english = {
   "settings.idleTime.480": "8 hours",
   "settings.idleTime.1440": "1 day",
   "settings.idleTime.never": "Never",
+  "settings.enter": "Enter while a Turn runs",
+  "settings.enter.about":
+    "What Enter does with your message while a Turn runs; ⌘Enter does the other. Sent into the Turn, the Harness takes it up as it works. Queued, it waits above the message box until the Turn has ended.",
+  "settings.enter.send": "Send into the Turn",
+  "settings.enter.queue": "Queue the message",
   "frame.delete": "Delete",
   "frame.deleteQuestion": "Delete “{session}”?",
   "frame.deleteForGood": "The Session is removed from DM Bench for good.",
@@ -84,6 +89,17 @@ const english = {
   "session.subagent": "Subagent: {task}",
   "session.compacted": "Context compacted",
   "session.compactedTokens": "Context compacted from {before} to {after} tokens",
+  "session.queue": "Queued messages",
+  "session.queue.queued": "Queued",
+  "session.queue.paused": "Paused",
+  "session.queue.waiting": "{count} waiting",
+  "session.queue.saving": "Saving…",
+  "session.queue.showWhole": "Show the whole message",
+  "session.queue.showLess": "Show less",
+  "session.queue.oneImage": "1 image",
+  "session.queue.images": "{count} images",
+  "session.queue.waitsForBackgroundTasks":
+    "Waits: its Turn needs a new Harness, and starting one would end the background tasks still running.",
   "session.todoList": "Todo list",
   "session.todoList.updated": "Updated the todo list",
   "session.todoList.done": "{done} of {total}",
@@ -96,10 +112,6 @@ const english = {
   "session.refused.itemIdInvalid": "Not sent: the message's id is not one a Client makes.",
   "session.refused.noHarness": "Not sent: no Harness is there to take the message.",
   "session.refused.sessionNotFound": "Not sent: the Host no longer has this Session.",
-  "session.refused.requestOpen": "Not sent: a request waits for your answer in this Session.",
-  "session.refused.turnRunning": "Not sent: a Turn is still running in this Session.",
-  "session.refused.slashCommandWhileTurnRuns":
-    "Not sent: a Slash Command is not sent into a running Turn. Send it when the Turn has ended.",
   "session.refused.permissionModeChanged":
     "Not sent: this Turn is running in a different Permission Mode. Stop the Turn to apply the new one now, or pick the Turn's mode back to send into this Turn.",
   "session.refused.permissionModeUnknown":
@@ -140,9 +152,6 @@ const english = {
     "/{command} is not available in DM Bench yet. A new Session gives a fresh conversation.",
   "session.notSent.unreachable":
     "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
-  "session.turnRunning": "A Turn is running. You can send your message when it has ended.",
-  "session.slashCommandWhileTurnRuns":
-    "A Turn is running. A message that starts with a Slash Command stays here until the Turn has ended.",
   "session.message.notTaken":
     "The Harness did not take this message before its Turn ended. Send it again to have it answered.",
   "session.notStopped.unreachable":
@@ -233,7 +242,9 @@ const english = {
   "session.diff.showLess": "Show less",
   "session.diff.everyOccurrence": "Replaces every occurrence in the file.",
   "session.copied": "Copied",
-  "session.messageBox.placeholderWhileWorking": "Add something while {harness} works",
+  "session.messageBox.enterSends": "Enter sends into this Turn, ⌘Enter queues",
+  "session.messageBox.enterQueues": "Enter queues, ⌘Enter sends into this Turn",
+  "session.messageBox.waits": "Enter queues your message until this Turn has ended",
   "session.request.picked": "Picked:",
   "session.changes.oneFile": "1 file changed",
   "session.changes.files": "{count} files changed",

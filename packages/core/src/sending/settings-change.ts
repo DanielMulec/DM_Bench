@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect";
 
 import type { KeepReceipt } from "../receipts.ts";
+import type { SentWith } from "../session-records/changes.ts";
 import type { Declarations } from "../settings/declarations.ts";
 import { SessionSettings } from "../shapes.ts";
 import type { HarnessDeclarations, OptionPicks, SessionId, SettingsChange } from "../shapes.ts";
@@ -83,6 +84,25 @@ export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
       onSome: Effect.succeed,
     }),
   );
+
+/**
+ * What the Turn of a Queued Message runs with: what the Session was set to when the message was
+ * sent, in the Permission Mode the Session is set to now; none for a Session that is gone. Read under
+ * the permit of `taking`.
+ */
+export const settingsForQueued = Effect.fnUntraced(function* (
+  state: SendingState,
+  sessionId: SessionId,
+  { picks, plan }: SentWith,
+) {
+  const now = yield* state.settings.of(sessionId);
+  const declared = yield* state.settings.declarations(sessionId);
+  return Option.map(
+    now,
+    ({ permissionMode }) =>
+      declared.settle(new SessionSettings({ permissionMode, picks, plan })).settings,
+  );
+});
 
 const checkAndSave = Effect.fnUntraced(function* (
   state: SendingState,
