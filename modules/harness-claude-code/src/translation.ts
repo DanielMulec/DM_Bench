@@ -1,14 +1,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported } from "@dm-bench/core/host";
-import {
-  Compaction,
-  ConversationGone,
-  NotSignedIn,
-  SessionItemId,
-  TodoList,
-  UsageLimit,
-} from "@dm-bench/core/shapes";
-import type { RequestAnswer, StopReason, Todo } from "@dm-bench/core/shapes";
+import { Compaction, SessionItemId, TodoList } from "@dm-bench/core/shapes";
+import type { RequestAnswer, Todo } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 
 import { ResumePosition } from "./resume-position.ts";
@@ -23,6 +16,8 @@ import { TodoTracking } from "./translation/todo-list.ts";
 import { ToolCalls } from "./translation/tool-calls.ts";
 import { resultText, toolResultsOf } from "./translation/tool-results.ts";
 import type { ToolResult, UserMessage } from "./translation/tool-results.ts";
+import { tiesOf, turnEndOf } from "./translation/turn-end.ts";
+import type { TurnEnd } from "./translation/turn-end.ts";
 import { takenAs, UntakenMessages } from "./translation/untaken-messages.ts";
 import { standInModel, usageOf } from "./translation/usage.ts";
 import type { ResultMessage } from "./translation/usage.ts";
@@ -94,6 +89,7 @@ export class Translation {
   #stopped = false;
   readonly #untaken: UntakenMessages;
   #resultsGiven = 0;
+  #keptBack: TurnEnd | null = null;
   readonly #position = new ResumePosition();
   readonly #renaming = new Renaming();
   #titleToRead: TitleToRead | null = null;
@@ -128,6 +124,7 @@ export class Translation {
    */
   startsAfresh(): void {
     this.#resumed = false;
+    this.#keptBack = null;
     this.#todos.startsAfresh();
   }
 
@@ -143,13 +140,15 @@ export class Translation {
   }
 
   /**
-   * The reports once Claude Code's query has ended: the stream is no longer held, and a Turn the
-   * user stopped that has not ended ends as interrupted.
+   * The reports once Claude Code's query has ended: the stream is no longer held, and a Turn that
+   * has not ended ends as interrupted where the user stopped it, or with its end kept back.
    */
   queryEnded(): ReadonlyArray<HarnessReport> {
     return [
       ...this.tasks.release(),
-      ...(this.#stopped && this.#turn !== null ? this.givenUp(this.#turnsBegun) : []),
+      ...(this.#stopped && this.#turn !== null
+        ? this.givenUp(this.#turnsBegun)
+        : this.keptBackEnd()),
     ];
   }
 
@@ -220,6 +219,7 @@ export class Translation {
 
   #turnOver(): void {
     this.#turn = null;
+    this.#keptBack = null;
     this.#untaken.turnOver();
     this.tasks.turnEnded();
   }
@@ -227,6 +227,7 @@ export class Translation {
   #beginTurn(turn: RunningTurn): ReadonlyArray<HarnessReport> {
     this.#untaken.turnOver();
     this.#turn = turn;
+    this.#keptBack = null;
     this.#turnsBegun += 1;
     this.#stopped = false;
     this.#answeredBy.clear();
@@ -299,12 +300,12 @@ export class Translation {
    * id (#38), but names one of blank text (#35) or an unknown command in its result alone. A Turn can
    * get more than one result (`message-at-finish.jsonl`), a notice one (`background-command-*`).
    */
-  read(message: SDKMessage): ReadonlyArray<HarnessReport> {
+  read(message: SDKMessage, firstUnread = false): ReadonlyArray<HarnessReport> {
     const opened = this.#turn === null && opensATurn(message) ? this.#harnessTurnBegan() : [];
-    return [...opened, ...this.#reportsOf(message)];
+    return [...opened, ...this.#reportsOf(message, firstUnread)];
   }
 
-  #reportsOf(message: SDKMessage): ReadonlyArray<HarnessReport> {
+  #reportsOf(message: SDKMessage, firstUnread: boolean): ReadonlyArray<HarnessReport> {
     this.#renaming.read(message);
     if (isTaskMessage(message)) {
       return this.tasks.read(message, this.#conversation);
@@ -323,19 +324,7 @@ export class Translation {
         this.#position.seen(message);
         return this.#assistant(message);
       case "result":
-        if (
-          this.#turn === null ||
-          (this.#turn === "user" && Option.isSome(decodeTaskNotice(message)))
-        ) {
-          return [];
-        }
-        return [
-          ...this.#openerNamedBy(message),
-          ...this.#takenWithoutCopy(message),
-          ...this.#position.settled(message.subtype === "success" && !message.is_error),
-          ...this.#renamed(message),
-          this.#ended(this.#result(message)),
-        ];
+        return this.#resulted(message, firstUnread);
       case "rate_limit_event":
         return this.#rateLimit(message);
       default:
@@ -351,7 +340,8 @@ export class Translation {
     const id = SessionItemId.make(dropped.id);
     const neverRead = { _tag: "MessageNeverRead", id, streamEnds: false } as const;
     if (dropped.isFirst) {
-      const end = this.givenUp(this.#turnsBegun, this.#stopped ? undefined : { words: null });
+      const words = this.#keptBack?.message ?? null;
+      const end = this.givenUp(this.#turnsBegun, this.#stopped ? undefined : { words });
       return [neverRead, ...end];
     }
     if (this.#untaken.letsTheEndGo && !this.#stopped) {
@@ -465,51 +455,58 @@ export class Translation {
     this.#madeUpErrorWords = words.length > 0 ? words.join("\n") : this.#madeUpErrorWords;
   }
 
-  #takenWithoutCopy(message: ResultMessage): ReadonlyArray<HarnessReport> {
-    const consumed =
-      message.user_message_uuids ??
-      (message.user_message_uuid === undefined ? [] : [message.user_message_uuid]);
-    return consumed.filter((id) => this.#untaken.taken(id)).map(takenAs);
+  // A failed result given before Claude Code read the message the user's Turn starts with can be an
+  // earlier turn's, or say why the process ends: only what follows shows which (#101).
+  #resulted(message: ResultMessage, firstUnread: boolean): ReadonlyArray<HarnessReport> {
+    const usage = usageOf(message, this.#resumed || this.#resultsGiven > 0, this.#answeredBy);
+    this.#resultsGiven += 1;
+    const ties = tiesOf(message);
+    const isOfAnotherTurn =
+      this.#turn === null ||
+      (this.#turn === "user" &&
+        (Option.isSome(decodeTaskNotice(message)) || this.#untaken.areOfEndedTurns(ties)));
+    const taken = ties.filter((id) => this.#untaken.taken(id)).map(takenAs);
+    if (isOfAnotherTurn) {
+      return taken;
+    }
+    const end = turnEndOf(
+      message,
+      {
+        stopped: this.#stopped,
+        madeUpErrorWords: this.#madeUpErrorWords,
+        signInFailed: this.#signInFailed,
+        rejectedLimitResetsAt: this.#rejectedLimitResetsAt,
+      },
+      usage,
+    );
+    const settled = this.#position.settled(message.subtype === "success" && !message.is_error);
+    if (firstUnread && ties.length === 0 && end.reason === "failed" && end.stopReason === null) {
+      this.#keptBack = end;
+      return settled;
+    }
+    return [
+      ...this.#openerNamedBy(message),
+      ...taken,
+      ...settled,
+      ...this.#renamed(message),
+      this.#ended(end),
+    ];
   }
 
-  #ended(ending: Extract<HarnessReport, { readonly _tag: "TurnEnded" }>): HarnessReport {
+  #ended(ending: TurnEnd): TurnEnd {
+    this.#keptBack = null;
     if (ending.reason !== "completed" || !this.#untaken.holdsTheEnd()) {
       this.#turnOver();
     }
     return ending;
   }
 
-  #result(message: ResultMessage): Extract<HarnessReport, { readonly _tag: "TurnEnded" }> {
-    const usage = usageOf(message, this.#resumed || this.#resultsGiven > 0, this.#answeredBy);
-    this.#resultsGiven += 1;
-    if (this.#stopped) {
-      return { _tag: "TurnEnded", reason: "interrupted", message: null, stopReason: null, usage };
-    }
-    if (message.subtype === "success" && !message.is_error) {
-      return { _tag: "TurnEnded", reason: "completed", message: null, stopReason: null, usage };
-    }
-    const named = message.subtype === "success" ? message.result : message.errors.join("\n");
-    return {
-      _tag: "TurnEnded",
-      reason: "failed",
-      message: named.trim().length > 0 ? named : (this.#madeUpErrorWords ?? message.subtype),
-      stopReason: this.#stopReasonOf(message),
-      usage,
-    };
-  }
-
-  #stopReasonOf(message: ResultMessage): StopReason | null {
-    if (
-      message.subtype !== "success" &&
-      message.startup_failure_reason === "resume_target_not_found"
-    ) {
-      return new ConversationGone({});
-    }
-    if (this.#signInFailed) {
-      return new NotSignedIn({});
-    }
-    return this.#rejectedLimitResetsAt === null
-      ? null
-      : new UsageLimit({ resetsAt: this.#rejectedLimitResetsAt });
+  /**
+   * The failed end kept back, once no other can follow it: nothing where there is none, or where
+   * Claude Code took the message the Turn starts with, or the user stopped the Turn, since.
+   */
+  keptBackEnd(): ReadonlyArray<TurnEnd> {
+    const end = this.#keptBack;
+    return end === null || this.#stopped || !this.#untaken.firstIsUntaken ? [] : [this.#ended(end)];
   }
 }

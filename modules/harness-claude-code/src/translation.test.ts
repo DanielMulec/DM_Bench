@@ -21,10 +21,10 @@ import { runInNewContext } from "node:vm";
 import { detailLimit } from "./permission-detail.ts";
 import { readRecording } from "./recordings.ts";
 import { isMessage } from "./replay/format.ts";
-import { noteOf } from "./test-support/hand-overs.ts";
-import { firstResultOf } from "./test-support/next-message.ts";
+import { noteOf, resultThat, wordsOfAFailedResult } from "./test-support/hand-overs.ts";
 import { Translation } from "./translation.ts";
 import type { ToolAsk } from "./translation.ts";
+import { takenAs } from "./translation/untaken-messages.ts";
 
 const delivered = (name: string): ReadonlyArray<SDKMessage> =>
   readRecording(name).flatMap((entry) => ("out" in entry ? [entry.out] : []));
@@ -77,15 +77,6 @@ const copyOf = (id: UUID): SDKMessage => ({
   isReplay: true,
 });
 
-const untied = (failed: boolean): SDKMessage => {
-  const result = firstResultOf("plain-text-answer");
-  if (result.type !== "result" || result.subtype !== "success") {
-    return assert.fail("The recording holds no such result.");
-  }
-  const { user_message_uuid: _one, user_message_uuids: _all, ...rest } = result;
-  return { ...rest, is_error: failed };
-};
-
 /**
  * A Turn that ended so, of whose messages, `ids`, Claude Code has told nothing: a completed one has
  * its first alone, since it would wait for a further one.
@@ -100,9 +91,20 @@ const turnThat = (ends: "completed" | "failed" | "interrupted") => {
   if (ends === "interrupted") {
     translation.stopped();
   }
-  const end = turnEnd(translation.read(untied(ends === "failed")));
+  const end = turnEnd(translation.read(resultThat(ends === "failed" ? "failed" : "completed")));
   assert.strictEqual(end?._tag === "TurnEnded" ? end.reason : undefined, ends);
   return { ids, translation };
+};
+
+/** A next Turn whose message Claude Code has not read, with a failed result given before. */
+const keptBack = () => {
+  const id = randomUUID();
+  const translation = new Translation(randomUUID(), false, [], () => 0);
+  translation.read(resultThat("completed"));
+  translation.turnHandedIn(id);
+  assert.deepStrictEqual(translation.read(resultThat("failed"), true), []);
+  assert.isFalse(translation.idle);
+  return { id, translation };
 };
 
 describe("the translation of Claude Code's messages", () => {
@@ -259,6 +261,17 @@ describe("the translation of Claude Code's messages", () => {
         }
       });
 
+      it(`which was ${how}, still takes a late result as the word that its messages were taken, once, and as no end`, () => {
+        const { ids, translation } = turnThat(how);
+
+        const late = translation.read(resultThat("completed", ids));
+        const again = translation.read(resultThat("completed", ids));
+
+        assert.deepStrictEqual(late, ids.map(takenAs));
+        assert.deepStrictEqual(again, []);
+        assert.isTrue(translation.idle);
+      });
+
       it(`which was ${how}, tells nothing of one that Claude Code had started on`, () => {
         const { ids, translation } = turnThat(how);
         for (const id of ids) {
@@ -268,11 +281,47 @@ describe("the translation of Claude Code's messages", () => {
       });
     }
 
+    it("tells also once the next Turn runs, by a result that is no end of that one, nor its usage", () => {
+      const [first, further, next] = [randomUUID(), randomUUID(), randomUUID()];
+      const translation = new Translation(first, false, [], () => 0);
+      translation.handedIn(further);
+      translation.read(copyOf(first));
+      translation.read(resultThat("failed"));
+      translation.turnHandedIn(next);
+
+      const ofTheTaken = translation.read(resultThat("failed", [first]));
+      const ofBoth = translation.read(resultThat("completed", [first, further]));
+      const stillRuns = !translation.idle;
+      const own = translation.read(resultThat("completed", [next]));
+
+      assert.deepStrictEqual([ofTheTaken, ofBoth], [[], [takenAs(further)]]);
+      assert.isTrue(stillRuns);
+      assert.deepStrictEqual(
+        own.map(({ _tag }) => _tag),
+        ["MessageTaken", "TurnEnded"],
+      );
+      assert.isTrue(translation.idle);
+    });
+
+    it("begun again by Claude Code itself, ends with the result tied to the message", () => {
+      const { ids, translation } = turnThat("failed");
+      const [init] = queryOf("plain-text-answer", "first");
+      const begun = translation.read(init ?? assert.fail("The recording holds no start."));
+
+      const reports = translation.read(resultThat("completed", ids));
+
+      assert.deepStrictEqual(
+        begun.map(({ _tag }) => _tag),
+        ["TurnStarted"],
+      );
+      assert.strictEqual(reports.at(-1)?._tag, "TurnEnded");
+    });
+
     it("also once the next Turn runs, which goes on", () => {
       const ids = [randomUUID(), randomUUID()] as const;
       const translation = new Translation(ids[0], false, [], () => 0);
       translation.handedIn(ids[1]);
-      translation.read(untied(true));
+      translation.read(resultThat("failed"));
       translation.turnHandedIn(randomUUID());
 
       const reports = ids.flatMap((id) => translation.read(noteOf(id, "refused")));
@@ -282,6 +331,52 @@ describe("the translation of Claude Code's messages", () => {
         ["MessageNeverRead", "MessageNeverRead"],
       );
       assert.isFalse(translation.idle);
+    });
+  });
+
+  describe("a failed result that names no message, before Claude Code read the one the Turn starts with", () => {
+    it("does not end the Turn once Claude Code takes the message, which its own result ends", () => {
+      const { id, translation } = keptBack();
+
+      const taken = translation.read(copyOf(id));
+      const atTheEnd = translation.queryEnded();
+      const own = translation.read(resultThat("completed", [id]));
+
+      assert.deepStrictEqual(taken, [takenAs(id)]);
+      assert.deepStrictEqual(atTheEnd, []);
+      assert.strictEqual(turnEnd(own)?._tag === "TurnEnded" && own.length, 1);
+    });
+
+    it("ends the Turn once the query has ended, once", () => {
+      const { translation } = keptBack();
+
+      const end = turnEnd(translation.queryEnded());
+
+      assert.deepStrictEqual(end?._tag === "TurnEnded" ? [end.reason, end.message] : undefined, [
+        "failed",
+        wordsOfAFailedResult,
+      ]);
+      assert.deepStrictEqual(translation.queryEnded(), []);
+    });
+
+    it("gives its words to the end of a Turn whose message Claude Code then drops", () => {
+      const { id, translation } = keptBack();
+
+      const reports = translation.read(noteOf(id, "refused"));
+      const end = turnEnd(reports);
+
+      assert.strictEqual(reports[0]?._tag, "MessageNeverRead");
+      assert.strictEqual(end?._tag === "TurnEnded" ? end.message : null, wordsOfAFailedResult);
+      assert.deepStrictEqual(translation.queryEnded(), []);
+    });
+
+    it("does not count once the user stopped the Turn, which is interrupted", () => {
+      const { translation } = keptBack();
+      translation.stopped();
+
+      const end = turnEnd(translation.queryEnded());
+
+      assert.strictEqual(end?._tag === "TurnEnded" ? end.reason : null, "interrupted");
     });
   });
 

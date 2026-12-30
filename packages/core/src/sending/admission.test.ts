@@ -217,8 +217,9 @@ describe("a request taken by the Host", () => {
         };
       }).pipe(Effect.provideContext(services));
       const presenting = newMessageId();
-      yield* sending.send({ sessionId, itemId: presenting, text: presentsAPlan });
-      yield* sending.answerIsOut(presenting);
+      const answered = yield* Deferred.make<void>();
+      yield* Deferred.succeed(answered, undefined);
+      yield* sending.send({ sessionId, itemId: presenting, text: presentsAPlan, answered });
       yield* until(Effect.map(records.item(sessionId, planRequestId), Option.exists(isOpen)));
       fixture.holdTheStop();
       const message = { sessionId, itemId: newMessageId(), text: "Hello." };
@@ -231,8 +232,8 @@ describe("a request taken by the Host", () => {
 
       const stopping = yield* Effect.forkChild(stop);
       yield* until(Effect.sync(() => fixture.seen.inputs.includes("StopTurn")));
-      const sent = yield* Effect.exit(sending.send(message));
-      const answered = yield* Effect.exit(sending.answer(approve));
+      const sent = yield* Effect.exit(sending.send({ ...message, answered }));
+      const approved = yield* Effect.exit(sending.answer(approve));
       const kept = receiptsIn(dataFolder).map(([requestId]) => requestId);
       const stillStopping = stopping.pollUnsafe() === undefined;
       yield* Queue.offer(fixture.control, "stopEnds");
@@ -245,7 +246,7 @@ describe("a request taken by the Host", () => {
 
       assert.isTrue(stillStopping);
       assert.strictEqual(refusalOf(sent), "hostStopping");
-      assert.strictEqual(refusalOf(answered), "noTurnWaiting");
+      assert.strictEqual(refusalOf(approved), "noTurnWaiting");
       assert.notInclude(kept, message.itemId);
       assert.notInclude(kept, approve.requestId);
       assert.isTrue(Exit.isSuccess(sentAgain));

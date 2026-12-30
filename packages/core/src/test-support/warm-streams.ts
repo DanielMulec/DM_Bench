@@ -91,6 +91,11 @@ export const neverReadAtFirst = "Never read at first.";
  * failed end; sent into a Turn, never read once the Turn's completed end is reported.
  */
 export const dropped = "Drop it.";
+/**
+ * Handed by `StartTurn`, it is reported never read with a failed end, and the stream then goes on until
+ * the test ends it; a stream it opens answers it.
+ */
+export const breaksAndGoesOn = "Break, and end later.";
 /** Never read by any stream, each of which then reports a failed end with `itsWords` and ends. */
 export const breaksUnread = "Break before reading.";
 export const itsWords = "The Harness broke.";
@@ -355,6 +360,17 @@ const stopStep = (stopHeld: boolean, holding: boolean): Step => ({
 
 const unread = (id: SessionItemId): Step => ({ reports: [notRead(id, true)], ends: true });
 
+const startTurnStep = (message: TurnStart["message"]): Step => {
+  switch (message.text) {
+    case neverRead:
+      return unread(message.id);
+    case breaksAndGoesOn:
+      return { ...stepOf({ ...message, text: breaksUnread }), ends: false };
+    default:
+      return stepOf(message);
+  }
+};
+
 const sentIntoStep = ({ id, text }: TurnStart["message"]): Step => {
   switch (text) {
     case takenInSilence:
@@ -414,9 +430,7 @@ export const warmAdapterFixture = (
         if (input.message.text === neverReadAtTheGate) {
           return Effect.as(Deferred.await(gate), unread(input.message.id));
         }
-        return Effect.succeed(
-          input.message.text === neverRead ? unread(input.message.id) : stepOf(input.message),
-        );
+        return Effect.succeed(startTurnStep(input.message));
       case "SendMessage":
         seen.sentInto.push(input.message.text);
         return Effect.succeed(sentIntoStep(input.message));

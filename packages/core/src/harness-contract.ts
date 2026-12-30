@@ -333,9 +333,9 @@ interface MessageNeverRead {
   readonly _tag: "MessageNeverRead";
   readonly id: SessionItemId;
   /**
-   * Whether the stream ends with it. DM Bench then hands a message that starts a Turn to a new
-   * stream, once, with those sent into the Turn never read either, and a failed end without a stop
-   * reason reported next does not count. On a stream that goes on it hands none over again.
+   * Whether the stream ends with it. Once it has, DM Bench hands a message that starts a Turn to a
+   * new one, once, with those sent into the Turn never read either; a failed end without a stop
+   * reason reported between does not count. On a stream that goes on it hands none over again.
    */
   readonly streamEnds: boolean;
 }

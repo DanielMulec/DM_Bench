@@ -14,7 +14,6 @@ export const twoMessagesHeading = "Two messages in one Session:";
 
 interface TwoMessages {
   readonly result: JourneyResult;
-  /** What every conversation Claude Code kept of the scratch folder holds. */
   readonly records: ReadonlyArray<ConversationRecord>;
 }
 

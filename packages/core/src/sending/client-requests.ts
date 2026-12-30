@@ -83,7 +83,7 @@ const withoutContent =
 /** The request that sends the message, under the message's own id as `id` has it checked. */
 export const messageRequest = (
   id: ClientRequestId,
-  { images = [], sessionId, text }: Message,
+  { images = [], sessionId, text }: Pick<Message, "images" | "sessionId" | "text">,
 ): ClientRequest<undefined, SendRefused> => ({
   id,
   kind: message,

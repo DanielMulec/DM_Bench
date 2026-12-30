@@ -7,6 +7,7 @@ import type { ClaudeMissing } from "../agent-sdk.ts";
 import type { AgentSdk } from "../host.ts";
 import { isMessage } from "../replay/format.ts";
 import type { Played } from "../replay/recorded.ts";
+import { firstResultOf } from "./next-message.ts";
 
 /** What Claude Code notes of a message it was handed, by the message's id. */
 export type NoteState = "queued" | "started" | "completed" | "cancelled" | "discarded" | "refused";
@@ -45,6 +46,30 @@ export const noteOf = (id: string, state: NoteState): SDKMessage => {
   return note;
 };
 
+/** The words `resultThat` fails in. */
+export const wordsOfAFailedResult = "The credit is used up.";
+
+/** A result of Claude Code's, failed or not, that names as taken the messages `ties`, or none. */
+export const resultThat = (
+  ends: "completed" | "failed",
+  ties: ReadonlyArray<string> = [],
+): SDKMessage => {
+  const result = firstResultOf("plain-text-answer");
+  if (result.type !== "result" || result.subtype !== "success") {
+    throw new Error("The recording holds no such result.");
+  }
+  const { user_message_uuid: _one, user_message_uuids: _all, ...rest } = result;
+  const tied: unknown = {
+    ...rest,
+    ...(ends === "failed" ? { is_error: true, result: wordsOfAFailedResult } : null),
+    ...(ties.length === 0 ? null : { user_message_uuid: ties[0], user_message_uuids: ties }),
+  };
+  if (!isMessage(tied)) {
+    throw new Error("A result is no message of the Agent SDK's.");
+  }
+  return tied;
+};
+
 /**
  * The lines of a query in which Claude Code takes the message handed in `at` that place and never
  * confirms it: of what it said about it, `notes` alone are left, right after it was handed in or
@@ -80,10 +105,15 @@ interface EndsUnread {
   readonly words?: string;
   /** How many queries, from the first, end so; one unless named. */
   readonly queries?: number;
+  /** What it delivers at once, before it ends. */
+  readonly says?: ReadonlyArray<SDKMessage>;
 }
 
 /** Claude Code whose first queries end without having read a message; the later are `sdk`'s own. */
-export const endingUnread = (sdk: AgentSdk, { ends, queries = 1, words }: EndsUnread) => {
+export const endingUnread = (
+  sdk: AgentSdk,
+  { ends, queries = 1, says = [], words }: EndsUnread,
+) => {
   const started = { queries: 0 };
   const ending: AgentSdk = {
     ...sdk,
@@ -92,7 +122,10 @@ export const endingUnread = (sdk: AgentSdk, { ends, queries = 1, words }: EndsUn
       if (started.queries > queries) {
         return sdk.query(params);
       }
-      const end = Stream.fromEffectDrain(Deferred.await(ends));
+      const end = Stream.concat(
+        Stream.fromIterable(says),
+        Stream.fromEffectDrain(Deferred.await(ends)),
+      );
       return Effect.map(sdk.query(params), (running) => ({
         ...running,
         messages:
@@ -108,11 +141,12 @@ export const endingUnread = (sdk: AgentSdk, { ends, queries = 1, words }: EndsUn
 /**
  * Claude Code that reads the first message of its prompt and no more, until `goesOn` is done or it
  * is interrupted: it then delivers what `says` gives for that message, and reads on, delivering
- * nothing more. `read` holds the texts it read.
+ * nothing more, or fails with `breaksWith`. `read` holds the texts it read.
  */
 export const readingOneMessage = (
   sdk: AgentSdk,
   says: (id: string) => ReadonlyArray<SDKMessage>,
+  breaksWith?: string,
 ) => {
   const goesOn = Deferred.makeUnsafe<void>();
   const read = new Array<unknown>();
@@ -139,7 +173,12 @@ export const readingOneMessage = (
           ...running,
           messages: Stream.fromIterableEffect(saidOfTheFirst).pipe(
             Stream.concat(
-              Stream.fromEffectRepeat(readNext).pipe(Stream.takeWhile(Option.isSome), Stream.drain),
+              breaksWith === undefined
+                ? Stream.fromEffectRepeat(readNext).pipe(
+                    Stream.takeWhile(Option.isSome),
+                    Stream.drain,
+                  )
+                : Stream.fail(new AgentSdkFailed({ message: breaksWith })),
             ),
           ),
           interrupt: Effect.asVoid(Deferred.succeed(goesOn, undefined)),

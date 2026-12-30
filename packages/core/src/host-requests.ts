@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Context, Deferred, Effect } from "effect";
 import { RpcServer } from "effect/rpc";
 
 import { BenchSettingsStore } from "./bench-settings.ts";
@@ -10,7 +10,10 @@ import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
 import { HostRpcs } from "./shapes.ts";
 
-/** What answers each request of the connection. */
+const AnswerIsOut = Context.Reference<Deferred.Deferred<void>>("dm-bench/core/AnswerIsOut", {
+  defaultValue: () => Deferred.makeUnsafe(),
+});
+
 export const hostHandlers = HostRpcs.toLayer(
   Effect.gen(function* () {
     const projects = yield* Projects;
@@ -26,7 +29,8 @@ export const hostHandlers = HostRpcs.toLayer(
       ProjectForFolder: ({ folder, requestId }) => projects.forFolder(requestId, folder),
       StartSession: ({ projectId, requestId }) => projects.startSession(requestId, projectId),
       OpenSession: ({ sessionId }) => records.open(sessionId),
-      SendMessage: (message) => sending.send(message),
+      SendMessage: (message) =>
+        Effect.flatMap(AnswerIsOut, (answered) => sending.send({ ...message, answered })),
       StopTurn: (asked) => sending.stop(asked),
       StopBackgroundTask: (asked) => sending.stopTask(asked),
       StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),
@@ -48,15 +52,18 @@ export const hostHandlers = HostRpcs.toLayer(
 
 /**
  * Answers the requests of an `RpcServer.Protocol`. The hand-over of a message begins once the answer
- * to its request is written out, or its Client is gone; no Client has to confirm the answer.
+ * to the request that saved it is written out, or that request's Client is gone; no Client has to
+ * confirm the answer.
  */
-export const serveRequests = Effect.flatMap(Sending, (sending) =>
-  RpcServer.make(HostRpcs, {
-    // Effect writes the answer out inside the effect it hands here (`onRequest` of `RpcServer.make`,
-    // https://github.com/Effect-TS/effect/blob/main/packages/effect/src/rpc/RpcServer.ts).
-    onRequest: (answering, { payload, tag }) =>
-      tag === "SendMessage" && payload !== undefined && "itemId" in payload
-        ? Effect.ensuring(answering, sending.answerIsOut(payload.itemId))
-        : answering,
-  }),
-);
+export const serveRequests = RpcServer.make(HostRpcs, {
+  // Effect writes the answer out inside the effect it hands here (`onRequest` of `RpcServer.make`,
+  // https://github.com/Effect-TS/effect/blob/main/packages/effect/src/rpc/RpcServer.ts).
+  onRequest: (answering) =>
+    Effect.suspend(() => {
+      const answered = Deferred.makeUnsafe<void>();
+      return answering.pipe(
+        Effect.provideService(AnswerIsOut, answered),
+        Effect.ensuring(Deferred.succeed(answered, undefined)),
+      );
+    }),
+});

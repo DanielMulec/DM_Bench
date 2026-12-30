@@ -23,6 +23,14 @@ const decodeModeReport = Schema.decodeUnknownOption(
 const failedTurn = (message: string): Stream.Stream<HarnessReport> =>
   Stream.make({ _tag: "TurnEnded", reason: "failed", message, stopReason: null, usage: null });
 
+const keptBackOrFailed = (
+  translation: Translation,
+  message: string,
+): Stream.Stream<HarnessReport> => {
+  const keptBack = translation.keptBackEnd();
+  return keptBack.length > 0 ? Stream.fromIterable(keptBack) : failedTurn(message);
+};
+
 const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<HarnessReport> =>
   error._tag === "AgentSdkFailed"
     ? failedTurn(error.message)
@@ -249,7 +257,7 @@ const claudeCodeQuery = (
           return Deferred.succeed(started, { ...running, conversationId });
         }),
         Stream.flatMap((message) => {
-          const read = settled(translation.read(message));
+          const read = settled(translation.read(message, firstUnread()));
           const reports = declaring(
             message,
             withTitleRead(sdk, start, translation.takeTitleToRead(), read),
@@ -269,7 +277,10 @@ const claudeCodeQuery = (
             ? Stream.fromEffectDrain(
                 Effect.logWarning("Claude Code failed while it ran no Turn.", error.message),
               )
-            : Stream.concat(Stream.fromIterableEffect(queryOver), failedTurn(error.message));
+            : Stream.concat(
+                Stream.fromIterableEffect(queryOver),
+                keptBackOrFailed(translation, error.message),
+              );
         }),
       );
     }),

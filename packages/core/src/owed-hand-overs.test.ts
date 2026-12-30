@@ -10,6 +10,7 @@ import type { SessionId, SessionItemId, WholeSession } from "./shapes.ts";
 import { inDatabase, knownOf, newMessageId, savedOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import {
+  breaksAndGoesOn,
   breaksUnread,
   connect,
   dropped,
@@ -286,6 +287,70 @@ describe("a stream that ends with a Turn's first message never read", () => {
   );
 });
 
+describe("a completed end held up on a stream that then never read the Turn's first message", () => {
+  it.effect("is none of the Turn's on the new stream, which ends without one: the Turn fails", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture();
+      const { client } = yield* hostOfItsOwn(fixture);
+      const sessionId = yield* newSession(client);
+      const first = yield* send(client, sessionId, takenInSilence);
+      const further = yield* send(client, sessionId, takenInSilence);
+      yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+
+      yield* Queue.offerAll(fixture.control, [
+        ended("completed"),
+        notRead(first, true),
+        notRead(further, true),
+        "ends",
+      ]);
+      yield* untilSeen(client, () => fixture.seen.sentInto.length === 2);
+      yield* Queue.offer(fixture.control, "ends");
+      const whole = yield* untilEnded(client, sessionId, 1);
+
+      assert.strictEqual(fixture.starts.length, 2);
+      assert.deepStrictEqual(endsOf(whole), ["failed"]);
+    }),
+  );
+});
+
+describe("a stream that failed with a Turn's first message never read, and has not ended yet", () => {
+  it.effect(
+    "still tells what became of an earlier message and how a Background Task closed, and only then does a new stream take the message",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsATask);
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, worksOn);
+        const earlier = yield* send(client, sessionId, takenInSilence);
+        yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+        yield* Queue.offer(fixture.control, ended("failed", itsWords));
+        yield* untilEnded(client, sessionId, 2);
+
+        const sent = yield* send(client, sessionId, breaksAndGoesOn);
+        yield* untilSeen(client, () => knownOf(dataFolder, sent) === "never handed over");
+        yield* untilSeen(client, () => fixture.seen.emittedReportTags.at(-1) === "TurnEnded");
+        yield* Queue.offerAll(fixture.control, [taken(earlier), "closesTheTask"]);
+        yield* untilSeen(client, () => knownOf(dataFolder, earlier) === "confirmed");
+        const beforeItsEnd = yield* untilClosing(client, sessionId, taskId);
+        const openedBeforeItsEnd = fixture.seen.opened;
+        yield* Queue.offer(fixture.control, "ends");
+        const whole = yield* untilEnded(client, sessionId, 3);
+
+        assert.strictEqual(closingOf(beforeItsEnd, taskId), "completed");
+        assert.strictEqual(closingOf(beforeItsEnd, earlier), "completed");
+        assert.deepStrictEqual(endsOf(beforeItsEnd), ["completed", "failed", null]);
+        assert.strictEqual(openedBeforeItsEnd, 1);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "failed", "completed"]);
+        assert.strictEqual(closingOf(whole, sent), "completed");
+        assert.deepStrictEqual(handedTexts(fixture), [startsATask, breaksAndGoesOn]);
+      }),
+  );
+});
+
 describe("a stream that ends after it took a message and confirmed nothing", () => {
   for (const [which, before] of [
     ["the first message of a new stream", 0],
@@ -425,6 +490,26 @@ describe("a completed end held up for a message the Harness is still to take", (
     yield* untilSeen(client, () => fixture.seen.emittedReportTags.at(-1) === "TurnEnded");
     return { client, dataFolder, fixture, further, run, sessionId };
   });
+
+  for (const [how, last, end, message] of [
+    ["fails", [ended("failed", itsWords), "ends"], "failed", itsWords],
+    ["ends without failing", ["ends"], "completed", null],
+  ] as const) {
+    it.effect(`where the stream then ${how}, the message never read: the Turn is ${end}`, () =>
+      Effect.gen(function* () {
+        const { client, dataFolder, fixture, further, sessionId } = yield* heldUp();
+
+        yield* Queue.offerAll(fixture.control, [notRead(further, true), ...last]);
+        const whole = yield* untilEnded(client, sessionId, 1);
+
+        assert.deepStrictEqual(endsOf(whole), [end]);
+        assert.strictEqual(whole.turns[0]?.end?.message, message);
+        assert.strictEqual(knownOf(dataFolder, further), "never handed over");
+        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.strictEqual(fixture.seen.opened, 1);
+      }),
+    );
+  }
 
   it.effect(
     "does not count once the user stopped the Turn, also where the message is then reported never read: the Turn is interrupted",

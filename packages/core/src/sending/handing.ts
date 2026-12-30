@@ -41,6 +41,7 @@ export const handingOverOn =
             }),
           ),
           Effect.flatMap((goes) => (goes ? Effect.asSome(receives) : Effect.succeedNone)),
+          Effect.uninterruptible,
         ),
       ),
     );
@@ -64,53 +65,60 @@ export const inputsHandedOver = (
   declined: Declined,
   afterTheLast: Effect.Effect<void>,
 ): Stream.Stream<StreamInput> => {
-  let goingOut: OwedMessage | null = null;
+  let givenLast: OwedMessage | null = null;
   const adapterHasIt = Effect.sync(() => {
-    if (goingOut !== null) {
-      leaveTheList([goingOut]);
-      goingOut = null;
+    if (givenLast !== null) {
+      leaveTheList([givenLast]);
+      givenLast = null;
     }
   });
   // The stop queued behind is of a Turn the Harness Adapter knows nothing of (#101).
   const noMoreInputs = Effect.interruptible(Effect.never);
-  const goes = (turn: StreamTurn, owed: OwedMessage) =>
+  const give = (input: StreamInput) => Queue.offer(stream.given, input);
+  const gives = (turn: StreamTurn, owed: OwedMessage, input: StreamInput) =>
     Effect.map(
       handsOver(
         turn,
         owed,
-        Effect.sync(() => {
-          goingOut = owed;
-        }),
+        Effect.tap(give(input), () =>
+          Effect.sync(() => {
+            givenLast = owed;
+          }),
+        ),
       ),
       Option.isSome,
     );
-  const starts = Effect.fnUntraced(function* (turn: StreamTurn, first: OwedMessage) {
+  const starts = Effect.fnUntraced(function* (
+    turn: StreamTurn,
+    first: OwedMessage,
+    input: StreamInput,
+  ) {
     yield* turn.started.captureBefore(afterTheLast);
-    if (yield* goes(turn, first)) {
-      return true;
-    }
-    if (turn.stopping) {
+    if (!(yield* gives(turn, first, input)) && turn.stopping) {
       yield* declined.start(turn);
       return yield* noMoreInputs;
     }
-    return false;
+    return undefined;
   });
-  const goesOut = (input: StreamInput): Effect.Effect<boolean> => {
+  const giveUnlessDeclined = (input: StreamInput): Effect.Effect<void> => {
     const { turn } = stream;
     if (input._tag === "StartTurn" && turn.first !== null) {
-      return starts(turn, turn.first.owed);
+      return starts(turn, turn.first.owed, input);
     }
     if (input._tag !== "SendMessage") {
-      return Effect.succeed(true);
+      return Effect.asVoid(give(input));
     }
     const owed = turn.sentInto.find(({ message }) => message.id === input.message.id);
     return owed === undefined
-      ? Effect.succeed(false)
-      : Effect.tap(goes(turn, owed), (went) =>
-          went ? Effect.void : declined.sentInto(turn, owed),
+      ? Effect.void
+      : Effect.flatMap(gives(turn, owed, input), (given) =>
+          given ? Effect.void : declined.sentInto(turn, owed),
         );
   };
-  return Stream.fromEffectRepeat(
-    Effect.interruptible(Effect.andThen(adapterHasIt, Queue.take(stream.inputs))),
-  ).pipe(Stream.filterEffect(goesOut), Stream.ensuring(adapterHasIt));
+  return Stream.fromIterableEffectRepeat(
+    Effect.interruptible(Effect.andThen(adapterHasIt, Queue.take(stream.inputs))).pipe(
+      Effect.flatMap(giveUnlessDeclined),
+      Effect.andThen(Queue.clear(stream.given)),
+    ),
+  ).pipe(Stream.ensuring(adapterHasIt));
 };

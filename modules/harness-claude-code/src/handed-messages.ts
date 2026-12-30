@@ -2,6 +2,7 @@ import type { HarnessReport } from "@dm-bench/core/host";
 import type { SessionItemId } from "@dm-bench/core/shapes";
 
 import type { SettingsOfNextTurn } from "./running-process.ts";
+import type { Translation } from "./translation.ts";
 
 /** What follows once Claude Code answered what was set before a next Turn's message. */
 export type AfterTheSettings =
@@ -49,6 +50,7 @@ export class HandedMessages {
   readonly #prompt: Prompt;
   readonly #places = new Map<SessionItemId, number | null>();
   #first: SessionItemId | null;
+  readonly #closedTurns = new Set<number>();
   #over = false;
 
   constructor(opensThePrompt: SessionItemId, prompt: Prompt) {
@@ -78,6 +80,15 @@ export class HandedMessages {
 
   sentInto(id: SessionItemId): void {
     this.#places.set(id, null);
+  }
+
+  /** Has Claude Code handed no message sent into the Turn numbered `turn` that it has not got yet. */
+  closeTurn(turn: number): void {
+    this.#closedTurns.add(turn);
+  }
+
+  isClosed(turn: number): boolean {
+    return this.#closedTurns.has(turn);
   }
 
   /** Hands a message in with `handIn`, which gives its place, unless it was taken back meanwhile. */
@@ -131,10 +142,16 @@ export class HandedMessages {
 export const unreadBeforeTheEnd = (
   reports: ReadonlyArray<HarnessReport>,
   messages: HandedMessages,
-  { idle, isStopped }: { readonly idle: boolean; readonly isStopped: boolean },
+  { idle, isStopped, turnNumber }: Pick<Translation, "idle" | "isStopped" | "turnNumber">,
 ): ReadonlyArray<HarnessReport> => {
-  const end = reports.findIndex(({ _tag }) => _tag === "TurnEnded");
-  return end === -1 || !idle || (messages.firstUnread && !isStopped)
-    ? reports
-    : [...reports.slice(0, end), ...messages.takeBackUnread(), ...reports.slice(end)];
+  const place = reports.findIndex(({ _tag }) => _tag === "TurnEnded");
+  const end = reports[place];
+  if (end?._tag !== "TurnEnded" || !idle || (messages.firstUnread && !isStopped)) {
+    return reports;
+  }
+  // Claude Code takes a message handed in just after it completed its work, too (#48).
+  if (end.reason !== "completed") {
+    messages.closeTurn(turnNumber);
+  }
+  return [...reports.slice(0, place), ...messages.takeBackUnread(), ...reports.slice(place)];
 };

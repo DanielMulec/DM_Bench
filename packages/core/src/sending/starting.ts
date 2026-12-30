@@ -103,7 +103,6 @@ const recordTurn = (
       pendingModeRequest: null,
       first: null,
       sentInto: [],
-      movesOn: false,
     }),
   );
 
@@ -257,7 +256,6 @@ const handOverOnce = Effect.fnUntraced(function* (
     overtook: false,
     first: { ...first, owed: owedAnew(first.owed), moved: true },
     sentInto: taken,
-    movesOn: false,
   });
   const owed = messagesOf(stream.turn);
   yield* turn.started.movesOn(oweHandOversAnew(state, sessionId, owed));

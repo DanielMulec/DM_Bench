@@ -9,7 +9,7 @@ import type { TurnMessage, TurnStart } from "../harness-contract.ts";
  */
 export interface OwedMessage {
   readonly message: TurnMessage;
-  /** Done once the Host's answer to the message's Client Request is out. */
+  /** `Message.answered` of the request that saved it. */
   readonly answered: Deferred.Deferred<void>;
   readonly go: Deferred.Deferred<void>;
   readonly left: Deferred.Deferred<void>;
@@ -26,18 +26,19 @@ export interface FirstMessage {
   readonly moved: boolean;
 }
 
-export const owedMessage = (message: TurnMessage): OwedMessage => ({
+export const owedMessage = (
+  message: TurnMessage,
+  answered: Deferred.Deferred<void>,
+): OwedMessage => ({
   message,
-  answered: Deferred.makeUnsafe(),
+  answered,
   go: Deferred.makeUnsafe(),
   left: Deferred.makeUnsafe(),
 });
 
 /** The same message, to be handed over anew, to another stream. */
-export const owedAnew = ({ answered, message }: OwedMessage): OwedMessage => ({
-  ...owedMessage(message),
-  answered,
-});
+export const owedAnew = ({ answered, message }: OwedMessage): OwedMessage =>
+  owedMessage(message, answered);
 
 /** Has the list of owed work go on past messages the Harness Adapter has, or is not to get. */
 export const leaveTheList = (owed: ReadonlyArray<OwedMessage>): void => {

@@ -1,3 +1,5 @@
+import type { Deferred } from "effect";
+
 import type { ItemWrite } from "../session-records/changes.ts";
 import { UserMessage } from "../shapes.ts";
 import type { SessionId, SessionItemId, TurnId } from "../shapes.ts";
@@ -15,11 +17,16 @@ export interface Message {
   readonly itemId: SessionItemId;
   readonly text: string;
   readonly images?: ReadonlyArray<string> | undefined;
+  /**
+   * Done once the Host's answer to the one request that sends it is out, or nobody waits for that
+   * answer any more. Its hand-over waits for this, whatever another request under its id is told.
+   */
+  readonly answered: Deferred.Deferred<void>;
 }
 
 /** A message with its images as read, as it is saved into the Turn and as it is handed over. */
 export const savedAndOwed = (
-  { itemId: id, text }: Message,
+  { answered, itemId: id, text }: Message,
   images: ReadonlyArray<ImageOfMessage>,
   turnId: TurnId,
 ): { readonly saved: ItemWrite; readonly owed: OwedMessage } => ({
@@ -31,5 +38,5 @@ export const savedAndOwed = (
     subagent: null,
     content: new UserMessage({ text, sentBy: windowAccess, images: storedOf(images) }),
   },
-  owed: owedMessage({ id, text, images: handedOf(images) }),
+  owed: owedMessage({ id, text, images: handedOf(images) }, answered),
 });

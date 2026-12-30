@@ -23,16 +23,23 @@ export const handingOver = (
       Effect.gen(function* () {
         // A Turn that moved to a new stream since the list was read owes its messages anew, the
         // first of them first: one let go out of that order would wait for the first for good (#101).
-        const isNext = owedWork.isNext(sessionId, kind.owes({ message }));
-        const owed = yield* state.taking.withPermit(
-          Effect.map(isNext, (next) => (next ? state.owedMessages.get(message) : undefined)),
+        // That can be while its answer is waited for, so it is looked at again as it is let go.
+        const owedNext = Effect.map(owedWork.isNext(sessionId, kind.owes({ message })), (next) =>
+          next ? state.owedMessages.get(message) : undefined,
         );
+        const owed = yield* state.taking.withPermit(owedNext);
         if (owed === undefined) {
           return;
         }
-        yield* Deferred.await(owed.answered);
-        yield* Deferred.succeed(owed.go, undefined);
-        yield* Deferred.await(owed.left);
+        yield* Effect.raceFirst(Deferred.await(owed.answered), Deferred.await(owed.left));
+        const letGo = yield* state.taking.withPermit(
+          Effect.flatMap(owedNext, (now) =>
+            now === owed ? Deferred.succeed(owed.go, undefined) : Effect.succeed(false),
+          ),
+        );
+        if (letGo) {
+          yield* Deferred.await(owed.left);
+        }
         if (state.owedMessages.get(message) === owed) {
           state.owedMessages.delete(message);
         }
@@ -78,12 +85,3 @@ export const handOverNext = (
     }),
     state.owedWork.wake(sessionId),
   );
-
-/** Lets a message's hand-over go once the answer to its Client Request is out. */
-export const answerIsOut = (state: SendingState, message: SessionItemId) =>
-  Effect.sync(() => {
-    const owed = state.owedMessages.get(message);
-    if (owed !== undefined) {
-      Deferred.doneUnsafe(owed.answered, Effect.void);
-    }
-  });

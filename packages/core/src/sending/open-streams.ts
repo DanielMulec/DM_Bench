@@ -235,7 +235,10 @@ export const runStream = (
           ),
         sentInto: (turn, { message }) =>
           Effect.uninterruptible(
-            Effect.andThen(savedWithItsEnd(turn, turn.started.neverRead(message.id)), endIfOver),
+            Effect.andThen(
+              savedWithItsEnd(turn, turn.started.neverRead(message.id, false)),
+              endIfOver,
+            ),
           ),
       },
       afterTheLast,
@@ -258,7 +261,6 @@ export const runStream = (
         return passedOver(report);
       }
       if (movesOnAfter(stream, report)) {
-        turn.movesOn = true;
         return Effect.logInfo("The Turn's first message was never read; a new stream takes it.");
       }
       return saveTaken(report, turn, turn.started.take(report));

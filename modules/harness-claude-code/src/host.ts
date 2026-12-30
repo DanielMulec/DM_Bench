@@ -133,7 +133,6 @@ const reportsOf = (
           Effect.forever,
           Effect.forkScoped,
         );
-        let withheld: number | null = null;
         const messages = new HandedMessages(start.message.id, prompt);
         const settled = (reports: ReadonlyArray<HarnessReport>) =>
           unreadBeforeTheEnd(reports, messages, translation);
@@ -191,14 +190,14 @@ const reportsOf = (
                   messages.handIn(next.message.id, () => prompt.handIn(next.message));
                   return Effect.void;
                 case "givenUp":
-                  withheld = turn;
+                  messages.closeTurn(turn);
                   report([
                     ...messages.withheld(next.message.id),
                     ...translation.givenUp(turn, { words: then.words }),
                   ]);
                   return timeTheWaitBegun;
                 case "withheld":
-                  withheld = turn;
+                  messages.closeTurn(turn);
                   report(messages.withheld(next.message.id));
                   return Effect.void;
                 case "queryOver":
@@ -209,11 +208,13 @@ const reportsOf = (
         };
         const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
           const { id } = sent.message;
-          translation.handedIn(id);
-          messages.sentInto(id);
           const turn = translation.turnNumber;
+          messages.sentInto(id);
+          if (!messages.isClosed(turn)) {
+            translation.handedIn(id);
+          }
           return Effect.sync(() => {
-            if (withheld === turn) {
+            if (messages.isClosed(turn)) {
               report(messages.withheld(id));
             } else {
               messages.handIn(id, () => prompt.handIn(sent.message));

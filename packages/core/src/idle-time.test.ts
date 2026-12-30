@@ -166,7 +166,6 @@ const countedTurn = () => {
     pendingModeRequest: null,
     first: null,
     sentInto: [],
-    movesOn: false,
   };
   return { counted, ended, turn };
 };

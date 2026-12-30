@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Layer, Semaphore } from "effect";
+import { Deferred, Effect, Layer, Queue, Semaphore } from "effect";
 import { join } from "node:path";
 
 import { Database } from "../database/database.ts";
@@ -11,74 +11,146 @@ import { inDatabase, newMessageId } from "../test-support/client-requests.ts";
 import { startedSession } from "../test-support/host-services.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
 import { handingOver } from "./hand-over.ts";
-import { owedAnew, owedMessage } from "./owed-message.ts";
+import { leaveTheList, owedAnew, owedMessage } from "./owed-message.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendingState } from "./state.ts";
 
-const steps = Effect.forEach(Array.from({ length: 2000 }), () => Effect.yieldNow, {
-  discard: true,
-});
-
-const answered = () => {
-  const owed = owedMessage({ id: newMessageId(), text: "Hello.", images: [] });
-  Deferred.doneUnsafe(owed.answered, Effect.void);
-  return owed;
+/** A message whose answer is held until `answerOut` is run. */
+const sent = () => {
+  const isOut = Deferred.makeUnsafe<void>();
+  return {
+    owed: owedMessage({ id: newMessageId(), text: "Hello.", images: [] }, isOut),
+    answerOut: Deferred.succeed(isOut, undefined),
+  };
 };
 
+const owedIn = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) => db.prepare("SELECT piece FROM owed_work").all().length);
+
 const letGo = (owed: ReadonlyArray<OwedMessage>) => owed.map(({ go }) => Deferred.isDoneUnsafe(go));
+
+/**
+ * The list of a Session's hand-overs with its worker. `begun` gets each piece the worker begins with,
+ * and `looked` something each time it looks, under the permit of `taking`, what heads the list.
+ */
+const handOvers = Effect.gen(function* () {
+  const dataFolder = yield* throwawayDataFolder;
+  const services = yield* Layer.build(
+    OwedWork.layer([]).pipe(
+      Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(Receipts.layer),
+      Layer.provideMerge(Database.layer(join(dataFolder, databaseFileName), coreMigrations)),
+    ),
+  );
+  return yield* Effect.gen(function* () {
+    const owedWork = yield* OwedWork;
+    const sessionId = yield* startedSession;
+    const taking = yield* Semaphore.make(1);
+    const begun = yield* Queue.unbounded<string>();
+    const looked = yield* Queue.unbounded<void>();
+    const owedMessages: SendingState["owedMessages"] = new Map();
+    const kind = handingOver(
+      { owedMessages, taking },
+      {
+        ...owedWork,
+        isNext: (session, piece) =>
+          Effect.tap(owedWork.isNext(session, piece), () => Queue.offer(looked, undefined)),
+      },
+    );
+    yield* owedWork.add({
+      ...kind,
+      carryOut: (session, saved) =>
+        Effect.andThen(Queue.offer(begun, saved), kind.carryOut(session, saved)),
+    });
+    const pieceOf = ({ message }: OwedMessage) => kind.owes({ message: message.id });
+    return {
+      begun: Queue.take(begun),
+      looked: Queue.take(looked),
+      owe: (owed: OwedMessage) =>
+        Effect.gen(function* () {
+          owedMessages.set(owed.message.id, owed);
+          yield* owedWork.owe(sessionId, pieceOf(owed));
+          yield* owedWork.wake(sessionId);
+        }),
+      /** As a Turn that goes on on a new stream does, under the permit of `taking`. */
+      oweAnew: (again: ReadonlyArray<OwedMessage>, before: ReadonlyArray<OwedMessage>) =>
+        Effect.gen(function* () {
+          for (const owed of again) {
+            yield* owedWork.oweAnew(sessionId, pieceOf(owed));
+            owedMessages.set(owed.message.id, owed);
+          }
+          leaveTheList(before);
+        }),
+      owedMessages,
+      pieceOf: (owed: OwedMessage) => pieceOf(owed).saved,
+      taking,
+      untilNothingIsOwed: Effect.gen(function* () {
+        for (let asked = 0; owedIn(dataFolder) > 0; asked += 1) {
+          if (asked === 10_000) {
+            return assert.fail("The list still holds a hand-over.");
+          }
+          yield* Effect.yieldNow;
+        }
+      }),
+    };
+  }).pipe(Effect.provideContext(services));
+});
 
 describe("the hand-overs of a Session's messages", () => {
   it.effect(
     "are owed anew in their order also where the list had begun with the second of them, which then waits for the first",
     () =>
       Effect.gen(function* () {
-        const dataFolder = yield* throwawayDataFolder;
-        const services = yield* Layer.build(
-          OwedWork.layer([]).pipe(
-            Layer.provideMerge(Projects.layer),
-            Layer.provideMerge(Receipts.layer),
-            Layer.provideMerge(Database.layer(join(dataFolder, databaseFileName), coreMigrations)),
-          ),
+        const { begun, oweAnew, owe, owedMessages, pieceOf, taking, untilNothingIsOwed } =
+          yield* handOvers;
+        const [first, second] = [sent(), sent()];
+        yield* Effect.all([first.answerOut, second.answerOut]);
+        const again = [owedAnew(first.owed), owedAnew(second.owed)] as const;
+
+        const begunFirst = yield* taking.withPermit(
+          Effect.gen(function* () {
+            yield* owe(second.owed);
+            const saved = yield* begun;
+            yield* oweAnew(again, [second.owed]);
+            return saved;
+          }),
         );
-        yield* Effect.gen(function* () {
-          const owedWork = yield* OwedWork;
-          const sessionId = yield* startedSession;
-          const taking = yield* Semaphore.make(1);
-          const owedMessages: SendingState["owedMessages"] = new Map();
-          const kind = handingOver({ owedMessages, taking }, owedWork);
-          yield* owedWork.add(kind);
-          const [first, second] = [answered(), answered()];
-          const pieceOf = ({ message }: OwedMessage) => kind.owes({ message: message.id });
-          const again = [owedAnew(first), owedAnew(second)] as const;
+        yield* Deferred.await(again[0].go);
+        const atFirst = letGo(again);
+        leaveTheList([again[0]]);
+        yield* Deferred.await(again[1].go);
+        leaveTheList([again[1]]);
+        yield* untilNothingIsOwed;
 
-          yield* taking.withPermit(
-            Effect.gen(function* () {
-              owedMessages.set(second.message.id, second);
-              yield* owedWork.owe(sessionId, pieceOf(second));
-              yield* owedWork.wake(sessionId);
-              yield* steps;
-              for (const owed of again) {
-                yield* owedWork.oweAnew(sessionId, pieceOf(owed));
-                owedMessages.set(owed.message.id, owed);
-              }
-            }),
-          );
-          yield* steps;
-          const atFirst = letGo(again);
-          yield* Deferred.succeed(again[0].left, undefined);
-          yield* steps;
-          const afterTheFirst = letGo(again);
-          yield* Deferred.succeed(again[1].left, undefined);
-          yield* steps;
+        assert.strictEqual(begunFirst, pieceOf(second.owed));
+        assert.deepStrictEqual(atFirst, [true, false]);
+        assert.isFalse(Deferred.isDoneUnsafe(second.owed.go));
+        assert.strictEqual(owedMessages.size, 0);
+      }),
+  );
 
-          assert.deepStrictEqual(atFirst, [true, false]);
-          assert.deepStrictEqual(afterTheFirst, [true, true]);
-          assert.deepStrictEqual(
-            inDatabase(dataFolder, (db) => db.prepare("SELECT piece FROM owed_work").all()),
-            [],
-          );
-          assert.strictEqual(owedMessages.size, 0);
-        }).pipe(Effect.provideContext(services));
+  it.effect(
+    "are owed anew in their order also while the list waits for the answer to the second of them, which the first does not wait for",
+    () =>
+      Effect.gen(function* () {
+        const { looked, oweAnew, owe, taking, untilNothingIsOwed } = yield* handOvers;
+        const [first, second] = [sent(), sent()];
+        yield* first.answerOut;
+        const again = [owedAnew(first.owed), owedAnew(second.owed)] as const;
+
+        yield* owe(second.owed);
+        yield* looked;
+        yield* taking.withPermit(oweAnew(again, [second.owed]));
+        yield* Deferred.await(again[0].go);
+        const atFirst = letGo([...again, second.owed]);
+        leaveTheList([again[0]]);
+        yield* second.answerOut;
+        yield* Deferred.await(again[1].go);
+        leaveTheList([again[1]]);
+        yield* untilNothingIsOwed;
+
+        assert.deepStrictEqual(atFirst, [true, false, false]);
+        assert.isFalse(Deferred.isDoneUnsafe(second.owed.go));
       }),
   );
 });

@@ -114,16 +114,18 @@ export interface StartedTurn {
   readonly handing: (message: SessionItemId) => Effect.Effect<boolean>;
   /**
    * Saves that the Harness never read a message, also after the Turn's end, which it leaves as it
-   * is. Where it was the last to hold a completed end up, the Turn ends.
+   * is. Where it was the last to hold a completed end up, the Turn ends, unless its stream ends
+   * with it: that stream's own end then decides, which can be a failure (`afterTheHarness`).
    */
-  readonly neverRead: (message: SessionItemId) => Effect.Effect<void>;
+  readonly neverRead: (message: SessionItemId, streamEnds: boolean) => Effect.Effect<void>;
   /** Whether a message of the Turn provably never reached the Harness. */
   readonly neverHanded: (message: SessionItemId) => boolean;
   /** Whether the Harness Adapter reported a message never read, and it was not handed over since. */
   readonly reportedNeverRead: (message: SessionItemId) => boolean;
   /**
    * Notes that the Turn goes on on a new stream: its messages never handed over are owed again, and
-   * those sent into it that were possibly handed over close, and are saved with `keep`.
+   * those sent into it that were possibly handed over close, and are saved with `keep`. A completed
+   * end it held up was of the stream before, and no longer counts.
    */
   readonly movesOn: (keep: Effect.Effect<void>) => Effect.Effect<void>;
   /**

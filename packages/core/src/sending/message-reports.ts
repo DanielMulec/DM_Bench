@@ -39,13 +39,16 @@ export const takingMessageReports =
         return Effect.andThen(turn.started.take(report), whileTaking(stamp));
       }
       stream.endsUnread ||= report.streamEnds;
-      const noted = turn.started.neverRead(report.id);
+      const noted = turn.started.neverRead(report.id, report.streamEnds);
       return turn === stream.turn ? savedWithItsEnd(turn, noted) : whileTaking(noted);
     });
 
 // Neither app restarts a stream that goes on because the Harness dropped a message, and a new stream
 // would meet a stop reason again, such as a Harness that is missing (#101).
-/** Whether a new stream takes the Turn over in place of the end reported. */
+/**
+ * Whether a new stream takes the Turn over in place of the end reported, once this one has ended:
+ * until then it can tell what became of earlier messages, and how its Background Tasks closed.
+ */
 export const movesOnAfter = (stream: StreamState, report: HarnessReport): boolean => {
   const { first, started, stopping } = stream.turn;
   return (

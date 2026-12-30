@@ -2,7 +2,7 @@ import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
+import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
 import { assert } from "@effect/vitest";
@@ -32,17 +32,21 @@ export const throwawayDataFolder = Effect.acquireRelease(
   (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true })),
 );
 
-/** A Host on `sdk`, and on Claude Code's folders and reads of its files as `claudeCode` names them. */
+/**
+ * A Host on `sdk`, and on Claude Code's folders and reads of its files as `claudeCode` names them, with
+ * the Harness Adapter as `change` makes it.
+ */
 export const hostOn = (
   dataFolder: string,
   sdk: AgentSdk,
   claudeCode: Omit<ClaudeCodeOptions, "sdk"> = {},
+  change: (module: HostModule) => HostModule = (module) => module,
 ) =>
   startHost({
     dataFolder,
     port: 0,
     access,
-    modules: [withoutTrust(claudeCodeAdapter({ ...claudeCode, sdk }))],
+    modules: [change(withoutTrust(claudeCodeAdapter({ ...claudeCode, sdk })))],
   });
 
 export const connect = (host: RunningHost) =>

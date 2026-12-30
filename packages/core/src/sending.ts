@@ -30,7 +30,6 @@ import type {
   RequestIdUsed,
   SendRefused,
   SessionId,
-  SessionItemId,
   SessionNotFound,
   SettingsRefused,
 } from "./shapes.ts";
@@ -45,7 +44,7 @@ import type {
   SessionRequest,
 } from "./sending/client-requests.ts";
 import { deleteSession } from "./sending/deleting.ts";
-import { answerIsOut, handingOver, handOverNext, oweHandOver } from "./sending/hand-over.ts";
+import { handingOver, handOverNext, oweHandOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
 import { askTheStream, nextTurnOf } from "./sending/next-turn.ts";
 import type { Asked } from "./sending/next-turn.ts";
@@ -82,15 +81,10 @@ export class Sending extends Context.Service<
   {
     /**
      * Saves the message after those sent to its Session before it, its images kept until then, with
-     * the hand-over the Host owes, which follows also when its Client goes away. A refused one is
-     * not saved, whatever its `SendRefusal`. Its own id is the request's, from its arrival on.
+     * the hand-over the Host owes, which follows once it is `answered`. A refused one is not saved,
+     * whatever its `SendRefusal`. Its own id is the request's, from its arrival on.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
-    /**
-     * Lets the hand-over of a message go, which waits for this from its save on: the Host's answer
-     * to its request is out, or nobody waits for one any more.
-     */
-    readonly answerIsOut: (message: SessionItemId) => Effect.Effect<void>;
     /**
      * Stops the Session's running Turn, also one that is still starting. As it ends, the Session's
      * open Background Tasks close as interrupted, and its stream ends, held or not. When no Turn
@@ -412,7 +406,6 @@ export class Sending extends Context.Service<
 
       return Sending.of({
         send,
-        answerIsOut: (message) => answerIsOut(state, message),
         stop: (asked) => stopTurn(state, asked),
         stopTask: (asked) => stopTask(state, asked),
         stopAllTasks: (asked) => stopAllTasks(state, asked),

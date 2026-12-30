@@ -17,17 +17,35 @@ import { Snapshots } from "../snapshots.ts";
 import { StoredImages } from "../stored-images.ts";
 import { newRequestId } from "./client-requests.ts";
 
+/** What a test puts around two of the Host's services, as to hold a step of one. */
+interface Around {
+  readonly receipts?: (receipts: Receipts["Service"]) => Receipts["Service"];
+  readonly records?: (records: SessionRecords["Service"]) => SessionRecords["Service"];
+}
+
+const asItIs = <A>(service: A): A => service;
+
 /** Sending and what it stands on, as the Host builds them, with no connection before them. */
-export const servicesOn = (adapter: HarnessAdapter, dataFolder: string) =>
+export const servicesOn = (
+  adapter: HarnessAdapter,
+  dataFolder: string,
+  { receipts = asItIs, records = asItIs }: Around = {},
+) =>
   Sending.layer.pipe(
     Layer.provideMerge(BenchSettingsStore.layer),
     Layer.provideMerge(Snapshots.layer(dataFolder)),
     Layer.provideMerge(StoredImages.layer(dataFolder)),
     Layer.provideMerge(Settings.layer),
-    Layer.provideMerge(SessionRecords.layer),
+    Layer.provideMerge(
+      Layer.effect(SessionRecords, Effect.map(SessionRecords, records)).pipe(
+        Layer.provide(SessionRecords.layer),
+      ),
+    ),
     Layer.provideMerge(OwedWork.layer([])),
     Layer.provideMerge(Projects.layer),
-    Layer.provideMerge(Receipts.layer),
+    Layer.provideMerge(
+      Layer.effect(Receipts, Effect.map(Receipts, receipts)).pipe(Layer.provide(Receipts.layer)),
+    ),
     Layer.provideMerge(Database.layer(join(dataFolder, databaseFileName), coreMigrations)),
     Layer.provideMerge(
       Layer.succeed(HarnessSlot)(Option.some({ id: "warm", adapter, readyWait: () => null })),

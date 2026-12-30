@@ -26,14 +26,19 @@ export class UntakenMessages {
   readonly #holding = new Set<string>();
   readonly #ofEndedTurns = new Set<string>();
   readonly #started = new Set<string>();
+  // A late result can name a message taken long before, so the Turn of each is kept (#101).
+  readonly #turnOf = new Map<string, number>();
+  #turn = 0;
   #endWaits = false;
 
   /** `first` is the message the stream opens with, which no earlier turn's result can precede. */
   constructor(first: string) {
     this.#first = first;
+    this.#turnOf.set(first, this.#turn);
   }
 
   turnOver(): void {
+    this.#turn += 1;
     for (const id of [...(this.#first === null ? [] : [this.#first]), ...this.#holding]) {
       this.#ofEndedTurns.add(id);
     }
@@ -45,11 +50,22 @@ export class UntakenMessages {
   /** Notes the message of a next Turn, handed in on the open stream. */
   startsATurn(id: string): void {
     this.#first = id;
-    this.#holding.add(id);
+    this.sentIntoTheTurn(id);
   }
 
   sentIntoTheTurn(id: string): void {
     this.#holding.add(id);
+    this.#turnOf.set(id, this.#turn);
+  }
+
+  /** Whether the messages a result is tied to are, each of them, of a Turn that has ended. */
+  areOfEndedTurns(ids: ReadonlyArray<string>): boolean {
+    return ids.length > 0 && ids.every((id) => (this.#turnOf.get(id) ?? this.#turn) < this.#turn);
+  }
+
+  /** Whether Claude Code has told nothing yet of the message the running Turn started with. */
+  get firstIsUntaken(): boolean {
+    return this.#first !== null;
   }
 
   /** Notes that Claude Code took a message; whether it was one of them. */
@@ -59,6 +75,10 @@ export class UntakenMessages {
       this.#endWaits = false;
     }
     return ofTheTurn || this.#ofEndedTurns.delete(id);
+  }
+
+  #isUnresolved(id: string): boolean {
+    return id === this.#first || this.#holding.has(id) || this.#ofEndedTurns.has(id);
   }
 
   #remove(id: string): boolean {
@@ -92,7 +112,9 @@ export class UntakenMessages {
     }
     const { command_uuid: id, state } = note;
     if (state === "started") {
-      this.#started.add(id);
+      if (this.#isUnresolved(id)) {
+        this.#started.add(id);
+      }
       return undefined;
     }
     if (this.#started.has(id)) {

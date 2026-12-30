@@ -37,8 +37,6 @@ export interface StreamTurn {
   first: FirstMessage | null;
   /** The user's messages sent into it, in their order. */
   sentInto: ReadonlyArray<OwedMessage>;
-  /** Whether it goes on on a new stream, as its first message was never read; this one then ends. */
-  movesOn: boolean;
 }
 
 /** The messages of the user's in a Turn, in the order they were sent. */
@@ -67,6 +65,11 @@ type StreamPhase = "open" | "ending" | "ended";
  */
 export interface StreamState extends StreamTasks {
   readonly inputs: Queue.Queue<StreamInput>;
+  /**
+   * The inputs its Harness Adapter has been given, from which the adapter takes its next one: a
+   * message is put here in the step that saves its first mark.
+   */
+  readonly given: Queue.Queue<StreamInput>;
   /** Asks its Harness Adapter whether it takes the next Turn, set once the adapter opened it. */
   takesTurn: HarnessStream["takesTurn"] | undefined;
   /** The Turn that runs on it or ran on it last, which `giveTurn` alone replaces. */
@@ -134,9 +137,7 @@ export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
 
 /** Whether the stream has nothing more to run. */
 export const isOver = (stream: StreamState): boolean =>
-  stream.turn.movesOn ||
-  stream.turn.started.cutByHost() ||
-  (!turnRuns(stream) && stream.phase !== "open");
+  stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
 
 /**
  * Whether the stream may take the Session's next Turn, as its Harness Adapter is then asked: it is
@@ -149,6 +150,7 @@ export const openForNextTurn = (stream: StreamState): boolean =>
 export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
   return {
     inputs: yield* Queue.unbounded<StreamInput>(),
+    given: yield* Queue.unbounded<StreamInput>(),
     takesTurn: undefined,
     turn,
     turnRunning: Latch.makeUnsafe(true),
