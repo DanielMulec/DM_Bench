@@ -13,6 +13,7 @@ import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -207,6 +208,28 @@ const isRunning = (pid: number): boolean => {
   }
 };
 
+/** Whether the process has ended, its parent having taken note of that (`wait`) or not. */
+const hasEnded = (pid: number): boolean => {
+  const { stdout } = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  const state = stdout.trim();
+  return state === "" || state.startsWith("Z");
+};
+
+/**
+ * Which of the killed processes still run after at most 200 looks. What a killed shell had started
+ * is no child of the Host: it ends on its own time, and `init` takes note of that.
+ */
+const leftRunning = (pids: ReadonlyArray<number>): ReadonlyArray<number> => {
+  let left = pids;
+  for (let looks = 0; looks < 200 && left.length > 0; looks += 1) {
+    left = left.filter((pid) => !hasEnded(pid));
+  }
+  return left;
+};
+
 describe("the login shell's environment", () => {
   it.effect(
     "the Host gives out its address while a capture that never answers still runs, and its stop ends the shell and what the shell started",
@@ -234,10 +257,7 @@ describe("the login shell's environment", () => {
         assert.isNotNull(described.harness);
         assert.lengthOf(running, 2);
         assert.deepStrictEqual(whileAnswering, [true, true]);
-        assert.deepStrictEqual(
-          running.map((pid) => isRunning(pid)),
-          [false, false],
-        );
+        assert.deepStrictEqual(leftRunning(running), []);
       }),
   );
 

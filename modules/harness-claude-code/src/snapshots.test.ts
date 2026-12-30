@@ -116,9 +116,22 @@ const benchRefs = (folder: string) =>
     .split("\n")
     .filter((line) => line.length > 0);
 
+/** Whether a `git` the Host started, itself or a stand-in's script, still runs. */
+const hostRunsGit = (): boolean =>
+  execFileSync("/bin/ps", ["-A", "-o", "ppid=,args="], {
+    encoding: "utf8",
+    timeout: fixtureCommandMillis,
+  })
+    .split("\n")
+    .some((line) => {
+      const [, parent, command = ""] = /^\s*(\d+)\s+(.*)$/u.exec(line) ?? [];
+      return Number(parent) === process.pid && /(?:^|[\s/])git(?:\s|$)/u.test(command);
+    });
+
 /**
- * With the clock standing, so that a capture the real `git` runs is done before the test moves
- * the clock past a first Snapshot's limit.
+ * With the clock standing, so that the Host has what the real `git` wrote before the test moves
+ * the clock past a first Snapshot's limit: a ref is there a moment before the `git` that wrote it
+ * has exited, and only its exit gives the Host the Snapshot.
  */
 const untilRefsAre = Effect.fnUntraced(function* (
   client: HostClient,
@@ -127,12 +140,14 @@ const untilRefsAre = Effect.fnUntraced(function* (
 ) {
   const there = () =>
     count === 0 ? benchRefs(folder).length === 0 : benchRefs(folder).length >= count;
-  for (let asked = 0; !there(); asked += 1) {
+  for (let asked = 0; !there() || hostRunsGit(); asked += 1) {
     if (asked > 100_000) {
       return yield* Effect.die(new Error(`The repository did not come to ${count} refs.`));
     }
     yield* client.DescribeHost();
   }
+  // The Host reads the exit of its `git` before it answers what comes after it.
+  yield* client.DescribeHost();
 });
 
 const heldSdk = Effect.fnUntraced(function* (sdk: AgentSdk) {
