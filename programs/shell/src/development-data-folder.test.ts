@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { developmentDataFolder } from "./development-data-folder.ts";
+import { developmentDataFolder, withLinksFollowed } from "./development-data-folder.ts";
 
 let folder = "";
 let home = "";
@@ -114,15 +114,59 @@ describe("the Data Folder named for a Development Copy", () => {
   });
 });
 
+const followedOnWindows = (path: string, links: Readonly<Record<string, string>> = {}) =>
+  withLinksFollowed(path, win32, (at) => links[at]);
+
+describe("a Windows path with its links followed", () => {
+  it("keeps its drive or share, with either separator", () => {
+    expect(followedOnWindows(String.raw`C:\work\data`)).toBe(String.raw`C:\work\data`);
+    expect(followedOnWindows("C:/work/other/../data")).toBe(String.raw`C:\work\data`);
+    expect(followedOnWindows(String.raw`\\server\share\data`)).toBe(
+      String.raw`\\server\share\data`,
+    );
+  });
+
+  it("goes on from the root an absolute link names, and from the link's folder otherwise", () => {
+    expect(
+      followedOnWindows(String.raw`C:\work\link\data`, {
+        "C:\\work\\link": String.raw`D:\real\folder`,
+      }),
+    ).toBe(String.raw`D:\real\folder\data`);
+    expect(
+      followedOnWindows(String.raw`C:\work\link\..\data`, { "C:\\work\\link": "D:/real/folder" }),
+    ).toBe(String.raw`D:\real\data`);
+    expect(
+      followedOnWindows(String.raw`C:\work\link\data`, { "C:\\work\\link": String.raw`\real` }),
+    ).toBe(String.raw`C:\real\data`);
+    expect(
+      followedOnWindows(String.raw`C:\work\link\data`, { "C:\\work\\link": String.raw`..\real` }),
+    ).toBe(String.raw`C:\real\data`);
+  });
+});
+
 describe.runIf(process.platform === "darwin")(
   "the Data Folder named for a Development Copy on macOS",
   () => {
-    it("is refused when it is the Installed Copy's in another letter case, there or not", () => {
+    it("is refused when it is the Installed Copy's in another letter case, before that is there", () => {
+      expectRefused(join(home, ".DMBENCH"));
+    });
+
+    it("is refused when it is the Installed Copy's in another letter case", ({ skip }) => {
       const named = join(home, ".DMBENCH");
+      mkdirSync(join(home, ".dmbench"));
+      skip(!existsSync(named), "This volume tells letter cases apart.");
 
       expectRefused(named);
-      mkdirSync(join(home, ".dmbench"));
-      expectRefused(named);
+    });
+
+    it("is refused when the Installed Copy's is a link to it in another Unicode form", () => {
+      const composed = join(folder, "caf\u00E9");
+      const decomposed = join(folder, "cafe\u0301");
+      symlinkSync(composed, join(home, ".dmbench"));
+
+      expectRefused(composed);
+      expectRefused(decomposed);
+      expectRefused(join(decomposed, "inside"));
     });
 
     it("is refused when it is the Installed Copy's by its path on the Data volume", () => {

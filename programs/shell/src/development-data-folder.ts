@@ -1,18 +1,32 @@
 import { lstatSync, readlinkSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
+import pathsOfThisSystem, { basename, dirname, isAbsolute } from "node:path";
+import type { PlatformPath } from "node:path";
 
 import { installedDataFolderIn } from "./start-decision.ts";
 
 const mostLinksMacOSFollows = 32;
 
-const withLinksFollowed = (path: string): string => {
-  const { root } = parse(path);
-  const ahead = path.split(sep);
-  let reached = root;
+/**
+ * `path` with each link followed before a `..` after it, also a link to what is not there.
+ * `linkTarget` gives what the link at a path names, or undefined where none is.
+ */
+export const withLinksFollowed = (
+  path: string,
+  paths: PlatformPath,
+  linkTarget: (path: string) => string | undefined,
+): string => {
+  const separator = paths.sep === "\\" ? /[\\/]/u : paths.sep;
+  const split = (from: string) => {
+    const { root } = paths.parse(from);
+    return { root, names: from.slice(root.length).split(separator) };
+  };
+  const { names: ahead, root } = split(path);
+  let reached = paths.resolve(root);
   let links = 0;
   for (let name = ahead.shift(); name !== undefined; name = ahead.shift()) {
-    const next = join(reached, name);
-    if (lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink() !== true) {
+    const next = paths.join(reached, name);
+    const target = linkTarget(next);
+    if (target === undefined) {
       reached = next;
       continue;
     }
@@ -20,25 +34,41 @@ const withLinksFollowed = (path: string): string => {
     if (links > mostLinksMacOSFollows) {
       throw new TypeError(`--data-folder leads through too many links: "${path}".`);
     }
-    const target = readlinkSync(next);
-    ahead.unshift(...target.split(sep));
-    reached = isAbsolute(target) ? root : reached;
+    const linked = split(target);
+    ahead.unshift(...linked.names);
+    reached = paths.resolve(reached, linked.root);
   }
   return reached;
 };
 
-const ignoresCase = process.platform === "darwin" || process.platform === "win32";
-const nameOf = (path: string): string =>
-  ignoresCase ? basename(path).toLowerCase() : basename(path);
+const linkTargetOnDisk = (path: string): string | undefined =>
+  lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true
+    ? readlinkSync(path)
+    : undefined;
 
-const identityOf = (path: string) => statSync(path, { bigint: true, throwIfNoEntry: false });
+const basenameForComparison = (path: string): string => {
+  const name = basename(path);
+  switch (process.platform) {
+    case "darwin":
+      return name.normalize("NFC").toLowerCase();
+    case "win32":
+      return name.toLowerCase();
+    default:
+      return name;
+  }
+};
+
+const statIfPresent = (path: string) => statSync(path, { bigint: true, throwIfNoEntry: false });
 
 const areOneFolderOrWouldBe = (one: string, other: string): boolean => {
-  const [there, otherThere] = [identityOf(one), identityOf(other)];
-  if (there === undefined && otherThere === undefined) {
-    return nameOf(one) === nameOf(other) && areOneFolderOrWouldBe(dirname(one), dirname(other));
+  const [oneStat, otherStat] = [statIfPresent(one), statIfPresent(other)];
+  if (oneStat === undefined && otherStat === undefined) {
+    return (
+      basenameForComparison(one) === basenameForComparison(other) &&
+      areOneFolderOrWouldBe(dirname(one), dirname(other))
+    );
   }
-  return there?.dev === otherThere?.dev && there?.ino === otherThere?.ino;
+  return oneStat?.dev === otherStat?.dev && oneStat?.ino === otherStat?.ino;
 };
 
 const isAtOrIn = (path: string, folder: string): boolean =>
@@ -54,8 +84,13 @@ export const developmentDataFolder = (named: string, home: string): string => {
   if (!isAbsolute(named)) {
     throw new TypeError(`--data-folder names no absolute path: "${named}".`);
   }
-  const dataFolder = withLinksFollowed(named);
-  if (isAtOrIn(dataFolder, withLinksFollowed(installedDataFolderIn(home)))) {
+  const dataFolder = withLinksFollowed(named, pathsOfThisSystem, linkTargetOnDisk);
+  const installed = withLinksFollowed(
+    installedDataFolderIn(home),
+    pathsOfThisSystem,
+    linkTargetOnDisk,
+  );
+  if (isAtOrIn(dataFolder, installed)) {
     throw new TypeError(`--data-folder names the Installed Copy's Data Folder: "${named}".`);
   }
   return dataFolder;

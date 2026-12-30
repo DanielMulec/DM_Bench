@@ -40,8 +40,8 @@ const SKIPPING_COMMANDS: ReadonlyArray<readonly [RegExp, string]> = [
   ],
 ];
 
-// A heredoc's text, a comment, what is quoted, and the value of a commit's option run nothing. A quoted single
-// word elsewhere, such as "0", stays.
+// Left out of the look: a heredoc's text, a comment, a quoted text, and the word after an option of
+// `git commit` or `git merge` that takes a value. A quoted single word elsewhere, such as "0", stays.
 const withoutTexts = (command: string): string =>
   command
     .replace(/\\\n/g, " ")
