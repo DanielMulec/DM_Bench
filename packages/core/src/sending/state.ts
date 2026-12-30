@@ -3,6 +3,7 @@ import type { Fiber, FiberSet, Semaphore } from "effect";
 
 import type { HarnessSlot } from "../harness-slot.ts";
 import type { Projects } from "../projects.ts";
+import type { Receipts } from "../receipts.ts";
 import type { SessionRecords } from "../session-records.ts";
 import type { Settings } from "../settings.ts";
 import type { Snapshots } from "../snapshots.ts";
@@ -13,6 +14,7 @@ import type { OpenStream } from "./stream-state.ts";
 export interface SendingState {
   readonly slot: HarnessSlot["Service"];
   readonly projects: Projects["Service"];
+  readonly receipts: Receipts["Service"];
   readonly records: SessionRecords["Service"];
   readonly settings: Settings["Service"];
   readonly snapshots: Snapshots["Service"];

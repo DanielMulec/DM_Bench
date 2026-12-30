@@ -181,4 +181,10 @@ describe("how long the session view says why a message was not sent", () => {
       stillHolds({ _tag: "NotStopped", why: { _tag: "NotReached", detail: "gone" } }, quiet),
     ).toBe(true);
   });
+
+  it("says that the Host refused a Client Request whose id was used before, with its words", () => {
+    expect(
+      failedRequestText({ _tag: "NotStopped", why: { _tag: "RequestIdUsed", detail: "Used." } }),
+    ).toBe(text("problem.hostRefused", { detail: "Used." }));
+  });
 });

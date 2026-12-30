@@ -103,6 +103,8 @@ const shell: {
   heldMessages: Array<() => void>;
   /** The requests the page sent the Host, by name. */
   requests: Array<string>;
+  /** The Client Requests the page sent, each with the id it carried. */
+  requestIds: Array<{ readonly name: string; readonly id: string }>;
 } = {
   host: undefined,
   picks: [],
@@ -121,6 +123,7 @@ const shell: {
   held: undefined,
   heldMessages: [],
   requests: [],
+  requestIds: [],
 };
 
 /** Hands the page what the Host sent it while held, in its order, and holds no more. */
@@ -168,6 +171,30 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
   }
 };
 
+// What asks for nothing to change, and the one change of which the Host keeps no Receipt.
+const withoutAnId = new Set([
+  "DescribeHost",
+  "OpenList",
+  "OpenSession",
+  "OpenSessionSettings",
+  "OpenBenchSettings",
+  "OpenChangedTurns",
+  "ChangesOfTurn",
+  "ChangeBenchSettings",
+]);
+
+/** The id a Client Request carries, a message's its own; an empty one when it carries none. */
+const idCarriedBy = (name: string, message: object): string => {
+  const payload = "payload" in message ? message.payload : undefined;
+  if (typeof payload !== "object" || payload === null) {
+    return "";
+  }
+  if (name === "SendMessage") {
+    return "itemId" in payload ? String(payload.itemId) : "";
+  }
+  return "requestId" in payload ? String(payload.requestId) : "";
+};
+
 const noteRequests = (sent: string) => {
   for (const message of messagesIn(sent)) {
     if (
@@ -177,7 +204,11 @@ const noteRequests = (sent: string) => {
       message._tag === "Request" &&
       "tag" in message
     ) {
-      shell.requests.push(String(message.tag));
+      const name = String(message.tag);
+      shell.requests.push(name);
+      if (!withoutAnId.has(name)) {
+        shell.requestIds.push({ name, id: idCarriedBy(name, message) });
+      }
     }
   }
 };
@@ -300,6 +331,7 @@ afterEach(async () => {
   shell.held = undefined;
   shell.heldMessages = [];
   shell.requests = [];
+  const requestIds = shell.requestIds.splice(0);
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
   shell.picking = Promise.resolve();
@@ -311,7 +343,11 @@ afterEach(async () => {
     refused: [],
     styleElements: 0,
   });
+  expect(requestIds.filter(({ id }) => !uuid.test(id))).toEqual([]);
+  expect(new Set(requestIds.map(({ id }) => id)).size).toBe(requestIds.length);
 });
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 // A page opened `beside` is a second window of the same Host, which shares its browser storage;
 // it follows the Shell in place of the first one until that loads again.
@@ -565,6 +601,25 @@ describe("the Window", () => {
     expect(projects[0]?.sessions).toHaveLength(2);
     expect(address()).toBe(addressOf(await hostIdOf(host), projects[0]?.sessions[1] ?? ""));
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
+  });
+
+  it("sends each Client Request under an id of its own", async () => {
+    await startHost();
+    const { window } = openWindow();
+    shell.picks = [app];
+    await pickFolderIn(window);
+    await expect.element(openProjectIn(window)).toHaveTextContent("app");
+
+    await messageBoxIn(window).fill(await commands.recordedMessage());
+    await userEvent.keyboard("{Enter}");
+
+    const sent = () => shell.requestIds.map(({ name }) => name);
+    await expect
+      .poll(sent)
+      .toEqual(expect.arrayContaining(["ProjectForFolder", "StartSession", "SendMessage"]));
+    const ids = shell.requestIds.map(({ id }) => id);
+    expect(ids.every((id) => uuid.test(id))).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("files a Session under its Host: an address naming it under another Host opens this Host's latest", async () => {

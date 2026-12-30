@@ -330,4 +330,28 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`ALTER TABLE turns ADD COLUMN permission_mode TEXT`;
     }),
   },
+  /**
+   * `project_id`: as the request named it, also one the Host does not have. `answered`: what the
+   * Client was answered, a success or a refusal, as JSON. `turn_id`: the Turn a stop meant.
+   */
+  {
+    id: 21,
+    name: "receipts",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE receipts (
+          request_id TEXT PRIMARY KEY,
+          session_id TEXT REFERENCES sessions (id),
+          project_id TEXT,
+          kind TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          outcome TEXT NOT NULL CHECK (outcome IN ('accepted', 'refused')),
+          answered TEXT NOT NULL,
+          turn_id TEXT
+        ) STRICT
+      `;
+      yield* sql`CREATE INDEX receipts_by_session ON receipts (session_id)`;
+    }),
+  },
 ];

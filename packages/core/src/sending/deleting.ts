@@ -1,6 +1,8 @@
 import { Effect, Fiber, FiberSet, Option } from "effect";
 
 import type { ImageId, SessionId } from "../shapes.ts";
+import { deleteRequest } from "./client-requests.ts";
+import type { OfSession } from "./client-requests.ts";
 import { keepWhileRunning, stopGrace } from "./open-streams.ts";
 import { endStream, stopOnce } from "./stream-stops.ts";
 import type { OpenStream } from "./stream-state.ts";
@@ -88,9 +90,16 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
     ),
   );
 
-/** Deletes the Session as `Sending.delete` promises. */
-export const deleteSession = (state: SendingState, sessionId: SessionId) =>
+/**
+ * Deletes the Session as `Sending.delete` promises. The request keeps no Receipt, which would go
+ * with the Session: asked again, it joins the delete on its way, begins one the Host's end cut, or
+ * finds no Session.
+ */
+export const deleteSession = (state: SendingState, asked: OfSession) =>
   Effect.flatMap(
-    beginDelete(state, sessionId),
+    Effect.andThen(
+      state.receipts.answered(deleteRequest(asked)),
+      beginDelete(state, asked.sessionId),
+    ),
     Option.match({ onNone: () => Effect.void, onSome: Fiber.join }),
   );

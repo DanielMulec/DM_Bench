@@ -80,9 +80,14 @@ export class Settings extends Context.Service<
     readonly settledNow: (sessionId: SessionId) => Effect.Effect<Option.Option<SettingsOfSession>>;
     /**
      * Saves what the Session is set to, its picks replaced whole, and tells the Clients after
-     * the save, also when the saver is interrupted; a Session that is gone takes nothing.
+     * the save, also when the saver is interrupted; a Session that is gone takes nothing. `keep`
+     * runs in the save's transaction.
      */
-    readonly save: (sessionId: SessionId, settings: SessionSettings) => Effect.Effect<void>;
+    readonly save: (
+      sessionId: SessionId,
+      settings: SessionSettings,
+      keep?: Effect.Effect<void>,
+    ) => Effect.Effect<void>;
     /**
      * What the Session is set to with what is declared, then again after every change of either,
      * until `gone` ends it with "not found"; none is missed or comes twice. Opening it asks the
@@ -214,7 +219,11 @@ export class Settings extends Context.Service<
             ),
         });
 
-      const save = (sessionId: SessionId, settings: SessionSettings) =>
+      const save = (
+        sessionId: SessionId,
+        settings: SessionSettings,
+        keep: Effect.Effect<void> = Effect.void,
+      ) =>
         savesInOrder.withPermit(
           sql
             .withTransaction(
@@ -225,7 +234,7 @@ export class Settings extends Context.Service<
                 (saved) =>
                   saved.length === 0
                     ? Effect.succeed(false)
-                    : Effect.as(writePicks(sessionId, settings.picks), true),
+                    : Effect.as(Effect.andThen(writePicks(sessionId, settings.picks), keep), true),
               ),
             )
             .pipe(

@@ -103,7 +103,7 @@ export const failedRequestText = (failed: FailedRequest): string => {
   if (refusal !== undefined) {
     return refusal;
   }
-  return failed.why._tag === "AccessRefused"
+  return failed.why._tag === "AccessRefused" || failed.why._tag === "RequestIdUsed"
     ? text("problem.hostRefused", { detail: failed.why.detail })
     : text(unreachableTexts[failed._tag]);
 };

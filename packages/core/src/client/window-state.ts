@@ -89,7 +89,7 @@ export const openSession = (state: WindowState): Option.Option<OpenSession> => {
 export type Failure =
   | { readonly _tag: "NoShellChannel" }
   | { readonly _tag: "ShellFailed"; readonly detail: string }
-  | { readonly _tag: "FolderRefused" | "AccessRefused"; readonly message: string }
+  | { readonly _tag: "FolderRefused" | "AccessRefused" | "RequestIdUsed"; readonly message: string }
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "ProjectNotFound" }
   | { readonly _tag: "RpcClientError"; readonly message: string };
@@ -106,6 +106,7 @@ export const problemOf = (failure: Failure): Problem => {
       return { _tag: "RenameRefused", reason: failure.reason };
     case "FolderRefused":
     case "AccessRefused":
+    case "RequestIdUsed":
       return { _tag: "HostRefused", detail: failure.message };
     case "RpcClientError":
       return { _tag: "HostUnreachable", detail: failure.message };

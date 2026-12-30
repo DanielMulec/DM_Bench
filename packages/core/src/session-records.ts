@@ -72,9 +72,13 @@ export class SessionRecords extends Context.Service<
     /**
      * Saves the changes as the Session's next change and tells its subscriptions, and the list
      * when its row changed, also when the saver is interrupted. A user's message and a Turn's end
-     * move the row's last activity. A Session deleted or gone meanwhile takes nothing.
+     * move the row's last activity. `keep` runs in its transaction. A Session gone takes nothing.
      */
-    readonly save: (sessionId: SessionId, changes: Changes) => Effect.Effect<Saved, ItemIdTaken>;
+    readonly save: (
+      sessionId: SessionId,
+      changes: Changes,
+      keep?: Effect.Effect<void>,
+    ) => Effect.Effect<Saved, ItemIdTaken>;
     /**
      * The whole Session as saved, then every later saved change in order, until the Session
      * is deleted, which ends it with "not found". No change falls between the whole Session and
@@ -118,6 +122,15 @@ export class SessionRecords extends Context.Service<
     readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
     /** The number of the Session's newest saved change, 0 while it has none or is gone. */
     readonly newestChangeOf: (sessionId: SessionId) => Effect.Effect<number>;
+    /**
+     * Runs `keep` in one transaction with the check that the Session Item is still open, or not at
+     * all; whether it was open.
+     */
+    readonly whileOpen: (
+      sessionId: SessionId,
+      id: SessionItemId,
+      keep: Effect.Effect<void>,
+    ) => Effect.Effect<boolean>;
     /** The Harness Request of the Session that waits for its answer, if one does. */
     readonly openRequestOf: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionItemId>>;
     /**
@@ -258,6 +271,16 @@ export class SessionRecords extends Context.Service<
           Effect.orDie,
         );
 
+      const whileOpen = (sessionId: SessionId, id: SessionItemId, keep: Effect.Effect<void>) =>
+        Effect.gen(function* () {
+          const [found] = yield* statements.itemsOf({ sessionId, ids: [id] });
+          if (found?.closing !== null) {
+            return false;
+          }
+          yield* keep;
+          return true;
+        }).pipe(sql.withTransaction, Effect.uninterruptible, Effect.orDie);
+
       const turn = (sessionId: SessionId, id: TurnId) =>
         statements.turnsOf({ sessionId, ids: [id] }).pipe(
           Effect.map((rows) => Option.map(Option.fromUndefinedOr(rows[0]), toTurn)),
@@ -301,11 +324,15 @@ export class SessionRecords extends Context.Service<
         return Option.some<Written>({ change, firstTitle: titled });
       });
 
-      const save = (sessionId: SessionId, changes: Changes) =>
+      const save = (
+        sessionId: SessionId,
+        changes: Changes,
+        keep: Effect.Effect<void> = Effect.void,
+      ) =>
         savesInOrder.withPermit(
           projects.savingSession(
             sessionId,
-            sql.withTransaction(write(sessionId, changes)).pipe(
+            sql.withTransaction(Effect.tap(write(sessionId, changes), () => keep)).pipe(
               Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
               Effect.flatMap(
                 Option.match({
@@ -459,6 +486,7 @@ export class SessionRecords extends Context.Service<
         openRequestOf,
         todoListOf,
         item,
+        whileOpen,
         turn,
         closeLeftOpen,
         awaitingSecondSnapshot,

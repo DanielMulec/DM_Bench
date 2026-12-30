@@ -1,4 +1,18 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
+
+/**
+ * The id of a Client Request, a UUID its Client makes with the request: the Host carries out the
+ * requests that carry one id once. A Client that asks again passes the id of the first time, as
+ * leaving it out makes a new one.
+ */
+export const ClientRequestId = Schema.String.check(Schema.isGUID()).pipe(
+  Schema.brand("ClientRequestId"),
+);
+export type ClientRequestId = typeof ClientRequestId.Type;
+
+export const newClientRequestId = Effect.sync(() =>
+  ClientRequestId.make(globalThis.crypto.randomUUID()),
+);
 
 /** The Host's own id, made once for its Data Folder. */
 export const HostId = Schema.String.pipe(Schema.brand("HostId"));

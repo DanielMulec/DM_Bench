@@ -1,11 +1,23 @@
 import { Schema } from "effect";
 import { Count } from "./counts.ts";
-import { ProjectId, SessionId, SessionItemId, TurnId } from "./ids.ts";
+import { ClientRequestId, ProjectId, SessionId, SessionItemId, TurnId } from "./ids.ts";
 
 export class AccessRefused extends Schema.TaggedError<
   AccessRefused,
   { readonly brand: unique symbol }
 >()("AccessRefused", {
+  message: Schema.String,
+}) {}
+
+/**
+ * A Client Request under an id that has a Receipt of another request: nothing was changed. A
+ * message, whose id is its Session Item's, is refused as `itemIdTaken` instead.
+ */
+export class RequestIdUsed extends Schema.TaggedError<
+  RequestIdUsed,
+  { readonly brand: unique symbol }
+>()("RequestIdUsed", {
+  requestId: ClientRequestId,
   message: Schema.String,
 }) {}
 
@@ -26,7 +38,7 @@ export class SessionNotFound extends Schema.TaggedError<
 
 /**
  * Why a message was not taken: `turnRunning` where a Turn takes none, `imageTypeNotTaken` for an
- * image no longer of its type, `permissionModeChanged` into a Turn in another or an unknown mode,
+ * image no longer of its type, `itemIdTaken` for an id used before, `permissionModeChanged` into a Turn in another or an unknown mode,
  * `backgroundTasksRunning` where a task's stream cannot take the Turn, `hostStopping` as it stops.
  */
 export const SendRefusal = Schema.Literals([

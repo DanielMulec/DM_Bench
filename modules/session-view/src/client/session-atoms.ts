@@ -18,9 +18,9 @@ import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import type { AttachedImage } from "./attached-images.ts";
 import type { PendingMessage } from "./shown-session.ts";
 
-/** Why a Client Request did not reach the Host, in the words it was reported in. */
+/** Why a Client Request came to nothing, whatever it asked, in the words it was reported in. */
 export type ConnectionFailure =
-  | { readonly _tag: "AccessRefused"; readonly detail: string }
+  | { readonly _tag: "AccessRefused" | "RequestIdUsed"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
 /**
@@ -79,12 +79,12 @@ export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
 const connectionFailureOf = (failure: {
-  readonly _tag: "AccessRefused" | "RpcClientError";
+  readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
   readonly message: string;
-}): ConnectionFailure =>
-  failure._tag === "AccessRefused"
-    ? { _tag: "AccessRefused", detail: failure.message }
-    : { _tag: "NotReached", detail: failure.message };
+}): ConnectionFailure => ({
+  _tag: failure._tag === "RpcClientError" ? "NotReached" : failure._tag,
+  detail: failure.message,
+});
 
 const notSentOf =
   (openTurn: () => Turn | undefined) =>
@@ -109,7 +109,10 @@ const notSentOf =
 const notAnsweredOf = (
   failure:
     | { readonly _tag: "AnswerRefused"; readonly reason: AnswerRefusal }
-    | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+    | {
+        readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
+        readonly message: string;
+      },
 ): NotAnswered =>
   failure._tag === "AnswerRefused"
     ? { _tag: "Refused", reason: failure.reason }
@@ -118,7 +121,10 @@ const notAnsweredOf = (
 const notChangedOf = (
   failure:
     | { readonly _tag: "SettingsRefused"; readonly reason: SettingsRefusal }
-    | { readonly _tag: "AccessRefused" | "RpcClientError"; readonly message: string },
+    | {
+        readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
+        readonly message: string;
+      },
 ): NotChanged =>
   failure._tag === "SettingsRefused"
     ? { _tag: "Refused", reason: failure.reason }

@@ -204,6 +204,7 @@ export const recordStatements = (sql: Database["Service"]) => {
   });
 
   const removeWhole = Effect.fnUntraced(function* (sessionId: SessionId) {
+    yield* sql`DELETE FROM receipts WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM session_items WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM turns WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM harness_conversations WHERE session_id = ${sessionId}`;

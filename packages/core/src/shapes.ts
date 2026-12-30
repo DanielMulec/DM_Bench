@@ -2,7 +2,14 @@ import { Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 import { ChangedTurns } from "./shapes/changed-turns.ts";
 import { HostDescription } from "./shapes/harness-description.ts";
-import { ProjectId, SessionId, SessionItemId, TurnId } from "./shapes/ids.ts";
+import {
+  ClientRequestId,
+  newClientRequestId,
+  ProjectId,
+  SessionId,
+  SessionItemId,
+  TurnId,
+} from "./shapes/ids.ts";
 import { ListUpdate, SessionRow } from "./shapes/list.ts";
 import {
   AccessRefused,
@@ -10,6 +17,7 @@ import {
   FolderRefused,
   ProjectNotFound,
   RenameRefused,
+  RequestIdUsed,
   SendRefused,
   SessionNotFound,
   SettingsRefused,
@@ -50,7 +58,14 @@ export {
   HarnessDescription,
   HostDescription,
 } from "./shapes/harness-description.ts";
-export { HostId, ProjectId, SessionId, SessionItemId, TurnId } from "./shapes/ids.ts";
+export {
+  ClientRequestId,
+  HostId,
+  ProjectId,
+  SessionId,
+  SessionItemId,
+  TurnId,
+} from "./shapes/ids.ts";
 export {
   ImageId,
   isImageId,
@@ -96,6 +111,7 @@ export {
 export type { ListChange } from "./shapes/list.ts";
 export {
   AccessRefused,
+  RequestIdUsed,
   FolderRefused,
   SessionNotFound,
   SendRefusal,
@@ -172,7 +188,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 37;
+export const connectionVersion = 38;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -204,6 +220,13 @@ export class Access extends RpcMiddleware.Service<Access>()("dm-bench/core/Acces
   requiredForClient: true,
 }) {}
 
+const requestId = ClientRequestId.pipe(Schema.withConstructorDefault(newClientRequestId));
+
+/**
+ * What a Client asks of the Host. A Client Request, which changes something, carries an id its
+ * Client made: `requestId`, or a message's own. Its Receipt answers the same request again as the
+ * first time. `ChangeBenchSettings` alone has none.
+ */
 export const HostRpcs = RpcGroup.make(
   Rpc.make("DescribeHost", { success: HostDescription }),
   /**
@@ -216,14 +239,14 @@ export const HostRpcs = RpcGroup.make(
    * folder is no Project yet. A relative path is refused.
    */
   Rpc.make("ProjectForFolder", {
-    payload: { folder: Schema.String },
+    payload: { requestId, folder: Schema.String },
     success: Project,
-    error: FolderRefused,
+    error: Schema.Union([FolderRefused, RequestIdUsed]),
   }),
   Rpc.make("StartSession", {
-    payload: { projectId: ProjectId },
+    payload: { requestId, projectId: ProjectId },
     success: SessionRow,
-    error: ProjectNotFound,
+    error: Schema.Union([ProjectNotFound, RequestIdUsed]),
   }),
   /**
    * The whole Session as saved, then every later saved change in order; it ends with "not
@@ -251,24 +274,34 @@ export const HostRpcs = RpcGroup.make(
   }),
   /**
    * Stops the Session's running Turn, which ends as interrupted, and leaves its Background Tasks
-   * running; when no Turn runs, it does nothing.
+   * running; when no Turn runs, it does nothing. It means the Turn that runs as it is first
+   * carried out: asked again, it stops no later one.
    */
-  Rpc.make("StopTurn", { payload: { sessionId: SessionId } }),
+  Rpc.make("StopTurn", { payload: { requestId, sessionId: SessionId }, error: RequestIdUsed }),
   /**
    * Stops one open Background Task of the Session, named by its Session Item, which closes as
    * interrupted once the Harness has stopped it; the running Turn and the other tasks go on.
    * When the task is not open, or its stop was handed over before, it does nothing.
    */
-  Rpc.make("StopBackgroundTask", { payload: { sessionId: SessionId, itemId: SessionItemId } }),
+  Rpc.make("StopBackgroundTask", {
+    payload: { requestId, sessionId: SessionId, itemId: SessionItemId },
+    error: RequestIdUsed,
+  }),
   /**
    * Stops every open Background Task of the Session, handing the Harness one stop for each, one
    * after another; the running Turn goes on. When none is open, it does nothing.
    */
-  Rpc.make("StopAllBackgroundTasks", { payload: { sessionId: SessionId } }),
-  /** Answers a Harness Request of the Session, which the Turn that waits on it takes. */
+  Rpc.make("StopAllBackgroundTasks", {
+    payload: { requestId, sessionId: SessionId },
+    error: RequestIdUsed,
+  }),
+  /**
+   * Answers a Harness Request of the Session, which the Turn that waits on it takes. The answer it
+   * was given already succeeds again, under any id, and is not handed over again.
+   */
   Rpc.make("AnswerRequest", {
-    payload: { sessionId: SessionId, itemId: SessionItemId, answer: RequestAnswer },
-    error: AnswerRefused,
+    payload: { requestId, sessionId: SessionId, itemId: SessionItemId, answer: RequestAnswer },
+    error: Schema.Union([AnswerRefused, RequestIdUsed]),
   }),
   /**
    * What the Session is set to, with what the Harness Adapter declares, then again whenever
@@ -285,26 +318,26 @@ export const HostRpcs = RpcGroup.make(
    * a Turn runs, which goes on with what it started with.
    */
   Rpc.make("ChangeSessionSettings", {
-    payload: { sessionId: SessionId, ...SettingsChange.fields },
-    error: SettingsRefused,
+    payload: { requestId, sessionId: SessionId, ...SettingsChange.fields },
+    error: Schema.Union([SettingsRefused, RequestIdUsed]),
   }),
   /**
    * Gives the Session the title the user set, with its whitespace collapsed and cut at 200
    * characters, also while a Turn runs; no title the Host makes replaces it. The list tells
-   * the row. No Receipt is kept.
+   * the row.
    */
   Rpc.make("RenameSession", {
-    payload: { sessionId: SessionId, title: Schema.String },
-    error: RenameRefused,
+    payload: { requestId, sessionId: SessionId, title: Schema.String },
+    error: Schema.Union([RenameRefused, RequestIdUsed]),
   }),
   /**
    * Tells the Host that the user sees the Session now, with the newest Turn that ended on its
    * row, or none. The Host keeps it as when the Session was last seen, by its own clock, unless
-   * a newer Turn has ended meanwhile. It keeps no Receipt: telling it twice does no harm.
+   * a newer Turn has ended meanwhile.
    */
   Rpc.make("TellSessionSeen", {
-    payload: { sessionId: SessionId, endedTurn: Schema.NullOr(TurnId) },
-    error: SessionNotFound,
+    payload: { requestId, sessionId: SessionId, endedTurn: Schema.NullOr(TurnId) },
+    error: Schema.Union([SessionNotFound, RequestIdUsed]),
   }),
   /**
    * DM Bench's own settings, then again after every change of them, to every Client that
@@ -319,18 +352,18 @@ export const HostRpcs = RpcGroup.make(
   /**
    * Switches Project Trust on or off for one Project, and the list tells every Client the Project
    * as changed. Switching off removes nothing already recorded. A value the Project already has
-   * changes nothing and tells nothing. No Receipt is kept.
+   * changes nothing and tells nothing.
    */
   Rpc.make("ChangeProjectTrust", {
-    payload: { projectId: ProjectId, projectTrust: Schema.Boolean },
-    error: ProjectNotFound,
+    payload: { requestId, projectId: ProjectId, projectTrust: Schema.Boolean },
+    error: Schema.Union([ProjectNotFound, RequestIdUsed]),
   }),
   /**
    * Deletes the Session from DM Bench for good, once its running Turn and what its Harness
    * Adapter ran are stopped; nothing of the Harness's own files or the Project's folder. A
-   * Session the Host does not have, also one deleted before, is no error. No Receipt is kept.
+   * Session the Host does not have, also one deleted before, is no error.
    */
-  Rpc.make("DeleteSession", { payload: { sessionId: SessionId } }),
+  Rpc.make("DeleteSession", { payload: { requestId, sessionId: SessionId }, error: RequestIdUsed }),
   /**
    * The Session's Turns that changed files, complete at subscribe and again, as it then stands,
    * after saved changes that change it; a Client that falls behind gets the newest list, not

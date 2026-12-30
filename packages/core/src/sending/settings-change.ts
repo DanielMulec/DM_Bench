@@ -1,12 +1,13 @@
 import { Effect, Option } from "effect";
 
+import type { KeepReceipt } from "../receipts.ts";
 import type { Declarations } from "../settings/declarations.ts";
 import { SessionSettings } from "../shapes.ts";
 import type { HarnessDeclarations, OptionPicks, SessionId, SettingsChange } from "../shapes.ts";
+import { settingsRequest } from "./client-requests.ts";
+import type { ChangeOfSession } from "./client-requests.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
-
-export type ChangeOfSession = SettingsChange & { readonly sessionId: SessionId };
 
 const whyUndeclared = (
   change: ChangeOfSession,
@@ -83,7 +84,11 @@ export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
     }),
   );
 
-const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: ChangeOfSession) {
+const checkAndSave = Effect.fnUntraced(function* (
+  state: SendingState,
+  change: ChangeOfSession,
+  keep: KeepReceipt<void>,
+) {
   const current = state.deletions.has(change.sessionId)
     ? Option.none()
     : yield* state.settings.of(change.sessionId);
@@ -96,7 +101,7 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
   if (notDeclared !== undefined) {
     return yield* refuseSettings("notDeclared", notDeclared);
   }
-  yield* state.settings.save(change.sessionId, saved);
+  yield* state.settings.save(change.sessionId, saved, keep());
 });
 
 /**
@@ -105,4 +110,6 @@ const checkAndSave = Effect.fnUntraced(function* (state: SendingState, change: C
  * whether the open stream takes it.
  */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
-  state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change)));
+  state.receipts.once(settingsRequest(change), (keep) =>
+    state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change, keep))),
+  );

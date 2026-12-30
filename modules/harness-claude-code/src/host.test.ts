@@ -1537,7 +1537,7 @@ const waitingSession = Effect.fnUntraced(function* (client: HostClient, recordin
 const refusalOf = (
   error:
     | { readonly _tag: "AnswerRefused" | "SendRefused"; readonly reason: string }
-    | { readonly _tag: "AccessRefused" | "RpcClientError" },
+    | { readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError" },
 ): string =>
   error._tag === "AnswerRefused" || error._tag === "SendRefused" ? error.reason : error._tag;
 
@@ -1791,6 +1791,9 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         );
         yield* playToTheEnd(client, sessionId, follower);
         const afterTheEnd = yield* Effect.flip(
+          client.AnswerRequest({ sessionId, itemId, answer: new Deny({ words: null }) }),
+        );
+        const equalAfterTheEnd = yield* Effect.exit(
           client.AnswerRequest({ sessionId, itemId, answer: new Allow({}) }),
         );
 
@@ -1800,6 +1803,7 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         assert.strictEqual(refusalOf(twice), "requestNotOpen");
         assert.strictEqual(refusalOf(afterTheEnd), "requestNotOpen");
         assert.include(afterTheEnd.message, "no longer open");
+        assert.isTrue(Exit.isSuccess(equalAfterTheEnd));
         // The refused answers changed nothing: the first answer stands.
         const closed = (yield* wholeOf(client, sessionId)).items.find((item) => item.id === itemId);
         assert.deepStrictEqual(permissionOf(closed)?.answer, new Allow({}));

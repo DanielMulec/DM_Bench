@@ -166,6 +166,7 @@ export default defineConfig({
           "packages/core/src/frame/slots.ts",
           "packages/core/src/host.ts",
           "packages/core/src/projects/statements.ts",
+          "packages/core/src/receipts.ts",
           "packages/core/src/host-identity.ts",
           "packages/core/src/session-records/statements.ts",
           "packages/core/src/session-records/left-open.ts",

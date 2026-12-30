@@ -19,6 +19,7 @@ import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
 import { startingWhenReady, startShellEnvironment } from "./login-shell.ts";
 import type { LoginShell, ShellEnvironment } from "./login-shell.ts";
 import { Projects } from "./projects.ts";
+import { Receipts } from "./receipts.ts";
 import { catchUpSecondSnapshots } from "./second-snapshots.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
@@ -254,23 +255,24 @@ export const startHost = Effect.fn("startHost")(function* (
       return HostRpcs.of({
         DescribeHost: () => identity.describe,
         OpenList: () => projects.openList,
-        ProjectForFolder: ({ folder }) => projects.forFolder(folder),
-        StartSession: ({ projectId }) => projects.startSession(projectId),
+        ProjectForFolder: ({ folder, requestId }) => projects.forFolder(requestId, folder),
+        StartSession: ({ projectId, requestId }) => projects.startSession(requestId, projectId),
         OpenSession: ({ sessionId }) => records.open(sessionId),
         SendMessage: (message) => sending.send(message),
-        StopTurn: ({ sessionId }) => sending.stop(sessionId),
-        StopBackgroundTask: ({ itemId, sessionId }) => sending.stopTask(sessionId, itemId),
-        StopAllBackgroundTasks: ({ sessionId }) => sending.stopAllTasks(sessionId),
+        StopTurn: (asked) => sending.stop(asked),
+        StopBackgroundTask: (asked) => sending.stopTask(asked),
+        StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),
         AnswerRequest: (answer) => sending.answer(answer),
         OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
         ChangeSessionSettings: (change) => sending.changeSettings(change),
-        RenameSession: ({ sessionId, title }) => sending.rename(sessionId, title),
-        TellSessionSeen: ({ endedTurn, sessionId }) => projects.seen(sessionId, endedTurn),
+        RenameSession: (asked) => sending.rename(asked),
+        TellSessionSeen: ({ endedTurn, requestId, sessionId }) =>
+          projects.seen(requestId, sessionId, endedTurn),
         OpenBenchSettings: () => benchSettings.open,
         ChangeBenchSettings: (change) => benchSettings.change(change),
-        ChangeProjectTrust: ({ projectId, projectTrust }) =>
-          projects.changeProjectTrust(projectId, projectTrust),
-        DeleteSession: ({ sessionId }) => sending.delete(sessionId),
+        ChangeProjectTrust: ({ projectId, projectTrust, requestId }) =>
+          projects.changeProjectTrust(requestId, projectId, projectTrust),
+        DeleteSession: (asked) => sending.delete(asked),
         OpenChangedTurns: ({ sessionId }) => records.openChangedTurns(sessionId),
         ChangesOfTurn: ({ sessionId, turnId }) => changeLines(sessionId, turnId),
       });
@@ -290,6 +292,7 @@ export const startHost = Effect.fn("startHost")(function* (
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),
+      Layer.provideMerge(Receipts.layer),
       Layer.provide([database, Layer.succeed(HarnessSlot)(slot)]),
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));

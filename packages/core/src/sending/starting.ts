@@ -267,12 +267,13 @@ const handOverOnce = Effect.fnUntraced(function* (
 /**
  * Saves the user's message as a new Turn's first Session Item, started on `onOpen`, the open stream
  * that takes it, else on its own once the open stream ended; a message giving the first title also
- * starts the title call. Run under the permit of `taking`.
+ * starts the title call. `keep` runs in the save's transaction. Run under the permit of `taking`.
  */
 export const startTurnFor = Effect.fnUntraced(function* (
   state: SendingState,
   toStart: TurnToStart,
   onOpen: StreamState | undefined,
+  keep: Effect.Effect<void>,
 ) {
   const { records } = state;
   const { folder, images, message, setTo } = toStart;
@@ -303,7 +304,11 @@ export const startTurnFor = Effect.fnUntraced(function* (
     }),
   };
   const saved = yield* records
-    .save(sessionId, { conversations: [conversation], turns: [turn], newItems: [userMessage] })
+    .save(
+      sessionId,
+      { conversations: [conversation], turns: [turn], newItems: [userMessage] },
+      keep,
+    )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
   const title = Option.match(yield* state.projects.session(sessionId), {
     onNone: () => null,

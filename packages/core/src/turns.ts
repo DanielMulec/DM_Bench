@@ -101,13 +101,14 @@ export interface StartedTurn {
    */
   readonly afterTheHarness: (reported: Exit.Exit<void>) => Effect.Effect<void>;
   /**
-   * Saves a further message of the user's open in the Turn unless it has ended, a Harness Request of
+   * Saves a further message open in the Turn, with `keep`, unless it has ended, a Harness Request of
    * it waits, or it runs in another mode than `permissionMode`. A saved one holds a completed end up
    * until the Harness took it, then closes as completed, or as interrupted if the Turn ended first.
    */
   readonly saveMessage: (
     message: ItemWrite,
     permissionMode: PermissionMode,
+    keep: Effect.Effect<void>,
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
   readonly permissionMode: () => PermissionMode | null;
@@ -262,10 +263,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       (item) => item.content._tag === "HarnessRequest" && item.closing === null,
     );
 
-  const saveMessage = (
-    message: ItemWrite,
-    permissionMode: PermissionMode,
-  ): Effect.Effect<MessageTaking, ItemIdTaken> =>
+  const saveMessage: StartedTurn["saveMessage"] = (message, permissionMode, keep) =>
     saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
@@ -280,7 +278,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
             return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });
           }
           return saveChanged.pipe(
-            Effect.andThen(records.save(run.sessionId, { newItems: [message] })),
+            Effect.andThen(records.save(run.sessionId, { newItems: [message] }, keep)),
             Effect.map(({ firstTitle }): MessageTaking => {
               items.set(message.id, message);
               return { _tag: "saved", firstTitle };

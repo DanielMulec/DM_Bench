@@ -1,10 +1,12 @@
-import { Clock, Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 
 import { Database } from "./database/database.ts";
+import { Receipts, requestKind } from "./receipts.ts";
 import {
   FolderRefused,
+  Project,
   ProjectAdded,
   ProjectChanged,
   ProjectId,
@@ -12,22 +14,29 @@ import {
   ProjectWithSessions,
   RenameRefused,
   SessionNotFound,
+  SessionRow,
   SessionRowChanged,
   SessionStarted,
   WholeList,
 } from "./shapes.ts";
 import type {
+  ClientRequestId,
   ListChange,
   ListUpdate,
-  Project,
+  RequestIdUsed,
   Session,
   SessionId,
-  SessionRow,
   TurnId,
 } from "./shapes.ts";
+import type { KeepReceipt } from "./receipts.ts";
 import { risingLastActivity, rowChangeOf, toProject, toRow, toSession } from "./projects/rows.ts";
 import { listStatements } from "./projects/statements.ts";
 import { fittedTitle } from "./titles.ts";
+
+const projectForFolder = requestKind("ProjectForFolder", Project, FolderRefused);
+const projectTrustChange = requestKind("ChangeProjectTrust", Schema.Void, ProjectNotFound);
+const sessionStart = requestKind("StartSession", SessionRow, ProjectNotFound);
+const sessionSeen = requestKind("TellSessionSeen", Schema.Void, SessionNotFound);
 
 /**
  * The Projects and their Sessions in the Core's database, and their list that Clients subscribe
@@ -39,15 +48,19 @@ export class Projects extends Context.Service<
   {
     /** The complete list of Projects and Sessions, then every later change in the order saved. */
     readonly openList: Stream.Stream<ListUpdate>;
-    readonly forFolder: (folder: string) => Effect.Effect<Project, FolderRefused>;
+    readonly forFolder: (
+      requestId: ClientRequestId,
+      folder: string,
+    ) => Effect.Effect<Project, FolderRefused | RequestIdUsed>;
     /**
      * Switches Project Trust for the Project, and tells the list the Project when that changed
      * it; the value it already has changes nothing.
      */
     readonly changeProjectTrust: (
+      requestId: ClientRequestId,
       projectId: ProjectId,
       on: boolean,
-    ) => Effect.Effect<void, ProjectNotFound>;
+    ) => Effect.Effect<void, ProjectNotFound | RequestIdUsed>;
     /**
      * Whether Project Trust is on for the Project of the folder: for all Projects and for that
      * one; false for a folder that is no Project.
@@ -55,9 +68,13 @@ export class Projects extends Context.Service<
     readonly projectTrustOn: (folder: string) => Effect.Effect<boolean, Error>;
     /**
      * Starts a Session in the Project. Its id is none a deleted Session had, and its dates keep
-     * rising.
+     * rising. The same request again is answered with the row as it started, also when the Session
+     * has changed or is gone.
      */
-    readonly startSession: (projectId: ProjectId) => Effect.Effect<SessionRow, ProjectNotFound>;
+    readonly startSession: (
+      requestId: ClientRequestId,
+      projectId: ProjectId,
+    ) => Effect.Effect<SessionRow, ProjectNotFound | RequestIdUsed>;
     /**
      * A Session with the folder of its Project and its title, null while it has none, if there
      * is such a Session.
@@ -90,25 +107,31 @@ export class Projects extends Context.Service<
     ) => Effect.Effect<boolean>;
     /**
      * Gives the Session the title the user wrote, its whitespace collapsed and cut at 200
-     * characters, marked as set by the user; an empty title is refused. A title call's answer
-     * that arrives after it is dropped, and one that arrived before it is replaced.
+     * characters, marked as set by the user, with `keep` in one transaction; an empty title is
+     * refused. A title call's answer after it is dropped, and one before it is replaced.
      */
-    readonly rename: (sessionId: SessionId, written: string) => Effect.Effect<void, RenameRefused>;
+    readonly rename: (
+      sessionId: SessionId,
+      written: string,
+      keep?: Effect.Effect<void>,
+    ) => Effect.Effect<void, RenameRefused>;
     /**
      * Keeps that the user sees the Session now, by the Host's clock, unless it was seen later or
      * a Turn other than `endedTurn` is its newest that ended; of two tellings the later one stands.
      * A telling naming the newest ended Turn has seen its end, also one set in the clock's future.
      */
     readonly seen: (
+      requestId: ClientRequestId,
       sessionId: SessionId,
       endedTurn: TurnId | null,
-    ) => Effect.Effect<void, SessionNotFound>;
+    ) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
   }
 >()("dm-bench/core/Projects") {
   static readonly layer = Layer.effect(
     Projects,
     Effect.gen(function* () {
       const sql = yield* Database;
+      const receipts = yield* Receipts;
       const told = yield* PubSub.unbounded<ListChange>();
       const listLock = yield* Semaphore.make(1);
 
@@ -161,7 +184,7 @@ export class Projects extends Context.Service<
         ),
       );
 
-      const forFolder = Effect.fn("Projects.forFolder")(function* (folder: string) {
+      const addProject = Effect.fnUntraced(function* (folder: string, keep: KeepReceipt<Project>) {
         if (!isAbsolute(folder)) {
           return yield* new FolderRefused({
             folder,
@@ -175,7 +198,9 @@ export class Projects extends Context.Service<
             const added = yield* sql<{ readonly id: string }>`
               INSERT INTO projects (id, folder) VALUES (${id}, ${normalised})
               ON CONFLICT (folder) DO NOTHING RETURNING id`;
-            return { project: toProject(yield* projectByFolder(normalised)), added };
+            const project = toProject(yield* projectByFolder(normalised));
+            yield* keep(project, { projectId: project.id });
+            return { project, added };
           }),
         );
         const { project } = yield* saveAndTellList(Effect.orDie(add), ({ added, project }) =>
@@ -184,34 +209,48 @@ export class Projects extends Context.Service<
         return project;
       });
 
-      const changeProjectTrust = Effect.fn("Projects.changeProjectTrust")(function* (
+      const forFolder = Effect.fn("Projects.forFolder")(
+        (requestId: ClientRequestId, folder: string) =>
+          receipts.once(
+            { id: requestId, kind: projectForFolder, of: { projectId: null }, content: { folder } },
+            (keep) => addProject(folder, keep),
+          ),
+      );
+
+      const switchProjectTrust = Effect.fnUntraced(function* (
         projectId: ProjectId,
         on: boolean,
+        keep: KeepReceipt<void>,
       ) {
-        const changed = yield* saveAndTellList(
-          Effect.orDie(
-            Effect.gen(function* () {
-              const before = yield* projectById(projectId);
-              if (Option.isNone(before) || (before.value.project_trust === 1) === on) {
-                return { found: Option.isSome(before), changed: Option.none<Project>() };
-              }
-              yield* sql`UPDATE projects SET project_trust = ${on ? 1 : 0} WHERE id = ${projectId}`;
-              const after = toProject({ ...before.value, project_trust: on ? 1 : 0 });
-              return { found: true, changed: Option.some(after) };
-            }),
-          ),
-          ({ changed }) =>
-            Effect.succeed(
-              Option.match(changed, {
-                onNone: () => [],
-                onSome: (project) => [new ProjectChanged({ project })],
-              }),
-            ),
+        const column = on ? 1 : 0;
+        const change = Effect.gen(function* () {
+          const before = yield* Effect.orDie(projectById(projectId));
+          if (Option.isNone(before)) {
+            return yield* new ProjectNotFound({ projectId });
+          }
+          yield* keep();
+          if (before.value.project_trust === column) {
+            return [];
+          }
+          yield* Effect.orDie(
+            sql`UPDATE projects SET project_trust = ${column} WHERE id = ${projectId}`,
+          );
+          const project = toProject({ ...before.value, project_trust: column });
+          return [new ProjectChanged({ project })];
+        });
+        yield* saveAndTellList(
+          change.pipe(sql.withTransaction, Effect.catchTag("SqlError", Effect.die)),
+          Effect.succeed,
         );
-        if (!changed.found) {
-          return yield* new ProjectNotFound({ projectId });
-        }
       });
+
+      const changeProjectTrust = Effect.fn("Projects.changeProjectTrust")(
+        (requestId: ClientRequestId, projectId: ProjectId, on: boolean) =>
+          receipts.once(
+            { id: requestId, kind: projectTrustChange, of: { projectId }, content: { on } },
+            (keep) => switchProjectTrust(projectId, on, keep),
+          ),
+      );
 
       const projectTrustOn = (folder: string) =>
         Effect.map(
@@ -219,7 +258,10 @@ export class Projects extends Context.Service<
           Option.match({ onNone: () => false, onSome: ({ on }) => on === 1 }),
         );
 
-      const startSession = Effect.fn("Projects.startSession")(function* (projectId: ProjectId) {
+      const startNewSession = Effect.fnUntraced(function* (
+        projectId: ProjectId,
+        keep: KeepReceipt<SessionRow>,
+      ) {
         const now = yield* Clock.currentTimeMillis;
         const start = Effect.gen(function* () {
           if (Option.isNone(yield* Effect.orDie(projectById(projectId)))) {
@@ -232,15 +274,25 @@ export class Projects extends Context.Service<
                   VALUES (${id}, ${projectId},
                     MAX(${now}, COALESCE((SELECT MAX(changed_at) FROM sessions), -1) + 1),
                     ${now}, ${risingLastActivity(sql, now)})`;
-              return Option.getOrThrow(yield* rowById(id));
+              const row = toRow(Option.getOrThrow(yield* rowById(id)));
+              yield* keep(row);
+              return row;
             }),
           );
-          return toRow(yield* Effect.orDie(insert));
+          return yield* Effect.orDie(insert);
         });
         return yield* saveAndTellList(start, (row) =>
           Effect.succeed([new SessionStarted({ row })]),
         );
       });
+
+      const startSession = Effect.fn("Projects.startSession")(
+        (requestId: ClientRequestId, projectId: ProjectId) =>
+          receipts.once(
+            { id: requestId, kind: sessionStart, of: { projectId }, content: null },
+            (keep) => startNewSession(projectId, keep),
+          ),
+      );
 
       const session = (sessionId: SessionId) =>
         sessionWithFolder(sessionId).pipe(
@@ -293,6 +345,7 @@ export class Projects extends Context.Service<
       const rename = Effect.fn("Projects.rename")(function* (
         sessionId: SessionId,
         written: string,
+        keep: Effect.Effect<void> = Effect.void,
       ) {
         const title = fittedTitle(written);
         if (title === null) {
@@ -305,7 +358,10 @@ export class Projects extends Context.Service<
           Effect.orDie(
             sql<{ readonly id: string }>`UPDATE sessions
               SET title = ${title}, title_set_by_user = 1
-              WHERE id = ${sessionId} RETURNING id`,
+              WHERE id = ${sessionId} RETURNING id`.pipe(
+              Effect.tap((renamed) => (renamed.length > 0 ? keep : Effect.void)),
+              sql.withTransaction,
+            ),
           ),
           (renamed) => rowChangeIfWritten(sessionId, renamed.length > 0),
         );
@@ -317,17 +373,15 @@ export class Projects extends Context.Service<
         }
       });
 
-      const seen = Effect.fn("Projects.seen")(function* (
-        sessionId: SessionId,
-        endedTurn: TurnId | null,
-      ) {
-        yield* savingSession(
+      const noteSeen = (sessionId: SessionId, endedTurn: TurnId | null, keep: KeepReceipt<void>) =>
+        savingSession(
           sessionId,
           Effect.gen(function* () {
             const row = yield* Effect.orDie(rowById(sessionId));
             if (Option.isNone(row)) {
               return yield* new SessionNotFound({ sessionId });
             }
+            yield* keep();
             if (row.value.turn_ended_id !== endedTurn) {
               return;
             }
@@ -336,9 +390,16 @@ export class Projects extends Context.Service<
               sql`UPDATE sessions SET last_seen = MAX(COALESCE(last_seen, ${now}), ${now})
                   WHERE id = ${sessionId}`,
             );
-          }),
+          }).pipe(sql.withTransaction, Effect.catchTag("SqlError", Effect.die)),
         );
-      });
+
+      const seen = Effect.fn("Projects.seen")(
+        (requestId: ClientRequestId, sessionId: SessionId, endedTurn: TurnId | null) =>
+          receipts.once(
+            { id: requestId, kind: sessionSeen, of: { sessionId }, content: { endedTurn } },
+            (keep) => noteSeen(sessionId, endedTurn, keep),
+          ),
+      );
 
       return Projects.of({
         openList,
