@@ -39,17 +39,21 @@ const isIn = (folder: string, path: string) => {
 
 /**
  * The folder at the path, with its links followed, where a Host of a test may run on it: an existing
- * one under the system's folder for temporary files, and neither the Installed Copy's Data Folder
- * nor one inside that. The path of the Installed Copy's is refused before anything there is read.
+ * one under the system's folder for temporary files, and neither the Installed Copy's Data Folder,
+ * also where that is a link, nor one inside it.
  */
 export const throwawayFolderAt = (path: string, home = homedir()): Option.Option<string> => {
-  if (!isAbsolute(path) || isIn(join(home, ".dmbench"), resolve(path))) {
+  const installed = join(home, ".dmbench");
+  if (!isAbsolute(path) || isIn(installed, resolve(path))) {
     return Option.none();
   }
   const temporary = realpathSync(tmpdir());
+  const isOfTheInstalledCopy = (folder: string) =>
+    statSync(installed, { throwIfNoEntry: false }) !== undefined &&
+    isIn(realpathSync(installed), folder);
   return Option.liftThrowable(() => realpathSync(path))().pipe(
     Option.filter((folder) => folder !== temporary && isIn(temporary, folder)),
-    Option.filter((folder) => !isIn(join(realpathSync(home), ".dmbench"), folder)),
+    Option.filter((folder) => !isOfTheInstalledCopy(folder)),
     Option.filter((folder) => statSync(folder).isDirectory()),
   );
 };

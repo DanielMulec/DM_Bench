@@ -956,8 +956,8 @@ describe("a Session whose delete is under way", () => {
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
         yield* untilSeen(client, () => handed(fixture, "StopTurn") === 1);
         const stopped = yield* Effect.exit(stop(client, sessionId));
-        // Handed later, and to a stand-in that waits for its next input just as the first one does:
-        // once this Stop is read, one handed to the first would have been.
+        // A Stop handed later on another Session's stream, and read there: it shows that Stops are
+        // handed and noted meanwhile, not that the first stream's own inputs are all read.
         yield* stop(client, other);
         yield* untilSeen(client, () =>
           fixture.seen.openingMessageAtEachTaskStop.includes(opensTheOthers),

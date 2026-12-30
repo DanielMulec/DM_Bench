@@ -123,11 +123,11 @@ const offersForSession = (dataFolder: string) =>
   )?.["offers"] === 1;
 
 /** Notes with each Receipt saved from now on what the item holds in that same transaction. */
-const noteAtEachReceipt = (dataFolder: string, item: SessionItemId, what: string) =>
+const noteAtEachReceipt = (dataFolder: string, item: SessionItemId, itemValueSql: string) =>
   inDatabase(dataFolder, (db) =>
     db.exec(`CREATE TABLE noted (outcome TEXT, held);
              CREATE TRIGGER note_the_item AFTER INSERT ON receipts BEGIN
-               INSERT INTO noted SELECT NEW.outcome, ${what} FROM session_items
+               INSERT INTO noted SELECT NEW.outcome, ${itemValueSql} FROM session_items
                  WHERE id = '${item}'; END`),
   );
 
@@ -204,20 +204,21 @@ const hostWithItsDatabase = Effect.fnUntraced(function* (fixture: { readonly mod
 });
 
 /**
- * A Harness's first answer, given at `answer`, which tells whether its declarations are kept once
- * the fiber that keeps them has gone on from the answer as far as it can without waiting. Keeping
- * them waits for the permit of the settings alone.
+ * A Harness's first answer, given at `answer`, which tells whether the fiber that keeps its
+ * declarations had ended when a fiber it forked with the answer ran. It does not tell what a fiber
+ * that had not ended waited for: the test compares one with the permit free and one with it held.
  */
 const installing = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
   const answers = yield* Deferred.make<void>();
-  const wentOn = yield* Deferred.make<boolean>();
+  const hadEnded = yield* Deferred.make<boolean>();
   return {
     askDeclarations: Effect.withFiber<HarnessAnswer>((keeping) =>
       Deferred.await(answers).pipe(
-        // A forked fiber starts only once the one that forked it waits or has ended.
         Effect.andThen(
-          Effect.forkDetach(
-            Effect.suspend(() => Deferred.succeed(wentOn, keeping.pollUnsafe() !== undefined)),
+          Effect.forkIn(
+            Effect.suspend(() => Deferred.succeed(hadEnded, keeping.pollUnsafe() !== undefined)),
+            scope,
           ),
         ),
         Effect.as({
@@ -226,7 +227,7 @@ const installing = Effect.gen(function* () {
         }),
       ),
     ),
-    answer: Effect.andThen(Deferred.succeed(answers, undefined), Deferred.await(wentOn)),
+    answer: Effect.andThen(Deferred.succeed(answers, undefined), Deferred.await(hadEnded)),
   };
 });
 
@@ -385,11 +386,11 @@ describe("a request taken by the Host", () => {
         fixture.takeAnswersClosingNothing();
         const answer = { sessionId, itemId: backgroundRequestId };
         yield* client.AnswerRequest({ ...answer, answer: new Allow({}) });
-        const takenBefore = fixture.seen.emittedReportTags.length;
+        const emittedBefore = fixture.seen.emittedReportTags.length;
 
         const holding = yield* database.hold;
         yield* Queue.offer(fixture.control, "recordsADenial");
-        yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > takenBefore));
+        yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
         const comparing = yield* onItsWay(
           client,
           client.AnswerRequest({ ...answer, answer: new Allow({}) }),
@@ -469,12 +470,13 @@ describe("a request taken by the Host", () => {
       const first = yield* Queue.take(told);
       yield* settingsOf(client, other);
 
-      const installedThere = yield* withThePermitFree.answer;
+      const endedThere = yield* withThePermitFree.answer;
+      const declaredThere = (yield* settingsOf(client, other)).declared.unsupportedModes;
       const holding = yield* database.hold;
       const changing = yield* onItsWay(client, client.ChangeSessionSettings(change));
       // Past the look for its Receipt, the change waits to read the settings, under their permit.
       yield* holding.letOneThrough;
-      const installedHere = yield* atThePermit.answer;
+      const endedHere = yield* atThePermit.answer;
       const changed = changing.pollUnsafe();
       yield* holding.letGo;
       const taken = yield* Fiber.join(changing);
@@ -482,8 +484,9 @@ describe("a request taken by the Host", () => {
       const declared = yield* Queue.take(told);
       const later = yield* Effect.exit(client.ChangeSessionSettings(change));
 
-      assert.isTrue(installedThere);
-      assert.isFalse(installedHere);
+      assert.isTrue(endedThere);
+      assert.deepStrictEqual(declaredThere, ["askForApproval"]);
+      assert.isFalse(endedHere);
       assert.isUndefined(changed);
       assert.isTrue(Exit.isSuccess(taken));
       assert.deepStrictEqual(

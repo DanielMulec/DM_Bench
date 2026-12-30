@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import type { HostClient } from "./client/connection.ts";
 import { Approve, SessionItemId } from "./shapes.ts";
 import type { RefusedFor, SessionId, WholeSession } from "./shapes.ts";
+import { inDatabase } from "./test-support/client-requests.ts";
 import {
+  hostOfItsOwn,
   hostWith,
   connect,
   latePlanRequestId,
@@ -14,6 +16,7 @@ import {
   presentsAPlan,
   presentsAPlanTakenLate,
   send,
+  throwawayDataFolder,
   untilEnded,
   untilSeen,
   untilTurns,
@@ -246,6 +249,43 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
           [null, null],
         );
         assert.strictEqual(fixture.seen.opened, 1);
+      }),
+  );
+
+  it.effect(
+    "a report that the Harness took a plan's mode, not saved, leaves the mode not known, also as the Turn's end is saved after it",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, presentsAPlanTakenLate);
+        yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === latePlanRequestId && item.closing === null),
+        );
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        yield* client.AnswerRequest({
+          sessionId,
+          itemId: latePlanRequestId,
+          answer: new Approve({}),
+        });
+        const approved = yield* until(client, sessionId, (whole) =>
+          whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
+        );
+        inDatabase(dataFolder, (db) =>
+          db.exec(`CREATE TRIGGER no_mode_while_it_runs BEFORE UPDATE ON turns
+                   WHEN NEW.permission_mode IS NOT NULL AND NEW.ended_at IS NULL
+                   BEGIN SELECT RAISE(ABORT, 'No running Turn takes a mode.'); END`),
+        );
+
+        yield* Queue.offer(fixture.control, "takesAskForApproval");
+        const whole = yield* untilEnded(client, sessionId, 1);
+
+        assert.isTrue(turnRuns(approved));
+        assert.isNull(approved.turns[0]?.permissionMode);
+        assert.strictEqual(whole.turns[0]?.end?.reason, "failed");
+        assert.isNull(whole.turns[0]?.permissionMode);
       }),
   );
 

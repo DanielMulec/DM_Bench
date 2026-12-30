@@ -20,7 +20,7 @@ describe("the Host of a test in a process of its own", () => {
       const home = join(folder, "home");
       const installed = join(home, ".dmbench");
       const beside = join(home, ".dmbench-of-a-test");
-      for (const made of [join(installed, "inside"), beside]) {
+      for (const made of [join(installed, "inside"), join(beside, "inside")]) {
         mkdirSync(made, { recursive: true });
       }
       const [toInstalled, toOutside] = [join(folder, "installed"), join(folder, "outside")];
@@ -51,14 +51,19 @@ describe("the Host of a test in a process of its own", () => {
       ]) {
         assert.isNull(at(refused), refused);
       }
-      assert.isNull(at(join(otherHome, ".dmbench"), otherHome));
+      for (const refused of [join(otherHome, ".dmbench"), beside, join(beside, "inside")]) {
+        assert.isNull(at(refused, otherHome), refused);
+      }
+      assert.strictEqual(at(folder, otherHome), realpathSync(folder));
     }),
   );
 
   it.effect("ends at once, starting no Host, where its folder is refused", () =>
     Effect.gen(function* () {
-      // Neither exists, so a process that did not refuse it would make no folder there either.
-      const exit = yield* Effect.exit(killableHost("/no-such-folder/dm-bench"));
+      // No folder can be made under a file, so a process that did not refuse it would make none.
+      const file = join(yield* throwawayDataFolder, "a-file");
+      writeFileSync(file, "");
+      const exit = yield* Effect.exit(killableHost(join(file, "a-folder")));
 
       assert.include(
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
