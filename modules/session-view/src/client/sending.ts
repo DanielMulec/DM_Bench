@@ -62,25 +62,24 @@ interface MessageBoxAtoms {
   readonly imagesToSend: Atom.Atom<Option.Option<ReadonlyArray<StoredImage>>>;
 }
 
-/**
- * The atoms that send a Session's messages. `pending` holds each message sent from this page, also
- * once the Host saved it, but one that went back to the box; `notSent` says why the last such one
- * did, until a new one is sent.
- */
+interface SendingAtoms {
+  /** Keeps a message sent from this page also once the Host saved it, but not one handed back. */
+  readonly pending: Atom.Writable<ReadonlyArray<PendingMessage>>;
+  readonly notSent: Atom.Writable<NotSent | undefined>;
+  readonly send: Atom.AtomResultFn<void, void>;
+}
+
 export const makeSendingAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   box: DraftRef,
   record: Atom.Atom<AsyncResult.AsyncResult<HeldRecord, unknown>>,
   { attached, attachedAtoms, draft, imagesToSend }: MessageBoxAtoms,
-) => {
+): SendingAtoms => {
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
   const notSent = Atom.keepAlive(Atom.make<NotSent | undefined>(undefined));
 
   const heldRecord = (registry: AtomRegistry.AtomRegistry) =>
     AsyncResult.getOrElse(registry.get(record), () => undefined);
-
-  const isUnanswered = (registry: AtomRegistry.AtomRegistry, id: SessionItemId) =>
-    registry.get(pending).some((message) => message.id === id && message.unanswered !== undefined);
 
   const leaveUnanswered = (registry: AtomRegistry.AtomRegistry, id: SessionItemId) =>
     Effect.sync(() =>
@@ -170,11 +169,7 @@ export const makeSendingAtoms = (
               Unanswered: () => leaveUnanswered(registry, id),
             }),
             Effect.catch((error) =>
-              Effect.sync(() =>
-                isUnanswered(registry, id)
-                  ? undefined
-                  : notSentOf(error, openTurnOf(heldRecord(registry))),
-              ),
+              Effect.sync(() => notSentOf(error, openTurnOf(heldRecord(registry)))),
             ),
           );
           const why = yield* Effect.raceFirst(settled, untilSaved(registry, id));

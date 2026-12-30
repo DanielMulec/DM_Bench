@@ -10,7 +10,7 @@ import {
   SubscriptionRef,
 } from "effect";
 
-import { isConnectionLost, WentOut } from "./connection.ts";
+import { Asker, isConnectionLost } from "./connection.ts";
 import type { HostLink } from "./connection.ts";
 
 const answerWait = Duration.seconds(30);
@@ -22,7 +22,7 @@ export class NeverSent extends Data.TaggedError("NeverSent") {}
 /** The request went out, and no answer tells whether the Host has it. */
 export class Unanswered extends Data.TaggedError("Unanswered") {}
 
-const isUndelivered = (error: unknown): boolean =>
+const isRpcClientError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "_tag" in error && error._tag === "RpcClientError";
 
 const isAnswer = <A, E>(exit: Exit.Exit<A, E>): exit is Exit.Exit<A, HostRefusal<E>> => {
@@ -30,7 +30,7 @@ const isAnswer = <A, E>(exit: Exit.Exit<A, E>): exit is Exit.Exit<A, HostRefusal
     return true;
   }
   const failure = Cause.findErrorOption(exit.cause);
-  return failure._tag === "Some" && !isUndelivered(failure.value);
+  return failure._tag === "Some" && !isRpcClientError(failure.value);
 };
 
 const endedByLoss = <A, E>(exit: Exit.Exit<A, E>): boolean => {
@@ -40,69 +40,101 @@ const endedByLoss = <A, E>(exit: Exit.Exit<A, E>): boolean => {
 
 type HostRefusal<E> = Exclude<E, { readonly _tag: "RpcClientError" }>;
 
+interface Request<A, E> extends Pick<HostLink, "connectionOpen"> {
+  readonly ask: Effect.Effect<A, E>;
+}
+
+const askedUntilItWentOut = Effect.fnUntraced(function* <A, E>(
+  { ask, connectionOpen }: Request<A, E>,
+  wentOut: () => void,
+) {
+  for (;;) {
+    yield* SubscriptionRef.changes(connectionOpen).pipe(Stream.filter(Boolean), Stream.runHead);
+    const out = yield* Deferred.make<void>();
+    const asking = yield* ask.pipe(
+      Effect.provideService(Asker, {
+        callsBack: false,
+        wentOut: () => {
+          wentOut();
+          Deferred.doneUnsafe(out, Effect.void);
+        },
+      }),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const failedBefore = yield* Effect.raceFirst(
+      Effect.as(Deferred.await(out), undefined),
+      Fiber.await(asking),
+    ).pipe(Effect.onInterrupt(() => Fiber.interrupt(asking)));
+    if (failedBefore === undefined || Deferred.isDoneUnsafe(out)) {
+      return asking;
+    }
+    if (!endedByLoss(failedBefore)) {
+      return yield* new NeverSent();
+    }
+  }
+});
+
+const unansweredAfter = (wait: Fiber.Fiber<void>) =>
+  Effect.andThen(Fiber.await(wait), Effect.fail(new Unanswered()));
+
+const answerUnlessLost = Effect.fnUntraced(function* <A, E>(
+  asking: Fiber.Fiber<A, E>,
+  wait: Fiber.Fiber<void>,
+) {
+  const exit = yield* Effect.raceFirst(
+    Fiber.await(asking),
+    Effect.as(Fiber.await(wait), undefined),
+  );
+  if (exit !== undefined && isAnswer(exit)) {
+    return exit;
+  }
+  return exit !== undefined && endedByLoss(exit) ? undefined : yield* unansweredAfter(wait);
+});
+
 /**
- * Asks the Host and waits 30 s for the answer. A request that a lost connection cut goes out again
- * once that is back, twice at most, with 30 s each time; none that went out is called back. The
- * request names its own id: one that its payload makes by default is another each time.
+ * Waits 30 s for the Host's answer, and anew for each of two times at most that the request goes
+ * out again after a lost connection. The request names its own id, one and the same each time.
  */
 export const askAgainOnceBack = <A, E>({
-  ask,
-  connectionOpen,
   onWaitOver = Effect.void,
-}: Pick<HostLink, "connectionOpen"> & {
-  readonly ask: Effect.Effect<A, E>;
-  /** Run 30 s after the request went out, also while it waits to go out again. */
+  ...request
+}: Request<A, E> & {
+  /** Run once a wait is over for a request that went out, also while it waits to go out again. */
   readonly onWaitOver?: Effect.Effect<void>;
-}): Effect.Effect<A, HostRefusal<E> | NeverSent | Unanswered> => {
-  const untilOpen = SubscriptionRef.changes(connectionOpen).pipe(
-    Stream.filter(Boolean),
-    Stream.runHead,
-  );
-
-  const sent = Effect.gen(function* () {
-    for (;;) {
-      yield* untilOpen;
-      const out = yield* Deferred.make<void>();
-      const asking = yield* ask.pipe(
-        Effect.provideService(WentOut, () => {
-          Deferred.doneUnsafe(out, Effect.void);
-        }),
-        Effect.forkDetach({ startImmediately: true }),
-      );
-      const failedBefore = yield* Effect.raceFirst(
-        Effect.as(Deferred.await(out), undefined),
-        Fiber.await(asking),
-      ).pipe(Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(asking))));
-      if (failedBefore === undefined || Deferred.isDoneUnsafe(out)) {
-        return asking;
-      }
-      if (!endedByLoss(failedBefore)) {
-        return yield* new NeverSent();
-      }
-    }
-  });
-
-  return Effect.gen(function* () {
-    let asking = yield* Effect.timeoutOrElse(sent, {
-      duration: answerWait,
-      orElse: () => Effect.fail(new NeverSent()),
+}): Effect.Effect<A, HostRefusal<E> | NeverSent | Unanswered> =>
+  Effect.gen(function* () {
+    let timesSent = 0;
+    const wentOut = askedUntilItWentOut(request, () => {
+      timesSent += 1;
     });
-    for (let timesSent = 1; ; timesSent += 1) {
-      const waitOver = yield* Effect.forkChild(
-        Effect.andThen(Effect.sleep(answerWait), onWaitOver),
-      );
-      const exit = yield* Effect.raceFirst(
-        Fiber.await(asking),
-        Effect.as(Fiber.await(waitOver), undefined),
-      );
-      if (exit !== undefined && isAnswer(exit)) {
-        return yield* exit;
+    const waitFromNow = Effect.sleep(answerWait).pipe(
+      Effect.andThen(Effect.suspend(() => (timesSent === 0 ? Effect.void : onWaitOver))),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+
+    let wait = yield* waitFromNow;
+    const first = yield* Effect.forkScoped(wentOut, { startImmediately: true });
+    yield* Effect.raceFirst(Fiber.await(first), Fiber.await(wait));
+    yield* Fiber.interrupt(first);
+    const firstAsked = yield* Fiber.await(first);
+    if (timesSent === 0) {
+      return yield* new NeverSent();
+    }
+    if (Exit.isFailure(firstAsked)) {
+      return yield* unansweredAfter(wait);
+    }
+    let asking = firstAsked.value;
+    for (;;) {
+      const answer = yield* answerUnlessLost(asking, wait);
+      if (answer !== undefined) {
+        return yield* answer;
       }
-      if (exit === undefined || !endedByLoss(exit) || timesSent === timesSentAtMost) {
+      if (timesSent === timesSentAtMost) {
         return yield* new Unanswered();
       }
-      asking = yield* Effect.mapError(sent, () => new Unanswered());
-      yield* Fiber.interrupt(waitOver);
+      const waiting = wait;
+      asking = yield* Effect.catch(wentOut, () => unansweredAfter(waiting));
+      yield* Fiber.interrupt(wait);
+      wait = yield* waitFromNow;
     }
-  });
-};
+  }).pipe(Effect.scoped);

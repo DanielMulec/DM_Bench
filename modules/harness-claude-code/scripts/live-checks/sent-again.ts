@@ -1,5 +1,5 @@
 import { heldOf } from "../held.ts";
-import { connectionsLost } from "../sent-again-journey.ts";
+import { connectionsLost, messageSent } from "../sent-again-journey.ts";
 import type { SentAgainResult } from "../sent-again-journey.ts";
 import { cheapestModelCheck, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
@@ -15,7 +15,8 @@ export const sentAgainChecks = (result: SentAgainResult): ReadonlyArray<Check> =
     ...streamChecks(result),
     [
       `the message went out ${connectionsLost + 1} times under one id`,
-      result.timesSent === connectionsLost + 1,
+      result.sent.length === connectionsLost + 1 &&
+        result.sent.every(({ itemId, text }) => itemId === result.itemId && text === messageSent),
     ],
     [
       "the Session holds it once, and Claude Code took it under that id",
@@ -30,8 +31,11 @@ export const sentAgainChecks = (result: SentAgainResult): ReadonlyArray<Check> =
         answers.join("\n").toLowerCase().includes("lighthouse"),
     ],
     [
-      `Claude Code's conversation holds it once (${result.timesInConversations})`,
-      result.timesInConversations === 1,
+      `Claude Code's conversation holds it once, under that id, and no other message (${result.userEntries.length})`,
+      result.userEntries.length === 1 &&
+        result.userEntries.every(
+          ({ text, uuid }) => uuid === result.itemId && text === messageSent,
+        ),
     ],
     cheapestModelCheck(result),
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],

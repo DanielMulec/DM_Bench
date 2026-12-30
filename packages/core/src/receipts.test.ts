@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Exit, Fiber, Option, Queue, Scope, Stream } from "effect";
+import { DateTime, Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { onTestFinished, vi } from "vite-plus/test";
 
 import { askAgainOnceBack } from "./client/asking-again.ts";
-import { linkToHost } from "./client/connection.ts";
+import { Asker, linkToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import type { RunningHost } from "./host.ts";
 import {
@@ -146,6 +146,61 @@ const closeAfter = (request: string, times: number) => {
   return seen;
 };
 
+const FrameId = Schema.Union([Schema.String, Schema.Finite]);
+const Frame = Schema.fromJsonString(
+  Schema.Struct({
+    _tag: Schema.String,
+    id: Schema.optionalKey(FrameId),
+    tag: Schema.optionalKey(Schema.String),
+    requestId: Schema.optionalKey(FrameId),
+  }),
+);
+
+/** The ids under which the named request went out. */
+const idsOf = (frames: ReadonlyArray<typeof Frame.Type>, name: string) =>
+  frames.flatMap(({ id, tag }) => (tag === name && id !== undefined ? [String(id)] : []));
+
+/**
+ * Has the WebSockets opened from now on note what they send, and gives the newest of them. The
+ * answer to a request of the name `unanswered` does not arrive.
+ */
+const notingFrames = (unanswered?: string) => {
+  const frames: Array<typeof Frame.Type> = [];
+  const sockets: Array<WebSocket> = [];
+  const Native = globalThis.WebSocket;
+  vi.stubGlobal(
+    "WebSocket",
+    class extends Native {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args);
+        sockets.push(this);
+        this.addEventListener("message", (event) => {
+          const { _tag, requestId } = Schema.decodeUnknownSync(Frame)(event.data);
+          const isAnswer = _tag === "Exit" && unanswered !== undefined;
+          if (isAnswer && idsOf(frames, unanswered).includes(String(requestId))) {
+            event.stopImmediatePropagation();
+          }
+        });
+      }
+
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        super.send(data);
+        frames.push(Schema.decodeUnknownSync(Frame)(data));
+      }
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  return { frames, newest: () => sockets.at(-1) ?? assert.fail("No WebSocket was opened.") };
+};
+
+const calledBackOf = (frames: ReadonlyArray<typeof Frame.Type>, name: string) => {
+  const sent = idsOf(frames, name);
+  const calledBack = frames.filter(
+    ({ _tag, requestId }) => _tag === "Interrupt" && sent.includes(String(requestId)),
+  );
+  return { sent: sent.length, calledBack: calledBack.length };
+};
+
 const handed = (fixture: WarmAdapterFixture, input: string) =>
   fixture.seen.inputs.filter((seen) => seen === input).length;
 
@@ -198,6 +253,32 @@ describe("a Client Request that arrives twice under one id", () => {
         assert.deepStrictEqual(fixture.seen.inputs, ["SendMessage"]);
         assert.strictEqual(
           receiptsIn(dataFolder).filter((receipt) => receipt["request_id"] === itemId).length,
+          1,
+        );
+      }),
+  );
+
+  it.effect(
+    "a message that arrives three times, each time answered, is one, handed over once",
+    () =>
+      Effect.gen(function* () {
+        const { client, dataFolder, fixture } = yield* openTestHost();
+        const sessionId = yield* newSession(client);
+        const message = { sessionId, itemId: newMessageId(), text: worksOn };
+
+        const answers = yield* Effect.forEach([1, 2, 3], () =>
+          Effect.exit(client.SendMessage(message)),
+        );
+        yield* untilTurns(client, sessionId, 1);
+        const whole = yield* untilAllIsRead(client, sessionId, 1);
+
+        assert.deepStrictEqual(answers, [Exit.void, Exit.void, Exit.void]);
+        assert.deepStrictEqual(messagesOf(whole), [worksOn, "The last one."]);
+        assert.strictEqual(fixture.starts.length, 1);
+        assert.deepStrictEqual(fixture.seen.inputs, ["SendMessage"]);
+        assert.strictEqual(
+          receiptsIn(dataFolder).filter((receipt) => receipt["request_id"] === message.itemId)
+            .length,
           1,
         );
       }),
@@ -907,6 +988,104 @@ describe("answers to one Harness Request", () => {
       assert.strictEqual(next.seen.opened, 0);
     }),
   );
+});
+
+describe("a request as it is written on its connection", () => {
+  it.effect("went out when that closes right after it, and not when it was closing before", () =>
+    Effect.gen(function* () {
+      const { client: watching, host } = yield* openTestHost();
+      const sessionId = yield* newSession(watching);
+      closeAfter("SendMessage", 1);
+      const closesAfter = yield* connect(host);
+      yield* closesAfter.DescribeHost();
+      vi.unstubAllGlobals();
+      const { newest } = notingFrames();
+      const closing = yield* connect(host);
+      yield* closing.DescribeHost();
+      const wentOut: Array<string> = [];
+      const sendOn = (client: HostClient, text: string) =>
+        client.SendMessage({ sessionId, itemId: newMessageId(), text }).pipe(
+          Effect.provideService(Asker, {
+            callsBack: false,
+            wentOut: () => void wentOut.push(text),
+          }),
+          Effect.exit,
+          TestClock.withLive,
+        );
+
+      const cutAfter = yield* sendOn(closesAfter, worksOn);
+      yield* untilTurns(watching, sessionId, 1);
+      newest().close();
+      const cutBefore = yield* sendOn(closing, "Never on its way.");
+
+      assert.isTrue([cutAfter, cutBefore].every(Exit.isFailure));
+      assert.deepStrictEqual(wentOut, [worksOn]);
+      assert.deepStrictEqual(messagesOf(yield* wholeOf(watching, sessionId)), [worksOn]);
+    }),
+  );
+
+  for (const [ends, over, expected] of [
+    [
+      "its 30 s are over",
+      (_: Fiber.Fiber<unknown, unknown>) => TestClock.adjust("30 seconds"),
+      "Unanswered",
+    ],
+    [
+      "its asker has gone",
+      (asking: Fiber.Fiber<unknown, unknown>) => Fiber.interrupt(asking),
+      undefined,
+    ],
+  ] as const) {
+    it.effect(`is let go here once ${ends}, and not called back from the Host`, () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const {
+          client: watching,
+          fixture,
+          host,
+        } = yield* openTestHost(warmAdapterFixture(0, () => Queue.take(answers)));
+        const sessionId = yield* newSession(watching);
+        yield* send(watching, sessionId, "Hello.");
+        yield* untilEnded(watching, sessionId, 1);
+        const { frames } = notingFrames("SendMessage");
+        const { client, connectionOpen } = yield* TestClock.withLive(
+          linkToHost({ url: host.url, access }),
+        );
+        const waiting = { here: 0 };
+        const message = { sessionId, itemId: newMessageId(), text: "Hello again." };
+        const asking = yield* Effect.forkChild(
+          askAgainOnceBack({
+            ask: Effect.suspend(() => {
+              waiting.here += 1;
+              return client.SendMessage(message);
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  waiting.here -= 1;
+                }),
+              ),
+            ),
+            connectionOpen,
+          }),
+          { startImmediately: true },
+        );
+        yield* untilSeen(watching, () => fixture.seen.asked.length === 1);
+        const before = waiting.here;
+
+        yield* over(asking);
+        const outcome = refusalOf(yield* Fiber.await(asking));
+        yield* wholeOf(client, sessionId);
+        yield* Queue.offer(answers, true);
+        const whole = yield* untilEnded(watching, sessionId, 2);
+
+        assert.strictEqual(outcome, expected);
+        assert.deepStrictEqual([before, waiting.here], [1, 0]);
+        assert.deepStrictEqual(calledBackOf(frames, "SendMessage"), { sent: 1, calledBack: 0 });
+        assert.deepStrictEqual(calledBackOf(frames, "OpenSession"), { sent: 1, calledBack: 1 });
+        assert.deepStrictEqual(messagesOf(whole), ["Hello.", "Hello again."]);
+      }),
+    );
+  }
 });
 
 /** A Client on a connection of its own, which `leave` closes with all it still waits for. */

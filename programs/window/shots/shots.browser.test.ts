@@ -1674,6 +1674,8 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("alert"))
       .toHaveTextContent(text("session.notSent.unreachable"));
+    await expect.element(box).toHaveValue("What does this screenshot show went wrong?");
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
     await shoot(opened, "119-message-not-sent");
   });
 

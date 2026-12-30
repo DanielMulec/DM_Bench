@@ -112,7 +112,7 @@ const shell: {
    */
   held: "Chunk" | "Exit" | "Both" | undefined;
   /** What the Host sent the page while held, each to be handed on in its order. */
-  heldMessages: Array<() => void>;
+  heldMessages: Array<{ readonly tag: string | undefined; readonly handOn: () => void }>;
   /** The requests the page sent the Host, by name. */
   requests: Array<string>;
   /** The Client Requests the page sent, each with the id it carried and with what it asked. */
@@ -124,10 +124,14 @@ const shell: {
   /** Whether a WebSocket the page opens is sent to where no Host answers. */
   unreachable: boolean;
   /**
-   * What happens to a request the page sends: it is lost on its way, its connection closes right
-   * after it or was already closing, by the request's name and for so many times.
+   * What happens to a request the page sends, by its name and for so many times: it is lost on its
+   * way, or its connection closes right after it.
    */
-  trouble: { name: string; what: "lost" | "closesAfter" | "closing"; times: number } | undefined;
+  trouble: { name: string; what: "lost" | "closesAfter"; times: number } | undefined;
+  /** The request until which the page does not hear that its connection closed. */
+  closeHeardAfter: string | undefined;
+  /** Has the page hear that its connection closed, once it has while that is held back. */
+  heldClose: (() => void) | undefined;
   /** The page's timers of 30 s or more, which run on the journey's own clock. */
   longTimers: Map<number, Fiber.Fiber<void>>;
 } = {
@@ -153,6 +157,8 @@ const shell: {
   socket: undefined,
   unreachable: false,
   trouble: undefined,
+  closeHeardAfter: undefined,
+  heldClose: undefined,
   longTimers: new Map(),
 };
 
@@ -199,20 +205,32 @@ const passTime = (millis: number) => pageClock.runPromise(TestClock.adjust(milli
 /** Hands the page what the Host sent it while held, in its order, and holds no more. */
 const letThrough = () => {
   shell.held = undefined;
-  for (const handOn of shell.heldMessages.splice(0)) {
+  for (const { handOn } of shell.heldMessages.splice(0)) {
+    handOn();
+  }
+};
+
+/** As `letThrough`, but the answers to requests still wait. */
+const letStreamsThrough = () => {
+  shell.held = "Exit";
+  const waiting = Map.groupBy(shell.heldMessages, ({ tag }) => tag === "Chunk");
+  shell.heldMessages = waiting.get(false) ?? [];
+  for (const { handOn } of waiting.get(true) ?? []) {
     handOn();
   }
 };
 
 const handedOn = new WeakSet<Event>();
 
+const tagOf = (message: unknown): string | undefined =>
+  typeof message === "object" && message !== null && "_tag" in message
+    ? String(message._tag)
+    : undefined;
+
 const isHeld = (message: unknown): boolean =>
-  typeof message === "object" &&
-  message !== null &&
-  "_tag" in message &&
-  (shell.held === "Both"
-    ? message._tag === "Chunk" || message._tag === "Exit"
-    : message._tag === shell.held);
+  shell.held === "Both"
+    ? ["Chunk", "Exit"].includes(tagOf(message) ?? "")
+    : tagOf(message) === shell.held;
 
 const messagesIn = (data: string): ReadonlyArray<unknown> => {
   const parsed: unknown = JSON.parse(data);
@@ -236,11 +254,31 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
       socket.dispatchEvent(again);
     };
     if (isHeld(message)) {
-      shell.heldMessages.push(handOn);
+      shell.heldMessages.push({ tag: tagOf(message), handOn });
     } else {
       handOn();
     }
   }
+};
+
+/** Keeps from the page that its connection closed, up to the request of `closeHeardAfter`. */
+const holdClose = (socket: WebSocket, event: CloseEvent) => {
+  if (shell.closeHeardAfter === undefined || handedOn.has(event)) {
+    return;
+  }
+  event.stopImmediatePropagation();
+  shell.heldClose = () => {
+    const again = new CloseEvent("close", { code: event.code, reason: event.reason });
+    handedOn.add(again);
+    socket.dispatchEvent(again);
+  };
+};
+
+const hearClose = () => {
+  const { heldClose } = shell;
+  shell.closeHeardAfter = undefined;
+  shell.heldClose = undefined;
+  heldClose?.();
 };
 
 // What asks for nothing to change, and the one change of which the Host keeps no Receipt.
@@ -290,6 +328,9 @@ const noteRequests = (sent: string) => {
       const name = String(message.tag);
       shell.requests.push(name);
       trouble ??= troubleOf(name);
+      if (name === shell.closeHeardAfter) {
+        queueMicrotask(hearClose);
+      }
       const payload = payloadOf(message);
       if (name === "ChangeBenchSettings") {
         shell.benchChanges.push(payload);
@@ -316,15 +357,13 @@ const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
       super(shell.unreachable ? new URL("/nowhere", url) : url, protocols);
       shell.socket = this;
       this.addEventListener("message", (event) => holdBack(this, event));
+      this.addEventListener("close", (event) => holdClose(this, event));
     }
 
     override send(data: Parameters<WebSocket["send"]>[0]) {
       const trouble = typeof data === "string" ? noteRequests(data) : undefined;
       if (trouble === "lost") {
         return;
-      }
-      if (trouble === "closing") {
-        this.close();
       }
       super.send(data);
       if (trouble === "closesAfter") {
@@ -441,6 +480,8 @@ afterEach(async () => {
   shell.socket = undefined;
   shell.unreachable = false;
   shell.trouble = undefined;
+  shell.closeHeardAfter = undefined;
+  shell.heldClose = undefined;
   stopLongTimers();
   // The Window's pages share the browser storage of the journeys' page.
   localStorage.clear();
@@ -7730,6 +7771,61 @@ const loseConnection = async () => {
   await expect.poll(() => timesAsked("OpenSession"), { timeout: 5000 }).toBeGreaterThan(opened);
 };
 
+/** Has the page lose its connection, and find no other one as it dials again. */
+const cutOff = async (cut: () => Promise<void> | void = () => shell.socket?.close()) => {
+  const { socket } = shell;
+  shell.unreachable = true;
+  await cut();
+  await expect.poll(() => shell.socket !== socket, { timeout: 5000 }).toBe(true);
+};
+
+/** Has the next message handed to a connection already closing, with no other one to be had. */
+const closeBeforeTheMessage = () => {
+  shell.unreachable = true;
+  shell.closeHeardAfter = "SendMessage";
+  shell.socket?.close();
+};
+
+/** Has the Host refuse the page's next message: its id is one the Host has a Receipt of. */
+const sendUnderAUsedId = async (
+  {
+    host,
+    sessionId,
+    view,
+    window,
+  }: Pick<Awaited<ReturnType<typeof sessionInWindow>>, "host" | "sessionId" | "view" | "window">,
+  words: string,
+) => {
+  const usedId = ClientRequestId.make(crypto.randomUUID());
+  await askHost(host, (client) =>
+    client.RenameSession({ requestId: usedId, sessionId: sessionId(), title: "Tea notes" }),
+  );
+  await messageBoxIn(window).fill(words);
+  const makesIds = view()?.crypto ?? expect.fail("The page has not loaded.");
+  const once = () => {
+    Reflect.deleteProperty(makesIds, "randomUUID");
+    return usedId;
+  };
+  Reflect.defineProperty(makesIds, "randomUUID", { value: once, configurable: true });
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => messagesSent().at(-1)?.id).toBe(usedId);
+  return text("session.refused.itemIdTaken", {
+    detail: `The id ${usedId} was used before, by another Client Request.`,
+  });
+};
+
+const expectHandedBack = async (
+  window: FrameLocator,
+  view: () => Window | null,
+  items: () => ReadonlyArray<unknown>,
+  refusal: string,
+) => {
+  await expect.element(window.getByRole("alert"), { timeout: 10_000 }).toHaveTextContent(refusal);
+  await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
+  await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+  await expect.poll(items).toEqual([]);
+};
+
 const opacityOf = (bubble: HTMLElement | undefined) => {
   const [shape] = bubble?.querySelectorAll("[data-slot=bubble]") ?? [];
   return shape === undefined ? undefined : getComputedStyle(shape).opacity;
@@ -7745,7 +7841,7 @@ describe("a message on its way to the Host", () => {
     await userEvent.keyboard("{Enter}");
 
     await expect.poll(() => items().map((item) => item.text)).toEqual(["Hello"]);
-    expect(bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
+    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
   });
@@ -7756,17 +7852,17 @@ describe("a message on its way to the Host", () => {
     await sendIn(window, "Hello");
     await expect.poll(items).toHaveLength(1);
     const state = () => bubbleOf(items()[0]?.id)?.dataset["state"];
-    expect(opacityOf(bubbleOf(items()[0]?.id))).toBe("0.7");
+    await expect.poll(() => opacityOf(bubbleOf(items()[0]?.id))).toBe("0.7");
 
     await passTheWait(() => expect(state()).toBe("sending"));
 
     await expect.poll(state).toBe("saved");
-    expect(opacityOf(bubbleOf(items()[0]?.id))).toBe("1");
-    expect(items().map((item) => item.text)).toEqual(["Hello"]);
+    await expect.poll(() => opacityOf(bubbleOf(items()[0]?.id))).toBe("1");
+    await expect.poll(() => items().map((item) => item.text)).toEqual(["Hello"]);
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(window.getByRole("alert").query()).toBeNull();
-    expect(stopButtonIn(window).query()).toBeNull();
-    expect(await draftsKeptOf(sessionId())).toEqual([]);
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(stopButtonIn(window)).not.toBeInTheDocument();
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
 
     const next = await commands.recordedMessage();
     await sendIn(window, next);
@@ -7774,11 +7870,9 @@ describe("a message on its way to the Host", () => {
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())))
       .toHaveLength(1);
     await expect.element(stopButtonIn(window)).toBeVisible();
-    expect(
-      items()
-        .filter((item) => item.side === "end")
-        .map((item) => item.text),
-    ).toEqual(["Hello", next]);
+    await expect
+      .poll(() => items().flatMap((item) => (item.side === "end" ? [item.text] : [])))
+      .toEqual(["Hello", next]);
 
     await reload();
     await expect
@@ -7803,7 +7897,7 @@ describe("a message on its way to the Host", () => {
     letThrough();
 
     await expect.element(stopButtonIn(window)).toBeVisible();
-    expect(items().filter((item) => item.side === "end")).toHaveLength(1);
+    await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(1);
     expect(seen.every((bubbles) => bubbles.length === 1 && bubbles[0]?.endsWith(id ?? "?"))).toBe(
       true,
     );
@@ -7817,9 +7911,9 @@ describe("a message on its way to the Host", () => {
     const circle = await theCircle();
     pickFiles(view(), [circle]);
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
-    shell.trouble = { name: "SendMessage", what: "closing", times: 1 };
-    shell.unreachable = true;
-    await sendIn(window, "What is this?");
+    await messageBoxIn(window).fill("What is this?");
+    closeBeforeTheMessage();
+    await userEvent.keyboard("{Enter}");
     await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(1);
     await messageBoxIn(window).fill("Typed since");
 
@@ -7832,11 +7926,11 @@ describe("a message on its way to the Host", () => {
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.notSent.unreachable"));
     await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
-    expect(thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
     const preview = () =>
       view()?.document.querySelector<HTMLImageElement>("form img[src^='blob:']");
     await expect.poll(() => preview()?.naturalWidth ?? 0).toBeGreaterThan(0);
-    expect(items()).toEqual([]);
+    await expect.poll(items).toEqual([]);
 
     shell.unreachable = false;
     await reload();
@@ -7847,9 +7941,9 @@ describe("a message on its way to the Host", () => {
 
   it("goes back to its own Session's box, with the line, when another Session is open meanwhile", async () => {
     const { items, window } = await twoSessionsInWindow();
-    shell.trouble = { name: "SendMessage", what: "closing", times: 1 };
-    shell.unreachable = true;
-    await sendIn(window, "For site");
+    await messageBoxIn(window).fill("For site");
+    closeBeforeTheMessage();
+    await userEvent.keyboard("{Enter}");
     await expect.poll(items).toHaveLength(1);
     await switchTo(window, "app");
     await messageBoxIn(window).fill("For app");
@@ -7863,37 +7957,79 @@ describe("a message on its way to the Host", () => {
       .toHaveTextContent(text("session.notSent.unreachable"));
     await switchTo(window, "app");
     await expect.element(messageBoxIn(window)).toHaveValue("For app");
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each([
-    { cut: "before the Host has it", what: "lost" },
-    { cut: "after the Host has it", what: "closesAfter" },
+    { cut: "before the Host has it", what: "lost", heldBefore: 0 },
+    { cut: "after the Host has it", what: "closesAfter", heldBefore: 1 },
   ] as const)(
     "goes out again under its id when the connection is lost $cut, and is one message",
-    async ({ what }) => {
-      const { items, playUntil, window } = await sessionInWindow();
+    async ({ heldBefore, what }) => {
+      const { host, items, playUntil, sessionId, window } = await sessionInWindow();
       shell.held = "Both";
       shell.trouble = { name: "SendMessage", what, times: 1 };
       const message = await commands.recordedMessage();
-      await sendIn(window, message);
-      await expect.poll(messagesSent).toHaveLength(1);
-      if (what === "lost") {
-        shell.socket?.close();
-      }
-      await expect.poll(messagesSent, { timeout: 5000 }).toHaveLength(2);
+      await cutOff(async () => {
+        await sendIn(window, message);
+        await expect.poll(messagesSent).toHaveLength(1);
+        if (what === "lost") {
+          shell.socket?.close();
+        }
+      });
+      await expect
+        .poll(async () => userMessagesIn(await savedSession(host, sessionId())))
+        .toHaveLength(heldBefore);
+      expect(messagesSent()).toHaveLength(1);
+
+      shell.unreachable = false;
+      await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(2);
       letThrough();
 
       const saved = await playUntil(turnEnded);
-
-      expect(new Set(messagesSent().map(({ id }) => id)).size).toBe(1);
-      expect(userMessagesIn(saved).map(({ id }) => id)).toEqual([messagesSent()[0]?.id]);
+      const [first, again] = messagesSent();
+      expect(first?.asked).toContain(JSON.stringify(message));
+      expect(again).toEqual(first);
+      expect(userMessagesIn(saved).map(({ id }) => id)).toEqual([first?.id]);
       await expect
         .poll(() => items().flatMap((item) => (item.side === "end" ? [item.text] : [])))
         .toEqual([message]);
-      expect(window.getByRole("alert").query()).toBeNull();
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     },
   );
+
+  it("stays as an ordinary message when the connection closed right after it went out and is not back in 30 s, and still goes out three times at most", async () => {
+    const { host, items, sessionId, window } = await sessionInWindow();
+    shell.held = "Both";
+    shell.trouble = { name: "SendMessage", what: "closesAfter", times: 9 };
+    const message = await commands.recordedMessage();
+    await cutOff(() => sendIn(window, message));
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).map(({ id }) => id))
+      .toEqual([messagesSent()[0]?.id ?? "none sent"]);
+    const state = () => bubbleOf(messagesSent()[0]?.id)?.dataset["state"];
+
+    await passTheWait(() => expect(state()).toBe("sending"));
+
+    await expect.poll(state).toBe("saved");
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
+    expect(messagesSent()).toHaveLength(1);
+
+    shell.unreachable = false;
+    await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(3);
+    await loseConnection();
+    await loseConnection();
+    expect(messagesSent()).toHaveLength(3);
+    expect(new Set(messagesSent().map(({ id }) => id)).size).toBe(1);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    letThrough();
+    await expect
+      .poll(() => items().flatMap((item) => (item.side === "end" ? [item.text] : [])))
+      .toEqual([message]);
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
+  });
 
   it("goes out three times at most, and then stays as an ordinary message", async () => {
     const { host, items, sessionId, window } = await sessionInWindow();
@@ -7917,19 +8053,46 @@ describe("a message on its way to the Host", () => {
     shell.trouble = { name: "SendMessage", what: "lost", times: 1 };
     await sendIn(window, await commands.recordedMessage());
     await expect.poll(messagesSent).toHaveLength(1);
-    shell.unreachable = true;
-    shell.socket?.close();
+    await cutOff();
 
     await passTheWait();
 
     await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("saved");
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     shell.unreachable = false;
     const saved = await playUntil(turnEnded);
     expect(userMessagesIn(saved).map(({ id }) => id)).toEqual([messagesSent()[0]?.id]);
     expect(messagesSent()).toHaveLength(2);
-    expect(items().filter((item) => item.side === "end")).toHaveLength(1);
+    await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(1);
+  });
+
+  it("does not go out again when the Session Record shows it as the connection is lost, before that is back", async () => {
+    const { host, items, playUntil, sessionId, window } = await sessionInWindow();
+    shell.held = "Both";
+    shell.unreachable = true;
+    await sendIn(window, await commands.recordedMessage());
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).map(({ id }) => id))
+      .toEqual([messagesSent()[0]?.id ?? "none sent"]);
+    await expect
+      .poll(() => new Set(shell.heldMessages.map(({ tag }) => tag)))
+      .toEqual(new Set(["Chunk", "Exit"]));
+    // Never sent here, so that the page hears of the close only below, with what the Host sent.
+    shell.closeHeardAfter = "none";
+    shell.socket?.close();
+    await expect.poll(() => shell.heldClose).toBeDefined();
+    expect(bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
+
+    letStreamsThrough();
+    hearClose();
+    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("saved");
+    expect(messagesSent()).toHaveLength(1);
+    shell.unreachable = false;
+    await loseConnection();
+
+    expect(userMessagesIn(await playUntil(turnEnded))).toHaveLength(1);
+    expect(messagesSent()).toHaveLength(1);
   });
 
   it("does not go out again when the Session Record showed it before the connection was lost", async () => {
@@ -7947,22 +8110,14 @@ describe("a message on its way to the Host", () => {
   });
 
   it("goes back to the message box after what was typed and attached since when the Host refuses it, with its images, and is there after a reload", async () => {
-    const { host, items, reload, sessionId, view, window } = await sessionInWindow({
-      recording: imageDescribed,
-    });
-    const usedId = ClientRequestId.make(crypto.randomUUID());
-    await askHost(host, (client) =>
-      client.RenameSession({ requestId: usedId, sessionId: sessionId(), title: "Tea notes" }),
-    );
+    const opened = await sessionInWindow({ recording: imageDescribed });
+    const { items, reload, sessionId, view, window } = opened;
     const circle = await theCircle();
     pickFiles(view(), [{ ...circle, name: "sent.png" }]);
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
-    const makesIds = view()?.crypto ?? expect.fail("The page has not loaded.");
-    Reflect.defineProperty(makesIds, "randomUUID", { value: () => usedId, configurable: true });
     shell.held = "Exit";
-    await sendIn(window, "What is this?");
+    const refusal = await sendUnderAUsedId(opened, "What is this?");
     await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(1);
-    Reflect.deleteProperty(makesIds, "randomUUID");
     await expect.poll(() => shell.heldMessages.length).toBeGreaterThan(0);
     await messageBoxIn(window).fill("Typed since");
     pickFiles(view(), [{ ...circle, name: "since.png" }]);
@@ -7970,17 +8125,44 @@ describe("a message on its way to the Host", () => {
 
     letThrough();
 
-    await expect.element(window.getByRole("alert")).toBeVisible();
-    await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
-    const names = async () => (await draftKeptOf(sessionId()))?.images.map(([name]) => name);
-    expect(thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
-    expect(items()).toEqual([]);
+    await expectHandedBack(window, view, items, refusal);
     await reload();
     await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
-    expect(await names()).toEqual(["since.png", "sent.png"]);
-    // This page was made to use an id that was used before, which the check after a journey refuses.
-    shell.requestIds.length = 0;
+    await expect
+      .poll(async () => (await draftKeptOf(sessionId()))?.images.map(([name]) => name))
+      .toEqual(["since.png", "sent.png"]);
+  });
+
+  it("goes back to the message box, also after it was an ordinary message, when the Host refuses it as it goes out again", async () => {
+    const opened = await sessionInWindow({ recording: imageDescribed });
+    const { host, items, reload, sessionId, view, window } = opened;
+    const circle = await theCircle();
+    pickFiles(view(), [{ ...circle, name: "sent.png" }]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    shell.trouble = { name: "SendMessage", what: "lost", times: 1 };
+    const refusal = await sendUnderAUsedId(opened, "What is this?");
+    pickFiles(view(), [{ ...circle, name: "since.png" }]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await cutOff();
+    await passTheWait();
+    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("saved");
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await messageBoxIn(window).fill("Typed since");
+    await passTime(5000);
+    expect(messagesSent()).toHaveLength(1);
+
+    shell.unreachable = false;
+
+    await expectHandedBack(window, view, items, refusal);
+    expect(messagesSent()).toHaveLength(2);
+    expect((await savedSession(host, sessionId()))?.items).toEqual([]);
+    await reload();
+    await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    await expect
+      .poll(async () => (await draftKeptOf(sessionId()))?.images.map(([name]) => name))
+      .toEqual(["since.png", "sent.png"]);
   });
 });
 

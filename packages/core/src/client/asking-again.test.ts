@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing";
 
 import { SendRefused } from "../shapes.ts";
 import { askAgainOnceBack } from "./asking-again.ts";
-import { WentOut } from "./connection.ts";
+import { Asker } from "./connection.ts";
 
 const lost = new RpcClientError.RpcClientError({
   reason: new Socket.SocketCloseError({ code: 1006 }),
@@ -22,19 +22,19 @@ type Failure = RpcClientError.RpcClientError | SendRefused;
 const requestTo = Effect.fnUntraced(function* ({ goesOutFrom } = { goesOutFrom: 1 }) {
   const connectionOpen = yield* SubscriptionRef.make(true);
   const answers: Array<Deferred.Deferred<string, Failure>> = [];
-  const seen = { asked: 0, calledBack: 0, waitsOver: 0 };
+  const seen = { asked: 0, retired: 0, waitsOver: 0 };
   const ask = Effect.gen(function* () {
     seen.asked += 1;
     const answer = yield* Deferred.make<string, Failure>();
     answers.push(answer);
     if (seen.asked >= goesOutFrom) {
-      (yield* WentOut)();
+      (yield* Asker).wentOut();
     }
     return yield* Deferred.await(answer);
   }).pipe(
     Effect.onInterrupt(() =>
       Effect.sync(() => {
-        seen.calledBack += 1;
+        seen.retired += 1;
       }),
     ),
   );
@@ -64,6 +64,7 @@ const requestTo = Effect.fnUntraced(function* ({ goesOutFrom } = { goesOutFrom: 
     answerLast,
     connection,
     lose: Effect.andThen(connection(false), answerLast(Exit.fail(lost))),
+    stopAsking: Fiber.interrupt(asking),
     isOver: Effect.sync(() => asking.pollUnsafe() !== undefined),
     outcome: Effect.map(Effect.exit(Fiber.join(asking)), (exit) =>
       Exit.match(exit, {
@@ -89,12 +90,12 @@ describe("asking the Host again once a lost connection is back", () => {
       assert.strictEqual(yield* turnedDown.outcome, "SendRefused");
       assert.deepStrictEqual(
         [accepted.seen, turnedDown.seen],
-        Array.from({ length: 2 }, () => ({ asked: 1, calledBack: 0, waitsOver: 0 })),
+        Array.from({ length: 2 }, () => ({ asked: 1, retired: 0, waitsOver: 0 })),
       );
     }),
   );
 
-  it.effect("is unanswered after 30 s and not before, and is not called back from the Host", () =>
+  it.effect("is unanswered after 30 s and not before, and waits for its answer no longer", () =>
     Effect.gen(function* () {
       const { isOver, outcome, seen } = yield* requestTo();
 
@@ -103,7 +104,31 @@ describe("asking the Host again once a lost connection is back", () => {
       yield* TestClock.adjust(1);
 
       assert.strictEqual(yield* outcome, "Unanswered");
-      assert.deepStrictEqual(seen, { asked: 1, calledBack: 0, waitsOver: 1 });
+      assert.deepStrictEqual(seen, { asked: 1, retired: 1, waitsOver: 1 });
+    }),
+  );
+
+  it.effect("waits for its answer no longer once its asker has gone", () =>
+    Effect.gen(function* () {
+      const { seen, stopAsking } = yield* requestTo();
+
+      yield* stopAsking;
+
+      assert.deepStrictEqual(seen, { asked: 1, retired: 1, waitsOver: 0 });
+      yield* TestClock.adjust("30 seconds");
+      assert.strictEqual(seen.waitsOver, 0);
+    }),
+  );
+
+  it.effect("does not go out again when its asker goes while the connection is lost", () =>
+    Effect.gen(function* () {
+      const { connection, lose, seen, stopAsking } = yield* requestTo();
+      yield* lose;
+
+      yield* stopAsking;
+      yield* connection(true);
+
+      assert.deepStrictEqual(seen, { asked: 1, retired: 0, waitsOver: 0 });
     }),
   );
 
@@ -123,7 +148,7 @@ describe("asking the Host again once a lost connection is back", () => {
     }),
   );
 
-  it.effect("waits 30 s anew each time it goes out", () =>
+  it.effect("waits 30 s anew each time it goes out again", () =>
     Effect.gen(function* () {
       const { answerLast, connection, isOver, lose, outcome, seen } = yield* requestTo();
       yield* TestClock.adjust("20 seconds");
@@ -147,7 +172,7 @@ describe("asking the Host again once a lost connection is back", () => {
         yield* lose;
         yield* TestClock.adjust("30 seconds");
         assert.isFalse(yield* isOver);
-        assert.deepStrictEqual(seen, { asked: 1, calledBack: 0, waitsOver: 1 });
+        assert.deepStrictEqual(seen, { asked: 1, retired: 0, waitsOver: 1 });
 
         yield* TestClock.adjust("5 minutes");
         yield* connection(true);
@@ -156,6 +181,22 @@ describe("asking the Host again once a lost connection is back", () => {
         assert.strictEqual(yield* outcome, "Done.");
         assert.strictEqual(seen.asked, 2);
       }),
+  );
+
+  it.effect("gives a refusal of the request that went out again after the first 30 s", () =>
+    Effect.gen(function* () {
+      const { answerLast, connection, lose, outcome, seen } = yield* requestTo();
+      yield* lose;
+      yield* TestClock.adjust("35 seconds");
+      assert.strictEqual(seen.waitsOver, 1);
+      yield* connection(true);
+      yield* TestClock.adjust("29 seconds");
+
+      yield* answerLast(Exit.fail(refused));
+
+      assert.strictEqual(yield* outcome, "SendRefused");
+      assert.strictEqual(seen.waitsOver, 1);
+    }),
   );
 
   it.effect("was never sent when it did not go out within 30 s, and does not go out later", () =>
@@ -172,11 +213,28 @@ describe("asking the Host again once a lost connection is back", () => {
       assert.strictEqual(yield* outcome, "NeverSent");
       yield* connection(false);
       yield* connection(true);
-      assert.deepStrictEqual(seen, { asked: 2, calledBack: 1, waitsOver: 0 });
+      assert.deepStrictEqual(seen, { asked: 2, retired: 1, waitsOver: 0 });
     }),
   );
 
-  it.effect("has its 30 s and its two more times from when it first goes out", () =>
+  it.effect("is unanswered 30 s after it was asked, also when it first went out later", () =>
+    Effect.gen(function* () {
+      const { connection, isOver, lose, outcome, seen } = yield* requestTo({ goesOutFrom: 2 });
+      yield* lose;
+      yield* TestClock.adjust("29 seconds");
+      yield* connection(true);
+      assert.strictEqual(seen.asked, 2);
+      yield* TestClock.adjust(999);
+      assert.isFalse(yield* isOver);
+
+      yield* TestClock.adjust(1);
+
+      assert.strictEqual(yield* outcome, "Unanswered");
+      assert.deepStrictEqual(seen, { asked: 2, retired: 1, waitsOver: 1 });
+    }),
+  );
+
+  it.effect("has its two more times from when it first goes out", () =>
     Effect.gen(function* () {
       const { connection, isOver, lose, outcome, seen } = yield* requestTo({ goesOutFrom: 2 });
       yield* TestClock.adjust("20 seconds");
@@ -194,13 +252,18 @@ describe("asking the Host again once a lost connection is back", () => {
     }),
   );
 
-  it.effect("is unanswered at once when it went out and what came back cannot be read", () =>
+  it.effect("waits out its 30 s when it went out and what came back cannot be read", () =>
     Effect.gen(function* () {
-      const { answerLast, outcome } = yield* requestTo();
+      const { answerLast, isOver, outcome, seen } = yield* requestTo();
+      yield* TestClock.adjust("1 second");
 
       yield* answerLast(Exit.fail(unreadable));
 
+      yield* TestClock.adjust(28_999);
+      assert.isFalse(yield* isOver);
+      yield* TestClock.adjust(1);
       assert.strictEqual(yield* outcome, "Unanswered");
+      assert.deepStrictEqual(seen, { asked: 1, retired: 0, waitsOver: 1 });
     }),
   );
 });

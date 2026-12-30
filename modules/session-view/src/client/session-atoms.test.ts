@@ -1,8 +1,22 @@
 import { nothingUnsent, WindowClient } from "@dm-bench/core/client";
 import type { UnsentDraft } from "@dm-bench/core/client";
-import { HostId, ImageId, SessionId, StoredImage } from "@dm-bench/core/shapes";
-import { Deferred, Effect, Layer, SubscriptionRef } from "effect";
+import {
+  HostId,
+  ImageId,
+  ProjectId,
+  Session,
+  SessionId,
+  SessionItem,
+  SessionItemId,
+  StoredImage,
+  UserMessage,
+  WholeSession,
+} from "@dm-bench/core/shapes";
+import type { SessionUpdate } from "@dm-bench/core/shapes";
+import { DateTime, Deferred, Effect, Layer, Queue, Stream, SubscriptionRef } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { RpcClientError } from "effect/rpc";
+import { Socket } from "effect/socket";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { makeSessionAtoms } from "./session-atoms.ts";
@@ -14,11 +28,40 @@ const image = StoredImage.make({
   size: 12,
 });
 
+const lost = new RpcClientError.RpcClientError({
+  reason: new Socket.SocketCloseError({ code: 1006 }),
+});
+
+const sessionHolding = (id: string, text: string) =>
+  new WholeSession({
+    session: new Session({
+      id: session.sessionId,
+      projectId: ProjectId.make("a-project"),
+      newestChange: 1,
+      changedAt: DateTime.makeUnsafe(0),
+    }),
+    items: [
+      new SessionItem({
+        id: SessionItemId.make(id),
+        rawId: null,
+        turnId: null,
+        closing: "completed",
+        position: 0,
+        subagent: null,
+        content: new UserMessage({ text, sentBy: "window" }),
+      }),
+    ],
+    turns: [],
+  });
+
 /** A Window whose kept draft is told once the test says so, and what the Session's box asks of it. */
 const windowReading = () => {
   const kept = Deferred.makeUnsafe<UnsentDraft>();
   const cleared: Array<string> = [];
-  const sent: Array<unknown> = [];
+  const sent: Array<{ readonly itemId: string }> = [];
+  const connectionOpen = Effect.runSync(SubscriptionRef.make(true));
+  const updates = Effect.runSync(Queue.unbounded<SessionUpdate>());
+  const answer = { next: Effect.void as Effect.Effect<void, RpcClientError.RpcClientError> };
   const window: WindowClient["Service"] = Object.assign(Object.create(null), {
     unsent: {
       kept: () => Deferred.await(kept),
@@ -27,12 +70,25 @@ const windowReading = () => {
     },
     connection: Effect.succeed({
       client: {
-        SendMessage: (message: unknown) => Effect.sync(() => void sent.push(message)),
+        SendMessage: (message: { readonly itemId: string }) =>
+          Effect.suspend(() => {
+            sent.push(message);
+            return answer.next;
+          }),
+        OpenSession: () => Stream.fromQueue(updates),
       },
-      connectionOpen: Effect.runSync(SubscriptionRef.make(true)),
+      connectionOpen,
     }),
   });
-  return { cleared, kept, layer: Layer.succeed(WindowClient)(window), sent };
+  return {
+    answer,
+    cleared,
+    connectionOpen,
+    kept,
+    layer: Layer.succeed(WindowClient)(window),
+    sent,
+    updates,
+  };
 };
 
 describe("sending a Session's message", () => {
@@ -65,6 +121,34 @@ describe("sending a Session's message", () => {
       .poll(() => sent)
       .toEqual([expect.objectContaining({ text: "Typed meanwhile", images: [image.id] })]);
     expect(cleared).toEqual([session.sessionId]);
+    expect(registry.get(atoms.draft)).toBe("");
+  });
+  it("does not send again a message that waits for the connection once the Session Record shows it", async () => {
+    const { answer, connectionOpen, kept, layer, sent, updates } = windowReading();
+    Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
+    const atoms = makeSessionAtoms(Atom.runtime(layer))(session);
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    registry.mount(atoms.send);
+    registry.set(atoms.draft, "Hello");
+    answer.next = Effect.andThen(SubscriptionRef.set(connectionOpen, false), Effect.fail(lost));
+    // Nothing is sent before the kept draft is read.
+    await expect
+      .poll(() => {
+        registry.set(atoms.send, undefined);
+        return sent.length;
+      })
+      .toBe(1);
+    expect(registry.get(atoms.send).waiting).toBe(true);
+
+    Queue.offerUnsafe(updates, sessionHolding(sent[0]?.itemId ?? "none", "Hello"));
+    await expect.poll(() => registry.get(atoms.send).waiting).toBe(false);
+    answer.next = Effect.void;
+    Effect.runSync(SubscriptionRef.set(connectionOpen, true));
+
+    await expect.poll(() => registry.get(atoms.send)._tag).toBe("Success");
+    expect(sent).toHaveLength(1);
+    expect(registry.get(atoms.notSent)).toBeUndefined();
     expect(registry.get(atoms.draft)).toBe("");
   });
 });

@@ -1,4 +1,13 @@
-import { Context, Duration, Effect, Layer, Redacted, Schedule, SubscriptionRef } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Redacted,
+  Schedule,
+  SubscriptionRef,
+} from "effect";
 import { Headers } from "effect/http";
 import { RpcClient, RpcMiddleware, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -18,30 +27,62 @@ export interface HostAddress {
   readonly access: Redacted.Redacted<string>;
 }
 
-/**
- * What a request runs once it is put on an open connection. It is not run for one that failed
- * before, or that was handed to a WebSocket already closing, which drops it.
- */
-export const WentOut = Context.Reference<() => void>("dm-bench/core/client/WentOut", {
-  defaultValue: () => () => undefined,
+interface Asker {
+  /**
+   * Run as the request is put on an open connection: not for one that failed before, nor for one
+   * handed to a WebSocket already closing, which drops it.
+   */
+  readonly wentOut: () => void;
+  /** Whether the Host is told to stop once the asker no longer waits for the answer. */
+  readonly callsBack: boolean;
+}
+
+/** Who asks a request, as the connection is told of it. */
+export const Asker = Context.Reference<Asker>("dm-bench/core/client/Asker", {
+  defaultValue: () => ({ wentOut: () => undefined, callsBack: true }),
+});
+
+interface Writing {
+  /** Dropped only at the WebSocket, so that Effect's client has let go of the request by then. */
+  readonly dropped: boolean;
+  readonly wentOut: () => void;
+}
+
+const Writing = Context.Reference<Writing>("dm-bench/core/client/Writing", {
+  defaultValue: () => ({ dropped: false, wentOut: () => undefined }),
 });
 
 const webSocketOpen = 1;
 
-const tellingWhatWentOut = (socketOpen: () => boolean) =>
-  Layer.effect(RpcClient.Protocol)(
-    Effect.map(RpcClient.Protocol, (protocol) => ({
-      ...protocol,
-      send: (clientId, request, transferables) => {
-        const sending = protocol.send(clientId, request, transferables);
-        return request._tag === "Request"
-          ? Effect.flatMap(WentOut, (wentOut) =>
-              Effect.tap(sending, () => Effect.sync(() => (socketOpen() ? wentOut() : undefined))),
-            )
-          : sending;
-      },
-    })),
-  );
+const heedingWriting = (socket: Socket.WebSocketLike): Socket.WebSocketLike => {
+  const send = socket.send.bind(socket);
+  return Object.assign(socket, {
+    send: (data: Parameters<typeof send>[0]) => {
+      const writing = Fiber.getCurrent()?.getRef(Writing);
+      if (writing?.dropped === true) {
+        return;
+      }
+      const isOpen = socket.readyState === webSocketOpen;
+      send(data);
+      if (isOpen) {
+        writing?.wentOut();
+      }
+    },
+  });
+};
+
+const heedingAskers = Layer.effect(RpcClient.Protocol)(
+  Effect.map(RpcClient.Protocol, (protocol) => ({
+    ...protocol,
+    send: (clientId, message, transferables) =>
+      Effect.flatMap(Asker, ({ callsBack, wentOut }) =>
+        Effect.provideService(protocol.send(clientId, message, transferables), Writing, {
+          dropped: message._tag === "Interrupt" && !callsBack,
+          wentOut: message._tag === "Request" ? wentOut : () => undefined,
+        }),
+      ),
+  })),
+);
 
 /**
  * Connects to a Host over one WebSocket that carries Effect RPC (ADR 0008), in a browser page
@@ -50,15 +91,14 @@ const tellingWhatWentOut = (socketOpen: () => boolean) =>
 export const linkToHost = Effect.fnUntraced(function* (address: HostAddress) {
   const access = Redacted.value(address.access);
   const connectionOpen = yield* SubscriptionRef.make(false);
-  let newest: Socket.WebSocketLike | undefined;
   const constructor = Layer.effect(Socket.WebSocketConstructor)(
-    Effect.map(Socket.WebSocketConstructor, (make) => (url, options) => {
-      newest = make(url, options);
-      return newest;
-    }),
+    Effect.map(
+      Socket.WebSocketConstructor,
+      (make) => (url, options) => heedingWriting(make(url, options)),
+    ),
   ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));
   const connection = Layer.mergeAll(
-    tellingWhatWentOut(() => newest?.readyState === webSocketOpen).pipe(
+    heedingAskers.pipe(
       Layer.provide(RpcClient.layerProtocolSocket()),
       Layer.provide(
         Layer.succeed(RpcClient.ConnectionHooks)({
