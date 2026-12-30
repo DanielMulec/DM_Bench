@@ -9,12 +9,12 @@ export type {
   NotStored,
   RefusedFile,
 } from "./client/attached-images.ts";
-export { makeSessionAtoms, openTurnOf, turnRunning } from "./client/session-atoms.ts";
+export type { NotCarriedOut } from "./client/not-carried-out.ts";
+export type { NotSent } from "./client/sending.ts";
+export { makeSessionAtoms } from "./client/session-atoms.ts";
 export type {
-  NotCarriedOut,
   NotAnswered,
   NotChanged,
-  NotSent,
   PanelAt,
   PanelOpening,
   SessionAtoms,
@@ -24,10 +24,12 @@ export {
   isDecision,
   openTaskOf,
   openTasksOf,
+  openTurnOf,
   shownSession,
   subagentTask,
   todoListOf,
   turnEnded,
+  turnRunning,
   waitingRequests,
   workedFor,
 } from "./client/shown-session.ts";

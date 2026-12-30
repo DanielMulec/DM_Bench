@@ -23,7 +23,14 @@ import type { ItemContent } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { openTaskOf, shownSession, waitingRequests } from "./shown-session.ts";
+import {
+  openTaskOf,
+  shownSession,
+  turnRunning,
+  unansweredFromNow,
+  waitingRequests,
+} from "./shown-session.ts";
+import type { PendingMessage } from "./shown-session.ts";
 
 const turnId = TurnId.make("a-turn");
 const turn = (ended: boolean) =>
@@ -420,5 +427,84 @@ describe("what the session view shows", () => {
     expect(shownOf("completed", true)).toEqual({ work: [], onTheCard: ["the-write"] });
     expect(openTaskOf(record, asked)?.item.id).toBe("the-subagent-task");
     expect(openTaskOf(record, permission("another-request", 7, "the-write"))).toBeUndefined();
+  });
+});
+
+const pendingOf = (id: string): PendingMessage => ({
+  id: SessionItemId.make(id),
+  text: id,
+  images: [],
+});
+
+const recordOf = (items: ReadonlyArray<SessionItem>, turns: ReadonlyArray<Turn>) => ({
+  newestChange: items.length,
+  items,
+  turns,
+});
+
+const idsShown = (...shown: Parameters<typeof shownSession>) =>
+  shownSession(...shown).map(({ id }) => id);
+
+describe("a sent message that the Host has not answered", () => {
+  const nothingYet = recordOf([], []);
+  const oneTurn = recordOf([message, answer], [turn(true)]);
+  const laterTurn = TurnId.make("a-later-turn");
+  const twoTurns = recordOf(
+    [
+      ...oneTurn.items,
+      SessionItem.make({
+        id: SessionItemId.make("a-later-message"),
+        rawId: null,
+        turnId: laterTurn,
+        closing: "completed",
+        position: 9,
+        subagent: null,
+        content: new UserMessage({ text: "Later", sentBy: "window" }),
+      }),
+    ],
+    [turn(true)],
+  );
+
+  it("no longer counts as on its way once its wait is over, and is shown as an ordinary message", () => {
+    const sending = pendingOf("sent");
+    const unanswered = unansweredFromNow(oneTurn, sending);
+    const lastOf = (one: PendingMessage) => shownSession(oneTurn, [one]).at(-1);
+
+    expect(turnRunning(oneTurn, [sending])).toBe(true);
+    expect(lastOf(sending)).toMatchObject({ id: "sent", sending: true });
+    expect(turnRunning(oneTurn, [unanswered])).toBe(false);
+    expect(lastOf(unanswered)).toMatchObject({ id: "sent", sending: false, closing: null });
+  });
+
+  it("keeps its place before what is saved after it, those on their way last", () => {
+    const first = unansweredFromNow(nothingYet, pendingOf("first"));
+    const second = unansweredFromNow(oneTurn, pendingOf("second"));
+    const third = unansweredFromNow(oneTurn, pendingOf("third"));
+    const pending = [first, second, pendingOf("on-its-way"), third];
+
+    expect(idsShown(twoTurns, pending)).toEqual([
+      "first",
+      message.id,
+      turnId,
+      "second",
+      "third",
+      "a-later-message",
+      laterTurn,
+      "on-its-way",
+    ]);
+    expect(unansweredFromNow(twoTurns, second)).toBe(second);
+  });
+
+  it("is last when the Session Record was not held as its wait ended", () => {
+    const unanswered = unansweredFromNow(undefined, pendingOf("sent"));
+
+    expect(idsShown(undefined, [unanswered])).toEqual(["sent"]);
+    expect(idsShown(oneTurn, [unanswered]).at(-1)).toBe("sent");
+  });
+
+  it("is the saved message alone once the Session Record holds it", () => {
+    const unanswered = unansweredFromNow(nothingYet, pendingOf(message.id));
+
+    expect(idsShown(oneTurn, [unanswered])).toEqual([message.id, turnId]);
   });
 });

@@ -2,7 +2,8 @@
  * The Client half of the Core, in Effect and with no React, for every interface (ADRs 0009 and
  * 0012).
  */
-export { connectToHost } from "./client/connection.ts";
+export { askAgainOnceBack } from "./client/asking-again.ts";
+export { connectToHost, linkToHost } from "./client/connection.ts";
 export type { HostClient } from "./client/connection.ts";
 export { hostImagesOf } from "./client/images.ts";
 export type { ImageFailure } from "./client/images.ts";
@@ -15,7 +16,7 @@ export { followSession } from "./client/session-record.ts";
 export type { HeldRecord } from "./client/session-record.ts";
 export { isSystemNotification, shellChannelName } from "./client/shell.ts";
 export type { ShellChannel, SystemNotification } from "./client/shell.ts";
-export { messageBoxDraft, nothingUnsent } from "./client/unsent/draft.ts";
+export { messageBoxDraft, nothingUnsent, withHandedBack } from "./client/unsent/draft.ts";
 export type { DraftRef, UnsentDraft } from "./client/unsent/draft.ts";
 export { WindowClient } from "./client/window.ts";
 export { connecting, openSession, seenSession } from "./client/window-state.ts";

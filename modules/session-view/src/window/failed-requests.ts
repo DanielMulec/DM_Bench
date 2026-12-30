@@ -1,5 +1,7 @@
 import type { SessionItem, SessionItemId, SettingsOfSession, Turn } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
+import { useAtom } from "@effect/atom-react";
+import type { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import type { NotCarriedOut, NotAnswered, NotChanged, NotSent } from "../client.ts";
@@ -99,13 +101,32 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
   }
 };
 
-/** The request of the message box or of a request card that failed, until what it says holds no more. */
-export const useFailedRequest = (now: RefusalGrounds) => {
-  const [failed, setFailed] = useState<FailedRequest | undefined>(undefined);
-  if (failed !== undefined && !stillHolds(failed, now)) {
-    setFailed(undefined);
+/**
+ * The last request of the message box or of a request card that failed, until what it says holds no
+ * more. Why a message was not sent is told by its atom, also of one sent before this view was drawn.
+ */
+export const useFailedRequest = (
+  notSentAtom: Atom.Writable<NotSent | undefined>,
+  now: RefusalGrounds,
+) => {
+  const [notSent, setNotSent] = useAtom(notSentAtom);
+  const [last, setLast] = useState<{
+    readonly failed: FailedRequest | undefined;
+    readonly told: NotSent | undefined;
+  }>({ failed: undefined, told: undefined });
+  if (notSent !== last.told) {
+    setLast({
+      failed: notSent === undefined ? last.failed : { _tag: "NotSent", why: notSent },
+      told: notSent,
+    });
+  } else if (last.failed !== undefined && !stillHolds(last.failed, now)) {
+    setLast({ ...last, failed: undefined });
   }
-  return [failed, setFailed] as const;
+  const setFailed = (failed: FailedRequest | undefined) => {
+    setLast({ failed, told: undefined });
+    setNotSent(undefined);
+  };
+  return [last.failed, setFailed] as const;
 };
 
 /** What the session view says of a Client Request that was not carried out. */

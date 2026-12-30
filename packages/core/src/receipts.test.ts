@@ -2,7 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Exit, Fiber, Option, Queue, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
+import { onTestFinished, vi } from "vite-plus/test";
 
+import { askAgainOnceBack } from "./client/asking-again.ts";
+import { linkToHost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import type { RunningHost } from "./host.ts";
 import {
@@ -26,6 +29,7 @@ import {
 import { killableHost } from "./test-support/host-process.ts";
 import { settingsOf, untilDeclared } from "./test-support/settings.ts";
 import {
+  access,
   asksInTheBackground,
   connect,
   endsOf,
@@ -120,6 +124,28 @@ const untilClosed = (client: HostClient, sessionId: SessionId, item: SessionItem
 const untilAllIsRead = (client: HostClient, sessionId: SessionId, turns: number) =>
   Effect.andThen(send(client, sessionId, "The last one."), untilEnded(client, sessionId, turns));
 
+/** Has the WebSockets opened from now on close right after the named request, the first times. */
+const closeAfter = (request: string, times: number) => {
+  const seen = { sent: 0 };
+  const Native = globalThis.WebSocket;
+  vi.stubGlobal(
+    "WebSocket",
+    class extends Native {
+      override send(data: Parameters<WebSocket["send"]>[0]) {
+        super.send(data);
+        if (typeof data === "string" && data.includes(`"${request}"`)) {
+          seen.sent += 1;
+          if (seen.sent <= times) {
+            this.close();
+          }
+        }
+      }
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  return seen;
+};
+
 const handed = (fixture: WarmAdapterFixture, input: string) =>
   fixture.seen.inputs.filter((seen) => seen === input).length;
 
@@ -143,6 +169,38 @@ describe("a Client Request that arrives twice under one id", () => {
       assert.strictEqual(fixture.starts.length, 1);
       assert.deepStrictEqual(fixture.seen.inputs, ["SendMessage", "StartTurn The last one."]);
     }),
+  );
+
+  it.effect(
+    "a message whose connection is lost each time it went out is one message, handed over once",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, fixture, host } = yield* openTestHost();
+        const closings = closeAfter("SendMessage", 2);
+        const { client, connectionOpen } = yield* TestClock.withLive(
+          linkToHost({ url: host.url, access }),
+        );
+        const sessionId = yield* newSession(client);
+        const itemId = newMessageId();
+
+        const asked = yield* askAgainOnceBack({
+          ask: client.SendMessage({ sessionId, itemId, text: worksOn }),
+          connectionOpen,
+        }).pipe(Effect.exit, TestClock.withLive);
+        const timesSent = closings.sent;
+        yield* TestClock.withLive(untilTurns(client, sessionId, 1));
+        const whole = yield* untilAllIsRead(client, sessionId, 1);
+
+        assert.isTrue(Exit.isSuccess(asked));
+        assert.strictEqual(timesSent, 3);
+        assert.deepStrictEqual(messagesOf(whole), [worksOn, "The last one."]);
+        assert.strictEqual(fixture.starts.length, 1);
+        assert.deepStrictEqual(fixture.seen.inputs, ["SendMessage"]);
+        assert.strictEqual(
+          receiptsIn(dataFolder).filter((receipt) => receipt["request_id"] === itemId).length,
+          1,
+        );
+      }),
   );
 
   it.effect("a message whose two requests arrive together is one message, handed over once", () =>

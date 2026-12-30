@@ -15,6 +15,16 @@ export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
   readonly images: ReadonlyArray<StoredImage>;
+  /** Set once the Client's wait for the Host's answer is over: the message is no longer on its way. */
+  readonly unanswered?: Unanswered;
+}
+
+interface Unanswered {
+  /**
+   * The entry it is shown after, or null for the first place, so that what is saved later follows
+   * it; absent when the Session Record was not held as the wait ended.
+   */
+  readonly after?: string | null;
 }
 
 /**
@@ -76,7 +86,7 @@ export interface KeptItem {
   readonly rows: ReadonlyArray<WorkRow>;
 }
 
-/** A message of the user: saved, or still on its way under the id its Client made. */
+/** A message of the user: saved, on its way, or unanswered, under the id its Client made. */
 interface ShownMessage {
   readonly _tag: "Message";
   readonly id: SessionItemId;
@@ -355,6 +365,54 @@ const withItemlessTurnsAfterTheTurnBefore = (
   return entries;
 };
 
+const unsaved = (
+  record: HeldRecord | undefined,
+  pending: ReadonlyArray<PendingMessage>,
+): ReadonlyArray<PendingMessage> => {
+  const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
+  return pending.filter(({ id }) => !savedIds.has(id));
+};
+
+/** The Turn that runs in the Session as the session view holds it, if one does. */
+export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
+  (record?.turns ?? []).findLast((turn) => turn.end === null);
+
+/**
+ * Whether a Turn runs in the Session as the session view holds it, or a sent message is still
+ * on its way to start one: then the message box does not send.
+ */
+export const turnRunning = (
+  record: HeldRecord | undefined,
+  pending: ReadonlyArray<PendingMessage>,
+): boolean =>
+  openTurnOf(record) !== undefined ||
+  unsaved(record, pending).some(({ unanswered }) => unanswered === undefined);
+
+const shownUnsaved = (message: PendingMessage): ShownMessage => ({
+  _tag: "Message",
+  id: message.id,
+  text: message.text,
+  images: message.images,
+  sending: message.unanswered === undefined,
+  closing: null,
+});
+
+const amongTheSaved = (
+  saved: ReadonlyArray<ShownEntry>,
+  notSaved: ReadonlyArray<PendingMessage>,
+): ReadonlyArray<ShownEntry> => {
+  const places = new Set<string | null | undefined>([null, ...saved.map(({ id }) => id)]);
+  const placed = Map.groupBy(notSaved, ({ unanswered }) =>
+    places.has(unanswered?.after) ? unanswered?.after : undefined,
+  );
+  const after = (place: string | null | undefined) => (placed.get(place) ?? []).map(shownUnsaved);
+  return [
+    ...after(null),
+    ...saved.flatMap((entry) => [entry, ...after(entry.id)]),
+    ...after(undefined),
+  ];
+};
+
 /**
  * What the session view shows of a Session, in the order it happened, the messages still on their
  * way last. A Turn the Harness started by itself follows the Turn before it; a Session Item of a
@@ -396,27 +454,26 @@ export const shownSession = (
       }
     }
   }
-  const savedIds = new Set<string>(saved.map((item) => item.id));
   const inOrder = withItemlessTurnsAfterTheTurnBefore(messagesAndTurnsInOrder, record?.turns ?? []);
-  return [
-    ...inOrder.map((entry) =>
+  return amongTheSaved(
+    inOrder.map((entry) =>
       entry._tag === "Turn"
         ? shownTurn(entry.id, turns.get(entry.id), turnItems.get(entry.id) ?? [], saved)
         : entry,
     ),
-    ...pending.flatMap((message): ReadonlyArray<ShownEntry> =>
-      savedIds.has(message.id)
-        ? []
-        : [
-            {
-              _tag: "Message",
-              id: message.id,
-              text: message.text,
-              images: message.images,
-              sending: true,
-              closing: null,
-            },
-          ],
-    ),
-  ];
+    unsaved(record, pending),
+  );
 };
+
+/** The message as unanswered from now on, in the place it is shown in now. */
+export const unansweredFromNow = (
+  record: HeldRecord | undefined,
+  message: PendingMessage,
+): PendingMessage =>
+  message.unanswered === undefined
+    ? {
+        ...message,
+        unanswered:
+          record === undefined ? {} : { after: shownSession(record, []).at(-1)?.id ?? null },
+      }
+    : message;

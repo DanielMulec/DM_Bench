@@ -1,43 +1,21 @@
 import { followSession, messageBoxDraft, sessionKey, WindowClient } from "@dm-bench/core/client";
-import type { HeldRecord, HostClient, SessionRef } from "@dm-bench/core/client";
-import { SessionItemId } from "@dm-bench/core/shapes";
+import type { HostClient, SessionRef } from "@dm-bench/core/client";
 import type {
   AnswerRefusal,
-  Turn,
-  TurnId,
-  RefusedFor,
   RequestAnswer,
-  SendRefusal,
+  SessionItemId,
+  TurnId,
   SettingsChange,
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
 import { Effect, Option, Stream } from "effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
-import type { AttachedImage } from "./attached-images.ts";
-import type { PendingMessage } from "./shown-session.ts";
-import { keptImagesOf, makeUnsentAtoms } from "./unsent-message.ts";
-
-/** Why a Client Request came to nothing, whatever it asked, in the words it was reported in. */
-export type NotCarriedOut =
-  | { readonly _tag: "AccessRefused" | "RequestIdUsed"; readonly detail: string }
-  | { readonly _tag: "NotReached"; readonly detail: string };
-
-/**
- * A refused message keeps whether the running Turn's Permission Mode was not known as the refusal
- * arrived, so what the Window says of it does not change once the Turn ends (#94).
- */
-export type NotSent =
-  | {
-      readonly _tag: "Refused";
-      readonly reason: SendRefusal;
-      /** The refusal in the Host's words. */
-      readonly detail: string;
-      readonly turnModeUnknown: boolean;
-      readonly refusedFor: RefusedFor | undefined;
-    }
-  | NotCarriedOut;
+import { notCarriedOutOf } from "./not-carried-out.ts";
+import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
+import { makeSendingAtoms } from "./sending.ts";
+import { makeUnsentAtoms } from "./unsent-message.ts";
 
 export type NotAnswered =
   | { readonly _tag: "Refused"; readonly reason: AnswerRefusal }
@@ -61,57 +39,7 @@ export interface PanelAt extends PanelOpening {
   readonly openings: number;
 }
 
-const unsaved = (record: HeldRecord | undefined, pending: ReadonlyArray<PendingMessage>) => {
-  const savedIds = new Set<string>((record?.items ?? []).map((item) => item.id));
-  return pending.filter((message) => !savedIds.has(message.id));
-};
-
-/**
- * Whether a Turn runs in the Session as the session view holds it, or a sent message is still
- * on its way to start one: then the message box does not send.
- */
-export const turnRunning = (
-  record: HeldRecord | undefined,
-  pending: ReadonlyArray<PendingMessage>,
-): boolean => unsaved(record, pending).length > 0 || openTurnOf(record) !== undefined;
-
-/** The Turn that runs in the Session as the session view holds it, if one does. */
-export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
-  (record?.turns ?? []).findLast((turn) => turn.end === null);
-
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
-
-interface SharedRequestFailure {
-  readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
-  readonly message: string;
-}
-
-const notCarriedOutOf = (failure: SharedRequestFailure): NotCarriedOut => ({
-  _tag: failure._tag === "RpcClientError" ? "NotReached" : failure._tag,
-  detail: failure.message,
-});
-
-const notSentOf =
-  (openTurn: () => Turn | undefined) =>
-  (
-    failure:
-      | {
-          readonly _tag: "SendRefused";
-          readonly reason: SendRefusal;
-          readonly message: string;
-          readonly refusedFor?: RefusedFor;
-        }
-      | SharedRequestFailure,
-  ): NotSent =>
-    failure._tag === "SendRefused"
-      ? {
-          _tag: "Refused",
-          reason: failure.reason,
-          detail: failure.message,
-          turnModeUnknown: openTurn()?.permissionMode === null,
-          refusedFor: failure.refusedFor,
-        }
-      : notCarriedOutOf(failure);
 
 const notAnsweredOf = (
   failure:
@@ -139,7 +67,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
-  const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
   const unsentRef = { ...ref, draft: messageBoxDraft };
   const { attached, draft, kept, persistDraft } = makeUnsentAtoms(runtime, unsentRef);
   const attachedAtoms = makeAttachedAtoms(runtime, attached, kept);
@@ -148,69 +75,12 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ? Option.none()
       : storedImagesOf(get(attached)),
   );
-  const forgetAndPutBack = (
-    registry: AtomRegistry.AtomRegistry,
-    id: SessionItemId,
-    text: string,
-    sent: ReadonlyArray<AttachedImage>,
-  ) =>
-    Effect.gen(function* () {
-      const { unsent } = yield* WindowClient;
-      registry.set(
-        pending,
-        registry.get(pending).filter((message) => message.id !== id),
-      );
-      const boxEmpty =
-        registry.get(draft) === "" &&
-        registry.get(attached).length === 0 &&
-        registry.get(attachedAtoms.checking) === 0;
-      if (!boxEmpty) {
-        return yield* attachedAtoms.release(sent);
-      }
-      unsent.handBack(unsentRef, { text, images: keptImagesOf(sent) });
-      registry.set(draft, text);
-      attachedAtoms.putBack(registry, sent);
-    });
-  const send = Atom.keepAlive(
-    runtime.fn(
-      (_: void, get) =>
-        Effect.gen(function* () {
-          const registry = yield* AtomRegistry.AtomRegistry;
-          const { unsent } = yield* WindowClient;
-          const text = get(draft);
-          const sent = get(attached);
-          const images = get(imagesToSend);
-          const nothing = text.trim() === "" && sent.length === 0;
-          if (nothing || Option.isNone(images)) {
-            return;
-          }
-          const id = SessionItemId.make(globalThis.crypto.randomUUID());
-          get.set(draft, "");
-          get.set(attached, []);
-          unsent.clear(unsentRef);
-          get.set(attachedAtoms.refused, []);
-          get.set(pending, [...get(pending), { id, text, images: images.value }]);
-          const { client } = yield* connection;
-          yield* client
-            .SendMessage({
-              sessionId: ref.sessionId,
-              itemId: id,
-              text,
-              images: images.value.map((image) => image.id),
-            })
-            .pipe(
-              Effect.mapError(
-                notSentOf(() =>
-                  openTurnOf(AsyncResult.getOrElse(registry.get(record), () => undefined)),
-                ),
-              ),
-              Effect.onError(() => forgetAndPutBack(registry, id, text, sent)),
-            );
-          yield* attachedAtoms.release(sent);
-        }),
-      { concurrent: true },
-    ),
-  );
+  const { notSent, pending, send } = makeSendingAtoms(runtime, unsentRef, record, {
+    attached,
+    attachedAtoms,
+    draft,
+    imagesToSend,
+  });
   const stop = Atom.keepAlive(
     runtime.fn(
       () =>
@@ -315,6 +185,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   return {
     record,
     pending,
+    notSent,
     draft,
     attached,
     persistDraft,
@@ -341,9 +212,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 };
 
 /**
- * The atoms of one open Session. `pending` holds each message `send` sent from this page, also once
- * the Host saved it; `send` takes off it one that failed, and puts it back into an empty box.
- * What is in the box is kept while `persistDraft` is mounted.
+ * The atoms of one open Session, those of `makeSendingAtoms` among them. What is in the box is kept
+ * while `persistDraft` is mounted.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

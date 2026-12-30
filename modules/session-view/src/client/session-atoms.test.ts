@@ -1,7 +1,7 @@
 import { nothingUnsent, WindowClient } from "@dm-bench/core/client";
 import type { UnsentDraft } from "@dm-bench/core/client";
 import { HostId, ImageId, SessionId, StoredImage } from "@dm-bench/core/shapes";
-import { Deferred, Effect, Layer } from "effect";
+import { Deferred, Effect, Layer, SubscriptionRef } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
@@ -29,6 +29,7 @@ const windowReading = () => {
       client: {
         SendMessage: (message: unknown) => Effect.sync(() => void sent.push(message)),
       },
+      connectionOpen: Effect.runSync(SubscriptionRef.make(true)),
     }),
   });
   return { cleared, kept, layer: Layer.succeed(WindowClient)(window), sent };

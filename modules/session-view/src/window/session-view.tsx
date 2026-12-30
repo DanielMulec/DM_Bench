@@ -107,7 +107,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const atoms = atomsOf(open.session.ref);
     const record = AsyncResult.getOrElse(useAtomValue(atoms.record), () => undefined);
     const pending = useAtomValue(atoms.pending);
-    const send = useAtomSet(atoms.send, { mode: "promiseExit" });
+    const send = useAtomSet(atoms.send);
     const stopTurn = useAtomSet(atoms.stop, { mode: "promiseExit" });
     const answerRequest = useAtomSet(atoms.answer, { mode: "promiseExit" });
     const newSession = useAtomSet(startSessionInProject);
@@ -138,7 +138,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const waiting = waitingRequests(record);
     const request = waiting[0];
     const openTasks = openTasksOf(record);
-    const [failed, setFailed] = useFailedRequest({ record, settings });
+    const [failed, setFailed] = useFailedRequest(atoms.notSent, { record, settings });
     const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
     if (!covered && request !== undefined && request.id !== lastShownRequest) {
@@ -148,7 +148,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const declaredCommands = settings?.declared.slashCommands ?? [];
     const heldBack = heldBackCommandOf(draft, declaredCommands);
 
-    const submit = async () => {
+    const submit = () => {
       const staysInTheMessageBox =
         (draft.trim().length === 0 && attached.length === 0) ||
         !imagesReady ||
@@ -160,10 +160,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       setFailed(undefined);
       setSendAttempts((count) => count + 1);
-      const result = await send();
-      if (Exit.isFailure(result)) {
-        setFailed({ _tag: "NotSent", why: failureOrNotReached(result) });
-      }
+      send();
     };
 
     const stop = async (
@@ -265,7 +262,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault();
-        void submit();
+        submit();
       }
     };
 
@@ -298,7 +295,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             onSubmit={(event) => {
               event.preventDefault();
               if (requestOnTheCard === undefined) {
-                void submit();
+                submit();
               }
             }}
           >

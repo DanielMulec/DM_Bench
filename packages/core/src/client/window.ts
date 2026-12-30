@@ -22,8 +22,8 @@ import type {
   SessionRow,
 } from "../shapes.ts";
 import { BrowserStorage } from "./browser-storage.ts";
-import { connectToHost, whileConnectionLost } from "./connection.ts";
-import type { HostClient } from "./connection.ts";
+import { linkToHost, whileConnectionLost } from "./connection.ts";
+import type { HostClient, HostLink } from "./connection.ts";
 import { hostImagesOf } from "./images.ts";
 import type { HostImages } from "./images.ts";
 import {
@@ -51,8 +51,7 @@ import type { QueuedNotification, Sighting } from "./window-notifying.ts";
 import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
 import type { Failure, Problem, SettingsAt, WindowState } from "./window-state.ts";
 
-export interface Connected {
-  readonly client: HostClient;
+export interface Connected extends HostLink {
   readonly hostId: HostId;
   readonly images: HostImages;
 }
@@ -243,7 +242,8 @@ export class WindowClient extends Context.Service<
 
       const connect = Effect.gen(function* () {
         const hostAddress = yield* shell.hostAddress;
-        const client = yield* connectToHost(hostAddress);
+        const link = yield* linkToHost(hostAddress);
+        const { client } = link;
         const images = hostImagesOf(hostAddress);
         const { harness, id: hostId } = yield* client.DescribeHost();
         const atStart = [
@@ -266,7 +266,7 @@ export class WindowClient extends Context.Service<
         yield* client.OpenList().pipe(
           Stream.retry(whileConnectionLost),
           Stream.runForEach((update) =>
-            applyListUpdate({ client, hostId, images }, harness, atStart, update),
+            applyListUpdate({ ...link, hostId, images }, harness, atStart, update),
           ),
         );
       }).pipe(

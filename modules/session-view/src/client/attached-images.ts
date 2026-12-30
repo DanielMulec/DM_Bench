@@ -229,8 +229,6 @@ export const makeAttachedAtoms = (
     ),
   );
   const release = (sent: ReadonlyArray<AttachedImage>) => giveUp(sent);
-  const putBack = (registry: AtomRegistry.AtomRegistry, sent: ReadonlyArray<AttachedImage>) =>
-    registry.set(attached, sent);
   const image = Atom.family((id: ImageId) =>
     runtime.atom(
       Effect.gen(function* () {
@@ -243,5 +241,7 @@ export const makeAttachedAtoms = (
       }),
     ),
   );
-  return { refused, checking, attach, remove, release, putBack, image };
+  return { refused, checking, attach, remove, release, image };
 };
+
+export type AttachedAtoms = ReturnType<typeof makeAttachedAtoms>;

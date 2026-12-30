@@ -1652,6 +1652,31 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.poll(() => drawnWidthIn(again, name)).toBeGreaterThan(0);
   });
 
+  it("a message that was not sent, back in the message box with its image, and the line that says so", async () => {
+    const { host, id, opened } = await oneSession(
+      "plain-text-answer",
+      "Tests for the scripts and a docs site",
+    );
+    await sendTo(host, id, await commands.recordedMessage());
+    await playUntil(host, id, turnEnded);
+    await expect
+      .poll(() => opened.doc()?.querySelector("[data-kind=AnswerText]") ?? null)
+      .not.toBeNull();
+    pickFiles(opened, [
+      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
+    ]);
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
+    const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
+    await box.fill("What does this screenshot show went wrong?");
+    await commands.stopHost(host.url);
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .element(opened.window.getByRole("alert"))
+      .toHaveTextContent(text("session.notSent.unreachable"));
+    await shoot(opened, "119-message-not-sent");
+  });
+
   it("a picked file that is not attached, with why above the message box", async () => {
     const { opened } = await oneSession("image-described", "Tests for the scripts and a docs site");
 

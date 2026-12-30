@@ -179,7 +179,9 @@ export default defineConfig({
           "modules/harness-*/scripts/*.ts",
           "modules/session-view/src/client/session-atoms.ts",
           "modules/session-view/src/client/attached-images.ts",
+          "modules/session-view/src/client/sending.ts",
           "modules/session-view/src/client/unsent-message.ts",
+          "modules/session-view/src/window/failed-requests.ts",
           "modules/session-view/src/window/host-image.tsx",
           "modules/session-view/src/window/image-intake.tsx",
           "modules/session-view/src/window/session-view.tsx",
@@ -224,7 +226,14 @@ export default defineConfig({
         // Every package a journey loads is bundled before the first test, so that no
         // bundling found halfway reloads the page under a test.
         optimizeDeps: {
-          include: ["effect", "effect/http", "effect/reactivity", "effect/rpc", "effect/socket"],
+          include: [
+            "effect",
+            "effect/http",
+            "effect/reactivity",
+            "effect/rpc",
+            "effect/socket",
+            "effect/testing",
+          ],
         },
         test: {
           name: "browser",
