@@ -8,6 +8,8 @@ RuleTester.it = it;
 
 const tooLong = /at most 3 lines/u;
 
+const localPath = /exists on one machine/u;
+
 const lines = (...written: ReadonlyArray<string>) => written.join("\n");
 
 const jsDoc = (count: number, opener = "/**", closer = " */") =>
@@ -52,11 +54,43 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
         code: jsDoc(3).replaceAll("\n", "\r\n"),
       },
       {
+        name: "a URL with a folder named references",
+        code: "// As https://example.com/references/notes says.\nexport const count = 1;\n",
+      },
+      {
+        name: "code that names a folder references, and a comment that says the word",
+        code: '// Three references (#88).\nexport const folder = "references/t3code";\n',
+      },
+      {
         name: "two runs of 3 `//` lines apart",
         code: lines(lineRun(3), "", lineRun(3).replace("count", "other")),
       },
     ],
     invalid: [
+      {
+        name: "a cited `//` line with a path into the clones, reported on its own line of the run",
+        code: lines(
+          "// As T3 Code does (#88,",
+          "// `references/t3code/apps/server/src/server.ts:10-12`).",
+          "export const count = 1;",
+        ),
+        errors: [{ message: localPath, line: 2 }],
+      },
+      {
+        name: "a JSDoc on an export with a path into the clones, beside a URL",
+        code: lines(
+          "/**",
+          " * As https://example.com/references/notes and `references/orca/src/main.ts:3` say.",
+          " */",
+          "export const count = 1;",
+        ),
+        errors: [localPath],
+      },
+      {
+        name: "an uncited `//` line with an absolute path into them, reported for each",
+        code: "// See /Users/someone/DM_Bench/references/snapshots/probe.\nexport const count = 1;\n",
+        errors: [localPath, /Say it in code/u],
+      },
       {
         name: "a run of 3 cited `//` lines and a directive, which counts",
         code: lines(

@@ -19,6 +19,7 @@ Judgement calls for review. Anything mechanical belongs in a lint rule, an impor
 
 - Text the interface shows comes from `texts`; a detail the Host or a Harness reported is shown as that detail, beside DM Bench's own words.
 - A field that carries a Harness's words holds that Harness's text or nothing; DM Bench's own diagnosis goes to the log.
+- Nothing is taken from T3 Code or Orca word for word or statement by statement: no code, no comment, no prompt, no text the interface shows (ADR 0001). What they do is followed; how it is written and said is DM Bench's own. A control's label of up to four words may coincide.
 
 ## Comments
 

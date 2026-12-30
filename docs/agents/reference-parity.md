@@ -9,6 +9,8 @@ Where T3 Code or Orca shows how a thing is done, DM Bench does it that way. This
 - **Both apps do the same**: do that.
 - **They differ**: do what one of them does, or what the two share. Following one of them is following the rule.
 - **Neither has it, and the vision asks for it**: only here is the design free.
+- **What an app does, never its words**: parity is of behaviour. The code, comments, prompts and interface texts are written fresh for DM Bench (ADR 0001); a control's label of up to four words may coincide. A spec, ticket or brief describes the behaviour, and where it quotes an app's text or code as a source, it says that DM Bench writes its own.
+- **Where the app's paths go**: a path under `references/` with its lines stands in the ticket, the spec or `docs/departures.md`, never in a comment in the source, where a lint rule fails it.
 
 Daniel set the rule on 25 December 2026; it stands in the Notes of [Way to the first usable vertical slice of DM Bench](https://github.com/DanielMulec/DM_Bench/issues/1), under "How a proposal is made". He tightened it on 29 December 2026, after one process per Turn had been built against both apps without his knowledge: never propose or build a departure where one of the apps shows how.
 

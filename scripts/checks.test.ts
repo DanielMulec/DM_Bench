@@ -913,6 +913,8 @@ describe("the lint", { timeout: 60_000 }, () => {
         '/** The planted entry. */\nexport { count } from "./comments-exported.tsx";\n',
       longJsDoc: "/**\n * One (#52).\n * Two.\n * Three.\n * Four.\n */\nexport const count = 1;\n",
       longLineRun: "// One (#52).\n// Two.\n// Three.\n// Four.\nexport const count = 1;\n",
+      localReference:
+        "// As in Orca (#88, `references/orca/src/main.ts:3`).\nexport const count = 1;\n",
     };
     const passes = {
       directive:

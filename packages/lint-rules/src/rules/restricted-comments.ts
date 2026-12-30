@@ -5,6 +5,12 @@ const directive =
   /^\s*(?:(?:oxlint|eslint)-(?:disable|enable)(?:-next-line|-line)?|@ts-expect-error|@vite-ignore|[#@]__PURE__)(?![\w-])|^\/\s*<reference\s/u;
 const citation = /https?:\/\/\S|\bADRs? \d{4}\b|(?<![\w&])#\d+\b/u;
 
+const url = /https?:\/\/\S+/gu;
+const localReference = /\breferences\//u;
+
+const namesLocalReference = (comment: Comment): boolean =>
+  localReference.test(comment.value.replaceAll(url, ""));
+
 const functionTypes = new Set([
   "FunctionDeclaration",
   "FunctionExpression",
@@ -145,7 +151,8 @@ const tooLong = (comment: Comment, run: ReadonlyArray<Comment>): boolean => {
 
 /**
  * A comment says only what code cannot: a tool's directive, an outside fact with its URL, ADR or
- * #issue, or JSDoc on a contract outside every function body; it holds at most three lines.
+ * #issue, or JSDoc on a contract outside every function body; it holds at most three lines, and no
+ * path into the local clones under `references` (#88).
  */
 export const restrictedComments = defineRule({
   meta: {
@@ -163,6 +170,13 @@ export const restrictedComments = defineRule({
           context.report({
             loc: comment.loc,
             message: `A comment holds at most ${longest} lines, and a run of \`//\` lines as many: keep the fact and its source, and say the rest in code.`,
+          });
+        }
+        if (namesLocalReference(comment)) {
+          context.report({
+            loc: comment.loc,
+            message:
+              "A path under `references/` exists on one machine and its lines move: say the fact, and cite the #issue that holds the path.",
           });
         }
         if (allowed(comment, sourceCode, run)) {
