@@ -27,7 +27,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
-import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import {
   readRecording,
@@ -35,7 +34,7 @@ import {
   recordedSettings,
   replayRecording,
 } from "./recordings.ts";
-import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
+import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -48,17 +47,8 @@ const throwawayDataFolder = Effect.gen(function* () {
   return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-cut-turns-test-" });
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-const hostOn = (
-  dataFolder: string,
-  sdk: AgentSdk,
-  changed: (module: HostModule) => HostModule = (module) => module,
-) =>
-  startHost({
-    dataFolder,
-    port: 0,
-    access,
-    modules: [changed(withoutTrust(claudeCodeAdapter({ sdk })))],
-  });
+const hostOn = (dataFolder: string, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
+  startHost({ dataFolder, port: 0, access, modules: [adapterWithoutTrust(sdk, change)] });
 
 /** Names `place` in the first start that resumes a conversation, which the Host's starts never do. */
 const resumingAt = (place: string) => (module: HostModule) => {

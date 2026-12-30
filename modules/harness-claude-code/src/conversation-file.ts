@@ -152,21 +152,21 @@ const isToolCallRefused = Schema.is(
   }),
 );
 
-type Said = "words" | "interrupt" | "interruptForToolUse" | "toolCallsRefused";
+type InterruptLineKind = "interrupt" | "interruptForToolUse" | "toolCallsRefused" | "other";
 
-const saidIn = ({ message, type }: ConversationLine): Said => {
+const interruptLineKindOf = ({ message, type }: ConversationLine): InterruptLineKind => {
   const blocks: ReadonlyArray<unknown> =
     typeof message.content === "string"
       ? [{ type: "text", text: message.content }]
       : message.content;
   if (type === "assistant" || blocks.length === 0) {
-    return "words";
+    return "other";
   }
   if (blocks.every(isToolCallRefused)) {
     return "toolCallsRefused";
   }
   if (!blocks.every((block) => isInterrupted(block) || isInterruptedForToolUse(block))) {
-    return "words";
+    return "other";
   }
   return blocks.some(isInterruptedForToolUse) ? "interruptForToolUse" : "interrupt";
 };
@@ -176,9 +176,9 @@ const saidIn = ({ message, type }: ConversationLine): Said => {
  * interrupts it: its notes, and refused tool calls with a note for tool use after the last of them.
  */
 export const onlyInterrupted = (messages: ReadonlyArray<ConversationLine>): boolean => {
-  const said = messages.map(saidIn);
+  const kinds = messages.map(interruptLineKindOf);
   return (
-    !said.includes("words") &&
-    said.lastIndexOf("toolCallsRefused") <= said.lastIndexOf("interruptForToolUse")
+    !kinds.includes("other") &&
+    kinds.lastIndexOf("toolCallsRefused") <= kinds.lastIndexOf("interruptForToolUse")
   );
 };

@@ -1,5 +1,5 @@
 import { modelOption } from "@dm-bench/core/shapes";
-import type { SessionItem } from "@dm-bench/core/shapes";
+import type { SessionItem, Turn } from "@dm-bench/core/shapes";
 
 import { heldOf } from "../held.ts";
 import type { Entry } from "../../src/recordings.ts";
@@ -26,14 +26,25 @@ export const streamChecks = (result: Pick<JourneyResult, "updates">): ReadonlyAr
   ];
 };
 
-/** That every Turn's usage names Models of the cheapest kind alone, and that one Turn has a usage. */
+type TurnWithUsage = Pick<Turn, "end" | "usage">;
+
+const modelsOf = ({ usage }: TurnWithUsage): ReadonlyArray<string> => usage?.models ?? [];
+
+/**
+ * Whether the Turns' usage names Models of the cheapest kind alone, one at least in each completed
+ * Turn. A Turn that was stopped or cut may have none.
+ */
+export const ranOnTheCheapestModel = (turns: ReadonlyArray<TurnWithUsage>): boolean =>
+  turns.some(({ end }) => end?.reason === "completed") &&
+  turns.every((turn) => modelsOf(turn).length > 0 || turn.end?.reason !== "completed") &&
+  turns.flatMap(modelsOf).every((model) => model.includes(cheapestModel));
+
 export const cheapestModelCheck = (result: Pick<JourneyResult, "updates">): Check => {
-  const models = [...heldOf(result.updates).turns.values()].flatMap(
-    (turn) => turn.usage?.models ?? [],
-  );
+  const turns = [...heldOf(result.updates).turns.values()];
+  const named = turns.map((turn) => modelsOf(turn).join(", ") || "none").join("; ");
   return [
-    `the Turns' usage names a ${cheapestModel} Model and no other kind (${models.join(", ")})`,
-    models.length > 0 && models.every((model) => model.includes(cheapestModel)),
+    `the usage of every completed Turn names a ${cheapestModel} Model, and no Turn's another kind (${named})`,
+    ranOnTheCheapestModel(turns),
   ];
 };
 

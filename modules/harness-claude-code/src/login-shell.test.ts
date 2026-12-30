@@ -210,12 +210,21 @@ const isRunning = (pid: number): boolean => {
 
 /** Whether the process has ended, its parent having taken note of that (`wait`) or not. */
 const hasEnded = (pid: number): boolean => {
-  const { stdout } = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
+  const looked = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
     encoding: "utf8",
     timeout: 10_000,
   });
-  const state = stdout.trim();
-  return state === "" || state.startsWith("Z");
+  const state = looked.stdout?.trim();
+  if (looked.error === undefined && looked.status === 0 && state !== "") {
+    return state.startsWith("Z");
+  }
+  // `ps` ends with 1 and prints nothing where no process has the id.
+  if (looked.error === undefined && looked.status === 1 && state === "" && looked.stderr === "") {
+    return true;
+  }
+  return assert.fail(
+    `ps could not tell whether ${pid} runs: ${looked.error?.message ?? looked.signal ?? `${looked.status} ${looked.stderr}`}`,
+  );
 };
 
 /**

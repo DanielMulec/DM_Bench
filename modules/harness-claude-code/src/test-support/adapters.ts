@@ -1,5 +1,8 @@
 import type { HarnessAdapter, HostModule } from "@dm-bench/core/host";
 
+import { claudeCodeAdapter } from "../host.ts";
+import type { AgentSdk } from "../host.ts";
+
 export const withAdapter = (
   module: HostModule,
   change: (adapter: HarnessAdapter) => HarnessAdapter,
@@ -15,3 +18,9 @@ export const withoutTitles = (module: HostModule): HostModule =>
 
 export const withoutTrust = (module: HostModule): HostModule =>
   withAdapter(module, ({ recordTrust: _recorded, ...adapter }) => adapter);
+
+/** The Claude Code Harness Adapter on `sdk`, recording no trust, as `change` makes it. */
+export const adapterWithoutTrust = (
+  sdk: AgentSdk,
+  change: (module: HostModule) => HostModule = (module) => module,
+): HostModule => change(withoutTrust(claudeCodeAdapter({ sdk })));

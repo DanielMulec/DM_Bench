@@ -10,10 +10,10 @@ import type { QuestionAnswer, RequestAnswer, SessionItemId } from "@dm-bench/cor
 import { rulesForTheSession, standingRulesOf } from "./standing-rules.ts";
 import type { AskedRequest, Translation } from "./translation.ts";
 
+const denied = "The user pressed Deny, so this tool call did not run.";
+
 const denialMessage = (words: string | null): string =>
-  words === null
-    ? "The user pressed Deny, so this tool call did not run."
-    : `The user pressed Deny, so this tool call did not run. Their words: ${words}`;
+  words === null ? denied : `${denied} Their words: ${words}`;
 
 const keepPlanningMessage = (words: string | null): string =>
   words === null

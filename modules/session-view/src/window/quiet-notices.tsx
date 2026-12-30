@@ -30,7 +30,6 @@ export const HeldBackNotice = ({ command }: { readonly command: string }) => (
   </QuietNotice>
 );
 
-/** The notice for a Permission Mode another than the running Turn runs in. */
 export const NextMessageModeNotice = ({ mode }: { readonly mode: PermissionMode }) => (
   <QuietNotice marker={{ "data-next-message-mode": mode }}>
     {text("session.permissionMode.nextMessage", {

@@ -10,12 +10,11 @@ import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
-import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
+import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
 import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -58,17 +57,8 @@ const throwawayDataFolder = Effect.gen(function* () {
   return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-warm-harness-test-" });
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-const hostOn = (
-  dataFolder: string,
-  sdk: AgentSdk,
-  change: (module: HostModule) => HostModule = (module) => module,
-) =>
-  startHost({
-    dataFolder,
-    port: 0,
-    access,
-    modules: [change(withoutTrust(claudeCodeAdapter({ sdk })))],
-  });
+const hostOn = (dataFolder: string, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
+  startHost({ dataFolder, port: 0, access, modules: [adapterWithoutTrust(sdk, change)] });
 
 // The connection's pings and time limits run on real time, as they do in the Window.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));

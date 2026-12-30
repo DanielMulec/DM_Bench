@@ -114,7 +114,6 @@ const turnOutsideOfDmBench = (conversationId: string, workingFolder: string) =>
 /** Whether the first Turn's Claude Code sits idle during the turn outside, or has ended before it. */
 export type FirstProcess = "idle" | "ended";
 
-/** What the live check saw: the journey, its queries, the Turns' processes and the outside turn. */
 export interface OutsideTurnRun {
   readonly firstProcess: FirstProcess;
   readonly result: JourneyResult;
@@ -128,13 +127,20 @@ export interface OutsideTurnRun {
 }
 
 const endFirstProcess = Effect.fnUntraced(function* (running: ReadonlyArray<string>) {
-  for (const entry of running) {
-    const pid = pidOf(entry);
-    if (pid !== undefined) {
-      process.kill(pid, "SIGTERM");
-    }
+  const [only, ...others] = running;
+  const pid = only === undefined ? undefined : pidOf(only);
+  if (pid === undefined || others.length > 0) {
+    return yield* Effect.die(
+      new Error(`Not one Claude Code process ran after the first Turn, but ${running.length}.`),
+    );
   }
-  yield* awaitGone(running);
+  process.kill(pid, "SIGTERM");
+  const left = yield* awaitGone(running);
+  if (left.length > 0) {
+    return yield* Effect.die(
+      new Error(`The first Turn's Claude Code process did not end: ${left.join(", ")}`),
+    );
+  }
 });
 
 /**

@@ -146,7 +146,7 @@ const untilRefsAre = Effect.fnUntraced(function* (
     }
     yield* client.DescribeHost();
   }
-  // The Host reads the exit of its `git` before it answers what comes after it.
+  // One more answer gives the Host, in this same process, turns of its event loop to read that exit.
   yield* client.DescribeHost();
 });
 

@@ -7,8 +7,6 @@ import type { AgentSdk, OnceParams } from "./agent-sdk.ts";
 /** Claude Code's small Model, by the name Claude Code gives it. */
 export const smallModel = "haiku";
 
-// The small Model did what a bare first message asked instead of naming it, as "Reply with only the
-// word one." (#88).
 /** The prompt of a title call: the message set apart as another's, then what is wanted of it. */
 export const titlePromptOf = (message: string): string =>
   [
