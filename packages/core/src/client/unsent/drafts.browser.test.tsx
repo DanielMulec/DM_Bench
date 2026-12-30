@@ -138,6 +138,17 @@ const refuseJournal = () => {
   }
 };
 
+/** Has the browser storage refuse to tell how late the latest change was, and nothing else. */
+const refuseToTellLatest = () => {
+  const getItem = Storage.prototype.getItem;
+  return vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
+    if (name === "dm-bench/unsent-latest") {
+      throw new DOMException("The storage is turned off.", "SecurityError");
+    }
+    return getItem.call(this, name);
+  });
+};
+
 /** Has the browser storage refuse to note how late the latest change was, and nothing else. */
 const refuseLatest = () => {
   const setItem = Storage.prototype.setItem;
@@ -598,6 +609,49 @@ describe("what the Window keeps of unsent text", () => {
       }),
   );
 
+  it.effect("is not written while the latest time cannot be read, and is with a later change", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(10_000);
+      const { drafts, leave } = yield* loadPage;
+      const reads = refuseToTellLatest();
+      drafts.keep(box, words("First"));
+      yield* passWriteDelay;
+      yield* Effect.promise(() =>
+        expect.poll(() => reads.mock.calls.flat()).toContain("dm-bench/unsent-latest"),
+      );
+      expect(yield* Effect.promise(textsKept)).toEqual([]);
+      vi.restoreAllMocks();
+
+      drafts.keep(boxOf("second"), words("Second"));
+      yield* passWriteDelay;
+
+      yield* untilKept(["First", "Second"]);
+      yield* leave;
+    }),
+  );
+
+  it.effect("is newer than a change made while the latest time could not be read", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(10_000);
+      const first = yield* loadPage;
+      const reads = refuseToTellLatest();
+      first.drafts.keep(box, words("Kept"));
+      yield* passWriteDelay;
+      yield* Effect.promise(() =>
+        expect.poll(() => reads.mock.calls.flat()).toContain("dm-bench/unsent-latest"),
+      );
+      yield* first.leave;
+      vi.restoreAllMocks();
+      yield* TestClock.setTime(1000);
+
+      yield* typeOnAPageThatReadsNothing("Typed");
+
+      const { drafts, leave } = yield* loadPage;
+      expect(yield* drafts.kept(box)).toEqual(words("Typed"));
+      yield* leave;
+    }),
+  );
+
   it.effect("writes all of its changes or none", () =>
     Effect.gen(function* () {
       const { drafts, leave } = yield* loadPage;
@@ -871,73 +925,48 @@ describe("what the Window keeps of unsent text", () => {
     return page;
   });
 
-  it.effect("goes after what was kept, when that took too long to read", () =>
+  it.effect("is held in memory alone once what was kept took too long to read", () =>
     Effect.gen(function* () {
       const second = yield* pageThatGaveUpReading;
+      const checkpoint = journalText();
 
       second.drafts.keep(box, { text: "Typed on" });
       second.drafts.keep(box, { images: [another] });
+      second.drafts.handBack(boxOf("another"), words("Handed back"));
       yield* passWriteDelay;
       yield* hidePage;
-      yield* second.leave;
 
+      expect(yield* second.drafts.kept(box)).toEqual({ text: "Typed on", images: [another] });
+      expect(yield* second.drafts.kept(boxOf("another"))).toEqual(words("Handed back"));
+      expect(journalText()).toBe(checkpoint);
+      yield* second.leave;
+      expect((yield* Effect.promise(draftsKept)).map(({ draft }) => draft)).toEqual([
+        { text: "Kept", images: [image] },
+      ]);
       const { drafts, leave } = yield* loadPage;
-      const both = { text: "Kept\n\nTyped on", images: [image, another] };
-      expect(yield* drafts.kept(box)).toEqual(both);
-      yield* untilKeptIs(both);
+      expect(yield* drafts.kept(box)).toEqual({ text: "Typed", images: [image] });
+      expect(yield* drafts.kept(boxOf("another"))).toEqual(nothingUnsent);
       yield* leave;
     }),
   );
 
-  it.effect("goes after what was kept, also when nothing changed after reading took too long", () =>
-    Effect.gen(function* () {
-      const second = yield* pageThatGaveUpReading;
-      yield* second.leave;
-
-      const { drafts, leave } = yield* loadPage;
-      expect(yield* drafts.kept(box)).toEqual({ text: "Kept\n\nTyped", images: [image] });
-      yield* leave;
-    }),
-  );
-
-  it.effect("leaves what was kept and took too long to read, once it is sent", () =>
+  it.effect.each([
+    { how: "sent", go: (drafts: UnsentDrafts["Service"]) => drafts.clear(box) },
+    {
+      how: "gone with its Session",
+      go: (drafts: UnsentDrafts["Service"]) =>
+        drafts.followList(hostId, SessionGone.make({ sessionId })),
+    },
+  ])("does not come back when $how after what was kept took too long to read", ({ go }) =>
     Effect.gen(function* () {
       const second = yield* pageThatGaveUpReading;
 
-      second.drafts.clear(box);
-      yield* second.leave;
+      go(second.drafts);
 
+      expect(yield* second.drafts.kept(box)).toEqual(nothingUnsent);
+      yield* second.leave;
       const { drafts, leave } = yield* loadPage;
       expect(yield* drafts.kept(box)).toEqual({ text: "Kept", images: [image] });
-      yield* leave;
-    }),
-  );
-
-  it.effect("is in the journal at once when handed back after reading took too long", () =>
-    Effect.gen(function* () {
-      const second = yield* pageThatGaveUpReading;
-      second.drafts.clear(box);
-
-      second.drafts.handBack(box, words("Handed back"));
-
-      yield* second.leave;
-      const { drafts, leave } = yield* loadPage;
-      expect(yield* drafts.kept(box)).toEqual({ text: "Kept\n\nHanded back", images: [image] });
-      yield* leave;
-    }),
-  );
-
-  it.effect("goes with its Session, also what took too long to read", () =>
-    Effect.gen(function* () {
-      const second = yield* pageThatGaveUpReading;
-
-      second.drafts.followList(hostId, SessionGone.make({ sessionId }));
-      yield* hidePage;
-      yield* second.leave;
-
-      const { drafts, leave } = yield* loadPage;
-      expect(yield* drafts.kept(box)).toEqual(nothingUnsent);
-      yield* untilKept([]);
       yield* leave;
     }),
   );

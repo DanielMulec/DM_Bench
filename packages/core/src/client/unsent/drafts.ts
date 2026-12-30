@@ -25,8 +25,8 @@ export class UnsentDrafts extends Context.Service<
   UnsentDrafts,
   {
     /**
-     * The draft as it was kept, once the storage was read. While it cannot be read there is none,
-     * and what is written then goes after the one kept, from the journal at a later load.
+     * The draft as it was kept, once the storage was read. When that fails there is none, and what
+     * is written from then on is held in memory alone, for as long as the page lives.
      */
     readonly kept: (ref: DraftRef) => Effect.Effect<UnsentDraft>;
     /**
@@ -56,16 +56,15 @@ export class UnsentDrafts extends Context.Service<
         }
       });
       const fromEarlierRuns = journal.ofEarlierRuns();
-      let lastAt = journal.latest();
+      let lastAt = journal.latest() ?? 0;
 
       const sessions = makeListedSessions();
       const drafts = new Map<string, DraftChange>();
       const unwritten = new Map<string, DraftChange>();
-      const editsBeforeLoad = new Map<string, DraftEdit>();
+      const editsOnUnread = new Map<string, DraftEdit>();
       const loaded = yield* Deferred.make<void>();
       const writing = yield* Queue.unbounded<"soon" | "now">();
-      let isLoaded = false;
-      let isInMemoryAlone = false;
+      let phase: "reading" | "hydrated" | "memoryOnly" = "reading";
       let writesFail = false;
 
       const nextAt = () => {
@@ -76,9 +75,9 @@ export class UnsentDrafts extends Context.Service<
       const apply = (ref: DraftRef, fields: DraftFields | null): DraftEdit => {
         const key = draftKey(ref);
         const at = nextAt();
-        if (!isLoaded) {
-          const edit = { ref, at, draft: fieldsAfter(editsBeforeLoad.get(key)?.draft, fields) };
-          editsBeforeLoad.set(key, edit);
+        if (phase !== "hydrated") {
+          const edit = { ref, at, draft: fieldsAfter(editsOnUnread.get(key)?.draft, fields) };
+          editsOnUnread.set(key, edit);
           return edit;
         }
         const changed = { ref, at, draft: draftAfter(drafts.get(key)?.draft, fields) };
@@ -88,28 +87,28 @@ export class UnsentDrafts extends Context.Service<
       };
 
       const remove = (ref: DraftRef) => {
-        journal.hold([apply(ref, null)]);
+        const removal = apply(ref, null);
+        if (phase === "memoryOnly") {
+          journal.withdraw(ref);
+          return;
+        }
+        journal.hold([removal]);
         Queue.offerUnsafe(writing, "now");
       };
 
-      const checkpointBesideStored = ({ at, draft, ref }: DraftEdit) => {
-        const left = draftAfter(null, draft);
-        journal.withdraw(ref);
-        if (left !== null) {
-          journal.add(ref, left, at);
-        }
-      };
-
       const refsKnown = (): ReadonlyArray<DraftRef> => {
-        const known = isLoaded
-          ? [...drafts.values()]
-          : [...editsBeforeLoad.values(), ...(fromEarlierRuns ?? [])];
+        const known =
+          phase === "hydrated"
+            ? [...drafts.values()]
+            : [...editsOnUnread.values(), ...(fromEarlierRuns ?? [])];
         return [...new Map(known.map(({ ref }) => [draftKey(ref), ref])).values()];
       };
 
       const mayBeStored = (ref: DraftRef): boolean => {
         const key = draftKey(ref);
-        return !isLoaded || unwritten.has(key) || (drafts.get(key)?.draft ?? null) !== null;
+        return (
+          phase !== "hydrated" || unwritten.has(key) || (drafts.get(key)?.draft ?? null) !== null
+        );
       };
 
       const removeGone = (refs: ReadonlyArray<DraftRef>) => {
@@ -134,25 +133,14 @@ export class UnsentDrafts extends Context.Service<
         for (const [key, change] of replaying) {
           unwritten.set(key, change);
         }
-        isLoaded = true;
+        phase = "hydrated";
         sessions.compare(refsKnown());
-        for (const { draft, ref } of editsBeforeLoad.values()) {
+        for (const { draft, ref } of editsOnUnread.values()) {
           apply(ref, draft);
         }
-        editsBeforeLoad.clear();
+        editsOnUnread.clear();
         removeGone(refsKnown());
         return [...replaying];
-      };
-
-      const checkpointEditsBesideStored = () => {
-        for (const edit of editsBeforeLoad.values()) {
-          checkpointBesideStored(edit);
-        }
-      };
-
-      const goOnInMemory = () => {
-        isInMemoryAlone = true;
-        checkpointEditsBesideStored();
       };
 
       const forgetOldRemovals = (read: ReadonlyArray<DraftChange>) => {
@@ -167,36 +155,38 @@ export class UnsentDrafts extends Context.Service<
               .pipe(Effect.ignore({ log: "Warn", message: "Old removals could not be forgotten" }));
       };
 
-      const writeReserved = (changes: ReadonlyArray<DraftChange>) =>
-        Effect.suspend(() => {
-          const known = journal.reserve(Math.max(...changes.map(({ at }) => at)));
-          return database.write(changes.map((one) => ({ ...one, at: Math.min(one.at, known) })));
-        });
-
       const write = (changes: ReadonlyArray<readonly [string, DraftChange]>) =>
-        changes.length === 0
-          ? Effect.void
-          : writeReserved(changes.map(([, one]) => one)).pipe(
-              Effect.matchEffect({
-                onSuccess: () =>
-                  Effect.sync(() => {
-                    writesFail = false;
-                    for (const [key, one] of changes) {
-                      if (unwritten.get(key) === one) {
-                        unwritten.delete(key);
-                      }
+        Effect.suspend(() => {
+          if (changes.length === 0) {
+            return Effect.void;
+          }
+          const known = journal.reserve(Math.max(...changes.map(([, { at }]) => at)));
+          if (known === undefined) {
+            return Effect.void;
+          }
+          const reserved = changes.map(([, one]) => ({ ...one, at: Math.min(one.at, known) }));
+          return database.write(reserved).pipe(
+            Effect.matchEffect({
+              onSuccess: () =>
+                Effect.sync(() => {
+                  writesFail = false;
+                  for (const [key, one] of changes) {
+                    if (unwritten.get(key) === one) {
+                      unwritten.delete(key);
                     }
-                    journal.dropUpTo(changes.map(([, one]) => one));
-                  }),
-                onFailure: (error) => {
-                  const toldBefore = writesFail;
-                  writesFail = true;
-                  return toldBefore
-                    ? Effect.void
-                    : Effect.logWarning("Unsent text could not be written", error);
-                },
-              }),
-            );
+                  }
+                  journal.dropUpTo(changes.map(([, one]) => one));
+                }),
+              onFailure: (error) => {
+                const toldBefore = writesFail;
+                writesFail = true;
+                return toldBefore
+                  ? Effect.void
+                  : Effect.logWarning("Unsent text could not be written", error);
+              },
+            }),
+          );
+        });
 
       const askedNow = Queue.take(writing).pipe(Effect.repeat({ until: (when) => when === "now" }));
       const writeWhenAsked = Effect.gen(function* () {
@@ -216,7 +206,9 @@ export class UnsentDrafts extends Context.Service<
               Effect.andThen(Effect.forever(writeWhenAsked)),
             ),
           onFailure: (error) =>
-            Effect.sync(goOnInMemory).pipe(
+            Effect.sync(() => {
+              phase = "memoryOnly";
+            }).pipe(
               Effect.andThen(Queue.shutdown(writing)),
               Effect.andThen(Deferred.succeed(loaded, undefined)),
               Effect.andThen(
@@ -228,11 +220,10 @@ export class UnsentDrafts extends Context.Service<
       );
 
       const leaving = () => {
-        if (isInMemoryAlone) {
-          checkpointEditsBesideStored();
+        if (phase === "memoryOnly") {
           return;
         }
-        journal.hold([...editsBeforeLoad.values(), ...unwritten.values()]);
+        journal.hold([...editsOnUnread.values(), ...unwritten.values()]);
         Queue.offerUnsafe(writing, "now");
       };
       const hiding = () => {
@@ -255,14 +246,14 @@ export class UnsentDrafts extends Context.Service<
       );
 
       const heldNow = (ref: DraftRef): DraftEdit | undefined =>
-        (isLoaded ? drafts : editsBeforeLoad).get(draftKey(ref));
+        (phase === "hydrated" ? drafts : editsOnUnread).get(draftKey(ref));
 
       return {
         kept: (ref) =>
           Effect.map(Deferred.await(loaded), () => ({ ...nothingUnsent, ...heldNow(ref)?.draft })),
         keep: (ref, fields) => {
           const before = drafts.get(draftKey(ref))?.draft ?? nothingUnsent;
-          const unchanged = isLoaded && sameDraft(before, { ...before, ...fields });
+          const unchanged = phase === "hydrated" && sameDraft(before, { ...before, ...fields });
           if (!unchanged && !sessions.isGone(ref)) {
             apply(ref, fields);
             Queue.offerUnsafe(writing, "soon");
@@ -274,22 +265,15 @@ export class UnsentDrafts extends Context.Service<
           }
           const before = heldNow(ref) ?? { ref, at: nextAt(), draft: null };
           const together = withHandedBack({ ...nothingUnsent, ...before.draft }, returned);
-          if (isInMemoryAlone) {
-            checkpointBesideStored(apply(ref, together));
+          if (phase === "memoryOnly") {
+            apply(ref, together);
             return;
           }
           journal.hold([before]);
           journal.add(ref, returned, apply(ref, together).at);
           Queue.offerUnsafe(writing, "now");
         },
-        clear: (ref) => {
-          if (isInMemoryAlone) {
-            apply(ref, null);
-            journal.withdraw(ref);
-          } else {
-            remove(ref);
-          }
-        },
+        clear: remove,
         followList: (hostId, update) => {
           const known = refsKnown().filter((ref) => !sessions.isGone(ref));
           sessions.follow(hostId, update, known);

@@ -31,7 +31,6 @@ const charactersOf = (entries: ReadonlyArray<Entry>): number => JSON.stringify(e
 
 const isAddition = Schema.is(Addition);
 const isFieldEdit = Schema.is(FieldEdit);
-const isRemoval = (entry: Entry) => isFieldEdit(entry) && entry.draft === null;
 const holdsFields = (entry: Entry) => isFieldEdit(entry) && entry.draft !== null;
 
 type Written = Pick<DraftEdit, "ref" | "at">;
@@ -53,8 +52,11 @@ export interface Journal {
    * read.
    */
   readonly ofEarlierRuns: () => ReadonlyArray<Entry> | undefined;
-  /** The latest change it knows of, also of those that are in the database. */
-  readonly latest: () => number;
+  /**
+   * The latest change it knows of, also of those that are in the database; undefined when that
+   * cannot be read.
+   */
+  readonly latest: () => number | undefined;
   /**
    * Holds the edits in place of what it held of their drafts, but what an earlier run left of a
    * field that an edit does not name. The smallest are held first, and one past the limit is left
@@ -63,7 +65,7 @@ export interface Journal {
   readonly hold: (edits: ReadonlyArray<DraftEdit>) => void;
   /** Holds what is handed back to a draft, unless it is past the limit. */
   readonly add: (ref: DraftRef, returned: UnsentDraft, at: number) => void;
-  /** Drops what this run left of the draft, but that it was removed. */
+  /** Drops what this run left of the draft. */
   readonly withdraw: (ref: DraftRef) => void;
   /**
    * Drops what it holds of the drafts up to each one's time, but an entry that alone tells the
@@ -72,9 +74,10 @@ export interface Journal {
   readonly dropUpTo: (changes: ReadonlyArray<Written>) => void;
   /**
    * Has the next run know of a change at that time, before it is in the database, and gives the
-   * latest time that the next run knows of: an earlier one when this one was refused.
+   * latest time that the next run knows of: an earlier one when this one was refused, undefined
+   * when that cannot be read.
    */
-  readonly reserve: (at: number) => number;
+  readonly reserve: (at: number) => number | undefined;
 }
 
 /**
@@ -116,13 +119,20 @@ export const makeJournal = (run: string, refused: (error: unknown) => void): Jou
     const item = readItem(latestItem);
     return item === undefined ? undefined : Option.getOrElse(readTime(item), () => 0);
   };
-  const latest = (): number =>
-    Math.max(readNoted() ?? 0, ...(readEntries() ?? []).map(({ at }) => at));
-  const raiseNoted = (at: number): number => {
-    if ((readNoted() ?? at) < at) {
-      writeItem(latestItem, String(at));
+  const latest = (): number | undefined => {
+    const noted = readNoted();
+    const entries = readEntries();
+    return noted === undefined || entries === undefined
+      ? undefined
+      : Math.max(noted, ...entries.map(({ at }) => at));
+  };
+  const raiseNoted = (at: number): number | undefined => {
+    const noted = readNoted();
+    if (noted === undefined || noted >= at) {
+      return noted;
     }
-    return readNoted() ?? at;
+    writeItem(latestItem, String(at));
+    return readNoted();
   };
   const writeEntries = (entries: ReadonlyArray<Entry>) =>
     entries.length === 0
@@ -166,7 +176,7 @@ export const makeJournal = (run: string, refused: (error: unknown) => void): Jou
     withdraw: (ref) => {
       const entries = readEntries() ?? [];
       const left = entries.filter(
-        (entry) => entry.run !== run || draftKey(entry.ref) !== draftKey(ref) || isRemoval(entry),
+        (entry) => entry.run !== run || draftKey(entry.ref) !== draftKey(ref),
       );
       if (left.length < entries.length) {
         writeEntries(left);
@@ -177,11 +187,15 @@ export const makeJournal = (run: string, refused: (error: unknown) => void): Jou
       const isWritten = changes.map(isUpTo);
       const dropping = entries.filter((entry) => isWritten.some((covers) => covers(entry)));
       if (dropping.length > 0) {
-        const noted = raiseNoted(Math.max(...dropping.map(({ at }) => at)));
+        const noted = raiseNoted(Math.max(...dropping.map(({ at }) => at))) ?? 0;
         writeEntries(entries.filter((entry) => !dropping.includes(entry) || entry.at > noted));
       }
     },
-    reserve: (at) => (raiseNoted(at) >= at ? at : Math.min(at, latest())),
+    reserve: (at) => {
+      const noted = raiseNoted(at);
+      const known = noted === undefined || noted >= at ? noted : latest();
+      return known === undefined ? undefined : Math.min(at, known);
+    },
   };
 };
 
