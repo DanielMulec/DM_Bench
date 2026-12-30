@@ -8,7 +8,8 @@
     "./host": "./src/host.ts",
     "./client": "./src/client.ts",
     "./frame": "./src/frame.ts",
-    "./texts": "./src/texts.ts"
+    "./texts": "./src/texts.ts",
+    "./test-unsent": "./src/test-support/unsent-storage.ts"
   },
   "dependencies": {
     "@dm-bench/ui": "workspace:*",

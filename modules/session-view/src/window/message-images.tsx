@@ -1,16 +1,9 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { ImageFailure } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import type { ImageId, StoredImage } from "@dm-bench/core/shapes";
-import { TriangleAlertIcon } from "@dm-bench/ui/icons";
-import type { Atom } from "effect/reactivity";
-import { AsyncResult } from "effect/reactivity";
+import type { StoredImage } from "@dm-bench/core/shapes";
 import { createContext, useContext } from "react";
 
-import { notStoredText } from "./image-texts.ts";
-
-/** The address of a stored image in the page's own memory while it is shown, read from the Host. */
-export type ImageAt = (id: ImageId) => Atom.Atom<AsyncResult.AsyncResult<string, ImageFailure>>;
+import { HostImage } from "./host-image.tsx";
+import type { ImageAt } from "./host-image.tsx";
 
 /** How the shown Session reads its messages' images from the Host, wherever a message stands. */
 export const MessageImageReader = createContext<ImageAt | null>(null);
@@ -24,32 +17,18 @@ const MessageImage = ({
   readonly number: number;
   readonly imageAt: ImageAt;
 }) => {
-  const read = useAtomValue(imageAt(image.id));
-  const alt = text("session.message.image", { number: String(number) });
-  if (AsyncResult.isSuccess(read)) {
-    return (
-      <img
-        src={read.value}
-        alt={alt}
-        data-image-id={image.id}
-        className="max-h-56 max-w-full rounded-xl border"
-      />
-    );
-  }
-  const failure = AsyncResult.isFailure(read)
-    ? AsyncResult.error(read).pipe((found) => (found._tag === "Some" ? found.value : undefined))
-    : undefined;
-  return failure === undefined ? (
-    <div role="img" aria-label={alt} aria-busy className="size-16 rounded-xl border bg-muted" />
-  ) : (
-    <div
-      role="img"
-      aria-label={text("session.message.imageNotShown", { reason: notStoredText(failure) })}
-      title={text("session.message.imageNotShown", { reason: notStoredText(failure) })}
-      className="flex size-16 items-center justify-center rounded-xl border bg-muted text-muted-foreground"
-    >
-      <TriangleAlertIcon aria-hidden className="size-4" />
-    </div>
+  const label = text("session.message.image", { number: String(number) });
+  return (
+    <HostImage id={image.id} label={label} imageAt={imageAt} square="size-16 rounded-xl">
+      {(address) => (
+        <img
+          src={address}
+          alt={label}
+          data-image-id={image.id}
+          className="max-h-56 max-w-full rounded-xl border"
+        />
+      )}
+    </HostImage>
   );
 };
 

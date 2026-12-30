@@ -1,19 +1,33 @@
 import { shellChannelName } from "@dm-bench/core/client";
-import { accessHeader, hostHttpOrigin, imagesPath } from "@dm-bench/core/shapes";
+import { accessHeader, hostHttpOrigin, imagesPath, StoredImage } from "@dm-bench/core/shapes";
+import { KeptDraft, unsentStorage } from "@dm-bench/core/test-unsent";
 import { text } from "@dm-bench/core/texts";
 import { recordedImages } from "@dm-bench/host-program/test-modules";
+import { Schema } from "effect";
 import type { Page } from "playwright";
 
+import { limited } from "./limits.ts";
+
 const imageName = "circle.png";
-const databaseName = "dm-bench-unsent";
-const storeName = "drafts";
+const callLimitMillis = 10_000;
+
+type Until = (done: () => Promise<boolean>) => Promise<void>;
+
+const readAddress = Schema.decodeUnknownSync(
+  Schema.Struct({ access: Schema.String, url: Schema.String }),
+);
+const readStoredImage = Schema.decodeUnknownSync(Schema.fromJsonString(StoredImage));
+const readKept = Schema.decodeUnknownSync(Schema.Array(KeptDraft));
+const toStored = Schema.encodeSync(KeptDraft);
+const readWidth = Schema.decodeUnknownSync(Schema.Finite);
+const readJournal = Schema.decodeUnknownSync(Schema.NullOr(Schema.String));
 
 const messageBox = (window: Page) =>
   window.getByRole("textbox", { name: text("session.messageBox") });
 
-const storeAnImage = async (window: Page): Promise<string> => {
-  const { access, url } = await window.evaluate<{ readonly access: string; readonly url: string }>(
-    `${shellChannelName}.hostAddress()`,
+const storeAnImage = async (window: Page): Promise<StoredImage> => {
+  const { access, url } = readAddress(
+    await limited(window.evaluate<unknown>(`${shellChannelName}.hostAddress()`), callLimitMillis),
   );
   const [image] = recordedImages("image-described");
   if (image === undefined) {
@@ -22,50 +36,56 @@ const storeAnImage = async (window: Page): Promise<string> => {
   const answer = await window.request.post(`${hostHttpOrigin(url)}${imagesPath}`, {
     headers: { [accessHeader]: access, "content-type": "application/octet-stream" },
     data: Buffer.from(image.base64, "base64"),
+    timeout: callLimitMillis,
   });
   if (answer.status() !== 201) {
     throw new Error(`the Host answered ${answer.status()} to an image`);
   }
-  return answer.text();
+  return readStoredImage(await limited(answer.text(), callLimitMillis));
 };
 
-const addToKeptDraft = (
-  window: Page,
-  added: {
-    readonly sessionId: string;
-    readonly storedImage: string;
-    readonly words: string;
-    readonly name: string;
-  },
-): Promise<boolean> =>
-  window.evaluate(
-    async ({ databaseName, name, sessionId, storeName, storedImage, words }) => {
-      // oxlint-disable-next-line unicorn/consistent-function-scoping -- the page is sent this function alone (https://playwright.dev/docs/evaluating)
-      const settled = <A>(request: IDBRequest<A>) =>
-        new Promise<A>((resolve, reject) => {
-          request.addEventListener("success", () => resolve(request.result));
-          request.addEventListener("error", () => reject(request.error));
-        });
-      const database = await settled(indexedDB.open(databaseName));
-      try {
-        const drafts = database.transaction(storeName, "readwrite").objectStore(storeName);
-        const key = (await settled(drafts.getAllKeys())).find(
-          (one) => Array.isArray(one) && one.includes(sessionId),
-        );
-        if (key === undefined) {
-          return false;
-        }
-        const image: unknown = JSON.parse(storedImage);
-        const kept: unknown = await settled(drafts.get(key));
-        const draft = { text: words, images: [{ image, name }] };
-        await settled(drafts.put(Object.assign(Object(kept), { draft }), key));
-        return true;
-      } finally {
-        database.close();
-      }
-    },
-    { databaseName, storeName, ...added },
+const keptDrafts = async (window: Page): Promise<ReadonlyArray<KeptDraft>> =>
+  readKept(
+    await limited(
+      window.evaluate<unknown, typeof unsentStorage>(
+        ({ database, drafts }) =>
+          new Promise((resolve, reject) => {
+            const opening = indexedDB.open(database);
+            opening.addEventListener("error", () => reject(opening.error));
+            opening.addEventListener("success", () => {
+              const reading = opening.result.transaction(drafts).objectStore(drafts).getAll();
+              reading.addEventListener("error", () => reject(reading.error));
+              reading.addEventListener("success", () => resolve(reading.result));
+              opening.result.close();
+            });
+          }),
+        unsentStorage,
+      ),
+      callLimitMillis,
+    ),
   );
+
+const writeKept = async (window: Page, kept: KeptDraft): Promise<void> => {
+  const { draft, hostId, sessionId } = kept.ref;
+  await limited(
+    window.evaluate(
+      ({ key, record, storage }) =>
+        new Promise<void>((resolve, reject) => {
+          const opening = indexedDB.open(storage.database);
+          opening.addEventListener("error", () => reject(opening.error));
+          opening.addEventListener("success", () => {
+            const writing = opening.result.transaction(storage.drafts, "readwrite");
+            writing.addEventListener("abort", () => reject(writing.error));
+            writing.addEventListener("complete", () => resolve());
+            writing.objectStore(storage.drafts).put(record, key);
+            opening.result.close();
+          });
+        }),
+      { key: [hostId, sessionId, draft], record: toStored(kept), storage: unsentStorage },
+    ),
+    callLimitMillis,
+  );
+};
 
 /**
  * Leaves the text in the Session's message box with an image stored on the Host, both in the
@@ -75,30 +95,75 @@ export const leaveUnsent = async (
   window: Page,
   sessionId: string,
   words: string,
-  until: (done: () => Promise<boolean>) => Promise<void>,
+  until: Until,
 ): Promise<void> => {
-  const storedImage = await storeAnImage(window);
-  await messageBox(window).fill(words);
-  await until(() => addToKeptDraft(window, { sessionId, storedImage, words, name: imageName }));
+  const image = await storeAnImage(window);
+  await messageBox(window).fill(words, { timeout: callLimitMillis });
+  await until(async () => {
+    const kept = (await keptDrafts(window)).find(
+      ({ draft, ref }) => ref.sessionId === sessionId && draft.text === words,
+    );
+    if (kept === undefined) {
+      return false;
+    }
+    await writeKept(window, {
+      ...kept,
+      draft: { text: words, images: [{ image, name: imageName }] },
+    });
+    return true;
+  });
+};
+
+/**
+ * Leaves the text in the empty message box shown, in the Window's database and not in the journal,
+ * and gives the Session it is kept for.
+ */
+export const leaveInDatabaseAlone = async (
+  window: Page,
+  words: string,
+  until: Until,
+): Promise<string> => {
+  await until(async () => (await messageBox(window).inputValue()) === "");
+  await messageBox(window).fill(words, { timeout: callLimitMillis });
+  let keptFor: string | undefined;
+  await until(async () => {
+    keptFor = (await keptDrafts(window)).find(({ draft }) => draft.text === words)?.ref.sessionId;
+    const journal = readJournal(
+      await window.evaluate<unknown, string>(
+        (item) => localStorage.getItem(item),
+        unsentStorage.journal,
+      ),
+    );
+    return keptFor !== undefined && journal === null;
+  });
+  if (keptFor === undefined) {
+    throw new Error("the text was kept for no Session");
+  }
+  return keptFor;
 };
 
 /** Types text that the page's database refuses, so that only the journal can keep it. */
 export const typeForTheJournal = async (window: Page, words: string): Promise<void> => {
-  await window.evaluate(() => {
-    IDBObjectStore.prototype.put = () => {
-      throw new DOMException("The launch test refuses this write.", "QuotaExceededError");
-    };
-  });
-  await messageBox(window).fill(words);
+  await limited(
+    window.evaluate(() => {
+      IDBObjectStore.prototype.put = () => {
+        throw new DOMException("The launch test refuses this write.", "QuotaExceededError");
+      };
+    }),
+    callLimitMillis,
+  );
+  await messageBox(window).fill(words, { timeout: callLimitMillis });
 };
+
+export const showsText = async (window: Page, words: string): Promise<boolean> =>
+  (await messageBox(window).count()) === 1 && (await messageBox(window).inputValue()) === words;
 
 /** Whether the message box holds the text, and the image as the Host has it. */
 export const showsUnsent = async (window: Page, words: string): Promise<boolean> => {
   const picture = window.locator(`img[alt="${imageName}"]`);
   return (
-    (await messageBox(window).count()) === 1 &&
-    (await messageBox(window).inputValue()) === words &&
+    (await showsText(window, words)) &&
     (await picture.count()) === 1 &&
-    (await picture.evaluate((image: HTMLImageElement) => image.naturalWidth)) > 0
+    readWidth(await picture.evaluate((image: HTMLImageElement) => image.naturalWidth)) > 0
   );
 };

@@ -5,11 +5,15 @@ import { DraftRef, UnsentDraft } from "./draft.ts";
 import type { DraftChange } from "./draft.ts";
 
 const databaseName = "dm-bench-unsent";
-const storeName = "drafts";
+const draftStore = "drafts";
+const removalStore = "removals";
 
 const Kept = Schema.Struct({ ref: DraftRef, draft: UnsentDraft, at: Schema.Finite });
 const readKept = Schema.decodeUnknownOption(Kept);
 const toStored = Schema.encodeSync(Kept);
+const Removal = Schema.Struct({ ref: DraftRef, at: Schema.Finite });
+const readRemoval = Schema.decodeUnknownOption(Removal);
+const toStoredRemoval = Schema.encodeSync(Removal);
 
 const keyOf = ({ draft, hostId, sessionId }: DraftRef): IDBValidKey => [hostId, sessionId, draft];
 
@@ -28,12 +32,29 @@ const committed = (transaction: IDBTransaction): Promise<void> => {
 };
 
 export interface Database {
-  /** Every draft kept; a record that is no draft is left out. */
+  /** Every draft kept, and every removal not forgotten; a record that is neither is left out. */
   readonly read: Effect.Effect<ReadonlyArray<DraftChange>, Cause.UnknownError>;
-  /** Writes each changed draft and removes each that nothing is left of, all or none. */
+  /**
+   * Writes each changed draft and removes each that nothing is left of, all or none. Of a removed
+   * draft it keeps when that was, which tells an older entry of the journal from a newer one.
+   */
   readonly write: (changes: ReadonlyArray<DraftChange>) => Effect.Effect<void, Cause.UnknownError>;
+  /** Forgets that the drafts were removed, once no entry of the journal can be older. */
+  readonly forgetRemovals: (
+    refs: ReadonlyArray<DraftRef>,
+  ) => Effect.Effect<void, Cause.UnknownError>;
   readonly close: Effect.Effect<void>;
 }
+
+interface Stores {
+  readonly drafts: IDBObjectStore;
+  readonly removals: IDBObjectStore;
+}
+
+const storesOf = (transaction: IDBTransaction): Stores => ({
+  drafts: transaction.objectStore(draftStore),
+  removals: transaction.objectStore(removalStore),
+});
 
 /** The Window's own database of drafts, in the browser's IndexedDB; opened at its first use. */
 export const makeDatabase = (): Database => {
@@ -44,7 +65,8 @@ export const makeDatabase = (): Database => {
     }
     const request = globalThis.indexedDB.open(databaseName, 1);
     request.addEventListener("upgradeneeded", () => {
-      request.result.createObjectStore(storeName);
+      request.result.createObjectStore(draftStore);
+      request.result.createObjectStore(removalStore);
     });
     const database = await settled(request);
     const forget = () => {
@@ -58,29 +80,55 @@ export const makeDatabase = (): Database => {
     opened = database;
     return database;
   };
+  const change = (apply: (stores: Stores) => void) =>
+    Effect.tryPromise(async () => {
+      const database = await open();
+      const transaction = database.transaction([draftStore, removalStore], "readwrite");
+      const done = committed(transaction);
+      try {
+        apply(storesOf(transaction));
+      } catch (error) {
+        transaction.abort();
+        await Promise.allSettled([done]);
+        throw error;
+      }
+      transaction.commit();
+      await done;
+    });
   return {
     read: Effect.tryPromise(async (): Promise<ReadonlyArray<DraftChange>> => {
       const database = await open();
-      const records: ReadonlyArray<unknown> = await settled(
-        database.transaction(storeName, "readonly").objectStore(storeName).getAll(),
+      const { drafts, removals } = storesOf(
+        database.transaction([draftStore, removalStore], "readonly"),
       );
-      return records.flatMap((record) => Option.toArray(readKept(record)));
+      const [kept, removed]: ReadonlyArray<ReadonlyArray<unknown>> = await Promise.all([
+        settled(drafts.getAll()),
+        settled(removals.getAll()),
+      ]);
+      return [
+        ...(kept ?? []).flatMap((record) => Option.toArray(readKept(record))),
+        ...(removed ?? [])
+          .flatMap((record) => Option.toArray(readRemoval(record)))
+          .map((removal) => ({ ...removal, draft: null })),
+      ];
     }),
-    write: (changes: ReadonlyArray<DraftChange>) =>
-      Effect.tryPromise(async () => {
-        const database = await open();
-        const transaction = database.transaction(storeName, "readwrite");
-        const done = committed(transaction);
-        const drafts = transaction.objectStore(storeName);
+    write: (changes) =>
+      change(({ drafts, removals }) => {
         for (const { at, draft, ref } of changes) {
           if (draft === null) {
             drafts.delete(keyOf(ref));
+            removals.put(toStoredRemoval({ ref, at }), keyOf(ref));
           } else {
             drafts.put(toStored({ ref, draft, at }), keyOf(ref));
+            removals.delete(keyOf(ref));
           }
         }
-        transaction.commit();
-        await done;
+      }),
+    forgetRemovals: (refs) =>
+      change(({ removals }) => {
+        for (const ref of refs) {
+          removals.delete(keyOf(ref));
+        }
       }),
     close: Effect.sync(() => opened?.close()),
   };

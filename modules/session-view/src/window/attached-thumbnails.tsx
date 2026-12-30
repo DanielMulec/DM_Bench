@@ -1,13 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
 import { text } from "@dm-bench/core/texts";
-import type { StoredImage } from "@dm-bench/core/shapes";
 import { TriangleAlertIcon, XIcon } from "@dm-bench/ui/icons";
 import { Spinner } from "@dm-bench/ui/spinner";
-import { AsyncResult } from "effect/reactivity";
 
 import type { AttachedImage } from "../client.ts";
+import { HostImage } from "./host-image.tsx";
+import type { ImageAt } from "./host-image.tsx";
 import { notStoredText } from "./image-texts.ts";
-import type { ImageAt } from "./message-images.tsx";
 
 const stateLabel = (image: AttachedImage): string => {
   switch (image.state._tag) {
@@ -27,38 +25,6 @@ const Picture = ({ src, label }: { readonly src: string; readonly label: string 
   <img src={src} alt={label} className="size-16 rounded-lg border object-cover object-top" />
 );
 
-const PictureFromHost = ({
-  image,
-  label,
-  imageAt,
-}: {
-  readonly image: StoredImage;
-  readonly label: string;
-  readonly imageAt: ImageAt;
-}) => {
-  const read = useAtomValue(imageAt(image.id));
-  if (AsyncResult.isSuccess(read)) {
-    return <Picture src={read.value} label={label} />;
-  }
-  const failure = AsyncResult.isFailure(read) ? AsyncResult.error(read) : undefined;
-  if (failure?._tag !== "Some") {
-    return (
-      <div role="img" aria-label={label} aria-busy className="size-16 rounded-lg border bg-muted" />
-    );
-  }
-  const notShown = text("session.message.imageNotShown", { reason: notStoredText(failure.value) });
-  return (
-    <div
-      role="img"
-      aria-label={notShown}
-      title={notShown}
-      className="flex size-16 items-center justify-center rounded-lg border bg-muted text-muted-foreground"
-    >
-      <TriangleAlertIcon aria-hidden className="size-4" />
-    </div>
-  );
-};
-
 const Thumbnail = ({
   image,
   imageAt,
@@ -71,7 +37,14 @@ const Thumbnail = ({
   <li className="relative" data-state={image.state._tag} title={stateLabel(image)}>
     {image.preview !== null ? <Picture src={image.preview} label={stateLabel(image)} /> : null}
     {image.preview === null && image.state._tag === "Stored" ? (
-      <PictureFromHost image={image.state.image} label={stateLabel(image)} imageAt={imageAt} />
+      <HostImage
+        id={image.state.image.id}
+        label={stateLabel(image)}
+        imageAt={imageAt}
+        square="size-16 rounded-lg"
+      >
+        {(address) => <Picture src={address} label={stateLabel(image)} />}
+      </HostImage>
     ) : null}
     {image.state._tag === "Uploading" ? (
       <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-background/60">
@@ -97,8 +70,8 @@ const Thumbnail = ({
 
 /**
  * The row of square thumbnails above the message box's text, as Variant A draws it, each from
- * its local file or from the Host, with a control that removes it, and showing that it is on its way to the
- * Host or that it failed; under the row, the reason each failed.
+ * its local file or from the Host, with a control that removes it, and showing that it is on its way
+ * to the Host or that it failed; under the row, the reason each failed.
  */
 export const AttachedThumbnails = ({
   images,

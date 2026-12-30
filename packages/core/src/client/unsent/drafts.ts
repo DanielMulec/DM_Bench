@@ -1,13 +1,21 @@
 import { Clock, Context, Deferred, Effect, Layer, Queue } from "effect";
 
 import type { HostId, ListUpdate } from "../../shapes.ts";
-import { sessionKey } from "../held.ts";
 import { makeDatabase } from "./database.ts";
-import { draftKey, nothingUnsent, orNull, sameDraft } from "./draft.ts";
-import type { DraftChange, DraftRef, UnsentDraft } from "./draft.ts";
+import {
+  draftAfter,
+  draftKey,
+  fieldsAfter,
+  nothingUnsent,
+  sameDraft,
+  withHandedBack,
+} from "./draft.ts";
+import type { DraftChange, DraftEdit, DraftFields, DraftRef, UnsentDraft } from "./draft.ts";
 import { makeJournal, replayed } from "./journal.ts";
+import { makeListedSessions } from "./listed-sessions.ts";
 
 const writtenAfter = "250 millis";
+const readWithin = "10 seconds";
 
 /**
  * What was written and not sent, kept in the Window's own storage. Its methods that change a draft
@@ -18,10 +26,13 @@ export class UnsentDrafts extends Context.Service<
   {
     /** The draft as it was kept, once the storage was read. */
     readonly kept: (ref: DraftRef) => Effect.Effect<UnsentDraft>;
-    /** Keeps the draft as it is now, written 250 ms later; an empty one is removed. */
-    readonly keep: (ref: DraftRef, draft: UnsentDraft) => void;
-    /** Keeps at once what is handed back to a draft, which is `draft` with it. */
-    readonly handBack: (ref: DraftRef, returned: UnsentDraft, draft: UnsentDraft) => void;
+    /**
+     * Keeps the fields of the draft as they are now, written 250 ms later, and leaves its others
+     * as they were kept; a draft with nothing left is removed.
+     */
+    readonly keep: (ref: DraftRef, fields: DraftFields) => void;
+    /** Keeps at once what is handed back to a draft, after what the draft holds. */
+    readonly handBack: (ref: DraftRef, returned: UnsentDraft) => void;
     /** Removes the draft at once, as when it is sent. */
     readonly clear: (ref: DraftRef) => void;
     /** Removes the drafts of each Session that a Host's list tells gone or no longer holds. */
@@ -33,16 +44,24 @@ export class UnsentDrafts extends Context.Service<
       const clock = yield* Clock.Clock;
       const database = makeDatabase();
       yield* Effect.addFinalizer(() => database.close);
-      const journal = makeJournal(globalThis.crypto.randomUUID());
+      const log = Effect.runForkWith(yield* Effect.context<never>());
+      let journalFails = false;
+      const journal = makeJournal(globalThis.crypto.randomUUID(), (error) => {
+        if (!journalFails) {
+          journalFails = true;
+          log(Effect.logWarning("The journal of unsent text could not be used", error));
+        }
+      });
       const fromEarlierRuns = journal.ofEarlierRuns();
+      let lastAt = journal.latest();
 
+      const sessions = makeListedSessions();
       const drafts = new Map<string, DraftChange>();
       const unwritten = new Map<string, DraftChange>();
-      const goneSessions = new Set<string>();
-      const listed = new Map<HostId, ReadonlySet<string>>();
+      const editsBeforeLoad = new Map<string, DraftEdit>();
       const loaded = yield* Deferred.make<void>();
       const writing = yield* Queue.unbounded<"soon" | "now">();
-      let lastAt = 0;
+      let isLoaded = false;
       let writesFail = false;
 
       const nextAt = () => {
@@ -50,66 +69,68 @@ export class UnsentDrafts extends Context.Service<
         return lastAt;
       };
 
-      const change = (ref: DraftRef, draft: UnsentDraft, when: "soon" | "now"): DraftChange => {
-        const changed = { ref, draft: orNull(draft), at: nextAt() };
+      const apply = (ref: DraftRef, fields: DraftFields | null): DraftEdit => {
         const key = draftKey(ref);
+        const at = nextAt();
+        if (!isLoaded) {
+          const edit = { ref, at, draft: fieldsAfter(editsBeforeLoad.get(key)?.draft, fields) };
+          editsBeforeLoad.set(key, edit);
+          return edit;
+        }
+        const changed = { ref, at, draft: draftAfter(drafts.get(key)?.draft, fields) };
         drafts.set(key, changed);
         unwritten.set(key, changed);
-        Queue.offerUnsafe(writing, when);
         return changed;
       };
 
       const clear = (ref: DraftRef) => {
-        const { at } = change(ref, nothingUnsent, "now");
-        journal.dropUpTo(draftKey(ref), at);
+        journal.hold([apply(ref, null)]);
+        Queue.offerUnsafe(writing, "now");
       };
 
-      const clearWhere = (isGone: (ref: DraftRef) => boolean) => {
+      const clearGone = () => {
         for (const { draft, ref } of drafts.values()) {
-          if (draft !== null && isGone(ref)) {
+          if (draft !== null && sessions.isGone(ref)) {
             clear(ref);
           }
         }
       };
 
-      const isUnlisted = (ref: DraftRef) =>
-        listed.get(ref.hostId)?.has(ref.sessionId) === false || goneSessions.has(sessionKey(ref));
-
-      const dropStaleEntries = (replaying: ReadonlyMap<string, DraftChange>) => {
-        for (const { at, ref } of fromEarlierRuns) {
-          if (!replaying.has(draftKey(ref))) {
-            journal.dropUpTo(draftKey(ref), at);
-          }
+      const takeStoredAndGiveUnwritten = (
+        read: ReadonlyArray<DraftChange>,
+        entries: NonNullable<typeof fromEarlierRuns>,
+      ): ReadonlyArray<readonly [string, DraftChange]> => {
+        const stored = new Map(read.map((one) => [draftKey(one.ref), one]));
+        const replaying = replayed(stored, entries);
+        journal.dropUpTo(entries.filter(({ ref }) => !replaying.has(draftKey(ref))));
+        for (const [key, kept] of [...stored, ...replaying]) {
+          lastAt = Math.max(lastAt, kept.at);
+          drafts.set(key, kept);
         }
+        for (const [key, change] of replaying) {
+          unwritten.set(key, change);
+        }
+        sessions.compare([...drafts.values()].map(({ ref }) => ref));
+        isLoaded = true;
+        for (const { draft, ref } of editsBeforeLoad.values()) {
+          apply(ref, draft);
+        }
+        editsBeforeLoad.clear();
+        clearGone();
+        return [...replaying];
       };
 
-      const holdUnlessChangedHere = (key: string, kept: DraftChange, isWritten: boolean) => {
-        lastAt = Math.max(lastAt, kept.at);
-        if (unwritten.has(key)) {
-          return;
-        }
-        drafts.set(key, kept);
-        if (!isWritten) {
-          unwritten.set(key, kept);
-        }
+      const forgetOldRemovals = (read: ReadonlyArray<DraftChange>) => {
+        const inJournal = new Set(fromEarlierRuns?.map(({ ref }) => draftKey(ref)));
+        const old = read.filter(
+          ({ draft, ref }) => draft === null && !inJournal.has(draftKey(ref)),
+        );
+        return fromEarlierRuns === undefined || old.length === 0
+          ? Effect.void
+          : database
+              .forgetRemovals(old.map(({ ref }) => ref))
+              .pipe(Effect.ignore({ log: "Warn", message: "Old removals could not be forgotten" }));
       };
-
-      const load = database.read.pipe(
-        Effect.tap((read) =>
-          Effect.sync(() => {
-            const stored = new Map(read.map((one) => [draftKey(one.ref), one]));
-            const replaying = replayed(stored, fromEarlierRuns);
-            dropStaleEntries(replaying);
-            for (const [key, kept] of new Map([...stored, ...replaying])) {
-              holdUnlessChangedHere(key, kept, !replaying.has(key));
-            }
-            clearWhere(isUnlisted);
-          }),
-        ),
-        Effect.ignore({ log: "Warn", message: "The unsent text kept earlier could not be read" }),
-        Effect.map(() => [...unwritten]),
-        Effect.tap(Deferred.succeed(loaded, undefined)),
-      );
 
       const write = (changes: ReadonlyArray<readonly [string, DraftChange]>) =>
         changes.length === 0
@@ -123,8 +144,9 @@ export class UnsentDrafts extends Context.Service<
                       if (unwritten.get(key) === one) {
                         unwritten.delete(key);
                       }
-                      journal.dropUpTo(key, one.at);
                     }
+                    journal.noteLatest(lastAt);
+                    journal.dropUpTo(changes.map(([, one]) => one));
                   }),
                 onFailure: (error) => {
                   const toldBefore = writesFail;
@@ -136,6 +158,25 @@ export class UnsentDrafts extends Context.Service<
               }),
             );
 
+      const load = database.read.pipe(
+        Effect.timeout(readWithin),
+        Effect.matchEffect({
+          onSuccess: (read) =>
+            Effect.sync(() => takeStoredAndGiveUnwritten(read, fromEarlierRuns ?? [])).pipe(
+              Effect.tap(Deferred.succeed(loaded, undefined)),
+              Effect.flatMap(write),
+              Effect.andThen(forgetOldRemovals(read)),
+            ),
+          onFailure: (error) =>
+            Effect.sync(() => takeStoredAndGiveUnwritten([], [])).pipe(
+              Effect.andThen(Deferred.succeed(loaded, undefined)),
+              Effect.andThen(
+                Effect.logWarning("The unsent text kept earlier could not be read", error),
+              ),
+            ),
+        }),
+      );
+
       const askedNow = Queue.take(writing).pipe(Effect.repeat({ until: (when) => when === "now" }));
       const writeWhenAsked = Effect.gen(function* () {
         if ((yield* Queue.take(writing)) === "soon") {
@@ -143,14 +184,10 @@ export class UnsentDrafts extends Context.Service<
         }
         yield* write([...unwritten]);
       });
-      yield* load.pipe(
-        Effect.flatMap(write),
-        Effect.andThen(Effect.forever(writeWhenAsked)),
-        Effect.forkScoped,
-      );
+      yield* load.pipe(Effect.andThen(Effect.forever(writeWhenAsked)), Effect.forkScoped);
 
       const leaving = () => {
-        journal.hold([...unwritten.values()]);
+        journal.hold([...editsBeforeLoad.values(), ...unwritten.values()]);
         Queue.offerUnsafe(writing, "now");
       };
       const hiding = () => {
@@ -172,36 +209,45 @@ export class UnsentDrafts extends Context.Service<
           }),
       );
 
+      const heldNow = (ref: DraftRef): DraftEdit =>
+        (isLoaded ? drafts : editsBeforeLoad).get(draftKey(ref)) ?? {
+          ref,
+          at: nextAt(),
+          draft: null,
+        };
+
       return {
         kept: (ref) =>
           Effect.map(
             Deferred.await(loaded),
             () => drafts.get(draftKey(ref))?.draft ?? nothingUnsent,
           ),
-        keep: (ref, draft) => {
+        keep: (ref, fields) => {
           const before = drafts.get(draftKey(ref))?.draft ?? nothingUnsent;
-          const unchanged = Deferred.isDoneUnsafe(loaded) && sameDraft(before, draft);
-          if (!unchanged && !goneSessions.has(sessionKey(ref))) {
-            change(ref, draft, "soon");
+          const unchanged = isLoaded && sameDraft(before, { ...before, ...fields });
+          if (!unchanged && !sessions.isGone(ref)) {
+            apply(ref, fields);
+            Queue.offerUnsafe(writing, "soon");
           }
         },
-        handBack: (ref, returned, draft) => {
-          if (!goneSessions.has(sessionKey(ref))) {
-            const { at } = change(ref, draft, "now");
-            journal.add(ref, returned, at);
+        handBack: (ref, returned) => {
+          if (sessions.isGone(ref)) {
+            return;
           }
+          const before = heldNow(ref);
+          journal.hold([before]);
+          const { at } = apply(
+            ref,
+            withHandedBack({ ...nothingUnsent, ...before.draft }, returned),
+          );
+          journal.add(ref, returned, at);
+          Queue.offerUnsafe(writing, "now");
         },
         clear,
         followList: (hostId, update) => {
-          if (update._tag === "SessionGone") {
-            const gone = { hostId, sessionId: update.sessionId };
-            goneSessions.add(sessionKey(gone));
-            clearWhere((ref) => sessionKey(ref) === sessionKey(gone));
-          } else if (update._tag === "WholeList") {
-            const sessions = update.projects.flatMap((project) => project.sessions);
-            listed.set(hostId, new Set(sessions.map(({ id }) => id)));
-            clearWhere(isUnlisted);
-          }
+          const known = [...drafts.values(), ...editsBeforeLoad.values()].map(({ ref }) => ref);
+          sessions.follow(hostId, update, known);
+          clearGone();
         },
       };
     }),

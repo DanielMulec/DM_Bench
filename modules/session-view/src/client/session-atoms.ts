@@ -17,7 +17,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import type { AttachedImage } from "./attached-images.ts";
 import type { PendingMessage } from "./shown-session.ts";
-import { makeUnsentAtoms, unsentOf } from "./unsent-message.ts";
+import { keptImagesOf, makeUnsentAtoms } from "./unsent-message.ts";
 
 /** Why a Client Request came to nothing, whatever it asked, in the words it was reported in. */
 export type NotCarriedOut =
@@ -141,8 +141,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   );
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
   const unsentRef = { ...ref, draft: messageBoxDraft };
-  const { attached, draft, keeping } = makeUnsentAtoms(runtime, unsentRef);
-  const attachedAtoms = makeAttachedAtoms(runtime, attached);
+  const { attached, draft, kept, persistDraft } = makeUnsentAtoms(runtime, unsentRef);
+  const attachedAtoms = makeAttachedAtoms(runtime, attached, kept);
   const forgetAndPutBack = (
     registry: AtomRegistry.AtomRegistry,
     id: SessionItemId,
@@ -162,10 +162,9 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       if (!boxEmpty) {
         return yield* attachedAtoms.release(sent);
       }
+      unsent.handBack(unsentRef, { text, images: keptImagesOf(sent) });
       registry.set(draft, text);
       attachedAtoms.putBack(registry, sent);
-      const returned = unsentOf(text, sent);
-      unsent.handBack(unsentRef, returned, returned);
     });
   const send = Atom.keepAlive(
     runtime.fn(
@@ -313,7 +312,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     pending,
     draft,
     attached,
-    keeping,
+    persistDraft,
     refusedFiles: attachedAtoms.refused,
     checkingFiles: attachedAtoms.checking,
     attach: attachedAtoms.attach,
@@ -339,7 +338,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 /**
  * The atoms of one open Session. `pending` holds each message `send` sent from this page, also once
  * the Host saved it; `send` takes off it one that failed, and puts it back into an empty box.
- * What is in the box is kept while `keeping` is mounted.
+ * What is in the box is kept while `persistDraft` is mounted.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

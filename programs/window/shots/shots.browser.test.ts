@@ -1,6 +1,7 @@
 /** The states of `pnpm shots`, for the check of `docs/agents/interface.md`; it compares no pixels. */
 import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
+import { imagesKeptOf } from "@dm-bench/core/test-unsent";
 import { text } from "@dm-bench/core/texts";
 import { Allow, AllowForSession, Deny, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
@@ -15,7 +16,6 @@ import { untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
-import { unsentImagesOf } from "../test-support/unsent.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -1609,8 +1609,8 @@ describe("the Window's states, in Light and Dark", () => {
     await opened.window
       .getByRole("textbox", { name: text("session.messageBox") })
       .fill("What do these screenshots show went wrong?");
-    await expect.poll(async () => (await unsentImagesOf(id)).length).toBe(2);
-    await commands.removeStoredImage(host.dataFolder, (await unsentImagesOf(id))[1] ?? "");
+    await expect.poll(async () => (await imagesKeptOf(id)).length).toBe(2);
+    await commands.removeStoredImage(host.dataFolder, (await imagesKeptOf(id))[1] ?? "");
 
     const again = openWindow(await addressOf(host, id));
     await expect
@@ -1622,10 +1622,34 @@ describe("the Window's states, in Light and Dark", () => {
         }),
       )
       .toBeVisible();
-    await expect
-      .poll(() => again.doc()?.querySelector('img[alt="check-records-output.png"]'))
-      .not.toBeNull();
+    await expect.poll(() => drawnWidthIn(again, "check-records-output.png")).toBeGreaterThan(0);
     await shoot(again, "117-attached-image-not-shown");
+  });
+
+  it("an image attached before the page was loaded, while it is read from the Host", async () => {
+    const { host, id, opened } = await oneSession(
+      "image-described",
+      "Tests for the scripts and a docs site",
+    );
+    const name = "check-records-output.png";
+    pickFiles(opened, [{ name, base64: await drawnPicture(640, 400, "#2563eb") }]);
+    await opened.window
+      .getByRole("textbox", { name: text("session.messageBox") })
+      .fill("What does this screenshot show went wrong?");
+    await expect.poll(async () => (await imagesKeptOf(id)).length).toBe(1);
+    let letGo: (() => void) | undefined;
+    shell.imageReads = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+
+    const again = openWindow(await addressOf(host, id));
+    await expect
+      .poll(() => again.doc()?.querySelector(`[aria-label="${name}"]`)?.getAttribute("aria-busy"))
+      .toBe("true");
+    await shoot(again, "118-attached-image-loading");
+
+    letGo?.();
+    await expect.poll(() => drawnWidthIn(again, name)).toBeGreaterThan(0);
   });
 
   it("a picked file that is not attached, with why above the message box", async () => {
@@ -2134,6 +2158,9 @@ const dropFiles = ({ doc }: OpenedWindow, files: ReadonlyArray<FileHanded>) => {
     new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }),
   );
 };
+
+const drawnWidthIn = ({ doc }: OpenedWindow, name: string) =>
+  doc()?.querySelector<HTMLImageElement>(`img[alt="${name}"]`)?.naturalWidth ?? 0;
 
 const thumbnailStates = ({ doc }: OpenedWindow) =>
   [

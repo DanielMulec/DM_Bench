@@ -3,14 +3,13 @@
  * [--no-sandbox]`, with `--app` naming a built app that is not packaged.
  */
 import { coreMigrations, databaseFileName } from "@dm-bench/core/host";
+import { text } from "@dm-bench/core/texts";
 import { harnessFilesIn } from "@dm-bench/host-program/test-modules";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
-  accessSync,
   closeSync,
-  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -18,17 +17,16 @@ import {
   openSync,
   readFileSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { constants as osConstants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stderr, stdout } from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 
+import { withinLimit } from "./launch-test/limits.ts";
 import {
   followTree,
   identityOf,
@@ -37,7 +35,14 @@ import {
   stillRunning,
 } from "./launch-test/processes.ts";
 import type { SeenProcess } from "./launch-test/processes.ts";
-import { leaveUnsent, showsUnsent, typeForTheJournal } from "./launch-test/unsent.ts";
+import { readSwitches } from "./launch-test/switches.ts";
+import {
+  leaveInDatabaseAlone,
+  leaveUnsent,
+  showsText,
+  showsUnsent,
+  typeForTheJournal,
+} from "./launch-test/unsent.ts";
 
 const stepLimitMillis = 60_000;
 const afterKillLimitMillis = 10_000;
@@ -51,6 +56,7 @@ const preparedDatabase = resolve(
 );
 const prepared = {
   migrations: [1, 2, 3, 4, 5],
+  project: "prepared-project",
   sessionId: "c7eb1422-41fd-4c51-948d-5a15796da536",
   message:
     'Answer in Markdown and use no tools: a heading "Teas", one sentence with a **bold phrase**, a bullet list of four teas with one sentence on each, a table of two teas with their origin, a link to https://example.com, and this exact line outside any code block: <b>kept</b> <script>alert(1)</script>',
@@ -59,52 +65,13 @@ const prepared = {
 const unsent = {
   beforeReload: "Typed before the Window reloads",
   beforeQuit: "Typed just before the quit",
+  untouched: "Typed in another Session and left as it was",
 };
-
-const isExecutableFile = (path: string): boolean => {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
-const isAppFolder = (path: string): boolean =>
-  existsSync(path) &&
-  statSync(path).isDirectory() &&
-  existsSync(join(path, "package.json")) &&
-  statSync(join(path, "package.json")).isFile();
 
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const refuse = (message: string): never => {
-  stderr.write(`${message}\n`);
-  process.exit(2);
-};
-
-const switches = {
-  executable: { type: "string" },
-  app: { type: "string" },
-  "no-sandbox": { type: "boolean", default: false },
-} as const;
-const readSwitches = () => {
-  try {
-    return parseArgs({ options: switches, strict: true }).values;
-  } catch (error) {
-    return refuse(reasonOf(error));
-  }
-};
-const values = readSwitches();
-const executable = resolve(values.executable ?? refuse("Name the executable with --executable."));
-if (!isExecutableFile(executable)) {
-  refuse(`${executable} is no executable file.`);
-}
-const appFolder = values.app === undefined ? undefined : resolve(values.app);
-if (appFolder !== undefined && !isAppFolder(appFolder)) {
-  refuse(`${appFolder} is no built app: no folder with a package.json.`);
-}
+const { appFolder, executable, noSandbox } = readSwitches();
 
 const runFolder = mkdtempSync(join(tmpdir(), "dm-bench-launch-test-"));
 const dataFolder = join(runFolder, "data");
@@ -120,9 +87,6 @@ const step = async (name: string, work: () => Promise<void>) => {
     failures.push({ step: name, reason: reasonOf(error) });
   }
 };
-
-const withinLimit = <A>(work: Promise<A>, millis: number): Promise<A | undefined> =>
-  Promise.race([work, sleep(millis, undefined, { ref: false })]);
 
 const migrationsSaved = (): ReadonlyArray<{ readonly id: number; readonly name: string }> => {
   const database = new DatabaseSync(join(dataFolder, databaseFileName));
@@ -163,7 +127,7 @@ const startShell = async (): Promise<Started> => {
         "--hidden",
         "--remote-debugging-port=0",
         "--no-modules",
-        ...(values["no-sandbox"] ? ["--no-sandbox"] : []),
+        ...(noSandbox ? ["--no-sandbox"] : []),
       ],
       { stdio: ["ignore", output, output], env: environment },
     );
@@ -188,7 +152,10 @@ const waitFor = async <A>(
 ): Promise<A> => {
   const deadline = performance.now() + stepLimitMillis;
   for (;;) {
-    const result = await found();
+    const result = await withinLimit(
+      Promise.resolve(found()),
+      Math.max(deadline - performance.now(), 0),
+    );
     if (result !== undefined) {
       return result;
     }
@@ -325,8 +292,8 @@ const report = () => {
     rmSync(runFolder, { recursive: true, force: true });
     stdout.write(
       "The launch test passed: the built app listed and opened the prepared Session, kept its " +
-        "unsent text and image across a reload and a restart, and quit twice with none of its " +
-        `${processesSeen} processes left.\n`,
+        "unsent text and image across a reload and a restart, and another Session's text across " +
+        `the restart, and quit twice with none of its ${processesSeen} processes left.\n`,
     );
     return;
   }
@@ -372,6 +339,7 @@ const openWindow = async (name: string) => {
   page = window;
   return { shell, window };
 };
+const rowOf = (window: Page, sessionId: string) => window.locator(`a[data-session="${sessionId}"]`);
 const until = (shell: ChildProcess, done: () => Promise<boolean>) =>
   waitFor(shell, async () => ((await done()) ? true : undefined)).then(() => undefined);
 
@@ -385,7 +353,7 @@ try {
   }
   const { shell, window } = await openWindow("starting the app");
   current = "finding the prepared Session in the sidebar";
-  const row = window.locator(`a[data-session="${prepared.sessionId}"]`);
+  const row = rowOf(window, prepared.sessionId);
   await row.waitFor({ timeout: stepLimitMillis });
   current = "opening the prepared Session";
   await row.click({ timeout: stepLimitMillis });
@@ -400,13 +368,23 @@ try {
   current = "showing them after the Window reloaded";
   await window.reload({ timeout: stepLimitMillis });
   await until(shell, () => showsUnsent(window, unsent.beforeReload));
+  current = "keeping the unsent text of another Session";
+  await window
+    .getByRole("button", { name: text("frame.newSessionIn", { project: prepared.project }) })
+    .click({ timeout: stepLimitMillis });
+  const other = await leaveInDatabaseAlone(window, unsent.untouched, (done) => until(shell, done));
   current = "typing just before the quit";
+  await row.click({ timeout: stepLimitMillis });
+  await until(shell, () => showsUnsent(window, unsent.beforeReload));
   await typeForTheJournal(window, unsent.beforeQuit);
   await endTheApp();
   if (failures.length === 0) {
     const again = await openWindow("starting the app again");
     current = "showing the text typed just before the quit, and the image";
     await until(again.shell, () => showsUnsent(again.window, unsent.beforeQuit));
+    current = "showing the text of the other Session, which no journal held";
+    await rowOf(again.window, other).click({ timeout: stepLimitMillis });
+    await until(again.shell, () => showsText(again.window, unsent.untouched));
   }
 } catch (error) {
   if (ending === undefined) {

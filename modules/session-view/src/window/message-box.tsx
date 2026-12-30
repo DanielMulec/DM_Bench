@@ -14,7 +14,7 @@ import type { AttachedImage } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { BoxNotices } from "./box-notices.tsx";
 import { AttachedThumbnails } from "./attached-thumbnails.tsx";
-import type { ImageAt } from "./message-images.tsx";
+import type { ImageAt } from "./host-image.tsx";
 import { HeldBackNotice, NextMessageModeNotice } from "./quiet-notices.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
@@ -154,7 +154,6 @@ export const MessageBox = ({
   /** The command DM Bench holds back that the message starts with, or null. */
   readonly heldBack: string | null;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
-  /** Reads an attached image that is shown from the Host. */
   readonly imageAt: ImageAt;
   /** Whether every attached image is stored and no picked file is still being checked. */
   readonly imagesReady: boolean;

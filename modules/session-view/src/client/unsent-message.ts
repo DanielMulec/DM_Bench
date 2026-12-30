@@ -5,13 +5,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { AttachedImage } from "./attached-images.ts";
 
-/** What is kept of a message being written: its text, and those of its images that are stored. */
-export const unsentOf = (text: string, attached: ReadonlyArray<AttachedImage>): UnsentDraft => ({
-  text,
-  images: attached.flatMap(({ name, state }) =>
+/** The images as they are kept; one still on its way, or that failed, has no stored file to name. */
+export const keptImagesOf = (attached: ReadonlyArray<AttachedImage>): UnsentDraft["images"] =>
+  attached.flatMap(({ name, state }) =>
     state._tag === "Stored" ? [{ image: state.image, name }] : [],
-  ),
-});
+  );
 
 const attachedAgain = ({ images }: UnsentDraft): ReadonlyArray<AttachedImage> =>
   images.map(({ image, name }) => ({
@@ -24,7 +22,7 @@ const attachedAgain = ({ images }: UnsentDraft): ReadonlyArray<AttachedImage> =>
 
 /**
  * The atoms of a message being written, for the page's life: its text and its images, each as it
- * was kept until it is changed here. `keeping`, once mounted, keeps every change from then on.
+ * was kept until it is changed here. `persistDraft`, once mounted, keeps every change from then on.
  */
 export const makeUnsentAtoms = (runtime: Atom.AtomRuntime<WindowClient>, ref: DraftRef) => {
   const kept = Atom.keepAlive(
@@ -46,11 +44,13 @@ export const makeUnsentAtoms = (runtime: Atom.AtomRuntime<WindowClient>, ref: Dr
   };
   const draft = asKeptUntilChanged(({ text }) => text);
   const attached = asKeptUntilChanged(attachedAgain);
-  const box = Atom.make((get) => unsentOf(get(draft), get(attached)));
-  const keeping = Atom.keepAlive(
+  const persistDraft = Atom.keepAlive(
     runtime.atom((get) =>
-      Effect.map(WindowClient, ({ unsent }) => get.subscribe(box, (now) => unsent.keep(ref, now))),
+      Effect.map(WindowClient, ({ unsent }) => {
+        get.subscribe(draft, (text) => unsent.keep(ref, { text }));
+        get.subscribe(attached, (images) => unsent.keep(ref, { images: keptImagesOf(images) }));
+      }),
     ),
   );
-  return { draft, attached, keeping };
+  return { kept, draft, attached, persistDraft };
 };

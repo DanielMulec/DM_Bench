@@ -1,9 +1,10 @@
 import { WindowClient } from "@dm-bench/core/client";
-import type { ImageFailure } from "@dm-bench/core/client";
+import type { ImageFailure, UnsentDraft } from "@dm-bench/core/client";
 import { imageLimits, imageSignatureLength, imageTypeOf } from "@dm-bench/core/shapes";
 import type { ImageId, StoredImage } from "@dm-bench/core/shapes";
 import { Deferred, Effect, Option } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import type { AsyncResult } from "effect/reactivity";
 
 export type NotStored = ImageFailure | { readonly _tag: "Unreadable" };
 
@@ -130,12 +131,14 @@ const giveUp = (images: ReadonlyArray<AttachedImage>) =>
   });
 
 /**
- * The atoms that change the images in `attached`, kept for the page's life. The message is not sent while `checking` counts a pick; each accepted image is shown at once from
- * its local file and sent to the Host in a request of its own.
+ * The atoms that change the images in `attached`, kept for the page's life. A pick is checked with
+ * the images `kept` before, and `checking` holds the message back meanwhile; then each accepted
+ * image is shown at once from its local file and sent to the Host in a request of its own.
  */
 export const makeAttachedAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   attached: Atom.Writable<ReadonlyArray<AttachedImage>>,
+  kept: Atom.Atom<AsyncResult.AsyncResult<UnsentDraft>>,
 ) => {
   const refused = Atom.keepAlive(Atom.make<ReadonlyArray<RefusedFile>>([]));
   const checking = Atom.keepAlive(Atom.make(0));
@@ -166,11 +169,12 @@ export const makeAttachedAtoms = (
     ).pipe(Effect.ensuring(Effect.sync(() => removals.delete(key))));
   const attach = Atom.keepAlive(
     runtime.fn(
-      (files: ReadonlyArray<File>) =>
+      (files: ReadonlyArray<File>, get) =>
         Effect.gen(function* () {
           const registry = yield* AtomRegistry.AtomRegistry;
           registry.set(checking, registry.get(checking) + 1);
-          const added = yield* Effect.forEach(files, readSignature).pipe(
+          const added = yield* get.result(kept).pipe(
+            Effect.andThen(Effect.forEach(files, readSignature)),
             Effect.map((picked) => {
               const sorted = partitionPicked(registry.get(attached), picked);
               const accepted = sorted.accepted.map((file) => {

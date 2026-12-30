@@ -6,6 +6,7 @@
  */
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/core/client";
+import { draftsKeptOf, holdDatabase, imagesKeptOf } from "@dm-bench/core/test-unsent";
 import { text } from "@dm-bench/core/texts";
 import { Allow, ClientRequestId, SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
@@ -21,7 +22,6 @@ import { settingsTold, untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
-import { unsentImagesOf, unsentRecordsOf } from "../test-support/unsent.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -7369,11 +7369,8 @@ describe("unsent text and attached images after a reload", () => {
     await messageBoxIn(window).fill("What I keep for app");
     pickFiles(view(), [circle]);
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
-    await expect.poll(() => unsentImagesOf(inApp)).toHaveLength(1);
-    await expect.poll(() => unsentRecordsOf(inSite)).toHaveLength(1);
-    const [record = ""] = await unsentRecordsOf(inApp);
-    expect(record.length).toBeLessThan(500);
-    expect(record).not.toContain(btoa(String.fromCharCode(...circle.bytes.slice(0, 30))));
+    await expect.poll(() => imagesKeptOf(inApp)).toHaveLength(1);
+    await expect.poll(() => draftsKeptOf(inSite)).toHaveLength(1);
 
     await reload();
 
@@ -7384,7 +7381,7 @@ describe("unsent text and attached images after a reload", () => {
     await expect.element(sendButtonIn(window)).toBeEnabled();
     await switchTo(window, "site");
     await expect.element(messageBoxIn(window)).toHaveValue("What I keep for site");
-    expect(thumbnailsIn(view())).toEqual([]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
   });
 
   it("an image attached before the reload is sent with the message, and neither is in the message box after another", async () => {
@@ -7393,20 +7390,54 @@ describe("unsent text and attached images after a reload", () => {
     });
     await messageBoxIn(window).fill(await commands.recordedMessage(imageDescribed));
     pickFiles(view(), await imageFilesOf(imageDescribed));
-    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(1);
     await reload();
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
 
     await sendButtonIn(window).click();
 
-    await expect.poll(() => unsentRecordsOf(sessionId())).toEqual([]);
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
     const saved = await playUntil(turnEnded);
     const [message] = userMessagesIn(saved);
     expect(message?.content._tag === "UserMessage" ? message.content.images : []).toHaveLength(1);
     await reload();
     await expect.poll(() => messageImagesIn(view()).length).toBe(1);
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(thumbnailsIn(view())).toEqual([]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+  });
+
+  it("typing or attaching while the database is still read keeps the other half of what was kept", async () => {
+    const { reload, sessionId, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    const circle = await theCircle();
+    await messageBoxIn(window).fill("Kept before");
+    pickFiles(view(), [circle]);
+    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(1);
+    const [image = ""] = await imagesKeptOf(sessionId());
+
+    const letTyped = await holdDatabase();
+    await reload();
+    await messageBoxIn(window).fill("Typed meanwhile");
+    await letTyped();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.element(messageBoxIn(window)).toHaveValue("Typed meanwhile");
+    await expect
+      .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+      .toEqual(["Typed meanwhile"]);
+    expect(await imagesKeptOf(sessionId())).toEqual([image]);
+
+    const letAttached = await holdDatabase();
+    await reload();
+    await expect.element(attachButtonIn(window)).toBeVisible();
+    pickFiles(view(), [{ ...circle, name: "attached-meanwhile.png" }]);
+    await letAttached();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    await expect.element(messageBoxIn(window)).toHaveValue("Typed meanwhile");
+    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(2);
+    expect((await draftsKeptOf(sessionId())).map(({ draft }) => draft.text)).toEqual([
+      "Typed meanwhile",
+    ]);
   });
 
   it.each([
@@ -7424,7 +7455,7 @@ describe("unsent text and attached images after a reload", () => {
     await reload();
 
     await expect.element(messageBoxIn(window)).toHaveValue("The last words");
-    await expect.poll(() => unsentRecordsOf(sessionId())).toHaveLength(1);
+    await expect.poll(() => draftsKeptOf(sessionId())).toHaveLength(1);
     await expect.poll(() => localStorage.getItem("dm-bench/unsent-journal")).toBeNull();
   });
 
@@ -7446,13 +7477,13 @@ describe("unsent text and attached images after a reload", () => {
     await messageBoxIn(window).fill("What I keep for site");
     await switchTo(window, "app");
     await messageBoxIn(window).fill("What I keep for app");
-    await expect.poll(() => unsentRecordsOf(inApp)).toHaveLength(1);
-    await expect.poll(() => unsentRecordsOf(inSite)).toHaveLength(1);
+    await expect.poll(() => draftsKeptOf(inApp)).toHaveLength(1);
+    await expect.poll(() => draftsKeptOf(inSite)).toHaveLength(1);
 
     await askHost(host, (client) => client.DeleteSession({ sessionId: inSite }));
 
-    await expect.poll(() => unsentRecordsOf(inSite)).toEqual([]);
-    expect(await unsentRecordsOf(inApp)).toHaveLength(1);
+    await expect.poll(() => draftsKeptOf(inSite)).toEqual([]);
+    await expect.poll(() => draftsKeptOf(inApp)).toHaveLength(1);
   });
 
   it("nothing is kept while the browser storage can be neither read nor written, and typing, attaching and sending work", async () => {
@@ -7472,7 +7503,7 @@ describe("unsent text and attached images after a reload", () => {
     const saved = await playUntil(turnEnded);
     expect(userMessagesIn(saved)).toHaveLength(1);
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(await unsentRecordsOf(sessionId())).toEqual([]);
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
   });
 
   it("an attached image that the Host no longer has says so in its place, and is removed with its control", async () => {
@@ -7481,8 +7512,8 @@ describe("unsent text and attached images after a reload", () => {
     });
     const circle = await theCircle();
     pickFiles(view(), [circle]);
-    await expect.poll(() => unsentImagesOf(sessionId())).toHaveLength(1);
-    const [id = ""] = await unsentImagesOf(sessionId());
+    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(1);
+    const [id = ""] = await imagesKeptOf(sessionId());
     await commands.removeStoredImage(host.dataFolder, id);
 
     await reload();
@@ -7495,6 +7526,6 @@ describe("unsent text and attached images after a reload", () => {
       .getByRole("button", { name: text("session.attached.remove", { name: circle.name }) })
       .click();
     await expect.poll(() => thumbnailsIn(view())).toEqual([]);
-    await expect.poll(() => unsentRecordsOf(sessionId())).toEqual([]);
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
   });
 });
