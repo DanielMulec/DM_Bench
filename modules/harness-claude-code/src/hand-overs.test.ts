@@ -170,7 +170,7 @@ const holdingTheEnd = (holds: (end: TurnEnded) => boolean = () => true) => {
   };
 };
 
-/** A Session on `sdk` in a Host whose answers can be held, with the Harness Adapter as `change` makes it. */
+/** A Session on `sdk` in a Host whose answers can be held. */
 const servedSessionOn = Effect.fnUntraced(function* (
   sdk: AgentSdk,
   change: (module: HostModule) => HostModule,

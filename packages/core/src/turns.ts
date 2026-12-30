@@ -326,7 +326,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const neverRead = Effect.fnUntraced(function* (message: SessionItemId, streamEnds: boolean) {
+  const neverRead = Effect.fnUntraced(function* (message: SessionItemId, keepEndHeld: boolean) {
     const at = yield* Clock.currentTimeMillis;
     yield* saving.withPermit(
       Effect.uninterruptible(
@@ -335,7 +335,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           if (before === null && !messages.is(message, "neverRead")) {
             return Effect.void;
           }
-          const held = streamEnds || takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;
+          const held = keepEndHeld || takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;
           return Effect.andThen(
             before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void,
             held === null ? saveChanged : endAt(heldEndUnlessStopped(held), at),
