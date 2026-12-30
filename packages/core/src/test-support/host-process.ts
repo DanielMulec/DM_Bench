@@ -37,6 +37,14 @@ const isIn = (folder: string, path: string) => {
   return way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way);
 };
 
+const isOutsideOf = (installed: string, folder: string) => {
+  try {
+    return !isIn(realpathSync(installed), folder);
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ENOENT";
+  }
+};
+
 /**
  * The folder at the path, with its links followed, where a Host of a test may run on it: an existing
  * one under the system's folder for temporary files, and neither the Installed Copy's Data Folder,
@@ -48,12 +56,9 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
     return Option.none();
   }
   const temporary = realpathSync(tmpdir());
-  const isOfTheInstalledCopy = (folder: string) =>
-    statSync(installed, { throwIfNoEntry: false }) !== undefined &&
-    isIn(realpathSync(installed), folder);
   return Option.liftThrowable(() => realpathSync(path))().pipe(
     Option.filter((folder) => folder !== temporary && isIn(temporary, folder)),
-    Option.filter((folder) => !isOfTheInstalledCopy(folder)),
+    Option.filter((folder) => isOutsideOf(installed, folder)),
     Option.filter((folder) => statSync(folder).isDirectory()),
   );
 };

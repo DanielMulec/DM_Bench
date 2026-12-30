@@ -273,6 +273,8 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const approved = yield* until(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
         );
+        assert.isTrue(turnRuns(approved));
+        assert.isNull(approved.turns[0]?.permissionMode);
         inDatabase(dataFolder, (db) =>
           db.exec(`CREATE TRIGGER no_mode_while_it_runs BEFORE UPDATE ON turns
                    WHEN NEW.permission_mode IS NOT NULL AND NEW.ended_at IS NULL
@@ -282,8 +284,6 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         yield* Queue.offer(fixture.control, "takesAskForApproval");
         const whole = yield* untilEnded(client, sessionId, 1);
 
-        assert.isTrue(turnRuns(approved));
-        assert.isNull(approved.turns[0]?.permissionMode);
         assert.strictEqual(whole.turns[0]?.end?.reason, "failed");
         assert.isNull(whole.turns[0]?.permissionMode);
       }),

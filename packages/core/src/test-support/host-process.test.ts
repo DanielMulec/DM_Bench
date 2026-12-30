@@ -58,12 +58,35 @@ describe("the Host of a test in a process of its own", () => {
     }),
   );
 
+  it.effect(
+    "runs on a throwaway folder where the Installed Copy's Data Folder links to nothing, and on none where it links to itself",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* throwawayDataFolder;
+        const homeWithLink = (name: string, target: string) => {
+          const home = join(folder, name);
+          mkdirSync(home);
+          symlinkSync(target, join(home, ".dmbench"));
+          return home;
+        };
+        const dangling = homeWithLink("dangling", join(folder, "missing"));
+        const looping = homeWithLink("looping", ".dmbench");
+
+        assert.deepStrictEqual(
+          throwawayFolderAt(folder, dangling),
+          Option.some(realpathSync(folder)),
+        );
+        assert.isTrue(Option.isNone(throwawayFolderAt(join(dangling, ".dmbench"), dangling)));
+        assert.isTrue(Option.isNone(throwawayFolderAt(folder, looping)));
+      }),
+  );
+
   it.effect("ends at once, starting no Host, where its folder is refused", () =>
     Effect.gen(function* () {
-      // No folder can be made under a file, so a process that did not refuse it would make none.
       const file = join(yield* throwawayDataFolder, "a-file");
       writeFileSync(file, "");
-      const exit = yield* Effect.exit(killableHost(join(file, "a-folder")));
+      const childOfAFile = join(file, "a-folder");
+      const exit = yield* Effect.exit(killableHost(childOfAFile));
 
       assert.include(
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
