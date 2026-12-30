@@ -12,7 +12,7 @@ import type {
   SettingsChange,
 } from "@dm-bench/core/shapes";
 import { heldBackCommandOf, listedInTheMenu, startsWithSlashCommand } from "@dm-bench/core/shapes";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Option } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
@@ -22,7 +22,6 @@ import {
   openTasksOf,
   shownSession,
   openTaskOf,
-  storedImagesOf,
   subagentTask,
   todoListOf,
   openTurnOf,
@@ -124,8 +123,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const refusals = useAtomValue(atoms.refusedFiles).map(refusedFileText);
     const intake = useImageIntake(atoms, harness);
     const removeAttached = useAtomSet(atoms.removeAttached);
-    const checkingFiles = useAtomValue(atoms.checkingFiles);
-    const imagesReady = storedImagesOf(attached)._tag === "Some" && checkingFiles === 0;
+    const imagesReady = Option.isSome(useAtomValue(atoms.imagesToSend));
     const setPanelAt = useAtomSet(atoms.panel);
     const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
     const [tasksListOpen, setTasksListOpen] = useAtom(atoms.backgroundTasksOpen);

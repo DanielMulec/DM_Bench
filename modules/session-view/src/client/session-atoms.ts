@@ -143,6 +143,11 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   const unsentRef = { ...ref, draft: messageBoxDraft };
   const { attached, draft, kept, persistDraft } = makeUnsentAtoms(runtime, unsentRef);
   const attachedAtoms = makeAttachedAtoms(runtime, attached, kept);
+  const imagesToSend = Atom.make((get) =>
+    AsyncResult.isInitial(get(kept)) || get(attachedAtoms.checking) > 0
+      ? Option.none()
+      : storedImagesOf(get(attached)),
+  );
   const forgetAndPutBack = (
     registry: AtomRegistry.AtomRegistry,
     id: SessionItemId,
@@ -174,9 +179,9 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
           const { unsent } = yield* WindowClient;
           const text = get(draft);
           const sent = get(attached);
-          const images = storedImagesOf(sent);
+          const images = get(imagesToSend);
           const nothing = text.trim() === "" && sent.length === 0;
-          if (nothing || Option.isNone(images) || get(attachedAtoms.checking) > 0) {
+          if (nothing || Option.isNone(images)) {
             return;
           }
           const id = SessionItemId.make(globalThis.crypto.randomUUID());
@@ -314,7 +319,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     attached,
     persistDraft,
     refusedFiles: attachedAtoms.refused,
-    checkingFiles: attachedAtoms.checking,
+    imagesToSend,
     attach: attachedAtoms.attach,
     removeAttached: attachedAtoms.remove,
     image: attachedAtoms.image,

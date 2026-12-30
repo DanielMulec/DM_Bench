@@ -12,7 +12,7 @@ import { Allow, ClientRequestId, SessionId, SessionItemId } from "@dm-bench/core
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { DateTime, Effect, Redacted, Stream } from "effect";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
@@ -339,6 +339,7 @@ const startHost = async (options?: HostOptions) => {
 
 afterEach(async () => {
   const { styleElements } = shell;
+  vi.restoreAllMocks();
   shell.styleElements = 0;
   document.body.replaceChildren();
   const refused = shell.refused.splice(0);
@@ -7358,6 +7359,31 @@ const hidePage = (view: Window | null) => {
   }
 };
 
+/** The one draft kept of the Session, each image by its name and its stored file. */
+const draftKeptOf = async (sessionId: string) => {
+  const [kept, ...others] = await draftsKeptOf(sessionId);
+  return kept === undefined || others.length > 0
+    ? undefined
+    : {
+        text: kept.draft.text,
+        images: kept.draft.images.map(({ image, name }) => [name, image.id]),
+      };
+};
+
+/** How many files stand in the page's picker, which it empties once it has taken them. */
+const filesInPicker = (view: Window | null) =>
+  view?.document.querySelector<HTMLInputElement>("input[type=file]")?.files?.length;
+
+/** Counts from now on the picked files whose first bytes the page reads, and its uploads. */
+const countReadsAndUploads = (view: Window | null) => {
+  const slices = vi.spyOn(Blob.prototype, "slice");
+  const requests = view === null ? undefined : vi.spyOn(view, "fetch");
+  return () => ({
+    reads: slices.mock.calls.length,
+    uploads: requests?.mock.calls.filter(([, init]) => init?.method === "POST").length,
+  });
+};
+
 describe("unsent text and attached images after a reload", () => {
   it("are in the message box again, each of two Sessions with its own, and the record holds an image's id and none of its bytes", async () => {
     const { all, inApp, inSite, reload, view, window } = await twoSessionsInWindow({
@@ -7423,21 +7449,59 @@ describe("unsent text and attached images after a reload", () => {
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
     await expect.element(messageBoxIn(window)).toHaveValue("Typed meanwhile");
     await expect
-      .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
-      .toEqual(["Typed meanwhile"]);
-    expect(await imagesKeptOf(sessionId())).toEqual([image]);
+      .poll(() => draftKeptOf(sessionId()))
+      .toEqual({ text: "Typed meanwhile", images: [[circle.name, image]] });
 
     const letAttached = await holdDatabase();
     await reload();
     await expect.element(attachButtonIn(window)).toBeVisible();
+    const readsAndUploads = countReadsAndUploads(view());
     pickFiles(view(), [{ ...circle, name: "attached-meanwhile.png" }]);
+    await expect.poll(() => filesInPicker(view())).toBe(0);
+    await messageBoxIn(window).fill("Typed after the pick");
+    await expect.element(messageBoxIn(window)).toHaveValue("Typed after the pick");
+    expect(readsAndUploads()).toEqual({ reads: 0, uploads: 0 });
+    expect(thumbnailsIn(view())).toEqual([]);
     await letAttached();
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
-    await expect.element(messageBoxIn(window)).toHaveValue("Typed meanwhile");
-    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(2);
-    expect((await draftsKeptOf(sessionId())).map(({ draft }) => draft.text)).toEqual([
-      "Typed meanwhile",
-    ]);
+    await expect.element(messageBoxIn(window)).toHaveValue("Typed after the pick");
+    expect(readsAndUploads()).toEqual({ reads: 1, uploads: 1 });
+    await expect
+      .poll(() => draftKeptOf(sessionId()))
+      .toEqual({
+        text: "Typed after the pick",
+        images: [
+          [circle.name, image],
+          ["attached-meanwhile.png", expect.any(String)],
+        ],
+      });
+  });
+
+  it("a message sent while the database is still read waits, and goes with the image kept", async () => {
+    const { all, playUntil, reload, sessionId, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    const message = await commands.recordedMessage(imageDescribed);
+    pickFiles(view(), await imageFilesOf(imageDescribed));
+    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(1);
+    const [image = ""] = await imagesKeptOf(sessionId());
+    const letRead = await holdDatabase();
+    await reload();
+
+    await sendIn(window, message);
+
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+    await expect.element(messageBoxIn(window)).toHaveValue(message);
+    expect(all("[data-kind=UserMessage]")).toEqual([]);
+    await letRead();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await sendButtonIn(window).click();
+    const messages = userMessagesIn(await playUntil(turnEnded));
+    expect(
+      messages.map(({ content }) =>
+        content._tag === "UserMessage" ? [content.text, content.images.map(({ id }) => id)] : [],
+      ),
+    ).toEqual([[message, [image]]]);
   });
 
   it.each([

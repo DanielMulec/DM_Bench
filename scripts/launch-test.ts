@@ -26,7 +26,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 
-import { withinLimit } from "./launch-test/limits.ts";
+import { pollMillis, pollUntilFound, withinLimit } from "./launch-test/limits.ts";
 import {
   followTree,
   identityOf,
@@ -47,7 +47,6 @@ import {
 const stepLimitMillis = 60_000;
 const afterKillLimitMillis = 10_000;
 const shortLimitMillis = 10_000;
-const pollMillis = 100;
 
 const preparedDatabase = resolve(
   import.meta.dirname,
@@ -146,28 +145,13 @@ const startShell = async (): Promise<Started> => {
   }
 };
 
-const waitFor = async <A>(
+const waitFor = <A>(
   shell: ChildProcess,
   found: () => A | undefined | Promise<A | undefined>,
-): Promise<A> => {
-  const deadline = performance.now() + stepLimitMillis;
-  for (;;) {
-    const result = await withinLimit(
-      Promise.resolve(found()),
-      Math.max(deadline - performance.now(), 0),
-    );
-    if (result !== undefined) {
-      return result;
-    }
-    if (hasEnded(shell)) {
-      throw new Error(`the Shell ended with ${shell.exitCode ?? shell.signalCode}`);
-    }
-    if (performance.now() > deadline) {
-      throw new Error(`not within ${stepLimitMillis / 1000} seconds`);
-    }
-    await sleep(pollMillis);
-  }
-};
+): Promise<A> =>
+  pollUntilFound(found, stepLimitMillis, () =>
+    hasEnded(shell) ? `the Shell ended with ${shell.exitCode ?? shell.signalCode}` : undefined,
+  );
 
 const windowPage = (browser: Browser): Page | undefined =>
   browser

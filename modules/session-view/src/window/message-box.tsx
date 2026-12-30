@@ -155,7 +155,7 @@ export const MessageBox = ({
   readonly heldBack: string | null;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
   readonly imageAt: ImageAt;
-  /** Whether every attached image is stored and no picked file is still being checked. */
+  /** Whether it is known which images the message has, and every one is stored. */
   readonly imagesReady: boolean;
   /** What else the user is told above the box, such as why a picked file was not attached. */
   readonly notices: ReadonlyArray<string>;

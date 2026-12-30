@@ -44,22 +44,43 @@ const storeAnImage = async (window: Page): Promise<StoredImage> => {
   return readStoredImage(await limited(answer.text(), callLimitMillis));
 };
 
-const keptDrafts = async (window: Page): Promise<ReadonlyArray<KeptDraft>> =>
+type Asked =
+  | { readonly op: "read" }
+  | { readonly op: "write"; readonly key: ReadonlyArray<string>; readonly record: unknown };
+
+const draftsAfter = async (window: Page, request: Asked): Promise<ReadonlyArray<KeptDraft>> =>
   readKept(
     await limited(
-      window.evaluate<unknown, typeof unsentStorage>(
-        ({ database, drafts }) =>
+      window.evaluate<unknown, { asked: Asked; storage: typeof unsentStorage }>(
+        ({ asked, storage }) =>
           new Promise((resolve, reject) => {
-            const opening = indexedDB.open(database);
+            const opening = indexedDB.open(storage.database);
             opening.addEventListener("error", () => reject(opening.error));
             opening.addEventListener("success", () => {
-              const reading = opening.result.transaction(drafts).objectStore(drafts).getAll();
-              reading.addEventListener("error", () => reject(reading.error));
-              reading.addEventListener("success", () => resolve(reading.result));
-              opening.result.close();
+              const database = opening.result;
+              let transaction: IDBTransaction | undefined;
+              try {
+                const asking = database.transaction(
+                  storage.drafts,
+                  asked.op === "read" ? "readonly" : "readwrite",
+                );
+                transaction = asking;
+                asking.addEventListener("abort", () => reject(asking.error));
+                const drafts = asking.objectStore(storage.drafts);
+                if (asked.op === "write") {
+                  drafts.put(asked.record, [...asked.key]);
+                }
+                const reading = drafts.getAll();
+                asking.addEventListener("complete", () => resolve(reading.result));
+              } catch (error) {
+                reject(error);
+                transaction?.abort();
+              } finally {
+                database.close();
+              }
             });
           }),
-        unsentStorage,
+        { asked: request, storage: unsentStorage },
       ),
       callLimitMillis,
     ),
@@ -67,24 +88,11 @@ const keptDrafts = async (window: Page): Promise<ReadonlyArray<KeptDraft>> =>
 
 const writeKept = async (window: Page, kept: KeptDraft): Promise<void> => {
   const { draft, hostId, sessionId } = kept.ref;
-  await limited(
-    window.evaluate(
-      ({ key, record, storage }) =>
-        new Promise<void>((resolve, reject) => {
-          const opening = indexedDB.open(storage.database);
-          opening.addEventListener("error", () => reject(opening.error));
-          opening.addEventListener("success", () => {
-            const writing = opening.result.transaction(storage.drafts, "readwrite");
-            writing.addEventListener("abort", () => reject(writing.error));
-            writing.addEventListener("complete", () => resolve());
-            writing.objectStore(storage.drafts).put(record, key);
-            opening.result.close();
-          });
-        }),
-      { key: [hostId, sessionId, draft], record: toStored(kept), storage: unsentStorage },
-    ),
-    callLimitMillis,
-  );
+  await draftsAfter(window, {
+    op: "write",
+    key: [hostId, sessionId, draft],
+    record: toStored(kept),
+  });
 };
 
 /**
@@ -100,7 +108,7 @@ export const leaveUnsent = async (
   const image = await storeAnImage(window);
   await messageBox(window).fill(words, { timeout: callLimitMillis });
   await until(async () => {
-    const kept = (await keptDrafts(window)).find(
+    const kept = (await draftsAfter(window, { op: "read" })).find(
       ({ draft, ref }) => ref.sessionId === sessionId && draft.text === words,
     );
     if (kept === undefined) {
@@ -127,7 +135,8 @@ export const leaveInDatabaseAlone = async (
   await messageBox(window).fill(words, { timeout: callLimitMillis });
   let keptFor: string | undefined;
   await until(async () => {
-    keptFor = (await keptDrafts(window)).find(({ draft }) => draft.text === words)?.ref.sessionId;
+    keptFor = (await draftsAfter(window, { op: "read" })).find(({ draft }) => draft.text === words)
+      ?.ref.sessionId;
     const journal = readJournal(
       await window.evaluate<unknown, string>(
         (item) => localStorage.getItem(item),

@@ -1,5 +1,4 @@
 import type { HostId, ListUpdate, SessionId } from "../../shapes.ts";
-import { sessionKey } from "../held.ts";
 import type { SessionRef } from "../held.ts";
 
 /**
@@ -16,20 +15,22 @@ export interface ListedSessions {
 
 export const makeListedSessions = (): ListedSessions => {
   const listed = new Map<HostId, Set<SessionId>>();
-  const gone = new Set<string>();
+  const gone = new Map<HostId, Set<SessionId>>();
+  const addGone = ({ hostId, sessionId }: SessionRef) =>
+    gone.set(hostId, (gone.get(hostId) ?? new Set()).add(sessionId));
   const compare = (known: ReadonlyArray<SessionRef>) => {
     for (const ref of known) {
       if (listed.get(ref.hostId)?.has(ref.sessionId) === false) {
-        gone.add(sessionKey(ref));
+        addGone(ref);
       }
     }
   };
-  const list = (ref: SessionRef) => {
-    listed.get(ref.hostId)?.add(ref.sessionId);
-    gone.delete(sessionKey(ref));
+  const list = ({ hostId, sessionId }: SessionRef) => {
+    listed.get(hostId)?.add(sessionId);
+    gone.get(hostId)?.delete(sessionId);
   };
   return {
-    isGone: (ref) => gone.has(sessionKey(ref)),
+    isGone: ({ hostId, sessionId }) => gone.get(hostId)?.has(sessionId) === true,
     compare,
     follow: (hostId, update, known) => {
       if (update._tag === "WholeList") {
@@ -43,7 +44,7 @@ export const makeListedSessions = (): ListedSessions => {
         list({ hostId, sessionId: update.row.id });
       } else if (update._tag === "SessionGone") {
         listed.get(hostId)?.delete(update.sessionId);
-        gone.add(sessionKey({ hostId, sessionId: update.sessionId }));
+        addGone({ hostId, sessionId: update.sessionId });
       }
     },
   };

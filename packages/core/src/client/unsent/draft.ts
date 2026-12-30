@@ -31,19 +31,17 @@ export type DraftFields = typeof DraftFields.Type;
 
 export const nothingUnsent: UnsentDraft = { text: "", images: [] };
 
-/** A change of a draft whose other fields may not be known yet. */
-export interface DraftEdit {
+/** A change of a draft, whose other fields may not be known yet. */
+export interface DraftEdit<Fields = DraftFields> {
   readonly ref: DraftRef;
   /** Null when nothing was left of the draft. */
-  readonly draft: DraftFields | null;
+  readonly draft: Fields | null;
   /** Later for a later change, also after the clock was set back. */
   readonly at: number;
 }
 
 /** A draft as it was changed last. */
-export interface DraftChange extends DraftEdit {
-  readonly draft: UnsentDraft | null;
-}
+export type DraftChange = DraftEdit<UnsentDraft>;
 
 export const draftKey = ({ draft, hostId, sessionId }: DraftRef): string =>
   JSON.stringify([hostId, sessionId, draft]);
