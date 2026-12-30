@@ -6942,13 +6942,13 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         const before = deleting.pollUnsafe();
         const held = yield* listHolds(client, sessionId);
         yield* TestClock.adjust("1 millis");
-        const tookMore = yield* untilDone(client, deleting);
+        // The clock stands at the limit while the delete's answer crosses the connection.
+        yield* untilSeen(client, () => deleting.pollUnsafe() !== undefined);
         const endedThen = [...watched.ended];
         yield* Deferred.succeed(gate, undefined);
 
         assert.isUndefined(before);
         assert.isTrue(held);
-        assert.strictEqual(tookMore, 0);
         // The recording was made without a stop, so its Claude Code delivers nothing after the
         // interrupt; what does not end is its process.
         assert.deepStrictEqual(endedThen, ["finished"]);

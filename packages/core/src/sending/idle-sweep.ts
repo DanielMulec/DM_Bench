@@ -1,9 +1,9 @@
 import { Cause, Clock, Duration, Effect, Option } from "effect";
 
 import type { IdleTime } from "../shapes.ts";
-import { turnRuns } from "./open-streams.ts";
+import { turnRuns } from "./stream-state.ts";
 import { endStream } from "./stream-stops.ts";
-import type { OpenStream } from "./open-streams.ts";
+import type { OpenStream } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
 // Orca looks every 5 minutes, reads its setting at each look and again before it ends each Harness,

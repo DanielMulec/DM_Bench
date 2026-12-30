@@ -14,9 +14,9 @@ import type {
 } from "../shapes.ts";
 import { isPlanApproval } from "../turn-items.ts";
 import { refuseAnswer } from "./refusals.ts";
-import { turnRuns } from "./open-streams.ts";
+import { turnRuns } from "./stream-state.ts";
 import { taskOfSubagent } from "./stream-tasks.ts";
-import type { StreamState } from "./open-streams.ts";
+import type { StreamState } from "./stream-state.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 

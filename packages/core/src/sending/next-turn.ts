@@ -1,8 +1,8 @@
 import { Deferred, Duration, Effect, Fiber, FiberSet, Option } from "effect";
 
 import type { OptionPicks, SendRefused, SessionId, SessionSettings } from "../shapes.ts";
-import { openForNextTurn } from "./open-streams.ts";
-import type { OpenStream, StreamTurn } from "./open-streams.ts";
+import { openForNextTurn } from "./stream-state.ts";
+import type { OpenStream, StreamTurn } from "./stream-state.ts";
 import { refuse } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 

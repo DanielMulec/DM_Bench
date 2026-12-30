@@ -3,7 +3,7 @@ import { Effect, Fiber, FiberSet, Option } from "effect";
 import type { ImageId, SessionId } from "../shapes.ts";
 import { keepWhileRunning, stopGrace } from "./open-streams.ts";
 import { endStream, stopOnce } from "./stream-stops.ts";
-import type { OpenStream } from "./open-streams.ts";
+import type { OpenStream } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
 /** What a delete waits for, of what the Session runs as it begins. */

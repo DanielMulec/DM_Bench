@@ -1,15 +1,20 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Duration, Effect, Semaphore } from "effect";
+import { Deferred, Duration, Effect, Fiber, Queue, Semaphore, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { HostClient } from "./client/connection.ts";
+import type { HarnessReport } from "./harness-contract.ts";
 import { databaseFileName } from "./host.ts";
+import { noHandOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
+import { runStream } from "./sending/open-streams.ts";
+import { giveTurn, newStream } from "./sending/stream-state.ts";
+import type { StreamTurn } from "./sending/stream-state.ts";
 import type { SendingState } from "./sending/state.ts";
-import { SessionId } from "./shapes.ts";
+import { SessionId, SessionItemId, TurnId } from "./shapes.ts";
 import type { IdleTime } from "./shapes.ts";
 import {
   hostOfItsOwn,
@@ -118,6 +123,117 @@ describe("the idle sweep's second read", () => {
   );
 });
 
+const notAsked = () => assert.fail("The stream asked its Turn for something else.");
+
+/** A Turn as a stream holds it, which counts its saves and ends with the first report it takes. */
+const countedTurn = () => {
+  const counted = { saves: 0, ended: false };
+  const started: StreamTurn["started"] = {
+    id: TurnId.make(randomUUID()),
+    take: () =>
+      Effect.sync(() => {
+        counted.ended = true;
+      }),
+    save: Effect.sync(() => {
+      counted.saves += 1;
+    }),
+    ended: () => counted.ended,
+    cutByHost: () => false,
+    captureBefore: () => Effect.void,
+    captureAfter: Effect.void,
+    afterTheHarness: notAsked,
+    closeTasks: notAsked,
+    closeUntaken: notAsked,
+    conversation: notAsked,
+    permissionMode: notAsked,
+    runsIn: notAsked,
+    saveMessage: notAsked,
+    stopForHost: notAsked,
+  };
+  const turn: StreamTurn = {
+    started,
+    stopping: false,
+    stopAsked: Deferred.makeUnsafe<void>(),
+    untakenStart: null,
+    overtook: false,
+    pendingModeRequest: null,
+    handOver: noHandOver,
+  };
+  return { counted, turn };
+};
+
+describe("the saves of a stream's text", () => {
+  it.effect("run every 400 milliseconds while a Turn runs, and not once in a day without one", () =>
+    Effect.gen(function* () {
+      const first = countedTurn();
+      const second = countedTurn();
+      const reports = yield* Queue.unbounded<HarnessReport>();
+      const taking = yield* Semaphore.make(1);
+      const { module } = warmAdapterFixture();
+      const adapter = {
+        ...module.harnessAdapter(),
+        runTurn: () => ({
+          reports: Stream.fromQueue(reports),
+          takesTurn: () => Effect.succeed(true),
+        }),
+      };
+      const stream = yield* newStream(first.turn);
+      const running = yield* Effect.forkChild(
+        runStream(
+          stream,
+          adapter,
+          {
+            message: { id: SessionItemId.make(randomUUID()), text: "Hello.", images: [] },
+            title: null,
+            workingFolder: "/Users/someone/code/app",
+            resume: null,
+            permissionMode: "askForApproval",
+            plan: false,
+            picks: {},
+            todoList: [],
+          },
+          {
+            whileTaking: (step) => taking.withPermit(step),
+            beside: (capture) => Effect.forkChild(capture),
+            harnessWait: () => null,
+            projectTrustOn: () => Effect.succeed(false),
+            harnessStarted: () => Effect.undefined,
+            declared: () => Effect.void,
+            named: () => Effect.void,
+            turnSaved: Effect.void,
+            hostStops: () => false,
+            afterTheStreamBefore: Effect.void,
+            handOver: () => Effect.succeed(false),
+            planApproved: Effect.void,
+          },
+        ),
+      );
+      yield* TestClock.adjust("1 second");
+      const whileTheFirstRan = first.counted.saves;
+      yield* Queue.offer(reports, {
+        _tag: "TurnEnded",
+        reason: "completed",
+        message: null,
+        stopReason: null,
+        usage: null,
+      });
+      yield* TestClock.adjust("400 millis");
+      const asItWentIdle = first.counted.saves;
+
+      yield* TestClock.adjust("1 day");
+      const afterADay = first.counted.saves;
+      giveTurn(stream, second.turn);
+      yield* TestClock.adjust("1 second");
+      const whileTheSecondRan = second.counted.saves;
+      yield* Fiber.interrupt(running);
+
+      assert.strictEqual(whileTheFirstRan, 2);
+      assert.strictEqual(afterADay - asItWentIdle, 0);
+      assert.strictEqual(whileTheSecondRan, 2);
+    }),
+  );
+});
+
 describe("the idle time", () => {
   it.effect(
     "set to 15 minutes, keeps an idle stream at the look after 15 minutes and ends it at the look after 20",
@@ -161,8 +277,6 @@ describe("the idle time", () => {
         assert.isTrue(beforeTheStop);
         assert.strictEqual(fixture.seen.open, 0);
       }),
-    // A day on the test clock wakes an open stream every 400 milliseconds.
-    { timeout: 30_000 },
   );
 
   it.effect(

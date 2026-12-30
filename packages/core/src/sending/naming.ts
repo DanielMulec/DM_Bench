@@ -6,7 +6,7 @@ import type { HarnessAdapter } from "../harness-contract.ts";
 import type { SessionId } from "../shapes.ts";
 import { madeTitle } from "../titles.ts";
 import { keepWhileRunning } from "./open-streams.ts";
-import type { NameHanded, OpenStream, StreamState } from "./open-streams.ts";
+import type { NameHanded, OpenStream, StreamState } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
 const handToStream = (state: SendingState, stream: OpenStream, write: NameWrite, name: string) =>

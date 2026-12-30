@@ -1,7 +1,7 @@
 import { Clock, Deferred, Effect, Fiber, FiberSet, Option, Queue } from "effect";
 import { randomUUID } from "node:crypto";
 
-import type { ResumedConversation, StreamInput, TurnStart } from "../harness-contract.ts";
+import type { ResumedConversation, TurnStart } from "../harness-contract.ts";
 import type { SlotFilling } from "../harness-slot.ts";
 import { SessionRecords } from "../session-records.ts";
 import { Snapshots } from "../snapshots.ts";
@@ -15,7 +15,8 @@ import type { ImageOfMessage } from "./images.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
 import { keepWhileRunning, runStream } from "./open-streams.ts";
 import { endStream } from "./stream-stops.ts";
-import type { OpenStream, StreamState, StreamTurn } from "./open-streams.ts";
+import { giveTurn, newStream } from "./stream-state.ts";
+import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
 import { noHandOver } from "./hand-over.ts";
 import type { HandedStart } from "./hand-over.ts";
 import { refuseTaken } from "./refusals.ts";
@@ -158,30 +159,6 @@ const takeName = (state: SendingState, stream: StreamState, sessionId: SessionId
       );
     }),
   );
-
-const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
-  return {
-    inputs: yield* Queue.unbounded<StreamInput>(),
-    takesTurn: undefined,
-    turn,
-    held: false,
-    phase: "open",
-    stoppedByUser: false,
-    tasks: new Map(),
-    stopsHanded: new Set(),
-    subagents: new Map(),
-    parents: new Map(),
-    answered: new Set(),
-    endNow: yield* Deferred.make<void>(),
-    lastWork: yield* Clock.currentTimeMillis,
-    seconds: [],
-    naming: null,
-    namesHanded: 0,
-    namesHandedAtTurn: 0,
-    namedAhead: null,
-    waitsForNaming: false,
-  } satisfies StreamState;
-});
 
 type StreamPlace = Pick<TurnToStart, "folder" | "harness" | "message">;
 
@@ -358,8 +335,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     });
   } else {
     const handed = { ...next, workingFolder: folder };
-    onOpen.turn = { ...streamTurn, handOver: { _tag: "pending", start: handed } };
-    onOpen.namesHandedAtTurn = onOpen.namesHanded;
+    giveTurn(onOpen, { ...streamTurn, handOver: { _tag: "pending", start: handed } });
     onOpen.lastWork = turn.startedAt;
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }

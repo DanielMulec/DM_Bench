@@ -1,7 +1,7 @@
 import { Deferred, Effect, Queue } from "effect";
 
-import { turnRuns } from "./open-streams.ts";
-import type { StreamState } from "./open-streams.ts";
+import { turnRuns } from "./stream-state.ts";
+import type { StreamState } from "./stream-state.ts";
 
 /**
  * Hands a stop to the Turn that runs on the stream, once, in one step: from then on it takes no

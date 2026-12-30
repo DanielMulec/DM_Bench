@@ -36,7 +36,8 @@ import type { Asked } from "./sending/next-turn.ts";
 import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import { writeTitle } from "./sending/naming.ts";
-import { stopGrace, turnRuns, turnsStopWithin } from "./sending/open-streams.ts";
+import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
+import { turnRuns } from "./sending/stream-state.ts";
 import { endStream, stopForHost, stopOnce } from "./sending/stream-stops.ts";
 import {
   refuse,

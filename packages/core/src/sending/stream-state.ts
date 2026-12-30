@@ -1,0 +1,151 @@
+import { Clock, Deferred, Effect, Latch, Queue } from "effect";
+import type { Fiber } from "effect";
+
+import type { HarnessStream, NameAnswer, StreamInput } from "../harness-contract.ts";
+import type { SessionItemId } from "../shapes.ts";
+import type { StartedTurn } from "../turns.ts";
+import type { HandOver } from "./hand-over.ts";
+import type { StreamTasks } from "./stream-tasks.ts";
+
+/** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
+export interface StreamTurn {
+  readonly started: StartedTurn;
+  /**
+   * Whether the user's stop was handed to the Turn, after which neither it nor a Background Task's
+   * subagent on its stream takes an answer.
+   */
+  stopping: boolean;
+  /** Done once `stopping` is. */
+  readonly stopAsked: Deferred.Deferred<void>;
+  /**
+   * The user's message the Turn started with, until the Harness reports it taken; null for a
+   * Turn the Harness started, and once it is taken.
+   */
+  untakenStart: SessionItemId | null;
+  /**
+   * Whether a Turn the Harness started by itself was passed over while this Turn's message was
+   * untaken, as when the Harness had begun it as the message was handed over: the next end the
+   * Harness reports before it takes the message is that Turn's, and is passed over.
+   */
+  overtook: boolean;
+  /**
+   * The plan approval whose Permission Mode the Turn waits for the Harness to take, while its mode
+   * is not known; null for none.
+   */
+  pendingModeRequest: SessionItemId | null;
+  handOver: HandOver;
+}
+
+/** A name handed to the stream (`NameConversation`) whose answer is waited for. */
+export interface NameHanded {
+  readonly attempt: number;
+  /** When it is given up, in milliseconds on Effect's clock. */
+  readonly until: number;
+  /** Done with the Harness Adapter's answer, or with null once the stream has ended. */
+  readonly answered: Deferred.Deferred<NameAnswer | null>;
+}
+
+/**
+ * Where a stream is in its life: open; to end once no Turn runs on it, held or not; or ended,
+ * once the Harness Adapter's stream has, after which it takes nothing more.
+ */
+type StreamPhase = "open" | "ending" | "ended";
+
+/**
+ * A Session's stream, as Sending holds it from the moment the message of the Turn that opens it
+ * is saved, apart from the fiber that runs it. Its Turn, whether it is held and its phase change
+ * only under the permit of `taking`, apart from the end of its Turn.
+ */
+export interface StreamState extends StreamTasks {
+  readonly inputs: Queue.Queue<StreamInput>;
+  /** Asks its Harness Adapter whether it takes the next Turn, set once the adapter opened it. */
+  takesTurn: HarnessStream["takesTurn"] | undefined;
+  /** The Turn that runs on it or ran on it last, which `giveTurn` alone replaces. */
+  readonly turn: StreamTurn;
+  /** Open while a Turn runs on it; the saving of its text waits at it while none does. */
+  readonly turnRunning: Latch.Latch;
+  /** Whether work runs on it that its end would kill, as its Harness Adapter says (`StreamHeld`). */
+  held: boolean;
+  phase: StreamPhase;
+  /**
+   * Whether the user stopped a Turn on it (`Sending.stop`), which it then ends with, held or not:
+   * its open Background Tasks close as interrupted as that Turn ends, or as the stream does.
+   */
+  stoppedByUser: boolean;
+  /** The Harness Requests already answered, whose closing the Harness has not reported yet. */
+  readonly answered: Set<SessionItemId>;
+  /** Completed when it is to end while no Turn runs on it. */
+  readonly endNow: Deferred.Deferred<void>;
+  /** When it last had work, in milliseconds on Effect's clock, as the idle sweep counts it. */
+  lastWork: number;
+  /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
+  readonly seconds: Array<Fiber.Fiber<void>>;
+  /** The name last handed to it, until it was answered or given up, or the stream has ended. */
+  naming: NameHanded | null;
+  /** How many names were handed to it, which numbers the next one's `attempt`. */
+  namesHanded: number;
+  /** `namesHanded` as its Turn started. */
+  readonly namesHandedAtTurn: number;
+  /**
+   * A name the Harness wrote into a conversation DM Bench had not recorded yet, as one the Harness
+   * went on in after it refused a resume, to be kept once that conversation is recorded.
+   */
+  namedAhead: { readonly conversationId: string; readonly name: string } | null;
+  /**
+   * Whether it waits for a name write to end before it starts, until then taking no name, and
+   * having none written into the conversation's file.
+   */
+  waitsForNaming: boolean;
+}
+
+export interface OpenStream extends StreamState {
+  readonly fiber: Fiber.Fiber<void>;
+}
+
+/** Whether a Turn runs on the stream: one that has not ended and that the Host did not cut. */
+export const turnRuns = ({ turn }: StreamState): boolean =>
+  !turn.started.ended() && !turn.started.cutByHost();
+
+/** Gives the stream its next Turn. Run under the permit of `taking`. */
+export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
+  const given = { turn, namesHandedAtTurn: stream.namesHanded } satisfies Partial<StreamState>;
+  Object.assign(stream, given);
+  stream.turnRunning.openUnsafe();
+};
+
+/** Whether the stream has nothing more to run. */
+export const isOver = (stream: StreamState): boolean =>
+  stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
+
+/**
+ * Whether the stream may take the Session's next Turn, as its Harness Adapter is then asked: it is
+ * not over and no Turn runs on it. Read under the permit of `taking`.
+ */
+export const openForNextTurn = (stream: StreamState): boolean =>
+  !isOver(stream) && !turnRuns(stream);
+
+/** An open stream with nothing on it but the Turn that opens it, before its fiber runs. */
+export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
+  return {
+    inputs: yield* Queue.unbounded<StreamInput>(),
+    takesTurn: undefined,
+    turn,
+    turnRunning: Latch.makeUnsafe(true),
+    held: false,
+    phase: "open",
+    stoppedByUser: false,
+    tasks: new Map(),
+    stopsHanded: new Set(),
+    subagents: new Map(),
+    parents: new Map(),
+    answered: new Set(),
+    endNow: yield* Deferred.make<void>(),
+    lastWork: yield* Clock.currentTimeMillis,
+    seconds: [],
+    naming: null,
+    namesHanded: 0,
+    namesHandedAtTurn: 0,
+    namedAhead: null,
+    waitsForNaming: false,
+  } satisfies StreamState;
+});

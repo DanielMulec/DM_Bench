@@ -8,7 +8,7 @@ import type { Settings } from "../settings.ts";
 import type { Snapshots } from "../snapshots.ts";
 import type { SessionId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
-import type { OpenStream } from "./open-streams.ts";
+import type { OpenStream } from "./stream-state.ts";
 
 export interface SendingState {
   readonly slot: HarnessSlot["Service"];
