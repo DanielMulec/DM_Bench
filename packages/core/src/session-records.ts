@@ -38,9 +38,19 @@ export interface Saved {
    * none, as when it held no first message or the Session already had a title.
    */
   readonly firstTitle: string | null;
+  /** Whether the save was admitted, as every one is that comes with no check of its own. */
+  readonly admitted: boolean;
 }
 
-interface Written extends Saved {
+/** What goes into the transaction of a save, beside its changes. */
+export interface SavedBeside<E> {
+  /** Runs last, also where the changes are not admitted. */
+  readonly keep: Effect.Effect<void>;
+  /** Runs first: where it says no, the changes are not written, and where it fails nothing is. */
+  readonly admits?: Effect.Effect<boolean, E>;
+}
+
+interface Written extends Pick<Saved, "firstTitle"> {
   readonly change: SessionChange;
 }
 
@@ -70,14 +80,14 @@ export class SessionRecords extends Context.Service<
   SessionRecords,
   {
     /**
-     * Saves the changes, with `keep` in its transaction, as the Session's next change and tells its
-     * subscriptions, and the list when its row changed, also when the saver is interrupted. A user's
-     * message and a Turn's end move the row's last activity. A Session gone takes nothing.
+     * Saves the changes as the Session's next change and tells its subscriptions, and the list when
+     * its row changed, also when the saver is interrupted. A user's message and a Turn's end move the
+     * row's last activity. A Session gone takes nothing.
      */
     readonly save: <E = never>(
       sessionId: SessionId,
       changes: Changes,
-      keep?: Effect.Effect<void, E>,
+      beside?: SavedBeside<E>,
     ) => Effect.Effect<Saved, ItemIdTaken | E>;
     /**
      * The whole Session as saved, then every later saved change in order, until the Session
@@ -311,22 +321,31 @@ export class SessionRecords extends Context.Service<
       const save = <E = never>(
         sessionId: SessionId,
         changes: Changes,
-        keep: Effect.Effect<void, E> = Effect.void,
+        { admits = Effect.succeed(true), keep }: SavedBeside<E> = { keep: Effect.void },
       ) =>
         savesInOrder.withPermit(
           projects.savingSession(
             sessionId,
             inOneStep(
-              write(sessionId, changes).pipe(
-                Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
-                Effect.tap(keep),
-              ),
+              Effect.gen(function* () {
+                const admitted = yield* admits;
+                const written = admitted
+                  ? yield* Effect.catchTag(
+                      write(sessionId, changes),
+                      ["SqlError", "SchemaError", "NoSuchElementError"],
+                      Effect.die,
+                    )
+                  : Option.none<Written>();
+                yield* keep;
+                return { admitted, written };
+              }),
             ).pipe(
-              Effect.flatMap(
-                Option.match({
-                  onNone: (): Effect.Effect<Saved> => Effect.succeed({ firstTitle: null }),
+              Effect.flatMap(({ admitted, written }) =>
+                Option.match(written, {
+                  onNone: (): Effect.Effect<Saved> =>
+                    Effect.succeed({ admitted, firstTitle: null }),
                   onSome: ({ change, firstTitle }) =>
-                    Effect.as(publishChange(sessionId, change), { firstTitle }),
+                    Effect.as(publishChange(sessionId, change), { admitted, firstTitle }),
                 }),
               ),
             ),

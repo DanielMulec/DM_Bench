@@ -149,6 +149,7 @@ const countedTurn = () => {
     conversation: notAsked,
     permissionMode: notAsked,
     runsIn: notAsked,
+    losesItsMode: notAsked,
     saveMessage: notAsked,
     stopForHost: notAsked,
   };

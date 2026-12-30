@@ -1,7 +1,6 @@
 import { Effect, Queue } from "effect";
 
-import type { ClientRequest } from "../receipts.ts";
-import type { SessionId, SessionItemId } from "../shapes.ts";
+import type { SessionItemId } from "../shapes.ts";
 import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requests.ts";
 import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
 import { turnRuns } from "./stream-state.ts";
@@ -26,41 +25,41 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
     ),
   );
 
-const handStops = (
-  state: SendingState,
-  sessionId: SessionId,
-  request: ClientRequest<void, never>,
-  only: SessionItemId | undefined,
-) =>
-  state.receipts.once(request, (keep) =>
-    state.taking.withPermit(
-      Effect.uninterruptible(
-        Effect.andThen(
-          keep(),
-          Effect.sync(() => {
-            const stream = state.deletions.has(sessionId)
-              ? undefined
-              : state.streams.get(sessionId);
-            for (const task of stream?.tasks.keys() ?? []) {
-              if (
-                stream !== undefined &&
-                (only ?? task) === task &&
-                !stream.stopsHanded.has(task)
-              ) {
-                stream.stopsHanded.add(task);
-                Queue.offerUnsafe(stream.inputs, { _tag: "StopTask", task });
+type TaskStop =
+  | { readonly of: "oneTask"; readonly asked: SessionItemRequest }
+  | { readonly of: "allTasks"; readonly asked: SessionRequest };
+
+const handStops = (state: SendingState, stop: TaskStop) => {
+  const { sessionId } = stop.asked;
+  const means = (task: SessionItemId) => stop.of === "allTasks" || stop.asked.itemId === task;
+  return state.receipts.once(
+    stop.of === "allTasks" ? allTasksStopRequest(stop.asked) : taskStopRequest(stop.asked),
+    (keep) =>
+      state.taking.withPermit(
+        Effect.uninterruptible(
+          Effect.andThen(
+            keep(),
+            Effect.sync(() => {
+              const stream = state.deletions.has(sessionId)
+                ? undefined
+                : state.streams.get(sessionId);
+              for (const task of stream?.tasks.keys() ?? []) {
+                if (stream !== undefined && means(task) && !stream.stopsHanded.has(task)) {
+                  stream.stopsHanded.add(task);
+                  Queue.offerUnsafe(stream.inputs, { _tag: "StopTask", task });
+                }
               }
-            }
-          }),
+            }),
+          ),
         ),
       ),
-    ),
   );
+};
 
 /** Hands the Harness the stop of one Background Task as `Sending.stopTask` promises. */
 export const stopTask = (state: SendingState, asked: SessionItemRequest) =>
-  handStops(state, asked.sessionId, taskStopRequest(asked), asked.itemId);
+  handStops(state, { of: "oneTask", asked });
 
 /** Hands the Harness the stop of each Background Task as `Sending.stopAllTasks` promises. */
 export const stopAllTasks = (state: SendingState, asked: SessionRequest) =>
-  handStops(state, asked.sessionId, allTasksStopRequest(asked), undefined);
+  handStops(state, { of: "allTasks", asked });

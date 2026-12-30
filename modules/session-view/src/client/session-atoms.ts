@@ -80,7 +80,6 @@ export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
-/** The failures every kind of Client Request shares, beside its own refusals. */
 interface SharedRequestFailure {
   readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
   readonly message: string;

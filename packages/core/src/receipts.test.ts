@@ -85,6 +85,13 @@ const receiptsIn = (dataFolder: string) =>
       .map((row) => ({ ...row })),
   );
 
+/** Fails every write that leaves a Turn's Permission Mode not known. */
+const refuseATurnWithNoMode = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) =>
+    db.exec(`CREATE TRIGGER no_mode BEFORE UPDATE ON turns WHEN NEW.permission_mode IS NULL
+             BEGIN SELECT RAISE(ABORT, 'No Turn loses its mode.'); END`),
+  );
+
 const untilItem = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -787,7 +794,7 @@ describe("answers to one Harness Request", () => {
 
   it.effect("an equal approval later leaves the Turn the mode the Harness took", () =>
     Effect.gen(function* () {
-      const { client, fixture } = yield* openTestHost();
+      const { client, dataFolder, fixture } = yield* openTestHost();
       const sessionId = yield* newSession(client);
       yield* send(client, sessionId, presentsAPlan);
       yield* untilOpen(client, sessionId, planRequestId);
@@ -796,13 +803,16 @@ describe("answers to one Harness Request", () => {
       yield* client.AnswerRequest(approve);
       yield* untilClosed(client, sessionId, planRequestId);
       yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+      refuseATurnWithNoMode(dataFolder);
+      const requestId = newRequestId();
 
-      const equal = yield* Effect.exit(client.AnswerRequest(approve));
+      const equal = yield* Effect.exit(client.AnswerRequest({ ...approve, requestId }));
       const whole = yield* wholeOf(client, sessionId);
       yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
       yield* untilAllIsRead(client, sessionId, 1);
 
       assert.isTrue(Exit.isSuccess(equal));
+      assert.isTrue(receiptsIn(dataFolder).some((receipt) => receipt["request_id"] === requestId));
       assert.strictEqual(whole.turns[0]?.permissionMode, "askForApproval");
       assert.strictEqual(handed(fixture, "AnswerRequest"), 1);
     }),
@@ -938,19 +948,37 @@ describe("a Session whose delete is under way", () => {
         yield* untilEnded(client, sessionId, 1);
         yield* send(client, sessionId, worksOn);
         yield* untilTurns(client, sessionId, 2);
+        const other = yield* newSession(client);
+        const opensTheOthers = yield* send(client, other, startsATask);
+        yield* untilEnded(client, other, 1);
         fixture.holdTheStop();
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
         yield* untilSeen(client, () => handed(fixture, "StopTurn") === 1);
         const stopped = yield* Effect.exit(stop(client, sessionId));
+        // Handed later, and to a stand-in that waits for its next input just as the first one does:
+        // once this Stop is read, one handed to the first would have been.
+        yield* stop(client, other);
+        yield* untilSeen(client, () =>
+          fixture.seen.openingMessageAtEachTaskStop.includes(opensTheOthers),
+        );
+        const taskStopsOn = [...fixture.seen.openingMessageAtEachTaskStop];
         const meanwhile = yield* untilOpen(client, sessionId, taskId);
         yield* Queue.offer(fixture.control, "stopEnds");
         yield* Fiber.join(deleting);
 
         assert.isTrue(Exit.isSuccess(stopped));
         assert.deepStrictEqual(endsOf(meanwhile), ["completed", null]);
-        assert.deepStrictEqual(fixture.seen.inputs, [`StartTurn ${worksOn}`, "StopTurn"]);
-        assert.deepStrictEqual(yield* rowsOf(client), []);
+        assert.deepStrictEqual(taskStopsOn, [opensTheOthers]);
+        assert.deepStrictEqual(fixture.seen.inputs, [
+          `StartTurn ${worksOn}`,
+          "StopTurn",
+          "StopTask",
+        ]);
+        assert.deepStrictEqual(
+          (yield* rowsOf(client)).map(({ id }) => id),
+          [other],
+        );
       }),
     );
   }
@@ -1361,10 +1389,7 @@ describe("a Receipt and the change of its request", () => {
       };
       const isKept = () =>
         receiptsIn(dataFolder).some((receipt) => receipt["request_id"] === approve.requestId);
-      inDatabase(dataFolder, (db) =>
-        db.exec(`CREATE TRIGGER no_mode BEFORE UPDATE ON turns WHEN NEW.permission_mode IS NULL
-                 BEGIN SELECT RAISE(ABORT, 'No Turn loses its mode.'); END`),
-      );
+      refuseATurnWithNoMode(dataFolder);
 
       const failed = yield* Effect.exit(client.AnswerRequest(approve));
       const keptOfTheFailed = isKept();
@@ -1410,7 +1435,9 @@ describe("a Receipt and the change of its request", () => {
       const taken = yield* Effect.exit(client.AnswerRequest(approve));
       const afterTheTaken = yield* wholeOf(client, sessionId);
       yield* Queue.offer(fixture.control, "takesAskForApproval");
-      yield* untilSeen(client, () => fixture.seen.takenByTheHost.includes("PermissionModeTaken"));
+      yield* untilSeen(client, () =>
+        fixture.seen.emittedReportTags.includes("PermissionModeTaken"),
+      );
       const whole = yield* untilAllIsRead(client, sessionId, 1);
 
       assert.isTrue(Exit.isFailure(failed));

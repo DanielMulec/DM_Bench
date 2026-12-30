@@ -1,15 +1,29 @@
 import { Deferred, Effect, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 
+import { connectionPath } from "../shapes.ts";
 import { connect } from "./warm-streams.ts";
 
-const HostTold = Schema.fromJsonString(
+const loopbackEndpoint =
+  /^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(?<port>[1-9]\d{0,4})(?<path>\/.*)$/u;
+
+const isEndpointOfAHost = (url: string) => {
+  const { path, port } = loopbackEndpoint.exec(url)?.groups ?? {};
+  return Number(port) <= 65_535 && path === connectionPath;
+};
+
+/** What the Host's process tells the test, a line of JSON each. */
+export const HostTold = Schema.fromJsonString(
   Schema.Union([
     Schema.TaggedStruct("Ready", {
-      url: Schema.String.check(Schema.isPattern(/^ws:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/\S*$/u)),
+      url: Schema.String.check(
+        Schema.makeFilter(isEndpointOfAHost, { expected: "the endpoint of a Host on loopback" }),
+      ),
     }),
     Schema.TaggedStruct("StreamAsked", {}),
   ]),
@@ -17,6 +31,28 @@ const HostTold = Schema.fromJsonString(
 
 /** What `killable-host.ts` prints: a line of its own on its standard output, whole or not at all. */
 export const tellTheTest = Schema.encodeSync(HostTold);
+
+const isIn = (folder: string, path: string) => {
+  const way = relative(folder, path);
+  return way !== ".." && !way.startsWith(`..${sep}`) && !isAbsolute(way);
+};
+
+/**
+ * The folder at the path, with its links followed, where a Host of a test may run on it: an existing
+ * one under the system's folder for temporary files, and neither the Installed Copy's Data Folder
+ * nor one inside that. The path of the Installed Copy's is refused before anything there is read.
+ */
+export const throwawayFolderAt = (path: string, home = homedir()): Option.Option<string> => {
+  if (!isAbsolute(path) || isIn(join(home, ".dmbench"), resolve(path))) {
+    return Option.none();
+  }
+  const temporary = realpathSync(tmpdir());
+  return Option.liftThrowable(() => realpathSync(path))().pipe(
+    Option.filter((folder) => folder !== temporary && isIn(temporary, folder)),
+    Option.filter((folder) => !isIn(join(realpathSync(home), ".dmbench"), folder)),
+    Option.filter((folder) => statSync(folder).isDirectory()),
+  );
+};
 
 const startProcess = (dataFolder: string) => {
   const child = spawn(
@@ -75,7 +111,7 @@ export const killableHost = Effect.fnUntraced(function* (dataFolder: string) {
     signalOnceKilled,
   );
   const url = yield* untilTold(host, host.ready);
-  const client = yield* connect({ url, port: Number(new URL(url).port) });
+  const client = yield* connect({ url });
   return {
     client,
     kill: signalOnceKilled(host),

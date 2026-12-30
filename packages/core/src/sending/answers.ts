@@ -1,4 +1,4 @@
-import { Data, Effect, Option, Queue, Schema } from "effect";
+import { Effect, Option, Queue, Schema } from "effect";
 
 import type { KeepReceipt } from "../receipts.ts";
 import { Deny, KeepPlanning, RequestAnswer, takesKindOf } from "../shapes.ts";
@@ -79,11 +79,11 @@ const refuseNotOpen = refuseAnswer(
   "The Harness Request is no longer open, so it takes no answer.",
 );
 
-const waitingStream = (
+const checkItIsWaitedFor = (
   item: SessionItem | undefined,
   stream: StreamState | undefined,
   answer: RequestAnswer,
-): Effect.Effect<StreamState, AnswerRefused> => {
+): Effect.Effect<void, AnswerRefused> => {
   if (item?.content._tag !== "HarnessRequest") {
     return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
   }
@@ -104,7 +104,7 @@ const waitingStream = (
       ? turnRuns(stream) && stream.turn.started.id === item.turnId
       : ofTask.holder.id === item.turnId && stream.tasks.has(ofTask.task));
   return waits
-    ? Effect.succeed(stream)
+    ? Effect.void
     : refuseAnswer("noTurnWaiting", "No Turn waits on the Harness Request.");
 };
 
@@ -134,27 +134,6 @@ const givenBefore = (
     : item.content.request.answer;
 };
 
-class EqualToTheOneGiven extends Data.TaggedError("EqualToTheOneGiven") {}
-
-// An answer equal to the one given before is handed over no more, so the Turn keeps its mode: the
-// transaction that took it is undone (#100).
-const admittedWithoutItsMode = (
-  state: SendingState,
-  stream: StreamState,
-  admitted: Effect.Effect<Option.Option<StreamState>, AnswerRefused>,
-) =>
-  stream.turn.started
-    .runsIn(
-      null,
-      Effect.flatMap(admitted, (waiting) =>
-        Option.isSome(waiting) ? Effect.void : new EqualToTheOneGiven(),
-      ),
-    )
-    .pipe(
-      Effect.as(Option.some(stream)),
-      Effect.catchTag("EqualToTheOneGiven", () => state.records.inOneStep(admitted)),
-    );
-
 const handAnswer = Effect.fnUntraced(function* (
   state: SendingState,
   given: Answer,
@@ -168,34 +147,33 @@ const handAnswer = Effect.fnUntraced(function* (
   }
   const stream = state.streams.get(sessionId);
   const { permissionMode } = setTo.value.settings;
-  const admitted: Effect.Effect<Option.Option<StreamState>, AnswerRefused> = state.records
-    .item(sessionId, itemId)
-    .pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.flatMap((item) => {
-        const given = givenBefore(item, stream);
-        return given !== null && sameAnswer(given, answer)
-          ? Effect.succeedNone
-          : Effect.asSome(waitingStream(item, stream, answer));
-      }),
-      Effect.tap(keep()),
-    );
+  // An answer equal to the one given before is handed over no more (#100).
+  const admits: Effect.Effect<boolean, AnswerRefused> = Effect.flatMap(
+    state.records.item(sessionId, itemId),
+    (found) => {
+      const item = Option.getOrUndefined(found);
+      const before = givenBefore(item, stream);
+      return before !== null && sameAnswer(before, answer)
+        ? Effect.succeed(false)
+        : Effect.as(checkItIsWaitedFor(item, stream, answer), true);
+    },
+  );
   const losesItsMode =
     stream !== undefined && approvesInAnotherMode(answer, permissionMode, stream);
   // An answer taken reaches the Harness, also when its Client goes away meanwhile (#94).
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const waiting = yield* losesItsMode
-        ? admittedWithoutItsMode(state, stream, admitted)
-        : state.records.inOneStep(admitted);
-      if (Option.isNone(waiting)) {
+      const isNew = yield* losesItsMode
+        ? stream.turn.started.losesItsMode(admits, keep())
+        : state.records.inOneStep(Effect.tap(admits, keep()));
+      if (!isNew || stream === undefined) {
         return;
       }
-      waiting.value.answered.set(itemId, answer);
+      stream.answered.set(itemId, answer);
       if (losesItsMode) {
-        waiting.value.turn.pendingModeRequest = itemId;
+        stream.turn.pendingModeRequest = itemId;
       }
-      yield* Queue.offer(waiting.value.inputs, {
+      yield* Queue.offer(stream.inputs, {
         _tag: "AnswerRequest",
         request: itemId,
         answer,

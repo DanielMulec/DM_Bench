@@ -40,8 +40,14 @@ export const isWorkOfSubagentStartedBy = (
   return false;
 };
 
-/** Whether a Session Item is a Background Task, or work of a subagent one of `calls` started. */
-export const isTaskOrItsWork =
-  (calls: ReadonlySet<SessionItemId>, items: ReadonlyMap<SessionItemId, ItemWrite>) =>
-  (item: ItemWrite): boolean =>
+/** Whether a Session Item is a Background Task, or work of a subagent of one open in `items` now. */
+export const isTaskOrItsWork = (items: ReadonlyMap<SessionItemId, ItemWrite>) => {
+  const calls = new Set(
+    [...items.values()].flatMap((item) => {
+      const call = item.closing === null ? toolCallOfTask(item) : null;
+      return call === null ? [] : [call];
+    }),
+  );
+  return (item: ItemWrite): boolean =>
     isTask(item) || isWorkOfSubagentStartedBy(calls, item, items);
+};

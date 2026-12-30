@@ -336,9 +336,10 @@ export const warmAdapterFixture = (
     open: 0,
     mostOpen: 0,
     inputs: new Array<string>(),
-    takenByTheHost: new Array<string>(),
+    emittedReportTags: new Array<string>(),
     asked: new Array<TurnSettings>(),
     startTurns: new Array<Extract<StreamInput, { readonly _tag: "StartTurn" }>>(),
+    openingMessageAtEachTaskStop: new Array<SessionItemId>(),
   };
   const starts: Array<TurnStart> = [];
   const gate = Deferred.makeUnsafe<void>();
@@ -347,10 +348,10 @@ export const warmAdapterFixture = (
   let closesNothing = false;
   const reporting = ({ reports }: Step) =>
     Stream.fromIterable(reports).pipe(
-      Stream.tap((report) => Effect.sync(() => seen.takenByTheHost.push(report._tag))),
+      Stream.tap((report) => Effect.sync(() => seen.emittedReportTags.push(report._tag))),
     );
   const controlled = Stream.fromQueue(control).pipe(Stream.map(stepControlled));
-  const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
+  const afterTheStart = (start: TurnStart, input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
     if (input._tag === "StartTurn") {
       seen.startTurns.push(input);
@@ -370,6 +371,9 @@ export const warmAdapterFixture = (
         });
       case "StopTurn":
         return Effect.succeed(stopStep(stopHeld, starts.at(-1)?.message.text === holdsAndWorksOn));
+      case "StopTask":
+        seen.openingMessageAtEachTaskStop.push(start.message.id);
+        return Effect.succeed({ reports: [], ends: false });
       case "AnswerRequest":
         return Effect.succeed(closesNothing ? { reports: [], ends: false } : answeredStep(input));
       default:
@@ -377,7 +381,7 @@ export const warmAdapterFixture = (
     }
   };
   const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
-    const steps = inputs.pipe(Stream.mapEffect(afterTheStart));
+    const steps = inputs.pipe(Stream.mapEffect((input) => afterTheStart(start, input)));
     const atTheGate = Stream.fromEffectDrain(Deferred.await(gate));
     switch (start.message.text) {
       case stalls:
@@ -480,8 +484,8 @@ const hostAt = (
 export const hostWith = (fixture: { readonly module: HostModule }) =>
   Effect.flatMap(throwawayDataFolder, (dataFolder) => hostAt(fixture, dataFolder));
 
-export const connect = (host: RunningHost) =>
-  TestClock.withLive(connectToHost({ url: host.url, access }));
+export const connect = ({ url }: Pick<RunningHost, "url">) =>
+  TestClock.withLive(connectToHost({ url, access }));
 
 export const wholeOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSession({ sessionId }).pipe(

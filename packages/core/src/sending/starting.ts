@@ -307,7 +307,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     .save(
       sessionId,
       { conversations: [conversation], turns: [turn], newItems: [userMessage] },
-      keep,
+      { keep },
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
   const title = Option.match(yield* state.projects.session(sessionId), {

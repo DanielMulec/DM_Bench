@@ -1,4 +1,4 @@
-import { Data, Predicate } from "effect";
+import { Data } from "effect";
 
 import type { SubagentOfItem } from "../harness-contract.ts";
 import type {
@@ -71,6 +71,3 @@ export interface Changes {
 export class ItemIdTaken extends Data.TaggedError("ItemIdTaken")<{
   readonly id: SessionItemId;
 }> {}
-
-export const isItemIdTaken = (error: unknown): error is ItemIdTaken =>
-  Predicate.isTagged(error, "ItemIdTaken");

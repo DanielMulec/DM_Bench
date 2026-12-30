@@ -10,7 +10,6 @@ import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
-import { isItemIdTaken } from "./session-records/changes.ts";
 import type {
   ConversationWrite,
   ItemIdTaken,
@@ -26,6 +25,7 @@ import {
 } from "./turn-items.ts";
 import { usageOfBothEnds } from "./turn-usage.ts";
 import type {
+  AnswerRefused,
   ItemClosing,
   PermissionMode,
   SessionId,
@@ -100,14 +100,17 @@ export interface StartedTurn {
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
   readonly permissionMode: () => PermissionMode | null;
+  /** Saves the Permission Mode the Turn runs in from now on. */
+  readonly runsIn: (permissionMode: PermissionMode) => Effect.Effect<void>;
   /**
-   * Saves the Permission Mode the Turn runs in from now on, or null while it is not known, in one
-   * transaction with `keep`; a failure of either leaves the Turn in the mode it had.
+   * Saves that the Turn's Permission Mode is not known from now on, where `admits` says yes, and
+   * `keep` in either case, all in one transaction in that order; whether it was admitted. A failure
+   * of any leaves the Turn in the mode it had.
    */
-  readonly runsIn: <E = never>(
-    permissionMode: PermissionMode | null,
-    keep?: Effect.Effect<void, E>,
-  ) => Effect.Effect<void, E>;
+  readonly losesItsMode: (
+    admits: Effect.Effect<boolean, AnswerRefused>,
+    keep: Effect.Effect<void>,
+  ) => Effect.Effect<boolean, AnswerRefused>;
   /**
    * Hands the Turn the Host's stop with `handTheStop`, in one step with the check that its end is
    * not saved yet. The interrupted end that follows is no end of the Turn's: what the Harness
@@ -190,10 +193,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       turnChanged = true;
     });
 
-  const messageUntaken = () =>
-    [...items.values()].some(
-      (item) => item.content._tag === "UserMessage" && item.closing === null,
-    );
+  const messageUntaken = () => [...items.values()].some(isUntakenBut(new Set()));
 
   const closeOpen = (closing: ItemClosing, closes: (item: ItemWrite) => boolean) => {
     for (const item of items.values()) {
@@ -204,16 +204,8 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     }
   };
 
-  const openTaskCalls = (): ReadonlySet<SessionItemId> =>
-    new Set(
-      [...items.values()].flatMap((item) => {
-        const call = item.closing === null ? toolCallOfTask(item) : null;
-        return call === null ? [] : [call];
-      }),
-    );
-
   const closeTurn = (ending: TurnEnding, at: number) => {
-    closeOpen("interrupted", Predicate.not(isTaskOrItsWork(openTaskCalls(), items)));
+    closeOpen("interrupted", Predicate.not(isTaskOrItsWork(items)));
     turn = {
       ...turn,
       end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
@@ -272,7 +264,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
             return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });
           }
           return saveChanged.pipe(
-            Effect.andThen(records.save(run.sessionId, { newItems: [message] }, keep)),
+            Effect.andThen(records.save(run.sessionId, { newItems: [message] }, { keep })),
             Effect.map(({ firstTitle }): MessageTaking => {
               items.set(message.id, message);
               return { _tag: "saved", firstTitle };
@@ -396,22 +388,31 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       }),
     );
 
-  const runsIn: StartedTurn["runsIn"] = (permissionMode, keep = Effect.void) =>
+  const runsIn = (permissionMode: PermissionMode) =>
+    saving.withPermit(
+      Effect.suspend(() => {
+        if (turn.permissionMode === permissionMode) {
+          return Effect.void;
+        }
+        turn = { ...turn, permissionMode };
+        turnChanged = true;
+        return saveChanged;
+      }),
+    );
+
+  const losesItsMode: StartedTurn["losesItsMode"] = (admits, keep) =>
     saving.withPermit(
       Effect.uninterruptible(
-        Effect.suspend(() => {
-          if (turn.permissionMode === permissionMode) {
-            return records.inOneStep(keep);
+        Effect.gen(function* () {
+          if (turn.permissionMode === null) {
+            return yield* records.inOneStep(Effect.tap(admits, keep));
           }
-          const changes = { turns: [{ ...turn, permissionMode }], conversations: [conversation] };
-          return records.save(run.sessionId, changes, keep).pipe(
-            Effect.catchIf(isItemIdTaken, Effect.die),
-            Effect.andThen(
-              Effect.sync(() => {
-                turn = { ...turn, permissionMode };
-              }),
-            ),
-          );
+          const turns = [{ ...turn, permissionMode: null }];
+          const { admitted } = yield* records
+            .save(run.sessionId, { turns, conversations: [conversation] }, { admits, keep })
+            .pipe(Effect.catchTag("ItemIdTaken", Effect.die));
+          turn = admitted ? { ...turn, permissionMode: null } : turn;
+          return admitted;
         }),
       ),
     );
@@ -454,7 +455,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const closeTasks = (closing: TaskClosing) =>
     saving.withPermit(
       Effect.andThen(
-        Effect.sync(() => closeOpen(closing, isTaskOrItsWork(openTaskCalls(), items))),
+        Effect.sync(() => closeOpen(closing, isTaskOrItsWork(items))),
         saveChanged,
       ),
     );
@@ -481,6 +482,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     saveMessage,
     permissionMode: () => turn.permissionMode,
     runsIn,
+    losesItsMode,
     stopForHost,
     closeTasks,
     captureBefore,
