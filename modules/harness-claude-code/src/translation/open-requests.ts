@@ -47,7 +47,7 @@ export class OpenRequests {
     ask: ToolAsk,
     conversation: string,
   ): { readonly item: ItemReported; readonly request: AskedRequest } {
-    const call = this.#toolCalls.get(ask.toolUseID);
+    const call = this.#toolCalls.known(ask.toolUseID);
     const toolCall = call?.id ?? toolItemId(conversation, ask.toolUseID);
     const request =
       userRequestOf(ask, toolCall) ??

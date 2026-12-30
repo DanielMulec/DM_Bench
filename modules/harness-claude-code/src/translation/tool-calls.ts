@@ -11,13 +11,28 @@ export interface ReportedToolCall {
   readonly subagent: SubagentOfItem | null;
 }
 
-/** Claude Code's tool calls of one Turn, by Claude Code's own id of each. */
+/** What is kept of a tool call for as long as its stream lasts. */
+type KnownToolCall = Omit<ReportedToolCall, "call">;
+
+/**
+ * Claude Code's tool calls along one stream, by Claude Code's own id of each. A stream lasts as
+ * long as its process, so what a call was asked is let go with its result, which is never kept.
+ */
 export class ToolCalls {
-  readonly #byToolUse = new Map<string, ReportedToolCall>();
+  readonly #known = new Map<string, KnownToolCall>();
+  readonly #withoutResult = new Map<string, ToolCall>();
   readonly #waitingForRegistration = new Map<string, Array<() => void>>();
 
-  get(toolUseId: string): ReportedToolCall | undefined {
-    return this.#byToolUse.get(toolUseId);
+  /** A tool call registered on the stream, also after its result. */
+  known(toolUseId: string): KnownToolCall | undefined {
+    return this.#known.get(toolUseId);
+  }
+
+  /** A registered tool call that has no result yet, with what it was asked. */
+  withoutResult(toolUseId: string): ReportedToolCall | undefined {
+    const known = this.#known.get(toolUseId);
+    const call = this.#withoutResult.get(toolUseId);
+    return known === undefined || call === undefined ? undefined : { ...known, call };
   }
 
   /** Registers a tool call read from Claude Code's message, with no result yet. */
@@ -25,34 +40,33 @@ export class ToolCalls {
     toolUseId: string,
     started: Omit<ReportedToolCall, "call"> & Pick<ToolCall, "tool" | "asked">,
   ): ReportedToolCall {
-    const reported: ReportedToolCall = {
-      id: started.id,
-      call: new ToolCall({
-        tool: started.tool,
-        asked: started.asked,
-        result: null,
-        refused: false,
-      }),
-      subagent: started.subagent,
-    };
-    this.#byToolUse.set(toolUseId, reported);
+    const known = { id: started.id, subagent: started.subagent };
+    const call = new ToolCall({
+      tool: started.tool,
+      asked: started.asked,
+      result: null,
+      refused: false,
+    });
+    this.#known.set(toolUseId, known);
+    this.#withoutResult.set(toolUseId, call);
     for (const wake of this.#waitingForRegistration.get(toolUseId) ?? []) {
       wake();
     }
     this.#waitingForRegistration.delete(toolUseId);
-    return reported;
+    return { ...known, call };
   }
 
-  /** Gives the registered tool call its result; undefined for a tool call never registered. */
+  /** Gives the tool call its result; undefined for one never registered or that has a result. */
   applyResult(
     toolUseId: string,
     outcome: Pick<ToolCall, "result" | "refused">,
   ): ReportedToolCall | undefined {
-    const registered = this.#byToolUse.get(toolUseId);
+    const registered = this.withoutResult(toolUseId);
     if (registered === undefined) {
       return undefined;
     }
-    const reported: ReportedToolCall = {
+    this.#withoutResult.delete(toolUseId);
+    return {
       ...registered,
       call: new ToolCall({
         tool: registered.call.tool,
@@ -61,13 +75,11 @@ export class ToolCalls {
         refused: outcome.refused,
       }),
     };
-    this.#byToolUse.set(toolUseId, reported);
-    return reported;
   }
 
   /** Settles once the tool call `toolUseId` is registered. */
   awaitRegistration(toolUseId: string): Promise<void> {
-    if (this.#byToolUse.has(toolUseId)) {
+    if (this.#known.has(toolUseId)) {
       return Promise.resolve();
     }
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -86,7 +98,7 @@ export class ToolCalls {
     if (toolUseId === null) {
       return null;
     }
-    const started = this.#byToolUse.get(toolUseId);
+    const started = this.#known.get(toolUseId);
     return {
       id: started?.id ?? toolItemId(conversation, toolUseId),
       parent: started?.subagent?.id ?? null,

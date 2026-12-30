@@ -396,6 +396,10 @@ export class Translation {
   }
 
   #toolResult(result: ToolResult): ReadonlyArray<HarnessReport> {
+    const reported = this.#toolCalls.applyResult(result.toolUseId, {
+      result: resultText(result.content),
+      refused: this.#requests.refused(result.toolUseId),
+    });
     if (this.#todos.carries(result.toolUseId)) {
       const todos = this.#todos.resulted(result.toolUseId, result.output, result.failed);
       return todos === undefined
@@ -410,10 +414,6 @@ export class Translation {
             ),
           ];
     }
-    const reported = this.#toolCalls.applyResult(result.toolUseId, {
-      result: resultText(result.content),
-      refused: this.#requests.refused(result.toolUseId),
-    });
     if (reported === undefined) {
       return [];
     }

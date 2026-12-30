@@ -179,7 +179,9 @@ export class BackgroundTasks {
 
   #started(message: typeof TaskStarted.Type, conversation: string): ReadonlyArray<HarnessReport> {
     const call =
-      message.tool_use_id === undefined ? undefined : this.#toolCalls.get(message.tool_use_id);
+      message.tool_use_id === undefined
+        ? undefined
+        : this.#toolCalls.withoutResult(message.tool_use_id);
     const kind = call === undefined ? null : kindOf(message.task_type, call.call.tool);
     if (
       message.ambient === true ||

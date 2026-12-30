@@ -6,6 +6,9 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
 import { Allow, ChangedLine, ChangeHunk, FileChange, Todo } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
+import { randomUUID } from "node:crypto";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
 import { detailLimit } from "./permission-detail.ts";
 import { readRecording } from "./recordings.ts";
@@ -501,5 +504,71 @@ describe("the translation of Claude Code's todo list", () => {
       ["task 2 Write b.txt inProgress", "task 3 Write c.txt open"],
     ]);
     assert.deepStrictEqual(todoToolCallsIn(reports), []);
+  });
+});
+
+const heapInMegabytes = (): number => {
+  setFlagsFromString("--expose-gc");
+  runInNewContext("gc()");
+  return process.memoryUsage().heapUsed / 1024 / 1024;
+};
+
+/** The messages of the Turn of `message`, whose 10 tool calls are each asked and answered `text`. */
+const turnOfToolCalls = (message: string, text: () => string): ReadonlyArray<SDKMessage> => {
+  const messages = queryOf("tool-calls", "first");
+  const init = messages.find((message) => message.type === "system" && message.subtype === "init");
+  const answer = messages.find((message) => message.type === "assistant");
+  const resultOfCall = messages.filter((message) => message.type === "user").find(holdsToolResult);
+  const result = messages.find((message) => message.type === "result");
+  if (
+    init === undefined ||
+    answer === undefined ||
+    resultOfCall === undefined ||
+    result === undefined
+  ) {
+    return assert.fail("The recording holds no Turn with a tool call.");
+  }
+  const steps = Array.from({ length: 10 }, (): ReadonlyArray<SDKMessage> => {
+    const id = `toolu_${randomUUID()}`;
+    const call = { type: "tool_use" as const, id, name: "Write", input: { content: text() } };
+    return [
+      { ...answer, message: { ...answer.message, id: `msg_${randomUUID()}`, content: [call] } },
+      {
+        ...resultOfCall,
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: id, content: text() }],
+        },
+      },
+    ];
+  });
+  return [init, ...steps.flat(), { ...result, user_message_uuids: [message] }];
+};
+
+describe("the memory of a Translation, which lasts as long as its Claude Code", () => {
+  it("stays the same over many Turns, whatever their tool calls were asked and answered", () => {
+    let written = 0;
+    const text = () => {
+      written += 1;
+      return Buffer.alloc(40_000, `line ${written} `).toString("latin1");
+    };
+    const translation = new Translation("a-message", false, [], () => 0);
+    const play = (id: string): number =>
+      turnOfToolCalls(id, text)
+        .flatMap((message) => translation.read(message))
+        .filter((report) => report._tag === "ItemReported" && report.closing !== null).length;
+    const closedInTheFirst = play("a-message");
+    const afterOne = heapInMegabytes();
+    for (let turn = 0; turn < 40; turn += 1) {
+      const id = randomUUID();
+      translation.turnHandedIn(id);
+      play(id);
+    }
+
+    const grownBy = heapInMegabytes() - afterOne;
+
+    assert.strictEqual(closedInTheFirst, 10);
+    assert.isTrue(translation.idle);
+    assert.isBelow(grownBy, 4);
   });
 });
