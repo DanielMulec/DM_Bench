@@ -5,8 +5,6 @@ import { constants } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import { ClaudeMessageId } from "./uuid.ts";
-
 /** How much of the file's end is read first, then wider, each only when the read before decided nothing. */
 export const tailReads = [16 * 1024, 2 * 1024 * 1024, 32 * 1024 * 1024] as const;
 
@@ -187,93 +185,3 @@ export const beforeTrailingInterrupts = (messages: ReadonlyArray<ConversationLin
   }
   return end;
 };
-
-const ChainLine = Schema.Struct({
-  uuid: Schema.String,
-  parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  isSidechain: Schema.optionalKey(Schema.Unknown),
-});
-const decodeChainLine = Schema.decodeUnknownOption(Schema.fromJsonString(ChainLine));
-const isMessageId = Schema.is(ClaudeMessageId);
-
-interface Link {
-  readonly parent: string | null;
-  readonly message: ConversationLine | undefined;
-}
-
-const linksOf = (lines: ReadonlyArray<string>) => {
-  const decoded = lines.flatMap((text) => {
-    const line = Option.getOrUndefined(decodeChainLine(text));
-    return line === undefined || line.isSidechain === true
-      ? []
-      : [{ line, message: Option.getOrUndefined(decodeLine(text)) }];
-  });
-  const hasLinks = decoded.some(({ line }) => line.parentUuid !== undefined);
-  const links = new Map<string, Link>();
-  let previous: string | null = null;
-  let last: string | undefined;
-  for (const { line, message } of decoded) {
-    links.set(line.uuid, {
-      parent: line.parentUuid !== undefined ? line.parentUuid : hasLinks ? null : previous,
-      message,
-    });
-    previous = line.uuid;
-    if (message !== undefined && message.isMeta !== true) {
-      last = line.uuid;
-    }
-  }
-  return { links, last };
-};
-
-const chainEndingAt = (links: ReadonlyMap<string, Link>, last: string) => {
-  const backwards: Array<ConversationLine> = [];
-  const visited = new Set<string>();
-  for (let at: string | null = last; at !== null && !visited.has(at);) {
-    visited.add(at);
-    const link = links.get(at);
-    if (link === undefined) {
-      return { chain: backwards.toReversed(), cut: true };
-    }
-    if (link.message !== undefined && link.message.isMeta !== true) {
-      backwards.push(link.message);
-    }
-    at = link.parent;
-  }
-  return { chain: backwards.toReversed(), cut: false };
-};
-
-// The history T3 Code places a resume in is the chain the Agent SDK follows by `parentUuid` from
-// the last message, summaries of a compaction in it and meta lines not (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:1504-1512`,
-// `:1836-1864`); undefined where a wider read is needed to tell.
-const placeIn = (lines: ReadonlyArray<string>, wholeFile: boolean): string | null | undefined => {
-  const { links, last } = linksOf(lines);
-  if (last === undefined) {
-    return wholeFile ? null : undefined;
-  }
-  const { chain, cut } = chainEndingAt(links, last);
-  const end = beforeTrailingInterrupts(chain);
-  if (end === 0) {
-    return cut && !wholeFile ? undefined : null;
-  }
-  const place = end === chain.length ? undefined : chain[end - 1]?.uuid;
-  return place !== undefined && isMessageId(place) ? place : null;
-};
-
-/**
- * Where a new process of the conversation in `file` resumes so that it has all of it: at the last
- * message before the notes of an interrupt its chain ends with, else at its end, as null.
- */
-export const resumePlaceOf = (
-  file: string,
-  readTail: TailReader,
-  conversation: string,
-): Effect.Effect<string | null> =>
-  withinTheReadLimit(
-    widestRead(file, readTail, (read) => placeIn(read.lines, read.wholeFile)).pipe(
-      Effect.map((place) => place ?? null),
-      Effect.orElseSucceed(() => null),
-    ),
-    null,
-    "Claude Code's conversation file was not read within the limit; the new process resumes at the conversation's end.",
-    conversation,
-  );

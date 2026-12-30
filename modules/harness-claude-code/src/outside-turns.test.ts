@@ -7,17 +7,13 @@ import type { UUID } from "node:crypto";
 import { chmodSync, mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 
-import type { TurnStart } from "@dm-bench/core/host";
-import { SessionItemId } from "@dm-bench/core/shapes";
-
-import { readLimit, readTailFromDisk, resumePlaceOf, tailReads } from "./conversation-file.ts";
+import { readLimit, readTailFromDisk, tailReads } from "./conversation-file.ts";
 import type { TailReader } from "./conversation-file.ts";
-import { OutsideTurns, ReportedConversation } from "./outside-turns.ts";
+import { ReportedConversation } from "./outside-turns.ts";
 import type { Outside } from "./outside-turns.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 import {
   answerLine,
-  appendConversation,
   firstTurnOf,
   foldersOf,
   fromOutside,
@@ -103,8 +99,6 @@ const outsideIn = Effect.fnUntraced(function* (
   return tagOf(yield* reporting(foldersOf(claudeFolder)).wentOnOutside);
 });
 
-const resumeAtOf = (started: TurnStart) => started.resume?.resumeAt;
-
 describe("a conversation that went on outside DM Bench, in the end of its file", () => {
   it.effect("is up to date where the file ends with the process's own last message", () =>
     Effect.gen(function* () {
@@ -112,15 +106,14 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
     }),
   );
 
-  it.effect("went on with a user's message and an answer from outside, in the file it read", () =>
+  it.effect("went on with a user's message and an answer from outside", () =>
     Effect.gen(function* () {
       const claudeFolder = yield* throwawayClaudeFolder;
-      const file = writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
+      writeConversation(claudeFolder, conversationId, [...own, ...fromOutside]);
 
       assert.deepStrictEqual(yield* reporting(foldersOf(claudeFolder)).wentOnOutside, {
         _tag: "WentOn",
         conversationId,
-        file,
       });
     }),
   );
@@ -367,204 +360,5 @@ describe("a conversation that went on outside DM Bench, in the end of its file",
         "Inconclusive",
       );
     }),
-  );
-});
-
-describe("where a new process resumes after one ended for messages from outside", () => {
-  const start: TurnStart = {
-    workingFolder,
-    message: { id: SessionItemId.make(randomUUID()), text: "Hello", images: [] },
-    resume: { conversationId, resumeAt: lastAnswer },
-    title: null,
-    permissionMode: "askForApproval",
-    plan: false,
-    picks: {},
-    todoList: [],
-  };
-
-  /** The conversation's file holding `lines` after the process's own, noted for its messages from outside. */
-  const noted = Effect.fnUntraced(function* (
-    lines: ReadonlyArray<Line>,
-    readTail: TailReader = readTailFromDisk,
-  ) {
-    const claudeFolder = yield* throwawayClaudeFolder;
-    const file = writeConversation(claudeFolder, conversationId, [...own, ...lines]);
-    const outside = new OutsideTurns(foldersOf(claudeFolder), readTail);
-    const conversation = reporting(foldersOf(claudeFolder));
-    const seen = yield* conversation.wentOnOutside;
-    if (seen._tag !== "WentOn") {
-      return assert.fail("The file held nothing from outside.");
-    }
-    outside.note(seen, conversation);
-    return { file, conversation, outside };
-  });
-
-  const placeAfter = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>) {
-    const { outside } = yield* noted(lines);
-    return resumeAtOf(yield* outside.startOf(start));
-  });
-
-  it.effect(
-    "resumes at the conversation's end where it ends on a message, else at the message before its trailing notes of an interrupt, a summary of a compaction among them",
-    () =>
-      Effect.gen(function* () {
-        const compacted = randomUUID();
-        const summary = userLine(compacted, "This session is being continued…", {
-          isCompactSummary: true,
-        });
-        const meta = userLine(randomUUID(), "<local-command-caveat>Caveat</local-command-caveat>", {
-          isMeta: true,
-        });
-
-        assert.deepStrictEqual(
-          [
-            yield* placeAfter(fromOutside),
-            yield* placeAfter([...fromOutside, interruptNote]),
-            yield* placeAfter([...fromOutside, refusedToolUse, interruptForToolUse]),
-            yield* placeAfter([...fromOutside, summary, interruptNote]),
-            yield* placeAfter([...fromOutside, meta, interruptNote]),
-          ],
-          [null, outsideAnswer, outsideAnswer, compacted, outsideAnswer],
-        );
-      }),
-  );
-
-  it.effect(
-    "follows the chain of parentUuid from the last message, past lines that are no message, not the order of the file",
-    () =>
-      Effect.gen(function* () {
-        const ownUser = randomUUID();
-        const ownAnswer = randomUUID();
-        const onTheChain = randomUUID();
-        const turnDuration = randomUUID();
-        const branched = [
-          userLine(ownUser, "Hello.", { parentUuid: null }),
-          answerLine(ownAnswer, "Hello.", { parentUuid: ownUser }),
-          answerLine(onTheChain, "A", { parentUuid: ownAnswer }),
-          answerLine(randomUUID(), "B", { parentUuid: ownAnswer }),
-          { type: "system", subtype: "turn_duration", uuid: turnDuration, parentUuid: onTheChain },
-          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
-            parentUuid: turnDuration,
-          }),
-        ];
-
-        assert.strictEqual(yield* placeAfter(branched), onTheChain);
-      }),
-  );
-
-  it.effect(
-    "follows the chain from the last message that is no meta line, not from a meta line on another branch written after it",
-    () =>
-      Effect.gen(function* () {
-        const active = randomUUID();
-        const other = randomUUID();
-        const branched = [
-          answerLine(other, "B", { parentUuid: lastAnswer }),
-          answerLine(active, "A", { parentUuid: lastAnswer }),
-          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
-            parentUuid: active,
-          }),
-          userLine(randomUUID(), "<local-command-caveat>Caveat</local-command-caveat>", {
-            parentUuid: other,
-            isMeta: true,
-          }),
-        ];
-
-        assert.strictEqual(yield* placeAfter(branched), active);
-      }),
-  );
-
-  it.effect(
-    "reads wider where the chain leaves the first read before its place, and needs no line of the process's",
-    () =>
-      Effect.gen(function* () {
-        const answer = randomUUID();
-        const interrupted = [
-          answerLine(answer, "A", { parentUuid: ownMessage }),
-          padding(smallRead),
-          userLine(randomUUID(), [{ type: "text", text: "[Request interrupted by user]" }], {
-            parentUuid: answer,
-          }),
-        ];
-        const claudeFolder = yield* throwawayClaudeFolder;
-        const beyond = Array.from({ length: 34 }, () => padding(wideRead / 32));
-        const file = writeConversation(claudeFolder, conversationId, [
-          ...own,
-          ...beyond,
-          ...fromOutside,
-          interruptNote,
-        ]);
-
-        assert.strictEqual(yield* placeAfter(interrupted), answer);
-        assert.strictEqual(
-          yield* resumePlaceOf(file, readTailFromDisk, conversationId),
-          outsideAnswer,
-        );
-      }),
-  );
-
-  it.effect(
-    "resumes at the conversation's end where the place is no UUID, and where the file cannot be read or is a pipe",
-    () =>
-      Effect.gen(function* () {
-        const malformed = yield* placeAfter([
-          ...fromOutside,
-          answerLine("not-a-uuid", "ok"),
-          interruptNote,
-        ]);
-        const unreadable = yield* noted([...fromOutside, interruptNote]);
-        chmodSync(unreadable.file, 0o000);
-        const notRead = resumeAtOf(yield* unreadable.outside.startOf(start));
-        chmodSync(unreadable.file, 0o600);
-        const piped = yield* noted([...fromOutside, interruptNote]);
-        yield* pipeInPlaceOf(piped.file);
-        const pipe = resumeAtOf(yield* piped.outside.startOf(start));
-
-        assert.deepStrictEqual([malformed, notRead, pipe], [null, null, null]);
-      }),
-  );
-
-  it.effect(
-    "places the resume of the next start of that conversation alone, once, as the file is as it starts, also after the process reported a message or began another conversation",
-    () =>
-      Effect.gen(function* () {
-        const laterAnswer = randomUUID();
-        const later = [userLine(randomUUID(), "And one more word."), answerLine(laterAnswer, "ok")];
-        const otherConversation: TurnStart = {
-          ...start,
-          resume: { conversationId: randomUUID(), resumeAt: null },
-        };
-        const once = yield* noted([...fromOutside, interruptNote]);
-        const grown = yield* noted([...fromOutside, interruptNote]);
-        appendConversation(grown.file, [...later, interruptNote]);
-        const reportedSince = yield* noted([...fromOutside, interruptNote]);
-        reportedSince.conversation.seen(answerDelivered(randomUUID()));
-        reportedSince.conversation.startedOn(randomUUID());
-
-        assert.deepStrictEqual(yield* once.outside.startOf(otherConversation), otherConversation);
-        assert.strictEqual(resumeAtOf(yield* once.outside.startOf(start)), outsideAnswer);
-        assert.deepStrictEqual(yield* once.outside.startOf(start), start);
-        assert.strictEqual(resumeAtOf(yield* grown.outside.startOf(start)), laterAnswer);
-        assert.strictEqual(resumeAtOf(yield* reportedSince.outside.startOf(start)), outsideAnswer);
-      }),
-  );
-
-  it.effect(
-    "keeps the start as it is once the process took the Turn or found none from outside, and keeps the note where the read as it starts is cut off",
-    () =>
-      Effect.gen(function* () {
-        const forgotten = yield* noted(fromOutside);
-        forgotten.outside.forget(forgotten.conversation);
-        const reads = new HeldReads();
-        const stopped = yield* noted([...fromOutside, interruptNote], reads.read);
-        reads.hold();
-        const starting = yield* Effect.forkChild(stopped.outside.startOf(start));
-        yield* reads.waiting;
-        yield* Fiber.interrupt(starting);
-        reads.release();
-
-        assert.deepStrictEqual(yield* forgotten.outside.startOf(start), start);
-        assert.strictEqual(resumeAtOf(yield* stopped.outside.startOf(start)), outsideAnswer);
-      }),
   );
 });

@@ -124,7 +124,6 @@ const resumedOnSecondTurn = (sdk: AgentSdk) => {
           model: modelClaudeCodePicksItself,
           permissionMode: "default",
           resume: recordedResume?.resume ?? "",
-          resumeSessionAt: recordedResume?.resumeSessionAt ?? "",
         },
       });
     },

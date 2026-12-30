@@ -95,7 +95,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   /**
-   * `resume_at`: the position a Harness Conversation is resumed at, in the Harness's own words.
+   * `resume_at`: the position a Harness Conversation settled at last, in the Harness's own words.
    * `turns.usage`: the usage totals the Harness reported for a Turn, as JSON.
    */
   {

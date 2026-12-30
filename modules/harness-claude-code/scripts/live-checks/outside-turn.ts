@@ -8,14 +8,14 @@ import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { turnProcesses } from "../processes.ts";
+import { awaitGone, pidOf, turnProcesses } from "../processes.ts";
 import { cheapestModelCheck, streamChecks, textOf, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
 const madeUpWord = "quillofrax";
 
-// A Turn in DM Bench; then, with its process idle, a turn on the same conversation from outside;
-// then a Turn in DM Bench that asks for what was said there (#96).
+// A Turn in DM Bench; then, with its process idle or ended, a turn on the same conversation from
+// outside; then a Turn in DM Bench that asks for what was said there (#88, #96).
 const inDmBench = [
   "Reply with the single word ok.",
   "What is the made-up word I asked you to remember? Reply with that word only.",
@@ -111,8 +111,12 @@ const turnOutsideOfDmBench = (conversationId: string, workingFolder: string) =>
     }),
   );
 
-/** What the live check of #96 saw: the journey, its queries, the Turns' processes and the outside turn. */
+/** Whether the first Turn's Claude Code sits idle during the turn outside, or has ended before it. */
+export type FirstProcess = "idle" | "ended";
+
+/** What the live check saw: the journey, its queries, the Turns' processes and the outside turn. */
 export interface OutsideTurnRun {
+  readonly firstProcess: FirstProcess;
   readonly result: JourneyResult;
   readonly entries: ReadonlyArray<Entry>;
   /** The Turns' Claude Code processes running once the first Turn had ended. */
@@ -123,11 +127,24 @@ export interface OutsideTurnRun {
   readonly outside: OutsideTurn | undefined;
 }
 
+const endFirstProcess = Effect.fnUntraced(function* (running: ReadonlyArray<string>) {
+  for (const entry of running) {
+    const pid = pidOf(entry);
+    if (pid !== undefined) {
+      process.kill(pid, "SIGTERM");
+    }
+  }
+  yield* awaitGone(running);
+});
+
 /**
  * Runs `inDmBench` on the Harness behind `sdk` with Project Trust off, and the turn outside
  * between them with the user's `claude`; spends usage.
  */
-export const liveOutsideTurn = Effect.fnUntraced(function* (sdk: AgentSdk) {
+export const liveOutsideTurn = Effect.fnUntraced(function* (
+  sdk: AgentSdk,
+  firstProcess: FirstProcess,
+) {
   const entries: Array<Entry> = [];
   const afterTheFirst: Array<string> = [];
   const afterTheOutside: Array<string> = [];
@@ -142,6 +159,9 @@ export const liveOutsideTurn = Effect.fnUntraced(function* (sdk: AgentSdk) {
       Effect.gen(function* () {
         afterTheFirst.push(...turnProcesses());
         seen.conversationId = conversationId;
+        if (firstProcess === "ended") {
+          yield* endFirstProcess(afterTheFirst);
+        }
         const checked = decodeConversationId(conversationId);
         if (Option.isSome(checked)) {
           seen.outside = yield* turnOutsideOfDmBench(checked.value, workingFolder);
@@ -149,11 +169,34 @@ export const liveOutsideTurn = Effect.fnUntraced(function* (sdk: AgentSdk) {
         afterTheOutside.push(...turnProcesses());
       }),
   });
-  return { result, entries, afterTheFirst, afterTheOutside, ...seen } satisfies OutsideTurnRun;
+  return {
+    firstProcess,
+    result,
+    entries,
+    afterTheFirst,
+    afterTheOutside,
+    ...seen,
+  } satisfies OutsideTurnRun;
 });
 
-export const outsideTurnHeading =
-  "A Turn in DM Bench, then a turn outside it with `claude --resume` while the process sat idle, then a Turn that asks for what was said outside:";
+export const outsideTurnHeading = {
+  idle: "A Turn in DM Bench, then a turn outside it with `claude --resume` while the process sat idle, then a Turn that asks for what was said outside:",
+  ended:
+    "The same with the first Turn's process ended before the turn outside, as after the idle time or a restart:",
+} as const satisfies Record<FirstProcess, string>;
+
+const firstProcessCheck = (run: OutsideTurnRun): Check =>
+  run.firstProcess === "idle"
+    ? [
+        "the first Turn's process still ran, idle, after the turn outside",
+        run.afterTheFirst.length === 1 &&
+          run.afterTheOutside.length === 1 &&
+          run.afterTheOutside[0] === run.afterTheFirst[0],
+      ]
+    : [
+        "the first Turn's process had ended, and none ran after the turn outside",
+        run.afterTheFirst.length === 1 && run.afterTheOutside.length === 0,
+      ];
 
 export const outsideTurnChecks = (run: OutsideTurnRun): ReadonlyArray<Check> => {
   const { items, turns } = heldOf(run.result.updates);
@@ -181,12 +224,7 @@ export const outsideTurnChecks = (run: OutsideTurnRun): ReadonlyArray<Check> => 
         run.outside.answer?.is_error === false &&
         run.outside.answer.session_id === run.conversationId,
     ],
-    [
-      "the first Turn's process still ran, idle, after the turn outside",
-      run.afterTheFirst.length === 1 &&
-        run.afterTheOutside.length === 1 &&
-        run.afterTheOutside[0] === run.afterTheFirst[0],
-    ],
+    firstProcessCheck(run),
     [
       "the second Turn ran on a new query that resumed the conversation with no place named",
       queries.length === 2 &&

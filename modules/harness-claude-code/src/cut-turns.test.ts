@@ -1,7 +1,7 @@
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { databaseFileName, startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
+import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -35,7 +35,7 @@ import {
   recordedSettings,
   replayRecording,
 } from "./recordings.ts";
-import { withoutTrust } from "./test-support/adapters.ts";
+import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -48,8 +48,32 @@ const throwawayDataFolder = Effect.gen(function* () {
   return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-cut-turns-test-" });
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
+const hostOn = (
+  dataFolder: string,
+  sdk: AgentSdk,
+  changed: (module: HostModule) => HostModule = (module) => module,
+) =>
+  startHost({
+    dataFolder,
+    port: 0,
+    access,
+    modules: [changed(withoutTrust(claudeCodeAdapter({ sdk })))],
+  });
+
+/** Names `place` in the first start that resumes a conversation, which the Host's starts never do. */
+const resumingAt = (place: string) => (module: HostModule) => {
+  let named = false;
+  return withAdapter(module, (adapter) => ({
+    ...adapter,
+    runTurn: (start, inputs) => {
+      if (named || start.resume === null) {
+        return adapter.runTurn(start, inputs);
+      }
+      named = true;
+      return adapter.runTurn({ ...start, resume: { ...start.resume, resumeAt: place } }, inputs);
+    },
+  }));
+};
 
 // The connection's pings and time limits run on real time, as they do in the Window.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
@@ -229,17 +253,20 @@ const renamingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSd
     })),
 });
 
-const setResumeAt = (dataFolder: string, place: string) => {
-  const db = new DatabaseSync(join(dataFolder, databaseFileName));
+const placesKept = (dataFolder: string) => {
+  const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
   try {
-    db.prepare("UPDATE harness_conversations SET resume_at = ?").run(place);
+    return db
+      .prepare("SELECT resume_at FROM harness_conversations")
+      .all()
+      .map((row) => row["resume_at"]);
   } finally {
     db.close();
   }
 };
 
 /**
- * A Session's first Turn on one recorded conversation; its next, with the place to resume at gone,
+ * A Session's first Turn on one recorded conversation; its next, resuming at a place that is gone,
  * goes on afresh on another, while a name is handed to it, which Claude Code's query answers at
  * once or, with `afterTheTurn`, once the Turn has ended; then the idle time ends the stream.
  */
@@ -264,14 +291,13 @@ const namedAfterARefusedResume = Effect.fnUntraced(function* (
       return sessionId;
     }),
   );
-  setResumeAt(dataFolder, stale);
   const gate = yield* Deferred.make<void>();
   if (!afterTheTurn) {
     yield* Deferred.succeed(gate, undefined);
   }
   const playback = replayRecording(secondTurn);
   const watched = noting(renamingWhenTold(playback, gate), stale);
-  const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+  const client = yield* connect(yield* hostOn(dataFolder, watched.sdk, resumingAt(stale)));
 
   yield* send(client, sessionId, first);
   yield* client.RenameSession({ sessionId, title: "Our own name" });
@@ -293,7 +319,7 @@ const namedAfterARefusedResume = Effect.fnUntraced(function* (
 
 describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () => {
   it.effect(
-    "the Host's stop interrupts Claude Code as the user's stop does; the cut Turn keeps what Claude Code wrote, is ended as cut at the next start, and the next message resumes where Claude Code noted the interruption, knowing it",
+    "the Host's stop interrupts Claude Code as the user's stop does; the cut Turn keeps what Claude Code wrote, is ended as cut at the next start, and the next message resumes at the conversation's end, where Claude Code noted the interruption, knowing it",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -333,8 +359,11 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         );
         assert.deepStrictEqual(answered?.conversation, stopped?.conversation);
         assert.deepStrictEqual(
-          watched.queries.map((query) => query.resumeSessionAt ?? null),
-          resumedAt(stoppedTurn),
+          watched.queries.map(({ resume, resumeSessionAt }) => ({ resume, resumeSessionAt })),
+          [
+            { resume: undefined, resumeSessionAt: undefined },
+            { resume: conversationOf(stoppedTurn), resumeSessionAt: undefined },
+          ],
         );
         // Claude Code knew that it had been stopped.
         assert.strictEqual(textOf([...itemsIn(after).values()].at(-1)), "yes");
@@ -382,7 +411,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
   );
 
   it.effect(
-    "a later Turn cut after Claude Code delivered its answer but before its result leaves the place the Turn before settled: the next message resumes there, so that nothing of the cut Turn is resumed or done again",
+    "a later Turn cut after Claude Code delivered its answer but before its result leaves the place the Turn before settled in the database; the next message names none and resumes the conversation at its end",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -410,6 +439,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         );
 
         yield* Scope.close(run, Exit.void);
+        const keptAtTheCut = placesKept(dataFolder);
         const back = yield* connect(yield* hostOn(dataFolder, watched.sdk));
         yield* send(back, sessionId, second);
         const after = yield* playUntil(back, sessionId);
@@ -419,9 +449,13 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         );
         const settled = resumedAt(secondTurn)[1];
         assert.isString(settled);
+        assert.deepStrictEqual(keptAtTheCut, [settled]);
         assert.deepStrictEqual(
-          watched.queries.map((query) => query.resumeSessionAt ?? null),
-          [null, settled ?? "-"],
+          watched.queries.map(({ resume, resumeSessionAt }) => ({ resume, resumeSessionAt })),
+          [
+            { resume: undefined, resumeSessionAt: undefined },
+            { resume: conversationOf(secondTurn), resumeSessionAt: undefined },
+          ],
         );
         assert.deepStrictEqual(
           [...turnsIn(after).values()].map((turn) => turn.end?.reason),
@@ -431,7 +465,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
   );
 
   it.effect(
-    "a Turn whose resume Claude Code refuses, as at a place it never wrote, goes on in a new Harness Conversation of the Session with the message, the Turns before keep theirs, and the next message resumes the new one",
+    "a Turn whose start names a place Claude Code refuses, as one it never wrote, goes on in a new Harness Conversation of the Session with the message, the Turns before keep theirs, and the next message resumes the new one",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -448,10 +482,9 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
             return sessionId;
           }),
         );
-        setResumeAt(dataFolder, stale);
         const watched = noting(replayRecording(plainTextAnswer), stale);
 
-        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk, resumingAt(stale)));
         const messageId = yield* send(client, sessionId, task);
         const after = yield* playUntil(client, sessionId);
         yield* TestClock.adjust("35 minutes");
@@ -480,8 +513,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         const message = itemsIn(after).get(messageId);
         assert.deepStrictEqual([message?.turnId, message?.rawId], [cut?.id, messageId]);
         assert.strictEqual(later?.resume, conversationOf(plainTextAnswer));
-        assert.isString(later?.resumeSessionAt);
-        assert.notStrictEqual(later?.resumeSessionAt, stale);
+        assert.isUndefined(later?.resumeSessionAt);
         assert.isTrue(Exit.isSuccess(again));
       }),
   );
@@ -567,11 +599,10 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
             return sessionId;
           }),
         );
-        setResumeAt(dataFolder, stale);
         const words = `Could not load the session at ${stale}: the file is locked.`;
         const watched = noting(replayRecording(plainTextAnswer), stale, words);
 
-        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+        const client = yield* connect(yield* hostOn(dataFolder, watched.sdk, resumingAt(stale)));
         yield* send(client, sessionId, task);
         const after = yield* playUntil(client, sessionId);
 

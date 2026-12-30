@@ -25,7 +25,7 @@ import type {
 export interface ResumedConversation {
   /** The Harness's own id of the conversation. */
   readonly conversationId: string;
-  /** The position to resume at, as the Harness last reported it, or null for its end. */
+  /** A position the Harness reported, to resume at, or null for its end, as at every start of the Host's. */
   readonly resumeAt: string | null;
 }
 
@@ -191,9 +191,9 @@ export type StreamInput =
   | NameConversation;
 
 /**
- * A later Turn resumes the Harness Conversation at this position, which only its Harness Adapter
- * reads: one the Harness has settled, from which a Turn goes on without being refused or redoing
- * what a cut Turn left unanswered. Another conversation than the one resumed is a new one.
+ * The position the Harness Conversation has settled at, which the Host keeps: a Turn could go on
+ * from it without being refused or redoing what a cut Turn left unanswered. A later Turn resumes the
+ * conversation named here; another than the one resumed is a new one.
  */
 interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";

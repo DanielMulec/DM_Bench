@@ -50,8 +50,8 @@ export interface PlaybackOptions {
   readonly edit?: (lines: ReadonlyArray<Played>, query: number) => ReadonlyArray<Played>;
   /**
    * The start each query plays for, by its place, from the recorded one with a missing `model` on
-   * `"default"`, as after a change of the Permission Mode or a pick back to Default; that one when
-   * omitted.
+   * `"default"` and no `resumeSessionAt`, as after a change of the Permission Mode or a pick back to
+   * Default; that one when omitted.
    */
   readonly startedWith?: (start: QueryStart, query: number) => QueryStart;
   /**
@@ -87,16 +87,6 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
   );
   const foldersRunIn = new Map<string, Set<string | undefined>>();
   const titlesKept = new Map<string, string>();
-  // Where a recorded query resumed at a handed-in message, the playback resumes it at the id the
-  // test handed that message in under (`slash-rename.jsonl`, #72).
-  const handedInAs = new Map<string, string>();
-  const asPlayed = (start: QueryStart): QueryStart =>
-    start.resumeSessionAt === null
-      ? start
-      : {
-          ...start,
-          resumeSessionAt: handedInAs.get(start.resumeSessionAt) ?? start.resumeSessionAt,
-        };
   const keepTitleOf = (place: number) => {
     const asRecorded = recorded.queries[place]?.entries ?? [];
     const conversation = conversationOf(asRecorded);
@@ -144,7 +134,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
     query: Effect.fnUntraced(function* ({ options, prompt }: QueryParams) {
       const start = startOf(options);
       const place = queries.findIndex(
-        (recorded) => startMatchedOn(asPlayed(recorded.start)) === startMatchedOn(start),
+        (recorded) => startMatchedOn(recorded.start) === startMatchedOn(start),
       );
       let lines = queries[place]?.entries;
       if (lines === undefined) {
@@ -216,9 +206,6 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
             }
             return Effect.sync(() => {
               replace(recorded.uuid, message?.uuid);
-              if (recorded.uuid !== undefined && message?.uuid !== undefined) {
-                handedInAs.set(recorded.uuid, message.uuid);
-              }
             });
           },
         );

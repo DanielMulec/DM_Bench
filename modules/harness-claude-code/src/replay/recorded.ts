@@ -160,8 +160,11 @@ export const playedTitleCall = ({ messages }: RecordedTitleCall): Stream.Stream<
   );
 };
 
-const normalizeRecordedStart = (start: QueryStart): QueryStart =>
-  start.model === undefined ? { ...start, model: modelClaudeCodePicksItself } : start;
+const normalizeRecordedStart = (start: QueryStart): QueryStart => ({
+  ...start,
+  resumeSessionAt: null,
+  model: start.model ?? modelClaudeCodePicksItself,
+});
 
 const normalizeRecordedTitleCall = (call: RecordedTitleCall): RecordedTitleCall =>
   call.asked.framed === true
@@ -170,7 +173,8 @@ const normalizeRecordedTitleCall = (call: RecordedTitleCall): RecordedTitleCall 
 
 /**
  * The recording's start-up answer, queries and title calls as a playback matches them: a start
- * with no `model` on `"default"`, and a title call not `framed` asked its `prompt` framed.
+ * with no `model` on `"default"`, and one with a `resumeSessionAt` without it, as every recorded
+ * place is its conversation's end; and a title call not `framed` asked its `prompt` framed.
  */
 export const recordedForPlayback = (all: ReadonlyArray<Entry>): Recorded => {
   const recorded = recordedOf(all);

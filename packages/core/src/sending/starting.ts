@@ -43,10 +43,12 @@ export interface TurnToStart {
   readonly setTo: SessionSettings;
 }
 
+// Every start resumes at the conversation's end, with what was said in it outside DM Bench, as in
+// T3 Code and Orca (#88); the position kept for the conversation is not handed over.
 const resumeOf = (conversation: ConversationWrite): ResumedConversation | null =>
   conversation.conversationId === null
     ? null
-    : { conversationId: conversation.conversationId, resumeAt: conversation.resumeAt };
+    : { conversationId: conversation.conversationId, resumeAt: null };
 
 const planOffOnceApproved = (state: SendingState, sessionId: SessionId) =>
   Effect.flatMap(state.settings.of(sessionId), (setTo) =>

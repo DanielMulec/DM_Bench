@@ -1,7 +1,6 @@
 // Whether a running Claude Code's conversation went on outside DM Bench, read in the end of its file
 // as T3 Code reads it (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:1514-1552`, `:16109-16160`).
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { TurnStart } from "@dm-bench/core/host";
 import { Effect, Option } from "effect";
 import { join } from "node:path";
 
@@ -9,7 +8,6 @@ import {
   beforeTrailingInterrupts,
   decodeLine,
   newestFileOf,
-  resumePlaceOf,
   widestRead,
   withinTheReadLimit,
 } from "./conversation-file.ts";
@@ -22,17 +20,9 @@ import type { ClaudeCodeFolders } from "./project-trust.ts";
  * reported: some from outside, none, or nothing that can be told.
  */
 export type Outside =
-  | {
-      readonly _tag: "WentOn";
-      readonly conversationId: string;
-      /** The file the messages from outside are in. */
-      readonly file: string;
-    }
+  | { readonly _tag: "WentOn"; readonly conversationId: string }
   | { readonly _tag: "UpToDate" }
   | { readonly _tag: "Inconclusive" };
-
-/** Messages from outside, after the last message the process reported. */
-export type WentOn = Extract<Outside, { readonly _tag: "WentOn" }>;
 
 const upToDate: Outside = { _tag: "UpToDate" };
 const inconclusive: Outside = { _tag: "Inconclusive" };
@@ -140,7 +130,7 @@ export class ReportedConversation {
               if (read === undefined || conversationId !== this.#conversation) {
                 return inconclusive;
               }
-              return read === "wentOn" ? { _tag: "WentOn", conversationId, file } : upToDate;
+              return read === "wentOn" ? { _tag: "WentOn", conversationId } : upToDate;
             },
           ),
     );
@@ -151,63 +141,4 @@ export class ReportedConversation {
       conversationId,
     );
   });
-}
-
-/**
- * Where the adapter finds and reads conversations' files, and the conversations whose last process
- * was ended for messages from outside: the next process of each reads its place anew, once.
- */
-export class OutsideTurns {
-  readonly #folders: ClaudeCodeFolders;
-  readonly #readTail: TailReader;
-  readonly #noted = new Map<
-    string,
-    { readonly conversation: ReportedConversation; readonly file: string }
-  >();
-
-  constructor(folders: ClaudeCodeFolders, readTail: TailReader) {
-    this.#folders = folders;
-    this.#readTail = readTail;
-  }
-
-  /** What a new process in `workingFolder` reports of its conversation. */
-  reportedIn(workingFolder: string): ReportedConversation {
-    return new ReportedConversation(this.#folders, workingFolder, this.#readTail);
-  }
-
-  note(outside: WentOn, conversation: ReportedConversation): void {
-    this.#noted.set(outside.conversationId, { conversation, file: outside.file });
-  }
-
-  /** Forgets what was noted from `conversation`, whose process takes the Turn or found no message from outside. */
-  forget(conversation: ReportedConversation): void {
-    for (const [conversationId, noted] of this.#noted) {
-      if (noted.conversation === conversation) {
-        this.#noted.delete(conversationId);
-      }
-    }
-  }
-
-  /**
-   * `start` resuming where the file of its noted conversation, read now, places it, else at its
-   * end; as it is where nothing was noted. The note is taken once the read ends.
-   */
-  startOf(start: TurnStart): Effect.Effect<TurnStart> {
-    return Effect.suspend(() => {
-      const { resume } = start;
-      const noted = resume === null ? undefined : this.#noted.get(resume.conversationId);
-      if (resume === null || noted === undefined) {
-        return Effect.succeed(start);
-      }
-      return Effect.map(
-        resumePlaceOf(noted.file, this.#readTail, resume.conversationId),
-        (resumeAt): TurnStart => {
-          if (this.#noted.get(resume.conversationId) === noted) {
-            this.#noted.delete(resume.conversationId);
-          }
-          return { ...start, resume: { ...resume, resumeAt } };
-        },
-      );
-    });
-  }
 }

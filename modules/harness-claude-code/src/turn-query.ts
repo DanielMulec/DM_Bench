@@ -280,8 +280,8 @@ const claudeCodeQuery = (
 
 /**
  * Claude Code's stream as the Agent SDK runs it, translated into reports of the Harness Contract.
- * Its first Turn resumes where DM Bench saw the Harness Conversation last, or on a refusal goes
- * on in a new one; a new conversation gets the Session's title. An interrupt waits on none before.
+ * Where Claude Code refuses the place its start names, the first Turn goes on in a new Harness
+ * Conversation; a new conversation gets the Session's title. An interrupt waits on none before.
  */
 export const claudeCodeTurn = (
   sdk: AgentSdk,
@@ -298,7 +298,7 @@ export const claudeCodeTurn = (
   const afresh = Stream.fromEffectDrain(
     Effect.andThen(
       Effect.logWarning(
-        "Claude Code refused to resume its conversation at the place DM Bench kept; the Turn goes on in a new conversation.",
+        "Claude Code refused to resume its conversation at the place named; the Turn goes on in a new conversation.",
         { conversation: start.resume?.conversationId, place: start.resume?.resumeAt },
       ),
       Effect.sync(() => translation.startsAfresh()),

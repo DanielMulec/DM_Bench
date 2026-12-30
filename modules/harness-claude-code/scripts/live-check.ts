@@ -124,7 +124,8 @@ const program = Effect.gen(function* () {
   const twoTurns = yield* Effect.scoped(liveJourney(agentSdk, remembering));
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const plansWritten = watchPlans();
-  const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk));
+  const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
+  const wentOnOutsideOnceEnded = yield* Effect.scoped(liveOutsideTurn(agentSdk, "ended"));
   const titleEntries: Array<Entry> = [];
   const listed: ListedNames = {};
   const titled = yield* Effect.scoped(
@@ -213,7 +214,8 @@ const program = Effect.gen(function* () {
       "Claude Code's process between the Turns of a Session, idle for three minutes, then ended from outside:",
       warmChecks(warm),
     )),
-    ...(yield* report(outsideTurnHeading, outsideTurnChecks(wentOnOutside))),
+    ...(yield* report(outsideTurnHeading.idle, outsideTurnChecks(wentOnOutside))),
+    ...(yield* report(outsideTurnHeading.ended, outsideTurnChecks(wentOnOutsideOnceEnded))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
     ...(yield* report("A Turn the user stopped:", stoppedTurnChecks(stoppedTurn))),
     ...(yield* report(
@@ -310,6 +312,7 @@ const program = Effect.gen(function* () {
     ...twoTurns.leftAfterStop,
     ...warm.leftAfterStop,
     ...wentOnOutside.result.leftAfterStop,
+    ...wentOnOutsideOnceEnded.result.leftAfterStop,
     ...stopped.leftAfterStop,
     ...stoppedTurn.leftAfterStop,
     ...allowed.leftAfterStop,

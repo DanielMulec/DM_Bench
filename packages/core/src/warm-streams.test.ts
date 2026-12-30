@@ -667,7 +667,7 @@ describe("a Session's stream between its Turns", () => {
   }
 
   it.effect(
-    "a stream whose Turn ended a second after the Host's start is still open at the sweep after 30 minutes and ended by 35, and a message after that opens a new one that resumes the Harness Conversation",
+    "a stream whose Turn ended a second after the Host's start is still open at the sweep after 30 minutes and ended by 35, and a message after that opens a new one that resumes the Harness Conversation at its end",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -686,8 +686,10 @@ describe("a Session's stream between its Turns", () => {
 
         assert.isTrue(atThirty);
         assert.strictEqual(fixture.seen.opened, 2);
-        assert.strictEqual(fixture.starts[1]?.resume?.conversationId, conversation);
-        assert.isString(fixture.starts[1]?.resume?.resumeAt);
+        assert.deepStrictEqual(fixture.starts[1]?.resume, {
+          conversationId: conversation,
+          resumeAt: null,
+        });
         assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
         assert.deepStrictEqual(whole.turns[1]?.conversation, whole.turns[0]?.conversation);
       }),
