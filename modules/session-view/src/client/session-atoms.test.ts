@@ -3,7 +3,7 @@ import type { UnsentDraft } from "@dm-bench/core/client";
 import { HostId, ImageId, SessionId, StoredImage } from "@dm-bench/core/shapes";
 import { Deferred, Effect, Layer } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { makeSessionAtoms } from "./session-atoms.ts";
 
@@ -39,6 +39,10 @@ describe("sending a Session's message", () => {
     const { cleared, kept, layer, sent } = windowReading();
     const atoms = makeSessionAtoms(Atom.runtime(layer))(session);
     const registry = AtomRegistry.make();
+    onTestFinished(() => {
+      registry.dispose();
+      Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
+    });
     registry.mount(atoms.send);
     registry.set(atoms.draft, "Typed meanwhile");
 
@@ -61,6 +65,5 @@ describe("sending a Session's message", () => {
       .toEqual([expect.objectContaining({ text: "Typed meanwhile", images: [image.id] })]);
     expect(cleared).toEqual([session.sessionId]);
     expect(registry.get(atoms.draft)).toBe("");
-    registry.dispose();
   });
 });

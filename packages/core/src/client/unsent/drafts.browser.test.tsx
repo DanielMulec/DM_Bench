@@ -66,6 +66,9 @@ const untilKeptIs = (draft: UnsentDraft) =>
 const untilRemovalsKept = (count: number) =>
   Effect.promise(() => expect.poll(removalsKept).toBe(count));
 
+const latestItem = "dm-bench/unsent-latest";
+const entriesItem = "dm-bench/unsent-journal";
+
 const readJournal = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Array(
@@ -78,7 +81,7 @@ const readJournal = Schema.decodeUnknownSync(
   ),
 );
 
-const journalText = () => localStorage.getItem("dm-bench/unsent-journal") ?? "[]";
+const journalText = () => localStorage.getItem(entriesItem) ?? "[]";
 const journalEntries = () => readJournal(journalText());
 const sessionsInJournal = () => journalEntries().map(({ ref }) => ref.sessionId);
 const additionsInJournal = () =>
@@ -138,11 +141,11 @@ const refuseJournal = () => {
   }
 };
 
-/** Has the browser storage refuse to tell how late the latest change was, and nothing else. */
-const refuseToTellLatest = () => {
+/** Has the browser storage refuse to read that item, and nothing else. */
+const refuseToRead = (item: string) => {
   const getItem = Storage.prototype.getItem;
   return vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
-    if (name === "dm-bench/unsent-latest") {
+    if (name === item) {
       throw new DOMException("The storage is turned off.", "SecurityError");
     }
     return getItem.call(this, name);
@@ -153,7 +156,7 @@ const refuseToTellLatest = () => {
 const refuseLatest = () => {
   const setItem = Storage.prototype.setItem;
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
-    if (name === "dm-bench/unsent-latest") {
+    if (name === latestItem) {
       throw new DOMException("The storage is full.", "QuotaExceededError");
     }
     setItem.call(this, name, value);
@@ -327,7 +330,7 @@ describe("what the Window keeps of unsent text", () => {
       yield* untilKept(sessions.map(() => "From the record"));
       yield* first.leave;
       localStorage.setItem(
-        "dm-bench/unsent-journal",
+        entriesItem,
         JSON.stringify([
           entry("newer", 5000),
           entry("older", 999),
@@ -609,16 +612,22 @@ describe("what the Window keeps of unsent text", () => {
       }),
   );
 
+  /** Types into the box, and waits until its write asked in vain for the latest time. */
+  const typeWhileLatestIsRefused = Effect.fnUntraced(function* (
+    drafts: UnsentDrafts["Service"],
+    text: string,
+  ) {
+    const reads = refuseToRead(latestItem);
+    drafts.keep(box, words(text));
+    yield* passWriteDelay;
+    yield* Effect.promise(() => expect.poll(() => reads.mock.calls.flat()).toContain(latestItem));
+  });
+
   it.effect("is not written while the latest time cannot be read, and is with a later change", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(10_000);
       const { drafts, leave } = yield* loadPage;
-      const reads = refuseToTellLatest();
-      drafts.keep(box, words("First"));
-      yield* passWriteDelay;
-      yield* Effect.promise(() =>
-        expect.poll(() => reads.mock.calls.flat()).toContain("dm-bench/unsent-latest"),
-      );
+      yield* typeWhileLatestIsRefused(drafts, "First");
       expect(yield* Effect.promise(textsKept)).toEqual([]);
       vi.restoreAllMocks();
 
@@ -634,12 +643,7 @@ describe("what the Window keeps of unsent text", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(10_000);
       const first = yield* loadPage;
-      const reads = refuseToTellLatest();
-      first.drafts.keep(box, words("Kept"));
-      yield* passWriteDelay;
-      yield* Effect.promise(() =>
-        expect.poll(() => reads.mock.calls.flat()).toContain("dm-bench/unsent-latest"),
-      );
+      yield* typeWhileLatestIsRefused(first.drafts, "Kept");
       yield* first.leave;
       vi.restoreAllMocks();
       yield* TestClock.setTime(1000);
@@ -650,6 +654,34 @@ describe("what the Window keeps of unsent text", () => {
       expect(yield* drafts.kept(box)).toEqual(words("Typed"));
       yield* leave;
     }),
+  );
+
+  it.effect.each([
+    { unread: "the latest time", item: latestItem },
+    { unread: "the journal", item: entriesItem },
+  ])(
+    "is newer than what was kept, also typed on a clock set back while $unread cannot be read",
+    ({ item }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(10_000);
+        const first = yield* loadPage;
+        first.drafts.keep(box, words("In the database"));
+        yield* passWriteDelay;
+        yield* untilKept(["In the database"]);
+        yield* first.leave;
+        yield* typeOnAPageThatReadsNothing("In the journal");
+        expect(journalEntries().map(({ draft }) => draft)).toEqual([words("In the journal")]);
+        yield* TestClock.setTime(1000);
+        const reads = refuseToRead(item);
+
+        yield* typeOnAPageThatReadsNothing("Typed");
+
+        expect(reads.mock.calls.flat()).toContain(item);
+        vi.restoreAllMocks();
+        const { drafts, leave } = yield* loadPage;
+        expect(yield* drafts.kept(box)).toEqual(words("Typed"));
+        yield* leave;
+      }),
   );
 
   it.effect("writes all of its changes or none", () =>
@@ -908,7 +940,6 @@ describe("what the Window keeps of unsent text", () => {
     }),
   );
 
-  /** A page that gave up reading what was kept, a text and an image, and can write again. */
   const pageThatGaveUpReading = Effect.gen(function* () {
     const first = yield* loadPage;
     first.drafts.keep(box, { text: "Kept", images: [image] });
@@ -967,6 +998,31 @@ describe("what the Window keeps of unsent text", () => {
       yield* second.leave;
       const { drafts, leave } = yield* loadPage;
       expect(yield* drafts.kept(box)).toEqual({ text: "Kept", images: [image] });
+      yield* leave;
+    }),
+  );
+
+  it.effect("does not come back when it was cleared before and after the read took too long", () =>
+    Effect.gen(function* () {
+      const first = yield* loadPage;
+      first.drafts.keep(box, words("Kept"));
+      yield* passWriteDelay;
+      yield* untilKept(["Kept"]);
+      yield* first.leave;
+      const release = yield* heldDatabase;
+      const second = yield* startPage;
+      second.drafts.clear(box);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* second.drafts.kept(box)).toEqual(nothingUnsent);
+
+      second.drafts.clear(box);
+
+      yield* second.leave;
+      yield* release;
+      yield* untilKept(["Kept"]);
+      const { drafts, leave } = yield* loadPage;
+      expect(yield* drafts.kept(box)).toEqual(nothingUnsent);
+      yield* untilKept([]);
       yield* leave;
     }),
   );

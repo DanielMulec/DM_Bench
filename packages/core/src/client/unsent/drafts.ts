@@ -56,7 +56,7 @@ export class UnsentDrafts extends Context.Service<
         }
       });
       const fromEarlierRuns = journal.ofEarlierRuns();
-      let lastAt = journal.latest() ?? 0;
+      let lastAt = journal.latest();
 
       const sessions = makeListedSessions();
       const drafts = new Map<string, DraftChange>();
