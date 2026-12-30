@@ -1,7 +1,7 @@
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
+import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import { Allow, SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -15,7 +15,7 @@ import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
-import { withoutTrust } from "./test-support/adapters.ts";
+import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
 import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -58,8 +58,17 @@ const throwawayDataFolder = Effect.gen(function* () {
   return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-warm-harness-test-" });
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
+const hostOn = (
+  dataFolder: string,
+  sdk: AgentSdk,
+  change: (module: HostModule) => HostModule = (module) => module,
+) =>
+  startHost({
+    dataFolder,
+    port: 0,
+    access,
+    modules: [change(withoutTrust(claudeCodeAdapter({ sdk })))],
+  });
 
 // The connection's pings and time limits run on real time, as they do in the Window.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
@@ -124,6 +133,28 @@ const startsNoted = (sdk: AgentSdk) => {
   };
   return { sdk: noted, resumed };
 };
+
+/**
+ * Holds each `StartTurn` between DM Bench, which noted it as handed over, and the Harness Adapter,
+ * which has not begun it, as Effect's run loop may, which lets other fibers run after any step once
+ * a fiber took 2,048 without a wait (`MaxOpsBeforeYield`): `held` is done once one is there, and it
+ * goes on when `goOn` is.
+ */
+const startsHeldOnTheirWay =
+  (held: Deferred.Deferred<void>, goOn: Deferred.Deferred<void>) =>
+  (module: HostModule): HostModule =>
+    withAdapter(module, (adapter) => ({
+      ...adapter,
+      runTurn: (start, inputs) =>
+        adapter.runTurn(
+          start,
+          Stream.tap(inputs, (input) =>
+            input._tag === "StartTurn"
+              ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(goOn))
+              : Effect.void,
+          ),
+        ),
+    }));
 
 describe("Claude Code's process between the Turns of a Session", () => {
   it.effect(
@@ -296,6 +327,44 @@ describe("Claude Code's process between the Turns of a Session", () => {
         const message = whole.items.find((item) => item.id === handed);
         assert.strictEqual(message?.turnId, whole.turns[1]?.id);
         assert.strictEqual(message?.rawId, handed);
+      }),
+  );
+
+  it.effect(
+    "a message on its way to the Harness Adapter as the query ends is answered once, by a new query that resumes the Harness Conversation",
+    () =>
+      Effect.gen(function* () {
+        const stops = yield* Deferred.make<void>();
+        const held = yield* Deferred.make<void>();
+        const goOn = yield* Deferred.make<void>();
+        const playback = replayRecording(secondTurn);
+        const stopping = stoppingAtTheNextMessage(playback, stops, false);
+        const host = yield* hostOn(
+          yield* throwawayDataFolder,
+          stopping.sdk,
+          startsHeldOnTheirWay(held, goOn),
+        );
+        const client = yield* connect(host);
+        const sessionId = yield* startSession(client);
+        yield* send(client, sessionId, first);
+        yield* playUntil(client, sessionId, turnsEnded(1));
+
+        const handed = yield* send(client, sessionId, second);
+        yield* Deferred.await(held);
+        yield* Deferred.succeed(stops, undefined);
+        for (let asked = 0; playback.queries().ended === 0 && asked < 1000; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        const queriesAtTheGate = playback.queries();
+        yield* Deferred.succeed(goOn, undefined);
+        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+
+        assert.deepStrictEqual(queriesAtTheGate, { started: 1, ended: 1 });
+        assert.strictEqual(playback.queries().started, 2);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        assert.deepStrictEqual(answersOf(whole), ["ok", "teapot"]);
+        const message = whole.items.find((item) => item.id === handed);
+        assert.strictEqual(message?.turnId, whole.turns[1]?.id);
       }),
   );
 

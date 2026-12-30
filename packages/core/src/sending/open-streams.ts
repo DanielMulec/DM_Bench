@@ -125,7 +125,8 @@ export const runStream = (
       const last = afters.at(-1);
       return last === undefined ? run.afterTheStreamBefore : Effect.asVoid(Fiber.await(last));
     });
-    const handedOver = Stream.fromEffectRepeat(Queue.take(stream.inputs)).pipe(
+    const interruptibleWaitForInput = Effect.interruptible(Queue.take(stream.inputs));
+    const handedOver = Stream.fromEffectRepeat(interruptibleWaitForInput).pipe(
       Stream.mapEffect((input): Effect.Effect<StreamInput> => {
         if (input._tag !== "StartTurn") {
           return Effect.succeed(input);

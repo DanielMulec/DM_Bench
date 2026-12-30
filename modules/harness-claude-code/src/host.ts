@@ -248,6 +248,7 @@ const reportsOf = (
                 return handName(input);
             }
           }),
+          Effect.uninterruptible,
           Effect.forkScoped,
         );
         const canUseTool = answerRequests(translation, waiting, (opened) => report([opened]));

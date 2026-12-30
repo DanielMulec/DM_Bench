@@ -191,6 +191,13 @@ export type StreamInput =
   | NameConversation;
 
 /**
+ * A Harness Adapter that stops taking them before its stream has ended takes them uninterruptibly:
+ * only the wait for the next one is then interrupted, and none is lost on its way, as a `StartTurn`
+ * would be that DM Bench holds for handed over and the adapter never saw (ADR 0025).
+ */
+type StreamInputs = Stream.Stream<StreamInput>;
+
+/**
  * The position the Harness Conversation has settled at, which the Host keeps: a Turn could go on
  * from it without being refused or redoing what a cut Turn left unanswered. A later Turn resumes the
  * conversation named here; another than the one resumed is a new one.
@@ -500,7 +507,7 @@ export interface HarnessAdapter {
    * Ending the stream stops all the Harness Adapter runs for it within a limited time; a stop ends
    * the running Turn as interrupted within a limited time, also before the Harness has started.
    */
-  readonly runTurn: (start: TurnStart, inputs: Stream.Stream<StreamInput>) => HarnessStream;
+  readonly runTurn: (start: TurnStart, inputs: StreamInputs) => HarnessStream;
   /**
    * Makes a title for a Session's first message; without it the Session keeps that message, cut
    * short. It runs beside the Turn, never sees its answer, keeps nothing such as a Harness
