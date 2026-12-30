@@ -1,7 +1,7 @@
 import { Clock, Deferred, Effect, Latch, Queue } from "effect";
 import type { Fiber } from "effect";
 
-import type { HarnessStream, NameAnswer, StreamInput } from "../harness-contract.ts";
+import type { HarnessStream, NameAnswer, StreamInput, TurnIdentity } from "../harness-contract.ts";
 import type { RequestAnswer, SessionItemId } from "../shapes.ts";
 import type { StartedTurn } from "../started-turn.ts";
 import type { FirstMessage, OwedMessage } from "./owed-message.ts";
@@ -10,6 +10,8 @@ import type { StreamTasks } from "./stream-tasks.ts";
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
 export interface StreamTurn {
   readonly started: StartedTurn;
+  /** Which Turn it is to the Harness Adapter, as a message sent into it says. */
+  readonly identity: TurnIdentity;
   /**
    * Whether the user's stop was handed to the Turn, after which neither it nor a Background Task's
    * subagent on its stream takes an answer.
@@ -106,6 +108,8 @@ export interface StreamState extends StreamTasks {
    * Turn, which can have ended since.
    */
   readonly unsettled: Map<SessionItemId, StreamTurn>;
+  /** The messages that the stop of its Turn took back from `given`, each saved as never read. */
+  takenBackAtTheStop: ReadonlyArray<HandedMessage>;
   /** Whether its Harness Adapter told that it ends, with a message the Harness never read. */
   endsUnread: boolean;
   /**
@@ -145,7 +149,6 @@ export interface OpenStream extends StreamState {
 export const turnRuns = ({ turn }: StreamState): boolean =>
   !turn.started.ended() && !turn.started.cutByHost();
 
-/** Whether the Turn on the stream takes what the Harness reports of the Turn that runs. */
 export const turnTakesReports = (stream: StreamState): boolean =>
   turnRuns(stream) && !stream.draining;
 
@@ -184,6 +187,7 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     parents: new Map(),
     answered: new Map(),
     unsettled: new Map(),
+    takenBackAtTheStop: [],
     endsUnread: false,
     draining: false,
     endNow: yield* Deferred.make<void>(),

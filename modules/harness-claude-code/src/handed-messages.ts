@@ -1,4 +1,4 @@
-import type { HarnessReport } from "@dm-bench/core/host";
+import type { HarnessReport, TurnIdentity } from "@dm-bench/core/host";
 import type { SessionItemId } from "@dm-bench/core/shapes";
 
 import type { SettingsOfNextTurn } from "./running-process.ts";
@@ -50,6 +50,7 @@ export class HandedMessages {
   readonly #prompt: Prompt;
   readonly #places = new Map<SessionItemId, number | null>();
   readonly #turnsBegunWith = new Map<SessionItemId, number>();
+  readonly #turnsOfItsOwn = new Map<string, number>();
   #first: SessionItemId;
   readonly #closedTurns = new Set<number>();
   #over = false;
@@ -83,6 +84,15 @@ export class HandedMessages {
     this.#places.set(id, null);
   }
 
+  /** Notes the Turn numbered `turn` where the reports tell that Claude Code began it by itself. */
+  noteItsOwnTurn(reports: ReadonlyArray<HarnessReport>, turn: number): void {
+    for (const report of reports) {
+      if (report._tag === "TurnStarted") {
+        this.#turnsOfItsOwn.set(report.turn, turn);
+      }
+    }
+  }
+
   sentInto(id: SessionItemId): void {
     this.#places.set(id, null);
   }
@@ -91,13 +101,13 @@ export class HandedMessages {
     this.#closedTurns.add(turn);
   }
 
-  /**
-   * Whether the Turn that started with the message `intoTurnOf` takes no message any more; without
-   * one, that of a Turn Claude Code began by itself, which is the one numbered `lastBegun`.
-   */
-  isClosedTo(intoTurnOf: SessionItemId | null, lastBegun: number): boolean {
-    const started = intoTurnOf === null ? undefined : this.#turnsBegunWith.get(intoTurnOf);
-    return this.#closedTurns.has(started ?? lastBegun);
+  /** Whether the Turn takes no message any more, as one that the stream never ran does not either. */
+  isClosed(turn: TurnIdentity): boolean {
+    const number =
+      turn._tag === "User"
+        ? this.#turnsBegunWith.get(turn.message)
+        : this.#turnsOfItsOwn.get(turn.turn);
+    return number === undefined || this.#closedTurns.has(number);
   }
 
   /** Hands a message in with `handIn`, which gives its place, unless it was taken back meanwhile. */

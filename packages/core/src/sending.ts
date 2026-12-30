@@ -285,7 +285,7 @@ export class Sending extends Context.Service<
           last.sentInto = [...last.sentInto, owed];
           yield* Queue.offer(stream.inputs, {
             _tag: "SendMessage",
-            intoTurnOf: last.first?.owed.message.id ?? null,
+            intoTurn: last.identity,
             message: owed.message,
           });
           yield* handOverNext(state, message.sessionId, owed);

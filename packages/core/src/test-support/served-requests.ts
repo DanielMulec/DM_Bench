@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import { Context, Deferred, Effect, Layer, Option, Queue, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Queue, Scheduler, Stream } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcMessage } from "effect/rpc";
 
@@ -36,7 +36,14 @@ interface Holding {
   /** Holds each hand-over once its first mark is saved; null for none. */
   nextMark: Held | null;
   /** Runs as a stop has the permit of `taking`, before anything else is done under it. */
-  stopCarriedOut: () => void;
+  stopCarriedOut: Effect.Effect<unknown>;
+  /** Runs once a stop is carried out and has given the permit back, before its answer. */
+  stopDone: Effect.Effect<unknown>;
+  /**
+   * The requests that, with the streams they open, let every other fiber go ahead at each step, as
+   * Effect lets them at any one: steps that are to be one then show where they are not.
+   */
+  yielding: "SendMessage" | "StopTurn" | null;
 }
 
 /**
@@ -47,7 +54,9 @@ export const servedRequests = Effect.fnUntraced(function* (module: HostModule, d
   const answersHeld = new Map<string, Held>();
   const holding: Holding = {
     nextMark: null,
-    stopCarriedOut: () => undefined,
+    stopCarriedOut: Effect.void,
+    stopDone: Effect.void,
+    yielding: null,
   };
   const stopTaken = yield* Deferred.make<void>();
   const out = new Array<Answered>();
@@ -90,19 +99,24 @@ export const servedRequests = Effect.fnUntraced(function* (module: HostModule, d
   const receipts = (service: Receipts["Service"]): Receipts["Service"] => ({
     once: (asked, carryOut) =>
       service.once(asked, (keep, holdId) =>
-        Effect.andThen(
-          asked.kind.name === "StopTurn" ? Deferred.succeed(stopTaken, undefined) : Effect.void,
-          carryOut(
-            asked.kind.name === "StopTurn"
-              ? (...kept) =>
+        Effect.suspend(() => {
+          const { name } = asked.kind;
+          const carriedOut =
+            name === "StopTurn"
+              ? Deferred.succeed(stopTaken, undefined).pipe(
                   Effect.andThen(
-                    Effect.sync(() => holding.stopCarriedOut()),
-                    keep(...kept),
-                  )
-              : keep,
-            holdId,
-          ),
-        ),
+                    carryOut(
+                      (...kept) => Effect.andThen(holding.stopCarriedOut, keep(...kept)),
+                      holdId,
+                    ),
+                  ),
+                  Effect.tap(() => holding.stopDone),
+                )
+              : carryOut(keep, holdId);
+          return name === holding.yielding
+            ? Effect.provideService(carriedOut, Scheduler.MaxOpsBeforeYield, 1)
+            : carriedOut;
+        }),
       ),
   });
   const adapter =

@@ -28,8 +28,8 @@ const keptBackOrFailed = (
   message: string,
   firstUnread: boolean,
 ): Stream.Stream<HarnessReport> => {
-  const keptBack = translation.keptBackEnd(firstUnread);
-  return keptBack.length > 0 ? Stream.fromIterable(keptBack) : failedTurn(message);
+  const keptBack = translation.keptBackEnd();
+  return firstUnread && keptBack.length > 0 ? Stream.fromIterable(keptBack) : failedTurn(message);
 };
 
 const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<HarnessReport> =>
@@ -322,15 +322,9 @@ export const claudeCodeTurn = (
     ),
     Stream.merge(controls.beside, { haltStrategy: "left" }),
     Stream.concat(
-      Stream.suspend(() => {
-        const firstUnread = controls.firstUnread();
-        return Stream.fromIterableEffect(
-          Effect.map(controls.queryOver, (reports) => [
-            ...reports,
-            ...translation.queryEnded(firstUnread),
-          ]),
-        );
-      }),
+      Stream.fromIterableEffect(
+        Effect.map(controls.queryOver, (reports) => [...reports, ...translation.queryEnded()]),
+      ),
     ),
   );
 };

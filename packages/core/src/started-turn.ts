@@ -113,8 +113,8 @@ export interface StartedTurn {
    */
   readonly handing: (message: SessionItemId) => Effect.Effect<boolean>;
   /**
-   * Saves that the Harness never read a message, also after the Turn's end, which it leaves as it
-   * is. Where it was the last to hold a completed end up, the Turn ends, unless its stream ends
+   * Saves that the Harness never read a message, unless that is known, also after the Turn's end,
+   * which stays. Where none holds a completed end up any more, the Turn ends, unless its stream ends
    * with it: that stream's own end then decides, which can be a failure (`afterTheHarness`).
    */
   readonly neverRead: (message: SessionItemId, streamEnds: boolean) => Effect.Effect<void>;

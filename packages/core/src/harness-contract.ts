@@ -130,17 +130,22 @@ interface AnswerRequest {
 }
 
 /**
+ * One Turn of a stream, told from every other on it: one the user started by the message it started
+ * with, one the Harness started by the id its Harness Adapter gave it (`TurnStarted`).
+ */
+export type TurnIdentity =
+  | { readonly _tag: "User"; readonly message: SessionItemId }
+  | { readonly _tag: "Harness"; readonly turn: string };
+
+/**
  * A further message while the Turn runs, saved open as a Session Item of the Turn, handed over
  * once and only with the Capability. The Harness Adapter hands it on with no priority of its own,
  * also just after the Harness reported its end, and reports it taken once the Harness took it.
  */
 interface SendMessage {
   readonly _tag: "SendMessage";
-  /**
-   * The message that the Turn it is sent into started with, or null for a Turn the Harness started:
-   * a Turn that failed or was interrupted meanwhile takes it no more, whatever runs by then.
-   */
-  readonly intoTurnOf: SessionItemId | null;
+  /** A Turn that failed or was interrupted meanwhile takes it no more, whatever runs by then. */
+  readonly intoTurn: TurnIdentity;
   readonly message: TurnMessage;
 }
 
@@ -306,6 +311,8 @@ interface StreamHeld {
  */
 interface TurnStarted {
   readonly _tag: "TurnStarted";
+  /** The Harness Adapter's own id of the Turn, given to no other Turn on the stream. */
+  readonly turn: string;
   readonly task: SessionItemId | null;
 }
 

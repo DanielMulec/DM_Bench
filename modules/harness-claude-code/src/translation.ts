@@ -3,6 +3,7 @@ import type { HarnessReport, ItemReported } from "@dm-bench/core/host";
 import { Compaction, SessionItemId, TodoList } from "@dm-bench/core/shapes";
 import type { RequestAnswer, Todo } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
+import { randomUUID } from "node:crypto";
 
 import { ResumePosition } from "./resume-position.ts";
 import type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
@@ -142,14 +143,13 @@ export class Translation {
   /**
    * The reports once Claude Code's query has ended: the stream is no longer held, and a Turn that
    * has not ended ends as interrupted where the user stopped it, or with its end kept back.
-   * `firstUnread` tells whether Claude Code never read the message the Turn starts with.
    */
-  queryEnded(firstUnread: boolean): ReadonlyArray<HarnessReport> {
+  queryEnded(): ReadonlyArray<HarnessReport> {
     return [
       ...this.tasks.release(),
       ...(this.#stopped && this.#turn !== null
         ? this.givenUp(this.#turnsBegun)
-        : this.keptBackEnd(firstUnread)),
+        : this.keptBackEnd()),
     ];
   }
 
@@ -243,7 +243,7 @@ export class Translation {
   #harnessTurnBegan(): ReadonlyArray<HarnessReport> {
     const task = this.tasks.opener();
     this.#openedBy = task;
-    return [{ _tag: "TurnStarted", task }, ...this.#beginTurn("harness")];
+    return [{ _tag: "TurnStarted", turn: randomUUID(), task }, ...this.#beginTurn("harness")];
   }
 
   // Claude Code's result of a Turn it started for a task's notice names that task's run
@@ -506,10 +506,10 @@ export class Translation {
 
   /**
    * The failed end kept back, once no other can follow it: nothing where there is none, or where
-   * Claude Code read the message the Turn starts with, or the user stopped the Turn, since.
+   * Claude Code took the message the Turn starts with, or the user stopped the Turn, since.
    */
-  keptBackEnd(firstUnread: boolean): ReadonlyArray<TurnEnd> {
+  keptBackEnd(): ReadonlyArray<TurnEnd> {
     const end = this.#keptBack;
-    return end === null || this.#stopped || !firstUnread ? [] : [this.#ended(end)];
+    return end === null || this.#stopped || !this.#untaken.firstIsUntaken ? [] : [this.#ended(end)];
   }
 }

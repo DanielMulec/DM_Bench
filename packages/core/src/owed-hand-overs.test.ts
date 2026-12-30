@@ -212,6 +212,40 @@ describe("a sent message and the hand-over the Host owes it", () => {
   );
 
   it.effect(
+    "a message that was to start a Turn on an open stream, whose Harness Adapter asks for it only after the Host's stop began, is handed to nothing, and the Turn is cut off",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, run } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, stallsThenReads);
+        yield* untilEnded(client, sessionId, 1);
+        const sent = yield* send(client, sessionId, "Hello again.");
+        yield* untilSeen(client, () => knownOf(dataFolder, sent) === "possibly handed over");
+
+        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+        for (
+          let step = 0;
+          knownOf(dataFolder, sent) !== "never handed over" && step < 1000;
+          step += 1
+        ) {
+          yield* Effect.yieldNow;
+        }
+        yield* fixture.openTheGate;
+        while (stopping.pollUnsafe() === undefined) {
+          yield* TestClock.adjust("100 millis");
+        }
+        const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(again, sessionId);
+
+        assert.deepStrictEqual(fixture.seen.inputs, []);
+        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
+        assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped"]);
+      }),
+  );
+
+  it.effect(
     "stays owed after its first mark until the Harness Adapter has the message, and is owed anew where it goes to a new stream",
     () =>
       Effect.gen(function* () {
@@ -358,24 +392,30 @@ describe("a completed end held up on a stream that then never read the Turn's fi
 });
 
 describe("a stream that failed with a Turn's first message never read, and has not ended yet", () => {
+  /** Such a stream, with a Background Task open on it and an earlier message in doubt. */
+  const draining = Effect.fnUntraced(function* () {
+    const fixture = warmAdapterFixture();
+    fixture.holdTheStop();
+    const dataFolder = yield* throwawayDataFolder;
+    const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+    const sessionId = yield* newSession(client);
+    yield* send(client, sessionId, startsATask);
+    yield* untilEnded(client, sessionId, 1);
+    yield* send(client, sessionId, worksOn);
+    const earlier = yield* send(client, sessionId, takenInSilence);
+    yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+    yield* Queue.offer(fixture.control, ended("failed", itsWords));
+    yield* untilEnded(client, sessionId, 2);
+    const sent = yield* send(client, sessionId, breaksAndGoesOn);
+    yield* untilSeen(client, () => endsReported(fixture) === 3);
+    return { client, dataFolder, earlier, fixture, sent, sessionId };
+  });
+
   it.effect(
     "still tells what became of an earlier message and how a Background Task closed, but takes no message and says nothing in the Turn, and only then does a new stream take the message and those sent after it",
     () =>
       Effect.gen(function* () {
-        const fixture = warmAdapterFixture();
-        const dataFolder = yield* throwawayDataFolder;
-        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-        const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, startsATask);
-        yield* untilEnded(client, sessionId, 1);
-        yield* send(client, sessionId, worksOn);
-        const earlier = yield* send(client, sessionId, takenInSilence);
-        yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
-        yield* Queue.offer(fixture.control, ended("failed", itsWords));
-        yield* untilEnded(client, sessionId, 2);
-
-        const sent = yield* send(client, sessionId, breaksAndGoesOn);
-        yield* untilSeen(client, () => endsReported(fixture) === 3);
+        const { client, dataFolder, earlier, fixture, sent, sessionId } = yield* draining();
         const itsOwnTask = newMessageId();
         yield* Queue.offerAll(fixture.control, [
           "startsATurn",
@@ -408,6 +448,30 @@ describe("a stream that failed with a Turn's first message never read, and has n
         assert.deepStrictEqual(answersIn(whole), [breaksAndGoesOn]);
         assert.isFalse(whole.items.some(({ id }) => id === itsOwnTask));
         assert.deepStrictEqual(handedTexts(fixture), [startsATask, breaksAndGoesOn]);
+      }),
+  );
+
+  it.effect(
+    "still tells of an earlier message once the user stopped the Turn, also behind the end of a Turn of the Harness's own: only as the stream ends is the Turn interrupted, and no new stream takes it",
+    () =>
+      Effect.gen(function* () {
+        const { client, dataFolder, earlier, fixture, sent, sessionId } = yield* draining();
+
+        yield* client.StopTurn({ sessionId });
+        yield* untilSeen(client, () => fixture.seen.inputs.at(-1) === "StopTurn");
+        yield* Queue.offerAll(fixture.control, ["startsATurn", "endsItsTurn", taken(earlier)]);
+        yield* untilSeen(client, () => knownOf(dataFolder, earlier) === "confirmed");
+        const beforeItsEnd = yield* wholeOf(client, sessionId);
+        yield* Queue.offer(fixture.control, "ends");
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* untilSeen(client, () => fixture.seen.open === 0);
+
+        assert.deepStrictEqual(endsOf(beforeItsEnd), ["completed", "failed", null]);
+        assert.strictEqual(closingOf(beforeItsEnd, earlier), "completed");
+        assert.deepStrictEqual(endsOf(whole), ["completed", "failed", "interrupted"]);
+        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
+        assert.strictEqual(closingOf(whole, taskId), "interrupted");
+        assert.deepStrictEqual(handedTexts(fixture), [startsATask]);
       }),
   );
 });

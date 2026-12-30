@@ -189,7 +189,7 @@ const taskingHarness = Effect.fnUntraced(function* (
         return input.message.text === overtaken
           ? {
               reports: [
-                { _tag: "TurnStarted", task: null },
+                { _tag: "TurnStarted", turn: randomUUID(), task: null },
                 answer("A Turn of the stand-in's own."),
                 completed,
                 taken(input.message),
@@ -217,7 +217,7 @@ const taskingHarness = Effect.fnUntraced(function* (
             ...(lateAfterTheStop
               ? [
                   taskReported(task, "completed"),
-                  { _tag: "TurnStarted", task } satisfies HarnessReport,
+                  { _tag: "TurnStarted", turn: randomUUID(), task } satisfies HarnessReport,
                   answer("Late work."),
                   completed,
                 ]
@@ -256,7 +256,7 @@ const taskingHarness = Effect.fnUntraced(function* (
       : {
           reports: [
             taskReported(task, "completed"),
-            { _tag: "TurnStarted", task },
+            { _tag: "TurnStarted", turn: randomUUID(), task },
             answer("The command finished."),
           ],
           ends: false,

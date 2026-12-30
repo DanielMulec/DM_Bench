@@ -3,7 +3,7 @@ import { Deferred, Effect, Option, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
 import { AgentSdkFailed } from "../agent-sdk.ts";
-import type { ClaudeMissing } from "../agent-sdk.ts";
+import type { ClaudeMissing, QueryParams } from "../agent-sdk.ts";
 import type { AgentSdk } from "../host.ts";
 import { isMessage } from "../replay/format.ts";
 import type { Played } from "../replay/recorded.ts";
@@ -137,6 +137,25 @@ export const endingUnread = (
   return { sdk: ending, started };
 };
 
+const readingInto = (read: Array<unknown>, { prompt: messages }: Pick<QueryParams, "prompt">) => {
+  const prompt = messages[Symbol.asyncIterator]();
+  return Effect.map(
+    Effect.promise(() => prompt.next()),
+    (next) => {
+      if (next.done === true) {
+        return Option.none<string>();
+      }
+      read.push(next.value.message.content);
+      return Option.some(next.value.uuid ?? "");
+    },
+  );
+};
+
+const idOrBlank = Option.getOrElse(() => "");
+
+const readingToTheEnd = (readNext: ReturnType<typeof readingInto>) =>
+  Stream.fromEffectRepeat(readNext).pipe(Stream.takeWhile(Option.isSome), Stream.drain);
+
 /**
  * Claude Code that reads the first message of its prompt and no more, until `goesOn` or an interrupt:
  * it then delivers what `says` gives for that message, `saidAll` done as the last of it is taken, and
@@ -155,21 +174,11 @@ export const readingOneMessage = (
     ...sdk,
     query: (params) =>
       Effect.map(sdk.query(params), (running) => {
-        const prompt = params.prompt[Symbol.asyncIterator]();
-        const readNext = Effect.map(
-          Effect.promise(() => prompt.next()),
-          (next) => {
-            if (next.done === true) {
-              return Option.none<string>();
-            }
-            read.push(next.value.message.content);
-            return Option.some(next.value.uuid ?? "");
-          },
-        );
+        const readNext = readingInto(read, params);
         const saidOfTheFirst = readNext.pipe(
           Effect.tap(() => Deferred.await(goesOn)),
           Effect.map((id) => {
-            said = says(Option.getOrElse(id, () => ""));
+            said = says(idOrBlank(id));
             return said;
           }),
         );
@@ -182,10 +191,7 @@ export const readingOneMessage = (
             ),
             Stream.concat(
               breaksWith === undefined
-                ? Stream.fromEffectRepeat(readNext).pipe(
-                    Stream.takeWhile(Option.isSome),
-                    Stream.drain,
-                  )
+                ? readingToTheEnd(readNext)
                 : Stream.fail(new AgentSdkFailed({ message: breaksWith })),
             ),
           ),
@@ -204,44 +210,77 @@ export const readingOneMessage = (
 /**
  * Claude Code that completes the first message of its prompt, gives a failed result tied to nothing
  * and lists the command `listed` at `fails`, reads the next message at `readsOn` and then breaks in
- * `words`, with no word of that message. `read` holds the texts it read.
+ * `words`, or ends without them, with no word of that message. `read` holds the texts it read.
  */
-export const breakingOnTheNextMessage = (sdk: AgentSdk, listed: string, words: string) => {
+export const endingOnTheNextMessage = (sdk: AgentSdk, listed: string, words?: string) => {
   const [fails, readsOn] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
   const read = new Array<unknown>();
-  const breaking: AgentSdk = {
+  const ending: AgentSdk = {
     ...sdk,
     query: (params) =>
       Effect.map(sdk.query(params), (running) => {
-        const prompt = params.prompt[Symbol.asyncIterator]();
-        const readNext = Effect.map(
-          Effect.promise(() => prompt.next()),
-          (next) => {
-            if (next.done !== true) {
-              read.push(next.value.message.content);
-            }
-            return next.done === true ? "" : (next.value.uuid ?? "");
-          },
-        );
+        const readNext = readingInto(read, params);
         return {
           ...running,
           messages: Stream.fromEffect(
-            Effect.map(readNext, (id) => resultThat("completed", [id])),
+            Effect.map(readNext, (id) => resultThat("completed", [idOrBlank(id)])),
           ).pipe(
             Stream.concat(Stream.fromEffectDrain(Deferred.await(fails))),
             Stream.concat(Stream.make(resultThat("failed"), commandsNamed(listed))),
             Stream.concat(Stream.fromEffectDrain(Deferred.await(readsOn))),
             Stream.concat(Stream.fromEffectDrain(readNext)),
-            Stream.concat(Stream.fail(new AgentSdkFailed({ message: words }))),
+            Stream.concat(
+              words === undefined
+                ? Stream.empty
+                : Stream.fail(new AgentSdkFailed({ message: words })),
+            ),
           ),
         };
       }),
   };
   return {
-    sdk: breaking,
+    sdk: ending,
     read,
     fails: Deferred.succeed(fails, undefined),
     readsOn: Deferred.succeed(readsOn, undefined),
+  };
+};
+
+/**
+ * Claude Code that completes the first message of its prompt and begins a Turn of its own with `init`;
+ * at `fails` that Turn fails and it begins another, `begunAgain` done as it does, and it reads on,
+ * delivering nothing more. `read` holds the texts it read.
+ */
+export const beginningTwoTurnsOfItsOwn = (sdk: AgentSdk, init: SDKMessage) => {
+  const [fails, begunAgain] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+  const read = new Array<unknown>();
+  const beginning: AgentSdk = {
+    ...sdk,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => {
+        const readNext = readingInto(read, params);
+        const first = Effect.map(readNext, (id) => [
+          resultThat("completed", [idOrBlank(id)]),
+          init,
+        ]);
+        return {
+          ...running,
+          messages: Stream.fromIterableEffect(first).pipe(
+            Stream.concat(Stream.fromEffectDrain(Deferred.await(fails))),
+            Stream.concat(Stream.make(resultThat("failed"))),
+            Stream.concat(
+              Stream.fromEffect(Effect.as(Deferred.succeed(begunAgain, undefined), init)),
+            ),
+            Stream.concat(readingToTheEnd(readNext)),
+          ),
+        };
+      }),
+  };
+  return {
+    sdk: beginning,
+    read,
+    fails: Deferred.succeed(fails, undefined),
+    begunAgain: Deferred.await(begunAgain),
   };
 };
 

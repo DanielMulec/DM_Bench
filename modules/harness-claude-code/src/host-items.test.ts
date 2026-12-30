@@ -20,6 +20,7 @@ import {
   replayRecording,
 } from "./recordings.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { noting, untilStill } from "./test-support/next-message.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -207,9 +208,8 @@ describe("Session Items of the Claude Code Harness Adapter", () => {
     "a tool call that runs when the user stops the Turn closes as interrupted, though Claude Code answers it with an error result",
     () =>
       Effect.gen(function* () {
-        const client = yield* connect(
-          yield* hostOn(yield* throwawayDataFolder, replayRecording(messageNotTaken)),
-        );
+        const played = noting(messageNotTaken);
+        const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));
         const [first = "", second = ""] = recordedMessages(messageNotTaken);
         const sessionId = yield* startSession(client, messageNotTaken);
         const follower = yield* follow(client, sessionId);
@@ -217,6 +217,7 @@ describe("Session Items of the Claude Code Harness Adapter", () => {
         yield* playToTheEnd(client, sessionId, follower, { until: toolRunning });
         // The recording took a second message while the tool ran, before the stop.
         yield* send(client, sessionId, second);
+        yield* untilStill(client, sessionId, () => played.handedIn.length === 2);
 
         yield* client.StopTurn({ sessionId });
         yield* playToTheEnd(client, sessionId, follower);

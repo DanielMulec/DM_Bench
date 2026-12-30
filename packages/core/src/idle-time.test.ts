@@ -159,6 +159,7 @@ const countedTurn = () => {
   };
   const turn: StreamTurn = {
     started,
+    identity: { _tag: "Harness", turn: randomUUID() },
     stopping: false,
     stopAsked: Deferred.makeUnsafe<void>(),
     untakenStart: null,

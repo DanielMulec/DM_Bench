@@ -336,7 +336,7 @@ const stepControlled = (happened: Controlled): Step => {
     case "stopEnds":
       return { reports: [ended("interrupted")], ends: false };
     case "startsATurn":
-      return { reports: [{ _tag: "TurnStarted", task: null }], ends: false };
+      return { reports: [{ _tag: "TurnStarted", turn: randomUUID(), task: null }], ends: false };
     case "endsItsTurn":
       return { reports: [ended("completed")], ends: false };
     case "ends":

@@ -72,15 +72,21 @@ const notTakenYet = (stream: StreamState): Effect.Effect<ReadonlyArray<HandedMes
     });
   });
 
-const neverTaken = ({ owed, turn }: HandedMessage) => turn.started.neverRead(owed.message.id, true);
-
 /**
- * Takes the messages back that the Harness Adapter was given and has not taken, as never read, for a
- * Turn that ends other than completed or a stream that ends. Run under the permit of `taking`.
+ * Takes the messages back that the Harness Adapter was given and has not taken, and saves each as
+ * never read: at a stop, at an end of the Turn other than completed and at the stream's end. A
+ * completed end held up for one stays held up. Run under the permit of `taking`.
  */
-export const takeBackNotTaken = (stream: StreamState): Effect.Effect<void> =>
-  Effect.uninterruptible(
-    Effect.flatMap(notTakenYet(stream), Effect.forEach(neverTaken, { discard: true })),
+export const takeBackNotTaken = (
+  stream: StreamState,
+): Effect.Effect<ReadonlyArray<HandedMessage>> =>
+  notTakenYet(stream).pipe(
+    Effect.tap(
+      Effect.forEach(({ owed, turn }) => turn.started.neverRead(owed.message.id, true), {
+        discard: true,
+      }),
+    ),
+    Effect.uninterruptible,
   );
 
 /** What giving a stream's Harness Adapter its inputs takes of the stream's run. */
@@ -95,8 +101,8 @@ interface Giving {
 
 /**
  * Gives the stream's Harness Adapter its inputs, in the order they were handed to the stream, the
- * first Snapshot of a Turn captured before the message that starts it. A stop takes a message back
- * that the adapter has not taken by then.
+ * first Snapshot of a Turn captured before the message that starts it. What the stop took back
+ * (`stopOnce`) is followed up as the stop comes to its place among them.
  */
 export const givingTheInputs = (
   stream: StreamState,
@@ -106,6 +112,7 @@ export const givingTheInputs = (
   const noMoreInputs = Effect.never;
   const give = (input: StreamInput, handed: HandedMessage | null) =>
     Queue.offer(stream.given, { input, handed });
+  const giveNoMessage = (input: StreamInput) => Effect.asVoid(whileTaking(give(input, null)));
   const gives = (turn: StreamTurn, owed: OwedMessage, input: StreamInput) =>
     Effect.map(handsOver(turn, owed, give(input, { owed, turn })), Option.isSome);
   const starts = Effect.fnUntraced(function* (
@@ -125,25 +132,22 @@ export const givingTheInputs = (
       given || stream.draining ? Effect.void : declined.sentInto(turn, owed),
     );
   const stops = Effect.fnUntraced(function* (turn: StreamTurn, input: StreamInput) {
-    const back = yield* whileTaking(notTakenYet(stream));
+    const back = yield* whileTaking(Effect.sync(() => stream.takenBackAtTheStop));
     if (back.some(({ owed }) => owed === turn.first?.owed)) {
-      yield* Effect.forEach(back, neverTaken, { discard: true });
       yield* declined.start(turn);
       return true;
     }
     yield* Effect.forEach(back, (handed) => declined.sentInto(handed.turn, handed.owed), {
       discard: true,
     });
-    yield* give(input, null);
+    yield* giveNoMessage(input);
     return false;
   }, Effect.uninterruptible);
   const giveUnlessDeclined = (input: StreamInput): Effect.Effect<void> => {
     const { turn } = stream;
     switch (input._tag) {
       case "StartTurn":
-        return turn.first === null
-          ? Effect.asVoid(give(input, null))
-          : starts(turn, turn.first.owed, input);
+        return turn.first === null ? giveNoMessage(input) : starts(turn, turn.first.owed, input);
       case "SendMessage": {
         const owed = turn.sentInto.find(({ message }) => message.id === input.message.id);
         return owed === undefined ? Effect.void : sendsInto(turn, owed, input);
@@ -153,18 +157,21 @@ export const givingTheInputs = (
           unstarted ? noMoreInputs : Effect.void,
         );
       default:
-        return Effect.asVoid(give(input, null));
+        return giveNoMessage(input);
     }
   };
   return Effect.forever(Effect.flatMap(Queue.take(stream.inputs), giveUnlessDeclined));
 };
 
 /**
- * The inputs given to the stream's Harness Adapter, as it takes them: one at a time, so that what it
- * has not taken yet can be taken back. The list of owed work goes on past a message once the adapter
- * asks for the next input, and so has it.
+ * The inputs given to the stream's Harness Adapter, as it takes them: one at a time, each under the
+ * permit of `taking`, which `whileTaking` holds, so that a stop takes back the others. The list of
+ * owed work goes on past a message once the adapter asks for the next input, and so has it.
  */
-export const inputsTaken = (stream: StreamState): Stream.Stream<StreamInput> => {
+export const inputsTaken = (
+  stream: StreamState,
+  whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>,
+): Stream.Stream<StreamInput> => {
   let takenLast: OwedMessage | null = null;
   const adapterHasIt = Effect.sync(() => {
     if (takenLast !== null) {
@@ -185,7 +192,7 @@ export const inputsTaken = (stream: StreamState): Stream.Stream<StreamInput> => 
   return Stream.fromIterableEffectRepeat(
     Effect.andThen(
       Effect.interruptible(Effect.andThen(adapterHasIt, Queue.peek(stream.given))),
-      takeNext,
+      whileTaking(takeNext),
     ),
   ).pipe(Stream.ensuring(adapterHasIt));
 };

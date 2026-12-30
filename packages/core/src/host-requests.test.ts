@@ -12,6 +12,7 @@ import { held, servedRequests, until } from "./test-support/served-requests.ts";
 import {
   breaksAndGoesOn,
   neverReadAtFirst,
+  stallsThenReads,
   startsATask,
   taskId,
   throwawayDataFolder,
@@ -213,12 +214,13 @@ describe("a message sent into a Turn whose first message is never read, its answ
 
 describe("a stop that comes as a message is handed to an open stream", () => {
   it.effect(
-    "and waits from its first mark on finds it with the Harness Adapter, which gets the message and then the stop, each once",
+    "and waits from its first mark on takes the message back, which the Harness Adapter was given in one step with the mark and had not taken: it gets neither",
     () =>
       Effect.gen(function* () {
         const { ask, dataFolder, fixture, holding, send, session, stopTaken } =
           yield* servedOnTheStandIn;
         const sessionId = yield* session;
+        holding.yielding = "SendMessage";
         yield* send(0, "1", { sessionId, itemId: newMessageId(), text: "Hello." });
         yield* until(() => endsIn(dataFolder)[0] === "completed");
         const mark = held();
@@ -228,20 +230,85 @@ describe("a stop that comes as a message is handed to an open stream", () => {
         yield* send(0, "2", { sessionId, itemId, text: worksOn });
         yield* mark.reached;
         const marked = [knownOf(dataFolder, itemId), [...fixture.seen.inputs]];
-        const atTheStop = new Array<ReadonlyArray<string>>();
-        holding.stopCarriedOut = () => {
-          atTheStop.push([...fixture.seen.inputs]);
-        };
         yield* ask(1, "3", "StopTurn", { requestId: newRequestId(), sessionId });
         yield* stopTaken;
         yield* mark.letGo;
         yield* until(() => endsIn(dataFolder)[1] === "interrupted");
+        yield* until(() => fixture.seen.open === 0);
 
         assert.deepStrictEqual(marked, ["possibly handed over", []]);
-        assert.deepStrictEqual(atTheStop, [[`StartTurn ${worksOn}`]]);
-        assert.deepStrictEqual(fixture.seen.inputs, [`StartTurn ${worksOn}`, "StopTurn"]);
-        assert.strictEqual(knownOf(dataFolder, itemId), "confirmed");
+        assert.deepStrictEqual(fixture.seen.inputs, []);
+        assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
         assert.strictEqual(fixture.starts.length, 1);
       }),
   );
+
+  it.effect(
+    "takes it back before the stream goes on to the stop, also where the stream goes ahead at each step of the stop: the Harness Adapter, which asks for its inputs only then, gets none",
+    () =>
+      Effect.gen(function* () {
+        const { ask, dataFolder, fixture, holding, send, session } = yield* servedOnTheStandIn;
+        const sessionId = yield* session;
+        const itemId = newMessageId();
+        yield* send(0, "1", { sessionId, itemId: newMessageId(), text: stallsThenReads });
+        yield* until(() => endsIn(dataFolder)[0] === "completed");
+        yield* send(0, "2", { sessionId, itemId, text: worksOn });
+        yield* until(() => knownOf(dataFolder, itemId) === "possibly handed over");
+
+        holding.yielding = "StopTurn";
+        holding.stopDone = fixture.openTheGate;
+        yield* ask(1, "3", "StopTurn", { requestId: newRequestId(), sessionId });
+        yield* until(() => endsIn(dataFolder)[1] === "interrupted");
+        yield* until(() => fixture.seen.open === 0);
+
+        assert.deepStrictEqual(fixture.seen.inputs, []);
+        assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
+      }),
+  );
+
+  for (const [when, whileTheStopHasThePermit] of [
+    ["while the stop is carried out", true],
+    ["right after the stop, before the stream comes to it", false],
+  ] as const) {
+    it.effect(
+      `takes it back from a Harness Adapter that first asks for it ${when}, with the answer to a message sent into the Turn still held: it gets nothing, and the Turn is interrupted`,
+      () =>
+        Effect.gen(function* () {
+          const { ask, dataFolder, fixture, holdAnswer, holding, send, session } =
+            yield* servedOnTheStandIn;
+          const sessionId = yield* session;
+          const [first, further] = [newMessageId(), newMessageId()];
+          const [answer, stop] = [holdAnswer("3"), held()];
+          yield* send(0, "1", { sessionId, itemId: newMessageId(), text: stallsThenReads });
+          yield* until(() => endsIn(dataFolder)[0] === "completed");
+          yield* send(0, "2", { sessionId, itemId: first, text: worksOn });
+          yield* until(() => knownOf(dataFolder, first) === "possibly handed over");
+          yield* send(0, "3", { sessionId, itemId: further, text: "And this." });
+          yield* answer.reached;
+
+          if (whileTheStopHasThePermit) {
+            holding.stopCarriedOut = stop.pass;
+          } else {
+            holding.stopDone = fixture.openTheGate;
+          }
+          yield* ask(1, "4", "StopTurn", { requestId: newRequestId(), sessionId });
+          if (whileTheStopHasThePermit) {
+            yield* stop.reached;
+            yield* fixture.openTheGate;
+            yield* Effect.yieldNow.pipe(Effect.repeat({ times: 100 }));
+            yield* stop.letGo;
+          }
+          yield* until(() => endsIn(dataFolder)[1] === "interrupted");
+          yield* until(() => fixture.seen.open === 0);
+          yield* answer.letGo;
+
+          assert.deepStrictEqual(fixture.seen.inputs, []);
+          assert.deepStrictEqual(
+            [first, further].map((id) => knownOf(dataFolder, id)),
+            ["never handed over", "never handed over"],
+          );
+          assert.strictEqual(fixture.starts.length, 1);
+        }),
+    );
+  }
 });

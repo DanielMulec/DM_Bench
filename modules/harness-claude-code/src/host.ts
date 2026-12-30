@@ -134,8 +134,10 @@ const reportsOf = (
           Effect.forkScoped,
         );
         const messages = new HandedMessages(start.message.id, translation.turnNumber, prompt);
-        const settled = (reports: ReadonlyArray<HarnessReport>) =>
-          unreadBeforeTheEnd(reports, messages, translation);
+        const settled = (reports: ReadonlyArray<HarnessReport>) => {
+          messages.noteItsOwnTurn(reports, translation.turnNumber);
+          return unreadBeforeTheEnd(reports, messages, translation);
+        };
         const report = (reports: ReadonlyArray<HarnessReport>) => {
           Queue.offerAllUnsafe(beside, settled(reports));
         };
@@ -209,8 +211,7 @@ const reportsOf = (
         };
         const sendNext = (sent: Extract<StreamInput, { readonly _tag: "SendMessage" }>) => {
           const { id } = sent.message;
-          const turn = translation.turnNumber;
-          const isClosed = () => messages.isClosedTo(sent.intoTurnOf, turn);
+          const isClosed = () => messages.isClosed(sent.intoTurn);
           messages.sentInto(id);
           if (!isClosed()) {
             translation.handedIn(id);

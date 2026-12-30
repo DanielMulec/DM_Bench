@@ -37,6 +37,11 @@ export class UntakenMessages {
     this.#turnOf.set(first, this.#turn);
   }
 
+  /** Whether Claude Code has not taken the message the running Turn started with. */
+  get firstIsUntaken(): boolean {
+    return this.#first !== null;
+  }
+
   turnOver(): void {
     this.#turn += 1;
     for (const id of [...(this.#first === null ? [] : [this.#first]), ...this.#holding]) {

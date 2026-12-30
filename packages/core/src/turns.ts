@@ -332,7 +332,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       Effect.uninterruptible(
         Effect.suspend(() => {
           const before = items.neverRead(message);
-          if (before === null) {
+          if (before === null && !messages.is(message, "neverRead")) {
             return Effect.void;
           }
           const held = streamEnds || takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;

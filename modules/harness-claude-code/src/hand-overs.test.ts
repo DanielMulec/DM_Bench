@@ -4,7 +4,7 @@
  * read stays an ordinary message (#101).
  */
 import type { HostClient } from "@dm-bench/core/client";
-import type { HostModule } from "@dm-bench/core/host";
+import type { HarnessReport, HostModule } from "@dm-bench/core/host";
 import { ClientRequestId, SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
 import { servedRequests } from "@dm-bench/core/test-requests";
@@ -24,7 +24,8 @@ import type { AgentSdk } from "./host.ts";
 import type { Played } from "./replay/recorded.ts";
 import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
 import {
-  breakingOnTheNextMessage,
+  beginningTwoTurnsOfItsOwn,
+  endingOnTheNextMessage,
   endingUnread,
   neverConfirming,
   noteOf,
@@ -60,8 +61,12 @@ const closingOf = (whole: WholeSession, id: SessionItemId) =>
 
 const endOf = (whole: WholeSession) => whole.turns.at(-1)?.end;
 
-const sessionOn = Effect.fnUntraced(function* (sdk: AgentSdk, recording: string) {
-  const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, sdk));
+const sessionOn = Effect.fnUntraced(function* (
+  sdk: AgentSdk,
+  recording: string,
+  change?: (module: HostModule) => HostModule,
+) {
+  const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, sdk, {}, change));
   return { client, sessionId: yield* startSession(client, recording) };
 });
 
@@ -92,11 +97,31 @@ const secondMessageAfterTheFirstResult = (lines: ReadonlyArray<Played>): Readonl
 const answerStreams = (whole: WholeSession) =>
   whole.items.some((item) => item.content._tag === "AnswerText" && item.closing === null);
 
+/** The Harness Adapter with how each end it reports ends a Turn noted in `ends`. */
+const notingTheEnds = (module: HostModule, ends: Array<string>): HostModule =>
+  withAdapter(module, (adapter) => ({
+    ...adapter,
+    runTurn: (start, inputs) => {
+      const stream = adapter.runTurn(start, inputs);
+      const reports = Stream.tap(stream.reports, (report) =>
+        Effect.sync(() => {
+          if (report._tag === "TurnEnded") {
+            ends.push(report.reason);
+          }
+        }),
+      );
+      return { ...stream, reports };
+    },
+  }));
+
+type TurnEnded = Extract<HarnessReport, { readonly _tag: "TurnEnded" }>;
+
 /**
- * The Harness Adapter with each end of a Turn held on its way to the Host: `endHeld` tells whether one
- * is there, `sentInto` is done once a message sent into a Turn came to the adapter, and it goes on at `goOn`.
+ * The Harness Adapter with each end of a Turn that it `holds` held on its way to the Host: `endHeld`
+ * tells whether one is there, `sentInto` is done once a message sent into a Turn came to the adapter,
+ * and it goes on at `goOn`.
  */
-const holdingTheEnd = () => {
+const holdingTheEnd = (holds: (end: TurnEnded) => boolean = () => true) => {
   const [endHeld, sentInto, goOn] = [
     Deferred.makeUnsafe<void>(),
     Deferred.makeUnsafe<void>(),
@@ -113,7 +138,7 @@ const holdingTheEnd = () => {
           ),
         );
         const reports = Stream.tap(stream.reports, (report) =>
-          report._tag === "TurnEnded"
+          report._tag === "TurnEnded" && holds(report)
             ? Effect.andThen(Deferred.succeed(endHeld, undefined), Deferred.await(goOn))
             : Effect.void,
         );
@@ -128,15 +153,11 @@ const holdingTheEnd = () => {
   };
 };
 
-/**
- * A Turn whose message went to `sdk`, with a further one saved into it whose answer is held on its way
- * out, and with the Turn's end held on its way to the Host, as `held` tells.
- */
-const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
+/** A Session on `sdk` in a Host whose answers can be held, with the ends of Turns held as `held` says. */
+const servedSessionOn = Effect.fnUntraced(function* (
   sdk: AgentSdk,
-  untilItEnds: Effect.Effect<unknown>,
+  held: ReturnType<typeof holdingTheEnd>,
 ) {
-  const held = holdingTheEnd();
   const served = yield* servedRequests(
     adapterWithoutTrust(sdk, held.change),
     yield* throwawayDataFolder,
@@ -147,7 +168,6 @@ const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
     itemId: SessionItemId.make(randomUUID()),
     text,
   });
-  const further = messageOf("And this.");
   const { permissionMode, plan } = recordedSettings(plainAnswer);
   yield* served.ask(0, "0", "ChangeSessionSettings", {
     requestId: ClientRequestId.make(randomUUID()),
@@ -155,11 +175,6 @@ const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
     permissionMode,
     plan,
   });
-  const answer = served.holdAnswer("2");
-  yield* served.send(0, "1", messageOf("First."));
-  yield* served.send(0, "2", further);
-  yield* answer.reached;
-  yield* untilItEnds;
   const until = Effect.fnUntraced(function* (done: (whole: WholeSession) => boolean) {
     for (let step = 0; step <= 600; step += 1) {
       const whole = yield* served.whole(sessionId);
@@ -170,8 +185,28 @@ const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
     }
     return assert.fail("The Session did not come to the state awaited.");
   });
+  return { messageOf, served, sessionId, until };
+});
+
+/**
+ * A Turn whose message went to `sdk`, with a further one saved into it whose answer is held on its way
+ * out, and with the Turn's end held on its way to the Host, as `held` tells.
+ */
+const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
+  sdk: AgentSdk,
+  untilItEnds: Effect.Effect<unknown>,
+) {
+  const held = holdingTheEnd();
+  const session = yield* servedSessionOn(sdk, held);
+  const { messageOf, served, until } = session;
+  const further = messageOf("And this.");
+  const answer = served.holdAnswer("2");
+  yield* served.send(0, "1", messageOf("First."));
+  yield* served.send(0, "2", further);
+  yield* answer.reached;
+  yield* untilItEnds;
   yield* until(held.endHeld);
-  return { answer, further, held, messageOf, served, sessionId, until };
+  return { ...session, answer, further, held };
 });
 
 /** Sends the recording's two messages, the second once the first one's answer streams. */
@@ -543,38 +578,88 @@ describe("a Turn's first message on a new stream", () => {
 });
 
 describe("a message that starts a Turn on an open stream", () => {
-  it.effect(
-    "that Claude Code read after a failed result tied to nothing, and broke on with no word of it, fails its Turn in the words it broke with",
-    () =>
-      Effect.gen(function* () {
-        const words = "Claude Code broke.";
-        const breaking = breakingOnTheNextMessage(
-          replayRecording(plainAnswer),
-          "said-after-it",
-          words,
-        );
-        const { client, sessionId } = yield* sessionOn(breaking.sdk, plainAnswer);
-        yield* send(client, sessionId, "First.");
-        yield* playUntil(client, sessionId, turnsEnded(1));
-        const sent = yield* send(client, sessionId, "Next.");
-        yield* playUntil(client, sessionId, (found) => found.turns.length === 2);
+  for (const [how, words, inTheWords] of [
+    ["broke on", "Claude Code broke.", "it broke with"],
+    ["ended without failing", undefined, "of that result"],
+  ] as const) {
+    it.effect(
+      `that Claude Code read after a failed result tied to nothing, and ${how} with no word of it, fails its Turn in the words ${inTheWords}`,
+      () =>
+        Effect.gen(function* () {
+          const ending = endingOnTheNextMessage(
+            replayRecording(plainAnswer),
+            "said-after-it",
+            words,
+          );
+          const ends = new Array<string>();
+          const { client, sessionId } = yield* sessionOn(ending.sdk, plainAnswer, (module) =>
+            notingTheEnds(module, ends),
+          );
+          yield* send(client, sessionId, "First.");
+          yield* playUntil(client, sessionId, turnsEnded(1));
+          const sent = yield* send(client, sessionId, "Next.");
+          yield* playUntil(client, sessionId, (found) => found.turns.length === 2);
 
-        yield* breaking.fails;
-        yield* untilCommandListed(client, sessionId, "said-after-it");
-        const beforeItsRead = [...breaking.read];
-        yield* breaking.readsOn;
-        const whole = yield* playUntil(client, sessionId, turnsEnded(2));
+          yield* ending.fails;
+          yield* untilCommandListed(client, sessionId, "said-after-it");
+          const beforeItsRead = [...ending.read];
+          yield* ending.readsOn;
+          const whole = yield* playUntil(client, sessionId, turnsEnded(2));
 
-        assert.deepStrictEqual(beforeItsRead, ["First."]);
-        assert.deepStrictEqual(breaking.read, ["First.", "Next."]);
-        assert.strictEqual(endOf(whole)?.reason, "failed");
-        assert.strictEqual(endOf(whole)?.message, words);
-        assert.strictEqual(closingOf(whole, sent), "cancelled");
-      }),
-  );
+          assert.deepStrictEqual(beforeItsRead, ["First."]);
+          assert.deepStrictEqual(ending.read, ["First.", "Next."]);
+          assert.deepStrictEqual(ends, ["completed", "failed"]);
+          assert.strictEqual(endOf(whole)?.reason, "failed");
+          assert.strictEqual(endOf(whole)?.message, words ?? wordsOfAFailedResult);
+          assert.strictEqual(closingOf(whole, sent), "cancelled");
+        }),
+    );
+  }
 });
 
 describe("a message sent into a running Turn", () => {
+  it.effect(
+    "that Claude Code began by itself, and that failed before the message's answer was out, was not taken, though Claude Code began another by itself, which takes one of its own",
+    () =>
+      Effect.gen(function* () {
+        const beginning = beginningTwoTurnsOfItsOwn(
+          replayRecording(plainAnswer),
+          initOf(plainAnswer),
+        );
+        const held = holdingTheEnd(({ reason }) => reason === "failed");
+        const { messageOf, served, sessionId, until } = yield* servedSessionOn(beginning.sdk, held);
+        const further = messageOf("And this.");
+        const answer = served.holdAnswer("2");
+        yield* served.send(0, "1", messageOf("First."));
+        yield* until(({ turns }) => turns.length === 2);
+        yield* served.send(0, "2", further);
+        yield* answer.reached;
+        yield* beginning.fails;
+        yield* until(held.endHeld);
+        yield* beginning.begunAgain;
+
+        yield* answer.letGo;
+        yield* held.sentInto;
+        yield* held.goOn;
+        const whole = yield* until((found) => closingOf(found, further.itemId) === "interrupted");
+        yield* until(({ turns }) => turns.length === 3);
+        yield* served.send(0, "3", messageOf("Into the other."));
+        yield* until(() => beginning.read.length === 2);
+        yield* served.ask(0, "4", "StopTurn", {
+          requestId: ClientRequestId.make(randomUUID()),
+          sessionId,
+        });
+        const after = yield* until(turnsEnded(3));
+
+        assert.strictEqual(whole.turns[1]?.end?.reason, "failed");
+        assert.deepStrictEqual(
+          after.turns.map(({ harnessStarted }) => harnessStarted !== null),
+          [false, true, true],
+        );
+        assert.deepStrictEqual(beginning.read, ["First.", "Into the other."]);
+      }),
+  );
+
   it.effect(
     "that comes to the Harness Adapter just after Claude Code completed its work is still handed to Claude Code",
     () =>

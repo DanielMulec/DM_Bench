@@ -7,7 +7,7 @@ import { SessionRecords } from "../session-records.ts";
 import { Snapshots } from "../snapshots.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records/changes.ts";
 import { HarnessStarted, SessionSettings, TurnId } from "../shapes.ts";
-import type { SessionId, SessionItemId } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
 import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
 import type { ImageOfMessage } from "./images.ts";
@@ -15,6 +15,7 @@ import { savedAndOwed } from "./message.ts";
 import type { Message } from "./message.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
 import { keepWhileRunning, runStream } from "./open-streams.ts";
+import type { TurnStarted } from "./open-streams.ts";
 import { endStream } from "./stream-stops.ts";
 import { giveTurn, messagesOf, newStream } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
@@ -94,7 +95,7 @@ const recordTurn = (
       Effect.provideService(SessionRecords, state.records),
       Effect.provideService(Snapshots, state.snapshots),
     ),
-    (started): StreamTurn => ({
+    (started): Omit<StreamTurn, "identity"> => ({
       started,
       stopping: false,
       stopAsked: Deferred.makeUnsafe(),
@@ -111,7 +112,7 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
   stream: StreamState,
   sessionId: SessionId,
   folder: string,
-  task: SessionItemId | null,
+  { task, turn: itsId }: TurnStarted,
 ) {
   if (state.hostStops || Option.isNone(yield* sessionHere(state, sessionId))) {
     return undefined;
@@ -129,7 +130,8 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
     permissionMode: stream.turn.started.permissionMode(),
   };
   yield* state.records.save(sessionId, { turns: [turn] }).pipe(Effect.orDie);
-  return yield* recordTurn(state, sessionId, folder, turn, conversation, null);
+  const recorded = yield* recordTurn(state, sessionId, folder, turn, conversation, null);
+  return { ...recorded, identity: { _tag: "Harness", turn: itsId } } satisfies StreamTurn;
 });
 
 // The name the Harness gave its conversation for the user's rename command is the Session's
@@ -174,7 +176,8 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     beside: (capture) => FiberSet.run(running, capture),
     harnessWait: harness.readyWait,
     projectTrustOn: state.projects.projectTrustOn,
-    harnessStarted: (task) => startHarnessTurnUnlessGone(state, stream, sessionId, folder, task),
+    harnessStarted: (started) =>
+      startHarnessTurnUnlessGone(state, stream, sessionId, folder, started),
     declared: (report) =>
       taking.withPermit(
         report._tag === "HarnessAnswered"
@@ -267,7 +270,7 @@ const handOverOnce = Effect.fnUntraced(function* (
     stream.inputs,
     taken.map(({ message }) => ({
       _tag: "SendMessage" as const,
-      intoTurnOf: first.owed.message.id,
+      intoTurn: turn.identity,
       message,
     })),
   );
@@ -329,6 +332,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const start: HandedStart = { ...next, workingFolder: folder };
   const streamTurn: StreamTurn = {
     ...(yield* recordTurn(state, sessionId, folder, turn, conversation, userMessage)),
+    identity: { _tag: "User", message: message.itemId },
     first: { owed, start, moved: false },
   };
   if (onOpen === undefined) {

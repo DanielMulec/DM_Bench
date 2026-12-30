@@ -10,7 +10,7 @@ import type {
 } from "../harness-contract.ts";
 import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
-import type { SessionId, SessionItemId } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
 import { approvesPlan } from "../turn-items.ts";
 import type { StartedTurn } from "../started-turn.ts";
 import { leaveTheList } from "./owed-message.ts";
@@ -55,6 +55,8 @@ const passedOver = (report: HarnessReport) =>
     report._tag,
   );
 
+export type TurnStarted = Extract<HarnessReport, { readonly _tag: "TurnStarted" }>;
+
 /** What runs a stream is handed by Sending. */
 export interface StreamRun {
   /** Runs a step under the permit of `taking`. */
@@ -70,7 +72,7 @@ export interface StreamRun {
    * on the stream's Harness Conversation, and answers it, unless the Session is being deleted or
    * the Host stops. Run under the permit of `taking`.
    */
-  readonly harnessStarted: (task: SessionItemId | null) => Effect.Effect<StreamTurn | undefined>;
+  readonly harnessStarted: (started: TurnStarted) => Effect.Effect<StreamTurn | undefined>;
   /**
    * Takes what the Harness reported of itself in the stream's Working Folder, whether or not a
    * Turn runs on the stream.
@@ -149,7 +151,7 @@ export const runStream = (
             )
           : Effect.void,
       );
-    const takeHarnessTurn = (task: SessionItemId | null) =>
+    const takeHarnessTurn = (report: TurnStarted) =>
       Effect.flatMap(
         whileTaking(
           Effect.suspend(() => {
@@ -158,7 +160,7 @@ export const runStream = (
             }
             return stream.phase !== "open" || turnRuns(stream)
               ? Effect.succeed(false)
-              : Effect.flatMap(run.harnessStarted(task), (turn) => {
+              : Effect.flatMap(run.harnessStarted(report), (turn) => {
                   if (turn === undefined) {
                     return Effect.succeed(false);
                   }
@@ -297,7 +299,7 @@ export const runStream = (
             }),
           );
         case "TurnStarted":
-          return ofTasks(report, takeHarnessTurn(report.task));
+          return ofTasks(report, takeHarnessTurn(report));
         case "HarnessAnswered":
         case "SlashCommandsChanged":
           return run.declared(report);
@@ -340,7 +342,7 @@ export const runStream = (
       }),
     );
     const openedOnTheAdapter = Effect.sync(() => {
-      const harnessStream = adapter.runTurn(start, inputsTaken(stream));
+      const harnessStream = adapter.runTurn(start, inputsTaken(stream, whileTaking));
       stream.takesTurn = harnessStream.takesTurn;
       leaveTheList(stream.turn.first === null ? [] : [stream.turn.first.owed]);
       Deferred.doneUnsafe(adapterOpened, Effect.void);

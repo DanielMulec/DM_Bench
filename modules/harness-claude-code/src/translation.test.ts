@@ -347,7 +347,7 @@ describe("the translation of Claude Code's messages", () => {
       const { id, translation } = keptBack();
 
       const taken = translation.read(copyOf(id));
-      const atTheEnd = translation.queryEnded(false);
+      const atTheEnd = translation.queryEnded();
       const own = translation.read(resultThat("completed", [id]));
 
       assert.deepStrictEqual(taken, [takenAs(id)]);
@@ -355,22 +355,16 @@ describe("the translation of Claude Code's messages", () => {
       assert.strictEqual(turnEnd(own)?._tag === "TurnEnded" && own.length, 1);
     });
 
-    it("tells nothing once Claude Code read the message, also with no word of it", () => {
+    it("ends the Turn once the query has ended with no word of the message, once", () => {
       const { translation } = keptBack();
 
-      assert.deepStrictEqual(translation.queryEnded(false), []);
-    });
-
-    it("ends the Turn once the query has ended, once", () => {
-      const { translation } = keptBack();
-
-      const end = turnEnd(translation.queryEnded(true));
+      const end = turnEnd(translation.queryEnded());
 
       assert.deepStrictEqual(end?._tag === "TurnEnded" ? [end.reason, end.message] : undefined, [
         "failed",
         wordsOfAFailedResult,
       ]);
-      assert.deepStrictEqual(translation.queryEnded(true), []);
+      assert.deepStrictEqual(translation.queryEnded(), []);
     });
 
     it("gives its words to the end of a Turn whose message Claude Code then drops", () => {
@@ -381,14 +375,14 @@ describe("the translation of Claude Code's messages", () => {
 
       assert.strictEqual(reports[0]?._tag, "MessageNeverRead");
       assert.strictEqual(end?._tag === "TurnEnded" ? end.message : null, wordsOfAFailedResult);
-      assert.deepStrictEqual(translation.queryEnded(true), []);
+      assert.deepStrictEqual(translation.queryEnded(), []);
     });
 
     it("does not count once the user stopped the Turn, which is interrupted", () => {
       const { translation } = keptBack();
       translation.stopped();
 
-      const end = turnEnd(translation.queryEnded(true));
+      const end = turnEnd(translation.queryEnded());
 
       assert.strictEqual(end?._tag === "TurnEnded" ? end.reason : null, "interrupted");
     });
