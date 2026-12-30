@@ -153,7 +153,7 @@ List these before the run, compare after it, and remove what the run added:
 - **J-088** · H · **Deleted by another Client.** Delete the open Session from a second Client → the view goes to the Project's Session with the newest activity, without any notice.
 - **J-089** · V · **Notifications.** With the Window behind another app, and closed → one for each Turn that finishes or fails and for each new Harness Request, with the Session's title and "Finished in <folder>.", "Failed in <folder>." or "Waiting for your answer in <folder>.", and nothing of the tool or the Harness. None while the Window is in front, for a Turn the user stopped, on connecting, or with Notifications off.
 - **J-090** · V · **Click a notification.** → DM Bench comes to the front with that Session open.
-- **J-137** · H · **Copy a Session's ID.** Choose "Copy Session ID" in a row's "…" menu, by pointer and by keyboard, on the open Session and on another, also while a Turn runs → the clipboard is handed DM Bench's id of that Session, the one after `session=` in the page's address when the Session is open, and nothing else. The menu closes with the focus on "…"; no Session opens and no notice shows.
+- **J-137** · H · **Copy a Session's ID.** Choose "Copy Session ID" in a row's "…" menu, by pointer and by keyboard, on the open Session and on another, also while a Turn runs → the clipboard is handed DM Bench's id of that Session, the one after `session=` in the page's address when the Session is open, and nothing else. The menu closes with the focus on "…"; no Session opens and no notice shows. When the clipboard cannot be written, an alert says that nothing was copied, until it is dismissed.
 
 ## G. Snapshots, changed files and the diff panel
 

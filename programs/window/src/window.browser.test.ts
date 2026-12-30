@@ -139,13 +139,17 @@ const isHeld = (message: unknown): boolean =>
   "_tag" in message &&
   message._tag === shell.held;
 
+const messagesIn = (data: string): ReadonlyArray<unknown> => {
+  const parsed: unknown = JSON.parse(data);
+  return Array.isArray(parsed) ? parsed : [parsed];
+};
+
 /** Holds back what of the message is `shell.held`, and hands the rest on at once. */
 const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
   if (shell.held === undefined || handedOn.has(event) || typeof event.data !== "string") {
     return;
   }
-  const parsed: unknown = JSON.parse(event.data);
-  const messages: ReadonlyArray<unknown> = Array.isArray(parsed) ? parsed : [parsed];
+  const messages = messagesIn(event.data);
   if (!messages.some(isHeld)) {
     return;
   }
@@ -165,9 +169,7 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
 };
 
 const noteRequests = (sent: string) => {
-  const parsed: unknown = JSON.parse(sent);
-  const messages: ReadonlyArray<unknown> = Array.isArray(parsed) ? parsed : [parsed];
-  for (const message of messages) {
+  for (const message of messagesIn(sent)) {
     if (
       typeof message === "object" &&
       message !== null &&
@@ -3729,7 +3731,10 @@ describe("renaming a Session", () => {
  * which takes what it is handed or refuses it. Tells what was taken, and leaves the computer's
  * own clipboard alone.
  */
-const clipboardOf = (view: Window | null, takes: { api: boolean; field: boolean }) => {
+const clipboardOf = (
+  view: Window | null,
+  takes: { api: boolean; field: boolean; fieldThrows?: boolean },
+) => {
   if (view === null) {
     throw new Error("The Window's page is not there.");
   }
@@ -3744,6 +3749,9 @@ const clipboardOf = (view: Window | null, takes: { api: boolean; field: boolean 
   });
   Object.defineProperty(view.document, "execCommand", {
     value: (command: string) => {
+      if (takes.fieldThrows === true) {
+        throw new TypeError("No copying here.");
+      }
       const field = view.document.activeElement;
       if (command !== "copy" || !takes.field || field === null || !("value" in field)) {
         return false;
@@ -3763,11 +3771,10 @@ const copyIdInMenu = async (window: FrameLocator, title: string) => {
   await window.getByRole("menuitem", { name: text("frame.copySessionId") }).click();
 };
 
-/** The id of the Session that a row's link names. */
 const idLinkedFrom = (row: Locator) =>
   sessionIdIn(new URL(row.element().getAttribute("href") ?? "", location.href).search);
 
-// The Shell's Window grants the page no clipboard permission, so there the API refuses.
+// In the Shell's Window the API refuses: `refuseRequests` in programs/shell/src/safety.ts.
 const waysToCopy = [
   { by: "api", takes: { api: true, field: false } },
   { by: "field", takes: { api: false, field: true } },
@@ -3780,13 +3787,14 @@ describe("copying a Session's ID", () => {
 
     await menuControlIn(window, "Tea notes").click();
 
-    await expect.element(window.getByRole("menu")).toBeVisible();
-    expect(
-      window
-        .getByRole("menuitem")
-        .elements()
-        .map((entry) => entry.textContent),
-    ).toEqual([text("frame.rename"), text("frame.copySessionId"), text("frame.delete")]);
+    await expect
+      .poll(() =>
+        window
+          .getByRole("menuitem")
+          .elements()
+          .map((entry) => entry.textContent),
+      )
+      .toEqual([text("frame.rename"), text("frame.copySessionId"), text("frame.delete")]);
   });
 
   it.each(waysToCopy)(
@@ -3804,8 +3812,8 @@ describe("copying a Session's ID", () => {
       expect(taken[0]?.text).toBe(sessionId());
       await expect.poll(() => window.getByRole("menu").query()).toBeNull();
       await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
-      expect(window.getByRole("alert").query()).toBeNull();
-      expect(window.getByRole("status").query()).toBeNull();
+      await expect.poll(() => window.getByRole("alert").query()).toBeNull();
+      await expect.poll(() => window.getByRole("status").query()).toBeNull();
     },
   );
 
@@ -3839,46 +3847,81 @@ describe("copying a Session's ID", () => {
     await playUntilIn(host, () => inSite)(answerArriving);
     await renamedByHost(host, all, inSite, "Working in site");
     await expect.poll(() => marksOf(all)[inSite]?.[0]).toBe("working");
+    await expect.poll(() => rowIn(all, inApp)?.open).toBe(true);
     const taken = clipboardOf(view(), { api: false, field: true });
-    const askedBefore = [...shell.requests];
+    const askedBefore = shell.requests.length;
 
     await copyIdInMenu(window, "Working in site");
 
     await expect.poll(() => taken).toEqual([{ by: "field", text: inSite }]);
     await expect.poll(() => window.getByRole("menu").query()).toBeNull();
     await expect.element(menuControlIn(window, "Working in site")).toHaveFocus();
-    expect(sessionIdIn(address())).toBe(inApp);
-    expect(rowIn(all, inApp)?.open).toBe(true);
-    expect(rowIn(all, inSite)?.open).toBe(false);
-    expect(marksOf(all)[inSite]?.[0]).toBe("working");
-    expect(shell.requests).toEqual(askedBefore);
-    // What opening it asks is noted, so that a request of the copy would have been.
-    await switchTo(window, "site");
-    await expect.poll(() => shell.requests.length).toBeGreaterThan(askedBefore.length);
+    await expect.poll(() => sessionIdIn(address())).toBe(inApp);
+    await expect.poll(() => rowIn(all, inApp)?.open).toBe(true);
+    await expect.poll(() => rowIn(all, inSite)?.open).toBe(false);
+    await expect.poll(() => marksOf(all)[inSite]?.[0]).toBe("working");
+    await renameInMenu(window, "Working in site");
+    await titleFieldIn(window, "Working in site").fill("Renamed after the copy");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => rowIn(all, inSite)?.title).toBe("Renamed after the copy");
+    expect(shell.requests.slice(askedBefore)).toEqual(["RenameSession"]);
   });
 
-  it("says that the id was not copied when the clipboard takes it neither way, each time until it is dismissed or a copy works", async () => {
+  it.each([
+    { refuses: "refuses", fieldThrows: false },
+    { refuses: "throws", fieldThrows: true },
+  ])(
+    "says that the id was not copied when the API refuses and the text field's copy $refuses, each time until it is dismissed",
+    async ({ fieldThrows }) => {
+      const { all, host, sessionId, view, window } = await sessionInWindow();
+      await renamedByHost(host, all, sessionId(), "Tea notes");
+      const taken = clipboardOf(view(), { api: false, field: false, fieldThrows });
+      const alert = window.getByRole("alert");
+      const fieldsBefore = all("textarea").length;
+
+      for (const time of ["first", "second"]) {
+        await copyIdInMenu(window, "Tea notes");
+        await expect.element(alert, { message: time }).toHaveTextContent(text("problem.notCopied"));
+        await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
+        await expect.poll(() => all("textarea").length).toBe(fieldsBefore);
+        await alert.getByRole("button", { name: text("frame.dismiss") }).click();
+        await expect.poll(() => alert.query()).toBeNull();
+      }
+      expect(taken).toEqual([]);
+    },
+  );
+
+  it("leaves an alert standing when a copy works after it, of a copy that failed as of a refused rename, until it is dismissed", async () => {
     const { all, host, sessionId, view, window } = await sessionInWindow();
     await renamedByHost(host, all, sessionId(), "Tea notes");
     const takes = { api: false, field: false };
     const taken = clipboardOf(view(), takes);
     const alert = window.getByRole("alert");
+    const copyWorks = async (times: number) => {
+      takes.field = true;
+      await copyIdInMenu(window, "Tea notes");
+      await expect.poll(() => taken.length).toBe(times);
+      await expect.poll(() => window.getByRole("menu").query()).toBeNull();
+      await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
+    };
+    const dismiss = async () => {
+      await alert.getByRole("button", { name: text("frame.dismiss") }).click();
+      await expect.poll(() => alert.query()).toBeNull();
+    };
 
     await copyIdInMenu(window, "Tea notes");
-
     await expect.element(alert).toHaveTextContent(text("problem.notCopied"));
-    await expect.element(menuControlIn(window, "Tea notes")).toHaveFocus();
-    await alert.getByRole("button", { name: text("frame.dismiss") }).click();
-    await expect.poll(() => alert.query()).toBeNull();
-
-    await copyIdInMenu(window, "Tea notes");
+    await copyWorks(1);
     await expect.element(alert).toHaveTextContent(text("problem.notCopied"));
-    expect(taken).toEqual([]);
+    await dismiss();
 
-    takes.field = true;
-    await copyIdInMenu(window, "Tea notes");
-    await expect.poll(() => taken).toEqual([{ by: "field", text: sessionId() }]);
-    await expect.poll(() => alert.query()).toBeNull();
+    await renameInMenu(window, "Tea notes");
+    await titleFieldIn(window, "Tea notes").fill("   ");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(alert).toHaveTextContent(text("problem.renameRefused.titleEmpty"));
+    await copyWorks(2);
+    await expect.element(alert).toHaveTextContent(text("problem.renameRefused.titleEmpty"));
+    await dismiss();
   });
 });
 

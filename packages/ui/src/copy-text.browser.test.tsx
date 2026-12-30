@@ -25,4 +25,20 @@ describe("copyText", () => {
     expect(document.activeElement).toBe(askedBy);
     await expect(copying).resolves.toBe(true);
   });
+
+  it("answers that nothing was copied, takes its field away and hands the focus back when the old way throws", async () => {
+    const askedBy = document.createElement("button");
+    document.body.append(askedBy);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+      new DOMException("Write permission denied.", "NotAllowedError"),
+    );
+    vi.spyOn(document, "execCommand").mockImplementation(() => {
+      throw new TypeError("No copying here");
+    });
+
+    await expect(copyText("Some text", askedBy)).resolves.toBe(false);
+
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.activeElement).toBe(askedBy);
+  });
 });

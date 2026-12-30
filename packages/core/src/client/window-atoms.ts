@@ -97,11 +97,10 @@ export const makeWindowAtoms = (layer: Layer.Layer<WindowClient>) => {
         { concurrent: true },
       ),
     ),
-    tellCopied: Atom.keepAlive(
-      runtime.fn(
-        (copied: boolean) => Effect.flatMap(WindowClient, (window) => window.tellCopied(copied)),
-        { concurrent: true },
-      ),
+    tellNotCopied: Atom.keepAlive(
+      runtime.fn(() => Effect.flatMap(WindowClient, (window) => window.tellNotCopied), {
+        concurrent: true,
+      }),
     ),
     open: Atom.keepAlive(
       runtime.fn((ref: SessionRef) => Effect.flatMap(WindowClient, (window) => window.open(ref)), {

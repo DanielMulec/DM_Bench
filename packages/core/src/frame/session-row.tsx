@@ -179,8 +179,7 @@ export interface SessionRowProps {
   readonly seenNow: boolean;
   readonly onOpen: () => void;
   readonly onRename: (title: string) => void;
-  /** Says whether the Session's id, which the user asked to copy, reached the clipboard. */
-  readonly onCopied: (copied: boolean) => void;
+  readonly onCopyFailed: () => void;
   readonly onDelete: () => void;
 }
 
@@ -195,7 +194,7 @@ export const SessionRow = ({
   seenNow,
   onOpen,
   onRename,
-  onCopied,
+  onCopyFailed,
   onDelete,
 }: SessionRowProps) => {
   const [editing, setEditing] = useState(false);
@@ -219,9 +218,12 @@ export const SessionRow = ({
     editEnded.current = false;
     setEditing(true);
   };
-  const copyId = () => {
-    if (menuControl.current !== null) {
-      void copyText(session.ref.sessionId, menuControl.current).then(onCopied);
+  const copyId = async () => {
+    if (menuControl.current === null) {
+      return;
+    }
+    if (!(await copyText(session.ref.sessionId, menuControl.current))) {
+      onCopyFailed();
     }
   };
   const done = (written: Option.Option<string>, byKey: boolean) => {
@@ -304,7 +306,7 @@ export const SessionRow = ({
             <PencilIcon />
             {text("frame.rename")}
           </MenuItem>
-          <MenuItem onClick={copyId}>
+          <MenuItem onClick={() => void copyId()}>
             <CopyIcon />
             {text("frame.copySessionId")}
           </MenuItem>

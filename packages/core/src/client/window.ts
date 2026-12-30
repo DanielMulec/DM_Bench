@@ -48,7 +48,7 @@ import {
 } from "./window-notifying.ts";
 import type { QueuedNotification, Sighting } from "./window-notifying.ts";
 import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
-import type { Failure, SettingsAt, WindowState } from "./window-state.ts";
+import type { Failure, Problem, SettingsAt, WindowState } from "./window-state.ts";
 
 export interface Connected {
   readonly client: HostClient;
@@ -106,11 +106,8 @@ export class WindowClient extends Context.Service<
      * list shows it gone once the Host reports it.
      */
     readonly delete: (ref: SessionRef) => Effect.Effect<void>;
-    /**
-     * Takes in whether what the user copied reached the clipboard, so that the refusal is about
-     * a copy that did not, and is gone after one that did.
-     */
-    readonly tellCopied: (copied: boolean) => Effect.Effect<void>;
+    /** Makes the refusal about a copy that did not reach the clipboard. */
+    readonly tellNotCopied: Effect.Effect<void>;
     /**
      * Opens a Session the list holds, in its turn among what the user asked for, so that one still
      * being started does not take the place of one opened later. Of the opens that succeed, the
@@ -326,16 +323,11 @@ export class WindowClient extends Context.Service<
         return show(session.ref, (held) => holdAnswered(held, answered));
       };
 
-      const refused = (failure: Failure) =>
+      const refusedFor = (problem: Problem) =>
         SubscriptionRef.update(state, (current) =>
-          current._tag === "Connected"
-            ? { ...current, refusal: Option.some(problemOf(failure)) }
-            : current,
+          current._tag === "Connected" ? { ...current, refusal: Option.some(problem) } : current,
         );
-
-      const nothingRefused = SubscriptionRef.update(state, (current) =>
-        current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
-      );
+      const refused = (failure: Failure) => refusedFor(problemOf(failure));
 
       const asked = <E extends Failure>(effect: Effect.Effect<void, E>) =>
         oneAtATime.withPermit(Effect.catch(effect, refused));
@@ -369,7 +361,9 @@ export class WindowClient extends Context.Service<
           Effect.gen(function* () {
             const { client } = yield* Deferred.await(connection);
             yield* ask(client);
-            yield* nothingRefused;
+            yield* SubscriptionRef.update(state, (current) =>
+              current._tag === "Connected" ? { ...current, refusal: Option.none() } : current,
+            );
           }).pipe(Effect.catch(refused)),
         );
 
@@ -421,7 +415,7 @@ export class WindowClient extends Context.Service<
         startSession,
         rename,
         delete: deleteSession,
-        tellCopied: (copied) => (copied ? nothingRefused : refused({ _tag: "NotCopied" })),
+        tellNotCopied: Effect.suspend(() => refusedFor({ _tag: "NotCopied" })),
         open: (ref) => oneAtATime.withPermit(show(ref)),
         connection: Deferred.await(connection),
       };

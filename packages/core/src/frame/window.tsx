@@ -117,7 +117,7 @@ const Sidebar = ({ atoms, projects, harness, open, seen, settings }: SidebarProp
   const openRow = useAtomSet(atoms.open);
   const rename = useAtomSet(atoms.rename);
   const deleteSession = useAtomSet(atoms.delete);
-  const tellCopied = useAtomSet(atoms.tellCopied);
+  const tellNotCopied = useAtomSet(atoms.tellNotCopied);
   const openSettings = useAtomSet(atoms.openSettings);
   const openKey = Option.getOrUndefined(Option.map(open, sessionKey));
   const seenKey = Option.getOrUndefined(Option.map(seen, sessionKey));
@@ -147,7 +147,7 @@ const Sidebar = ({ atoms, projects, harness, open, seen, settings }: SidebarProp
                     seenNow={sessionKey(session.ref) === seenKey}
                     onOpen={() => openRow(session.ref)}
                     onRename={(title) => rename({ ref: session.ref, title })}
-                    onCopied={tellCopied}
+                    onCopyFailed={() => tellNotCopied()}
                     onDelete={() => deleteSession(session.ref)}
                   />
                 ))}

@@ -6,10 +6,14 @@ const copyThroughATextField = (text: string, askedBy: HTMLElement): boolean => {
   field.style.cssText = "position:fixed;top:0;left:0;opacity:0";
   document.body.append(field);
   field.select();
-  const copied = document.execCommand("copy");
-  field.remove();
-  askedBy.focus({ preventScroll: true });
-  return copied;
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    askedBy.focus({ preventScroll: true });
+  }
 };
 
 /**
