@@ -508,7 +508,7 @@ describe("the translation of Claude Code's todo list", () => {
 });
 
 describe("a task Claude Code reports started after its tool call's result", () => {
-  it("is reported as a Background Task of that tool call, and can be stopped", () => {
+  it("is reported as a Background Task of that tool call, and resolves to its stop ID", () => {
     const inOrder = queryOf("background-command-finished", "first");
     const start = inOrder.find(
       (message) => message.type === "system" && message.subtype === "task_started",

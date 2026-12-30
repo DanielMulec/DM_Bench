@@ -3,7 +3,7 @@ import { ToolCall } from "@dm-bench/core/shapes";
 import type { SessionItemId } from "@dm-bench/core/shapes";
 
 import { toolItemId } from "./items.ts";
-import { canStartATask, taskAskedLength } from "./task-tools.ts";
+import { canStartATask, copyTaskAskedPrefix } from "./task-tools.ts";
 
 /** A tool call as reported last. */
 export interface ReportedToolCall {
@@ -20,11 +20,6 @@ interface KnownToolCall extends Omit<ReportedToolCall, "call"> {
    */
   readonly taskStarter: Pick<ToolCall, "tool" | "asked"> | null;
 }
-
-// A slice points to the whole string it was cut from, which is then kept with it (`SlicedString`,
-// https://github.com/nodejs/node/blob/v24.x/deps/v8/src/objects/string.h).
-const cutAnew = (text: string): string =>
-  Buffer.from(text.slice(0, taskAskedLength), "utf16le").toString("utf16le");
 
 /**
  * Claude Code's tool calls along one stream, by Claude Code's own id of each. A stream lasts as
@@ -56,7 +51,7 @@ export class ToolCalls {
     this.#known.set(toolUseId, {
       id,
       subagent,
-      taskStarter: canStartATask(tool) ? { tool, asked: cutAnew(asked) } : null,
+      taskStarter: canStartATask(tool) ? { tool, asked: copyTaskAskedPrefix(asked) } : null,
     });
     this.#withoutResult.set(toolUseId, call);
     for (const wake of this.#waitingForRegistration.get(toolUseId) ?? []) {

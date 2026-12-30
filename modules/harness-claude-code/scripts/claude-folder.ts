@@ -8,7 +8,7 @@ import { projectFolderName } from "../src/scrubbing.ts";
 
 /**
  * A folder of Claude Code's own, such as `plans`, where the user's Claude Code keeps it. Throws
- * where `CLAUDE_CONFIG_DIR` is relative: Claude Code then keeps one in each folder it works in.
+ * where `CLAUDE_CONFIG_DIR` is relative.
  */
 export const claudeCodesOwnFolder = (name: string): string => {
   const configDir = hostFolders.configDir();

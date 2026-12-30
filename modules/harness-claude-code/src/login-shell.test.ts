@@ -218,7 +218,7 @@ const hasEnded = (pid: number): boolean => {
   if (looked.error === undefined && looked.status === 0 && state !== "") {
     return state.startsWith("Z");
   }
-  // `ps` ends with 1 and prints nothing where no process has the id.
+  // Where no process has the id, `ps` ends with 1 and prints nothing (seen on macOS 27.2.1).
   if (looked.error === undefined && looked.status === 1 && state === "" && looked.stderr === "") {
     return true;
   }

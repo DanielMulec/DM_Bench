@@ -9,7 +9,7 @@ import { build } from "vite-plus";
 
 import { iconSources } from "./app-icon.ts";
 import { developmentApp } from "./development-app.ts";
-import { refusedDataFolder } from "./development-data-folder.ts";
+import { developmentDataFolder } from "./development-data-folder.ts";
 
 const shellFolder = join(import.meta.dirname, "..");
 const windowFolder = join(shellFolder, "../window");
@@ -22,11 +22,7 @@ const { values } = parseArgs({
   },
   strict: true,
 });
-const dataFolder = values["data-folder"];
-const refused = refusedDataFolder(dataFolder, homedir());
-if (refused !== undefined) {
-  throw new TypeError(refused);
-}
+const dataFolder = developmentDataFolder(values["data-folder"], homedir());
 
 for (const folder of [windowFolder, shellFolder]) {
   await build({ root: folder, configFile: join(folder, "vite.config.ts"), logLevel: "warn" });

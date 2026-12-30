@@ -5,7 +5,7 @@ import type { BackgroundTaskKind, ItemClosing, SessionItemId } from "@dm-bench/c
 import { DateTime, Option, Schema } from "effect";
 
 import { itemReported, taskItemId } from "./items.ts";
-import { taskAskedLength, taskKindOf } from "./task-tools.ts";
+import { copyTaskAskedPrefix, taskKindOf } from "./task-tools.ts";
 import type { ToolCalls } from "./tool-calls.ts";
 
 const TaskStarted = Schema.Struct({
@@ -185,10 +185,10 @@ export class BackgroundTasks {
       content: new BackgroundTask({
         kind,
         title: message.description,
-        asked: (kind === "subagent" ? (message.prompt ?? starter.asked) : starter.asked).slice(
-          0,
-          taskAskedLength,
-        ),
+        asked:
+          kind === "subagent" && message.prompt !== undefined
+            ? copyTaskAskedPrefix(message.prompt)
+            : starter.asked,
         toolCall: call.id,
         activity: null,
         endLine: null,

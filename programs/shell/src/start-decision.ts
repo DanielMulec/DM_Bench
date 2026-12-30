@@ -24,7 +24,6 @@ export type StartDecision =
       readonly debuggingPort: number | null;
     };
 
-/** The Installed Copy's Data Folder, in the home folder `home`. */
 export const installedDataFolderIn = (home: string): string => join(home, ".dmbench");
 
 const portValue = /^\d{1,5}$/u;

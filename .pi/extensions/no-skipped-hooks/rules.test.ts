@@ -19,6 +19,7 @@ test("a Git command with --no-verify is blocked", () => {
     "git commit -m \"$(cat <<'EOF'\nIt's a message (#1)\nEOF\n)\" --no-verify",
     "# it's one commit\ngit commit --no-verify -m 'x'",
     "out=$(git commit --no-verify -m x)",
+    "git commit -m $(git commit --no-verify -m x)",
     'git commit -m "--no-verify" --no-verify',
     'git commit -m "" --no-verify',
     "git commit -m -m --no-verify",
