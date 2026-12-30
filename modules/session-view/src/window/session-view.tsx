@@ -1,4 +1,4 @@
-import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { WindowClient } from "@dm-bench/core/client";
 import type { MainViewProps, WindowServices } from "@dm-bench/core/frame";
 import { text } from "@dm-bench/core/texts";
@@ -118,6 +118,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
+    useAtomMount(atoms.keeping);
     const [draft, setDraft] = useAtom(atoms.draft);
     const attached = useAtomValue(atoms.attached);
     const refusals = useAtomValue(atoms.refusedFiles).map(refusedFileText);
@@ -335,6 +336,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 heldBack={heldBack}
                 slashMenu={slashMenu}
                 attached={attached}
+                imageAt={atoms.image}
                 imagesReady={imagesReady}
                 notices={refusals}
                 onAttach={intake.take}

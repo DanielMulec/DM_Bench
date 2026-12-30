@@ -21,6 +21,7 @@ import { settingsTold, untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
+import { unsentImagesOf, unsentRecordsOf } from "../test-support/unsent.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -48,6 +49,7 @@ declare module "vite-plus/test/browser" {
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
     snapshotsIn: (folder: string) => Promise<number>;
     unmakeRepository: (folder: string) => Promise<void>;
+    removeStoredImage: (dataFolder: string, id: string) => Promise<void>;
     removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
     restoreSnapshots: (
       folder: string,
@@ -320,11 +322,13 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   }).observe(child.document, { childList: true, subtree: true });
   // As a browser whose storage is turned off answers every use of it.
   if (shell.storageBreaks) {
-    Object.defineProperty(child, "localStorage", {
-      get: () => {
-        throw new DOMException("The storage is turned off.", "SecurityError");
-      },
-    });
+    for (const storage of ["localStorage", "indexedDB"]) {
+      Object.defineProperty(child, storage, {
+        get: () => {
+          throw new DOMException("The storage is turned off.", "SecurityError");
+        },
+      });
+    }
   }
 });
 
@@ -7333,5 +7337,164 @@ describe("attached images and the Session", () => {
     await expect
       .element(regionIn(window).getByText(/A solid red circle on a white background\./u))
       .toBeVisible();
+  });
+});
+
+/** Has the page's database refuse every write, so that only the journal can keep a change. */
+const refuseRecords = (view: Window | null) => {
+  const page: (Window & typeof globalThis) | undefined =
+    view === null ? undefined : Object.assign(view);
+  if (page !== undefined) {
+    page.IDBObjectStore.prototype.put = () => {
+      throw new DOMException("The disk is full.", "QuotaExceededError");
+    };
+  }
+};
+
+const hidePage = (view: Window | null) => {
+  if (view !== null) {
+    Object.defineProperty(view.document, "visibilityState", { get: () => "hidden" });
+    view.document.dispatchEvent(new Event("visibilitychange"));
+  }
+};
+
+describe("unsent text and attached images after a reload", () => {
+  it("are in the message box again, each of two Sessions with its own, and the record holds an image's id and none of its bytes", async () => {
+    const { all, inApp, inSite, reload, view, window } = await twoSessionsInWindow({
+      recording: imageDescribed,
+    });
+    const circle = await theCircle();
+    await messageBoxIn(window).fill("What I keep for site");
+    await switchTo(window, "app");
+    await messageBoxIn(window).fill("What I keep for app");
+    pickFiles(view(), [circle]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.poll(() => unsentImagesOf(inApp)).toHaveLength(1);
+    await expect.poll(() => unsentRecordsOf(inSite)).toHaveLength(1);
+    const [record = ""] = await unsentRecordsOf(inApp);
+    expect(record.length).toBeLessThan(500);
+    expect(record).not.toContain(btoa(String.fromCharCode(...circle.bytes.slice(0, 30))));
+
+    await reload();
+
+    await expect.element(messageBoxIn(window)).toHaveValue("What I keep for app");
+    await expect
+      .poll(() => all(`img[alt="${circle.name}"]`).map((picture) => picture.getAttribute("src")))
+      .toEqual([expect.stringMatching(/^blob:/u)]);
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+    await switchTo(window, "site");
+    await expect.element(messageBoxIn(window)).toHaveValue("What I keep for site");
+    expect(thumbnailsIn(view())).toEqual([]);
+  });
+
+  it("an image attached before the reload is sent with the message, and neither is in the message box after another", async () => {
+    const { playUntil, reload, sessionId, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    await messageBoxIn(window).fill(await commands.recordedMessage(imageDescribed));
+    pickFiles(view(), await imageFilesOf(imageDescribed));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await reload();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+
+    await sendButtonIn(window).click();
+
+    await expect.poll(() => unsentRecordsOf(sessionId())).toEqual([]);
+    const saved = await playUntil(turnEnded);
+    const [message] = userMessagesIn(saved);
+    expect(message?.content._tag === "UserMessage" ? message.content.images : []).toHaveLength(1);
+    await reload();
+    await expect.poll(() => messageImagesIn(view()).length).toBe(1);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    expect(thumbnailsIn(view())).toEqual([]);
+  });
+
+  it.each([
+    { how: "unloads", leave: () => {} },
+    { how: "is hidden", leave: hidePage },
+  ])("text typed just before the page $how comes from the journal", async ({ leave }) => {
+    const { reload, sessionId, view, window } = await sessionInWindow();
+    refuseRecords(view());
+    await messageBoxIn(window).fill("The last words");
+    leave(view());
+    if (leave === hidePage) {
+      expect(localStorage.getItem("dm-bench/unsent-journal")).toContain("The last words");
+    }
+
+    await reload();
+
+    await expect.element(messageBoxIn(window)).toHaveValue("The last words");
+    await expect.poll(() => unsentRecordsOf(sessionId())).toHaveLength(1);
+    await expect.poll(() => localStorage.getItem("dm-bench/unsent-journal")).toBeNull();
+  });
+
+  it("text handed back after a refusal is there again, and is in the journal at once", async () => {
+    const { reload, view, window } = await sessionInWindow({ recording: null });
+    refuseRecords(view());
+
+    await sendIn(window, "Hello");
+
+    await expect.element(window.getByRole("alert")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("Hello");
+    expect(localStorage.getItem("dm-bench/unsent-journal")).toContain("Hello");
+    await reload();
+    await expect.element(messageBoxIn(window)).toHaveValue("Hello");
+  });
+
+  it("nothing is left of a Session that another Client deletes", async () => {
+    const { host, inApp, inSite, window } = await twoSessionsInWindow();
+    await messageBoxIn(window).fill("What I keep for site");
+    await switchTo(window, "app");
+    await messageBoxIn(window).fill("What I keep for app");
+    await expect.poll(() => unsentRecordsOf(inApp)).toHaveLength(1);
+    await expect.poll(() => unsentRecordsOf(inSite)).toHaveLength(1);
+
+    await askHost(host, (client) => client.DeleteSession({ sessionId: inSite }));
+
+    await expect.poll(() => unsentRecordsOf(inSite)).toEqual([]);
+    expect(await unsentRecordsOf(inApp)).toHaveLength(1);
+  });
+
+  it("nothing is kept while the browser storage can be neither read nor written, and typing, attaching and sending work", async () => {
+    shell.storageBreaks = true;
+    const { playUntil, reload, sessionId, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    await messageBoxIn(window).fill("Kept in memory alone");
+    await reload();
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+
+    pickFiles(view(), await imageFilesOf(imageDescribed));
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await sendIn(window, await commands.recordedMessage(imageDescribed));
+
+    const saved = await playUntil(turnEnded);
+    expect(userMessagesIn(saved)).toHaveLength(1);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    expect(await unsentRecordsOf(sessionId())).toEqual([]);
+  });
+
+  it("an attached image that the Host no longer has says so in its place, and is removed with its control", async () => {
+    const { host, reload, sessionId, view, window } = await sessionInWindow({
+      recording: imageDescribed,
+    });
+    const circle = await theCircle();
+    pickFiles(view(), [circle]);
+    await expect.poll(() => unsentImagesOf(sessionId())).toHaveLength(1);
+    const [id = ""] = await unsentImagesOf(sessionId());
+    await commands.removeStoredImage(host.dataFolder, id);
+
+    await reload();
+
+    const missing = window.getByRole("img", {
+      name: text("session.message.imageNotShown", { reason: text("session.image.notFound") }),
+    });
+    await expect.element(missing).toBeVisible();
+    await window
+      .getByRole("button", { name: text("session.attached.remove", { name: circle.name }) })
+      .click();
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+    await expect.poll(() => unsentRecordsOf(sessionId())).toEqual([]);
   });
 });

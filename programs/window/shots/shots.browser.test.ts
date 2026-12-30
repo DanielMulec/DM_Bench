@@ -15,6 +15,7 @@ import { untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
+import { unsentImagesOf } from "../test-support/unsent.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -1593,6 +1594,38 @@ describe("the Window's states, in Light and Dark", () => {
       .fill("What do these screenshots show went wrong?");
     await shoot(opened, "77-attached-thumbnails");
     letGo?.();
+  });
+
+  it("images attached before the page was loaded: one shown from the Host, and one the Host no longer has", async () => {
+    const { host, id, opened } = await oneSession(
+      "image-described",
+      "Tests for the scripts and a docs site",
+    );
+    pickFiles(opened, [
+      { name: "check-records-output.png", base64: await drawnPicture(640, 400, "#2563eb") },
+      { name: "pytest-run.png", base64: await drawnPicture(640, 400, "#16a34a") },
+    ]);
+    await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored", "Stored"]);
+    await opened.window
+      .getByRole("textbox", { name: text("session.messageBox") })
+      .fill("What do these screenshots show went wrong?");
+    await expect.poll(async () => (await unsentImagesOf(id)).length).toBe(2);
+    await commands.removeStoredImage(host.dataFolder, (await unsentImagesOf(id))[1] ?? "");
+
+    const again = openWindow(await addressOf(host, id));
+    await expect
+      .element(
+        again.window.getByRole("img", {
+          name: text("session.message.imageNotShown", {
+            reason: text("session.image.notFound"),
+          }),
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .poll(() => again.doc()?.querySelector('img[alt="check-records-output.png"]'))
+      .not.toBeNull();
+    await shoot(again, "117-attached-image-not-shown");
   });
 
   it("a picked file that is not attached, with why above the message box", async () => {

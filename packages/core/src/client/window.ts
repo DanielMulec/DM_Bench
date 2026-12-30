@@ -39,6 +39,7 @@ import type { Held, ProjectRef, SessionRef } from "./held.ts";
 import { noRequestsNotified, Notifier, notificationsFor, sessionTagged } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
+import { UnsentDrafts } from "./unsent/drafts.ts";
 import {
   notifyingAfter,
   notNotifying,
@@ -116,6 +117,8 @@ export class WindowClient extends Context.Service<
     readonly open: (ref: SessionRef) => Effect.Effect<void>;
     /** The connection to the Host, once it is made; a Module reaches the Host through it. */
     readonly connection: Effect.Effect<Connected>;
+    /** What was written and not sent; a Session the list tells gone keeps none. */
+    readonly unsent: Omit<UnsentDrafts["Service"], "followList">;
   }
 >()("dm-bench/core/client/WindowClient") {
   static readonly layer = Layer.effect(WindowClient)(
@@ -124,6 +127,7 @@ export class WindowClient extends Context.Service<
       const notifier = yield* Notifier;
       const address = yield* PageAddress;
       const storage = yield* BrowserStorage;
+      const unsent = yield* UnsentDrafts;
       const state = yield* SubscriptionRef.make(connecting);
       const connection = yield* Deferred.make<Connected>();
       const oneAtATime = yield* Semaphore.make(1);
@@ -217,6 +221,7 @@ export class WindowClient extends Context.Service<
             },
           );
           const [, before] = yield* changeOpen(changed, ([opened]) => opened);
+          unsent.followList(hostId, update);
           if (Option.isNone(before)) {
             yield* Deferred.succeed(connection, connected);
           }
@@ -418,6 +423,7 @@ export class WindowClient extends Context.Service<
         tellNotCopied: Effect.suspend(() => refusedFor({ _tag: "NotCopied" })),
         open: (ref) => oneAtATime.withPermit(show(ref)),
         connection: Deferred.await(connection),
+        unsent,
       };
     }),
   );

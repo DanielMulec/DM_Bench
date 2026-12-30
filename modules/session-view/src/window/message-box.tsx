@@ -14,6 +14,7 @@ import type { AttachedImage } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { BoxNotices } from "./box-notices.tsx";
 import { AttachedThumbnails } from "./attached-thumbnails.tsx";
+import type { ImageAt } from "./message-images.tsx";
 import { HeldBackNotice, NextMessageModeNotice } from "./quiet-notices.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
@@ -124,6 +125,7 @@ export const MessageBox = ({
   harness,
   held,
   heldBack,
+  imageAt,
   imagesReady,
   notices,
   onAttach,
@@ -152,6 +154,8 @@ export const MessageBox = ({
   /** The command DM Bench holds back that the message starts with, or null. */
   readonly heldBack: string | null;
   readonly slashMenu: Pick<SlashMenu, "menu" | "field">;
+  /** Reads an attached image that is shown from the Host. */
+  readonly imageAt: ImageAt;
   /** Whether every attached image is stored and no picked file is still being checked. */
   readonly imagesReady: boolean;
   /** What else the user is told above the box, such as why a picked file was not attached. */
@@ -187,7 +191,7 @@ export const MessageBox = ({
       <div className="flex flex-col">
         {docked}
         <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
-          <AttachedThumbnails images={attached} onRemove={onRemoveAttached} />
+          <AttachedThumbnails images={attached} imageAt={imageAt} onRemove={onRemoveAttached} />
           <textarea
             aria-label={text("session.messageBox")}
             {...slashMenu.field}

@@ -12,14 +12,20 @@ export type AttachedState =
   | { readonly _tag: "Stored"; readonly image: StoredImage }
   | { readonly _tag: "Failed"; readonly why: NotStored };
 
-/** An image attached to the message being written, shown at once from its local file. */
+/**
+ * An image attached to the message being written, shown at once from its local file, or from the
+ * Host when it was attached before the page was loaded.
+ */
 export interface AttachedImage {
   /** The Client's own key of the attachment. */
   readonly key: string;
   readonly name: string;
   readonly size: number;
-  /** The address of the local file in the page's own memory, given up when it leaves the box. */
-  readonly preview: string;
+  /**
+   * The address of the local file in the page's own memory, given up when it leaves the box, or
+   * null for one shown from the Host.
+   */
+  readonly preview: string | null;
   readonly state: AttachedState;
 }
 
@@ -117,17 +123,20 @@ const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 const giveUp = (images: ReadonlyArray<AttachedImage>) =>
   Effect.sync(() => {
     for (const { preview } of images) {
-      URL.revokeObjectURL(preview);
+      if (preview !== null) {
+        URL.revokeObjectURL(preview);
+      }
     }
   });
 
 /**
- * The atoms of a Session's attached images, kept for the page's life with its unsent text. The
- * message is not sent while `checking` counts a pick; each accepted image is shown at once from
+ * The atoms that change the images in `attached`, kept for the page's life. The message is not sent while `checking` counts a pick; each accepted image is shown at once from
  * its local file and sent to the Host in a request of its own.
  */
-export const makeAttachedAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {
-  const attached = Atom.keepAlive(Atom.make<ReadonlyArray<AttachedImage>>([]));
+export const makeAttachedAtoms = (
+  runtime: Atom.AtomRuntime<WindowClient>,
+  attached: Atom.Writable<ReadonlyArray<AttachedImage>>,
+) => {
   const refused = Atom.keepAlive(Atom.make<ReadonlyArray<RefusedFile>>([]));
   const checking = Atom.keepAlive(Atom.make(0));
   const removals = new Map<string, Deferred.Deferred<void>>();
@@ -230,5 +239,5 @@ export const makeAttachedAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {
       }),
     ),
   );
-  return { attached, refused, checking, attach, remove, release, putBack, image };
+  return { refused, checking, attach, remove, release, putBack, image };
 };

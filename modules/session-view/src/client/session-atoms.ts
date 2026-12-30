@@ -1,4 +1,4 @@
-import { followSession, sessionKey, WindowClient } from "@dm-bench/core/client";
+import { followSession, messageBoxDraft, sessionKey, WindowClient } from "@dm-bench/core/client";
 import type { HeldRecord, HostClient, SessionRef } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type {
@@ -17,6 +17,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import type { AttachedImage } from "./attached-images.ts";
 import type { PendingMessage } from "./shown-session.ts";
+import { makeUnsentAtoms, unsentOf } from "./unsent-message.ts";
 
 /** Why a Client Request came to nothing, whatever it asked, in the words it was reported in. */
 export type NotCarriedOut =
@@ -139,37 +140,41 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     ),
   );
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
-  const draft = Atom.keepAlive(Atom.make(""));
-  const attachedAtoms = makeAttachedAtoms(runtime);
+  const unsentRef = { ...ref, draft: messageBoxDraft };
+  const { attached, draft, keeping } = makeUnsentAtoms(runtime, unsentRef);
+  const attachedAtoms = makeAttachedAtoms(runtime, attached);
   const forgetAndPutBack = (
     registry: AtomRegistry.AtomRegistry,
     id: SessionItemId,
     text: string,
     sent: ReadonlyArray<AttachedImage>,
   ) =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
+      const { unsent } = yield* WindowClient;
       registry.set(
         pending,
         registry.get(pending).filter((message) => message.id !== id),
       );
       const boxEmpty =
         registry.get(draft) === "" &&
-        registry.get(attachedAtoms.attached).length === 0 &&
+        registry.get(attached).length === 0 &&
         registry.get(attachedAtoms.checking) === 0;
       if (!boxEmpty) {
-        return attachedAtoms.release(sent);
+        return yield* attachedAtoms.release(sent);
       }
       registry.set(draft, text);
       attachedAtoms.putBack(registry, sent);
-      return Effect.void;
+      const returned = unsentOf(text, sent);
+      unsent.handBack(unsentRef, returned, returned);
     });
   const send = Atom.keepAlive(
     runtime.fn(
       (_: void, get) =>
         Effect.gen(function* () {
           const registry = yield* AtomRegistry.AtomRegistry;
+          const { unsent } = yield* WindowClient;
           const text = get(draft);
-          const sent = get(attachedAtoms.attached);
+          const sent = get(attached);
           const images = storedImagesOf(sent);
           const nothing = text.trim() === "" && sent.length === 0;
           if (nothing || Option.isNone(images) || get(attachedAtoms.checking) > 0) {
@@ -177,7 +182,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
           }
           const id = SessionItemId.make(globalThis.crypto.randomUUID());
           get.set(draft, "");
-          get.set(attachedAtoms.attached, []);
+          get.set(attached, []);
+          unsent.clear(unsentRef);
           get.set(attachedAtoms.refused, []);
           get.set(pending, [...get(pending), { id, text, images: images.value }]);
           const { client } = yield* connection;
@@ -306,7 +312,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     record,
     pending,
     draft,
-    attached: attachedAtoms.attached,
+    attached,
+    keeping,
     refusedFiles: attachedAtoms.refused,
     checkingFiles: attachedAtoms.checking,
     attach: attachedAtoms.attach,
@@ -332,6 +339,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
 /**
  * The atoms of one open Session. `pending` holds each message `send` sent from this page, also once
  * the Host saved it; `send` takes off it one that failed, and puts it back into an empty box.
+ * What is in the box is kept while `keeping` is mounted.
  */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 

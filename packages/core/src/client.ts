@@ -15,6 +15,8 @@ export { followSession } from "./client/session-record.ts";
 export type { HeldRecord } from "./client/session-record.ts";
 export { isSystemNotification, shellChannelName } from "./client/shell.ts";
 export type { ShellChannel, SystemNotification } from "./client/shell.ts";
+export { messageBoxDraft, nothingUnsent } from "./client/unsent/draft.ts";
+export type { DraftRef, UnsentDraft } from "./client/unsent/draft.ts";
 export { WindowClient } from "./client/window.ts";
 export { connecting, openSession, seenSession } from "./client/window-state.ts";
 export type { OpenSession, Problem, SettingsAt, WindowState } from "./client/window-state.ts";

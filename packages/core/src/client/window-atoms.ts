@@ -7,13 +7,14 @@ import { BrowserStorage } from "./browser-storage.ts";
 import { Notifier } from "./notifications.ts";
 import { PageAddress } from "./page-address.ts";
 import { Shell } from "./shell.ts";
+import { UnsentDrafts } from "./unsent/drafts.ts";
 import { WindowClient } from "./window.ts";
 import { connecting } from "./window-state.ts";
 import type { SettingsAt } from "./window-state.ts";
 
 export const windowInPage: Layer.Layer<WindowClient> = WindowClient.layer.pipe(
   Layer.provide(Notifier.ofShell),
-  Layer.provide([Shell.ofPage, PageAddress.browser, BrowserStorage.browser]),
+  Layer.provide([Shell.ofPage, PageAddress.browser, BrowserStorage.browser, UnsentDrafts.browser]),
 );
 
 /**

@@ -1,0 +1,56 @@
+import { nothingUnsent, WindowClient } from "@dm-bench/core/client";
+import type { DraftRef, UnsentDraft } from "@dm-bench/core/client";
+import { Effect } from "effect";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import type { AttachedImage } from "./attached-images.ts";
+
+/** What is kept of a message being written: its text, and those of its images that are stored. */
+export const unsentOf = (text: string, attached: ReadonlyArray<AttachedImage>): UnsentDraft => ({
+  text,
+  images: attached.flatMap(({ name, state }) =>
+    state._tag === "Stored" ? [{ image: state.image, name }] : [],
+  ),
+});
+
+const attachedAgain = ({ images }: UnsentDraft): ReadonlyArray<AttachedImage> =>
+  images.map(({ image, name }) => ({
+    key: image.id,
+    name,
+    size: image.size,
+    preview: null,
+    state: { _tag: "Stored", image },
+  }));
+
+/**
+ * The atoms of a message being written, for the page's life: its text and its images, each as it
+ * was kept until it is changed here. `keeping`, once mounted, keeps every change from then on.
+ */
+export const makeUnsentAtoms = (runtime: Atom.AtomRuntime<WindowClient>, ref: DraftRef) => {
+  const kept = Atom.keepAlive(
+    runtime.atom(Effect.flatMap(WindowClient, ({ unsent }) => unsent.kept(ref))),
+  );
+  const asKeptUntilChanged = <A>(asKept: (kept: UnsentDraft) => A): Atom.Writable<A> => {
+    const changed = Atom.keepAlive(Atom.make<{ readonly to: A } | null>(null));
+    return Atom.keepAlive(
+      Atom.writable(
+        (get) => {
+          const change = get(changed);
+          return change === null
+            ? asKept(AsyncResult.getOrElse(get(kept), () => nothingUnsent))
+            : change.to;
+        },
+        (ctx, to) => ctx.set(changed, { to }),
+      ),
+    );
+  };
+  const draft = asKeptUntilChanged(({ text }) => text);
+  const attached = asKeptUntilChanged(attachedAgain);
+  const box = Atom.make((get) => unsentOf(get(draft), get(attached)));
+  const keeping = Atom.keepAlive(
+    runtime.atom((get) =>
+      Effect.map(WindowClient, ({ unsent }) => get.subscribe(box, (now) => unsent.keep(ref, now))),
+    ),
+  );
+  return { draft, attached, keeping };
+};

@@ -37,6 +37,7 @@ import {
   stillRunning,
 } from "./launch-test/processes.ts";
 import type { SeenProcess } from "./launch-test/processes.ts";
+import { leaveUnsent, showsUnsent, typeForTheJournal } from "./launch-test/unsent.ts";
 
 const stepLimitMillis = 60_000;
 const afterKillLimitMillis = 10_000;
@@ -54,6 +55,10 @@ const prepared = {
   message:
     'Answer in Markdown and use no tools: a heading "Teas", one sentence with a **bold phrase**, a bullet list of four teas with one sentence on each, a table of two teas with their origin, a link to https://example.com, and this exact line outside any code block: <b>kept</b> <script>alert(1)</script>',
   answerHeading: "Teas",
+};
+const unsent = {
+  beforeReload: "Typed before the Window reloads",
+  beforeQuit: "Typed just before the quit",
 };
 
 const isExecutableFile = (path: string): boolean => {
@@ -177,10 +182,13 @@ const startShell = async (): Promise<Started> => {
   }
 };
 
-const waitFor = async <A>(shell: ChildProcess, found: () => A | undefined): Promise<A> => {
+const waitFor = async <A>(
+  shell: ChildProcess,
+  found: () => A | undefined | Promise<A | undefined>,
+): Promise<A> => {
   const deadline = performance.now() + stepLimitMillis;
   for (;;) {
-    const result = found();
+    const result = await found();
     if (result !== undefined) {
       return result;
     }
@@ -253,6 +261,7 @@ const noProcessLeft = async (followed: ReturnType<typeof followTree>) => {
 };
 
 let started: Started | undefined;
+let processesSeen = 0;
 let tree: ReturnType<typeof followTree> | undefined;
 let browser: Browser | undefined;
 let page: Page | undefined;
@@ -267,24 +276,38 @@ const takeScreenshot = async (window: Page) => {
   }
 };
 
-const endEverything = async () => {
-  if (page !== undefined) {
-    await takeScreenshot(page);
-  }
+const endStarted = async () => {
   const quitting = started;
+  started = undefined;
   if (quitting !== undefined) {
     await step("quitting", () => quit(quitting));
   }
   const followed = tree;
+  tree = undefined;
   if (followed !== undefined) {
     await step("leaving no process", () => noProcessLeft(followed));
     await followed.stop();
+    processesSeen += followed.seen.size;
     const failure = followed.failure();
     if (failure !== undefined) {
       failures.push({ step: "following the Shell's processes", reason: failure });
     }
   }
   await withinLimit(browser?.close().catch(() => undefined) ?? Promise.resolve(), shortLimitMillis);
+  browser = undefined;
+};
+
+let appEnded = Promise.resolve();
+const endTheApp = () => {
+  appEnded = appEnded.then(endStarted);
+  return appEnded;
+};
+
+const endEverything = async () => {
+  if (page !== undefined) {
+    await takeScreenshot(page);
+  }
+  await endTheApp();
 };
 let ending: Promise<void> | undefined;
 const endOnce = () => {
@@ -301,8 +324,9 @@ const report = () => {
   if (failures.length === 0) {
     rmSync(runFolder, { recursive: true, force: true });
     stdout.write(
-      "The launch test passed: the built app listed and opened the prepared Session, and quit " +
-        `with none of its ${tree?.seen.size ?? 0} processes left.\n`,
+      "The launch test passed: the built app listed and opened the prepared Session, kept its " +
+        "unsent text and image across a reload and a restart, and quit twice with none of its " +
+        `${processesSeen} processes left.\n`,
     );
     return;
   }
@@ -329,15 +353,12 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 }
 
 let current = "preparing the Data Folder";
-try {
-  mkdirSync(dataFolder, { mode: 0o700 });
-  mkdirSync(harnessFiles, { mode: 0o700 });
-  copyFileSync(preparedDatabase, join(dataFolder, databaseFileName));
-  const before = migrationsSaved().map(({ id }) => id);
-  if (JSON.stringify(before) !== JSON.stringify(prepared.migrations)) {
-    throw new Error(`the prepared database holds migrations ${before.join(", ")}`);
+const openWindow = async (name: string) => {
+  current = name;
+  rmSync(join(dataFolder, "debugging-port"), { force: true });
+  if (ending !== undefined) {
+    throw new Error("the launch test is ending");
   }
-  current = "starting the app";
   started = await startShell();
   const { shell } = started;
   current = "reading the debugging port";
@@ -349,6 +370,20 @@ try {
   browser = attached;
   const window = await waitFor(shell, () => windowPage(attached));
   page = window;
+  return { shell, window };
+};
+const until = (shell: ChildProcess, done: () => Promise<boolean>) =>
+  waitFor(shell, async () => ((await done()) ? true : undefined)).then(() => undefined);
+
+try {
+  mkdirSync(dataFolder, { mode: 0o700 });
+  mkdirSync(harnessFiles, { mode: 0o700 });
+  copyFileSync(preparedDatabase, join(dataFolder, databaseFileName));
+  const before = migrationsSaved().map(({ id }) => id);
+  if (JSON.stringify(before) !== JSON.stringify(prepared.migrations)) {
+    throw new Error(`the prepared database holds migrations ${before.join(", ")}`);
+  }
+  const { shell, window } = await openWindow("starting the app");
   current = "finding the prepared Session in the sidebar";
   const row = window.locator(`a[data-session="${prepared.sessionId}"]`);
   await row.waitFor({ timeout: stepLimitMillis });
@@ -360,6 +395,19 @@ try {
   await window
     .getByRole("heading", { name: prepared.answerHeading, exact: true })
     .waitFor({ timeout: stepLimitMillis });
+  current = "keeping unsent text and an image";
+  await leaveUnsent(window, prepared.sessionId, unsent.beforeReload, (done) => until(shell, done));
+  current = "showing them after the Window reloaded";
+  await window.reload({ timeout: stepLimitMillis });
+  await until(shell, () => showsUnsent(window, unsent.beforeReload));
+  current = "typing just before the quit";
+  await typeForTheJournal(window, unsent.beforeQuit);
+  await endTheApp();
+  if (failures.length === 0) {
+    const again = await openWindow("starting the app again");
+    current = "showing the text typed just before the quit, and the image";
+    await until(again.shell, () => showsUnsent(again.window, unsent.beforeQuit));
+  }
 } catch (error) {
   if (ending === undefined) {
     failures.push({ step: current, reason: reasonOf(error) });
