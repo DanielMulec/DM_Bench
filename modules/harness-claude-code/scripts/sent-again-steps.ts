@@ -19,7 +19,14 @@ const MessageFrame = Schema.fromJsonString(
       sessionId: Schema.String,
       itemId: Schema.String,
       text: Schema.String,
+      images: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
+    headers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+    isNotification: Schema.optionalKey(Schema.Literal(true)),
+    discard: Schema.optionalKey(Schema.Literal(true)),
+    traceId: Schema.optionalKey(Schema.String),
+    spanId: Schema.optionalKey(Schema.String),
+    sampled: Schema.optionalKey(Schema.Boolean),
   }),
 );
 
@@ -40,6 +47,7 @@ const UserLine = Schema.fromJsonString(
     type: Schema.Literal("user"),
     uuid: Schema.String,
     message: Schema.Struct({
+      role: Schema.Literal("user"),
       content: Schema.Union([Schema.String, Schema.Array(Schema.Union([TextBlock, OtherBlock]))]),
     }),
   }),
@@ -50,10 +58,7 @@ const textIn = (content: (typeof UserLine.Type)["message"]["content"]): string =
     ? content
     : content.map((block) => ("text" in block ? block.text : "")).join("");
 
-/**
- * The user's entries in the lines of a conversation file of Claude Code. It fails when a line has
- * no type, or is a user's and malformed.
- */
+/** Fails when a line has no type, or is a user's and malformed. */
 export const userEntriesIn = Effect.fnUntraced(function* (lines: ReadonlyArray<string>) {
   const written = lines.filter((line) => line !== "");
   const typed = yield* Schema.decodeEffect(Schema.Array(Line))(written);

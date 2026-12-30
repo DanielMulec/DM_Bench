@@ -149,10 +149,10 @@ describe("sending a Session's message", () => {
     });
     registry.mount(atoms.send);
     registry.set(atoms.draft, "Hello");
-    const firstEnded = Deferred.makeUnsafe<void>();
-    answer.next = SubscriptionRef.set(connectionOpen, false).pipe(
+    const loses = Deferred.makeUnsafe<void>();
+    answer.next = Deferred.await(loses).pipe(
+      Effect.andThen(SubscriptionRef.set(connectionOpen, false)),
       Effect.andThen(Effect.fail(lost)),
-      Effect.ensuring(Deferred.succeed(firstEnded, undefined)),
     );
     // Nothing is sent before the kept draft is read.
     await expect
@@ -161,11 +161,15 @@ describe("sending a Session's message", () => {
         return sent.length;
       })
       .toBe(1);
-    await Effect.runPromise(Deferred.await(firstEnded));
+    const waitingForTheConnection = () => connectionOpen.pubsub.subscribers.size;
+    expect(waitingForTheConnection()).toBe(0);
+    Deferred.doneUnsafe(loses, Effect.void);
+    await expect.poll(waitingForTheConnection).toBe(1);
     // Only a message that went out is an ordinary one after 30 s: one that never did is handed back.
     await clock.runPromise(TestClock.adjust("30 seconds"));
     await expect.poll(() => registry.get(atoms.pending)[0]?.unanswered).toBeDefined();
     expect(registry.get(atoms.send).waiting).toBe(true);
+    expect(waitingForTheConnection()).toBe(1);
     expect(sent).toHaveLength(1);
 
     Queue.offerUnsafe(updates, sessionHolding(sent[0]?.itemId ?? "none", "Hello"));

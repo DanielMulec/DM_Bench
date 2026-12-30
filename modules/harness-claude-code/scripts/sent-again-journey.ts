@@ -3,7 +3,7 @@ import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import { Console, Effect, FileSystem, Queue, Redacted, Stream } from "effect";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
 import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.ts";
-import { cheapPicks } from "./journey.ts";
+import { cheapPicks, tellWhatToRemove, watchPlans } from "./journey.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { awaitGone, claudeProcesses } from "./processes.ts";
 import {
@@ -67,18 +67,22 @@ export interface SentAgainResult {
   }>;
   /** The user's entries in Claude Code's conversations of the folder. */
   readonly userEntries: ReadonlyArray<{ readonly uuid: string; readonly text: string }>;
-  readonly runningBeforeStop: ReadonlyArray<string>;
   readonly leftAfterStop: ReadonlyArray<string>;
 }
 
-/** Sends one message as the Window does, its connection lost twice, with Project Trust off. */
+/**
+ * Sends one message as the Window does, its connection lost twice, with Project Trust off. Tells
+ * what it left on the machine once its Host has stopped, also when it fails.
+ */
 export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
   const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const itemId = SessionItemId.make(randomUUID());
-  const { frames, ...seen } = yield* withinThreeMinutes(
+  const plansWritten = watchPlans();
+  let running: ReadonlyArray<string> = [];
+  const outcome = yield* withinThreeMinutes(
     Effect.gen(function* () {
       const host = yield* startHost({
         dataFolder,
@@ -86,6 +90,11 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
         access,
         modules: [claudeCodeAdapter({ sdk })],
       });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          running = claudeProcesses();
+        }),
+      );
       const watching = (yield* linkToHost({ url: host.url, access })).client;
       yield* watching.ChangeBenchSettings({ projectTrust: false });
       const project = yield* watching.ProjectForFolder({ folder: workingFolder });
@@ -101,15 +110,20 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
       const { client, connectionOpen } = yield* linkToHost({ url: host.url, access });
       const ask = client.SendMessage({ sessionId, itemId, text: messageSent });
       const updates = yield* sentAndAnswered({ ask, connectionOpen }, received);
-      return { sessionId, updates, frames, runningBeforeStop: claudeProcesses() };
+      return { sessionId, updates, frames };
     }),
-  );
-  const left = [...(yield* awaitGone(seen.runningBeforeStop)), ...claudeProcesses()];
+  ).pipe(Effect.exit);
+  const leftAfterStop = [...new Set([...(yield* awaitGone(running)), ...claudeProcesses()])];
+  yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
+  for (const left of leftAfterStop) {
+    yield* Console.log(`Left after the Host stopped: ${left}`);
+  }
+  const { frames, ...seen } = yield* outcome;
   return {
     ...seen,
     itemId,
     sent: yield* messagesSentBy(frames),
     userEntries: yield* userEntriesOf(conversationsFolderOf(workingFolder)),
-    leftAfterStop: [...new Set(left)],
+    leftAfterStop,
   } satisfies SentAgainResult;
 }, Effect.provide(NodeFileSystem.layer));
