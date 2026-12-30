@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { exit, stdout } from "node:process";
 import { parseArgs } from "node:util";
 import { build } from "vite-plus";
@@ -9,15 +9,21 @@ import { build } from "vite-plus";
 import { iconSources } from "./app-icon.ts";
 import { developmentApp } from "./development-app.ts";
 
-const { values } = parseArgs({
-  options: { visible: { type: "boolean", default: false } },
-  strict: true,
-});
-
 const shellFolder = join(import.meta.dirname, "..");
 const windowFolder = join(shellFolder, "../window");
 const checkout = join(shellFolder, "../..");
-const dataFolder = join(checkout, ".dmbench");
+
+const { values } = parseArgs({
+  options: {
+    "data-folder": { type: "string", default: join(checkout, ".dmbench") },
+    visible: { type: "boolean", default: false },
+  },
+  strict: true,
+});
+const dataFolder = values["data-folder"];
+if (!isAbsolute(dataFolder)) {
+  throw new TypeError(`--data-folder names no absolute path: "${dataFolder}".`);
+}
 
 for (const folder of [windowFolder, shellFolder]) {
   await build({ root: folder, configFile: join(folder, "vite.config.ts"), logLevel: "warn" });
