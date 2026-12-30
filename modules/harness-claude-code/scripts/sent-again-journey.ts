@@ -1,9 +1,9 @@
 import { linkToHost } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionUpdate } from "@dm-bench/core/shapes";
+import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Effect, FileSystem, Queue, Redacted, Stream } from "effect";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +14,13 @@ import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.t
 import { cheapPicks } from "./journey.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { awaitGone, claudeProcesses } from "./processes.ts";
-import { messageSentBy, sentAndAnswered, userEntriesIn } from "./sent-again-steps.ts";
+import {
+  isMessageFrame,
+  messagesSentBy,
+  sentAndAnswered,
+  userEntriesIn,
+  withinThreeMinutes,
+} from "./sent-again-steps.ts";
 
 export const messageSent = "Reply with the single word lighthouse.";
 export const connectionsLost = 2;
@@ -22,26 +28,25 @@ export const connectionsLost = 2;
 const losingConnectionsAfterTheMessage = Effect.acquireRelease(
   Effect.sync(() => {
     const native = globalThis.WebSocket;
-    const sent: Array<SentAgainResult["sent"][number]> = [];
+    const frames: Array<unknown> = [];
     globalThis.WebSocket = class extends native {
       override send(data: Parameters<WebSocket["send"]>[0]) {
         super.send(data);
-        const message = Option.getOrUndefined(messageSentBy(data));
-        if (message !== undefined) {
-          sent.push(message);
-          if (sent.length <= connectionsLost) {
+        if (isMessageFrame(data)) {
+          frames.push(data);
+          if (frames.length <= connectionsLost) {
             this.close();
           }
         }
       }
     };
-    return { native, sent };
+    return { native, frames };
   }),
   ({ native }) =>
     Effect.sync(() => {
       globalThis.WebSocket = native;
     }),
-).pipe(Effect.map(({ sent }) => sent));
+).pipe(Effect.map(({ frames }) => frames));
 
 const userEntriesOf = (folder: string) =>
   userEntriesIn(
@@ -52,9 +57,14 @@ const userEntriesOf = (folder: string) =>
 
 export interface SentAgainResult {
   readonly updates: ReadonlyArray<SessionUpdate>;
+  readonly sessionId: SessionId;
   readonly itemId: SessionItemId;
   /** The messages the Client put on its connections, in their order. */
-  readonly sent: ReadonlyArray<{ readonly itemId: string; readonly text: string }>;
+  readonly sent: ReadonlyArray<{
+    readonly sessionId: string;
+    readonly itemId: string;
+    readonly text: string;
+  }>;
   /** The user's entries in Claude Code's conversations of the folder. */
   readonly userEntries: ReadonlyArray<{ readonly uuid: string; readonly text: string }>;
   readonly runningBeforeStop: ReadonlyArray<string>;
@@ -68,7 +78,7 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
   const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const itemId = SessionItemId.make(randomUUID());
-  const seen = yield* Effect.scoped(
+  const { frames, ...seen } = yield* withinThreeMinutes(
     Effect.gen(function* () {
       const host = yield* startHost({
         dataFolder,
@@ -87,18 +97,19 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
         Stream.runForEach((update) => Queue.offer(received, update)),
         Effect.forkScoped,
       );
-      const sent = yield* losingConnectionsAfterTheMessage;
+      const frames = yield* losingConnectionsAfterTheMessage;
       const { client, connectionOpen } = yield* linkToHost({ url: host.url, access });
       const ask = client.SendMessage({ sessionId, itemId, text: messageSent });
       const updates = yield* sentAndAnswered({ ask, connectionOpen }, received);
-      return { updates, sent, runningBeforeStop: claudeProcesses() };
+      return { sessionId, updates, frames, runningBeforeStop: claudeProcesses() };
     }),
   );
   const left = [...(yield* awaitGone(seen.runningBeforeStop)), ...claudeProcesses()];
   return {
     ...seen,
     itemId,
-    userEntries: userEntriesOf(conversationsFolderOf(workingFolder)),
+    sent: yield* messagesSentBy(frames),
+    userEntries: yield* userEntriesOf(conversationsFolderOf(workingFolder)),
     leftAfterStop: [...new Set(left)],
   } satisfies SentAgainResult;
 }, Effect.provide(NodeFileSystem.layer));

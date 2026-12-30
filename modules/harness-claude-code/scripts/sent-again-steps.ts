@@ -4,57 +4,70 @@ import { Effect, Option, Queue, Schema } from "effect";
 
 import { heldOf } from "./held.ts";
 
-const SendMessageFrame = Schema.fromJsonString(
+const decodeTag = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ tag: Schema.Literal("SendMessage") })),
+);
+
+/** Whether a WebSocket frame is one that sends a message, be it well formed or not. */
+export const isMessageFrame = (frame: unknown): boolean => Option.isSome(decodeTag(frame));
+
+const MessageFrame = Schema.fromJsonString(
   Schema.TaggedStruct("Request", {
+    id: Schema.Union([Schema.String, Schema.Finite]),
     tag: Schema.Literal("SendMessage"),
-    payload: Schema.Struct({ itemId: Schema.String, text: Schema.String }),
+    payload: Schema.Struct({
+      sessionId: Schema.String,
+      itemId: Schema.String,
+      text: Schema.String,
+    }),
   }),
 );
-const decodeSendMessage = Schema.decodeUnknownOption(SendMessageFrame);
 
-/** The id and the text of the message a WebSocket frame sends, or nothing for any other frame. */
-export const messageSentBy = (frame: unknown) =>
-  Option.map(decodeSendMessage(frame), ({ payload }) => payload);
+/** What the frames of `isMessageFrame` send. It fails when one of them is malformed. */
+export const messagesSentBy = Effect.fnUntraced(function* (frames: ReadonlyArray<unknown>) {
+  const sent = yield* Schema.decodeUnknownEffect(Schema.Array(MessageFrame))(frames);
+  return sent.map(({ payload }) => payload);
+});
 
+const Line = Schema.fromJsonString(Schema.Struct({ type: Schema.String }));
+
+const TextBlock = Schema.Struct({ type: Schema.Literal("text"), text: Schema.String });
+const OtherBlock = Schema.Struct({
+  type: Schema.String.check(Schema.makeFilter((type) => type !== "text")),
+});
 const UserLine = Schema.fromJsonString(
   Schema.Struct({
     type: Schema.Literal("user"),
     uuid: Schema.String,
     message: Schema.Struct({
-      content: Schema.Union([
-        Schema.String,
-        Schema.Array(
-          Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) }),
-        ),
-      ]),
+      content: Schema.Union([Schema.String, Schema.Array(Schema.Union([TextBlock, OtherBlock]))]),
     }),
   }),
 );
-const decodeUserLine = Schema.decodeUnknownOption(UserLine);
 
 const textIn = (content: (typeof UserLine.Type)["message"]["content"]): string =>
   typeof content === "string"
     ? content
-    : content.flatMap(({ text, type }) => (type === "text" ? [text ?? ""] : [])).join("");
+    : content.map((block) => ("text" in block ? block.text : "")).join("");
 
-/** The user's entries in the lines of a conversation file of Claude Code. */
-export const userEntriesIn = (lines: ReadonlyArray<string>) =>
-  lines.flatMap((line) =>
-    Option.toArray(decodeUserLine(line)).map(({ message, uuid }) => ({
-      uuid,
-      text: textIn(message.content),
-    })),
-  );
+/**
+ * The user's entries in the lines of a conversation file of Claude Code. It fails when a line has
+ * no type, or is a user's and malformed.
+ */
+export const userEntriesIn = Effect.fnUntraced(function* (lines: ReadonlyArray<string>) {
+  const written = lines.filter((line) => line !== "");
+  const typed = yield* Schema.decodeEffect(Schema.Array(Line))(written);
+  const users = written.filter((_, index) => typed[index]?.type === "user");
+  const entries = yield* Schema.decodeEffect(Schema.Array(UserLine))(users);
+  return entries.map(({ message, uuid }) => ({ uuid, text: textIn(message.content) }));
+});
 
 const answered = (updates: ReadonlyArray<SessionUpdate>): boolean => {
   const turns = [...heldOf(updates).turns.values()];
   return turns.length > 0 && turns.every((turn) => turn.end !== null);
 };
 
-/**
- * Sends the message as the Window does, and gives what the Session was told until its Turns have
- * ended, all within three minutes.
- */
+/** Sends the message as the Window does, and gives what the Session was told until its Turns ended. */
 export const sentAndAnswered = <A, E>(
   message: Pick<Parameters<typeof askAgainOnceBack<A, E>>[0], "ask" | "connectionOpen">,
   received: Queue.Dequeue<SessionUpdate>,
@@ -66,4 +79,8 @@ export const sentAndAnswered = <A, E>(
       updates.push(yield* Queue.take(received));
     }
     return updates;
-  }).pipe(Effect.timeout("3 minutes"));
+  });
+
+/** Gives up a live journey after three minutes, wherever it is then, and lets go of all it holds. */
+export const withinThreeMinutes = <A, E, R>(journey: Effect.Effect<A, E, R>) =>
+  journey.pipe(Effect.scoped, Effect.timeout("3 minutes"));

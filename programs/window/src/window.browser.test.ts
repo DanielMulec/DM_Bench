@@ -125,11 +125,15 @@ const shell: {
   unreachable: boolean;
   /**
    * What happens to a request the page sends, by its name and for so many times: it is lost on its
-   * way, or its connection closes right after it.
+   * way, or that and a reply comes which the page cannot read, or its connection closes right
+   * after it.
    */
-  trouble: { name: string; what: "lost" | "closesAfter"; times: number } | undefined;
-  /** The request until which the page does not hear that its connection closed. */
-  closeHeardAfter: string | undefined;
+  trouble: { name: string; what: "lost" | "unreadable" | "closesAfter"; times: number } | undefined;
+  /**
+   * When the page hears that its connection closed: at once, after its next request of that name,
+   * or as the journey calls `hearClose`.
+   */
+  closeHeard: "atOnce" | "byHand" | { readonly after: string };
   /** Has the page hear that its connection closed, once it has while that is held back. */
   heldClose: (() => void) | undefined;
   /** The page's timers of 30 s or more, which run on the journey's own clock. */
@@ -157,7 +161,7 @@ const shell: {
   socket: undefined,
   unreachable: false,
   trouble: undefined,
-  closeHeardAfter: undefined,
+  closeHeard: "atOnce",
   heldClose: undefined,
   longTimers: new Map(),
 };
@@ -223,8 +227,11 @@ const letStreamsThrough = () => {
 const handedOn = new WeakSet<Event>();
 
 const tagOf = (message: unknown): string | undefined =>
-  typeof message === "object" && message !== null && "_tag" in message
-    ? String(message._tag)
+  typeof message === "object" &&
+  message !== null &&
+  "_tag" in message &&
+  typeof message._tag === "string"
+    ? message._tag
     : undefined;
 
 const isHeld = (message: unknown): boolean =>
@@ -261,9 +268,8 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
   }
 };
 
-/** Keeps from the page that its connection closed, up to the request of `closeHeardAfter`. */
 const holdClose = (socket: WebSocket, event: CloseEvent) => {
-  if (shell.closeHeardAfter === undefined || handedOn.has(event)) {
+  if (shell.closeHeard === "atOnce" || handedOn.has(event)) {
     return;
   }
   event.stopImmediatePropagation();
@@ -276,7 +282,7 @@ const holdClose = (socket: WebSocket, event: CloseEvent) => {
 
 const hearClose = () => {
   const { heldClose } = shell;
-  shell.closeHeardAfter = undefined;
+  shell.closeHeard = "atOnce";
   shell.heldClose = undefined;
   heldClose?.();
 };
@@ -328,7 +334,7 @@ const noteRequests = (sent: string) => {
       const name = String(message.tag);
       shell.requests.push(name);
       trouble ??= troubleOf(name);
-      if (name === shell.closeHeardAfter) {
+      if (typeof shell.closeHeard === "object" && name === shell.closeHeard.after) {
         queueMicrotask(hearClose);
       }
       const payload = payloadOf(message);
@@ -347,6 +353,15 @@ const noteRequests = (sent: string) => {
   return trouble;
 };
 
+/** Gives the page a reply to the request it sent, of a kind Effect RPC does not know. */
+const replyUnreadably = (socket: WebSocket, sent: string) => {
+  const request = messagesIn(sent).find((message) => tagOf(message) === "Request");
+  const requestId =
+    typeof request === "object" && request !== null && "id" in request ? request.id : undefined;
+  const reply = { _tag: "Exit", requestId, exit: { _tag: "Neither" } };
+  socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply) }));
+};
+
 /**
  * The page's WebSocket, on which what is `shell.held` waits, so that an answer can arrive before
  * an update the Host sent first, or after one it sent later.
@@ -363,6 +378,10 @@ const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
     override send(data: Parameters<WebSocket["send"]>[0]) {
       const trouble = typeof data === "string" ? noteRequests(data) : undefined;
       if (trouble === "lost") {
+        return;
+      }
+      if (trouble === "unreadable" && typeof data === "string") {
+        replyUnreadably(this, data);
         return;
       }
       super.send(data);
@@ -480,7 +499,7 @@ afterEach(async () => {
   shell.socket = undefined;
   shell.unreachable = false;
   shell.trouble = undefined;
-  shell.closeHeardAfter = undefined;
+  shell.closeHeard = "atOnce";
   shell.heldClose = undefined;
   stopLongTimers();
   // The Window's pages share the browser storage of the journeys' page.
@@ -7782,7 +7801,7 @@ const cutOff = async (cut: () => Promise<void> | void = () => shell.socket?.clos
 /** Has the next message handed to a connection already closing, with no other one to be had. */
 const closeBeforeTheMessage = () => {
   shell.unreachable = true;
-  shell.closeHeardAfter = "SendMessage";
+  shell.closeHeard = { after: "SendMessage" };
   shell.socket?.close();
 };
 
@@ -8078,11 +8097,10 @@ describe("a message on its way to the Host", () => {
     await expect
       .poll(() => new Set(shell.heldMessages.map(({ tag }) => tag)))
       .toEqual(new Set(["Chunk", "Exit"]));
-    // Never sent here, so that the page hears of the close only below, with what the Host sent.
-    shell.closeHeardAfter = "none";
+    shell.closeHeard = "byHand";
     shell.socket?.close();
     await expect.poll(() => shell.heldClose).toBeDefined();
-    expect(bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
+    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
 
     letStreamsThrough();
     hearClose();
@@ -8163,6 +8181,30 @@ describe("a message on its way to the Host", () => {
     await expect
       .poll(async () => (await draftKeptOf(sessionId()))?.images.map(([name]) => name))
       .toEqual(["since.png", "sent.png"]);
+  });
+
+  it("goes out again when the connection is lost after a reply that cannot be read, and is back in the message box when the Host refuses it then", async () => {
+    const opened = await sessionInWindow({ recording: imageDescribed });
+    const { host, items, sessionId, view, window } = opened;
+    const circle = await theCircle();
+    pickFiles(view(), [{ ...circle, name: "sent.png" }]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    shell.trouble = { name: "SendMessage", what: "unreadable", times: 1 };
+    const refusal = await sendUnderAUsedId(opened, "What is this?");
+    pickFiles(view(), [{ ...circle, name: "since.png" }]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await messageBoxIn(window).fill("Typed since");
+    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
+    await cutOff();
+    expect(messagesSent()).toHaveLength(1);
+
+    shell.unreachable = false;
+
+    await expectHandedBack(window, view, items, refusal);
+    const [first, again, ...more] = messagesSent();
+    expect(again).toEqual(first);
+    expect(more).toEqual([]);
+    expect((await savedSession(host, sessionId()))?.items).toEqual([]);
   });
 });
 

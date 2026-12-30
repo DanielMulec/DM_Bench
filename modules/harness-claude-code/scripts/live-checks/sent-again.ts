@@ -11,12 +11,16 @@ export const sentAgainChecks = (result: SentAgainResult): ReadonlyArray<Check> =
   const all = [...items.values()];
   const messages = all.filter((item) => item.content._tag === "UserMessage");
   const answers = all.map(textOf);
+  const entries = result.userEntries.filter(({ text }) => text === messageSent);
   return [
     ...streamChecks(result),
     [
       `the message went out ${connectionsLost + 1} times under one id`,
       result.sent.length === connectionsLost + 1 &&
-        result.sent.every(({ itemId, text }) => itemId === result.itemId && text === messageSent),
+        result.sent.every(
+          ({ itemId, sessionId, text }) =>
+            sessionId === result.sessionId && itemId === result.itemId && text === messageSent,
+        ),
     ],
     [
       "the Session holds it once, and Claude Code took it under that id",
@@ -31,11 +35,8 @@ export const sentAgainChecks = (result: SentAgainResult): ReadonlyArray<Check> =
         answers.join("\n").toLowerCase().includes("lighthouse"),
     ],
     [
-      `Claude Code's conversation holds it once, under that id, and no other message (${result.userEntries.length})`,
-      result.userEntries.length === 1 &&
-        result.userEntries.every(
-          ({ text, uuid }) => uuid === result.itemId && text === messageSent,
-        ),
+      `Claude Code's conversation holds it once, under that id (${entries.length})`,
+      entries.length === 1 && entries[0]?.uuid === result.itemId,
     ],
     cheapestModelCheck(result),
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],

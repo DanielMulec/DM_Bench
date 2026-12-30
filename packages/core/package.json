@@ -10,7 +10,8 @@
     "./frame": "./src/frame.ts",
     "./texts": "./src/texts.ts",
     "./test-unsent": "./src/test-support/unsent-storage.ts",
-    "./test-requests": "./src/test-support/served-requests.ts"
+    "./test-requests": "./src/test-support/served-requests.ts",
+    "./test-went-out": "./src/test-support/went-out.ts"
   },
   "dependencies": {
     "@dm-bench/ui": "workspace:*",

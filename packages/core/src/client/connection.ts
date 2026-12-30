@@ -37,7 +37,6 @@ interface Asker {
   readonly callsBack: boolean;
 }
 
-/** Who asks a request, as the connection is told of it. */
 export const Asker = Context.Reference<Asker>("dm-bench/core/client/Asker", {
   defaultValue: () => ({ wentOut: () => undefined, callsBack: true }),
 });

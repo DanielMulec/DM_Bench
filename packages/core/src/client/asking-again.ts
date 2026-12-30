@@ -44,12 +44,21 @@ interface Request<A, E> extends Pick<HostLink, "connectionOpen"> {
   readonly ask: Effect.Effect<A, E>;
 }
 
+const untilConnection = (
+  is: "open" | "lost",
+  { connectionOpen }: Pick<HostLink, "connectionOpen">,
+) =>
+  SubscriptionRef.changes(connectionOpen).pipe(
+    Stream.filter((open) => open === (is === "open")),
+    Stream.runHead,
+  );
+
 const askedUntilItWentOut = Effect.fnUntraced(function* <A, E>(
-  { ask, connectionOpen }: Request<A, E>,
+  { ask, ...link }: Request<A, E>,
   wentOut: () => void,
 ) {
   for (;;) {
-    yield* SubscriptionRef.changes(connectionOpen).pipe(Stream.filter(Boolean), Stream.runHead);
+    yield* untilConnection("open", link);
     const out = yield* Deferred.make<void>();
     const asking = yield* ask.pipe(
       Effect.provideService(Asker, {
@@ -80,15 +89,24 @@ const unansweredAfter = (wait: Fiber.Fiber<void>) =>
 const answerUnlessLost = Effect.fnUntraced(function* <A, E>(
   asking: Fiber.Fiber<A, E>,
   wait: Fiber.Fiber<void>,
+  link: Pick<HostLink, "connectionOpen">,
 ) {
   const exit = yield* Effect.raceFirst(
     Fiber.await(asking),
     Effect.as(Fiber.await(wait), undefined),
   );
-  if (exit !== undefined && isAnswer(exit)) {
+  if (exit === undefined) {
+    return yield* new Unanswered();
+  }
+  if (isAnswer(exit)) {
     return exit;
   }
-  return exit !== undefined && endedByLoss(exit) ? undefined : yield* unansweredAfter(wait);
+  return endedByLoss(exit)
+    ? undefined
+    : yield* Effect.raceFirst(
+        Effect.as(untilConnection("lost", link), undefined),
+        unansweredAfter(wait),
+      );
 });
 
 /**
@@ -125,7 +143,7 @@ export const askAgainOnceBack = <A, E>({
     }
     let asking = firstAsked.value;
     for (;;) {
-      const answer = yield* answerUnlessLost(asking, wait);
+      const answer = yield* answerUnlessLost(asking, wait, request);
       if (answer !== undefined) {
         return yield* answer;
       }

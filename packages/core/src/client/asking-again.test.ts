@@ -266,4 +266,48 @@ describe("asking the Host again once a lost connection is back", () => {
       assert.deepStrictEqual(seen, { asked: 1, retired: 0, waitsOver: 1 });
     }),
   );
+
+  for (const [reply, expected] of [
+    [Exit.succeed("Done."), "Done."],
+    [Exit.fail(refused), "SendRefused"],
+  ] as const) {
+    it.effect(
+      `goes out again when the connection is lost after a reply that cannot be read, and gives ${expected}`,
+      () =>
+        Effect.gen(function* () {
+          const { answerLast, connection, isOver, outcome, seen } = yield* requestTo();
+          yield* TestClock.adjust("1 second");
+          yield* answerLast(Exit.fail(unreadable));
+          yield* TestClock.adjust("1 second");
+          assert.isFalse(yield* isOver);
+
+          yield* connection(false);
+          assert.strictEqual(seen.asked, 1);
+          yield* TestClock.adjust("1 second");
+          yield* connection(true);
+          assert.strictEqual(seen.asked, 2);
+          yield* TestClock.adjust("29 seconds");
+          assert.isFalse(yield* isOver);
+          yield* answerLast(reply);
+
+          assert.strictEqual(yield* outcome, expected);
+          assert.deepStrictEqual(seen, { asked: 2, retired: 0, waitsOver: 0 });
+        }),
+    );
+  }
+
+  it.effect("goes out three times at most, also when no reply can be read", () =>
+    Effect.gen(function* () {
+      const { answerLast, connection, isOver, outcome, seen } = yield* requestTo();
+      for (const _ of [1, 2, 3]) {
+        yield* answerLast(Exit.fail(unreadable));
+        yield* connection(false);
+        yield* connection(true);
+      }
+
+      assert.isTrue(yield* isOver);
+      assert.strictEqual(yield* outcome, "Unanswered");
+      assert.strictEqual(seen.asked, 3);
+    }),
+  );
 });
