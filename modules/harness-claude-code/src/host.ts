@@ -18,7 +18,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from 
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentSdk } from "./agent-sdk.ts";
-import { afterTheSettings, HandedMessages } from "./handed-messages.ts";
+import { afterTheSettings, HandedMessages, unreadBeforeTheEnd } from "./handed-messages.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
@@ -104,7 +104,7 @@ const reportsOf = (
   conversation: ReportedConversation,
 ): Stream.Stream<HarnessReport> =>
   Stream.suspend(() => {
-    const { claudeCodeStarted, end, handIn, read, wasRead } = promptOf(start.message);
+    const prompt = promptOf(start.message);
     const waiting = new WaitingRequests();
     return Stream.unwrap(
       Effect.gen(function* () {
@@ -121,7 +121,7 @@ const reportsOf = (
         const stops = yield* Queue.unbounded<void>();
         const { started } = claudeCode;
         yield* Deferred.await(started).pipe(
-          Effect.andThen(Effect.sync(claudeCodeStarted)),
+          Effect.andThen(Effect.sync(prompt.claudeCodeStarted)),
           Effect.forkScoped,
         );
         const beside = yield* Queue.unbounded<HarnessReport>();
@@ -134,9 +134,11 @@ const reportsOf = (
           Effect.forkScoped,
         );
         let withheld: number | null = null;
-        const messages = new HandedMessages(start.message.id, wasRead);
+        const messages = new HandedMessages(start.message.id, prompt);
+        const settled = (reports: ReadonlyArray<HarnessReport>) =>
+          unreadBeforeTheEnd(reports, messages, translation);
         const report = (reports: ReadonlyArray<HarnessReport>) => {
-          Queue.offerAllUnsafe(beside, reports);
+          Queue.offerAllUnsafe(beside, settled(reports));
         };
         const handName = yield* namesOnQuery(started, report, {
           handing: (name) => translation.namedByHost(name),
@@ -186,13 +188,13 @@ const reportsOf = (
               const then = afterTheSettings(answer, translation.runs(turn), messages.over);
               switch (then._tag) {
                 case "handIn":
-                  messages.handedIn(next.message.id, handIn(next.message));
+                  messages.handIn(next.message.id, () => prompt.handIn(next.message));
                   return Effect.void;
                 case "givenUp":
                   withheld = turn;
                   report([
-                    ...translation.givenUp(turn, { words: then.words }),
                     ...messages.withheld(next.message.id),
+                    ...translation.givenUp(turn, { words: then.words }),
                   ]);
                   return timeTheWaitBegun;
                 case "withheld":
@@ -214,7 +216,7 @@ const reportsOf = (
             if (withheld === turn) {
               report(messages.withheld(id));
             } else {
-              messages.handedIn(id, handIn(sent.message));
+              messages.handIn(id, () => prompt.handIn(sent.message));
             }
           });
         };
@@ -258,7 +260,7 @@ const reportsOf = (
           Effect.forkScoped,
         );
         const canUseTool = answerRequests(translation, waiting, (opened) => report([opened]));
-        return claudeCodeTurn(sdk, start, read, translation, {
+        return claudeCodeTurn(sdk, start, prompt.read, translation, {
           canUseTool,
           beside: Stream.fromQueue(beside),
           stops,
@@ -268,6 +270,7 @@ const reportsOf = (
           modeSeen: (mode) => claudeCode.modeSeen(mode),
           seen: (message) => conversation.seen(message),
           startedOn: (conversationId) => conversation.startedOn(conversationId),
+          settled,
           firstUnread: () => messages.firstUnread,
           queryOver: Effect.suspend(() => {
             messages.queryEnding();
@@ -282,7 +285,7 @@ const reportsOf = (
       Stream.ensuring(
         Effect.sync(() => {
           waiting.abandonAll();
-          end();
+          prompt.end();
         }),
       ),
     );

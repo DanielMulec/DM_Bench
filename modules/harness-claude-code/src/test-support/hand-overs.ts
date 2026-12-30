@@ -1,8 +1,9 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Deferred, Effect, Stream } from "effect";
+import { Deferred, Effect, Option, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
 import { AgentSdkFailed } from "../agent-sdk.ts";
+import type { ClaudeMissing } from "../agent-sdk.ts";
 import type { AgentSdk } from "../host.ts";
 import { isMessage } from "../replay/format.ts";
 import type { Played } from "../replay/recorded.ts";
@@ -30,7 +31,7 @@ const withoutTheTie = (line: Played, id: string): Played => {
   };
 };
 
-const noteOf = (id: string, state: NoteState): SDKMessage => {
+export const noteOf = (id: string, state: NoteState): SDKMessage => {
   const note: unknown = {
     type: "command_lifecycle",
     command_uuid: id,
@@ -102,4 +103,66 @@ export const endingUnread = (sdk: AgentSdk, { ends, queries = 1, words }: EndsUn
     },
   };
   return { sdk: ending, started };
+};
+
+/**
+ * Claude Code that reads the first message of its prompt and no more, until `goesOn` is done or it
+ * is interrupted: it then delivers what `says` gives for that message, and reads on, delivering
+ * nothing more. `read` holds the texts it read.
+ */
+export const readingOneMessage = (
+  sdk: AgentSdk,
+  says: (id: string) => ReadonlyArray<SDKMessage>,
+) => {
+  const goesOn = Deferred.makeUnsafe<void>();
+  const read = new Array<unknown>();
+  const reading: AgentSdk = {
+    ...sdk,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => {
+        const prompt = params.prompt[Symbol.asyncIterator]();
+        const readNext = Effect.map(
+          Effect.promise(() => prompt.next()),
+          (next) => {
+            if (next.done === true) {
+              return Option.none<string>();
+            }
+            read.push(next.value.message.content);
+            return Option.some(next.value.uuid ?? "");
+          },
+        );
+        const saidOfTheFirst = readNext.pipe(
+          Effect.tap(() => Deferred.await(goesOn)),
+          Effect.map((id) => says(Option.getOrElse(id, () => ""))),
+        );
+        return {
+          ...running,
+          messages: Stream.fromIterableEffect(saidOfTheFirst).pipe(
+            Stream.concat(
+              Stream.fromEffectRepeat(readNext).pipe(Stream.takeWhile(Option.isSome), Stream.drain),
+            ),
+          ),
+          interrupt: Effect.asVoid(Deferred.succeed(goesOn, undefined)),
+        };
+      }),
+  };
+  return { sdk: reading, read, goesOn: Deferred.succeed(goesOn, undefined) };
+};
+
+/** An Agent SDK whose first `times` queries are not started, as `failure` says; the later are `sdk`'s. */
+export const notStarting = (
+  sdk: AgentSdk,
+  failure: AgentSdkFailed | ClaudeMissing,
+  times: number,
+) => {
+  const asked = { queries: 0 };
+  const failing: AgentSdk = {
+    ...sdk,
+    query: (params) =>
+      Effect.suspend(() => {
+        asked.queries += 1;
+        return asked.queries <= times ? Effect.fail(failure) : sdk.query(params);
+      }),
+  };
+  return { sdk: failing, asked };
 };

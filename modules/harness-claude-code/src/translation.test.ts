@@ -4,15 +4,25 @@
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
-import { Allow, ChangedLine, ChangeHunk, FileChange, Todo } from "@dm-bench/core/shapes";
+import {
+  Allow,
+  ChangedLine,
+  ChangeHunk,
+  FileChange,
+  SessionItemId,
+  Todo,
+} from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { randomUUID } from "node:crypto";
+import type { UUID } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
 import { detailLimit } from "./permission-detail.ts";
 import { readRecording } from "./recordings.ts";
 import { isMessage } from "./replay/format.ts";
+import { noteOf } from "./test-support/hand-overs.ts";
+import { firstResultOf } from "./test-support/next-message.ts";
 import { Translation } from "./translation.ts";
 import type { ToolAsk } from "./translation.ts";
 
@@ -57,6 +67,43 @@ const holdsToolResult = (message: SDKMessage) =>
   message.type === "user" &&
   typeof message.message.content !== "string" &&
   message.message.content.some((block) => block.type === "tool_result");
+
+const copyOf = (id: UUID): SDKMessage => ({
+  type: "user",
+  message: { role: "user", content: "Hello." },
+  parent_tool_use_id: null,
+  uuid: id,
+  session_id: "",
+  isReplay: true,
+});
+
+const untied = (failed: boolean): SDKMessage => {
+  const result = firstResultOf("plain-text-answer");
+  if (result.type !== "result" || result.subtype !== "success") {
+    return assert.fail("The recording holds no such result.");
+  }
+  const { user_message_uuid: _one, user_message_uuids: _all, ...rest } = result;
+  return { ...rest, is_error: failed };
+};
+
+/**
+ * A Turn that ended so, of whose messages, `ids`, Claude Code has told nothing: a completed one has
+ * its first alone, since it would wait for a further one.
+ */
+const turnThat = (ends: "completed" | "failed" | "interrupted") => {
+  const ids = ends === "completed" ? [randomUUID()] : [randomUUID(), randomUUID()];
+  const [first = "", further] = ids;
+  const translation = new Translation(first, false, [], () => 0);
+  if (further !== undefined) {
+    translation.handedIn(further);
+  }
+  if (ends === "interrupted") {
+    translation.stopped();
+  }
+  const end = turnEnd(translation.read(untied(ends === "failed")));
+  assert.strictEqual(end?._tag === "TurnEnded" ? end.reason : undefined, ends);
+  return { ids, translation };
+};
 
 describe("the translation of Claude Code's messages", () => {
   it("leaves a resumed Turn's other work unknown when Claude Code gives only figures that carry earlier Turns", () => {
@@ -192,6 +239,50 @@ describe("the translation of Claude Code's messages", () => {
     );
     // Taken before the end of the work that took it.
     assert.isBelow(taken[1]?.[1] ?? Infinity, ends[1] ?? -1);
+  });
+
+  describe("after the end of its Turn", () => {
+    for (const how of ["completed", "failed", "interrupted"] as const) {
+      it(`which was ${how}, still tells of each message what became of it, once, and ends nothing`, () => {
+        const [dropping, taking] = [turnThat(how), turnThat(how)];
+
+        for (const id of dropping.ids) {
+          assert.deepStrictEqual(dropping.translation.read(noteOf(id, "cancelled")), [
+            { _tag: "MessageNeverRead", id: SessionItemId.make(id), streamEnds: false },
+          ]);
+          assert.deepStrictEqual(dropping.translation.read(noteOf(id, "cancelled")), []);
+        }
+        for (const id of taking.ids) {
+          assert.deepStrictEqual(taking.translation.read(copyOf(id)), [
+            { _tag: "MessageTaken", id: SessionItemId.make(id), rawId: id },
+          ]);
+        }
+      });
+
+      it(`which was ${how}, tells nothing of one that Claude Code had started on`, () => {
+        const { ids, translation } = turnThat(how);
+        for (const id of ids) {
+          assert.deepStrictEqual(translation.read(noteOf(id, "started")), []);
+          assert.deepStrictEqual(translation.read(noteOf(id, "discarded")), []);
+        }
+      });
+    }
+
+    it("also once the next Turn runs, which goes on", () => {
+      const ids = [randomUUID(), randomUUID()] as const;
+      const translation = new Translation(ids[0], false, [], () => 0);
+      translation.handedIn(ids[1]);
+      translation.read(untied(true));
+      translation.turnHandedIn(randomUUID());
+
+      const reports = ids.flatMap((id) => translation.read(noteOf(id, "refused")));
+
+      assert.deepStrictEqual(
+        reports.map(({ _tag }) => _tag),
+        ["MessageNeverRead", "MessageNeverRead"],
+      );
+      assert.isFalse(translation.idle);
+    });
   });
 
   it("closes a tool call whose error result comes after the user's stop as interrupted, and one with no stop before it as failed", () => {

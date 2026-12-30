@@ -1,6 +1,7 @@
 import { Deferred, Effect, Schema } from "effect";
 
 import { owedWorkKind } from "../owed-work.ts";
+import type { OwedWork } from "../owed-work.ts";
 import { SessionItemId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { OwedMessage } from "./owed-message.ts";
@@ -12,32 +13,77 @@ import type { SendingState } from "./state.ts";
  */
 export const handingOver = (
   state: Pick<SendingState, "owedMessages" | "taking">,
-): SendingState["handingOver"] =>
-  owedWorkKind({
+  owedWork: OwedWork["Service"],
+): SendingState["handingOver"] => {
+  const kind: SendingState["handingOver"] = owedWorkKind({
     name: "handOver",
     atHostStart: "cancelled",
     piece: Schema.Struct({ message: SessionItemId }),
-    carryOut: (_sessionId, { message }) =>
+    carryOut: (sessionId, { message }) =>
       Effect.gen(function* () {
+        // A Turn that moved to a new stream since the list was read owes its messages anew, the
+        // first of them first: one let go out of that order would wait for the first for good (#101).
+        const isNext = owedWork.isNext(sessionId, kind.owes({ message }));
         const owed = yield* state.taking.withPermit(
-          Effect.sync(() => state.owedMessages.get(message)),
+          Effect.map(isNext, (next) => (next ? state.owedMessages.get(message) : undefined)),
         );
         if (owed === undefined) {
           return;
         }
+        yield* Deferred.await(owed.answered);
         yield* Deferred.succeed(owed.go, undefined);
         yield* Deferred.await(owed.left);
-        state.owedMessages.delete(message);
+        if (state.owedMessages.get(message) === owed) {
+          state.owedMessages.delete(message);
+        }
       }),
   });
+  return kind;
+};
 
 /** Puts the hand-over of a message on the list, inside the transaction that saves the message. */
 export const oweHandOver = (state: SendingState, sessionId: SessionId, message: SessionItemId) =>
   state.owedWork.owe(sessionId, state.handingOver.owes({ message }));
 
-/** Has the list hand over a message just saved, its stream set to it. Run under `taking`'s permit. */
-export const handOverNext = (state: SendingState, sessionId: SessionId, owed: OwedMessage) =>
+/**
+ * Puts the hand-overs of messages on the list anew, in their order and in place of what it still
+ * holds of them, inside a transaction.
+ */
+export const oweHandOversAnew = (
+  state: SendingState,
+  sessionId: SessionId,
+  owed: ReadonlyArray<OwedMessage>,
+) =>
+  Effect.forEach(
+    owed,
+    ({ message }) =>
+      state.owedWork.oweAnew(sessionId, state.handingOver.owes({ message: message.id })),
+    { discard: true },
+  );
+
+/**
+ * Has the list hand over messages just saved as owed, their stream set to them. Run under the
+ * permit of `taking`.
+ */
+export const handOverNext = (
+  state: SendingState,
+  sessionId: SessionId,
+  ...owed: ReadonlyArray<OwedMessage>
+) =>
   Effect.andThen(
-    Effect.sync(() => state.owedMessages.set(owed.message.id, owed)),
+    Effect.sync(() => {
+      for (const each of owed) {
+        state.owedMessages.set(each.message.id, each);
+      }
+    }),
     state.owedWork.wake(sessionId),
   );
+
+/** Lets a message's hand-over go once the answer to its Client Request is out. */
+export const answerIsOut = (state: SendingState, message: SessionItemId) =>
+  Effect.sync(() => {
+    const owed = state.owedMessages.get(message);
+    if (owed !== undefined) {
+      Deferred.doneUnsafe(owed.answered, Effect.void);
+    }
+  });

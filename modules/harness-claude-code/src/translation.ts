@@ -220,12 +220,12 @@ export class Translation {
 
   #turnOver(): void {
     this.#turn = null;
-    this.#untaken.clear();
+    this.#untaken.turnOver();
     this.tasks.turnEnded();
   }
 
   #beginTurn(turn: RunningTurn): ReadonlyArray<HarnessReport> {
-    this.#untaken.clear();
+    this.#untaken.turnOver();
     this.#turn = turn;
     this.#turnsBegun += 1;
     this.#stopped = false;
@@ -348,12 +348,13 @@ export class Translation {
     if (dropped === undefined) {
       return [];
     }
-    const neverRead = { _tag: "MessageNeverRead", id: SessionItemId.make(dropped.id) } as const;
+    const id = SessionItemId.make(dropped.id);
+    const neverRead = { _tag: "MessageNeverRead", id, streamEnds: false } as const;
     if (dropped.isFirst) {
       const end = this.givenUp(this.#turnsBegun, this.#stopped ? undefined : { words: null });
       return [neverRead, ...end];
     }
-    if (this.#untaken.letsTheEndGo) {
+    if (this.#untaken.letsTheEndGo && !this.#stopped) {
       this.#turnOver();
     }
     return [neverRead];

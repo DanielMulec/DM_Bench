@@ -2180,22 +2180,26 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
           yield* playToTheEnd(client, sessionId, follower);
         }
 
+        // The recording plays the first alone; any other query fails before it reads its message,
+        // which a second one is then handed.
         assert.deepStrictEqual(
           noting.started,
-          everyChoice.map((choice, at) => ({
-            permissionMode: [
-              "default",
-              "acceptEdits",
-              "auto",
-              "bypassPermissions",
-              "plan",
-              "plan",
-              "plan",
-              "plan",
-            ][at],
-            bypass: choice.permissionMode === "fullAccess" ? true : undefined,
-            sparesTasks: undefined,
-          })),
+          everyChoice.flatMap((choice, at) =>
+            Array.from({ length: at === 0 ? 1 : 2 }, () => ({
+              permissionMode: [
+                "default",
+                "acceptEdits",
+                "auto",
+                "bypassPermissions",
+                "plan",
+                "plan",
+                "plan",
+                "plan",
+              ][at],
+              bypass: choice.permissionMode === "fullAccess" ? true : undefined,
+              sparesTasks: undefined,
+            })),
+          ),
         );
       }),
   );
@@ -3334,9 +3338,13 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         yield* send(client, withLevel, recordedOf(pickedModel).message);
         yield* playToTheEnd(client, withLevel, levelFollower);
 
+        // The recording plays the second alone; the others fail before they read their message,
+        // which one more query is then handed.
         assert.deepStrictEqual(noting.handed, [
           { model: modelClaudeCodePicksItself, effort: undefined },
+          { model: modelClaudeCodePicksItself, effort: undefined },
           { model: "claude-haiku-4-5-20251001", effort: undefined },
+          { model: "haiku", effort: "low" },
           { model: "haiku", effort: "low" },
         ]);
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");

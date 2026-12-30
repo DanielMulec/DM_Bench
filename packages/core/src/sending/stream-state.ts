@@ -86,6 +86,13 @@ export interface StreamState extends StreamTasks {
    * Session Record holds is the one it was given.
    */
   readonly answered: Map<SessionItemId, RequestAnswer>;
+  /**
+   * The messages handed over on it that its Harness Adapter told nothing of yet, each with its
+   * Turn, which can have ended since.
+   */
+  readonly unsettled: Map<SessionItemId, StreamTurn>;
+  /** Whether its Harness Adapter told that it ends, with a message the Harness never read. */
+  endsUnread: boolean;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;
   /** When it last had work, in milliseconds on Effect's clock, as the idle sweep counts it. */
@@ -153,6 +160,8 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     subagents: new Map(),
     parents: new Map(),
     answered: new Map(),
+    unsettled: new Map(),
+    endsUnread: false,
     endNow: yield* Deferred.make<void>(),
     lastWork: yield* Clock.currentTimeMillis,
     seconds: [],

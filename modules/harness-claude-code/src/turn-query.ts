@@ -163,6 +163,8 @@ export interface TurnControls {
   readonly seen: (message: SDKMessage) => void;
   /** Takes Claude Code's id of its conversation at each of its starts, null where none is read. */
   readonly startedOn: (conversationId: string | null) => void;
+  /** The reports of a message of Claude Code's, with what they settle of the user's messages. */
+  readonly settled: (reports: ReadonlyArray<HarnessReport>) => ReadonlyArray<HarnessReport>;
   /** Whether Claude Code has not read the message of the Turn begun last. */
   readonly firstUnread: () => boolean;
   /**
@@ -182,7 +184,7 @@ const claudeCodeQuery = (
   onRefusedPlace: () => void,
 ): Stream.Stream<HarnessReport> => {
   const { canUseTool, firstUnread, modeSeen, opened, queryOver } = controls;
-  const { seen, started, startedOn, stops, timeWait } = controls;
+  const { seen, settled, started, startedOn, stops, timeWait } = controls;
   return Stream.unwrap(
     Effect.gen(function* () {
       const running = yield* sdk.query({
@@ -247,7 +249,7 @@ const claudeCodeQuery = (
           return Deferred.succeed(started, { ...running, conversationId });
         }),
         Stream.flatMap((message) => {
-          const read = translation.read(message);
+          const read = settled(translation.read(message));
           const reports = declaring(
             message,
             withTitleRead(sdk, start, translation.takeTitleToRead(), read),
@@ -263,18 +265,17 @@ const claudeCodeQuery = (
               Effect.logWarning("Claude Code failed after the user stopped it.", error.message),
             );
           }
-          if (firstUnread()) {
-            return Stream.concat(Stream.fromIterableEffect(queryOver), failedTurn(error.message));
-          }
-          return translation.idle
+          return translation.idle && !firstUnread()
             ? Stream.fromEffectDrain(
                 Effect.logWarning("Claude Code failed while it ran no Turn.", error.message),
               )
-            : failedTurn(error.message);
+            : Stream.concat(Stream.fromIterableEffect(queryOver), failedTurn(error.message));
         }),
       );
     }),
-  ).pipe(Stream.catch(notStarted));
+  ).pipe(
+    Stream.catch((error) => Stream.concat(Stream.fromIterableEffect(queryOver), notStarted(error))),
+  );
 };
 
 /**

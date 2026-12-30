@@ -1,28 +1,18 @@
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { join } from "node:path";
 
-import { BenchSettingsStore } from "../bench-settings.ts";
 import type { HostClient } from "../client/connection.ts";
-import { Database } from "../database/database.ts";
 import type { Migration } from "../database/database.ts";
-import { HarnessSlot } from "../harness-slot.ts";
 import type { HarnessAdapter, HarnessAnswer } from "../harness-contract.ts";
-import { coreMigrations, databaseFileName } from "../host.ts";
+import { coreMigrations } from "../host.ts";
 import type { HostModule } from "../host.ts";
-import { OwedWork } from "../owed-work.ts";
-import { Projects } from "../projects.ts";
 import { Receipts } from "../receipts.ts";
 import { Sending } from "../sending.ts";
 import { SessionRecords } from "../session-records.ts";
-import { Settings } from "../settings.ts";
 import { Allow, AllowForSession, Approve, ClientRequestId, Deny } from "../shapes.ts";
 import type { SessionId, SessionItem, SessionItemId, SettingsOfSession } from "../shapes.ts";
-import { Snapshots } from "../snapshots.ts";
-import { StoredImages } from "../stored-images.ts";
 import {
   inDatabase,
   newMessageId,
@@ -30,6 +20,7 @@ import {
   onItsWay,
   refusalOf,
 } from "../test-support/client-requests.ts";
+import { servicesOn, startedSession } from "../test-support/host-services.ts";
 import { settingsOf } from "../test-support/settings.ts";
 import {
   asksInItsTurn,
@@ -53,30 +44,8 @@ import { deleteRequest, messageRequest } from "./client-requests.ts";
 const liveSending = Effect.fnUntraced(function* (adapter: HarnessAdapter, dataFolder: string) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(run, Exit.void));
-  const services = yield* Layer.build(
-    Sending.layer.pipe(
-      Layer.provideMerge(BenchSettingsStore.layer),
-      Layer.provideMerge(Snapshots.layer(dataFolder)),
-      Layer.provideMerge(StoredImages.layer(dataFolder)),
-      Layer.provideMerge(Settings.layer),
-      Layer.provideMerge(SessionRecords.layer),
-      Layer.provideMerge(OwedWork.layer([])),
-      Layer.provideMerge(Projects.layer),
-      Layer.provideMerge(Receipts.layer),
-      Layer.provide([
-        Database.layer(join(dataFolder, databaseFileName), coreMigrations),
-        Layer.succeed(HarnessSlot)(Option.some({ id: "warm", adapter, readyWait: () => null })),
-      ]),
-      Layer.provide(NodeFileSystem.layer),
-    ),
-  ).pipe(Scope.provide(run));
+  const services = yield* Layer.build(servicesOn(adapter, dataFolder)).pipe(Scope.provide(run));
   return { services, stop: Scope.close(run, Exit.void) };
-});
-
-const startedSession = Effect.gen(function* () {
-  const projects = yield* Projects;
-  const project = yield* projects.forFolder(newRequestId(), "/Users/someone/code/app");
-  return (yield* projects.startSession(newRequestId(), project.id)).id;
 });
 
 const until = Effect.fnUntraced(function* <E>(done: Effect.Effect<boolean, E>) {
@@ -247,7 +216,9 @@ describe("a request taken by the Host", () => {
           sessionId: yield* startedSession,
         };
       }).pipe(Effect.provideContext(services));
-      yield* sending.send({ sessionId, itemId: newMessageId(), text: presentsAPlan });
+      const presenting = newMessageId();
+      yield* sending.send({ sessionId, itemId: presenting, text: presentsAPlan });
+      yield* sending.answerIsOut(presenting);
       yield* until(Effect.map(records.item(sessionId, planRequestId), Option.exists(isOpen)));
       fixture.holdTheStop();
       const message = { sessionId, itemId: newMessageId(), text: "Hello." };

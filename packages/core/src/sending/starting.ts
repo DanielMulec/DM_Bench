@@ -6,34 +6,24 @@ import type { SlotFilling } from "../harness-slot.ts";
 import { SessionRecords } from "../session-records.ts";
 import { Snapshots } from "../snapshots.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "../session-records/changes.ts";
-import { HarnessStarted, SessionSettings, TurnId, UserMessage } from "../shapes.ts";
+import { HarnessStarted, SessionSettings, TurnId } from "../shapes.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
 import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
-import { handedOf, storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
+import { savedAndOwed } from "./message.ts";
+import type { Message } from "./message.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
 import { keepWhileRunning, runStream } from "./open-streams.ts";
 import { endStream } from "./stream-stops.ts";
 import { giveTurn, messagesOf, newStream } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
-import { handOverNext, oweHandOver } from "./hand-over.ts";
-import { leaveTheList, owedMessage } from "./owed-message.ts";
+import { handOverNext, oweHandOver, oweHandOversAnew } from "./hand-over.ts";
+import { leaveTheList, owedAnew } from "./owed-message.ts";
 import type { FirstMessage, HandedStart } from "./owed-message.ts";
 import { refuseTaken } from "./refusals.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
-
-// Until Pairing (ADR 0014), the Window's access is the only access.
-export const windowAccess = "window";
-
-/** A message of the user's, with the ids of its images as its Client named them. */
-export interface Message {
-  readonly sessionId: SessionId;
-  readonly itemId: SessionItemId;
-  readonly text: string;
-  readonly images?: ReadonlyArray<string> | undefined;
-}
 
 /** What a message that starts a Turn starts it with, as Sending checked it. */
 export interface TurnToStart {
@@ -257,13 +247,21 @@ const handOverOnce = Effect.fnUntraced(function* (
   ) {
     return false;
   }
-  const taken = turn.sentInto.filter(({ message }) => turn.started.neverHanded(message.id));
+  const { sessionId } = place.message;
+  const taken = turn.sentInto
+    .filter(({ message }) => turn.started.neverHanded(message.id))
+    .map(owedAnew);
   const stream = yield* newStream({
     ...turn,
-    first: { ...first, moved: true },
+    untakenStart: first.owed.message.id,
+    overtook: false,
+    first: { ...first, owed: owedAnew(first.owed), moved: true },
     sentInto: taken,
     movesOn: false,
   });
+  const owed = messagesOf(stream.turn);
+  yield* turn.started.movesOn(oweHandOversAnew(state, sessionId, owed));
+  leaveTheList(messagesOf(turn));
   turn.first = null;
   turn.sentInto = [];
   yield* Queue.clear(from.inputs);
@@ -271,13 +269,13 @@ const handOverOnce = Effect.fnUntraced(function* (
     stream.inputs,
     taken.map(({ message }) => ({ _tag: "SendMessage" as const, message })),
   );
-  yield* turn.started.movesOn;
   yield* openStreamAfterTheOneBefore(state, stream, place, {
     ...first.start,
     resume: resumeOf(turn.started.conversation()),
   });
+  yield* handOverNext(state, sessionId, ...owed);
   return true;
-});
+}, Effect.uninterruptible);
 
 /**
  * Saves the user's message as a new Turn's first Session Item with the hand-over owed: on `onOpen`,
@@ -306,18 +304,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     harnessStarted: null,
     permissionMode: setTo.permissionMode,
   };
-  const userMessage: ItemWrite = {
-    id: message.itemId,
-    rawId: null,
-    turnId: turn.id,
-    closing: null,
-    subagent: null,
-    content: new UserMessage({
-      text: message.text,
-      sentBy: windowAccess,
-      images: storedOf(images),
-    }),
-  };
+  const { owed, saved: userMessage } = savedAndOwed(message, images, turn.id);
   const saved = yield* records
     .save(
       sessionId,
@@ -328,11 +315,6 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const title = Option.match(yield* state.projects.session(sessionId), {
     onNone: () => null,
     onSome: (found) => found.title,
-  });
-  const owed = owedMessage({
-    id: message.itemId,
-    text: message.text,
-    images: handedOf(images),
   });
   const next = {
     message: owed.message,

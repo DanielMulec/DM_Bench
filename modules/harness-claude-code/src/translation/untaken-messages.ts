@@ -17,10 +17,14 @@ export const takenAs = (id: string): HarnessReport => ({
   rawId: id,
 });
 
-/** The user's messages of the running Turn that Claude Code has not taken, under their ids. */
+/**
+ * The user's messages that Claude Code has not taken, under their ids: those of the running Turn,
+ * and those of the Turns before it, of which Claude Code can still tell what became of them.
+ */
 export class UntakenMessages {
   #first: string | null;
   readonly #holding = new Set<string>();
+  readonly #ofEndedTurns = new Set<string>();
   readonly #started = new Set<string>();
   #endWaits = false;
 
@@ -29,11 +33,12 @@ export class UntakenMessages {
     this.#first = first;
   }
 
-  /** Forgets them, as when the Turn has ended. */
-  clear(): void {
+  turnOver(): void {
+    for (const id of [...(this.#first === null ? [] : [this.#first]), ...this.#holding]) {
+      this.#ofEndedTurns.add(id);
+    }
     this.#first = null;
     this.#holding.clear();
-    this.#started.clear();
     this.#endWaits = false;
   }
 
@@ -49,14 +54,15 @@ export class UntakenMessages {
 
   /** Notes that Claude Code took a message; whether it was one of them. */
   taken(id: string): boolean {
-    if (!this.#remove(id)) {
-      return false;
+    const ofTheTurn = this.#remove(id);
+    if (ofTheTurn) {
+      this.#endWaits = false;
     }
-    this.#endWaits = false;
-    return true;
+    return ofTheTurn || this.#ofEndedTurns.delete(id);
   }
 
   #remove(id: string): boolean {
+    this.#started.delete(id);
     const isFirst = id === this.#first;
     this.#first = isFirst ? null : this.#first;
     return this.#holding.delete(id) || isFirst;
@@ -75,7 +81,10 @@ export class UntakenMessages {
 
   // Only a drop before the start note proves that Claude Code never took a message; "queued" and
   // "completed" alone prove nothing, as in Orca (#101). The Agent SDK's types leave the notes out.
-  /** The message Claude Code notes it dropped unstarted, by its id, if `message` is such a note. */
+  /**
+   * The message Claude Code notes it dropped unstarted, by its id, if `message` is such a note, and
+   * whether the running Turn started with it.
+   */
   dropped(message: unknown): { readonly id: string; readonly isFirst: boolean } | undefined {
     const note = Option.getOrUndefined(decodeNote(message));
     if (note === undefined) {
@@ -86,7 +95,10 @@ export class UntakenMessages {
       this.#started.add(id);
       return undefined;
     }
+    if (this.#started.has(id)) {
+      return undefined;
+    }
     const isFirst = id === this.#first;
-    return !this.#started.has(id) && this.#remove(id) ? { id, isFirst } : undefined;
+    return this.#remove(id) || this.#ofEndedTurns.delete(id) ? { id, isFirst } : undefined;
   }
 }

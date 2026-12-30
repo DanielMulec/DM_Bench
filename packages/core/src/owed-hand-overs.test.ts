@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Fiber, Queue, Schema } from "effect";
+import { Effect, Exit, Fiber, Queue, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
@@ -7,20 +7,25 @@ import type { HostClient } from "./client/connection.ts";
 import { owedWorkKind } from "./host.ts";
 import type { OwedWorkKind } from "./host.ts";
 import type { SessionId, SessionItemId, WholeSession } from "./shapes.ts";
-import { inDatabase, newMessageId } from "./test-support/client-requests.ts";
+import { inDatabase, knownOf, newMessageId, savedOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import {
   breaksUnread,
   connect,
   dropped,
+  ended,
   endsOf,
   hostOfItsOwn,
   hostWith,
   itsWords,
   neverReadAtFirst,
+  neverReadAtTheGate,
   newSession,
+  notRead,
   send,
+  stallsThenReads,
   startsATask,
+  taken,
   takenAtTheGate,
   takenInSilence,
   taskId,
@@ -30,6 +35,7 @@ import {
   warmAdapterFixture,
   wholeOf,
   worksOn,
+  worksOnThenReads,
 } from "./test-support/warm-streams.ts";
 import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
@@ -64,27 +70,6 @@ const sessionWhoseNextTurnWaits = Effect.fnUntraced(function* (client: HostClien
 });
 
 const waitingFixture = () => warmAdapterFixture("1 second", () => Effect.succeed(false));
-
-const savedOf = (dataFolder: string, id: SessionItemId) =>
-  inDatabase(dataFolder, (db) => ({
-    receipts: db.prepare("SELECT 1 FROM receipts WHERE request_id = ?").all(id).length,
-    messages: db.prepare("SELECT 1 FROM session_items WHERE id = ?").all(id).length,
-    owed: db.prepare("SELECT 1 FROM owed_work WHERE piece ->> '$.message' = ?").all(id).length,
-  }));
-
-/** What the two saved marks tell of the message. */
-const knownOf = (dataFolder: string, id: SessionItemId) => {
-  const marks = inDatabase(dataFolder, (db) =>
-    db.prepare("SELECT handing_at, confirmed_at FROM message_hand_overs WHERE item_id = ?").get(id),
-  );
-  if (marks === undefined) {
-    return "no message";
-  }
-  if (marks["handing_at"] === null) {
-    return "never handed over";
-  }
-  return marks["confirmed_at"] === null ? "possibly handed over" : "confirmed";
-};
 
 describe("a sent message and the hand-over the Host owes it", () => {
   it.effect(
@@ -174,6 +159,59 @@ describe("a sent message and the hand-over the Host owes it", () => {
         assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
         assert.strictEqual(closingOf(whole, further), "interrupted");
         assert.deepStrictEqual(fixture.seen.sentInto, []);
+      }),
+  );
+
+  it.effect(
+    "a message that was to start a Turn on an open stream, whose Harness Adapter asks for it only after the user stopped the Turn, is handed to nothing, nor is the stop, and the stream ends",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, stallsThenReads);
+        yield* untilEnded(client, sessionId, 1);
+        const sent = yield* send(client, sessionId, "Hello again.");
+
+        yield* client.StopTurn({ sessionId });
+        yield* fixture.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => fixture.seen.open === 0);
+        yield* send(client, sessionId, "Next.");
+        const after = yield* untilEnded(client, sessionId, 3);
+
+        assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
+        assert.deepStrictEqual(fixture.seen.inputs, []);
+        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
+        assert.strictEqual(savedOf(dataFolder, sent).owed, 0);
+        assert.deepStrictEqual(handedTexts(fixture), [stallsThenReads, "Next."]);
+        assert.deepStrictEqual(endsOf(after), ["completed", "interrupted", "completed"]);
+      }),
+  );
+
+  it.effect(
+    "stays owed after its first mark until the Harness Adapter has the message, and is owed anew where it goes to a new stream",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+
+        const sent = yield* send(client, sessionId, neverReadAtTheGate);
+        yield* untilSeen(client, () => fixture.seen.inputs.length === 1);
+        const onItsWay = [knownOf(dataFolder, sent), savedOf(dataFolder, sent).owed];
+        yield* fixture.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => savedOf(dataFolder, sent).owed === 0);
+
+        assert.deepStrictEqual(onItsWay, ["possibly handed over", 1]);
+        assert.deepStrictEqual(endsOf(whole), ["completed", "completed"]);
+        assert.deepStrictEqual(handedTexts(fixture), ["Hello.", neverReadAtTheGate]);
+        assert.strictEqual(knownOf(dataFolder, sent), "confirmed");
       }),
   );
 
@@ -311,20 +349,29 @@ describe("a stream that ends after it took a message and confirmed nothing", () 
 });
 
 describe("a message that a Harness which works on dropped before it started on it", () => {
-  it.effect("goes to a new stream, where it was to start a Turn, and the old one ends", () =>
-    Effect.gen(function* () {
-      const fixture = warmAdapterFixture();
-      const client = yield* connect(yield* hostWith(fixture));
-      const sessionId = yield* newSession(client);
+  it.effect(
+    "fails the Turn it was to start, on the stream, which goes on and takes the next one",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
 
-      const sent = yield* send(client, sessionId, dropped);
-      const whole = yield* untilEnded(client, sessionId, 1);
+        const sent = yield* send(client, sessionId, dropped);
+        const whole = yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, "Next.");
+        const after = yield* untilEnded(client, sessionId, 2);
 
-      assert.strictEqual(fixture.starts.length, 2);
-      assert.strictEqual(fixture.seen.mostOpen, 1);
-      assert.deepStrictEqual(endsOf(whole), ["completed"]);
-      assert.strictEqual(closingOf(whole, sent), "completed");
-    }),
+        assert.deepStrictEqual(endsOf(whole), ["failed"]);
+        assert.strictEqual(whole.turns[0]?.end?.message, itsWords);
+        assert.strictEqual(closingOf(whole, sent), "cancelled");
+        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
+        assert.deepStrictEqual(endsOf(after), ["failed", "completed"]);
+        assert.deepStrictEqual(handedTexts(fixture), [dropped]);
+        assert.deepStrictEqual(fixture.seen.inputs, ["StartTurn Next."]);
+        assert.strictEqual(fixture.seen.ending, 0);
+      }),
   );
 
   it.effect("fails its Turn where a Background Task is open on the stream, which both stay", () =>
@@ -363,13 +410,148 @@ describe("a message that a Harness which works on dropped before it started on i
   );
 });
 
+describe("a completed end held up for a message the Harness is still to take", () => {
+  /** A Turn whose Harness reported it completed, held up for a further message it has. */
+  const heldUp = Effect.fnUntraced(function* () {
+    const fixture = warmAdapterFixture();
+    fixture.holdTheStop();
+    const dataFolder = yield* throwawayDataFolder;
+    const { client, run } = yield* hostOfItsOwn(fixture, dataFolder);
+    const sessionId = yield* newSession(client);
+    yield* send(client, sessionId, worksOn);
+    const further = yield* send(client, sessionId, takenInSilence);
+    yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+    yield* Queue.offer(fixture.control, ended("completed"));
+    yield* untilSeen(client, () => fixture.seen.emittedReportTags.at(-1) === "TurnEnded");
+    return { client, dataFolder, fixture, further, run, sessionId };
+  });
+
+  it.effect(
+    "does not count once the user stopped the Turn, also where the message is then reported never read: the Turn is interrupted",
+    () =>
+      Effect.gen(function* () {
+        const { client, dataFolder, fixture, further, sessionId } = yield* heldUp();
+        const open = yield* wholeOf(client, sessionId);
+
+        yield* client.StopTurn({ sessionId });
+        yield* untilSeen(client, () => fixture.seen.inputs.at(-1) === "StopTurn");
+        yield* Queue.offerAll(fixture.control, [notRead(further, false), ended("interrupted")]);
+        const whole = yield* untilEnded(client, sessionId, 1);
+
+        assert.deepStrictEqual(endsOf(open), [null]);
+        assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
+        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.strictEqual(knownOf(dataFolder, further), "never handed over");
+      }),
+  );
+
+  it.effect(
+    "does not count once the Host stops either, which leaves the Turn open for its next start",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, fixture, further, run, sessionId } = yield* heldUp();
+
+        const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+        for (let step = 0; fixture.seen.inputs.at(-1) !== "StopTurn" && step < 1000; step += 1) {
+          yield* Effect.yieldNow;
+        }
+        const handedTheStop = fixture.seen.inputs.at(-1);
+        yield* Queue.offerAll(fixture.control, [notRead(further, false), ended("interrupted")]);
+        while (stopping.pollUnsafe() === undefined) {
+          yield* TestClock.adjust("100 millis");
+        }
+        const leftOpen = inDatabase(dataFolder, (db) =>
+          db.prepare("SELECT end_reason FROM turns").all(),
+        );
+        const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(again, sessionId);
+
+        assert.strictEqual(handedTheStop, "StopTurn");
+        assert.deepStrictEqual(
+          leftOpen.map((row) => row["end_reason"]),
+          [null],
+        );
+        assert.deepStrictEqual(endsOf(whole), ["hostStopped"]);
+        assert.strictEqual(knownOf(dataFolder, further), "never handed over");
+      }),
+  );
+
+  it.effect(
+    "is interrupted by a stop that comes before the message is handed over, though the Harness has nothing left to stop",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        fixture.holdTheStop();
+        const { client } = yield* hostOfItsOwn(fixture);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOnThenReads);
+        const further = yield* send(client, sessionId, "And this.");
+        yield* Queue.offer(fixture.control, ended("completed"));
+        yield* untilSeen(client, () => fixture.seen.emittedReportTags.at(-1) === "TurnEnded");
+
+        yield* client.StopTurn({ sessionId });
+        yield* fixture.openTheGate;
+        const whole = yield* untilEnded(client, sessionId, 1);
+
+        assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
+        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.deepStrictEqual(fixture.seen.sentInto, []);
+      }),
+  );
+});
+
+describe("what the Harness tells of a message after its Turn has ended", () => {
+  for (const nextTurnRuns of [false, true]) {
+    const meanwhile = nextTurnRuns
+      ? "while the next Turn runs on the stream"
+      : "while no Turn runs";
+    it.effect(`is saved of that message ${meanwhile}, and changes no Turn's end`, () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOn);
+        const read = yield* send(client, sessionId, takenInSilence);
+        const unread = yield* send(client, sessionId, takenInSilence);
+        yield* untilSeen(client, () => fixture.seen.sentInto.length === 2);
+        yield* Queue.offer(fixture.control, ended("failed", itsWords));
+        const before = yield* untilEnded(client, sessionId, 1);
+        const knownBefore = [read, unread].map((id) => knownOf(dataFolder, id));
+        if (nextTurnRuns) {
+          yield* send(client, sessionId, worksOn);
+          yield* untilSeen(client, () => fixture.seen.startTurns.length === 1);
+        }
+
+        yield* Queue.offerAll(fixture.control, [taken(read), notRead(unread, false)]);
+        yield* untilSeen(client, () => knownOf(dataFolder, unread) === "never handed over");
+        const after = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(knownBefore, ["possibly handed over", "possibly handed over"]);
+        assert.deepStrictEqual(
+          [read, unread].map((id) => closingOf(before, id)),
+          ["cancelled", "cancelled"],
+        );
+        assert.strictEqual(knownOf(dataFolder, read), "confirmed");
+        assert.deepStrictEqual(
+          [read, unread].map((id) => closingOf(after, id)),
+          ["completed", "interrupted"],
+        );
+        assert.deepStrictEqual(after.turns[0]?.end, before.turns[0]?.end);
+        assert.deepStrictEqual(endsOf(after), nextTurnRuns ? ["failed", null] : ["failed"]);
+        assert.strictEqual(fixture.seen.opened, 1);
+      }),
+    );
+  }
+});
+
 describe("a Host killed", { timeout: 30_000 }, () => {
   it.effect(
     "right after it answered a message holds it, its Receipt and the hand-over, and its next start hands over nothing",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const { client, kill } = yield* killableHost(dataFolder, "waitsForTheStreamsEnd");
+        const { client, kill } = yield* killableHost(dataFolder, "theNextMessage");
         const sessionId = yield* newSession(client);
         const answered = yield* send(client, sessionId, "Hello.");
         yield* untilEnded(client, sessionId, 1);
@@ -416,6 +598,35 @@ describe("a Host killed", { timeout: 30_000 }, () => {
     }),
   );
 
+  it.effect(
+    "while a message a stream never read waits for its hand-over to a second one still owes it, and its next start hands it to nothing",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, kill, untilReplacementWaits } = yield* killableHost(
+          dataFolder,
+          "theProcessAtAReplacement",
+        );
+        const sessionId = yield* newSession(client);
+        const sent = yield* send(client, sessionId, breaksUnread);
+        yield* untilReplacementWaits;
+        yield* kill;
+        const saved = savedOf(dataFolder, sent);
+        const known = knownOf(dataFolder, sent);
+
+        const next = warmAdapterFixture();
+        const { client: again } = yield* hostOfItsOwn(next, dataFolder);
+        const whole = yield* wholeOf(again, sessionId);
+        yield* TestClock.adjust("1 minute");
+
+        assert.deepStrictEqual(saved, { receipts: 1, messages: 1, owed: 1 });
+        assert.strictEqual(known, "never handed over");
+        assert.deepStrictEqual(endsOf(whole), ["hostStopped"]);
+        assert.strictEqual(savedOf(dataFolder, sent).owed, 0);
+        assert.deepStrictEqual(next.starts, []);
+      }),
+  );
+
   it.effect("after it handed a message over keeps that the hand-over is in doubt", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
@@ -449,13 +660,24 @@ const kindNoting = (name: string, atHostStart: OwedWorkKind["atHostStart"], done
         : Effect.sync(() => done.push(`${name}: ${say}`)),
   });
 
+/** The kind, whose pieces that say "throw" throw as they are begun, before there is an effect. */
+const throwing = (kind: ReturnType<typeof kindNoting>): ReturnType<typeof kindNoting> => ({
+  ...kind,
+  carryOut: (sessionId, saved) => {
+    if (saved.includes("throw")) {
+      throw new Error("This piece throws.");
+    }
+    return kind.carryOut(sessionId, saved);
+  },
+});
+
 describe("a kind of owed work a Module adds", () => {
   it.effect(
-    "is taken up again at the Host's next start, the oldest first and past one that fails, or cancelled then, as it says",
+    "is taken up again at the Host's next start, the oldest first and past one that fails or throws, or cancelled then, as it says",
     () =>
       Effect.gen(function* () {
         const done = new Array<string>();
-        const again = kindNoting("again", "takenUpAgain", done);
+        const again = throwing(kindNoting("again", "takenUpAgain", done));
         const lost = kindNoting("lost", "cancelled", done);
         const dataFolder = yield* throwawayDataFolder;
         const first = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
@@ -466,6 +688,7 @@ describe("a kind of owed work a Module adds", () => {
             again.owes({ say: "one" }),
             lost.owes({ say: "two" }),
             again.owes({ say: "fail" }),
+            again.owes({ say: "throw" }),
             { kind: randomUUID(), saved: "{}" },
             again.owes({ say: "three" }),
           ];

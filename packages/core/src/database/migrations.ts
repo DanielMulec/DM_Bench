@@ -350,10 +350,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`CREATE INDEX receipts_by_session ON receipts (session_id)`;
     }),
   },
-  /**
-   * `owed_work.piece`: what the kind of work is told, as JSON. `message_hand_overs`: a message's two
-   * marks, by the Host's clock in milliseconds since 1970; a message saved before has no row.
-   */
+  // A message without a row in `message_hand_overs` is one of which nothing is known (ADR 0025).
   {
     id: 22,
     name: "owed-work-and-hand-over-marks",

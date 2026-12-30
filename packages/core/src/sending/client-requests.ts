@@ -18,7 +18,7 @@ import type {
   SettingsChange,
   TurnId,
 } from "../shapes.ts";
-import type { Message } from "./starting.ts";
+import type { Message } from "./message.ts";
 
 /** A Client Request of a Session, by the id its Client made for it. */
 export interface SessionRequest {

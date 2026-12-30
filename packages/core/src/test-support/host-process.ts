@@ -26,6 +26,7 @@ export const HostTold = Schema.fromJsonString(
       ),
     }),
     Schema.TaggedStruct("StreamAsked", {}),
+    Schema.TaggedStruct("ReplacementWaits", {}),
   ]),
 );
 
@@ -64,21 +65,28 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
 };
 
 /**
- * What a Session's next message meets in the Host's process once its first Turn has ended: a stream
- * that is asked whether it takes it and never answers, or one that does not, whose end takes an hour.
+ * What stands still in the Host's process: a stream asked whether it takes the next message, which
+ * never answers; the next message, behind a stream that does not take it and ends in an hour; or the
+ * whole process, once a message was selected for a second stream, before it is handed over there.
  */
-type NextMessage = "asksTheStream" | "waitsForTheStreamsEnd";
+export const StandsStill = Schema.Literals([
+  "theStreamAsked",
+  "theNextMessage",
+  "theProcessAtAReplacement",
+]);
+type StandsStill = typeof StandsStill.Type;
 
-const startProcess = (dataFolder: string, nextMessage: NextMessage) => {
+const startProcess = (dataFolder: string, standsStill: StandsStill) => {
   const child = spawn(
     process.execPath,
-    [join(import.meta.dirname, "killable-host.ts"), dataFolder, nextMessage],
+    [join(import.meta.dirname, "killable-host.ts"), dataFolder, standsStill],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
   const ended = Deferred.makeUnsafe<NodeJS.Signals | null, Error>();
   const ready = Deferred.makeUnsafe<string>();
   const streamAsked = Deferred.makeUnsafe<void>();
-  const started = { child, ended, ready, streamAsked, diagnostics: "" };
+  const replacementWaits = Deferred.makeUnsafe<void>();
+  const started = { child, ended, ready, streamAsked, replacementWaits, diagnostics: "" };
   child.on("error", (error) => Deferred.doneUnsafe(ended, Effect.fail(error)));
   child.once("close", (_code, signal) => Deferred.doneUnsafe(ended, Effect.succeed(signal)));
   createInterface({ input: child.stdout }).on("line", (line) => {
@@ -87,6 +95,8 @@ const startProcess = (dataFolder: string, nextMessage: NextMessage) => {
       Deferred.doneUnsafe(ready, Effect.succeed(told.url));
     } else if (told?._tag === "StreamAsked") {
       Deferred.doneUnsafe(streamAsked, Effect.void);
+    } else if (told?._tag === "ReplacementWaits") {
+      Deferred.doneUnsafe(replacementWaits, Effect.void);
     }
   });
   child.stderr.on("data", (chunk: Buffer) => {
@@ -122,10 +132,10 @@ const untilTold = <A>(host: HostProcess, told: Deferred.Deferred<A>) => {
  */
 export const killableHost = Effect.fnUntraced(function* (
   dataFolder: string,
-  nextMessage: NextMessage = "asksTheStream",
+  standsStill: StandsStill = "theStreamAsked",
 ) {
   const host = yield* Effect.acquireRelease(
-    Effect.sync(() => startProcess(dataFolder, nextMessage)),
+    Effect.sync(() => startProcess(dataFolder, standsStill)),
     signalOnceKilled,
   );
   const url = yield* untilTold(host, host.ready);
@@ -134,5 +144,6 @@ export const killableHost = Effect.fnUntraced(function* (
     client,
     kill: signalOnceKilled(host),
     untilStreamAsked: untilTold(host, host.streamAsked),
+    untilReplacementWaits: untilTold(host, host.replacementWaits),
   };
 });

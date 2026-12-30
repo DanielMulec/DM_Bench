@@ -32,9 +32,9 @@ const userMessageOf = (message: TurnMessage): SDKUserMessage => ({
 });
 
 /**
- * The prompt Claude Code reads along a stream, open until `end`; `wasRead` takes the place `handIn`
- * gives. `read` starts at the Turn's message until `claudeCodeStarted`, for a query started again
- * after a refusal; then a read message is let go. Claude Code takes an id only as a UUID (#48).
+ * The prompt Claude Code reads along a stream, open until `end`; `wasRead` and `takeBackUnread` take
+ * the place `handIn` gives. `read` starts at the Turn's message until `claudeCodeStarted`, for a query
+ * started again after a refusal; then a read message is let go. An id is taken only as a UUID (#48).
  */
 export const promptOf = (first: TurnMessage) => {
   const handed: Array<SDKUserMessage | undefined> = [userMessageOf(first)];
@@ -80,6 +80,9 @@ export const promptOf = (first: TurnMessage) => {
       return handed.length - 1;
     },
     wasRead: (place: number): boolean => read > place,
+    takeBackUnread: (place: number): void => {
+      handed[place] = undefined;
+    },
     claudeCodeStarted: () => {
       settled = true;
       releaseRead();

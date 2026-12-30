@@ -48,26 +48,28 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   let turnChanged = false;
   let heldEnd: TurnEnding | null = null;
   let takenSinceTheHeldEnd = false;
+  let stopping = false;
   let hostStopping = false;
   let cutByHost = false;
 
   const saving = yield* Semaphore.make(1);
-  const saveChanged = Effect.uninterruptible(
-    Effect.suspend(() => {
-      const changed = items.takeChanges();
-      const withTurn = turnChanged;
-      turnChanged = false;
-      if (changed.items.length === 0 && !withTurn) {
-        return Effect.void;
-      }
-      return records
-        .save(run.sessionId, {
+  const saveChangedWith = (keep: Effect.Effect<void>) =>
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const changed = items.takeChanges();
+        const withTurn = turnChanged;
+        turnChanged = false;
+        if (changed.items.length === 0 && !withTurn) {
+          return keep;
+        }
+        const changes = {
           ...changed,
           ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
-        })
-        .pipe(Effect.asVoid, Effect.orDie);
-    }),
-  );
+        };
+        return records.save(run.sessionId, changes, { keep }).pipe(Effect.asVoid, Effect.orDie);
+      }),
+    );
+  const saveChanged = saveChangedWith(Effect.void);
   const save = saving.withPermit(saveChanged);
 
   const change = (item: ItemWrite) => Effect.sync(() => items.change(item));
@@ -97,33 +99,38 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     turnChanged = true;
   };
 
+  const endAt = (reported: TurnEnding, at: number) => {
+    if (turn.end !== null) {
+      return Effect.void;
+    }
+    const usage = usageOfBothEnds(heldEnd?.usage ?? null, reported.usage);
+    if (!hostStopping || reported.reason !== "interrupted") {
+      closeTurn({ ...reported, usage }, at);
+      return saveChanged;
+    }
+    cutByHost = true;
+    if (usage !== null) {
+      turn = { ...turn, usage };
+      turnChanged = true;
+    }
+    return saveChanged;
+  };
+
+  const heldEndUnlessStopped = (held: TurnEnding): TurnEnding =>
+    stopping
+      ? { reason: "interrupted", message: null, stopReason: null, usage: null }
+      : { ...held, usage: null };
+
   const end = Effect.fnUntraced(function* (reported: TurnEnding, mayHold = true) {
     const at = yield* Clock.currentTimeMillis;
     yield* saving.withPermit(
       Effect.suspend(() => {
-        if (turn.end !== null) {
-          return Effect.void;
+        if (!mayHold || turn.end !== null || reported.reason !== "completed" || !messageUntaken()) {
+          return endAt(reported, at);
         }
-        if (hostStopping && reported.reason === "interrupted") {
-          cutByHost = true;
-          const usage = usageOfBothEnds(heldEnd?.usage ?? null, reported.usage);
-          if (usage !== null) {
-            turn = { ...turn, usage };
-            turnChanged = true;
-          }
-          return saveChanged;
-        }
-        const ending = {
-          ...reported,
-          usage: usageOfBothEnds(heldEnd?.usage ?? null, reported.usage),
-        };
-        if (mayHold && ending.reason === "completed" && messageUntaken()) {
-          heldEnd = ending;
-          takenSinceTheHeldEnd = false;
-          return Effect.void;
-        }
-        closeTurn(ending, at);
-        return saveChanged;
+        heldEnd = { ...reported, usage: usageOfBothEnds(heldEnd?.usage ?? null, reported.usage) };
+        takenSinceTheHeldEnd = false;
+        return Effect.void;
       }),
     );
   });
@@ -198,7 +205,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         return Effect.andThen(moveResumePosition(report.conversationId, report.position), save);
       case "MessageTaken": {
         const message = items.byId.get(report.id);
-        if (message?.closing !== null) {
+        if (
+          message === undefined ||
+          !(message.closing === null || messages.is(message.id, "handed"))
+        ) {
           return Effect.void;
         }
         items.confirm({ ...message, rawId: report.rawId });
@@ -224,7 +234,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         : save;
     }
     if (heldEnd !== null && Exit.isSuccess(reported)) {
-      return end({ ...heldEnd, usage: null }, false);
+      return end(heldEndUnlessStopped(heldEnd), false);
     }
     return Effect.andThen(
       Exit.isFailure(reported)
@@ -321,32 +331,30 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     yield* saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
-          if (!messages.is(message, "handed")) {
+          const before = items.neverRead(message);
+          if (before === null) {
             return Effect.void;
           }
-          messages.set(message, "neverRead");
-          const item = items.byId.get(message);
-          if (item?.closing === "cancelled" && messages.closingAtTheEnd(item) === "interrupted") {
-            items.change({ ...item, closing: "interrupted" });
-          }
-          if (turn.end === null && heldEnd !== null && !takenSinceTheHeldEnd && !messageUntaken()) {
-            closeTurn(heldEnd, at);
-          }
-          return Effect.andThen(records.markNeverRead(run.sessionId, message), saveChanged);
+          const held = takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;
+          return Effect.andThen(
+            before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void,
+            held === null ? saveChanged : endAt(heldEndUnlessStopped(held), at),
+          );
         }),
       ),
     );
   });
 
-  const movesOn = saving.withPermit(
-    Effect.andThen(
-      Effect.sync(() => {
-        messages.oweAgain();
-        items.close("cancelled", (item) => messages.isInDoubt(item));
-      }),
-      saveChanged,
-    ),
-  );
+  const movesOn = (keep: Effect.Effect<void>) =>
+    saving.withPermit(
+      Effect.andThen(
+        Effect.sync(() => {
+          messages.oweAgain();
+          items.close("cancelled", (item) => messages.isInDoubt(item));
+        }),
+        saveChangedWith(records.inOneStep(keep)),
+      ),
+    );
 
   let afterBegun = false;
   const captureAfter = Effect.uninterruptible(
@@ -406,6 +414,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     permissionMode: () => turn.permissionMode,
     runsIn,
     losesItsMode,
+    stopBegun: () => {
+      stopping = true;
+    },
     stopForHost,
     closeTasks,
     captureBefore,

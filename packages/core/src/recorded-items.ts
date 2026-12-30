@@ -39,6 +39,23 @@ export class RecordedItems {
     this.#confirmed.add(message.id);
   }
 
+  /**
+   * Notes that the Harness never read a message, which its closing then says, also after the Turn's
+   * end. How far its hand-over had come before; null, and nothing is noted, once that is settled.
+   */
+  neverRead(id: SessionItemId): "owed" | "handed" | null {
+    const before = this.messages.is(id, "handed") ? "handed" : "owed";
+    if (!this.messages.is(id, before)) {
+      return null;
+    }
+    this.messages.set(id, "neverRead");
+    const item = this.#items.get(id);
+    if (item?.closing === "cancelled" && this.messages.closingAtTheEnd(item) === "interrupted") {
+      this.change({ ...item, closing: "interrupted" });
+    }
+    return before;
+  }
+
   close(
     closing: ItemClosing | ((item: ItemWrite) => ItemClosing),
     closes: (item: ItemWrite) => boolean,

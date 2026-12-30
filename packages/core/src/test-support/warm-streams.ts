@@ -63,6 +63,8 @@ export const holdsOn = "Hold on.";
 export const letsGo = "Let go.";
 /** Its Turn runs on a held stream; a stop ends it, and then the stream is no longer held. */
 export const holdsAndWorksOn = "Hold on and work.";
+/** Its Turn runs on; the Harness Adapter takes its inputs only once the gate is open. */
+export const worksOnThenReads = "Work on, then read.";
 /** The Harness Adapter ends its stream after the Turn's end, as when the Harness stopped. */
 export const dies = "Die.";
 /** Its Turn is answered; the Harness Adapter then takes no input, and ends at the gate. */
@@ -85,8 +87,8 @@ export const takenAtTheGate = "Take it at the gate.";
  */
 export const neverReadAtFirst = "Never read at first.";
 /**
- * Dropped by a Harness that works on: the first time, as the start of a Turn, it is reported never
- * read with a failed end; sent into a Turn, never read once the Turn's completed end is reported.
+ * Dropped by a Harness that works on: as the start of a Turn, it is reported never read with a
+ * failed end; sent into a Turn, never read once the Turn's completed end is reported.
  */
 export const dropped = "Drop it.";
 /** Never read by any stream, each of which then reports a failed end with `itsWords` and ends. */
@@ -102,7 +104,7 @@ export const presentsAPlanTakenLate = "Present a plan, its mode taken late.";
 
 export const conversation = "the-conversation";
 
-const ended = (reason: TurnEndReason, message: string | null = null): HarnessReport => ({
+export const ended = (reason: TurnEndReason, message: string | null = null): HarnessReport => ({
   _tag: "TurnEnded",
   reason,
   message,
@@ -110,10 +112,16 @@ const ended = (reason: TurnEndReason, message: string | null = null): HarnessRep
   usage: null,
 });
 
-const taken = (id: SessionItemId): HarnessReport => ({
+export const taken = (id: SessionItemId): HarnessReport => ({
   _tag: "MessageTaken",
   id,
   rawId: null,
+});
+
+export const notRead = (id: SessionItemId, streamEnds: boolean): HarnessReport => ({
+  _tag: "MessageNeverRead",
+  id,
+  streamEnds,
 });
 
 const held = (on: boolean): HarnessReport => ({ _tag: "StreamHeld", held: on });
@@ -221,9 +229,11 @@ const stepOf = (message: TurnStart["message"]): Step => {
       return { reports: [taken(message.id)], ends: false };
     case takenInSilence:
       return { reports: [], ends: false };
+    case dropped:
+      return { reports: [notRead(message.id, false), ended("failed", itsWords)], ends: false };
     case breaksUnread:
       return {
-        reports: [{ _tag: "MessageNeverRead", id: message.id }, ended("failed", itsWords)],
+        reports: [notRead(message.id, true), ended("failed", itsWords)],
         ends: true,
       };
     case startsATask:
@@ -259,7 +269,7 @@ const stepOf = (message: TurnStart["message"]): Step => {
     case dies:
       return { reports: answered(message), ends: true };
     case neverReadAnywhere:
-      return { reports: [{ _tag: "MessageNeverRead", id: message.id }], ends: true };
+      return { reports: [notRead(message.id, true)], ends: true };
     default:
       return { reports: answered(message), ends: false };
   }
@@ -290,8 +300,9 @@ const answeredStep = ({
   };
 };
 
-/** What the test has the stand-in do by itself, as late as a Harness may. */
+/** What the test has the stand-in do by itself, as late as a Harness may; a report is reported. */
 type Controlled =
+  | HarnessReport
   | "startsATurn"
   | "endsItsTurn"
   | "ends"
@@ -303,6 +314,9 @@ type Controlled =
   | "stopEnds";
 
 const stepControlled = (happened: Controlled): Step => {
+  if (typeof happened === "object") {
+    return { reports: [happened], ends: false };
+  }
   switch (happened) {
     case "asks":
       return { reports: [permissionRequest(null)], ends: false };
@@ -339,16 +353,14 @@ const stopStep = (stopHeld: boolean, holding: boolean): Step => ({
   ends: false,
 });
 
-const notRead = (id: SessionItemId): HarnessReport => ({ _tag: "MessageNeverRead", id });
-
-const unread = (id: SessionItemId): Step => ({ reports: [notRead(id)], ends: true });
+const unread = (id: SessionItemId): Step => ({ reports: [notRead(id, true)], ends: true });
 
 const sentIntoStep = ({ id, text }: TurnStart["message"]): Step => {
   switch (text) {
     case takenInSilence:
       return { reports: [], ends: false };
     case dropped:
-      return { reports: [ended("completed"), notRead(id)], ends: false };
+      return { reports: [ended("completed"), notRead(id, false)], ends: false };
     default:
       return { reports: [taken(id), ended("completed")], ends: false };
   }
@@ -383,10 +395,6 @@ export const warmAdapterFixture = (
     startedOnce.add(id);
     return isFirst;
   };
-  const stepOfStart = (message: TurnStart["message"]): Step =>
-    message.text === dropped && isItsFirstStart(message)
-      ? { reports: [notRead(message.id), ended("failed", itsWords)], ends: false }
-      : stepOf(message);
   const gate = Deferred.makeUnsafe<void>();
   const control = Effect.runSync(Queue.unbounded<Controlled>());
   let stopHeld = false;
@@ -407,7 +415,7 @@ export const warmAdapterFixture = (
           return Effect.as(Deferred.await(gate), unread(input.message.id));
         }
         return Effect.succeed(
-          input.message.text === neverRead ? unread(input.message.id) : stepOfStart(input.message),
+          input.message.text === neverRead ? unread(input.message.id) : stepOf(input.message),
         );
       case "SendMessage":
         seen.sentInto.push(input.message.text);
@@ -426,7 +434,7 @@ export const warmAdapterFixture = (
   const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
     const steps = inputs.pipe(Stream.mapEffect((input) => afterTheStart(start, input)));
     const atTheGate = Stream.fromEffectDrain(Deferred.await(gate));
-    const firstStep = Stream.suspend(() => Stream.make(stepOfStart(start.message)));
+    const firstStep = Stream.suspend(() => Stream.make(stepOf(start.message)));
     const asSteps = (first: Stream.Stream<Step>) =>
       first.pipe(
         Stream.concat(Stream.merge(steps, controlled)),
@@ -446,12 +454,22 @@ export const warmAdapterFixture = (
         ),
         Stream.drain,
       );
-      const thenUnread = Stream.suspend(() => Stream.fromIterable(unreadIds.map(notRead)));
+      const thenUnread = Stream.suspend(() =>
+        Stream.fromIterable(unreadIds.map((id) => notRead(id, true))),
+      );
       return Stream.merge(noting, Stream.concat(atTheGate, thenUnread), { haltStrategy: "right" });
     }
     switch (start.message.text) {
       case takenAtTheGate:
         return asSteps(Stream.concat(atTheGate, firstStep));
+      case worksOnThenReads:
+        return Stream.concat(
+          Stream.make(taken(start.message.id)),
+          Stream.merge(
+            controlled.pipe(Stream.flatMap(reporting)),
+            Stream.concat(atTheGate, steps.pipe(Stream.flatMap(reporting))),
+          ),
+        );
       case stalls:
         return Stream.fromIterable(answered(start.message)).pipe(Stream.concat(atTheGate));
       case stallsThenReads:

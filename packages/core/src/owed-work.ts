@@ -3,31 +3,28 @@ import { Context, Effect, FiberSet, Layer, Schema } from "effect";
 import { Database } from "./database/database.ts";
 import type { SessionId } from "./shapes.ts";
 
-/**
- * A kind of work the Host owes, with the rule for a crash (ADR 0024). `atHostStart` says what the
- * Host's next start does with a piece not done: work lost with a Harness's stream is `cancelled`,
- * and work safe to repeat is `takenUpAgain`.
- */
+/** A kind of work the Host owes, with the rule for a crash (ADR 0024). */
 export interface OwedWorkKind {
-  /** What the list files its pieces under, also over a restart; no two kinds share one. */
+  /** Kept with each piece over a restart, so no two kinds share one. */
   readonly name: string;
+  /**
+   * What the Host's next start does with a piece not done: work lost with a Harness's stream is
+   * cancelled, and work safe to repeat is taken up again.
+   */
   readonly atHostStart: "cancelled" | "takenUpAgain";
-  /** Carries out a piece as the list holds it; the Session's next piece waits until it is done. */
+  /** The Session's next piece waits until it is done, and goes ahead also where it fails. */
   readonly carryOut: (sessionId: SessionId, saved: string) => Effect.Effect<void>;
 }
 
-/** A piece of work as it goes onto the list. */
 interface OwedPiece {
   readonly kind: string;
   readonly saved: string;
 }
 
-/** A kind of owed work that makes its pieces for the list. */
 export interface OwedWorkKindOf<Piece> extends OwedWorkKind {
   readonly owes: (piece: Piece) => OwedPiece;
 }
 
-/** A kind of owed work whose pieces are `piece`s. */
 export const owedWorkKind = <Piece, Encoded>({
   atHostStart,
   carryOut,
@@ -66,6 +63,10 @@ export class OwedWork extends Context.Service<
     readonly add: (kind: OwedWorkKind) => Effect.Effect<void>;
     /** Puts a piece on the list, inside the transaction that saves the change it follows from. */
     readonly owe: (sessionId: SessionId, piece: OwedPiece) => Effect.Effect<void>;
+    /** As `owe`, at the list's end and in place of the same piece where the list still holds it. */
+    readonly oweAnew: (sessionId: SessionId, piece: OwedPiece) => Effect.Effect<void>;
+    /** Whether the piece is the oldest the Session's list holds. */
+    readonly isNext: (sessionId: SessionId, piece: OwedPiece) => Effect.Effect<boolean>;
     /** Has the worker carry out what the Session's list holds, once that is saved. */
     readonly wake: (sessionId: SessionId) => Effect.Effect<void>;
     /** Treats what the last run of the Host left on the list as each kind says. */
@@ -103,8 +104,9 @@ export class OwedWork extends Context.Service<
           const carried =
             kind === undefined
               ? Effect.logWarning("Owed work of a kind the Host does not have was dropped.", name)
-              : Effect.catchDefect(kind.carryOut(sessionId, piece), (defect) =>
-                  Effect.logWarning("A piece of owed work failed.", name, defect),
+              : Effect.catchDefect(
+                  Effect.suspend(() => kind.carryOut(sessionId, piece)),
+                  (defect) => Effect.logWarning("A piece of owed work failed.", name, defect),
                 );
           return Effect.andThen(carried, Effect.orDie(sql`DELETE FROM owed_work WHERE id = ${id}`));
         };
@@ -152,6 +154,16 @@ export class OwedWork extends Context.Service<
           sql`INSERT INTO owed_work (session_id, kind, piece)
               VALUES (${sessionId}, ${kind}, ${saved})`.pipe(Effect.asVoid, Effect.orDie);
 
+        const oweAnew = (sessionId: SessionId, piece: OwedPiece) =>
+          Effect.andThen(
+            Effect.orDie(sql`DELETE FROM owed_work WHERE session_id = ${sessionId}
+                             AND kind = ${piece.kind} AND piece = ${piece.saved}`),
+            owe(sessionId, piece),
+          );
+
+        const isNext = (sessionId: SessionId, { kind, saved }: OwedPiece) =>
+          Effect.map(oldestOf(sessionId), (row) => row?.kind === kind && row.piece === saved);
+
         const takeUp = Effect.gen(function* () {
           const listed = yield* sql`SELECT name FROM sqlite_schema
                                     WHERE type = 'table' AND name = 'owed_work'`;
@@ -169,7 +181,7 @@ export class OwedWork extends Context.Service<
           yield* Effect.forEach(left, ({ session_id }) => wake(session_id), { discard: true });
         }).pipe(Effect.orDie);
 
-        return OwedWork.of({ add, owe, wake, takeUp });
+        return OwedWork.of({ add, owe, oweAnew, isNext, wake, takeUp });
       }),
     );
 }

@@ -28,6 +28,28 @@ export const inDatabase = <A>(dataFolder: string, run: (db: DatabaseSync) => A):
   }
 };
 
+/** How many rows the database holds of a message, of its Receipt and of its hand-over owed. */
+export const savedOf = (dataFolder: string, id: SessionItemId) =>
+  inDatabase(dataFolder, (db) => ({
+    receipts: db.prepare("SELECT 1 FROM receipts WHERE request_id = ?").all(id).length,
+    messages: db.prepare("SELECT 1 FROM session_items WHERE id = ?").all(id).length,
+    owed: db.prepare("SELECT 1 FROM owed_work WHERE piece ->> '$.message' = ?").all(id).length,
+  }));
+
+/** What the two saved marks tell of the message. */
+export const knownOf = (dataFolder: string, id: SessionItemId) => {
+  const marks = inDatabase(dataFolder, (db) =>
+    db.prepare("SELECT handing_at, confirmed_at FROM message_hand_overs WHERE item_id = ?").get(id),
+  );
+  if (marks === undefined) {
+    return "no message";
+  }
+  if (marks["handing_at"] === null) {
+    return "never handed over";
+  }
+  return marks["confirmed_at"] === null ? "possibly handed over" : "confirmed";
+};
+
 /**
  * Asks in a fiber of its own, and goes on once the Host has begun with it. The Host begins with a
  * connection's requests in their order, and refuses the malformed one that follows here by itself:

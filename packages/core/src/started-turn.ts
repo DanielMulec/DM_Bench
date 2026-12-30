@@ -91,6 +91,11 @@ export interface StartedTurn {
    */
   readonly stopForHost: (handTheStop: Effect.Effect<void>) => Effect.Effect<void>;
   /**
+   * Notes that the user's stop, a delete's or the Host's was handed to the Turn, from when a
+   * completed end it held up no longer counts: it is interrupted, or left open as the Host stops.
+   */
+  readonly stopBegun: () => void;
+  /**
    * Closes the Turn's Background Tasks still open as `closing` says, with their subagents' Session
    * Items still open, and saves them, as when a Turn the user stopped on their stream ends, or that
    * stream does; tasks closed already stay as they are. A Turn's own end leaves them open.
@@ -108,8 +113,8 @@ export interface StartedTurn {
    */
   readonly handing: (message: SessionItemId) => Effect.Effect<boolean>;
   /**
-   * Saves that the Harness never read a message handed over, also after the Turn's end. Where it
-   * was the last to hold a completed end up, the Turn ends.
+   * Saves that the Harness never read a message, also after the Turn's end, which it leaves as it
+   * is. Where it was the last to hold a completed end up, the Turn ends.
    */
   readonly neverRead: (message: SessionItemId) => Effect.Effect<void>;
   /** Whether a message of the Turn provably never reached the Harness. */
@@ -118,9 +123,9 @@ export interface StartedTurn {
   readonly reportedNeverRead: (message: SessionItemId) => boolean;
   /**
    * Notes that the Turn goes on on a new stream: its messages never handed over are owed again, and
-   * those sent into it that were possibly handed over close, and are saved.
+   * those sent into it that were possibly handed over close, and are saved with `keep`.
    */
-  readonly movesOn: Effect.Effect<void>;
+  readonly movesOn: (keep: Effect.Effect<void>) => Effect.Effect<void>;
   /**
    * Once the Turn's end is saved, captures its second Snapshot and list of changes and saves both,
    * uninterruptibly, once only; nothing for a Turn the Host cut, captured at the Host's next start,

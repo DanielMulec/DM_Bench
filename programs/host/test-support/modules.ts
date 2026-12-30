@@ -1,5 +1,6 @@
 import type { HostModule } from "@dm-bench/core/host";
 import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
+import type { AgentSdk } from "@dm-bench/harness-claude-code/host";
 import {
   recordedImages as recordedImagesOf,
   recordedMessages,
@@ -29,19 +30,33 @@ const withoutTrust = (module: HostModule): HostModule => {
       };
 };
 
+const notingReadMessages = (sdk: AgentSdk, read: Array<string>): AgentSdk => ({
+  ...sdk,
+  query: (params) => {
+    async function* noted() {
+      for await (const message of params.prompt) {
+        read.push(JSON.stringify(message.message.content));
+        yield message;
+      }
+    }
+    return sdk.query({ ...params, prompt: noted() });
+  },
+});
+
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 
 /**
  * The Modules of a test Host whose Harness answers with the recording of that name, and gives
  * the start-up answer of the recording `startUpFrom` where named, which lists, beside the
- * recorded commands, each of `usersOwnCommands`.
+ * recorded commands, each of `usersOwnCommands`. Each message it reads is noted in `read`, as JSON.
  */
 export const replayingHostModules = (
   recording: string,
   usersOwnCommands: ReadonlyArray<UsersOwnCommand> = [],
   startUpFrom?: string,
+  read: Array<string> = [],
 ): ReadonlyArray<HostModule> => {
-  const sdk = replayRecording(recording);
+  const sdk = notingReadMessages(replayRecording(recording), read);
   const answering = startUpFrom === undefined ? sdk.startUp : replayRecording(startUpFrom).startUp;
   const own = usersOwnCommands.map((command) => ({
     ...(typeof command === "string"

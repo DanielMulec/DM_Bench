@@ -7,14 +7,23 @@ import type { HostClient } from "@dm-bench/core/client";
 import type { SessionId, SessionItemId, WholeSession } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect } from "effect";
+import { TestClock } from "effect/testing";
 
+import { AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
 import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { AgentSdk } from "./host.ts";
-import { endingUnread, neverConfirming } from "./test-support/hand-overs.ts";
+import {
+  endingUnread,
+  neverConfirming,
+  noteOf,
+  notStarting,
+  readingOneMessage,
+} from "./test-support/hand-overs.ts";
 import type { NoteState } from "./test-support/hand-overs.ts";
 import {
   answersOf,
   connect,
+  firstResultOf,
   hostOn,
   noting,
   playUntil,
@@ -22,6 +31,7 @@ import {
   startSession,
   throwawayDataFolder,
   turnsEnded,
+  untilStill,
 } from "./test-support/next-message.ts";
 
 const plainAnswer = "plain-text-answer";
@@ -136,33 +146,83 @@ describe("a Turn's first message on a new stream", () => {
   );
 
   for (const state of ["cancelled", "discarded", "refused"] as const) {
-    it.effect(`that Claude Code notes ${state} before it started goes to a new process, once`, () =>
-      Effect.gen(function* () {
-        const dropping = replayRecording(plainAnswer, {
-          edit: (lines) => neverConfirming(lines, 0, ["queued", state]),
-        });
-        const played = noting(plainAnswer);
-        const queries = { started: 0 };
-        const sdk: AgentSdk = {
-          ...played.sdk,
-          query: (params) => {
-            queries.started += 1;
-            return queries.started === 1 ? dropping.query(params) : played.sdk.query(params);
-          },
-        };
-        const { client, sessionId } = yield* sessionOn(sdk, plainAnswer);
+    it.effect(
+      `that Claude Code notes ${state} before it started fails its Turn, and is handed to no other process`,
+      () =>
+        Effect.gen(function* () {
+          const played = noting(plainAnswer, {
+            edit: (lines) => neverConfirming(lines, 0, ["queued", state]),
+          });
+          const { client, sessionId } = yield* sessionOn(played.sdk, plainAnswer);
 
-        const sent = yield* send(client, sessionId, recordedMessages(plainAnswer)[0] ?? "");
-        const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+          const sent = yield* send(client, sessionId, recordedMessages(plainAnswer)[0] ?? "");
+          const whole = yield* playUntil(client, sessionId, turnsEnded(1));
 
-        assert.strictEqual(queries.started, 2);
-        assert.strictEqual(played.handedIn.length, 1);
-        assert.deepStrictEqual(dropping.queries(), { started: 1, ended: 1 });
-        assert.strictEqual(endOf(whole)?.reason, "completed");
-        assert.strictEqual(closingOf(whole, sent), "completed");
-      }),
+          assert.strictEqual(played.queries().started, 1);
+          assert.strictEqual(played.handedIn.length, 1);
+          assert.strictEqual(endOf(whole)?.reason, "failed");
+          assert.strictEqual(closingOf(whole, sent), "cancelled");
+        }),
     );
   }
+
+  it.effect(
+    "that Claude Code drops takes back the one sent into its Turn that Claude Code had not read, which was not taken",
+    () =>
+      Effect.gen(function* () {
+        const dropping = readingOneMessage(replayRecording(plainAnswer), (id) => [
+          noteOf(id, "cancelled"),
+        ]);
+        const { client, sessionId } = yield* sessionOn(dropping.sdk, plainAnswer);
+        yield* send(client, sessionId, "First.");
+        const further = yield* send(client, sessionId, "And this.");
+        yield* untilStill(client, sessionId, () => dropping.read.length === 1);
+
+        yield* dropping.goesOn;
+        const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+        yield* TestClock.adjust("1 minute");
+
+        assert.strictEqual(endOf(whole)?.reason, "failed");
+        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.deepStrictEqual(dropping.read, ["First."]);
+      }),
+  );
+
+  it.effect("whose process could not be started is answered once, by a new process", () =>
+    Effect.gen(function* () {
+      const failure = new AgentSdkFailed({ message: "spawn EAGAIN" });
+      const played = noting(plainAnswer);
+      const starting = notStarting(played.sdk, failure, 1);
+      const { client, sessionId } = yield* sessionOn(starting.sdk, plainAnswer);
+      const [text = ""] = recordedMessages(plainAnswer);
+
+      const sent = yield* send(client, sessionId, text);
+      const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+
+      assert.strictEqual(starting.asked.queries, 2);
+      assert.deepStrictEqual(played.handedIn, [text]);
+      assert.strictEqual(endOf(whole)?.reason, "completed");
+      assert.strictEqual(closingOf(whole, sent), "completed");
+    }),
+  );
+
+  it.effect("fails its Turn at once where Claude Code is missing, which no other start mends", () =>
+    Effect.gen(function* () {
+      const failure = new ClaudeMissing({ searched: [], searchedAt: null });
+      const played = noting(plainAnswer);
+      const missing = notStarting(played.sdk, failure, Infinity);
+      const { client, sessionId } = yield* sessionOn(missing.sdk, plainAnswer);
+
+      yield* send(client, sessionId, recordedMessages(plainAnswer)[0] ?? "");
+      const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+
+      assert.strictEqual(endOf(whole)?.reason, "failed");
+      assert.strictEqual(endOf(whole)?.stopReason?._tag, "HarnessMissing");
+      // One Turn's start looks for Claude Code a second time, once the environment was read again.
+      assert.strictEqual(missing.asked.queries, 2);
+      assert.deepStrictEqual(played.handedIn, []);
+    }),
+  );
 
   for (const notes of [
     [],
@@ -195,6 +255,30 @@ describe("a Turn's first message on a new stream", () => {
 });
 
 describe("a message sent into a running Turn", () => {
+  it.effect(
+    "that Claude Code had not read when the user stopped the Turn was not taken, and is handed to Claude Code no more",
+    () =>
+      Effect.gen(function* () {
+        const stopping = readingOneMessage(replayRecording(plainAnswer), () => [
+          firstResultOf(plainAnswer),
+        ]);
+        const { client, sessionId } = yield* sessionOn(stopping.sdk, plainAnswer);
+        const first = yield* send(client, sessionId, "First.");
+        const further = yield* send(client, sessionId, "And this.");
+        yield* untilStill(client, sessionId, () => stopping.read.length === 1);
+
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+
+        assert.strictEqual(endOf(whole)?.reason, "interrupted");
+        assert.deepStrictEqual(
+          [first, further].map((id) => closingOf(whole, id)),
+          ["cancelled", "interrupted"],
+        );
+        assert.deepStrictEqual(stopping.read, ["First."]);
+      }),
+  );
+
   for (const state of ["cancelled", "discarded", "refused"] as const) {
     it.effect(
       `that Claude Code notes ${state} before it started was not taken, and holds the Turn's end up no longer`,

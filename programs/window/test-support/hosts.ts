@@ -56,11 +56,13 @@ export interface HostOptions {
 
 interface Started {
   readonly dataFolder: string;
+  /** The messages the Harness of a played recording read from the Host, as JSON. */
+  readonly read: Array<string>;
   readonly runtime: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>;
   readonly scope: Scope.Closeable;
 }
 
-const modulesOf = (options: HostOptions) => {
+const modulesOf = (options: HostOptions, read: Array<string>) => {
   const recording = options.recording === undefined ? plainTextAnswer : options.recording;
   if (options.harnessMissing === true) {
     return missingHarnessModules();
@@ -73,7 +75,7 @@ const modulesOf = (options: HostOptions) => {
   }
   return options.harnessStops === true
     ? stoppingHostModules(recording)
-    : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom);
+    : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom, read);
 };
 
 const running = new Map<string, Started>();
@@ -96,6 +98,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
   const access = options.access ?? randomBytes(24).toString("base64url");
   const started: Started = {
     dataFolder,
+    read: [],
     runtime: ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" })),
     scope: Scope.makeUnsafe(),
   };
@@ -106,7 +109,7 @@ const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
         dataFolder,
         port: options.port ?? 0,
         access: Redacted.make(access),
-        modules: modulesOf(options),
+        modules: modulesOf(options, started.read),
       }).pipe(Scope.provide(started.scope)),
     );
     running.set(host.url, started);
@@ -233,6 +236,8 @@ export const hostCommands = {
   startHost: (_context: unknown, options?: HostOptions) => startHost(options),
   advanceClock: (_context: unknown, url: string, millis: number) => advanceClock(url, millis),
   stopHost: (_context: unknown, url: string) => stopHost(url),
+  readByTheHarness: (_context: unknown, url: string, message: string) =>
+    running.get(url)?.read.includes(JSON.stringify(message)) ?? false,
   endHosts: () => endHosts(),
   recordedMessage: (_context: unknown, recording?: string) =>
     recordedMessage(recording ?? plainTextAnswer),

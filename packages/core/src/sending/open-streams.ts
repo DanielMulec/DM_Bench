@@ -1,4 +1,4 @@
-import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Stream } from "effect";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Stream } from "effect";
 
 import type {
   DeclarationReport,
@@ -15,7 +15,8 @@ import { approvesPlan } from "../turn-items.ts";
 import type { StartedTurn } from "../started-turn.ts";
 import { leaveTheList } from "./owed-message.ts";
 import type { FirstMessage } from "./owed-message.ts";
-import { inputsHandedOver, markingAsHanding } from "./handing.ts";
+import { handingOverOn, inputsHandedOver } from "./handing.ts";
+import { movesOnAfter, takingMessageReports } from "./message-reports.ts";
 import { takeTheMode } from "./taken-mode.ts";
 import {
   closeOpenTasks,
@@ -52,7 +53,7 @@ const stoppedBeforeTheHarness: HarnessReport = {
 
 /** Reports `take` takes by themselves, apart from the Turn's own. */
 type NonTurnReport = {
-  readonly _tag: "ConversationNamed" | "MessageNeverRead" | "PermissionModeTaken";
+  readonly _tag: "ConversationNamed" | "MessageNeverRead" | "MessageTaken" | "PermissionModeTaken";
 };
 
 const passedOver = (report: HarnessReport) =>
@@ -125,8 +126,7 @@ export const runStream = (
       const last = afters.at(-1);
       return last === undefined ? run.afterTheStreamBefore : Effect.asVoid(Fiber.await(last));
     });
-    const markedAsHanding = markingAsHanding(whileTaking);
-    const handedOver = inputsHandedOver(stream, markedAsHanding, afterTheLast);
+    const handsOver = handingOverOn(stream, whileTaking);
     const stamp = Effect.flatMap(Clock.currentTimeMillis, (now) =>
       Effect.sync(() => {
         stream.lastWork = now;
@@ -217,15 +217,35 @@ export const runStream = (
         ? whileTaking(taken.pipe(Effect.andThen(stamp), Effect.andThen(run.planApproved)))
         : Effect.andThen(taken, whileTaking(stamp));
     };
-    // A message is refused rather than end the open Background Tasks of its stream, as in T3 Code
-    // (#93), so a Turn does not move away from them either.
-    const movesOnAfter = (report: HarnessReport, { first, started, stopping }: StreamTurn) =>
-      report._tag === "TurnEnded" &&
-      first !== null &&
-      !first.moved &&
-      !stopping &&
-      stream.tasks.size === 0 &&
-      started.reportedNeverRead(first.owed.message.id);
+    const endIfOver = Effect.sync(() => {
+      if (isOver(stream)) {
+        Deferred.doneUnsafe(stream.endNow, Effect.void);
+      }
+    });
+    const handedOver = inputsHandedOver(
+      stream,
+      handsOver,
+      {
+        start: (turn) =>
+          Effect.uninterruptible(
+            Effect.andThen(
+              savedWithItsEnd(turn, turn.started.take(stoppedBeforeTheHarness)),
+              endIfOver,
+            ),
+          ),
+        sentInto: (turn, { message }) =>
+          Effect.uninterruptible(
+            Effect.andThen(savedWithItsEnd(turn, turn.started.neverRead(message.id)), endIfOver),
+          ),
+      },
+      afterTheLast,
+    );
+    const takeOfMessage = takingMessageReports(stream, {
+      whileTaking,
+      stamp,
+      savedWithItsEnd,
+      passedOver,
+    });
     const takeOfTurn = (
       report: Exclude<HarnessReport, DeclarationReport | NameAnswer | NonTurnReport>,
     ): Effect.Effect<void> => {
@@ -233,15 +253,11 @@ export const runStream = (
       if (!turnRuns(stream) || report._tag === "StreamHeld" || report._tag === "TurnStarted") {
         return passedOver(report);
       }
-      if (report._tag === "MessageTaken" && report.id === turn.untakenStart) {
-        turn.untakenStart = null;
-        turn.overtook = false;
-      }
       if (report._tag === "TurnEnded" && turn.overtook) {
         turn.overtook = false;
         return passedOver(report);
       }
-      if (movesOnAfter(report, turn)) {
+      if (movesOnAfter(stream, report)) {
         turn.movesOn = true;
         return Effect.logInfo("The Turn's first message was never read; a new stream takes it.");
       }
@@ -312,9 +328,8 @@ export const runStream = (
             ),
           );
         case "MessageNeverRead":
-          return Effect.suspend(() =>
-            savedWithItsEnd(stream.turn, stream.turn.started.neverRead(report.id)),
-          );
+        case "MessageTaken":
+          return takeOfMessage(report);
         case "ItemReported":
           return report.content._tag === "BackgroundTask"
             ? ofTasks(report, takeTask(report))
@@ -337,23 +352,26 @@ export const runStream = (
         return Effect.andThen(Effect.sleep(textSaveInterval), saveIfItStillRuns);
       }),
     );
-    const openedOnTheAdapter = whileTaking(
-      Effect.sync(() => {
-        const harnessStream = adapter.runTurn(start, handedOver);
-        stream.takesTurn = harnessStream.takesTurn;
-        return harnessStream.reports;
-      }),
-    );
-    const opened = () => {
+    const openedOnTheAdapter = Effect.sync(() => {
+      const harnessStream = adapter.runTurn(start, handedOver);
+      stream.takesTurn = harnessStream.takesTurn;
+      leaveTheList(stream.turn.first === null ? [] : [stream.turn.first.owed]);
+      return harnessStream.reports;
+    });
+    const opened = Stream.suspend(() => {
       const { turn } = stream;
-      const goes =
-        turn.first === null ? Effect.succeed(true) : markedAsHanding(turn, turn.first.owed);
-      return Stream.unwrap(
-        Effect.flatMap(goes, (handing) =>
-          handing ? openedOnTheAdapter : Effect.succeed(Stream.empty),
-        ),
-      );
-    };
+      const first = turn.first?.owed;
+      return first === undefined
+        ? Stream.unwrap(whileTaking(openedOnTheAdapter))
+        : Stream.unwrap(
+            Effect.map(
+              handsOver(turn, first, openedOnTheAdapter),
+              Option.getOrElse(() =>
+                turn.stopping ? Stream.make(stoppedBeforeTheHarness) : Stream.empty,
+              ),
+            ),
+          );
+    });
     yield* stream.turn.started.captureBefore(afterTheLast);
     const reported = yield* Stream.fromEffectDrain(
       recordProjectTrust(adapter, start.workingFolder, beside, projectTrustOn),
@@ -362,14 +380,12 @@ export const runStream = (
         Stream.suspend(() => {
           const wait = run.harnessWait();
           return wait === null
-            ? opened()
-            : Stream.unwrap(
-                Effect.raceFirst(wait, Deferred.await(stream.turn.stopAsked)).pipe(
-                  Effect.andThen(whileTaking(Effect.sync(() => stream.turn.stopping))),
-                  Effect.map((stopped) =>
-                    stopped ? Stream.make(stoppedBeforeTheHarness) : opened(),
-                  ),
+            ? opened
+            : Stream.concat(
+                Stream.fromEffectDrain(
+                  Effect.raceFirst(wait, Deferred.await(stream.turn.stopAsked)),
                 ),
+                opened,
               );
         }),
       ),

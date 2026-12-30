@@ -35,27 +35,28 @@ export const afterTheSettings = (
   }
 };
 
+/** What is known of the prompt Claude Code reads, by a message's place in it. */
+interface Prompt {
+  readonly wasRead: (place: number) => boolean;
+  readonly takeBackUnread: (place: number) => void;
+}
+
 /**
  * The user's messages the Harness Adapter was given on a stream, until its query ends: one that
  * Claude Code did not read from the prompt by then reached no process (ADR 0025).
  */
 export class HandedMessages {
-  readonly #wasRead: (place: number) => boolean;
+  readonly #prompt: Prompt;
   readonly #places = new Map<SessionItemId, number | null>();
   #first: SessionItemId | null;
   #over = false;
 
-  /**
-   * `first` is the message the prompt opens with; `wasRead` tells whether Claude Code read the
-   * prompt's message at a place.
-   */
-  constructor(first: SessionItemId, wasRead: (place: number) => boolean) {
-    this.#wasRead = wasRead;
-    this.#first = first;
-    this.#places.set(first, 0);
+  constructor(opensThePrompt: SessionItemId, prompt: Prompt) {
+    this.#prompt = prompt;
+    this.#first = opensThePrompt;
+    this.#places.set(opensThePrompt, 0);
   }
 
-  /** Whether Claude Code's query has ended. */
   get over(): boolean {
     return this.#over;
   }
@@ -67,28 +68,45 @@ export class HandedMessages {
 
   #isUnread(id: SessionItemId): boolean {
     const place = this.#places.get(id);
-    return place !== undefined && (place === null || !this.#wasRead(place));
+    return place !== undefined && (place === null || !this.#prompt.wasRead(place));
   }
 
-  /** Notes the message of a Turn that `StartTurn` begins. */
   begun(id: SessionItemId): void {
     this.#first = id;
     this.#places.set(id, null);
   }
 
-  /** Notes a message sent into the running Turn. */
   sentInto(id: SessionItemId): void {
     this.#places.set(id, null);
   }
 
-  /** Notes the place in the prompt at which a message was handed in. */
-  handedIn(id: SessionItemId, place: number): void {
-    this.#places.set(id, place);
+  /** Hands a message in with `handIn`, which gives its place, unless it was taken back meanwhile. */
+  handIn(id: SessionItemId, handIn: () => number): void {
+    if (this.#places.has(id)) {
+      this.#places.set(id, handIn());
+    }
   }
 
   /** Reports a message never read that is not handed in, as when its Turn ended before. */
   withheld(id: SessionItemId): ReadonlyArray<HarnessReport> {
-    return this.#places.delete(id) ? [{ _tag: "MessageNeverRead", id }] : [];
+    return this.#places.delete(id) ? [{ _tag: "MessageNeverRead", id, streamEnds: false }] : [];
+  }
+
+  // Claude Code would answer a message left in its prompt in a turn of its own, after its Turn
+  // ended without it (#101).
+  /** Takes back every message Claude Code has not read, and reports each as never read. */
+  takeBackUnread(): ReadonlyArray<HarnessReport> {
+    return this.#unread().flatMap((id) => {
+      const place = this.#places.get(id);
+      if (typeof place === "number") {
+        this.#prompt.takeBackUnread(place);
+      }
+      return this.withheld(id);
+    });
+  }
+
+  #unread(): ReadonlyArray<SessionItemId> {
+    return [...this.#places.keys()].filter((id) => this.#isUnread(id));
   }
 
   /** Notes that the query is ending, so that nothing more is handed to it. */
@@ -99,8 +117,24 @@ export class HandedMessages {
   /** Notes that the query has ended; a `MessageNeverRead` for each message it never read. */
   queryEnded(): ReadonlyArray<HarnessReport> {
     this.#over = true;
-    const unread = [...this.#places.keys()].filter((id) => this.#isUnread(id));
+    const unread = this.#unread();
     this.#places.clear();
-    return unread.map((id) => ({ _tag: "MessageNeverRead", id }));
+    return unread.map((id) => ({ _tag: "MessageNeverRead", id, streamEnds: true }));
   }
 }
+
+/**
+ * The reports, where they hold the end of a Turn with a `MessageNeverRead` before it for each message
+ * Claude Code has not read by then. An end that comes before Claude Code read the message its Turn
+ * starts with, with no stop of the user's, can be an earlier turn's, so it takes nothing back.
+ */
+export const unreadBeforeTheEnd = (
+  reports: ReadonlyArray<HarnessReport>,
+  messages: HandedMessages,
+  { idle, isStopped }: { readonly idle: boolean; readonly isStopped: boolean },
+): ReadonlyArray<HarnessReport> => {
+  const end = reports.findIndex(({ _tag }) => _tag === "TurnEnded");
+  return end === -1 || !idle || (messages.firstUnread && !isStopped)
+    ? reports
+    : [...reports.slice(0, end), ...messages.takeBackUnread(), ...reports.slice(end)];
+};

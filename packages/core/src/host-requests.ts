@@ -1,0 +1,62 @@
+import { Effect } from "effect";
+import { RpcServer } from "effect/rpc";
+
+import { BenchSettingsStore } from "./bench-settings.ts";
+import { makeChangeLines } from "./change-lines.ts";
+import { HostIdentity } from "./host-identity.ts";
+import { Projects } from "./projects.ts";
+import { Sending } from "./sending.ts";
+import { SessionRecords } from "./session-records.ts";
+import { Settings } from "./settings.ts";
+import { HostRpcs } from "./shapes.ts";
+
+/** What answers each request of the connection. */
+export const hostHandlers = HostRpcs.toLayer(
+  Effect.gen(function* () {
+    const projects = yield* Projects;
+    const identity = yield* HostIdentity;
+    const records = yield* SessionRecords;
+    const sending = yield* Sending;
+    const settings = yield* Settings;
+    const benchSettings = yield* BenchSettingsStore;
+    const changeLines = yield* makeChangeLines;
+    return HostRpcs.of({
+      DescribeHost: () => identity.describe,
+      OpenList: () => projects.openList,
+      ProjectForFolder: ({ folder, requestId }) => projects.forFolder(requestId, folder),
+      StartSession: ({ projectId, requestId }) => projects.startSession(requestId, projectId),
+      OpenSession: ({ sessionId }) => records.open(sessionId),
+      SendMessage: (message) => sending.send(message),
+      StopTurn: (asked) => sending.stop(asked),
+      StopBackgroundTask: (asked) => sending.stopTask(asked),
+      StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),
+      AnswerRequest: (answer) => sending.answer(answer),
+      OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
+      ChangeSessionSettings: (change) => sending.changeSettings(change),
+      RenameSession: (asked) => sending.rename(asked),
+      TellSessionSeen: (asked) => sending.seen(asked),
+      OpenBenchSettings: () => benchSettings.open,
+      ChangeBenchSettings: (change) => benchSettings.change(change),
+      ChangeProjectTrust: ({ projectId, projectTrust, requestId }) =>
+        projects.changeProjectTrust(requestId, projectId, projectTrust),
+      DeleteSession: (asked) => sending.delete(asked),
+      OpenChangedTurns: ({ sessionId }) => records.openChangedTurns(sessionId),
+      ChangesOfTurn: ({ sessionId, turnId }) => changeLines(sessionId, turnId),
+    });
+  }),
+);
+
+/**
+ * Answers the requests of an `RpcServer.Protocol`. The hand-over of a message begins once the answer
+ * to its request is written out, or its Client is gone; no Client has to confirm the answer.
+ */
+export const serveRequests = Effect.flatMap(Sending, (sending) =>
+  RpcServer.make(HostRpcs, {
+    // Effect writes the answer out inside the effect it hands here (`onRequest` of `RpcServer.make`,
+    // https://github.com/Effect-TS/effect/blob/main/packages/effect/src/rpc/RpcServer.ts).
+    onRequest: (answering, { payload, tag }) =>
+      tag === "SendMessage" && payload !== undefined && "itemId" in payload
+        ? Effect.ensuring(answering, sending.answerIsOut(payload.itemId))
+        : answering,
+  }),
+);

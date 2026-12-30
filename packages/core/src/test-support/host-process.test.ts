@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Option, Schema } from "effect";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,6 +93,25 @@ describe("the Host of a test in a process of its own", () => {
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "",
         "runs only on an existing throwaway folder",
       );
+    }),
+  );
+
+  it.effect("ends at once, starting no Host, where it is not told what stands still in it", () =>
+    Effect.gen(function* () {
+      const folder = yield* throwawayDataFolder;
+      const ended = ["", "theStreamAskd"].map((standsStill) =>
+        spawnSync(
+          process.execPath,
+          [join(import.meta.dirname, "killable-host.ts"), folder, standsStill],
+          { encoding: "utf8", timeout: 20_000 },
+        ),
+      );
+
+      for (const { status, stderr, stdout } of ended) {
+        assert.strictEqual(status, 2);
+        assert.include(stderr, "told what stands still in it");
+        assert.strictEqual(stdout, "");
+      }
     }),
   );
 

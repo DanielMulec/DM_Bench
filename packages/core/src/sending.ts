@@ -23,13 +23,14 @@ import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
 import { Snapshots } from "./snapshots.ts";
 import { StoredImages } from "./stored-images.ts";
-import { ClientRequestId, UserMessage } from "./shapes.ts";
+import { ClientRequestId } from "./shapes.ts";
 import type {
   AnswerRefused,
   RenameRefused,
   RequestIdUsed,
   SendRefused,
   SessionId,
+  SessionItemId,
   SessionNotFound,
   SettingsRefused,
 } from "./shapes.ts";
@@ -44,13 +45,14 @@ import type {
   SessionRequest,
 } from "./sending/client-requests.ts";
 import { deleteSession } from "./sending/deleting.ts";
-import { handingOver, handOverNext, oweHandOver } from "./sending/hand-over.ts";
-import { owedMessage } from "./sending/owed-message.ts";
+import { answerIsOut, handingOver, handOverNext, oweHandOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
 import { askTheStream, nextTurnOf } from "./sending/next-turn.ts";
 import type { Asked } from "./sending/next-turn.ts";
-import { handedOf, readImagesOfMessage, storedOf } from "./sending/images.ts";
+import { readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
+import { savedAndOwed } from "./sending/message.ts";
+import type { Message } from "./sending/message.ts";
 import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { turnRuns } from "./sending/stream-state.ts";
 import { stopAllTasks, stopTask, stopTurn } from "./sending/stops.ts";
@@ -64,8 +66,7 @@ import {
 } from "./sending/refusals.ts";
 import { renameSession, tellSeen } from "./sending/row-changes.ts";
 import { settingsForTurn, takeSettings } from "./sending/settings-change.ts";
-import { startTitleCall, startTurnFor, windowAccess } from "./sending/starting.ts";
-import type { Message } from "./sending/starting.ts";
+import { startTitleCall, startTurnFor } from "./sending/starting.ts";
 import { sessionHere } from "./sending/state.ts";
 import type { SendingState } from "./sending/state.ts";
 
@@ -85,6 +86,11 @@ export class Sending extends Context.Service<
      * not saved, whatever its `SendRefusal`. Its own id is the request's, from its arrival on.
      */
     readonly send: (message: Message) => Effect.Effect<void, SendRefused>;
+    /**
+     * Lets the hand-over of a message go, which waits for this from its save on: the Host's answer
+     * to its request is out, or nobody waits for one any more.
+     */
+    readonly answerIsOut: (message: SessionItemId) => Effect.Effect<void>;
     /**
      * Stops the Session's running Turn, also one that is still starting. As it ends, the Session's
      * open Background Tasks close as interrupted, and its stream ends, held or not. When no Turn
@@ -152,7 +158,7 @@ export class Sending extends Context.Service<
         snapshots,
         images,
         owedWork,
-        handingOver: handingOver({ owedMessages, taking }),
+        handingOver: handingOver({ owedMessages, taking }, owedWork),
         owedMessages,
         running: yield* FiberSet.make<void>().pipe(Scope.provide(turnsScope)),
         taking,
@@ -255,20 +261,10 @@ export class Sending extends Context.Service<
           settings: { permissionMode },
           revision,
         } = yield* settingsForTurn(state, message.sessionId);
+        const { owed, saved } = savedAndOwed(message, named, last.started.id);
         const taking = yield* last.started
           .saveMessage(
-            {
-              id: message.itemId,
-              rawId: null,
-              turnId: last.started.id,
-              closing: null,
-              subagent: null,
-              content: new UserMessage({
-                text: message.text,
-                sentBy: windowAccess,
-                images: storedOf(named),
-              }),
-            },
+            saved,
             permissionMode,
             Effect.andThen(keep(undefined), oweHandOver(state, message.sessionId, message.itemId)),
           )
@@ -292,11 +288,6 @@ export class Sending extends Context.Service<
           );
         }
         if (taking._tag === "saved") {
-          const owed = owedMessage({
-            id: message.itemId,
-            text: message.text,
-            images: handedOf(named),
-          });
           last.sentInto = [...last.sentInto, owed];
           yield* Queue.offer(stream.inputs, { _tag: "SendMessage", message: owed.message });
           yield* handOverNext(state, message.sessionId, owed);
@@ -421,6 +412,7 @@ export class Sending extends Context.Service<
 
       return Sending.of({
         send,
+        answerIsOut: (message) => answerIsOut(state, message),
         stop: (asked) => stopTurn(state, asked),
         stopTask: (asked) => stopTask(state, asked),
         stopAllTasks: (asked) => stopAllTasks(state, asked),

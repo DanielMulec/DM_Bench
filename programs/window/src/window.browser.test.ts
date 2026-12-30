@@ -40,6 +40,7 @@ declare module "vite-plus/test/browser" {
       recording: string,
     ) => Promise<ReadonlyArray<{ readonly type: string; readonly base64: string }>>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
+    readByTheHarness: (url: string, message: string) => Promise<boolean>;
     copyDataFolder: (
       dataFolder: string,
       hostId?: string,
@@ -2735,15 +2736,30 @@ describe("a message sent into a running Turn", () => {
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(2);
 
+    const harness = await harnessOf(host);
+    await expect
+      .poll(async () => {
+        await commands.advanceClock(host.url, 100);
+        return commands.readByTheHarness(host.url, second);
+      })
+      .toBe(true);
+
     await stopButtonIn(window).click();
     const stopped = await playUntil(turnEnded);
 
     const inDoubt = userMessagesIn(stopped)[1];
     expect(inDoubt?.closing).toBe("cancelled");
     await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
-    await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
-    expect(bubbleOf(inDoubt?.id)?.dataset["state"]).toBe("saved");
-    expect(regionIn(window).getByText(text("session.message.notTaken")).query()).toBeNull();
+    await expect
+      .poll(() => ({
+        bubble: bubbleOf(inDoubt?.id)?.dataset["state"],
+        shown: bubbleOf(inDoubt?.id)?.checkVisibility(),
+        sentWhile: regionIn(window)
+          .getByText(text("session.message.sentWhileWorking", { harness: harness.name }))
+          .elements().length,
+        notTaken: regionIn(window).getByText(text("session.message.notTaken")).elements().length,
+      }))
+      .toEqual({ bubble: "saved", shown: true, sentWhile: 1, notTaken: 0 });
   });
 
   it("says on its bubble that the Harness did not take a message when the Harness stopped before it read it", async () => {

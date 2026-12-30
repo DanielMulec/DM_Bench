@@ -326,12 +326,18 @@ interface ConversationNamed {
 
 /**
  * The Harness provably never read a message (ADR 0025): its stream ends first, or the Harness dropped
- * it unstarted; one with no report may have been read. DM Bench hands one that starts a Turn to a new
- * stream, once, with those sent into the Turn; a failed end reported next then does not count.
+ * it unstarted, or its Harness Adapter took it back; one with no report may have been read. It is
+ * reported before an end of the message's Turn wherever it is known by then, else also after it.
  */
 interface MessageNeverRead {
   readonly _tag: "MessageNeverRead";
   readonly id: SessionItemId;
+  /**
+   * Whether the stream ends with it. DM Bench then hands a message that starts a Turn to a new
+   * stream, once, with those sent into the Turn never read either, and a failed end without a stop
+   * reason reported next does not count. On a stream that goes on it hands none over again.
+   */
+  readonly streamEnds: boolean;
 }
 
 /**

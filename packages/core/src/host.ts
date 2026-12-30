@@ -8,13 +8,13 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 
 import { BenchSettingsStore } from "./bench-settings.ts";
-import { makeChangeLines } from "./change-lines.ts";
 import { Database } from "./database/database.ts";
 import type { Migration } from "./database/database.ts";
 import { coreMigrations } from "./database/migrations.ts";
 import type { AdapterHost, HarnessAdapter } from "./harness-contract.ts";
 import { makeHostHttpServer } from "./host-http-server.ts";
 import { HostIdentity } from "./host-identity.ts";
+import { hostHandlers, serveRequests } from "./host-requests.ts";
 import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
 import { startingWhenReady, startShellEnvironment } from "./login-shell.ts";
 import type { LoginShell, ShellEnvironment } from "./login-shell.ts";
@@ -36,7 +36,6 @@ import {
   accessProtocolPrefix,
   connectionPath,
   connectionVersion,
-  HostRpcs,
   versionMismatchCloseCode,
   versionProtocol,
 } from "./shapes.ts";
@@ -183,10 +182,7 @@ const serveConnection = Effect.fnUntraced(function* (
   accessFits: (presented: string | undefined) => boolean,
 ) {
   const { httpEffect, protocol } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-  yield* RpcServer.make(HostRpcs).pipe(
-    Effect.provideService(RpcServer.Protocol, protocol),
-    Effect.forkScoped,
-  );
+  yield* serveRequests.pipe(Effect.provideService(RpcServer.Protocol, protocol), Effect.forkScoped);
 
   const images = yield* StoredImages;
   const connectionApp = Effect.gen(function* () {
@@ -249,48 +245,15 @@ export const startHost = Effect.fn("startHost")(function* (
     join(options.dataFolder, databaseFileName),
     options.migrations ?? coreMigrations,
   );
-  const handlers = HostRpcs.toLayer(
-    Effect.gen(function* () {
-      const projects = yield* Projects;
-      const identity = yield* HostIdentity;
-      const records = yield* SessionRecords;
-      const sending = yield* Sending;
-      const settings = yield* Settings;
-      const benchSettings = yield* BenchSettingsStore;
-      const changeLines = yield* makeChangeLines;
-      return HostRpcs.of({
-        DescribeHost: () => identity.describe,
-        OpenList: () => projects.openList,
-        ProjectForFolder: ({ folder, requestId }) => projects.forFolder(requestId, folder),
-        StartSession: ({ projectId, requestId }) => projects.startSession(requestId, projectId),
-        OpenSession: ({ sessionId }) => records.open(sessionId),
-        SendMessage: (message) => sending.send(message),
-        StopTurn: (asked) => sending.stop(asked),
-        StopBackgroundTask: (asked) => sending.stopTask(asked),
-        StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),
-        AnswerRequest: (answer) => sending.answer(answer),
-        OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),
-        ChangeSessionSettings: (change) => sending.changeSettings(change),
-        RenameSession: (asked) => sending.rename(asked),
-        TellSessionSeen: (asked) => sending.seen(asked),
-        OpenBenchSettings: () => benchSettings.open,
-        ChangeBenchSettings: (change) => benchSettings.change(change),
-        ChangeProjectTrust: ({ projectId, projectTrust, requestId }) =>
-          projects.changeProjectTrust(requestId, projectId, projectTrust),
-        DeleteSession: (asked) => sending.delete(asked),
-        OpenChangedTurns: ({ sessionId }) => records.openChangedTurns(sessionId),
-        ChangesOfTurn: ({ sessionId, turnId }) => changeLines(sessionId, turnId),
-      });
-    }),
-  );
   const accessCheck = Layer.succeed(Access)((effect, { headers }) =>
     accessFits(Option.getOrUndefined(Headers.get(headers, accessHeader)))
       ? effect
       : Effect.fail(new AccessRefused({ message: "The request has no valid access." })),
   );
   const services = yield* Layer.build(
-    Layer.mergeAll(handlers, accessCheck, RpcSerialization.layerJson).pipe(
-      Layer.provide([Sending.layer, HostIdentity.layer]),
+    Layer.mergeAll(hostHandlers, accessCheck, RpcSerialization.layerJson).pipe(
+      Layer.provideMerge(Sending.layer),
+      Layer.provide(HostIdentity.layer),
       Layer.provideMerge(BenchSettingsStore.layer),
       Layer.provideMerge(Snapshots.layer(options.dataFolder)),
       Layer.provideMerge(StoredImages.layer(options.dataFolder)),

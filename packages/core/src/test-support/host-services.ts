@@ -1,0 +1,43 @@
+import { NodeFileSystem } from "@effect/platform-node";
+import { Effect, Layer, Option } from "effect";
+import { join } from "node:path";
+
+import { BenchSettingsStore } from "../bench-settings.ts";
+import { Database } from "../database/database.ts";
+import type { HarnessAdapter } from "../harness-contract.ts";
+import { HarnessSlot } from "../harness-slot.ts";
+import { coreMigrations, databaseFileName } from "../host.ts";
+import { OwedWork } from "../owed-work.ts";
+import { Projects } from "../projects.ts";
+import { Receipts } from "../receipts.ts";
+import { Sending } from "../sending.ts";
+import { SessionRecords } from "../session-records.ts";
+import { Settings } from "../settings.ts";
+import { Snapshots } from "../snapshots.ts";
+import { StoredImages } from "../stored-images.ts";
+import { newRequestId } from "./client-requests.ts";
+
+/** Sending and what it stands on, as the Host builds them, with no connection before them. */
+export const servicesOn = (adapter: HarnessAdapter, dataFolder: string) =>
+  Sending.layer.pipe(
+    Layer.provideMerge(BenchSettingsStore.layer),
+    Layer.provideMerge(Snapshots.layer(dataFolder)),
+    Layer.provideMerge(StoredImages.layer(dataFolder)),
+    Layer.provideMerge(Settings.layer),
+    Layer.provideMerge(SessionRecords.layer),
+    Layer.provideMerge(OwedWork.layer([])),
+    Layer.provideMerge(Projects.layer),
+    Layer.provideMerge(Receipts.layer),
+    Layer.provideMerge(Database.layer(join(dataFolder, databaseFileName), coreMigrations)),
+    Layer.provideMerge(
+      Layer.succeed(HarnessSlot)(Option.some({ id: "warm", adapter, readyWait: () => null })),
+    ),
+    // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the Host's own file system (host.ts)
+    Layer.provide(NodeFileSystem.layer),
+  );
+
+export const startedSession = Effect.gen(function* () {
+  const projects = yield* Projects;
+  const project = yield* projects.forFolder(newRequestId(), "/Users/someone/code/app");
+  return (yield* projects.startSession(newRequestId(), project.id)).id;
+});

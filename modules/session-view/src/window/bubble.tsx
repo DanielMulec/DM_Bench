@@ -5,15 +5,11 @@ import { Bubble as BubbleShape, BubbleContent } from "@dm-bench/ui/bubble";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import type { ReactNode } from "react";
 
-/**
- * How a message stands: on its way to the Host, saved, or saved and provably never handed to the
- * Harness, because its Turn ended or was stopped first.
- */
 type BubbleState = "sending" | "saved" | "notTaken";
 
 /**
- * How a saved message stands, by how its Session Item closed. One that DM Bench's stop cut says
- * nothing of its own: its Turn says that it was cut. Nor does one whose hand-over is in doubt (#99).
+ * Only a message that provably never reached the Harness says so. One whose hand-over is in doubt
+ * says nothing, as in Orca (#99), nor does one that DM Bench's stop cut: its Turn says that.
  */
 export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
   closing === "interrupted" ? "notTaken" : "saved";

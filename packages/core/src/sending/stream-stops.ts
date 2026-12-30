@@ -13,6 +13,7 @@ export const stopOnce = (stream: StreamState, by: "user" | "deleteOrHost") =>
     if (turnRuns(stream) && !stream.turn.stopping) {
       stream.turn.stopping = true;
       stream.stoppedByUser = by === "user";
+      stream.turn.started.stopBegun();
       Deferred.doneUnsafe(stream.turn.stopAsked, Effect.void);
       Queue.offerUnsafe(stream.inputs, { _tag: "StopTurn" });
     }

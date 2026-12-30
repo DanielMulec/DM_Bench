@@ -24,6 +24,7 @@ import { Allow, modelOption, SessionItemId } from "./shapes.ts";
 import type { SessionId, SessionRow, WholeSession } from "./shapes.ts";
 import { samePicks } from "./sending/next-turn.ts";
 import { filesFolderName } from "./stored-images.ts";
+import { knownOf } from "./test-support/client-requests.ts";
 import { untilDeclared } from "./test-support/settings.ts";
 import {
   access,
@@ -1187,7 +1188,8 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
   // Host's start, where each stream's end takes a second.
   const atTheSweep = Effect.fnUntraced(function* () {
     const fixture = warmAdapterFixture("1 second");
-    const { client, stopHost } = yield* hostOfItsOwn(fixture);
+    const dataFolder = yield* throwawayDataFolder;
+    const { client, stopHost } = yield* hostOfItsOwn(fixture, dataFolder);
     const sessionId = yield* newSession(client);
     yield* TestClock.adjust("1 second");
     yield* send(client, sessionId, "Hello.");
@@ -1197,7 +1199,7 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
       TestClock.adjust("1 millis"),
       untilSeen(client, () => fixture.seen.ending === 1),
     );
-    return { fixture, client, sessionId, stopHost, sweepEndsIt };
+    return { fixture, client, dataFolder, sessionId, stopHost, sweepEndsIt };
   });
 
   it.effect(
@@ -1285,13 +1287,14 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
   );
 
   it.effect(
-    "a message and a stop once the sweep began to end the stream stop the Turn waiting for it, and no two streams are open",
+    "a message and a stop once the sweep began to end the stream stop the Turn waiting for it, whose message is handed to nothing, and no two streams are open",
     () =>
       Effect.gen(function* () {
-        const { client, fixture, sessionId, stopHost, sweepEndsIt } = yield* atTheSweep();
+        const { client, dataFolder, fixture, sessionId, stopHost, sweepEndsIt } =
+          yield* atTheSweep();
 
         yield* sweepEndsIt;
-        yield* send(client, sessionId, worksOn);
+        const stopped = yield* send(client, sessionId, worksOn);
         yield* client.StopTurn({ sessionId });
         yield* TestClock.adjust("2 seconds");
         const whole = yield* untilEnded(client, sessionId, 2);
@@ -1299,9 +1302,15 @@ describe("a message, a stop, a delete and the idle sweep around a Turn's start",
         yield* untilSeen(client, () => fixture.seen.open === 0);
         yield* stopHost;
 
-        assert.strictEqual(fixture.seen.opened, 2);
+        assert.strictEqual(fixture.seen.opened, 1);
         assert.strictEqual(fixture.seen.mostOpen, 1);
         assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
+        assert.deepStrictEqual(
+          fixture.starts.map(({ message }) => message.text),
+          ["Hello."],
+        );
+        assert.deepStrictEqual(fixture.seen.inputs, []);
+        assert.strictEqual(knownOf(dataFolder, stopped), "never handed over");
       }),
   );
 
