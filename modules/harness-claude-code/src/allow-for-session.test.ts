@@ -403,7 +403,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
         assert.deepStrictEqual(allowing.noted, [{ behavior: "allow" }]);
         assert.isFalse(present(callsOf(allowedHeld, "Write")[0]).call.refused);
         assert.deepStrictEqual(denying.noted, [
-          { behavior: "deny", message: "The user denied this tool call." },
+          { behavior: "deny", message: "The user pressed Deny, so this tool call did not run." },
         ]);
       }),
   );
@@ -429,7 +429,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
 
       assert.deepStrictEqual(allowing.noted, [{ behavior: "allow" }]);
       assert.deepStrictEqual(denying.noted, [
-        { behavior: "deny", message: "The user denied this tool call." },
+        { behavior: "deny", message: "The user pressed Deny, so this tool call did not run." },
       ]);
     }),
   );

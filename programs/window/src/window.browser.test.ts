@@ -1127,7 +1127,7 @@ describe("the work of a Turn in the session view", () => {
       rows().find((row) => row.id === toolCallIn(finished.items, tool)?.id);
     const refusal = toolCallIn(finished.items, "Write");
     const reason = refusal?.content._tag === "ToolCall" ? refusal.content.result : null;
-    expect(reason).toBe("The user denied this tool call.");
+    expect(reason).toBe("The user pressed Deny, so this tool call did not run.");
     await expect.poll(() => byId("Write")?.visible).toBe(true);
     expect(byId("Write")?.state).toBe("refused");
     expect(byId("Write")?.text).toContain(text("session.tool.refused"));
@@ -1422,7 +1422,7 @@ describe("a Harness Request in the session view", () => {
     const bash = toolCallIn(finished.items, "Bash");
     await expect.poll(() => rows().find((row) => row.id === bash?.id)?.state).toBe("refused");
     expect(rows().find((row) => row.id === bash?.id)?.text).toContain(
-      "The user denied this tool call and said: Leave the folders as they are.",
+      "The user pressed Deny, so this tool call did not run. Their words: Leave the folders as they are.",
     );
   });
 

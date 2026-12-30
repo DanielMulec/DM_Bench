@@ -81,7 +81,7 @@ const english = {
   "session.tool.noResult": "No result.",
   "session.subagent": "Subagent: {task}",
   "session.compacted": "Context compacted",
-  "session.compactedTokens": "Context compacted, {before} → {after} tokens",
+  "session.compactedTokens": "Context compacted from {before} to {after} tokens",
   "session.todoList": "Todo list",
   "session.todoList.updated": "Updated the todo list",
   "session.todoList.done": "{done} of {total}",
@@ -114,7 +114,7 @@ const english = {
     "Not sent: the images of a message are 80 MiB at most together.",
   "session.refused.hostStopping": "Not sent: DM Bench is stopping. Send it again once it is back.",
   "session.refused.backgroundTasksRunning":
-    "Not sent: background tasks are still running in this Session, and this change would end them. Wait for them to finish, or stop them, then send again.",
+    "Not sent: this change would end the background tasks still running in this Session. Send it again once they have finished, or stop them first.",
   "session.attach": "Attach images",
   "session.attached": "Attached images",
   "session.attached.remove": "Remove {name}",
@@ -153,7 +153,7 @@ const english = {
   "session.permissionMode.unsupported":
     "The picked Model does not report that it can run this Permission Mode.",
   "session.permissionMode.nextMessage":
-    "{mode} applies from your next message. Stop this reply to apply it now.",
+    "{mode} is set for your next message. This Turn stays in its mode until it ends or you stop it.",
   "session.plan": "Plan",
   "session.model": "Model",
   "session.thinkingLevel": "Thinking level",

@@ -30,10 +30,7 @@ export const HeldBackNotice = ({ command }: { readonly command: string }) => (
   </QuietNotice>
 );
 
-/**
- * The notice for a Permission Mode another than the running Turn runs in, in Orca's
- * words (`references/orca/src/shared/native-chat/transcript/notices/agent-permission-next-message-notice.ts:14`).
- */
+/** The notice for a Permission Mode another than the running Turn runs in. */
 export const NextMessageModeNotice = ({ mode }: { readonly mode: PermissionMode }) => (
   <QuietNotice marker={{ "data-next-message-mode": mode }}>
     {text("session.permissionMode.nextMessage", {

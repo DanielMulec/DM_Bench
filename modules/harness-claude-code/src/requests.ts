@@ -12,8 +12,8 @@ import type { AskedRequest, Translation } from "./translation.ts";
 
 const denialMessage = (words: string | null): string =>
   words === null
-    ? "The user denied this tool call."
-    : `The user denied this tool call and said: ${words}`;
+    ? "The user pressed Deny, so this tool call did not run."
+    : `The user pressed Deny, so this tool call did not run. Their words: ${words}`;
 
 const keepPlanningMessage = (words: string | null): string =>
   words === null
