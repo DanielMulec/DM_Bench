@@ -148,9 +148,8 @@ export const runStream = (
         stream.lastWork = now;
       }),
     );
-    // A chat's Stop ends its session, background work included, as in Orca (#95,
-    // `references/orca/src/main/native-chat/agent-session-wire/operations/structured-agent-session-turns-cancel.ts:168-169`,
-    // read, not run).
+    // A chat's Stop ends its session, background work included, as in Orca (#95, read
+    // in its code, not run).
     const endWithStoppedTurn = (turn: StreamTurn) =>
       Effect.suspend(() => {
         if (!turn.stopping || !turn.started.ended()) {

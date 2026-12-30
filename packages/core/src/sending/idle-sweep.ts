@@ -7,8 +7,7 @@ import type { OpenStream } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
 // Orca looks every 5 minutes, reads its setting at each look and again before it ends each Harness,
-// Never ending none, as #88 records (`references/orca/src/main/native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep.ts:22-23`,
-// `:54-55`, `:211-239`, `:272-296`, read, not run).
+// Never ending none (#88, read in its code, not run).
 const idleSweepEvery = Duration.minutes(5);
 
 const loggedUnlessInterrupted =

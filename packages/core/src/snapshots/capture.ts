@@ -65,7 +65,7 @@ const isMissing = (cause: unknown) =>
 
 // Git reuses the file dates a copy of the index holds and rechecks an entry as new as the index
 // file (https://git-scm.com/docs/racy-git); the copy is dated to a whole second below its
-// source's time, as T3 Code dates its own (`references/t3code/apps/server/src/vcs/GitVcsDriver.ts:1891-1892`).
+// source's time, as T3 Code dates its own (#65).
 const startFromRepositoryIndex = (repositoryIndex: string, index: string) =>
   onIndexFile(index, async () => {
     try {

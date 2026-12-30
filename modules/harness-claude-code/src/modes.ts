@@ -49,9 +49,8 @@ export const permissionModes: ReadonlyArray<PermissionMode> = [
   "fullAccess",
 ];
 
-// Only a process of a Session on Full access may bypass permissions, as in T3 Code and Orca (#93,
-// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4365-4370`,
-// `references/orca/src/main/claude/structured/launch/claude-structured-permission-options.ts:22-37`).
+// Only a process of a Session on Full access may bypass permissions, as in T3 Code and Orca
+// (#93).
 /** The mode Claude Code starts or goes on in for a Turn: its plan mode when Plan is on. */
 export const modeOptions = (
   start: Pick<TurnStart, "permissionMode" | "plan">,

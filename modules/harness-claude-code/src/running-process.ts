@@ -100,12 +100,10 @@ export class RunningProcess {
   }
 
   // A thinking level set back to Default, or another Model on a program replaced on disk while no
-  // Background Task runs, needs a new process, as in T3 Code (#90,
-  // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:2715-2725`, `:16382-16393`).
+  // Background Task runs, needs a new process, as in T3 Code (#90).
   /**
    * Whether the process takes a next Turn with `picks`, its Permission Mode aside. A Model set back to
-   * Default is set on it, as T3 Code and Orca set every Model picked (#88, `ClaudeAdapter.ts:16177-16178`,
-   * `references/orca/src/main/claude/structured/launch/claude-structured-options.ts:41`).
+   * Default is set on it, as T3 Code and Orca set every Model picked (#88).
    */
   takesNextTurn(picks: OptionPicks): Effect.Effect<boolean> {
     return Effect.suspend(() => {
@@ -125,8 +123,7 @@ export class RunningProcess {
     });
   }
 
-  // The Model, then the effort level, then the mode, as Orca sets them (#90,
-  // `references/orca/src/main/claude/structured/launch/claude-structured-message-options.ts:51-146`).
+  // The Model, then the effort level, then the mode, as Orca sets them (#90).
   /**
    * Sets what a next Turn changed on the running query, each within `settingsChangeLimit`, while
    * `goOn` says so, until one is not taken; each is decided as its turn comes.

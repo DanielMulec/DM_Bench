@@ -1,9 +1,9 @@
-// The file Claude Code keeps a conversation in, read in its end as T3 Code reads it (#96,
-// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16033-16160`).
 import { Duration, Effect, Option, Schema } from "effect";
 import { constants } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
 
 /** How much of the file's end is read first, then wider, each only when the read before decided nothing. */
 export const tailReads = [16 * 1024, 2 * 1024 * 1024, 32 * 1024 * 1024] as const;
@@ -20,41 +20,33 @@ export interface TailRead {
 /** How the end of a conversation's file is read; it fails where the file cannot be read. */
 export type TailReader = (file: string, maxBytes: number) => Promise<TailRead>;
 
+const bytesOf = async (handle: FileHandle, from: number, upTo: number): Promise<Buffer> =>
+  from < upTo
+    ? buffer(handle.createReadStream({ start: from, end: upTo - 1, autoClose: false }))
+    : Buffer.alloc(0);
+
+const wholeLinesIn = (text: string, beginsMidLine: boolean): ReadonlyArray<string> => {
+  const from = beginsMidLine ? text.indexOf("\n") + 1 : 0;
+  const upTo = text.lastIndexOf("\n");
+  return upTo < from ? [] : text.slice(from, upTo).split("\n");
+};
+
 export const readTailFromDisk: TailReader = async (file, maxBytes) => {
   // A pipe in the file's place holds an open for a read until a writer comes, unless it does not
   // wait (#96, open(2) on `O_NONBLOCK`).
   const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
-    const info = await handle.stat();
-    if (!info.isFile()) {
+    const stats = await handle.stat();
+    if (!stats.isFile()) {
       throw new Error(`${file} is no file.`);
     }
-    const start = Math.max(0, info.size - maxBytes);
-    const buffer = Buffer.alloc(info.size - start);
-    let filled = 0;
-    while (filled < buffer.length) {
-      const { bytesRead } = await handle.read(
-        buffer,
-        filled,
-        buffer.length - filled,
-        start + filled,
-      );
-      if (bytesRead === 0) {
-        break;
-      }
-      filled += bytesRead;
-    }
-    // A short first read can miss a later reported message, and a cut read starts mid-line (#96,
-    // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16125-16137`).
-    if (start > 0 && maxBytes === tailReads[0] && filled !== maxBytes) {
-      return { lines: [], wholeFile: false };
-    }
-    const lines = buffer.subarray(0, filled).toString("utf8").split("\n");
-    lines.pop();
-    if (start > 0) {
-      lines.shift();
-    }
-    return { lines, wholeFile: start === 0 };
+    const wholeFile = stats.size <= maxBytes;
+    const bytes = await bytesOf(handle, wholeFile ? 0 : stats.size - maxBytes, stats.size);
+    // A file that shrank during the first read is left to the wider read after it (#96).
+    const shrankMeanwhile = !wholeFile && bytes.length < maxBytes;
+    return shrankMeanwhile && maxBytes === tailReads[0]
+      ? { lines: [], wholeFile }
+      : { lines: wholeLinesIn(bytes.toString("utf8"), !wholeFile), wholeFile };
   } finally {
     await handle.close();
   }
@@ -142,46 +134,51 @@ export type ConversationLine = typeof ConversationLine.Type;
 
 export const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(ConversationLine));
 
-// Claude Code's own words for a user's interrupt, and for a tool call it then refused, which a
-// resume leaves behind (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:1458-1497`).
+// Claude Code writes these for the user's interrupt, the longer one after it refused the tool calls
+// that were still open, which it answers in the words of `toolCallRefused` (#96).
+const interrupted = "[Request interrupted by user]";
 const interruptedForToolUse = "[Request interrupted by user for tool use]";
+const toolCallRefused = "The user doesn't want to proceed with this tool use.";
 
-const InterruptNote = Schema.Struct({
-  type: Schema.Literal("text"),
-  text: Schema.Literals(["[Request interrupted by user]", interruptedForToolUse]),
-});
-const isInterruptNote = Schema.is(InterruptNote);
+const holdsText = (text: string) =>
+  Schema.is(Schema.Struct({ type: Schema.Literal("text"), text: Schema.Literal(text) }));
+const isInterrupted = holdsText(interrupted);
+const isInterruptedForToolUse = holdsText(interruptedForToolUse);
+const isToolCallRefused = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("tool_result"),
+    is_error: Schema.Literal(true),
+    content: Schema.String.check(Schema.isStartingWith(toolCallRefused)),
+  }),
+);
 
-const RefusedToolUse = Schema.Struct({
-  type: Schema.Literal("tool_result"),
-  is_error: Schema.Literal(true),
-  content: Schema.String.check(
-    Schema.makeFilter((content: string) =>
-      content.startsWith("The user doesn't want to proceed with this tool use."),
-    ),
-  ),
-});
-const isRefusedToolUse = Schema.is(RefusedToolUse);
+type Said = "words" | "interrupt" | "interruptForToolUse" | "toolCallsRefused";
 
-/** How many of `messages` come before the notes of an interrupt they end with. */
-export const beforeTrailingInterrupts = (messages: ReadonlyArray<ConversationLine>): number => {
-  let end = messages.length;
-  let toolInterrupted = false;
-  for (let message = messages[end - 1]; message?.type === "user"; message = messages[end - 1]) {
-    const { content } = message.message;
-    const blocks: ReadonlyArray<unknown> =
-      typeof content === "string" ? [{ type: "text", text: content }] : content;
-    if (blocks.length === 0) {
-      break;
-    }
-    if (blocks.every(isInterruptNote)) {
-      toolInterrupted ||= blocks.some(
-        (block) => isInterruptNote(block) && block.text === interruptedForToolUse,
-      );
-    } else if (!toolInterrupted || !blocks.every(isRefusedToolUse)) {
-      break;
-    }
-    end -= 1;
+const saidIn = ({ message, type }: ConversationLine): Said => {
+  const blocks: ReadonlyArray<unknown> =
+    typeof message.content === "string"
+      ? [{ type: "text", text: message.content }]
+      : message.content;
+  if (type === "assistant" || blocks.length === 0) {
+    return "words";
   }
-  return end;
+  if (blocks.every(isToolCallRefused)) {
+    return "toolCallsRefused";
+  }
+  if (!blocks.every((block) => isInterrupted(block) || isInterruptedForToolUse(block))) {
+    return "words";
+  }
+  return blocks.some(isInterruptedForToolUse) ? "interruptForToolUse" : "interrupt";
+};
+
+/**
+ * Whether `messages`, in their order, hold nothing but what Claude Code writes when the user
+ * interrupts it: its notes, and refused tool calls with a note for tool use after the last of them.
+ */
+export const onlyInterrupted = (messages: ReadonlyArray<ConversationLine>): boolean => {
+  const said = messages.map(saidIn);
+  return (
+    !said.includes("words") &&
+    said.lastIndexOf("toolCallsRefused") <= said.lastIndexOf("interruptForToolUse")
+  );
 };

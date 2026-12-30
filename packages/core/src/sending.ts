@@ -246,9 +246,8 @@ export class Sending extends Context.Service<
         if (taking._tag === "requestOpen") {
           return yield* refuseRequestOpen(taking.itemId);
         }
-        // #88 takes T3 Code's refusal of a change of the mode while a turn is active
-        // (`references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6011-6040`) as the
-        // refusal of a message into a Turn that runs in another Permission Mode than the Session's.
+        // #88 takes T3 Code's refusal of a change of the mode while a turn is active as the refusal
+        // of a message into a Turn that runs in another Permission Mode than the Session's.
         if (taking._tag === "permissionModeChanged") {
           const recordChange = yield* records.newestChangeOf(message.sessionId);
           return yield* refuse(

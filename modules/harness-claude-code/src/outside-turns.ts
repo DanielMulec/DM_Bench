@@ -1,13 +1,11 @@
-// Whether a running Claude Code's conversation went on outside DM Bench, read in the end of its file
-// as T3 Code reads it (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:1514-1552`, `:16109-16160`).
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Effect, Option } from "effect";
 import { join } from "node:path";
 
 import {
-  beforeTrailingInterrupts,
   decodeLine,
   newestFileOf,
+  onlyInterrupted,
   widestRead,
   withinTheReadLimit,
 } from "./conversation-file.ts";
@@ -27,34 +25,26 @@ export type Outside =
 const upToDate: Outside = { _tag: "UpToDate" };
 const inconclusive: Outside = { _tag: "Inconclusive" };
 
-// Lines with no reported id before them prove nothing, as they can all be older than the process
-// (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:1521-1555`).
+const isOfTheConversation = (line: ConversationLine): boolean =>
+  line.isSidechain !== true && line.isMeta !== true && line.isCompactSummary !== true;
+
+// Read from the end back to the last message the process reported; without one, every line may be
+// older than the process, and nothing can be told (#96).
 const verdictOf = (
   lines: ReadonlyArray<string>,
   reported: ReadonlySet<string>,
 ): "wentOn" | "upToDate" | undefined => {
-  let anchored = false;
-  let unseen: Array<ConversationLine> = [];
-  for (const text of lines) {
+  const since: Array<ConversationLine> = [];
+  for (const text of lines.toReversed()) {
     const line = Option.getOrUndefined(decodeLine(text));
-    if (line === undefined) {
-      continue;
+    if (line !== undefined && reported.has(line.uuid)) {
+      return onlyInterrupted(since.toReversed()) ? "upToDate" : "wentOn";
     }
-    if (reported.has(line.uuid)) {
-      anchored = true;
-      unseen = [];
-    } else if (
-      line.isSidechain !== true &&
-      line.isMeta !== true &&
-      line.isCompactSummary !== true
-    ) {
-      unseen.push(line);
+    if (line !== undefined && isOfTheConversation(line)) {
+      since.push(line);
     }
   }
-  if (!anchored) {
-    return undefined;
-  }
-  return beforeTrailingInterrupts(unseen) > 0 ? "wentOn" : "upToDate";
+  return undefined;
 };
 
 /**
@@ -70,8 +60,7 @@ export class ReportedConversation {
 
   /** Finds the file under `CLAUDE_CONFIG_DIR` as `folders` names it, or the home folder's `.claude`. */
   constructor(folders: ClaudeCodeFolders, workingFolder: string, readTail: TailReader) {
-    // T3 Code trims `CLAUDE_CONFIG_DIR` before it looks for the file (#96,
-    // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16033-16040`).
+    // `CLAUDE_CONFIG_DIR` is trimmed before the file is looked for, as in T3 Code (#96).
     this.#projects = () =>
       join(
         configFolderOf(folders.configDir()?.trim(), workingFolder) ??

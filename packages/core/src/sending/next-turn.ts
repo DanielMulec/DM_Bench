@@ -40,7 +40,7 @@ const sameSettings = (a: SessionSettings, b: SessionSettings): boolean =>
   a.permissionMode === b.permissionMode && a.plan === b.plan && samePicks(a.picks, b.picks);
 
 // A change that would end a stream while a Background Task runs on it refuses the message, as in
-// T3 Code (#93, `references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6041-6056`).
+// T3 Code (#93).
 /**
  * Where the Session's next Turn, set to `setTo`, goes, by `asked` while it is the open stream's answer
  * for these settings, its last Turn, its open Background Tasks and its hold; a no while a Background Task of

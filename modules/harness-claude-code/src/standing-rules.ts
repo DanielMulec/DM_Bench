@@ -58,7 +58,7 @@ const decodeProposed = Schema.decodeUnknownOption(Schema.UndefinedOr(PermissionU
 
 // Claude Code sets `suppressAlwaysAllowRule` where a rule would grant more than the ask, or a
 // plugin started the call (#97, Agent SDK 0.3.357, `sdk.d.ts:5995`); T3 Code then offers no session
-// answer (`references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:5470-5471`).
+// answer.
 /**
  * The rules Claude Code proposed with an ask, none where it proposed none; null where it allows
  * no standing rule for the ask, or sent what is not read as one.
@@ -77,8 +77,7 @@ export const standingRulesOf = (
   });
 };
 
-// As T3 Code answers "Always allow this session" (#97,
-// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:5480-5541`).
+// As T3 Code answers "Always allow this session" (#97).
 export const rulesForTheSession = (
   tool: string,
   proposed: ReadonlyArray<ClaudeCodePermissionUpdate>,

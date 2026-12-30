@@ -80,8 +80,8 @@ export const harnessAnswerOf = (answer: StartUpAnswer): HarnessAnswer => {
   };
 };
 
-// Named always, as T3 Code does (`references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:3038`):
-// a query that resumes a conversation and names none runs the Model it ran last (#88).
+// Named always, as T3 Code does: a query that resumes a conversation and names none runs the Model
+// it ran last (#88).
 /**
  * What a Turn hands Claude Code of the Session's picks: on Default, the Model Claude Code names
  * `default`, and no thinking level.

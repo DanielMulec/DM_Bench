@@ -105,7 +105,7 @@ export class SettingsOfSession extends Schema.Class<
 
 /**
  * The minutes a Harness without work may stay: Orca's choices, all but never, which Orca writes as 0
- * (`references/orca/src/shared/native-chat/settings/native-chat-idle-stop.ts:6-17`, read, not run).
+ * (#88, read in its code, not run).
  */
 export const IdleMinutes = Schema.Literals([15, 30, 60, 120, 240, 480, 1440]);
 export type IdleMinutes = typeof IdleMinutes.Type;

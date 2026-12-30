@@ -26,8 +26,7 @@ export const configFolderOf = (
 ): string | undefined =>
   configDir === undefined || configDir === "" ? undefined : resolve(workingFolder, configDir);
 
-// Claude Code looks up the NFC form of the path, normalized, as Orca writes it (#79,
-// `references/orca/src/main/claude/configuration/claude-folder-trust-file.ts:33-37`).
+// Claude Code looks up the NFC form of the path, normalized, as Orca writes it (#79).
 const keyOf = (path: string): string => resolve(path.normalize("NFC"));
 
 const formsOf = (path: string) =>
@@ -35,8 +34,8 @@ const formsOf = (path: string) =>
     Option.match(real, { onNone: () => [keyOf(path)], onSome: (to) => [keyOf(path), keyOf(to)] }),
   );
 
-// A Harness may extend a folder's trust to the folders inside it, as Orca's guard says (#79,
-// `references/orca/src/shared/agent-launch/permissions/workspace-pretrust-scope.ts:6`).
+// A Harness may extend a folder's trust to the folders inside it, as Orca's guard says
+// (#79).
 const tooBroad = (forms: ReadonlyArray<string>, homes: ReadonlyArray<string>): boolean =>
   forms.some((form) => form === sep || homes.some((home) => isInside(form, home)));
 

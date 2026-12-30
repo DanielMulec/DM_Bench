@@ -1,44 +1,40 @@
 import { Duration } from "effect";
 
-// After two first Snapshots in a row timed out in one folder, the Host tries none there for 5
-// minutes (#63), then lets one through and pauses again if it times out too, as Orca does
-// (`references/orca/src/main/native-chat/checkpoints/rewind-checkpoint-budget.ts:15-16,113-124`).
-const timeoutsBeforeAPause = 2;
 const pause = Duration.toMillis(Duration.minutes(5));
+const atOnce = Number.NEGATIVE_INFINITY;
 
-/** How the first Snapshots of each folder timed out in a row, by the folder's physical path. */
-export interface TimeoutStreaks {
+/** Which folders the Host tries no first Snapshot in for now, by the folder's physical path. */
+export interface FirstSnapshotPauses {
   /**
-   * Whether a first Snapshot may be tried in the folder at `now`, counting it as tried if so: not
-   * while two or more in a row timed out, the last of them or the last let through under 5 minutes
-   * ago. Past the pause, one is let through, and the rest wait 5 minutes more unless it finishes.
+   * Whether a first Snapshot may be tried in the folder at `now`. After a pause a yes begins the
+   * next one, so that a single try goes through, and the rest wait unless it finishes in time.
    */
   readonly mayTry: (folder: string, now: number) => boolean;
+  /** The second timeout in a row, and each after it, pauses the folder for 5 minutes from `now`. */
   readonly timedOut: (folder: string, now: number) => void;
-  /** Ends the streak, as a first Snapshot finished in time. */
+  /** Ends the folder's pause and forgets its timeouts, as a first Snapshot finished in time. */
   readonly finished: (folder: string) => void;
 }
 
-/** No timeout counted yet in any folder. */
-export const makeTimeoutStreaks = (): TimeoutStreaks => {
-  const streaks = new Map<string, { readonly count: number; readonly lastAt: number }>();
+/** No folder timed out yet. */
+export const makeFirstSnapshotPauses = (): FirstSnapshotPauses => {
+  // Since when each folder whose last first Snapshot timed out may be tried again: at once after
+  // one timeout, after a pause from the second on, as in Orca (#63).
+  const triedAgainFrom = new Map<string, number>();
   return {
     mayTry: (folder, now) => {
-      const streak = streaks.get(folder);
-      if (streak === undefined || streak.count < timeoutsBeforeAPause) {
-        return true;
+      const from = triedAgainFrom.get(folder) ?? atOnce;
+      const may = now >= from;
+      if (may && from !== atOnce) {
+        triedAgainFrom.set(folder, now + pause);
       }
-      if (now - streak.lastAt >= pause) {
-        streaks.set(folder, { count: streak.count, lastAt: now });
-        return true;
-      }
-      return false;
+      return may;
     },
     timedOut: (folder, now) => {
-      streaks.set(folder, { count: (streaks.get(folder)?.count ?? 0) + 1, lastAt: now });
+      triedAgainFrom.set(folder, triedAgainFrom.has(folder) ? now + pause : atOnce);
     },
     finished: (folder) => {
-      streaks.delete(folder);
+      triedAgainFrom.delete(folder);
     },
   };
 };

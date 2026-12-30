@@ -291,15 +291,13 @@ const takesTurnOf =
   (start: TurnStart, claudeCode: RunningProcess, conversation: ReportedConversation) =>
   (next: TurnSettings): Effect.Effect<boolean> =>
     Effect.gen(function* () {
-      // A new Permission Mode takes a new process, as in T3 Code and Orca (#93,
-      // `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:4525-4534`,
-      // `references/orca/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-fresh-input-admission.ts:53-60`).
+      // A new Permission Mode takes a new process, as in T3 Code and Orca (#93).
       const takesTheSettings =
         next.permissionMode === start.permissionMode
           ? claudeCode.takesNextTurn(next.picks)
           : Effect.succeed(false);
       // A process whose conversation went on outside is ended, and kept while a Background Task runs
-      // on it, as in T3 Code (#96, `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16319-16360`).
+      // on it, as in T3 Code (#96).
       if (claudeCode.runsTasks()) {
         const takes = yield* takesTheSettings;
         const seen = takes ? yield* conversation.wentOnOutside : undefined;

@@ -14,6 +14,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type { SettableMode } from "./modes.ts";
 import { orphanGuard, spawnGuarded } from "./orphan-guard.ts";
@@ -223,13 +224,20 @@ const installedClaude = (searchPath: () => string | undefined, markNow: MarkRead
       : Effect.succeed(found);
   });
 
-// An update of Claude Code points the installed link to a new file, or replaces the file in place
-// (#90, `references/t3code/apps/server/src/provider/Drivers/ClaudeExecutable.ts:125-155`).
-const programAt = (executable: string): Effect.Effect<string | undefined> =>
-  Effect.tryPromise(async () => {
-    const program = await realpath(executable);
-    const { ino, mtimeMs, size } = await stat(program);
-    return [program, ino, size, mtimeMs].join("\0");
+interface InstalledProgram {
+  readonly file: string;
+  readonly inode: number;
+  readonly bytes: number;
+  readonly writtenAt: number;
+}
+
+// An update of Claude Code points the installed link to a new file, or writes a new program under
+// the old file's name (#90).
+const programAt = (executable: string): Effect.Effect<InstalledProgram | undefined> =>
+  Effect.gen(function* () {
+    const file = yield* Effect.tryPromise(() => realpath(executable));
+    const stats = yield* Effect.tryPromise(() => stat(file));
+    return { file, inode: stats.ino, bytes: stats.size, writtenAt: stats.mtimeMs };
   }).pipe(Effect.orElseSucceed(() => undefined));
 
 const executableAt = (file: string) =>
@@ -251,8 +259,7 @@ const programOnSearchPath = (searchPath: () => string | undefined) =>
   }).pipe(Effect.flatMap((found) => (found === undefined ? Effect.undefined : programAt(found))));
 
 // The Agent SDK's words for a query that closed before Claude Code answered a call, which Orca
-// tells apart from Claude Code's refusal (#90,
-// `references/orca/src/main/claude/sdk-transport/claude-agent-sdk-control-requests.ts:34-68`).
+// tells apart from Claude Code's refusal (#90).
 const queryClosedWords = "Query closed before response received";
 
 const settingFailed = (cause: unknown) =>
@@ -433,7 +440,8 @@ const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =
         }),
       programReplaced: Effect.map(
         programOnSearchPath(searchPath),
-        (now) => startedFrom !== undefined && now !== undefined && now !== startedFrom,
+        (now) =>
+          startedFrom !== undefined && now !== undefined && !isDeepStrictEqual(now, startedFrom),
       ),
       stopTask: (taskId: string) =>
         Effect.tryPromise({ try: () => running.stopTask(taskId), catch: failed }),

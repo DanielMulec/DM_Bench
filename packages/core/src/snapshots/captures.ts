@@ -8,7 +8,7 @@ import type { SessionId, SnapshotOutcome } from "../shapes.ts";
 import { commitOf, dropRefAt, pointRefAt, removeRefsOf } from "./capture.ts";
 import type { SnapshotPlace } from "./capture.ts";
 import { GitFailed } from "./git.ts";
-import { makeTimeoutStreaks } from "./timeouts.ts";
+import { makeFirstSnapshotPauses } from "./timeouts.ts";
 
 // A Turn waits for its first Snapshot 5 seconds at most, and a capture may finish in the
 // background within a minute (#63).
@@ -92,7 +92,7 @@ const published = (place: SnapshotPlace, commit: string, publishing: Publishing)
  */
 export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
   const inOrder = new Map<string, Semaphore.Semaphore>();
-  const streaks = makeTimeoutStreaks();
+  const pauses = makeFirstSnapshotPauses();
   const permitFor = (physical: string) => {
     const known = inOrder.get(physical);
     if (known !== undefined) {
@@ -128,7 +128,7 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     wanted: Effect.Effect<boolean>,
     after: Effect.Effect<void>,
   ) {
-    if (!streaks.mayTry(physical, yield* Clock.currentTimeMillis)) {
+    if (!pauses.mayTry(physical, yield* Clock.currentTimeMillis)) {
       yield* Effect.logInfo("No first Snapshot tried: the folder's last ones timed out.", {
         folder: place.folder,
       });
@@ -159,14 +159,14 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       Effect.onInterrupt(() => Effect.asVoid(givenUp)),
     );
     if (Option.isSome(waited)) {
-      streaks.finished(physical);
+      pauses.finished(physical);
       return waited.value;
     }
     if (!(yield* givenUp)) {
-      streaks.finished(physical);
+      pauses.finished(physical);
       return yield* Fiber.join(capturing);
     }
-    streaks.timedOut(physical, yield* Clock.currentTimeMillis);
+    pauses.timedOut(physical, yield* Clock.currentTimeMillis);
     yield* Effect.logWarning("The first Snapshot was not captured in time.", {
       folder: place.folder,
     });

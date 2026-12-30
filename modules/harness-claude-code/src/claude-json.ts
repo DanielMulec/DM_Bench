@@ -103,7 +103,7 @@ const withTrust = (config: Config, keys: ReadonlyArray<string>): Config => {
 class LockTaken extends Data.TaggedError("LockTaken") {}
 
 // Claude Code takes a folder named after its file with `.lock` added, and waits on it while it
-// is younger than about 10 seconds (#79, `references/snapshots/2026-12-28/claude-trust-probe`).
+// is younger than about 10 seconds (#79).
 const lockOf = (file: string) => `${file}.lock`;
 
 const lockRetries = 5;

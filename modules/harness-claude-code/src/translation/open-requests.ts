@@ -10,8 +10,7 @@ import { itemReported, requestItemId, toolItemId } from "./items.ts";
 import type { ToolCalls } from "./tool-calls.ts";
 
 // A question asked as a permission offers no standing rule: T3 Code answers an `AskUserQuestion`
-// ask with its answers alone, never a rule (#97,
-// `references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:15528-15593`).
+// ask with its answers alone, never a rule (#97).
 const askUserQuestion = "AskUserQuestion";
 
 interface OpenRequest {
