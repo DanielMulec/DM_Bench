@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { exit, stdout } from "node:process";
 import { parseArgs } from "node:util";
 import { build } from "vite-plus";
 
 import { iconSources } from "./app-icon.ts";
 import { developmentApp } from "./development-app.ts";
+import { refusedDataFolder } from "./development-data-folder.ts";
 
 const shellFolder = join(import.meta.dirname, "..");
 const windowFolder = join(shellFolder, "../window");
@@ -21,8 +23,9 @@ const { values } = parseArgs({
   strict: true,
 });
 const dataFolder = values["data-folder"];
-if (!isAbsolute(dataFolder)) {
-  throw new TypeError(`--data-folder names no absolute path: "${dataFolder}".`);
+const refused = refusedDataFolder(dataFolder, homedir());
+if (refused !== undefined) {
+  throw new TypeError(refused);
 }
 
 for (const folder of [windowFolder, shellFolder]) {

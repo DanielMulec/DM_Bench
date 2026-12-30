@@ -19,6 +19,15 @@ test("a Git command with --no-verify is blocked", () => {
     "git commit -m \"$(cat <<'EOF'\nIt's a message (#1)\nEOF\n)\" --no-verify",
     "# it's one commit\ngit commit --no-verify -m 'x'",
     "out=$(git commit --no-verify -m x)",
+    'git commit -m "--no-verify" --no-verify',
+    'git commit -m "" --no-verify',
+    "git commit -m -m --no-verify",
+    "git commit --message=x --no-verify",
+    "git commit -mx --no-verify",
+    "git commit -S --no-verify -m x",
+    "git commit -m x; git commit --no-verify",
+    "git merge -m x --no-verify topic",
+    "git rebase -m --no-verify main",
   ])
     assert.equal(bash(command).kind, "block", command);
 });
@@ -29,6 +38,8 @@ test("git commit -n is blocked, alone and in one word with other options", () =>
     "git commit -m x -n",
     "git commit -nm x",
     "git commit -qanm 'x y'",
+    "git commit -nm -n",
+    "git commit -m -n -n",
     "cd x; git commit -m 'x y' -n",
   ])
     assert.equal(bash(command).kind, "block", command);
@@ -52,6 +63,12 @@ test("text that only mentions a skipped hook is not blocked", () => {
     'git commit -m "Block git commit --no-verify, git commit -n and VP_GIT_HOOKS=0 (#88)"',
     "git commit -q -F - <<'EOF'\nBlock git commit --no-verify (#88)\n\nVP_GIT_HOOKS=0 git commit -n\nEOF\ngit log -n 1",
     "git commit -m \"$(cat <<'EOF'\nNever run\ngit commit --no-verify\nEOF\n)\"",
+    'git commit -m "--no-verify"',
+    "git commit -m '--no-verify' -m 'Refs #88'",
+    "git commit -qam --no-verify",
+    "git commit --message '--no-verify'",
+    "git commit -m '-n'",
+    "git merge -m '--no-verify' topic",
     "rg -n -- --no-verify AGENTS.md",
     "rg VP_GIT_HOOKS=0 .",
     "git log --grep=no-verify -n 5 # git commit -n",

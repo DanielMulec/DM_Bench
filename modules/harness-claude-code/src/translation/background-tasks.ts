@@ -5,6 +5,7 @@ import type { BackgroundTaskKind, ItemClosing, SessionItemId } from "@dm-bench/c
 import { DateTime, Option, Schema } from "effect";
 
 import { itemReported, taskItemId } from "./items.ts";
+import { taskAskedLength, taskKindOf } from "./task-tools.ts";
 import type { ToolCalls } from "./tool-calls.ts";
 
 const TaskStarted = Schema.Struct({
@@ -79,24 +80,6 @@ const closingOf = (status: typeof TaskNotification.Type.status): ItemClosing => 
       return "failed";
     case "stopped":
       return "interrupted";
-  }
-};
-
-const askedLength = 200;
-
-// Claude Code gives a command and a watch the one type `local_bash`, so the tool call that
-// started a task tells them apart (Agent SDK 0.3.357: `sdk.d.ts:7643`, `sdk-tools.d.ts:2950`,
-// `sdk-tools.d.ts:4366`; #63).
-const kindOf = (taskType: string | undefined, tool: string): BackgroundTaskKind | null => {
-  switch (taskType) {
-    case "local_bash":
-      return tool === "Bash" ? "command" : tool === "Monitor" ? "watch" : null;
-    case "local_agent":
-      return tool === "Agent" || tool === "Task" ? "subagent" : null;
-    case "local_workflow":
-      return tool === "Workflow" ? "workflowRun" : null;
-    default:
-      return null;
   }
 };
 
@@ -179,14 +162,14 @@ export class BackgroundTasks {
 
   #started(message: typeof TaskStarted.Type, conversation: string): ReadonlyArray<HarnessReport> {
     const call =
-      message.tool_use_id === undefined
-        ? undefined
-        : this.#toolCalls.withoutResult(message.tool_use_id);
-    const kind = call === undefined ? null : kindOf(message.task_type, call.call.tool);
+      message.tool_use_id === undefined ? undefined : this.#toolCalls.known(message.tool_use_id);
+    const starter = call?.taskStarter ?? null;
+    const kind = starter === null ? null : taskKindOf(message.task_type, starter.tool);
     if (
       message.ambient === true ||
       this.#ambient.has(message.task_id) ||
       call === undefined ||
+      starter === null ||
       kind === null ||
       call.subagent !== null
     ) {
@@ -202,9 +185,9 @@ export class BackgroundTasks {
       content: new BackgroundTask({
         kind,
         title: message.description,
-        asked: (kind === "subagent" ? (message.prompt ?? call.call.asked) : call.call.asked).slice(
+        asked: (kind === "subagent" ? (message.prompt ?? starter.asked) : starter.asked).slice(
           0,
-          askedLength,
+          taskAskedLength,
         ),
         toolCall: call.id,
         activity: null,

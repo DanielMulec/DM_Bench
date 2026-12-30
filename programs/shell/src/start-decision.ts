@@ -24,7 +24,8 @@ export type StartDecision =
       readonly debuggingPort: number | null;
     };
 
-const installedDataFolder = ".dmbench";
+/** The Installed Copy's Data Folder, in the home folder `home`. */
+export const installedDataFolderIn = (home: string): string => join(home, ".dmbench");
 
 const portValue = /^\d{1,5}$/u;
 
@@ -55,7 +56,7 @@ export const decideStart = (given: {
   const defaultPort = packaged ? null : 0;
   return {
     _tag: "Start",
-    dataFolder: named ?? join(home, installedDataFolder),
+    dataFolder: named ?? installedDataFolderIn(home),
     visible,
     debuggingPort: askedPort === undefined ? defaultPort : Number(askedPort),
   };

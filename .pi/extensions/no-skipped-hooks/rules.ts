@@ -13,6 +13,15 @@ const AT_COMMAND = String.raw`(?:^|[\n;&|(\x60]|\bdo\s|\bthen\s)\s*`;
 const GIT = String.raw`(?:^|[\s;&|(\x60/])git(?:\s+(?:-[Cc]\s+\S+|-\S+))*\s+`;
 const REST = String.raw`\b[^\n;&|]*\s`;
 
+// The commands that take a message, and their options whose value is the next word, whatever it
+// looks like: in `git commit -m --no-verify` the flag is the message.
+const TAKES_A_MESSAGE = new RegExp(GIT + String.raw`(?:commit|merge)\b[^\n;&|]*`, "g");
+const VALUE_OF_AN_OPTION = new RegExp(
+  String.raw`(\s(?:-[apqsveiozn]*[mFCct]|--(?:message|file|reuse-message|reedit-message|template|` +
+    String.raw`author|date|fixup|squash|trailer|cleanup|pathspec-from-file)))[^\S\n]+[^\s;&|)]+`,
+  "g",
+);
+
 const SKIPPING_COMMANDS: ReadonlyArray<readonly [RegExp, string]> = [
   [
     new RegExp(GIT + "(?:commit|merge|pull|push|rebase|am)" + REST + String.raw`--no-verify\b`),
@@ -31,8 +40,8 @@ const SKIPPING_COMMANDS: ReadonlyArray<readonly [RegExp, string]> = [
   ],
 ];
 
-// A heredoc's text, a comment, and what is quoted, as a commit's message is, run nothing. A quoted
-// single word, such as "0", stays.
+// A heredoc's text, a comment, what is quoted, and a commit's message run nothing. A quoted single
+// word elsewhere, such as "0", stays.
 const withoutTexts = (command: string): string =>
   command
     .replace(/\\\n/g, " ")
@@ -43,7 +52,8 @@ const withoutTexts = (command: string): string =>
         const quoted = single ?? double ?? "";
         return /^[\w./=-]+$/.test(quoted) ? quoted : "''";
       },
-    );
+    )
+    .replace(TAKES_A_MESSAGE, (git) => git.replace(VALUE_OF_AN_OPTION, "$1 ''"));
 
 export function verdict(toolName: string, input: Record<string, unknown>): Verdict {
   if (toolName !== "bash") return { kind: "allow" };

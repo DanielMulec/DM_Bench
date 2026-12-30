@@ -128,11 +128,13 @@ const notAsked = () => assert.fail("The stream asked its Turn for something else
 /** A Turn as a stream holds it, which counts its saves and ends with the first report it takes. */
 const countedTurn = () => {
   const counted = { saves: 0, ended: false };
+  const ended = Deferred.makeUnsafe<void>();
   const started: StreamTurn["started"] = {
     id: TurnId.make(randomUUID()),
     take: () =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         counted.ended = true;
+        return Effect.asVoid(Deferred.succeed(ended, undefined));
       }),
     save: Effect.sync(() => {
       counted.saves += 1;
@@ -159,7 +161,7 @@ const countedTurn = () => {
     pendingModeRequest: null,
     handOver: noHandOver,
   };
-  return { counted, turn };
+  return { counted, ended, turn };
 };
 
 describe("the saves of a stream's text", () => {
@@ -217,8 +219,8 @@ describe("the saves of a stream's text", () => {
         stopReason: null,
         usage: null,
       });
-      yield* TestClock.adjust("400 millis");
-      const asItWentIdle = first.counted.saves;
+      yield* Deferred.await(first.ended);
+      const asItEnded = first.counted.saves;
 
       yield* TestClock.adjust("1 day");
       const afterADay = first.counted.saves;
@@ -228,7 +230,7 @@ describe("the saves of a stream's text", () => {
       yield* Fiber.interrupt(running);
 
       assert.strictEqual(whileTheFirstRan, 2);
-      assert.strictEqual(afterADay - asItWentIdle, 0);
+      assert.strictEqual(afterADay - asItEnded, 0);
       assert.strictEqual(whileTheSecondRan, 2);
     }),
   );

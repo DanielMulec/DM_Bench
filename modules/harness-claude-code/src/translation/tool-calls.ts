@@ -3,6 +3,7 @@ import { ToolCall } from "@dm-bench/core/shapes";
 import type { SessionItemId } from "@dm-bench/core/shapes";
 
 import { toolItemId } from "./items.ts";
+import { canStartATask, taskAskedLength } from "./task-tools.ts";
 
 /** A tool call as reported last. */
 export interface ReportedToolCall {
@@ -12,11 +13,23 @@ export interface ReportedToolCall {
 }
 
 /** What is kept of a tool call for as long as its stream lasts. */
-type KnownToolCall = Omit<ReportedToolCall, "call">;
+interface KnownToolCall extends Omit<ReportedToolCall, "call"> {
+  /**
+   * What a task's start needs of the call, which Claude Code may report after the call's result;
+   * null for a tool that starts none.
+   */
+  readonly taskStarter: Pick<ToolCall, "tool" | "asked"> | null;
+}
+
+// A slice points to the whole string it was cut from, which is then kept with it (`SlicedString`,
+// https://github.com/nodejs/node/blob/v24.x/deps/v8/src/objects/string.h).
+const cutAnew = (text: string): string =>
+  Buffer.from(text.slice(0, taskAskedLength), "utf16le").toString("utf16le");
 
 /**
  * Claude Code's tool calls along one stream, by Claude Code's own id of each. A stream lasts as
- * long as its process, so what a call was asked is let go with its result, which is never kept.
+ * long as its process, so what a call was asked in full is let go with its result, which is never
+ * kept.
  */
 export class ToolCalls {
   readonly #known = new Map<string, KnownToolCall>();
@@ -28,32 +41,29 @@ export class ToolCalls {
     return this.#known.get(toolUseId);
   }
 
-  /** A registered tool call that has no result yet, with what it was asked. */
-  withoutResult(toolUseId: string): ReportedToolCall | undefined {
-    const known = this.#known.get(toolUseId);
-    const call = this.#withoutResult.get(toolUseId);
-    return known === undefined || call === undefined ? undefined : { ...known, call };
-  }
-
   /** Registers a tool call read from Claude Code's message, with no result yet. */
   register(
     toolUseId: string,
     started: Omit<ReportedToolCall, "call"> & Pick<ToolCall, "tool" | "asked">,
   ): ReportedToolCall {
-    const known = { id: started.id, subagent: started.subagent };
+    const { asked, id, subagent, tool } = started;
     const call = new ToolCall({
-      tool: started.tool,
-      asked: started.asked,
+      tool,
+      asked,
       result: null,
       refused: false,
     });
-    this.#known.set(toolUseId, known);
+    this.#known.set(toolUseId, {
+      id,
+      subagent,
+      taskStarter: canStartATask(tool) ? { tool, asked: cutAnew(asked) } : null,
+    });
     this.#withoutResult.set(toolUseId, call);
     for (const wake of this.#waitingForRegistration.get(toolUseId) ?? []) {
       wake();
     }
     this.#waitingForRegistration.delete(toolUseId);
-    return { ...known, call };
+    return { id, subagent, call };
   }
 
   /** Gives the tool call its result; undefined for one never registered or that has a result. */
@@ -61,16 +71,18 @@ export class ToolCalls {
     toolUseId: string,
     outcome: Pick<ToolCall, "result" | "refused">,
   ): ReportedToolCall | undefined {
-    const registered = this.withoutResult(toolUseId);
-    if (registered === undefined) {
+    const known = this.#known.get(toolUseId);
+    const call = this.#withoutResult.get(toolUseId);
+    if (known === undefined || call === undefined) {
       return undefined;
     }
     this.#withoutResult.delete(toolUseId);
     return {
-      ...registered,
+      id: known.id,
+      subagent: known.subagent,
       call: new ToolCall({
-        tool: registered.call.tool,
-        asked: registered.call.asked,
+        tool: call.tool,
+        asked: call.asked,
         result: outcome.result,
         refused: outcome.refused,
       }),

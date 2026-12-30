@@ -507,13 +507,54 @@ describe("the translation of Claude Code's todo list", () => {
   });
 });
 
+describe("a task Claude Code reports started after its tool call's result", () => {
+  it("is reported as a Background Task of that tool call, and can be stopped", () => {
+    const inOrder = queryOf("background-command-finished", "first");
+    const start = inOrder.find(
+      (message) => message.type === "system" && message.subtype === "task_started",
+    );
+    if (start?.type !== "system" || start.subtype !== "task_started") {
+      return assert.fail("The recording holds no start of a task.");
+    }
+    const late = inOrder
+      .filter((message) => message !== start)
+      .flatMap((message) => (holdsToolResult(message) ? [message, start] : [message]));
+    const translation = new Translation("a-message", false, [], () => 0);
+
+    const reports = late.flatMap((message) => translation.read(message));
+
+    const call = toolCallsIn(reports).get("Bash");
+    const tasks = reports.flatMap((report) =>
+      report._tag === "ItemReported" && report.content._tag === "BackgroundTask"
+        ? [{ id: report.id, closing: report.closing, task: report.content }]
+        : [],
+    );
+    const [reported] = tasks;
+    if (reported === undefined || call?._tag !== "ItemReported") {
+      return assert.fail("No Background Task was reported.");
+    }
+    assert.strictEqual(call.closing, "completed");
+    assert.strictEqual(reported.closing, null);
+    assert.strictEqual(reported.task.kind, "command");
+    assert.strictEqual(reported.task.toolCall, call.id);
+    assert.strictEqual(
+      reported.task.asked,
+      call.content._tag === "ToolCall" ? call.content.asked : undefined,
+    );
+    assert.strictEqual(translation.tasks.taskIdOf(reported.id), start.task_id);
+  });
+});
+
 const heapInMegabytes = (): number => {
   setFlagsFromString("--expose-gc");
   runInNewContext("gc()");
   return process.memoryUsage().heapUsed / 1024 / 1024;
 };
 
-/** The messages of the Turn of `message`, whose 10 tool calls are each asked and answered `text`. */
+/**
+ * The messages of the Turn of `message`, whose 10 tool calls, of a tool that starts no task and of
+ * one that can in turn, are each asked and answered `text`.
+ */
 const turnOfToolCalls = (message: string, text: () => string): ReadonlyArray<SDKMessage> => {
   const messages = queryOf("tool-calls", "first");
   const init = messages.find((message) => message.type === "system" && message.subtype === "init");
@@ -528,9 +569,13 @@ const turnOfToolCalls = (message: string, text: () => string): ReadonlyArray<SDK
   ) {
     return assert.fail("The recording holds no Turn with a tool call.");
   }
-  const steps = Array.from({ length: 10 }, (): ReadonlyArray<SDKMessage> => {
+  const steps = Array.from({ length: 10 }, (_, step): ReadonlyArray<SDKMessage> => {
     const id = `toolu_${randomUUID()}`;
-    const call = { type: "tool_use" as const, id, name: "Write", input: { content: text() } };
+    const asked =
+      step % 2 === 0
+        ? { name: "Write", input: { content: text() } }
+        : { name: "Bash", input: { command: text() } };
+    const call = { type: "tool_use" as const, id, ...asked };
     return [
       { ...answer, message: { ...answer.message, id: `msg_${randomUUID()}`, content: [call] } },
       {
@@ -546,7 +591,7 @@ const turnOfToolCalls = (message: string, text: () => string): ReadonlyArray<SDK
 };
 
 describe("the memory of a Translation, which lasts as long as its Claude Code", () => {
-  it("stays the same over many Turns, whatever their tool calls were asked and answered", () => {
+  it("does not hold what the completed tool calls of many Turns were asked and answered", () => {
     let written = 0;
     const text = () => {
       written += 1;

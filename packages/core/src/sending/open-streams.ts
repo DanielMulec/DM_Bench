@@ -326,11 +326,15 @@ export const runStream = (
     const saveTurn = Effect.suspend(() => stream.turn.started.save);
     const saveWhileATurnRuns = Effect.forever(
       Effect.suspend(() => {
-        if (turnRuns(stream)) {
-          return Effect.andThen(Effect.sleep(textSaveInterval), saveTurn);
+        if (!turnRuns(stream)) {
+          stream.turnRunning.closeUnsafe();
+          return stream.turnRunning.await;
         }
-        stream.turnRunning.closeUnsafe();
-        return stream.turnRunning.await;
+        const { turn } = stream;
+        const saveIfItStillRuns = Effect.suspend(() =>
+          stream.turn === turn && turnRuns(stream) ? turn.started.save : Effect.void,
+        );
+        return Effect.andThen(Effect.sleep(textSaveInterval), saveIfItStillRuns);
       }),
     );
     const opened = () =>
