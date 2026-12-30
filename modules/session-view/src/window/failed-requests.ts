@@ -2,14 +2,14 @@ import type { SessionItem, SessionItemId, SettingsOfSession, Turn } from "@dm-be
 import { text } from "@dm-bench/core/texts";
 import { useState } from "react";
 
-import type { ConnectionFailure, NotAnswered, NotChanged, NotSent } from "../client.ts";
+import type { NotCarriedOut, NotAnswered, NotChanged, NotSent } from "../client.ts";
 
 /** A Client Request of the message box or of a request card that was not carried out, and why. */
 export type FailedRequest =
   | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
-  | { readonly _tag: "NotStopped"; readonly why: ConnectionFailure }
-  | { readonly _tag: "TaskNotStopped"; readonly why: ConnectionFailure }
+  | { readonly _tag: "NotStopped"; readonly why: NotCarriedOut }
+  | { readonly _tag: "TaskNotStopped"; readonly why: NotCarriedOut }
   | { readonly _tag: "NotChanged"; readonly why: NotChanged };
 
 const unreachableTexts = {
@@ -22,15 +22,26 @@ const unreachableTexts = {
 
 // A Turn whose mode is not known, as after a plan approved in a mode not taken, is not said to run
 // in a different one (#94).
+const notSentText = ({
+  detail,
+  reason,
+  turnModeUnknown,
+}: Extract<NotSent, { readonly _tag: "Refused" }>): string => {
+  if (reason === "itemIdTaken") {
+    return text("session.refused.itemIdTaken", { detail });
+  }
+  return reason === "permissionModeChanged" && turnModeUnknown
+    ? text("session.refused.permissionModeUnknown")
+    : text(`session.refused.${reason}`);
+};
+
 const refusalText = (failed: FailedRequest): string | undefined => {
   if (failed.why._tag !== "Refused") {
     return undefined;
   }
   switch (failed._tag) {
     case "NotSent":
-      return failed.why.reason === "permissionModeChanged" && failed.why.turnModeUnknown
-        ? text("session.refused.permissionModeUnknown")
-        : text(`session.refused.${failed.why.reason}`, { detail: failed.why.detail });
+      return notSentText(failed.why);
     case "NotAnswered":
       return text(`session.answerRefused.${failed.why.reason}`);
     case "NotChanged":

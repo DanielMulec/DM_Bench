@@ -11,7 +11,7 @@ export type {
 } from "./client/attached-images.ts";
 export { makeSessionAtoms, openTurnOf, turnRunning } from "./client/session-atoms.ts";
 export type {
-  ConnectionFailure,
+  NotCarriedOut,
   NotAnswered,
   NotChanged,
   NotSent,

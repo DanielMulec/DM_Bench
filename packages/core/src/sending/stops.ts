@@ -38,7 +38,9 @@ const handStops = (
         Effect.andThen(
           keep(),
           Effect.sync(() => {
-            const stream = state.streams.get(sessionId);
+            const stream = state.deletions.has(sessionId)
+              ? undefined
+              : state.streams.get(sessionId);
             for (const task of stream?.tasks.keys() ?? []) {
               if (
                 stream !== undefined &&

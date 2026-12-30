@@ -7,7 +7,6 @@ import { writeTitle } from "./naming.ts";
 import { refuseRename } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
-/** Renames the Session as `Sending.rename` promises. */
 export const renameSession = (state: SendingState, asked: Rename) =>
   state.receipts.once(renameRequest(asked), (keep) =>
     Effect.uninterruptible(
@@ -22,7 +21,6 @@ export const renameSession = (state: SendingState, asked: Rename) =>
     ),
   );
 
-/** Keeps that the user sees the Session as `Sending.seen` promises. */
 export const tellSeen = (state: SendingState, asked: Seen) =>
   state.receipts.once(seenRequest(asked), (keep) =>
     Effect.suspend(() =>

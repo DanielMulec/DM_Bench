@@ -29,11 +29,12 @@ import type {
   TurnStart,
 } from "../harness-contract.ts";
 import { startHost } from "../host.ts";
-import type { RunningHost } from "../host.ts";
+import type { HostModule, HostOptions, RunningHost } from "../host.ts";
 import {
   Allow,
   AnswerText,
   BackgroundTask,
+  Deny,
   HarnessOption,
   HarnessRequest,
   modelOption,
@@ -83,9 +84,6 @@ export const presentsAPlan = "Present a plan.";
 export const presentsAPlanTakenLate = "Present a plan, its mode taken late.";
 
 export const conversation = "the-conversation";
-
-/** What `killable-host.ts` prints once a stream is asked whether it takes the next Turn. */
-export const streamAsked = "asked";
 
 const ended = (reason: TurnEndReason): HarnessReport => ({
   _tag: "TurnEnded",
@@ -276,6 +274,8 @@ type Controlled =
   | "takesAskForApproval"
   | "asks"
   | "offersNoAllowForSession"
+  | "closesTheTask"
+  | "recordsADenial"
   | "stopEnds";
 
 const stepControlled = (happened: Controlled): Step => {
@@ -284,6 +284,10 @@ const stepControlled = (happened: Controlled): Step => {
       return { reports: [permissionRequest(null)], ends: false };
     case "offersNoAllowForSession":
       return { reports: [permissionRequest(null, turnRequestId, false)], ends: false };
+    case "closesTheTask":
+      return { reports: [backgroundTask("completed")], ends: false };
+    case "recordsADenial":
+      return { reports: [permissionRequest(new Deny({ words: null }))], ends: false };
     case "stopEnds":
       return { reports: [ended("interrupted")], ends: false };
     case "startsATurn":
@@ -332,6 +336,7 @@ export const warmAdapterFixture = (
     open: 0,
     mostOpen: 0,
     inputs: new Array<string>(),
+    takenByTheHost: new Array<string>(),
     asked: new Array<TurnSettings>(),
     startTurns: new Array<Extract<StreamInput, { readonly _tag: "StartTurn" }>>(),
   };
@@ -339,6 +344,11 @@ export const warmAdapterFixture = (
   const gate = Deferred.makeUnsafe<void>();
   const control = Effect.runSync(Queue.unbounded<Controlled>());
   let stopHeld = false;
+  let closesNothing = false;
+  const reporting = ({ reports }: Step) =>
+    Stream.fromIterable(reports).pipe(
+      Stream.tap((report) => Effect.sync(() => seen.takenByTheHost.push(report._tag))),
+    );
   const controlled = Stream.fromQueue(control).pipe(Stream.map(stepControlled));
   const afterTheStart = (input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
@@ -361,7 +371,7 @@ export const warmAdapterFixture = (
       case "StopTurn":
         return Effect.succeed(stopStep(stopHeld, starts.at(-1)?.message.text === holdsAndWorksOn));
       case "AnswerRequest":
-        return Effect.succeed(answeredStep(input));
+        return Effect.succeed(closesNothing ? { reports: [], ends: false } : answeredStep(input));
       default:
         return Effect.succeed({ reports: [], ends: false });
     }
@@ -386,7 +396,7 @@ export const warmAdapterFixture = (
         return Stream.make(stepOf(start.message)).pipe(
           Stream.concat(Stream.merge(steps, controlled)),
           Stream.takeUntil((step) => step.ends),
-          Stream.flatMap((step) => Stream.fromIterable(step.reports)),
+          Stream.flatMap(reporting),
         );
     }
   };
@@ -426,6 +436,9 @@ export const warmAdapterFixture = (
     holdTheStop: () => {
       stopHeld = true;
     },
+    takeAnswersClosingNothing: () => {
+      closesNothing = true;
+    },
     openTheGate: Deferred.succeed(gate, undefined),
     module: {
       id: "warm",
@@ -451,10 +464,20 @@ export const throwawayDataFolder = Effect.acquireRelease(
   (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
 );
 
-const hostAt = (fixture: WarmAdapterFixture, dataFolder: string) =>
-  startHost({ dataFolder, port: 0, access, modules: [fixture.module] });
+const hostAt = (
+  fixture: { readonly module: HostModule },
+  dataFolder: string,
+  migrations?: HostOptions["migrations"],
+) =>
+  startHost({
+    dataFolder,
+    port: 0,
+    access,
+    modules: [fixture.module],
+    ...(migrations === undefined ? null : { migrations }),
+  });
 
-export const hostWith = (fixture: WarmAdapterFixture) =>
+export const hostWith = (fixture: { readonly module: HostModule }) =>
   Effect.flatMap(throwawayDataFolder, (dataFolder) => hostAt(fixture, dataFolder));
 
 export const connect = (host: RunningHost) =>
@@ -534,13 +557,14 @@ export const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.en
 
 /** A Host closed by the test, or at the test's end, moving the clock while it stops. */
 export const hostOfItsOwn = Effect.fnUntraced(function* (
-  fixture: WarmAdapterFixture,
+  fixture: { readonly module: HostModule },
   dataFolder?: string,
+  migrations?: HostOptions["migrations"],
 ) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => stopHostMovingClock(run));
   const host = yield* (
-    dataFolder === undefined ? hostWith(fixture) : hostAt(fixture, dataFolder)
+    dataFolder === undefined ? hostWith(fixture) : hostAt(fixture, dataFolder, migrations)
   ).pipe(Scope.provide(run));
   const client = yield* connect(host);
   return { host, client, run, stopHost: stopHostMovingClock(run) };

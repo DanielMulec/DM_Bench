@@ -90,12 +90,14 @@ export class Sending extends Context.Service<
     readonly stop: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
      * Hands the Harness the stop of one open Background Task of the Session, once; the running
-     * Turn and the other tasks go on. When the task is not open, it does nothing.
+     * Turn and the other tasks go on. When the task is not open, or the Session is being deleted,
+     * it does nothing.
      */
     readonly stopTask: (asked: SessionItemRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
      * Hands the Harness the stop of each open Background Task of the Session, one after another,
-     * in the order they started, each once; the running Turn goes on.
+     * in the order they started, each once; the running Turn goes on. While the Session is being
+     * deleted, it does nothing.
      */
     readonly stopAllTasks: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused | RequestIdUsed>;
@@ -116,8 +118,8 @@ export class Sending extends Context.Service<
     /** Keeps that the user sees the Session as `Projects.seen` does. */
     readonly seen: (asked: Seen) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
     /**
-     * Deletes the Session: from its start, its messages, answers, changes, renames and tellings that
-     * it was seen are refused as of a Session the Host does not have; once its Turn, stream, title call and name write end or reach the Host's limit, it is removed, then
+     * Deletes the Session, which takes nothing more from then on, as one the Host does not have; once
+     * its Turn, stream, title call and name write end or reach the Host's limit, it is removed, then
      * its Snapshot refs and the files only it names where it can. The Host's stop alone cuts it.
      */
     readonly delete: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
@@ -347,9 +349,6 @@ export class Sending extends Context.Service<
         message: Message,
         request: ReturnType<typeof messageRequest>,
       ) {
-        if (Option.isSome(yield* receipts.answered(request))) {
-          return;
-        }
         const read = yield* Effect.result(
           Option.match(slot, {
             onNone: () => Effect.succeed([]),
@@ -394,9 +393,12 @@ export class Sending extends Context.Service<
       const sendUnder = (id: ClientRequestId, message: Message) => {
         const request = messageRequest(id, message);
         return Effect.acquireUseRelease(
-          receipts.holdId(request),
-          () => afterTheMessagesBefore(message.sessionId, take(message, request)),
-          (release) => Effect.sync(release),
+          receipts.once(request, (_keep, holdId) => Effect.sync(holdId)),
+          (held) =>
+            held === undefined
+              ? Effect.void
+              : afterTheMessagesBefore(message.sessionId, take(message, request)),
+          (held) => Effect.sync(() => held?.()),
         ).pipe(Effect.catchTag("RequestIdUsed", (used) => refuse("itemIdTaken", used.message)));
       };
 

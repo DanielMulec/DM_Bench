@@ -1,5 +1,6 @@
 import { Effect, Fiber, FiberSet, Option } from "effect";
 
+import type { HoldId } from "../receipts.ts";
 import type { ImageId, SessionId } from "../shapes.ts";
 import { deleteRequest } from "./client-requests.ts";
 import type { SessionRequest } from "./client-requests.ts";
@@ -62,12 +63,13 @@ const removeWhatTheDeletedSessionLeftOutsideItsRecords = (
     state.images.removeUnnamed(files),
   );
 
-const beginDelete = (state: SendingState, sessionId: SessionId) =>
+const beginDelete = (state: SendingState, sessionId: SessionId, holdId: HoldId) =>
   state.taking.withPermit(
     Effect.uninterruptible(
       Effect.gen(function* () {
         const onItsWay = state.deletions.get(sessionId);
         if (onItsWay !== undefined) {
+          onItsWay.addObserver(holdId());
           return Option.some(onItsWay);
         }
         const found = yield* state.projects.session(sessionId);
@@ -87,27 +89,11 @@ const beginDelete = (state: SendingState, sessionId: SessionId) =>
             naming: state.namings.get(sessionId),
           }),
         );
+        removal.addObserver(holdId());
         keepWhileRunning(state.deletions, sessionId, removal);
         return Option.some(removal);
       }),
     ),
-  );
-
-const beginUnderItsId = (state: SendingState, asked: SessionRequest) =>
-  Effect.uninterruptible(
-    Effect.gen(function* () {
-      const request = deleteRequest(asked);
-      const release = yield* state.receipts.holdId(request);
-      const removal = yield* state.receipts
-        .once(request, () => beginDelete(state, asked.sessionId))
-        .pipe(Effect.onError(() => Effect.sync(release)));
-      if (Option.isSome(removal)) {
-        removal.value.addObserver(release);
-      } else {
-        release();
-      }
-      return removal;
-    }),
   );
 
 /**
@@ -116,6 +102,8 @@ const beginUnderItsId = (state: SendingState, asked: SessionRequest) =>
  */
 export const deleteSession = (state: SendingState, asked: SessionRequest) =>
   Effect.flatMap(
-    beginUnderItsId(state, asked),
+    state.receipts.once(deleteRequest(asked), (_keep, holdId) =>
+      beginDelete(state, asked.sessionId, holdId),
+    ),
     Option.match({ onNone: () => Effect.void, onSome: Fiber.join }),
   );

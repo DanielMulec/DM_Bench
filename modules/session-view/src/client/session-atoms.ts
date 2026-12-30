@@ -19,7 +19,7 @@ import type { AttachedImage } from "./attached-images.ts";
 import type { PendingMessage } from "./shown-session.ts";
 
 /** Why a Client Request came to nothing, whatever it asked, in the words it was reported in. */
-export type ConnectionFailure =
+export type NotCarriedOut =
   | { readonly _tag: "AccessRefused" | "RequestIdUsed"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
@@ -36,15 +36,15 @@ export type NotSent =
       readonly turnModeUnknown: boolean;
       readonly refusedFor: RefusedFor | undefined;
     }
-  | ConnectionFailure;
+  | NotCarriedOut;
 
 export type NotAnswered =
   | { readonly _tag: "Refused"; readonly reason: AnswerRefusal }
-  | ConnectionFailure;
+  | NotCarriedOut;
 
 export type NotChanged =
   | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
-  | ConnectionFailure;
+  | NotCarriedOut;
 
 /** Where the diff panel is opened: at a Turn, with that file first, or null for every file. */
 export interface PanelOpening {
@@ -80,13 +80,13 @@ export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
-/** How a Client Request of any kind fails, whatever it asked. */
-interface FailureOfAnyRequest {
+/** The failures every kind of Client Request shares, beside its own refusals. */
+interface SharedRequestFailure {
   readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
   readonly message: string;
 }
 
-const connectionFailureOf = (failure: FailureOfAnyRequest): ConnectionFailure => ({
+const notCarriedOutOf = (failure: SharedRequestFailure): NotCarriedOut => ({
   _tag: failure._tag === "RpcClientError" ? "NotReached" : failure._tag,
   detail: failure.message,
 });
@@ -101,7 +101,7 @@ const notSentOf =
           readonly message: string;
           readonly refusedFor?: RefusedFor;
         }
-      | FailureOfAnyRequest,
+      | SharedRequestFailure,
   ): NotSent =>
     failure._tag === "SendRefused"
       ? {
@@ -111,23 +111,25 @@ const notSentOf =
           turnModeUnknown: openTurn()?.permissionMode === null,
           refusedFor: failure.refusedFor,
         }
-      : connectionFailureOf(failure);
+      : notCarriedOutOf(failure);
 
 const notAnsweredOf = (
-  failure: { readonly _tag: "AnswerRefused"; readonly reason: AnswerRefusal } | FailureOfAnyRequest,
+  failure:
+    | { readonly _tag: "AnswerRefused"; readonly reason: AnswerRefusal }
+    | SharedRequestFailure,
 ): NotAnswered =>
   failure._tag === "AnswerRefused"
     ? { _tag: "Refused", reason: failure.reason }
-    : connectionFailureOf(failure);
+    : notCarriedOutOf(failure);
 
 const notChangedOf = (
   failure:
     | { readonly _tag: "SettingsRefused"; readonly reason: SettingsRefusal }
-    | FailureOfAnyRequest,
+    | SharedRequestFailure,
 ): NotChanged =>
   failure._tag === "SettingsRefused"
     ? { _tag: "Refused", reason: failure.reason }
-    : connectionFailureOf(failure);
+    : notCarriedOutOf(failure);
 
 const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   const record = runtime.atom(
@@ -204,7 +206,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     runtime.fn(
       () =>
         Effect.flatMap(connection, ({ client }) =>
-          client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(connectionFailureOf)),
+          client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(notCarriedOutOf)),
         ),
       { concurrent: true },
     ),
@@ -238,7 +240,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
         whileStopping([task], get, (client) =>
           client
             .StopBackgroundTask({ sessionId: ref.sessionId, itemId: task })
-            .pipe(Effect.mapError(connectionFailureOf)),
+            .pipe(Effect.mapError(notCarriedOutOf)),
         ),
       { concurrent: true },
     ),
@@ -249,7 +251,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
         whileStopping(open, get, (client) =>
           client
             .StopAllBackgroundTasks({ sessionId: ref.sessionId })
-            .pipe(Effect.mapError(connectionFailureOf)),
+            .pipe(Effect.mapError(notCarriedOutOf)),
         ),
       { concurrent: true },
     ),

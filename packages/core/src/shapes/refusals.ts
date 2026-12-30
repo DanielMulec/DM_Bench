@@ -10,8 +10,9 @@ export class AccessRefused extends Schema.TaggedError<
 }) {}
 
 /**
- * A Client Request under an id that has a Receipt of another request: nothing was changed. A
- * message, whose id is its Session Item's, is refused as `itemIdTaken` instead.
+ * A Client Request under an id another request has: by its Receipt, or because it is still being
+ * carried out, as a waiting message or a delete is. Nothing was changed. A message, whose id is its
+ * Session Item's, is refused as `itemIdTaken` instead.
  */
 export class RequestIdUsed extends Schema.TaggedError<
   RequestIdUsed,

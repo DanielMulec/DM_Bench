@@ -1,4 +1,4 @@
-import { Effect, Option, Queue, Schema } from "effect";
+import { Data, Effect, Option, Queue, Schema } from "effect";
 
 import type { KeepReceipt } from "../receipts.ts";
 import { Deny, KeepPlanning, RequestAnswer, takesKindOf } from "../shapes.ts";
@@ -122,12 +122,38 @@ const approvesInAnotherMode = (
 
 const sameAnswer = Schema.toEquivalence(RequestAnswer);
 
-const answerHandedOrRecorded = (
-  item: SessionItem,
+const givenBefore = (
+  item: SessionItem | undefined,
   stream: StreamState | undefined,
-): RequestAnswer | null =>
-  stream?.answered.get(item.id) ??
-  (item.content._tag === "HarnessRequest" ? item.content.request.answer : null);
+): RequestAnswer | null => {
+  if (item?.content._tag !== "HarnessRequest") {
+    return null;
+  }
+  return item.closing === null
+    ? (stream?.answered.get(item.id) ?? null)
+    : item.content.request.answer;
+};
+
+class EqualToTheOneGiven extends Data.TaggedError("EqualToTheOneGiven") {}
+
+// An answer equal to the one given before is handed over no more, so the Turn keeps its mode: the
+// transaction that took it is undone (#100).
+const admittedWithoutItsMode = (
+  state: SendingState,
+  stream: StreamState,
+  admitted: Effect.Effect<Option.Option<StreamState>, AnswerRefused>,
+) =>
+  stream.turn.started
+    .runsIn(
+      null,
+      Effect.flatMap(admitted, (waiting) =>
+        Option.isSome(waiting) ? Effect.void : new EqualToTheOneGiven(),
+      ),
+    )
+    .pipe(
+      Effect.as(Option.some(stream)),
+      Effect.catchTag("EqualToTheOneGiven", () => state.records.inOneStep(admitted)),
+    );
 
 const handAnswer = Effect.fnUntraced(function* (
   state: SendingState,
@@ -141,30 +167,35 @@ const handAnswer = Effect.fnUntraced(function* (
     return yield* refuseAnswer("sessionNotFound", "The Host has no such Session.");
   }
   const stream = state.streams.get(sessionId);
-  const before = Option.flatMapNullishOr(yield* state.records.item(sessionId, itemId), (item) =>
-    answerHandedOrRecorded(item, stream),
-  );
-  if (Option.isSome(before) && sameAnswer(before.value, answer)) {
-    return yield* keep();
-  }
   const { permissionMode } = setTo.value.settings;
-  const admitted = state.records.item(sessionId, itemId).pipe(
-    Effect.flatMap((item) => waitingStream(Option.getOrUndefined(item), stream, answer)),
-    Effect.tap(keep()),
-  );
+  const admitted: Effect.Effect<Option.Option<StreamState>, AnswerRefused> = state.records
+    .item(sessionId, itemId)
+    .pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.flatMap((item) => {
+        const given = givenBefore(item, stream);
+        return given !== null && sameAnswer(given, answer)
+          ? Effect.succeedNone
+          : Effect.asSome(waitingStream(item, stream, answer));
+      }),
+      Effect.tap(keep()),
+    );
+  const losesItsMode =
+    stream !== undefined && approvesInAnotherMode(answer, permissionMode, stream);
   // An answer taken reaches the Harness, also when its Client goes away meanwhile (#94).
   yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const losesItsMode =
-        stream !== undefined && approvesInAnotherMode(answer, permissionMode, stream);
       const waiting = yield* losesItsMode
-        ? Effect.as(stream.turn.started.runsIn(null, Effect.asVoid(admitted)), stream)
+        ? admittedWithoutItsMode(state, stream, admitted)
         : state.records.inOneStep(admitted);
-      waiting.answered.set(itemId, answer);
-      if (losesItsMode) {
-        waiting.turn.pendingModeRequest = itemId;
+      if (Option.isNone(waiting)) {
+        return;
       }
-      yield* Queue.offer(waiting.inputs, {
+      waiting.value.answered.set(itemId, answer);
+      if (losesItsMode) {
+        waiting.value.turn.pendingModeRequest = itemId;
+      }
+      yield* Queue.offer(waiting.value.inputs, {
         _tag: "AnswerRequest",
         request: itemId,
         answer,

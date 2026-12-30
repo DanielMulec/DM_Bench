@@ -1,50 +1,54 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
-import { randomUUID } from "node:crypto";
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
+import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import { BenchSettingsStore } from "../bench-settings.ts";
+import type { HostClient } from "../client/connection.ts";
 import { Database } from "../database/database.ts";
+import type { Migration } from "../database/database.ts";
 import { HarnessSlot } from "../harness-slot.ts";
 import type { HarnessAdapter } from "../harness-contract.ts";
 import { coreMigrations, databaseFileName } from "../host.ts";
+import type { HostModule } from "../host.ts";
 import { Projects } from "../projects.ts";
 import { Receipts } from "../receipts.ts";
 import { Sending } from "../sending.ts";
 import { SessionRecords } from "../session-records.ts";
-import type { Changes } from "../session-records/changes.ts";
 import { Settings } from "../settings.ts";
-import { Allow, AllowForSession, Approve, ClientRequestId, SessionItemId } from "../shapes.ts";
-import type { SessionId, SessionItem, SettingsOfSession } from "../shapes.ts";
+import { Allow, AllowForSession, Approve, ClientRequestId, Deny } from "../shapes.ts";
+import type { SessionId, SessionItem, SessionItemId, SettingsOfSession } from "../shapes.ts";
 import { Snapshots } from "../snapshots.ts";
 import { StoredImages } from "../stored-images.ts";
 import {
+  inDatabase,
+  newMessageId,
+  newRequestId,
+  onItsWay,
+  refusalOf,
+} from "../test-support/client-requests.ts";
+import {
   asksInItsTurn,
+  asksInTheBackground,
   hostOfItsOwn,
+  newSession,
   planRequestId,
   presentsAPlan,
+  requestId as backgroundRequestId,
+  send,
   throwawayDataFolder,
   turnRequestId,
+  untilEnded,
+  untilSeen,
   warmAdapterFixture,
   wholeOf,
 } from "../test-support/warm-streams.ts";
-
-/** What stands in front of a service of the Host's in one test. */
-interface InFront {
-  readonly records?: (real: SessionRecords["Service"]) => SessionRecords["Service"];
-  readonly settings?: (real: Settings["Service"]) => Settings["Service"];
-}
-
-const same = <A>(real: A) => real;
+import { deleteRequest, messageRequest } from "./client-requests.ts";
 
 /** Sending as the Host builds it, with no connection before it, until `stop` stops it as the Host does. */
-const liveSending = Effect.fnUntraced(function* (
-  adapter: HarnessAdapter,
-  dataFolder: string,
-  { records = same, settings = same }: InFront = {},
-) {
+const liveSending = Effect.fnUntraced(function* (adapter: HarnessAdapter, dataFolder: string) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(run, Exit.void));
   const services = yield* Layer.build(
@@ -52,14 +56,8 @@ const liveSending = Effect.fnUntraced(function* (
       Layer.provideMerge(BenchSettingsStore.layer),
       Layer.provideMerge(Snapshots.layer(dataFolder)),
       Layer.provideMerge(StoredImages.layer(dataFolder)),
-      Layer.provideMerge(
-        Layer.effect(Settings, Effect.map(Settings, settings)).pipe(Layer.provide(Settings.layer)),
-      ),
-      Layer.provideMerge(
-        Layer.effect(SessionRecords, Effect.map(SessionRecords, records)).pipe(
-          Layer.provide(SessionRecords.layer),
-        ),
-      ),
+      Layer.provideMerge(Settings.layer),
+      Layer.provideMerge(SessionRecords.layer),
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(Receipts.layer),
       Layer.provide([
@@ -72,23 +70,13 @@ const liveSending = Effect.fnUntraced(function* (
   return { services, stop: Scope.close(run, Exit.void) };
 });
 
-const newRequestId = () => ClientRequestId.make(randomUUID());
-const newMessageId = () => SessionItemId.make(randomUUID());
-
-const refusalOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>) => {
-  const failure = Exit.isFailure(exit)
-    ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
-    : undefined;
-  return failure !== undefined && "reason" in failure ? failure.reason : failure?._tag;
-};
-
 const startedSession = Effect.gen(function* () {
   const projects = yield* Projects;
   const project = yield* projects.forFolder(newRequestId(), "/Users/someone/code/app");
   return (yield* projects.startSession(newRequestId(), project.id)).id;
 });
 
-const until = Effect.fnUntraced(function* (done: Effect.Effect<boolean>) {
+const until = Effect.fnUntraced(function* <E>(done: Effect.Effect<boolean, E>) {
   for (let asked = 0; asked < 10_000; asked += 1) {
     if (yield* done) {
       return;
@@ -98,31 +86,95 @@ const until = Effect.fnUntraced(function* (done: Effect.Effect<boolean>) {
   return assert.fail("What was waited for did not happen.");
 });
 
+const isOpen = ({ closing }: SessionItem) => closing === null;
+
+const itemAt = (client: HostClient, sessionId: SessionId, id: SessionItemId) =>
+  Effect.map(wholeOf(client, sessionId), ({ items }) => items.find((item) => item.id === id));
+
 const untilItem = (
-  records: SessionRecords["Service"],
+  client: HostClient,
   sessionId: SessionId,
   id: SessionItemId,
   is: (item: SessionItem) => boolean,
-) => until(Effect.map(records.item(sessionId, id), Option.exists(is)));
+) => until(Effect.map(itemAt(client, sessionId, id), (item) => item !== undefined && is(item)));
 
-const isOpen = ({ closing }: SessionItem) => closing === null;
-
-const offersAllowForSession = ({ content }: Pick<SessionItem, "content">) =>
-  content._tag === "HarnessRequest" &&
-  content.request._tag === "Permission" &&
-  content.request.offersAllowForSession;
-
-const receiptsIn = (dataFolder: string) => {
-  const db = new DatabaseSync(join(dataFolder, databaseFileName));
-  try {
-    return db
+const receiptsIn = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) =>
+    db
       .prepare("SELECT request_id, outcome FROM receipts")
       .all()
-      .map((row) => [row["request_id"], row["outcome"]]);
-  } finally {
-    db.close();
-  }
+      .map((row) => [row["request_id"], row["outcome"]]),
+  );
+
+const isClosedInTheDatabase = (dataFolder: string, id: SessionItemId) =>
+  inDatabase(
+    dataFolder,
+    (db) => db.prepare("SELECT closing FROM session_items WHERE id = ?").get(id)?.["closing"],
+  ) !== null;
+
+/**
+ * A Host's one connection to its database, which a test holds: what the Host asks of the database
+ * meanwhile waits, and goes ahead in the order it was asked. A Host started with `migrations` hands
+ * its connection over by the last of them.
+ */
+const heldDatabase = () => {
+  const handedOver = Deferred.makeUnsafe<SqlClient.SqlClient>();
+  const migrations: ReadonlyArray<Migration> = [
+    ...coreMigrations,
+    {
+      id: coreMigrations.length + 1,
+      name: "a test takes the connection",
+      up: Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.asVoid(Deferred.succeed(handedOver, sql)),
+      ),
+    },
+  ];
+  const hold = Effect.gen(function* () {
+    const sql = yield* Deferred.await(handedOver);
+    const [held, over] = [yield* Deferred.make<void>(), yield* Deferred.make<string>()];
+    const holding = yield* Effect.forkScoped(
+      sql.withTransaction(
+        Deferred.succeed(held, undefined).pipe(
+          Effect.andThen(Deferred.await(over)),
+          Effect.flatMap((last) => sql.unsafe(last)),
+        ),
+      ),
+      { startImmediately: true },
+    );
+    return {
+      held: Deferred.await(held),
+      letGoAfter: (last: string) =>
+        Effect.andThen(Deferred.succeed(over, last), Fiber.join(holding)),
+    };
+  });
+  return {
+    migrations,
+    /** Holds the connection from now until `letGo`; `letOneThrough` lets the first that waits go. */
+    hold: Effect.gen(function* () {
+      let current = yield* hold;
+      yield* current.held;
+      return {
+        letGo: Effect.suspend(() => current.letGoAfter("SELECT 1")),
+        /** Lets go once the test has made a last change itself, which no other can cross. */
+        letGoAfter: (last: string) => Effect.suspend(() => current.letGoAfter(last)),
+        letOneThrough: Effect.gen(function* () {
+          const before = current;
+          current = yield* hold;
+          yield* before.letGoAfter("SELECT 1");
+          yield* current.held;
+        }),
+      };
+    }),
+  };
 };
+
+/** A Host whose database the test can hold, with a Client of it. */
+const hostWithItsDatabase = Effect.fnUntraced(function* (fixture: { readonly module: HostModule }) {
+  const dataFolder = yield* throwawayDataFolder;
+  const database = heldDatabase();
+  const { client } = yield* hostOfItsOwn(fixture, dataFolder, database.migrations);
+  return { client, database, dataFolder };
+});
 
 describe("a request taken by the Host", () => {
   // The Host's stop closes its connections before this, so a Client is not told the refusal.
@@ -139,7 +191,7 @@ describe("a request taken by the Host", () => {
         };
       }).pipe(Effect.provideContext(services));
       yield* sending.send({ sessionId, itemId: newMessageId(), text: presentsAPlan });
-      yield* untilItem(records, sessionId, planRequestId, isOpen);
+      yield* until(Effect.map(records.item(sessionId, planRequestId), Option.exists(isOpen)));
       fixture.holdTheStop();
       const message = { sessionId, itemId: newMessageId(), text: "Hello." };
       const approve = {
@@ -174,59 +226,31 @@ describe("a request taken by the Host", () => {
     }),
   );
 
-  it.effect("as an answer the Harness Request offers no more as it is admitted is refused", () =>
+  it.effect("as an answer whose offer is being withdrawn is refused, as it is admitted after", () =>
     Effect.gen(function* () {
-      const dataFolder = yield* throwawayDataFolder;
       const fixture = warmAdapterFixture();
-      const [withdrawing, answerArrived] = [
-        yield* Deferred.make<void>(),
-        yield* Deferred.make<void>(),
-      ];
-      const withdraws = ({ items = [] }: Changes) =>
-        items.some((item) => item.id === turnRequestId && !offersAllowForSession(item));
-      const { services } = yield* liveSending(fixture.module.harnessAdapter(), dataFolder, {
-        // The save of what the Harness offers now is under way as the answer is checked, and is done
-        // before the answer is admitted.
-        records: (real) => ({
-          ...real,
-          save: (session, changes, keep) =>
-            withdraws(changes)
-              ? Deferred.succeed(withdrawing, undefined).pipe(
-                  Effect.andThen(Deferred.await(answerArrived)),
-                  Effect.andThen(real.save(session, changes, keep)),
-                )
-              : real.save(session, changes, keep),
-          inOneStep: <A, E>(step: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-            Deferred.succeed(answerArrived, undefined).pipe(
-              Effect.andThen(
-                untilItem(real, sessionId, turnRequestId, (item) => !offersAllowForSession(item)),
-              ),
-              Effect.andThen(real.inOneStep(step)),
-            ),
-        }),
-      });
-      const { records, sending } = yield* Effect.gen(function* () {
-        return { records: yield* SessionRecords, sending: yield* Sending };
-      }).pipe(Effect.provideContext(services));
-      const sessionId: SessionId = yield* startedSession.pipe(Effect.provideContext(services));
-      yield* sending.send({ sessionId, itemId: newMessageId(), text: asksInItsTurn });
-      yield* untilItem(records, sessionId, turnRequestId, isOpen);
-      const answer = { sessionId, itemId: turnRequestId };
+      const { client, database, dataFolder } = yield* hostWithItsDatabase(fixture);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, asksInItsTurn);
+      yield* untilItem(client, sessionId, turnRequestId, isOpen);
       const [forSession, once] = [newRequestId(), newRequestId()];
+      const answer = { sessionId, itemId: turnRequestId };
+      const takenBefore = fixture.seen.takenByTheHost.length;
+
+      const holding = yield* database.hold;
       yield* Queue.offer(fixture.control, "offersNoAllowForSession");
-      yield* Deferred.await(withdrawing);
-      const offeredAsItArrived = Option.exists(
-        yield* records.item(sessionId, turnRequestId),
-        offersAllowForSession,
+      yield* until(Effect.sync(() => fixture.seen.takenByTheHost.length > takenBefore));
+      const refusing = yield* onItsWay(
+        client,
+        client.AnswerRequest({ ...answer, requestId: forSession, answer: new AllowForSession({}) }),
       );
+      const waiting = refusing.pollUnsafe() === undefined;
+      yield* holding.letGo;
+      const refused = yield* Fiber.join(refusing);
+      yield* client.AnswerRequest({ ...answer, requestId: once, answer: new Allow({}) });
+      yield* untilItem(client, sessionId, turnRequestId, ({ closing }) => closing !== null);
 
-      const refused = yield* Effect.exit(
-        sending.answer({ ...answer, requestId: forSession, answer: new AllowForSession({}) }),
-      );
-      yield* sending.answer({ ...answer, requestId: once, answer: new Allow({}) });
-      yield* untilItem(records, sessionId, turnRequestId, ({ closing }) => closing !== null);
-
-      assert.isTrue(offeredAsItArrived);
+      assert.isTrue(waiting);
       assert.strictEqual(refusalOf(refused), "answerNotOffered");
       assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest"]);
       assert.deepStrictEqual(receiptsIn(dataFolder).slice(-2), [
@@ -236,56 +260,134 @@ describe("a request taken by the Host", () => {
     }),
   );
 
+  it.effect(
+    "as an answer equal to the one handed over is compared with the one then recorded",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const { client, database, dataFolder } = yield* hostWithItsDatabase(fixture);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, asksInTheBackground);
+        yield* untilItem(client, sessionId, backgroundRequestId, isOpen);
+        fixture.takeAnswersClosingNothing();
+        const answer = { sessionId, itemId: backgroundRequestId };
+        yield* client.AnswerRequest({ ...answer, answer: new Allow({}) });
+        const takenBefore = fixture.seen.takenByTheHost.length;
+
+        const holding = yield* database.hold;
+        yield* Queue.offer(fixture.control, "recordsADenial");
+        yield* until(Effect.sync(() => fixture.seen.takenByTheHost.length > takenBefore));
+        const comparing = yield* onItsWay(
+          client,
+          client.AnswerRequest({ ...answer, answer: new Allow({}) }),
+        );
+        const closedAsItArrived = isClosedInTheDatabase(dataFolder, backgroundRequestId);
+        yield* holding.letGo;
+        const asHanded = yield* Fiber.join(comparing);
+        const asRecorded = yield* Effect.exit(
+          client.AnswerRequest({ ...answer, answer: new Deny({ words: null }) }),
+        );
+
+        assert.isFalse(closedAsItArrived);
+        assert.strictEqual(refusalOf(asHanded), "requestNotOpen");
+        assert.isTrue(Exit.isSuccess(asRecorded));
+        assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest"]);
+      }),
+  );
+
+  // However far the answer has come as the record of its Harness Request is closed with another.
+  for (const steps of [0, 1, 2, 3, 4, 5, 6, 7]) {
+    it.effect(
+      `as an answer accepted only for a request then open, closed at its step ${steps}`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = warmAdapterFixture();
+          const { client, database, dataFolder } = yield* hostWithItsDatabase(fixture);
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, asksInTheBackground);
+          yield* untilItem(client, sessionId, backgroundRequestId, isOpen);
+          fixture.takeAnswersClosingNothing();
+          const answer = { sessionId, itemId: backgroundRequestId, answer: new Allow({}) };
+          yield* client.AnswerRequest(answer);
+          inDatabase(dataFolder, (db) =>
+            db.exec(`CREATE TABLE kept_answers (outcome TEXT, closing TEXT);
+                   CREATE TRIGGER note_the_item AFTER INSERT ON receipts BEGIN
+                     INSERT INTO kept_answers SELECT NEW.outcome, closing FROM session_items
+                       WHERE id = '${backgroundRequestId}'; END`),
+          );
+
+          const holding = yield* database.hold;
+          const answering = yield* onItsWay(client, client.AnswerRequest(answer));
+          yield* Effect.forEach(Array.from({ length: steps }), () => holding.letOneThrough);
+          yield* holding.letGoAfter(`UPDATE session_items SET closing = 'completed',
+            content = json_set(content, '$.request.answer', json('{"_tag":"Deny","words":null}'))
+          WHERE id = '${backgroundRequestId}'`);
+          const answered = yield* Fiber.join(answering);
+          const kept = inDatabase(dataFolder, (db) =>
+            db
+              .prepare("SELECT outcome, closing FROM kept_answers")
+              .all()
+              .map((row) => [row["outcome"], row["closing"]]),
+          );
+
+          assert.deepStrictEqual(kept, [
+            Exit.isSuccess(answered) ? ["accepted", null] : ["refused", "completed"],
+          ]);
+          // Its first step looks for its Receipt, and by the last it is through.
+          if (steps === 0 || steps === 7) {
+            assert.strictEqual(refusalOf(answered), steps === 0 ? "requestNotOpen" : undefined);
+          }
+        }),
+    );
+  }
+
   it.effect("as a change of settings is checked and saved before the Harness's first answer", () =>
     Effect.gen(function* () {
-      const dataFolder = yield* throwawayDataFolder;
-      const fixture = warmAdapterFixture();
       const harnessAnswers = yield* Deferred.make<void>();
-      const adapter = {
+      const answered = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      const fixture = warmAdapterFixture();
+      const adapter: HarnessAdapter = {
         ...fixture.module.harnessAdapter(),
         askDeclarations: () =>
-          Effect.as(Deferred.await(harnessAnswers), {
-            slashCommands: [],
-            declare: () => ({ options: [], unsupportedModes: ["askForApproval" as const] }),
-          }),
-      };
-      const { services } = yield* liveSending(adapter, dataFolder, {
-        // The Harness's answer comes while the change is being checked, with time to be kept.
-        settings: (real) => ({
-          ...real,
-          change: (sessionId, next, keep) =>
-            real.change(
-              sessionId,
-              (current, now) =>
-                Deferred.succeed(harnessAnswers, undefined).pipe(
-                  Effect.andThen(Effect.repeat(Effect.yieldNow, { times: 100 })),
-                  Effect.andThen(next(current, now)),
-                ),
-              keep,
+          Effect.withFiber((asking) =>
+            Deferred.await(harnessAnswers).pipe(
+              Effect.andThen(Deferred.succeed(answered, asking)),
+              Effect.as({
+                slashCommands: [],
+                declare: () => ({ options: [], unsupportedModes: ["askForApproval" as const] }),
+              }),
             ),
-        }),
+          ),
+      };
+      const { client, database } = yield* hostWithItsDatabase({
+        module: { id: "warm", harnessAdapter: () => adapter },
       });
+      const sessionId = yield* newSession(client);
       const told = yield* Queue.unbounded<SettingsOfSession>();
-      const { sending, sessionId } = yield* Effect.gen(function* () {
-        const session = yield* startedSession;
-        yield* (yield* Settings).open(session).pipe(
-          Stream.runForEach((settings) => Queue.offer(told, settings)),
-          Effect.forkScoped,
-        );
-        return { sending: yield* Sending, sessionId: session };
-      }).pipe(Effect.provideContext(services));
+      yield* client.OpenSessionSettings({ sessionId }).pipe(
+        Stream.runForEach((settings) => Queue.offer(told, settings)),
+        Effect.forkScoped,
+      );
       const change = { sessionId, permissionMode: "askForApproval" } as const;
       const first = yield* Queue.take(told);
 
-      const taken = yield* Effect.exit(
-        sending.changeSettings({ ...change, requestId: newRequestId() }),
-      );
+      const holding = yield* database.hold;
+      const changing = yield* onItsWay(client, client.ChangeSessionSettings(change));
+      // Past the look for its Receipt, the change waits to read the settings, under their permit.
+      yield* holding.letOneThrough;
+      yield* Deferred.succeed(harnessAnswers, undefined);
+      // It needs no database, so where it is not through with the answer, it waits at that permit.
+      const installing = yield* Deferred.await(answered);
+      yield* onItsWay(client, Effect.void);
+      const [installed, changed] = [installing.pollUnsafe(), changing.pollUnsafe()];
+      yield* holding.letGo;
+      const taken = yield* Fiber.join(changing);
       const saved = yield* Queue.take(told);
       const declared = yield* Queue.take(told);
-      const later = yield* Effect.exit(
-        sending.changeSettings({ ...change, requestId: newRequestId() }),
-      );
+      const later = yield* Effect.exit(client.ChangeSessionSettings(change));
 
+      assert.isUndefined(installed);
+      assert.isUndefined(changed);
       assert.isTrue(Exit.isSuccess(taken));
       assert.deepStrictEqual(
         [first, saved, declared].map((now) => [
@@ -300,6 +402,126 @@ describe("a request taken by the Host", () => {
         ],
       );
       assert.strictEqual(refusalOf(later), "notDeclared");
+    }),
+  );
+});
+
+describe("one id asked for by two requests", () => {
+  it.effect("is looked up and held in one turn, which another request under it waits for", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { services } = yield* liveSending(
+        warmAdapterFixture().module.harnessAdapter(),
+        dataFolder,
+      );
+      const { receipts, sessionId } = yield* Effect.gen(function* () {
+        return { receipts: yield* Receipts, sessionId: yield* startedSession };
+      }).pipe(Effect.provideContext(services));
+      const requestId = newRequestId();
+      const message = { sessionId, itemId: newMessageId(), text: "Hello." };
+      const [begun, holds] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+
+      const deleting = yield* Effect.forkChild(
+        receipts.once(deleteRequest({ requestId, sessionId }), (_keep, holdId) =>
+          Deferred.succeed(begun, undefined).pipe(
+            Effect.andThen(Deferred.await(holds)),
+            Effect.andThen(Effect.sync(holdId)),
+          ),
+        ),
+      );
+      yield* Deferred.await(begun);
+      const sending = yield* Effect.forkChild(
+        Effect.exit(
+          receipts.once(messageRequest(requestId, message), (_keep, holdId) => Effect.sync(holdId)),
+        ),
+        { startImmediately: true },
+      );
+      const sentMeanwhile = sending.pollUnsafe();
+      yield* Deferred.succeed(holds, undefined);
+      const release = yield* Fiber.join(deleting);
+      const sent = yield* Fiber.join(sending);
+      release();
+      const sentAfter = yield* Effect.exit(
+        receipts.once(messageRequest(requestId, message), () => Effect.void),
+      );
+
+      assert.isUndefined(sentMeanwhile);
+      assert.strictEqual(refusalOf(sent), "RequestIdUsed");
+      assert.isTrue(Exit.isSuccess(sentAfter));
+    }),
+  );
+
+  for (const first of ["message", "delete"] as const) {
+    it.effect(`goes to one of them where they arrive together, the ${first} first`, () =>
+      Effect.gen(function* () {
+        const answers = yield* Queue.unbounded<boolean>();
+        const fixture = warmAdapterFixture("1 second", () => Queue.take(answers));
+        const { client } = yield* hostOfItsOwn(fixture);
+        const sessionId = yield* newSession(client);
+        const deleted = yield* newSession(client);
+        for (const each of [sessionId, deleted]) {
+          yield* send(client, each, "Hello.");
+          yield* untilEnded(client, each, 1);
+        }
+        const itemId = newMessageId();
+        const message = client.SendMessage({ sessionId, itemId, text: "Hello again." });
+        const deletion = client.DeleteSession({
+          requestId: ClientRequestId.make(itemId),
+          sessionId: deleted,
+        });
+        const refusals = yield* Queue.unbounded<unknown>();
+        const asks = [message, deletion].map((ask) =>
+          Effect.flatMap(Effect.exit<void, { readonly _tag: string }, never>(ask), (exit) =>
+            Queue.offer(refusals, refusalOf(exit)),
+          ),
+        );
+
+        const both = yield* Effect.forkChild(
+          Effect.all(first === "message" ? asks : asks.toReversed(), { concurrency: "unbounded" }),
+        );
+        const refused = yield* Queue.take(refusals);
+        yield* untilSeen(client, () => fixture.seen.asked.length + fixture.seen.ending === 1);
+        const taken = [fixture.seen.asked.length, fixture.seen.ending];
+        yield* Queue.offer(answers, true);
+        yield* TestClock.adjust("2 seconds");
+        const carriedOut = yield* Queue.take(refusals);
+        yield* Fiber.join(both);
+
+        assert.strictEqual(refused, taken[0] === 1 ? "RequestIdUsed" : "itemIdTaken");
+        assert.isUndefined(carriedOut);
+        assert.deepStrictEqual(
+          taken.toSorted((a, b) => a - b),
+          [0, 1],
+        );
+      }),
+    );
+  }
+
+  it.effect("answers a saved message as saved, also while a delete asks under its id", () =>
+    Effect.gen(function* () {
+      const { client, database } = yield* hostWithItsDatabase(warmAdapterFixture());
+      const sessionId = yield* newSession(client);
+      const other = yield* newSession(client);
+      const itemId = yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+
+      const holding = yield* database.hold;
+      const deleting = yield* onItsWay(
+        client,
+        client.DeleteSession({ requestId: ClientRequestId.make(itemId), sessionId: other }),
+      );
+      const sending = yield* onItsWay(
+        client,
+        client.SendMessage({ sessionId, itemId, text: "Hello." }),
+      );
+      const waiting = [deleting, sending].every((asked) => asked.pollUnsafe() === undefined);
+      yield* holding.letGo;
+      const [deleted, sent] = [yield* Fiber.join(deleting), yield* Fiber.join(sending)];
+
+      assert.isTrue(waiting);
+      assert.strictEqual(refusalOf(deleted), "RequestIdUsed");
+      assert.isTrue(Exit.isSuccess(sent));
+      assert.strictEqual((yield* wholeOf(client, other)).items.length, 0);
     }),
   );
 });

@@ -7,7 +7,7 @@
 import { connectToHost, shellChannelName } from "@dm-bench/core/client";
 import type { HostClient, ShellChannel, SystemNotification } from "@dm-bench/core/client";
 import { text } from "@dm-bench/core/texts";
-import { Allow, SessionId, SessionItemId } from "@dm-bench/core/shapes";
+import { Allow, ClientRequestId, SessionId, SessionItemId } from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionItem, Turn } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { DateTime, Effect, Redacted, Stream } from "effect";
@@ -375,6 +375,12 @@ const expectIdsOfTheirOwn = (sent: ReadonlyArray<RequestSent>) => {
   expect(new Set(distinct.values()).size).toBe(distinct.size);
 };
 
+const settingsChangesSent = () =>
+  shell.requestIds.filter(({ name }) => name === "ChangeSessionSettings");
+
+const askedWithoutItsId = (request: RequestSent | undefined) =>
+  request?.asked.replace(request.id, "");
+
 // A page opened `beside` is a second window of the same Host, which shares its browser storage;
 // it follows the Shell in place of the first one until that loads again.
 const openWindow = (address = "", height = 600, { beside = false, width = "100%" } = {}) => {
@@ -644,6 +650,52 @@ describe("the Window", () => {
       .poll(sent)
       .toEqual(expect.arrayContaining(["ProjectForFolder", "StartSession", "SendMessage"]));
     expectIdsOfTheirOwn(shell.requestIds);
+  });
+
+  it("sends the same action, done twice, under two ids", async () => {
+    const { window } = await sessionInWindow();
+    const before = settingsChangesSent().length;
+    const pick = async (mode: PermissionMode) => {
+      const asked = settingsChangesSent().length;
+      await pickIn(window, permissionModeIn(window), text(`session.permissionMode.${mode}`));
+      await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked(mode));
+      await expect.poll(() => settingsChangesSent().length).toBe(asked + 1);
+    };
+
+    await pick("acceptEdits");
+    await pick("askForApproval");
+    await pick("acceptEdits");
+
+    const [first, , second] = settingsChangesSent().slice(before);
+    expect(first?.id).toMatch(uuid);
+    expect(askedWithoutItsId(first)).toContain("acceptEdits");
+    expect(askedWithoutItsId(second)).toBe(askedWithoutItsId(first));
+    expect(second?.id).not.toBe(first?.id);
+  });
+
+  it("says in the Host's words that it refused a message, and a change, whose id was used before", async () => {
+    const { host, sessionId, view, window } = await sessionInWindow();
+    const requestId = ClientRequestId.make(crypto.randomUUID());
+    await askHost(host, (client) =>
+      client.RenameSession({ requestId, sessionId: sessionId(), title: "Tea notes" }),
+    );
+    const detail = `The id ${requestId} was used before, by another Client Request.`;
+    const makesIds = view()?.crypto ?? expect.fail("The page has not loaded.");
+    Reflect.defineProperty(makesIds, "randomUUID", { value: () => requestId, configurable: true });
+
+    await sendIn(window, "Hello");
+
+    const alert = window.getByRole("alert");
+    await expect.element(alert).toHaveTextContent(text("session.refused.itemIdTaken", { detail }));
+    await expect.element(messageBoxIn(window)).toHaveValue("Hello");
+
+    await pickIn(window, permissionModeIn(window), text("session.permissionMode.acceptEdits"));
+
+    await expect.element(alert).toHaveTextContent(text("problem.hostRefused", { detail }));
+    expect(await savedSession(host, sessionId())).toMatchObject({ items: [], turns: [] });
+    Reflect.deleteProperty(makesIds, "randomUUID");
+    // This page was made to use one id for all it asked, which the check after a journey refuses.
+    shell.requestIds.length = 0;
   });
 
   it("files a Session under its Host: an address naming it under another Host opens this Host's latest", async () => {

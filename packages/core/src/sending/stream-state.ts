@@ -72,7 +72,10 @@ export interface StreamState extends StreamTasks {
    * its open Background Tasks close as interrupted as that Turn ends, or as the stream does.
    */
   stoppedByUser: boolean;
-  /** The answer each Harness Request was given on it, also once the Harness reported it closed. */
+  /**
+   * The answer each Harness Request was handed on it. Once the request is closed, the answer its
+   * Session Record holds is the one it was given.
+   */
   readonly answered: Map<SessionItemId, RequestAnswer>;
   /** Completed when it is to end while no Turn runs on it. */
   readonly endNow: Deferred.Deferred<void>;

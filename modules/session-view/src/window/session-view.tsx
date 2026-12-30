@@ -29,7 +29,7 @@ import {
   turnRunning,
   waitingRequests,
 } from "../client.ts";
-import type { ConnectionFailure, PanelOpening, ShownEntry } from "../client.ts";
+import type { NotCarriedOut, PanelOpening, ShownEntry } from "../client.ts";
 import { failedRequestText, useFailedRequest } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
@@ -169,7 +169,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
 
     const stop = async (
       what: "NotStopped" | "TaskNotStopped",
-      stopping: () => Promise<Exit.Exit<void, ConnectionFailure>>,
+      stopping: () => Promise<Exit.Exit<void, NotCarriedOut>>,
     ) => {
       setFailed(undefined);
       const stopped = await stopping();

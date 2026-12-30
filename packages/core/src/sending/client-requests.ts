@@ -59,7 +59,10 @@ const deletion = requestKind("DeleteSession", Schema.Never, Schema.Never);
 
 const encodeAnswer = Schema.encodeSync(Schema.toCodecJson(RequestAnswer));
 
+// A Session being deleted is refused as one the Host does not have, and it stays where its removal
+// is not reached; one it really does not have keeps no Receipt either (#100).
 const liftable: ReadonlySet<SendRefusal> = new Set<SendRefusal>([
+  "sessionNotFound",
   "requestOpen",
   "turnRunning",
   "slashCommandWhileTurnRuns",
@@ -109,7 +112,7 @@ export const taskStopRequest = ({
 
 /**
  * The request that gives an answer, with its words as the Client sent them: under one id they stay
- * the same to the letter. One refused while the Host stops keeps no Receipt.
+ * the same to the letter. One refused while the Host stops keeps no Receipt either.
  */
 export const answerRequest = (
   given: Answer,
@@ -119,7 +122,7 @@ export const answerRequest = (
   kind: answer,
   of: { sessionId: given.sessionId },
   content: { itemId: given.itemId, answer: encodeAnswer(given.answer) },
-  liftable: hostStops,
+  liftable: ({ reason }) => reason === "sessionNotFound" || hostStops(),
 });
 
 export const settingsRequest = ({
@@ -133,6 +136,7 @@ export const settingsRequest = ({
   kind: settingsChange,
   of: { sessionId },
   content: { permissionMode: permissionMode ?? null, plan: plan ?? null, picks: picks ?? null },
+  liftable: ({ reason }) => reason === "sessionNotFound",
 });
 
 export const renameRequest = ({
@@ -144,6 +148,7 @@ export const renameRequest = ({
   kind: rename,
   of: { sessionId },
   content: { title },
+  liftable: ({ reason }) => reason === "sessionNotFound",
 });
 
 export const seenRequest = ({
@@ -155,4 +160,5 @@ export const seenRequest = ({
   kind: seen,
   of: { sessionId },
   content: { endedTurn },
+  liftable: () => true,
 });

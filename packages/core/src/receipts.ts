@@ -30,7 +30,7 @@ export interface ClientRequest<A, E> {
   readonly of: { readonly sessionId: SessionId } | { readonly projectId: ProjectId | null };
   /** Everything else the request says, as JSON values: under one id it has to stay the same. */
   readonly content: Schema.Json;
-  /** Whether the user can lift the refusal's cause: then no Receipt is kept of it. */
+  /** Whether the refusal's cause can pass: then no Receipt is kept of it. */
   readonly liftable?: (refusal: E) => boolean;
 }
 
@@ -50,6 +50,12 @@ interface NamedInReceipt {
  * request's change, so that both are saved or neither, and by itself where nothing changes.
  */
 export type KeepReceipt<A> = (answer: A, named?: NamedInReceipt) => Effect.Effect<void>;
+
+/**
+ * Holds the request's id for it, also after its step, until the release it answers is run: until
+ * then another request under the id is refused, and the same one is not. Only its step runs it.
+ */
+export type HoldId = () => () => void;
 
 const ReceiptRow = Schema.Struct({
   fingerprint: Schema.String,
@@ -85,27 +91,15 @@ const refuseUsed = (id: ClientRequestId) =>
 export class Receipts extends Context.Service<
   Receipts,
   {
-    /** What the request was answered, if it has a Receipt; fails as it was refused, if it was. */
-    readonly answered: <A, E>(
-      request: ClientRequest<A, E>,
-    ) => Effect.Effect<Option.Option<A>, E | RequestIdUsed>;
     /**
-     * Answers a request that has a Receipt from it, and runs `carryOut` for any other. Where that
-     * accepts the request, it runs `keep` itself; one it refuses has its refusal kept after it. One
-     * of a Session the Host does not have keeps none, as they go with it, and is checked again.
+     * Answers a request from its Receipt, refuses one whose id has another's Receipt or is held for
+     * another, and runs `carryOut` for the rest, all in one turn. A step that accepts the request
+     * runs `keep` itself; a refusal is kept after it. A Session the Host does not have keeps none.
      */
     readonly once: <A, E, B>(
       request: ClientRequest<A, E>,
-      carryOut: (keep: KeepReceipt<A>) => Effect.Effect<B, E>,
+      carryOut: (keep: KeepReceipt<A>, holdId: HoldId) => Effect.Effect<B, E>,
     ) => Effect.Effect<A | B, E | RequestIdUsed>;
-    /**
-     * Holds the id for the request from now until the release it answers is run, for one that waits
-     * outside its turn or keeps no Receipt: meanwhile another request under the id is refused, and
-     * the same one is not. It does not look for a Receipt, which `once` does.
-     */
-    readonly holdId: <A, E>(
-      request: ClientRequest<A, E>,
-    ) => Effect.Effect<() => void, RequestIdUsed>;
   }
 >()("dm-bench/core/Receipts") {
   static readonly layer = Layer.effect(
@@ -138,17 +132,21 @@ export class Receipts extends Context.Service<
             WHERE ${sessionId} IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = ${sessionId})`;
       };
 
-      const heldForIt = <A, E>(request: ClientRequest<A, E>) =>
+      const notHeldForAnother = <A, E>(request: ClientRequest<A, E>) =>
         Effect.suspend(() => {
           const holding = held.get(request.id);
           return holding === undefined || holding.fingerprint === fingerprintOf(request)
-            ? Effect.succeed(holding)
+            ? Effect.void
             : refuseUsed(request.id);
         });
 
-      const holdId = <A, E>(request: ClientRequest<A, E>) =>
-        Effect.map(heldForIt(request), (before) => {
-          const holding = before ?? { fingerprint: fingerprintOf(request), holders: 0 };
+      const holdIdOf =
+        <A, E>(request: ClientRequest<A, E>): HoldId =>
+        () => {
+          const holding = held.get(request.id) ?? {
+            fingerprint: fingerprintOf(request),
+            holders: 0,
+          };
           holding.holders += 1;
           held.set(request.id, holding);
           return () => {
@@ -157,7 +155,7 @@ export class Receipts extends Context.Service<
               held.delete(request.id);
             }
           };
-        });
+        };
 
       const answered = <A, E>(
         request: ClientRequest<A, E>,
@@ -192,7 +190,7 @@ export class Receipts extends Context.Service<
 
       const once = <A, E, B>(
         request: ClientRequest<A, E>,
-        carryOut: (keep: KeepReceipt<A>) => Effect.Effect<B, E>,
+        carryOut: (keep: KeepReceipt<A>, holdId: HoldId) => Effect.Effect<B, E>,
       ) => {
         const keep: KeepReceipt<A> = (answer, named) =>
           Schema.encodeEffect(request.kind.answer)(answer).pipe(
@@ -206,8 +204,10 @@ export class Receipts extends Context.Service<
             Option.match({
               onNone: (): Effect.Effect<A | B, E | RequestIdUsed> =>
                 Effect.andThen(
-                  heldForIt(request),
-                  Effect.tapError(carryOut(keep), (refusal) => keepRefusal(request, refusal)),
+                  notHeldForAnother(request),
+                  Effect.tapError(carryOut(keep, holdIdOf(request)), (refusal) =>
+                    keepRefusal(request, refusal),
+                  ),
                 ),
               onSome: (answer) => Effect.succeed(answer),
             }),
@@ -215,7 +215,7 @@ export class Receipts extends Context.Service<
         );
       };
 
-      return Receipts.of({ answered, once, holdId });
+      return Receipts.of({ once });
     }),
   );
 }
