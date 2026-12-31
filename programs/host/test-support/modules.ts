@@ -1,4 +1,4 @@
-import type { HarnessReport, HostModule } from "@dm-bench/core/host";
+import type { HarnessAdapter, HarnessReport, HostModule, ItemReported } from "@dm-bench/core/host";
 import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
 import type { AgentSdk } from "@dm-bench/harness-claude-code/host";
 import {
@@ -95,11 +95,10 @@ export const stoppingHostModules = (recording: string): ReadonlyArray<HostModule
   withoutTrust(claudeCodeAdapter({ sdk: replayRecording(recording, { endsAtItsEnd: true }) })),
 ];
 
-/**
- * The Modules of a test Host whose Harness answers with the recording of that name, and whose
- * Harness Adapter can hand it no answer to a Harness Request.
- */
-export const hostModulesTakingNoAnswer = (recording: string): ReadonlyArray<HostModule> =>
+const replayingWithStreams = (
+  recording: string,
+  runTurnOf: (adapter: HarnessAdapter) => HarnessAdapter["runTurn"],
+): ReadonlyArray<HostModule> =>
   replayingHostModules(recording).map(({ harnessAdapter, id }) =>
     harnessAdapter === undefined
       ? { id }
@@ -107,26 +106,54 @@ export const hostModulesTakingNoAnswer = (recording: string): ReadonlyArray<Host
           id,
           harnessAdapter: (host) => {
             const adapter = harnessAdapter(host);
-            return {
-              ...adapter,
-              runTurn: (start, inputs) => {
-                const notTaken = Effect.runSync(Queue.unbounded<HarnessReport>());
-                const others = Stream.filter(inputs, (input) => {
-                  if (input._tag === "AnswerRequest") {
-                    Queue.offerUnsafe(notTaken, { _tag: "AnswerNotTaken", request: input.request });
-                  }
-                  return input._tag !== "AnswerRequest";
-                });
-                const stream = adapter.runTurn(start, others);
-                const reports = Stream.merge(stream.reports, Stream.fromQueue(notTaken), {
-                  haltStrategy: "left",
-                });
-                return { ...stream, reports };
-              },
-            };
+            return { ...adapter, runTurn: runTurnOf(adapter) };
           },
         },
   );
+
+/**
+ * The Modules of a test Host whose Harness answers with the recording of that name, and gives up each
+ * Harness Request as its answer comes, which never reaches it.
+ */
+export const hostModulesTakingNoAnswer = (recording: string): ReadonlyArray<HostModule> =>
+  replayingWithStreams(recording, (adapter) => (start, inputs) => {
+    const givenUp = Effect.runSync(Queue.unbounded<HarnessReport>());
+    const asked = new Map<string, ItemReported>();
+    const others = Stream.filter(inputs, (input) => {
+      const request = input._tag === "AnswerRequest" ? asked.get(input.request) : undefined;
+      if (request !== undefined) {
+        Queue.offerUnsafe(givenUp, { ...request, closing: "interrupted" });
+      }
+      return input._tag !== "AnswerRequest";
+    });
+    const stream = adapter.runTurn(start, others);
+    const noted = Stream.tap(stream.reports, (report) =>
+      Effect.sync(() => {
+        if (report._tag === "ItemReported" && report.closing === null) {
+          asked.set(report.id, report);
+        }
+      }),
+    );
+    const reports = Stream.merge(noted, Stream.fromQueue(givenUp), { haltStrategy: "left" });
+    return { ...stream, reports };
+  });
+
+/**
+ * The Modules of a test Host whose Harness answers with the recording of that name, and takes each
+ * answer to a Harness Request without a word that it did.
+ */
+export const hostModulesConfirmingNoAnswer = (recording: string): ReadonlyArray<HostModule> =>
+  replayingWithStreams(recording, (adapter) => (start, inputs) => {
+    const stream = adapter.runTurn(start, inputs);
+    const reports = Stream.filter(
+      stream.reports,
+      (report) =>
+        report._tag !== "ItemReported" ||
+        report.content._tag !== "HarnessRequest" ||
+        report.closing === null,
+    );
+    return { ...stream, reports };
+  });
 
 /**
  * The Modules of a test Host whose Harness is not installed: the real Harness Adapter finds

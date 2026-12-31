@@ -5,12 +5,16 @@ import type { OwedWorkKind } from "../owed-work.ts";
 import { SessionItemId, TurnId } from "../shapes.ts";
 import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requests.ts";
 import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
+import { nameOnStreamKind } from "./naming.ts";
 import { turnRuns } from "./stream-state.ts";
 import { askStop, handStop } from "./stream-stops.ts";
 import type { SendingState } from "./state.ts";
 
 const turnStops = owedPieces("stopTurn", Schema.Struct({ turn: TurnId }));
-const taskStops = owedPieces("stopTasks", Schema.Struct({ tasks: Schema.Array(SessionItemId) }));
+const taskStops = owedPieces(
+  "stopTasks",
+  Schema.Struct({ tasks: Schema.Array(Schema.Struct({ task: SessionItemId, turn: TurnId })) }),
+);
 
 // T3 Code's interrupt passes a message on its way into the running turn, and cancels a first message
 // that was not handed over (#102).
@@ -70,19 +74,19 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
   );
 
 /**
- * As `stoppingTurns`, the user's stop of Background Tasks, one after another: straight to the Harness
- * Adapter, as the stream's own inputs wait behind a message it does not hand over yet.
+ * As `stoppingTurns`, the user's stop of Background Tasks, one after another, each with the Turn that
+ * holds it: straight to the Harness Adapter, past the messages and the title that wait for the Harness.
  */
 export const stoppingTasks = (state: SendingState): OwedWorkKind =>
   taskStops.kind({
     atHostStart: "cancelled",
-    passes: [state.handingOver.name],
+    passes: [state.handingOver.name, nameOnStreamKind],
     carryOut: (sessionId, { tasks }) =>
       state.taking.withPermit(
         Effect.sync(() => {
           const stream = state.deletions.has(sessionId) ? undefined : state.streams.get(sessionId);
-          for (const task of tasks) {
-            if (stream?.tasks.has(task) === true) {
+          for (const { task, turn } of tasks) {
+            if (stream?.tasks.get(task)?.id === turn) {
               Queue.offerUnsafe(stream.given, { input: { _tag: "StopTask", task }, handed: null });
             }
           }
@@ -106,15 +110,21 @@ const askTaskStops = (state: SendingState, stop: TaskStop) => {
             const stream = state.deletions.has(sessionId)
               ? undefined
               : state.streams.get(sessionId);
-            const tasks = [...(stream?.tasks.keys() ?? [])].filter(
-              (task) => means(task) && stream?.stopsAsked.has(task) !== true,
+            const meant = [...(stream?.tasks ?? [])].flatMap(([task, holder]) =>
+              means(task) ? [{ task, turn: holder.id }] : [],
             );
+            const [one] = meant;
+            const kept =
+              stop.of === "oneTask" && one !== undefined
+                ? keep(undefined, { turnId: one.turn })
+                : keep();
+            const tasks = meant.filter(({ task }) => stream?.stopsAsked.has(task) !== true);
             if (stream === undefined || tasks.length === 0) {
-              return yield* keep();
+              return yield* kept;
             }
             const owes = state.owedWork.owe(sessionId, taskStops.owes({ tasks }));
-            yield* state.records.inOneStep(Effect.andThen(keep(), owes));
-            for (const task of tasks) {
+            yield* state.records.inOneStep(Effect.andThen(kept, owes));
+            for (const { task } of tasks) {
               stream.stopsAsked.add(task);
             }
             return yield* state.owedWork.wake(sessionId);
@@ -124,10 +134,8 @@ const askTaskStops = (state: SendingState, stop: TaskStop) => {
   );
 };
 
-/** Stops one Background Task as `Sending.stopTask` promises. */
 export const stopTask = (state: SendingState, asked: SessionItemRequest) =>
   askTaskStops(state, { of: "oneTask", asked });
 
-/** Stops each Background Task as `Sending.stopAllTasks` promises. */
 export const stopAllTasks = (state: SendingState, asked: SessionRequest) =>
   askTaskStops(state, { of: "allTasks", asked });

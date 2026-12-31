@@ -2117,7 +2117,7 @@ describe("questions and plan approvals in the session view", () => {
         .toBeGreaterThanOrEqual(0);
     };
     await answerAndLineStand("session.answerUnconfirmed.turnRuns");
-    expect(requestCardIn(window).query()).toBeNull();
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
     const running = await savedSession(host, sessionId());
     expect(running?.turns[0]?.end).toBeNull();
 
@@ -2129,6 +2129,41 @@ describe("questions and plan approvals in the session view", () => {
 
     await reload();
     await answerAndLineStand("session.answerUnconfirmed");
+  });
+
+  it("the final answer of a Turn stays in sight below its work when the Session says only after it that an answer was not confirmed, also after a reload", async () => {
+    const { playUntil, reload, window } = await sessionInWindow({
+      recording: questionAnswered,
+      confirmsNoAnswer: true,
+    });
+    await sendIn(window, await commands.recordedMessage(questionAnswered));
+    await playUntil(requestWaiting);
+    await optionIn(window, "Tea", "radio").click();
+    await buttonIn(window, "session.request.next").click();
+    await optionIn(window, "Biscuits", "checkbox").click();
+    await optionIn(window, "Cake", "checkbox").click();
+    await buttonIn(window, "session.request.next").click();
+    await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
+    await buttonIn(window, "session.request.sendAnswers").click();
+    const finished = await playUntil(turnEnded);
+    const finalAnswer = "You'd like tea with biscuits and cake, served in a tall glass.";
+    const kinds = finished.items.map(({ content }) =>
+      content._tag === "AnswerText" ? content.text : content._tag,
+    );
+    expect(kinds.indexOf("AnswerUnconfirmed")).toBeGreaterThan(kinds.indexOf(finalAnswer));
+
+    const workIsFoldedAndTheAnswerStands = async () => {
+      await expect
+        .element(window.getByRole("button", { name: workedLineFor(finished) }))
+        .toHaveAttribute("aria-expanded", "false");
+      await expect
+        .element(regionIn(window).getByText(text("session.answerUnconfirmed"), { exact: true }))
+        .toBeVisible();
+      await expect.element(regionIn(window).getByText(finalAnswer, { exact: true })).toBeVisible();
+    };
+    await workIsFoldedAndTheAnswerStands();
+    await reload();
+    await workIsFoldedAndTheAnswerStands();
   });
 
   it("Stop on a question ends the Turn, which says the user stopped it, and the question shows as no longer answerable", async () => {

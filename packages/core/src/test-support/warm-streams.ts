@@ -158,7 +158,7 @@ export const planRequestId = SessionItemId.make("8e1d3c5b-7a9f-4b2e-9d4c-6f8a0b2
 export const turnRequestId = SessionItemId.make("6c2e8a4d-9b1f-4d7c-8e3a-1f5b7d9c0a2e");
 export const latePlanRequestId = SessionItemId.make("3a5c7e9b-1d2f-4e6a-8b0c-2d4f6a8c0e1b");
 
-const planRequest = (answer: PlanAnswer | null, id = planRequestId): HarnessReport => ({
+export const planRequest = (answer: PlanAnswer | null, id = planRequestId): HarnessReport => ({
   _tag: "ItemReported",
   id,
   rawId: null,
@@ -401,6 +401,20 @@ const sentIntoStep = ({ id, text }: TurnStart["message"]): Step => {
   }
 };
 
+const nameAnswers = (
+  attempt: number,
+  as: "written" | "refused" | "notAnswered",
+): ReadonlyArray<HarnessReport> => {
+  switch (as) {
+    case "written":
+      return [{ _tag: "NameWritten", attempt, conversationId: conversation }];
+    case "refused":
+      return [{ _tag: "NameRefused", attempt, message: "No name is taken." }];
+    case "notAnswered":
+      return [];
+  }
+};
+
 /**
  * A Harness Adapter whose stream stays open after its Turns, as every one does, and that notes how
  * many streams it opened, began to end and had open at once; with `endingTakes`, a stream's end
@@ -436,6 +450,7 @@ export const warmAdapterFixture = (
   let stopHeld = false;
   let closesNothing = false;
   let takesNoAnswer = false;
+  let namesAre: "written" | "refused" | "notAnswered" = "notAnswered";
   const reporting = ({ reports }: Step) =>
     Stream.fromIterable(reports).pipe(
       Stream.tap((report) => Effect.sync(() => seen.emittedReportTags.push(report._tag))),
@@ -462,12 +477,11 @@ export const warmAdapterFixture = (
         return Effect.succeed({ reports: [], ends: false });
       case "AnswerRequest":
         if (takesNoAnswer) {
-          const refused: HarnessReport = { _tag: "AnswerNotTaken", request: input.request };
-          return Effect.succeed({ reports: [refused], ends: false });
+          return Effect.succeed({ reports: [givenUpRequest], ends: false });
         }
         return Effect.succeed(closesNothing ? { reports: [], ends: false } : answeredStep(input));
-      default:
-        return Effect.succeed({ reports: [], ends: false });
+      case "NameConversation":
+        return Effect.succeed({ reports: nameAnswers(input.attempt, namesAre), ends: false });
     }
   };
   const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => {
@@ -566,6 +580,9 @@ export const warmAdapterFixture = (
     },
     takeNoAnswer: () => {
       takesNoAnswer = true;
+    },
+    answerNames: (as: "written" | "refused") => {
+      namesAre = as;
     },
     openTheGate: Deferred.succeed(gate, undefined),
     module: {

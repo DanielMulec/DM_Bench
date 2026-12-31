@@ -48,6 +48,22 @@ export const handingOverOn =
       ),
     );
 
+/**
+ * Captures the first Snapshot of a Turn once the second of the one before is settled, as `before` says.
+ * A Turn that a message starts waits for that as long as the message does, and has none once it is
+ * stopped meanwhile; one the Harness started waits within the first Snapshot's limit.
+ */
+export const capturingBefore =
+  (before: Effect.Effect<void>) =>
+  (turn: StreamTurn): Effect.Effect<void> => {
+    const { first, started, stopAsked } = turn;
+    return first === null
+      ? started.captureBefore(before)
+      : Effect.raceFirst(Effect.as(before, true), Effect.as(Deferred.await(stopAsked), false)).pipe(
+          Effect.flatMap((goesOn) => (goesOn ? started.captureBefore(Effect.void) : Effect.void)),
+        );
+  };
+
 /** What the stream does with a message that its Harness Adapter does not get. */
 interface Declined {
   /** The message that was to start the Turn, which was stopped before. */
@@ -95,8 +111,7 @@ interface Giving {
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
   readonly handsOver: HandsOver;
   readonly declined: Declined;
-  /** Done once the last Snapshot before the next Turn's first is captured. */
-  readonly afterTheLast: Effect.Effect<void>;
+  readonly captureBefore: (turn: StreamTurn) => Effect.Effect<void>;
 }
 
 /**
@@ -106,7 +121,7 @@ interface Giving {
  */
 export const givingTheInputs = (
   stream: StreamState,
-  { afterTheLast, declined, handsOver, whileTaking }: Giving,
+  { captureBefore, declined, handsOver, whileTaking }: Giving,
 ): Effect.Effect<never> => {
   // The stop queued behind is of a Turn the Harness Adapter knows nothing of (#101).
   const noMoreInputs = Effect.never;
@@ -120,7 +135,7 @@ export const givingTheInputs = (
     first: OwedMessage,
     input: StreamInput,
   ) {
-    yield* turn.started.captureBefore(afterTheLast);
+    yield* captureBefore(turn);
     if (!(yield* gives(turn, first, input)) && turn.stopping) {
       yield* declined.start(turn);
       return yield* noMoreInputs;

@@ -192,7 +192,7 @@ const groupedBySubagent = (work: ReadonlyArray<SessionItem>, tasks: ReadonlyArra
 const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem> => {
   const answer: Array<SessionItem> = [];
   for (const item of items.toReversed()) {
-    if (isTask(item)) {
+    if (isTask(item) || item.content._tag === "AnswerUnconfirmed") {
       continue;
     }
     if (item.subagent === null && item.content._tag !== "AnswerText") {

@@ -22,7 +22,7 @@ import { oweForMessage } from "./making-titles.ts";
 import { keepNamedAhead, oweNameNotWritten } from "./naming.ts";
 import { runStream } from "./open-streams.ts";
 import type { TurnStarted } from "./open-streams.ts";
-import { captureSecond, oweSecondSnapshot } from "./second-snapshots.ts";
+import { afterTheSecondSnapshot, oweSecondSnapshot } from "./second-snapshots.ts";
 import { endStream } from "./stream-stops.ts";
 import { giveTurn, messagesOf, newStream } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
@@ -113,7 +113,7 @@ const recordTurn = (
       turn,
       conversation,
       message,
-      oweSecondSnapshot: oweSecondSnapshot(state.owedWork, sessionId, turn.id),
+      oweSecondSnapshot: oweSecondSnapshot(state, sessionId, turn.id),
     }).pipe(
       Effect.provideService(SessionRecords, state.records),
       Effect.provideService(Snapshots, state.snapshots),
@@ -186,11 +186,9 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   const { sessionId } = message;
   const before = streams.get(sessionId);
   const run = runStream(stream, harness.adapter, start, {
-    afterTheStreamBefore:
-      before === undefined ? Effect.void : Effect.suspend(() => Fiber.awaitAll(before.seconds)),
+    afterTheSecondSnapshot: afterTheSecondSnapshot(state, sessionId),
     whileTaking: (step) => taking.withPermit(step),
     beside: (recording) => FiberSet.run(running, recording),
-    captureSecond: (turn) => captureSecond(state, sessionId, turn.id),
     harnessWait: harness.readyWait,
     projectTrustOn: state.projects.projectTrustOn,
     harnessStarted: (started) =>
@@ -202,19 +200,31 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
           : state.settings.slashCommandsChanged(folder, report.slashCommands),
       ),
     named: (name) => takeName(state, stream, sessionId, name),
-    turnSaved: keepNamedAhead(state, stream, sessionId),
+    holdsTheConversation: Effect.sync(() => {
+      state.holding.set(sessionId, stream);
+    }),
+    turnSaved: Effect.andThen(
+      keepNamedAhead(state, stream, sessionId),
+      state.owedWork.wake(sessionId),
+    ),
     hostStops: () => state.hostStops,
     handOver: (turn, first) => handOverOnce(state, stream, turn, first, place),
     planApproved: Effect.uninterruptible(planOffOnceApproved(state, sessionId)),
   });
+  const holdsNoMore = () => {
+    if (state.holding.get(sessionId) === stream) {
+      state.holding.delete(sessionId);
+    }
+  };
   const nameAfterStream = taking.withPermit(
     Effect.suspend(() => {
       if (streams.get(sessionId) === stream) {
         streams.delete(sessionId);
       }
-      return Effect.andThen(
-        keepNamedAhead(state, stream, sessionId),
-        oweNameNotWritten(state, sessionId),
+      holdsNoMore();
+      return keepNamedAhead(state, stream, sessionId).pipe(
+        Effect.andThen(oweNameNotWritten(state, sessionId)),
+        Effect.andThen(state.owedWork.wake(sessionId)),
       );
     }),
   );
@@ -233,6 +243,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   streams.set(sessionId, opened);
   fiber.addObserver(() => {
     leaveTheList(messagesOf(opened.turn));
+    holdsNoMore();
     if (streams.get(sessionId) === opened) {
       streams.delete(sessionId);
     }

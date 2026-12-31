@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer } from "effect";
+import type { Option } from "effect";
 import { join, resolve } from "node:path";
 
 import { ChangesUnavailable } from "./shapes.ts";
@@ -11,14 +12,13 @@ import type {
   TurnId,
 } from "./shapes.ts";
 import { refOf } from "./snapshots/capture.ts";
-import type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
+import type { PlaceOfTurn, TurnSide } from "./snapshots/capture.ts";
 import { makeCaptures } from "./snapshots/captures.ts";
+import type { SnapshotNotTaken } from "./snapshots/captures.ts";
 import { git } from "./snapshots/git.ts";
 import type { GitFailed } from "./snapshots/git.ts";
 import { linesBetween } from "./snapshots/lines.ts";
 import { changesBetween } from "./snapshots/list.ts";
-
-export type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
 
 const snapshotIndexFolder = "snapshot-indexes";
 
@@ -29,17 +29,6 @@ export const secondIsWorthTrying = (
   before !== null &&
   before !== undefined &&
   (before._tag === "SnapshotTaken" || before.reason === "failed");
-
-const listBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
-  changesBetween(folder, before, after).pipe(
-    Effect.asSome,
-    Effect.catchTag("GitFailed", (failed) =>
-      Effect.as(
-        Effect.logWarning("The list of a Turn's changes could not be made.", failed),
-        Option.none(),
-      ),
-    ),
-  );
 
 /** A Turn of a Session in a Working Folder, whose two Snapshots a list of changes was made of. */
 export interface TurnOfFolder {
@@ -71,22 +60,29 @@ const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
 
 /**
  * The Snapshots of Working Folders, kept in each Project's own Git repository (ADR 0033).
- * Captures in one folder run one at a time. What fails goes to the log, and nothing of it is
- * an error of the caller's.
+ * Captures in one folder run one at a time.
  */
 export class Snapshots extends Context.Service<
   Snapshots,
   {
     /**
-     * Captures the Working Folder now, or tells why there is no Snapshot; none once `wanted`, asked
-     * under the folder's permit, no longer holds. It ends within a minute of being asked, its waits
-     * included; a first one not done in 5 seconds goes on without a ref, and the Turn has none.
+     * Captures the Working Folder before a Turn, once `after` is done, or tells why there is no
+     * Snapshot; none once `wanted`, asked under the folder's permit, no longer holds. One not done in 5
+     * seconds goes on without a ref, for a minute at most, and the Turn has none. A failure is logged.
      */
-    readonly capture: (
-      place: SnapshotPlace,
+    readonly captureFirst: (
+      turn: PlaceOfTurn,
       wanted: Effect.Effect<boolean>,
-      after?: Effect.Effect<void>,
+      after: Effect.Effect<void>,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>>;
+    /**
+     * As `captureFirst`, after a Turn and within a minute. It fails with what can go through when it is
+     * tried again, and tells why there is no Snapshot where the folder has no repository or no Git.
+     */
+    readonly captureSecond: (
+      turn: PlaceOfTurn,
+      wanted: Effect.Effect<boolean>,
+    ) => Effect.Effect<Option.Option<SnapshotOutcome>, SnapshotNotTaken>;
     /**
      * Removes the refs of the Session's Snapshots from the folder's repository, found as Git
      * finds it, also once the folder itself is gone, after the captures in the folder that run
@@ -96,12 +92,12 @@ export class Snapshots extends Context.Service<
       folder: string,
       sessionId: SessionId,
     ) => Effect.Effect<void, GitFailed>;
-    /** The list of changes from one Snapshot to the other, none when Git could not tell it. */
+    /** The list of changes from one Snapshot to the other. */
     readonly changesBetween: (
       folder: string,
       before: SnapshotTaken,
       after: SnapshotTaken,
-    ) => Effect.Effect<Option.Option<TurnChanges>>;
+    ) => Effect.Effect<TurnChanges, GitFailed>;
     /**
      * The list with the lines of each of its files from the Turn's Snapshot before to the one
      * after, or that they are no longer available, as the Turn's refs are gone.
@@ -116,16 +112,8 @@ export class Snapshots extends Context.Service<
     Layer.effect(
       Snapshots,
       Effect.map(Effect.scope, (background) => {
-        const { capture, removeSnapshotsOf } = makeCaptures(
-          join(resolve(dataFolder), snapshotIndexFolder),
-          background,
-        );
-        return Snapshots.of({
-          capture,
-          removeSnapshotsOf,
-          changesBetween: listBetween,
-          linesOf: linesOfTurn,
-        });
+        const captures = makeCaptures(join(resolve(dataFolder), snapshotIndexFolder), background);
+        return Snapshots.of({ ...captures, changesBetween, linesOf: linesOfTurn });
       }),
     );
 }

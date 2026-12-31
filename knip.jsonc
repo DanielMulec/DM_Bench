@@ -31,6 +31,10 @@
       // The Host that a test starts in a process of its own, by its path, to kill it.
       "entry": ["src/test-support/killable-host.ts"],
     },
+    "modules/harness-claude-code": {
+      // As the Core's, on the Claude Code Harness Adapter.
+      "entry": ["src/test-support/killable-host.ts"],
+    },
     "programs/shell": {
       // The entry of the Shell's bundle in the built app, which the build names by its path, and
       // the packaging that the install script starts by its path.

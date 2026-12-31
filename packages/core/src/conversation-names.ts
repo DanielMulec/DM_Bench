@@ -7,7 +7,8 @@ import { Duration, Effect, Option } from "effect";
 
 import type { ConversationNotNamed, HarnessAdapter } from "./harness-contract.ts";
 import type { Projects } from "./projects.ts";
-import type { ConversationName, SessionRecords } from "./session-records.ts";
+import type { SessionRecords } from "./session-records.ts";
+import type { ConversationName } from "./session-records/conversation-names.ts";
 import type { SessionId } from "./shapes.ts";
 import { fittedTitle } from "./titles.ts";
 

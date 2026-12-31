@@ -1,5 +1,6 @@
 import { databaseFileName, startHost as startCoreHost } from "@dm-bench/core/host";
 import {
+  hostModulesConfirmingNoAnswer,
   hostModulesTakingNoAnswer,
   missingHarnessModules,
   plainTextAnswer,
@@ -40,8 +41,10 @@ export interface HostOptions {
   readonly withoutCapabilities?: boolean;
   /** Whether the Harness stops by itself after each Turn, reading no message sent into one. */
   readonly harnessStops?: boolean;
-  /** Whether the Harness Adapter can hand the Harness no answer to a Harness Request. */
+  /** Whether the Harness gives each Harness Request up as its answer comes. */
   readonly takesNoAnswer?: boolean;
+  /** Whether the Harness takes each answer to a Harness Request without a word that it did. */
+  readonly confirmsNoAnswer?: boolean;
   /**
    * The commands of the user's own that the Harness lists beside the recorded ones where it is
    * asked without a message; none when not named.
@@ -78,6 +81,9 @@ const modulesOf = (options: HostOptions, read: Array<string>) => {
   }
   if (options.takesNoAnswer === true) {
     return hostModulesTakingNoAnswer(recording);
+  }
+  if (options.confirmsNoAnswer === true) {
+    return hostModulesConfirmingNoAnswer(recording);
   }
   return options.harnessStops === true
     ? stoppingHostModules(recording)

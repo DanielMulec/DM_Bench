@@ -6348,7 +6348,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a write into the file that fails leaves the Session's title as it is and is tried up to five times, while the Session's next Turn waits, and again once the stream of that Turn has ended",
+    "a write into the file that fails leaves the Session's title as it is and is tried five times in all, while the Session's next Turn waits, also once the stream of that Turn has ended; the next rename is written",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -6375,18 +6375,23 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* TestClock.adjust(idleTimeOver);
         const atTheEnd = { ...failing.writes };
         yield* Deferred.succeed(secondEnds, undefined);
+        yield* TestClock.adjust("1 minute");
+        yield* client.DescribeHost();
+        const afterTheEnd = { ...failing.writes };
+        yield* client.RenameSession({ sessionId, title: "Title B" });
         const named = yield* playback.namesUpTo(2);
 
         assert.strictEqual(titleThen, ourName);
         assert.strictEqual(whileItWaits, 1);
         assert.deepStrictEqual(whileRunning, { tried: 5, givenUp: 0 });
         assert.deepStrictEqual(atTheEnd, { tried: 5, givenUp: 0 });
+        assert.deepStrictEqual(afterTheEnd, { tried: 5, givenUp: 0 });
         assert.deepStrictEqual(failing.writes, { tried: 6, givenUp: 0 });
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          written(conversation, ourName),
+          written(conversation, "Title B"),
         ]);
-        assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
+        assert.strictEqual(yield* listedTitle(client, sessionId), "Title B");
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[1]?.end?.reason, "completed");
       }),
   );

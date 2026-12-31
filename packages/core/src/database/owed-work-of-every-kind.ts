@@ -3,8 +3,9 @@ import { SqlClient } from "effect/sql";
 
 import type { Migration } from "./database.ts";
 
-// `owed_work` refers to no Session, as a deleted one's Snapshots and files are owed after it
-// (ADR 0024). `tries`: how often a piece safe to repeat was begun.
+// `owed_work` refers to no Session, as a deleted one's leftovers are owed after it (ADR 0024). `tries`
+// counts a piece's begun tries, `available_at` is when the next may begin after a failed one, in ms
+// since 1970, and `name_given_up` is the title no try could write.
 export const owedWorkOfEveryKind: Migration = {
   id: 24,
   name: "owed-work-of-every-kind",
@@ -16,7 +17,8 @@ export const owedWorkOfEveryKind: Migration = {
         session_id TEXT NOT NULL,
         kind TEXT NOT NULL,
         piece TEXT NOT NULL,
-        tries INTEGER NOT NULL DEFAULT 0
+        tries INTEGER NOT NULL DEFAULT 0,
+        available_at INTEGER
       ) STRICT
     `;
     yield* sql`
@@ -33,5 +35,6 @@ export const owedWorkOfEveryKind: Migration = {
         AND json_extract(snapshots, '$.after') IS NULL
       ORDER BY started_at, rowid
     `;
+    yield* sql`ALTER TABLE harness_conversations ADD COLUMN name_given_up TEXT`;
   }),
 };

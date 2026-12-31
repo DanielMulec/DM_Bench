@@ -151,23 +151,20 @@ export class HarnessRequest extends Schema.TaggedClass<
   request: Schema.Union([Permission, Question, PlanApproval]),
 }) {}
 
+const isAnswerOf = {
+  Permission: Schema.is(PermissionAnswer),
+  Question: Schema.is(QuestionAnswers),
+  PlanApproval: Schema.is(PlanAnswer),
+};
+
 /**
  * Whether the variant of a Harness Request takes an answer of that kind. Whether the answers fit a
  * question's questions is checked beside it.
  */
-export const takesKindOf = (request: HarnessRequest["request"], answer: RequestAnswer): boolean => {
-  switch (request._tag) {
-    case "Permission":
-      return (
-        Schema.is(PermissionAnswer)(answer) &&
-        (answer._tag !== "AllowForSession" || request.offersAllowForSession)
-      );
-    case "Question":
-      return Schema.is(QuestionAnswers)(answer);
-    case "PlanApproval":
-      return Schema.is(PlanAnswer)(answer);
-  }
-};
+export const takesKindOf = (request: HarnessRequest["request"], answer: RequestAnswer): boolean =>
+  isAnswerOf[request._tag](answer) &&
+  (answer._tag !== "AllowForSession" ||
+    (request._tag === "Permission" && request.offersAllowForSession));
 
 /**
  * The request with the user's answer recorded in it, or with none when the Harness no longer waited
@@ -190,20 +187,20 @@ export const answeredRequest = (
         reason,
         blockedPath,
         offersAllowForSession: request.offersAllowForSession,
-        answer: Schema.is(PermissionAnswer)(answer) ? answer : null,
+        answer: isAnswerOf.Permission(answer) ? answer : null,
       });
     }
     case "Question":
       return new Question({
         questions: request.questions,
         toolCall: request.toolCall,
-        answer: Schema.is(QuestionAnswers)(answer) ? answer : null,
+        answer: isAnswerOf.Question(answer) ? answer : null,
       });
     case "PlanApproval":
       return new PlanApproval({
         plan: request.plan,
         toolCall: request.toolCall,
-        answer: Schema.is(PlanAnswer)(answer) ? answer : null,
+        answer: isAnswerOf.PlanApproval(answer) ? answer : null,
       });
   }
 };

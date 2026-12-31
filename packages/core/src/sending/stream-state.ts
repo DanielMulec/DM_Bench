@@ -1,5 +1,6 @@
 import { Clock, Deferred, Effect, Latch, Queue } from "effect";
 import type { Fiber } from "effect";
+import { randomUUID } from "node:crypto";
 
 import type { HarnessStream, NameAnswer, StreamInput, TurnIdentity } from "../harness-contract.ts";
 import type { ItemWrite } from "../session-records/changes.ts";
@@ -66,6 +67,12 @@ export interface AnsweredRequest {
   readonly holder: StartedTurn;
 }
 
+/** An answer the Harness did not confirm yet. */
+interface UnconfirmedAnswer extends AnsweredRequest {
+  /** Whether it was handed to the Harness Adapter, which it is once at most. */
+  offered: boolean;
+}
+
 /** A name handed to the stream (`NameConversation`) whose answer is waited for. */
 export interface NameHanded {
   readonly attempt: number;
@@ -87,6 +94,8 @@ type StreamPhase = "open" | "ending" | "ended";
  * only under the permit of `taking`, apart from the end of its Turn.
  */
 export interface StreamState extends StreamTasks {
+  /** Tells it from every other stream, also one of another run of the Host. */
+  readonly id: string;
   readonly inputs: Queue.Queue<StreamInput>;
   /**
    * The Harness Adapter's own inputs, which it takes as it asks for them: a message is put here in
@@ -108,7 +117,7 @@ export interface StreamState extends StreamTasks {
    */
   stoppedByUser: boolean;
   /** The Harness Requests answered on it whose answer the Harness did not confirm yet. */
-  readonly unconfirmed: Map<SessionItemId, AnsweredRequest>;
+  readonly unconfirmed: Map<SessionItemId, UnconfirmedAnswer>;
   /**
    * The messages handed over on it that its Harness Adapter told nothing of yet, each with its
    * Turn, which can have ended since.
@@ -127,8 +136,6 @@ export interface StreamState extends StreamTasks {
   readonly endNow: Deferred.Deferred<void>;
   /** When it last had work, in milliseconds on Effect's clock, as the idle sweep counts it. */
   lastWork: number;
-  /** The captures of its Turns' second Snapshots, which run beside it and may outlast it. */
-  readonly seconds: Array<Fiber.Fiber<void>>;
   /** The name last handed to it, until it was answered or given up, or the stream has ended. */
   naming: NameHanded | null;
   /** How many names were handed to it, which numbers the next one's `attempt`. */
@@ -174,6 +181,7 @@ export const openForNextTurn = (stream: StreamState): boolean =>
 /** An open stream with nothing on it but the Turn that opens it, before its fiber runs. */
 export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
   return {
+    id: randomUUID(),
     inputs: yield* Queue.unbounded<StreamInput>(),
     given: yield* Queue.unbounded<GivenInput>(),
     takesTurn: undefined,
@@ -193,7 +201,6 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     draining: false,
     endNow: yield* Deferred.make<void>(),
     lastWork: yield* Clock.currentTimeMillis,
-    seconds: [],
     naming: null,
     namesHanded: 0,
     namesHandedAtTurn: 0,

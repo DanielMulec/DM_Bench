@@ -6,9 +6,7 @@ import type { KeepReceipt } from "../receipts.ts";
 import type { ItemWrite, SavedBeside } from "../session-records/changes.ts";
 import {
   answeredRequest,
-  Deny,
   HarnessRequest,
-  KeepPlanning,
   PermissionMode,
   RequestAnswer,
   SessionItemId,
@@ -21,7 +19,7 @@ import { refuseAnswer } from "./refusals.ts";
 import { turnRuns } from "./stream-state.ts";
 import { taskOfSubagent } from "./stream-tasks.ts";
 import type { AnsweredRequest, StreamState } from "./stream-state.ts";
-import { tellUnconfirmed } from "./unconfirmed-answers.ts";
+import { sameAnswer, tellUnconfirmed, tidiedAnswer } from "./unconfirmed-answers.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -64,20 +62,6 @@ const whyNotOffered = ({ request }: HarnessRequest, answer: RequestAnswer): stri
       return given === undefined ? undefined : whyNotAnswering(question, given);
     })
     .find((reason) => reason !== undefined);
-};
-
-const withoutEmptyWords = (words: string | null): string | null =>
-  words !== null && words.trim().length === 0 ? null : words;
-
-const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
-  switch (answer._tag) {
-    case "Deny":
-      return new Deny({ words: withoutEmptyWords(answer.words) });
-    case "KeepPlanning":
-      return new KeepPlanning({ words: withoutEmptyWords(answer.words) });
-    default:
-      return answer;
-  }
 };
 
 const refuseNotOpen = refuseAnswer(
@@ -125,8 +109,6 @@ const approvesInAnotherMode = (
   answer._tag === "Approve" &&
   turnRuns(stream) &&
   stream.turn.started.permissionMode() !== permissionMode;
-
-const sameAnswer = Schema.toEquivalence(RequestAnswer);
 
 const givenBefore = (item: SessionItem | undefined): RequestAnswer | null =>
   item?.content._tag === "HarnessRequest" ? item.content.request.answer : null;
@@ -210,7 +192,7 @@ const saveAnswer = Effect.fnUntraced(function* (
       if (!(yield* stream.turn.started.saveAnswer({ ...answered, losesItsMode }, beside))) {
         return;
       }
-      stream.unconfirmed.set(itemId, answered);
+      stream.unconfirmed.set(itemId, { ...answered, offered: false });
       if (losesItsMode) {
         stream.turn.pendingModeRequest = itemId;
       }
@@ -234,8 +216,8 @@ export const takeAnswer = (state: SendingState, asked: Answer) =>
   );
 
 /**
- * Handing the Harness an answer, once: to the stream on which it was given, and to no later one. A
- * stream that takes it no more leaves it unconfirmed.
+ * Handing the Harness an answer, once: to the stream on which it was given, and to no later one, also
+ * ahead of a stop of its Turn asked since. A stream that takes it no more leaves it unconfirmed.
  */
 export const handingAnswers = (state: SendingState): OwedWorkKind =>
   answers.kind({
@@ -244,19 +226,17 @@ export const handingAnswers = (state: SendingState): OwedWorkKind =>
       state.taking.withPermit(
         Effect.suspend(() => {
           const stream = state.streams.get(sessionId);
-          if (stream === undefined || !stream.unconfirmed.has(request)) {
+          const waited = stream?.unconfirmed.get(request);
+          if (stream === undefined || waited === undefined || waited.offered) {
             return Effect.void;
           }
-          return stream.phase === "ended" || stream.turn.stopping
-            ? tellUnconfirmed(stream, request, state.hostStops)
-            : Effect.asVoid(
-                Queue.offer(stream.inputs, {
-                  _tag: "AnswerRequest",
-                  request,
-                  answer,
-                  permissionMode,
-                }),
-              );
+          if (stream.phase === "ended" || stream.turn.stopHanded) {
+            return tellUnconfirmed(stream, request, state.hostStops);
+          }
+          waited.offered = true;
+          return Effect.asVoid(
+            Queue.offer(stream.inputs, { _tag: "AnswerRequest", request, answer, permissionMode }),
+          );
         }),
       ),
   });

@@ -3,9 +3,10 @@ import { Clock, Deferred, Duration, Effect, Option, Queue, Schema } from "effect
 import { nameLimit, nameToWrite, triedAgain, writeNameIntoFile } from "../conversation-names.ts";
 import type { NameToWrite, NameWrite } from "../conversation-names.ts";
 import { owedPieces } from "../owed-work.ts";
-import type { OwedWorkKind } from "../owed-work.ts";
+import type { OwedWork, OwedWorkKind } from "../owed-work.ts";
 import type { SessionId } from "../shapes.ts";
 import { runForThePiece } from "./on-its-way.ts";
+import { turnRuns } from "./stream-state.ts";
 import type { NameHanded, OpenStream, StreamState } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -13,7 +14,8 @@ const handToStream = (state: SendingState, stream: OpenStream, write: NameWrite,
   state.taking.withPermit(
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
       Effect.sync(() => {
-        if (stream.phase !== "open" || stopsOrGoes(state, write.sessionId)) {
+        const stopped = turnRuns(stream) && stream.turn.stopping;
+        if (stream.phase !== "open" || stopped || stopsOrGoes(state, write.sessionId)) {
           return undefined;
         }
         stream.namesHanded += 1;
@@ -79,21 +81,21 @@ const keepWhereNamed = (
   );
 };
 
-const writeNameOnStream = Effect.fnUntraced(function* (
+const isNamedOnStream = Effect.fnUntraced(function* (
   state: SendingState,
   stream: OpenStream,
   write: NameWrite,
 ) {
   const toWrite = yield* nameToWrite(write, stream.namedAhead?.name);
   if (Option.isNone(toWrite)) {
-    return;
+    return true;
   }
   const handed = yield* handToStream(state, stream, write, toWrite.value.title);
   if (handed === undefined) {
-    return yield* Effect.logInfo("The Session's stream took no title: it ends, or the Host stops.");
+    yield* Effect.logInfo("The Session's stream took no title: it ends, or the Host stops.");
+    return false;
   }
   const left = Math.max(0, handed.until - (yield* Clock.currentTimeMillis));
-  // The Turn's stop, which ends the stream, waits behind this piece on the list (ADR 0024).
   const answer = yield* Deferred.await(handed.answered).pipe(
     Effect.raceFirst(Effect.as(Deferred.await(stream.turn.stopAsked), null)),
     Effect.timeoutOption(Duration.millis(left)),
@@ -102,39 +104,29 @@ const writeNameOnStream = Effect.fnUntraced(function* (
     yield* giveUp(state, stream, handed);
     // The Harness may still write it, as Claude Code can once its query started late (#91).
     yield* write.records.keepNameWritten(toWrite.value.conversation.id, null);
-    return yield* Effect.logWarning(
+    yield* Effect.logWarning(
       Option.isNone(answer)
         ? `Naming the Harness Conversation was given up at its limit; ${triedAgain}.`
         : `The Session's stream ended or was stopped before the Harness answered its name; ${triedAgain}.`,
     );
+    return false;
   }
   if (answer.value._tag === "NameRefused") {
-    return yield* Effect.logWarning(
+    yield* Effect.logWarning(
       `The Harness Conversation was not named; ${triedAgain}.`,
       answer.value.message,
     );
+    return false;
   }
   yield* keepWhereNamed(state, stream, write, toWrite.value, answer.value.conversationId);
+  return true;
 });
 
-type NameWay = { readonly _tag: "stream"; readonly stream: OpenStream } | { readonly _tag: "file" };
-
-const wayNow = (state: SendingState, sessionId: SessionId): NameWay | undefined => {
-  const adapter = Option.getOrUndefined(state.slot)?.adapter;
-  if (adapter === undefined || state.deletions.has(sessionId)) {
-    return undefined;
-  }
-  const stream = state.streams.get(sessionId);
-  if (stream !== undefined) {
-    return adapter.namesOnStream === true && stream.phase === "open"
-      ? { _tag: "stream", stream }
-      : undefined;
-  }
-  return adapter.nameConversation === undefined ? undefined : { _tag: "file" };
-};
-
-const onStream = owedPieces("nameOnStream", Schema.Struct({}));
+const onStream = owedPieces("nameOnStream", Schema.Struct({ stream: Schema.String }));
 const intoFile = owedPieces("nameIntoFile", Schema.Struct({}));
+
+/** The name of the kind of `namingOnStream`. */
+export const nameOnStreamKind = onStream.name;
 
 const nameWriteOf = (state: SendingState, sessionId: SessionId, harness: string): NameWrite => ({
   projects: state.projects,
@@ -144,31 +136,36 @@ const nameWriteOf = (state: SendingState, sessionId: SessionId, harness: string)
 });
 
 /**
- * Handing the Session's title to its open stream. Where the Host's start cancels it, the title is
- * owed to the conversation's file, which no stream holds by then.
+ * Handing the Session's title to the stream it was owed to, and to no other. One that stream did not
+ * write is owed to the conversation's file in its place, as is one that the Host's start cancels.
  */
 export const namingOnStream = (state: SendingState): OwedWorkKind =>
   onStream.kind({
     atHostStart: "cancelled",
-    onceCancelled: (sessionId) => state.owedWork.owe(sessionId, intoFile.owes({})),
-    carryOut: (sessionId) => {
+    onceCancelled: (sessionId) => state.owedWork.oweOnce(sessionId, intoFile.owes({})),
+    carryOut: (sessionId, piece) => {
       const written = Effect.suspend(() => {
-        const way = wayNow(state, sessionId);
-        return Option.isSome(state.slot) && way?._tag === "stream"
-          ? writeNameOnStream(state, way.stream, nameWriteOf(state, sessionId, state.slot.value.id))
-          : Effect.void;
+        const harness = Option.getOrUndefined(state.slot)?.id;
+        const stream = state.streams.get(sessionId);
+        return harness !== undefined && stream?.id === piece.stream
+          ? isNamedOnStream(state, stream, nameWriteOf(state, sessionId, harness))
+          : Effect.succeed(false);
       });
-      return runForThePiece(state, state.namings, sessionId, written);
+      return Effect.map(runForThePiece(state, state.namings, sessionId, written), (isWritten) =>
+        isWritten === true ? undefined : intoFile.owes({}),
+      );
     },
   });
 
 /**
- * Writing the Session's title into the file of its newest Harness Conversation. No stream holds the
- * file meanwhile: one opened since starts its Harness with a message, whose hand-over waits behind.
+ * Writing the Session's title into the file of its newest Harness Conversation, due while no stream
+ * holds that. One that opens starts its Harness with a message, whose hand-over waits behind. A title
+ * that no try could write is not owed again by the end of a stream.
  */
 export const namingIntoFile = (state: SendingState): OwedWorkKind =>
   intoFile.kind({
     atHostStart: "takenUpAgain",
+    isDue: (sessionId) => !state.holding.has(sessionId),
     carryOut: (sessionId) => {
       const slot = Option.getOrUndefined(state.slot);
       return slot?.adapter.nameConversation === undefined
@@ -183,35 +180,57 @@ export const namingIntoFile = (state: SendingState): OwedWorkKind =>
             ),
           );
     },
+    onGivenUp: Effect.fnUntraced(function* (sessionId) {
+      const harness = Option.getOrUndefined(state.slot)?.id;
+      const given =
+        harness === undefined
+          ? Option.none<NameToWrite>()
+          : yield* nameToWrite(nameWriteOf(state, sessionId, harness));
+      if (Option.isSome(given)) {
+        yield* state.records.keepNameGivenUp(given.value.conversation.id, given.value.title);
+      }
+    }),
+  });
+
+const oweNameBy = (
+  state: SendingState,
+  sessionId: SessionId,
+  owe: OwedWork["Service"]["owe"],
+): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const adapter = Option.getOrUndefined(state.slot)?.adapter;
+    if (adapter === undefined || state.deletions.has(sessionId)) {
+      return Effect.void;
+    }
+    const stream = state.streams.get(sessionId);
+    if (adapter.namesOnStream === true && stream?.phase === "open") {
+      return owe(sessionId, onStream.owes({ stream: stream.id }));
+    }
+    return adapter.nameConversation === undefined ? Effect.void : owe(sessionId, intoFile.owes({}));
   });
 
 /**
- * Owes the Session's title to its Harness Conversation, on its open stream, else into the
- * conversation's file; one whose stream ends is owed by that end. Run under the permit of `taking`,
+ * Owes the Session's title to its Harness Conversation: on its open stream, else into the
+ * conversation's file, once a stream that ends holds it no more. Run under the permit of `taking`,
  * inside the transaction that gives the Session the title.
  */
 export const oweName = (state: SendingState, sessionId: SessionId): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    const way = wayNow(state, sessionId);
-    return way === undefined
-      ? Effect.void
-      : state.owedWork.owe(sessionId, (way._tag === "stream" ? onStream : intoFile).owes({}));
-  });
+  oweNameBy(state, sessionId, state.owedWork.owe);
 
 /**
- * As `oweName`, once a stream of the Session has ended, where its title is not the name last written.
- * While the Host stops, its next start writes it.
+ * As `oweName`, once a stream of the Session has ended, where its title is neither the name last
+ * written nor one given up. While the Host stops, its next start writes it.
  */
 export const oweNameNotWritten = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
 ) {
   const harness = Option.getOrUndefined(state.slot)?.id;
-  if (
-    harness !== undefined &&
-    Option.isSome(yield* nameToWrite(nameWriteOf(state, sessionId, harness)))
-  ) {
-    yield* oweName(state, sessionId);
-    yield* state.owedWork.wake(sessionId);
+  const toWrite =
+    harness === undefined
+      ? undefined
+      : Option.getOrUndefined(yield* nameToWrite(nameWriteOf(state, sessionId, harness)));
+  if (toWrite !== undefined && toWrite.title !== toWrite.conversation.nameGivenUp) {
+    yield* oweNameBy(state, sessionId, state.owedWork.oweOnce);
   }
 });

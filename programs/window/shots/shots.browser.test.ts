@@ -619,29 +619,36 @@ describe("the Window's states, in Light and Dark", () => {
     });
     await sendTo(host, id, await commands.recordedMessage(recording));
     const request = openRequestOf(await playUntil(host, id, requestWaiting));
+    if (request === undefined) {
+      return expect.unreachable("The Harness waits for no answer.");
+    }
+    await expect.element(requestCard(opened)).toBeVisible();
     const answers = [
       new PickedOptions({ labels: ["Tea"] }),
       new PickedOptions({ labels: ["Biscuits", "Cake"] }),
       new OwnAnswer({ text: "A tall glass" }),
     ];
-    if (request !== undefined) {
-      await askHost(host, (client) =>
-        client.AnswerRequest({
-          sessionId: id,
-          itemId: request.id,
-          answer: new QuestionAnswers({ answers }),
-        }),
-      );
-    }
-    await expect
-      .element(opened.window.getByText(text("session.answerUnconfirmed.turnRuns")))
-      .toBeVisible();
-    await noRequestCardIn(opened);
+    await askHost(host, (client) =>
+      client.AnswerRequest({
+        sessionId: id,
+        itemId: request.id,
+        answer: new QuestionAnswers({ answers }),
+      }),
+    );
+    const answerAndLineStand = async (
+      line: "session.answerUnconfirmed" | "session.answerUnconfirmed.turnRuns",
+    ) => {
+      await noRequestCardIn(opened);
+      await expect.element(opened.window.getByText("A tall glass", { exact: true })).toBeVisible();
+      await expect.element(opened.window.getByText(text(line), { exact: true })).toBeVisible();
+    };
+    await answerAndLineStand("session.answerUnconfirmed.turnRuns");
     await shoot(opened, "132-answer-unconfirmed");
 
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
     await playUntil(host, id, turnEnded);
     await expect.element(opened.window.getByText(text("session.turn.stopped"))).toBeVisible();
+    await answerAndLineStand("session.answerUnconfirmed");
     await shoot(opened, "133-answer-unconfirmed-turn-stopped");
   });
 

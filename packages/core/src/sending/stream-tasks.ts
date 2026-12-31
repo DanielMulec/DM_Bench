@@ -80,16 +80,6 @@ export const taskOfSubagentNoted = (
   return withTasks ? taskOfSubagent(stream, report.subagent) : undefined;
 };
 
-export const savedInTheTaskTurn = (
-  report: ItemReported,
-  { holder }: SubagentOfTask,
-): Effect.Effect<Effect.Effect<void>> => {
-  const saved = Effect.uninterruptible(Effect.andThen(holder.take(report), holder.save));
-  return report.content._tag === "HarnessRequest"
-    ? Effect.as(saved, Effect.void)
-    : Effect.succeed(saved);
-};
-
 export const opensARequestOfAnEndedTask = (
   stream: StreamTasks,
   report: ItemReported,

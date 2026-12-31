@@ -22,6 +22,8 @@ import type {
   Saved,
   SavedBeside,
 } from "./session-records/changes.ts";
+import { conversationNames } from "./session-records/conversation-names.ts";
+import type { ConversationName } from "./session-records/conversation-names.ts";
 import { handOverStatements } from "./session-records/hand-overs.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
@@ -29,16 +31,6 @@ import { queueStatements } from "./session-records/queue.ts";
 import type { NextQueued } from "./session-records/queue.ts";
 import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
 import { writingOf } from "./session-records/writing.ts";
-
-/** A Session's Harness Conversation with the name DM Bench last wrote into it. */
-export interface ConversationName {
-  /** DM Bench's own id of the conversation. */
-  readonly id: string;
-  /** The Harness's own id of the conversation, once the Harness has reported it. */
-  readonly conversationId: string | null;
-  /** The name last written into it, or it was started with; null while there is none. */
-  readonly nameWritten: string | null;
-}
 
 /** A saved change with the Session it is of. */
 export interface SavedChange {
@@ -122,6 +114,8 @@ export class SessionRecords extends Context.Service<
      * and no Client is told.
      */
     readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
+    /** As `keepNameWritten`, a title that no try could write into the conversation's file. */
+    readonly keepNameGivenUp: (conversation: string, title: string) => Effect.Effect<void>;
     /**
      * Saves the first mark of a message of the user's, before it is handed to the Harness Adapter
      * (ADR 0025). Like the second, it is no change of the Session Record, and no Client is told.
@@ -187,6 +181,7 @@ export class SessionRecords extends Context.Service<
       const queue = queueStatements(sql);
       const write = writingOf(sql, statements, queue);
       const inOneStep = inOneStepOf(sql);
+      const names = conversationNames(sql, statements);
       const leftOpen = leftOpenStatements(sql, statements);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
 
@@ -214,24 +209,6 @@ export class SessionRecords extends Context.Service<
               resumeAt: row.resume_at,
             })),
           ),
-          Effect.orDie,
-        );
-
-      const conversationNameOf = (sessionId: SessionId, harness: string) =>
-        statements.newestConversation({ sessionId, harness }).pipe(
-          Effect.map(
-            Option.map((row): ConversationName => ({
-              id: row.id,
-              conversationId: row.conversation_id,
-              nameWritten: row.name_written,
-            })),
-          ),
-          Effect.orDie,
-        );
-
-      const keepNameWritten = (conversation: string, name: string | null) =>
-        sql`UPDATE harness_conversations SET name_written = ${name} WHERE id = ${conversation}`.pipe(
-          Effect.asVoid,
           Effect.orDie,
         );
 
@@ -461,8 +438,9 @@ export class SessionRecords extends Context.Service<
         open,
         openChangedTurns,
         conversationOf,
-        conversationNameOf,
-        keepNameWritten,
+        conversationNameOf: names.of,
+        keepNameWritten: names.keepWritten,
+        keepNameGivenUp: names.keepGivenUp,
         markHanding: handOvers.handing,
         markNeverRead: handOvers.neverRead,
         openTurnOf,

@@ -1,12 +1,10 @@
-import { Console, Duration, Effect, Logger, Option, Schema } from "effect";
+import { Console, Duration, Effect } from "effect";
 import { writeSync } from "node:fs";
 
-import { startHost } from "../host.ts";
 import type { HostModule } from "../host.ts";
-import { listStandsStill, StandsStill, tellTheTest, throwawayFolderAt } from "./host-process.ts";
-import { access, warmAdapterFixture } from "./warm-streams.ts";
-
-const [, , dataFolder = "", standsStill] = process.argv;
+import { runKillableHost, tellTheTest } from "./host-process.ts";
+import type { StandsStill } from "./host-process.ts";
+import { warmAdapterFixture } from "./warm-streams.ts";
 
 const stopTheProcessWhereItIs = Effect.sync(() => {
   writeSync(process.stdout.fd, `${tellTheTest({ _tag: "ReplacementWaits" })}\n`);
@@ -27,7 +25,9 @@ const stoppingAtTheSecondStream = (): HostModule => {
   };
 };
 
-const moduleWhere = (still: typeof StandsStill.Type): HostModule => {
+const namingNothing = { nameConversation: () => Effect.never, namesOnStream: true };
+
+const moduleWhere = (still: StandsStill): HostModule => {
   switch (still) {
     case "theProcessAtAReplacement":
       return stoppingAtTheSecondStream();
@@ -44,45 +44,14 @@ const moduleWhere = (still: typeof StandsStill.Type): HostModule => {
         nameConversation: () => Effect.never,
         namesOnStream: true,
       }).module;
+    case "theStreamAsItEnds":
+      return warmAdapterFixture("1 hour", undefined, namingNothing).module;
+    case "nothingAndNamesAreRefused": {
+      const fixture = warmAdapterFixture(undefined, undefined, namingNothing);
+      fixture.answerNames("refused");
+      return fixture.module;
+    }
   }
 };
 
-const standingStill = listStandsStill.kind({
-  atHostStart: "cancelled",
-  carryOut: () => Effect.andThen(Console.log(tellTheTest({ _tag: "OwedWorkWaits" })), Effect.never),
-});
-
-const runHostOn = (folder: string, still: typeof StandsStill.Type) =>
-  Effect.scoped(
-    startHost({
-      dataFolder: folder,
-      port: 0,
-      access,
-      modules: [{ ...moduleWhere(still), owedWork: [standingStill] }],
-    }).pipe(
-      Effect.tap(({ url }) => Console.log(tellTheTest({ _tag: "Ready", url }))),
-      Effect.andThen(Effect.never),
-    ),
-  );
-
-const refuseToStart = Effect.andThen(
-  Console.error(
-    "The Host of a test runs only on an existing throwaway folder, named by its absolute path, and told what stands still in it.",
-  ),
-  Effect.sync(() => {
-    process.exitCode = 2;
-  }),
-);
-
-Effect.runFork(
-  Option.match(
-    Option.all({
-      folder: throwawayFolderAt(dataFolder),
-      still: Schema.decodeUnknownOption(StandsStill)(standsStill),
-    }),
-    {
-      onNone: () => refuseToStart,
-      onSome: ({ folder, still }) => runHostOn(folder, still),
-    },
-  ).pipe(Effect.provideService(Logger.LogToStderr, true)),
-);
+runKillableHost(moduleWhere);

@@ -18,9 +18,9 @@ interface RunningForSession {
   /** Its open stream, which ends once its Harness Adapter has stopped what it ran. */
   readonly stream: OpenStream | undefined;
   /** Its title call on its way, which the delete ends. */
-  readonly titleCall: Fiber.Fiber<void, unknown> | undefined;
+  readonly titleCall: Fiber.Fiber<unknown, unknown> | undefined;
   /** Its name write on its way, which is bounded by its own limit. */
-  readonly naming: Fiber.Fiber<void, unknown> | undefined;
+  readonly naming: Fiber.Fiber<unknown, unknown> | undefined;
 }
 
 const endRunning = ({ naming, stream, titleCall }: RunningForSession): Effect.Effect<void> =>
@@ -73,6 +73,8 @@ const removeOnceStopped = (
       Effect.gen(function* () {
         yield* state.records.remove(sessionId, owes);
         yield* state.settings.gone(sessionId);
+        yield* state.owedWork.endRemoved(sessionId);
+        state.secondSnapshots.delete(sessionId);
         yield* state.owedWork.wake(sessionId);
       }),
     );

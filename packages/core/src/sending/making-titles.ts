@@ -13,7 +13,7 @@ import type { SendingState } from "./state.ts";
 
 const titles = owedPieces(
   "makeTitle",
-  Schema.Struct({ message: SessionItemId, from: Schema.String }),
+  Schema.Struct({ message: SessionItemId, firstTitle: Schema.String }),
 );
 
 const adapterOf = ({ slot }: SendingState) => Option.getOrUndefined(slot)?.adapter;
@@ -21,24 +21,27 @@ const adapterOf = ({ slot }: SendingState) => Option.getOrUndefined(slot)?.adapt
 const makeTitle = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
-  { from, message }: { readonly message: SessionItemId; readonly from: string },
+  { firstTitle, message }: { readonly message: SessionItemId; readonly firstTitle: string },
 ) {
   const adapter = adapterOf(state);
   const session = Option.getOrUndefined(yield* state.projects.session(sessionId));
   const content = Option.getOrUndefined(yield* state.records.item(sessionId, message))?.content;
   if (
     adapter?.makeTitle === undefined ||
-    session?.title !== from ||
+    session?.title !== firstTitle ||
     content?._tag !== "UserMessage"
   ) {
     return;
   }
-  const made = Option.getOrElse(yield* madeTitle(adapter.makeTitle, content.text), () => from);
-  if (made === from) {
+  const made = Option.getOrElse(
+    yield* madeTitle(adapter.makeTitle, content.text),
+    () => firstTitle,
+  );
+  if (made === firstTitle) {
     return;
   }
   const replaced = yield* state.taking.withPermit(
-    state.projects.replaceTitle(sessionId, from, made, oweName(state, sessionId)),
+    state.projects.replaceTitle(sessionId, firstTitle, made, oweName(state, sessionId)),
   );
   yield* replaced
     ? state.owedWork.wake(sessionId)
@@ -69,5 +72,5 @@ export const oweForMessage =
       oweHandOver(state, sessionId, message),
       firstTitle === null || adapterOf(state)?.makeTitle === undefined
         ? Effect.void
-        : state.owedWork.owe(sessionId, titles.owes({ message, from: firstTitle })),
+        : state.owedWork.owe(sessionId, titles.owes({ message, firstTitle })),
     );

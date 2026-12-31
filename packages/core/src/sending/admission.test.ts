@@ -1,17 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
-import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 
 import type { HostClient } from "../client/connection.ts";
-import type { Migration } from "../database/database.ts";
 import type { HarnessAdapter, HarnessAnswer } from "../harness-contract.ts";
-import { coreMigrations } from "../host.ts";
-import type { HostModule } from "../host.ts";
 import { Receipts } from "../receipts.ts";
 import { Sending } from "../sending.ts";
 import { SessionRecords } from "../session-records.ts";
-import { Allow, AllowForSession, Approve, ClientRequestId, Deny } from "../shapes.ts";
+import { Allow, AllowForSession, Approve, ClientRequestId, Deny, KeepPlanning } from "../shapes.ts";
 import type { SessionId, SessionItem, SessionItemId, SettingsOfSession } from "../shapes.ts";
 import {
   inDatabase,
@@ -20,6 +16,7 @@ import {
   onItsWay,
   refusalOf,
 } from "../test-support/client-requests.ts";
+import { hostWithItsDatabase } from "../test-support/held-database.ts";
 import { servicesOn, startedSession } from "../test-support/host-services.ts";
 import { settingsOf } from "../test-support/settings.ts";
 import {
@@ -27,6 +24,7 @@ import {
   asksInTheBackground,
   hostOfItsOwn,
   newSession,
+  planRequest,
   planRequestId,
   presentsAPlan,
   requestId as backgroundRequestId,
@@ -37,6 +35,7 @@ import {
   untilSeen,
   warmAdapterFixture,
   wholeOf,
+  worksOn,
 } from "../test-support/warm-streams.ts";
 import { deleteRequest, messageRequest } from "./client-requests.ts";
 
@@ -109,70 +108,6 @@ const notedIn = (dataFolder: string) =>
       .all()
       .map((row) => [row["outcome"], row["held"]]),
   );
-
-/**
- * A Host's one connection to its database, which a test holds: what the Host asks of the database
- * meanwhile waits, and goes ahead in the order it was asked. A Host started with `migrations` hands
- * its connection over by the last of them.
- */
-const heldDatabase = () => {
-  const handedOver = Deferred.makeUnsafe<SqlClient.SqlClient>();
-  const migrations: ReadonlyArray<Migration> = [
-    ...coreMigrations,
-    {
-      id: coreMigrations.length + 1,
-      name: "a test takes the connection",
-      up: Effect.flatMap(SqlClient.SqlClient, (sql) =>
-        Effect.asVoid(Deferred.succeed(handedOver, sql)),
-      ),
-    },
-  ];
-  const hold = Effect.gen(function* () {
-    const sql = yield* Deferred.await(handedOver);
-    const [held, over] = [yield* Deferred.make<void>(), yield* Deferred.make<string>()];
-    const holding = yield* Effect.forkScoped(
-      sql.withTransaction(
-        Deferred.succeed(held, undefined).pipe(
-          Effect.andThen(Deferred.await(over)),
-          Effect.flatMap((last) => sql.unsafe(last)),
-        ),
-      ),
-      { startImmediately: true },
-    );
-    return {
-      held: Deferred.await(held),
-      letGoAfter: (last: string) =>
-        Effect.andThen(Deferred.succeed(over, last), Fiber.join(holding)),
-    };
-  });
-  return {
-    migrations,
-    /** Holds the connection from now until `letGo`; `letOneThrough` lets the first that waits go. */
-    hold: Effect.gen(function* () {
-      let current = yield* hold;
-      yield* current.held;
-      return {
-        letGo: Effect.suspend(() => current.letGoAfter("SELECT 1")),
-        /** Lets go once the test has made a last change itself, which no other can cross. */
-        letGoAfter: (last: string) => Effect.suspend(() => current.letGoAfter(last)),
-        letOneThrough: Effect.gen(function* () {
-          const before = current;
-          current = yield* hold;
-          yield* before.letGoAfter("SELECT 1");
-          yield* current.held;
-        }),
-      };
-    }),
-  };
-};
-
-/** A Host whose database the test can hold, with a Client of it. */
-const hostWithItsDatabase = Effect.fnUntraced(function* (fixture: { readonly module: HostModule }) {
-  const dataFolder = yield* throwawayDataFolder;
-  const database = heldDatabase();
-  const { client } = yield* hostOfItsOwn(fixture, dataFolder, database.migrations);
-  return { client, database, dataFolder };
-});
 
 /**
  * A Harness's first answer, given at `answer`, which tells whether the fiber that keeps its
@@ -381,6 +316,99 @@ describe("a request taken by the Host", () => {
         assert.isTrue(Exit.isSuccess(asSaved));
         assert.strictEqual(refusalOf(asTheHarnessSaid), "requestNotOpen");
         assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest"]);
+      }),
+  );
+
+  // However far the answer has come as the Harness closes its request with none.
+  for (const steps of [1, 2, 3, 4, 5, 6, 7]) {
+    it.effect(
+      `as an answer the Harness gives the request up at its step ${steps} is saved and at once said not to be confirmed`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = warmAdapterFixture();
+          const { client, database } = yield* hostWithItsDatabase(fixture);
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, asksInItsTurn);
+          yield* untilItem(client, sessionId, turnRequestId, isOpen);
+          fixture.takeAnswersClosingNothing();
+          const emittedBefore = fixture.seen.emittedReportTags.length;
+
+          const holding = yield* database.hold;
+          const answering = yield* onItsWay(
+            client,
+            client.AnswerRequest({ sessionId, itemId: turnRequestId, answer: new Allow({}) }),
+          );
+          yield* Effect.forEach(Array.from({ length: steps }), () => holding.letOneThrough);
+          yield* Queue.offer(fixture.control, "givesTheRequestUp");
+          yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+          yield* onItsWay(client, Effect.void);
+          yield* holding.letGo;
+          const answered = yield* Fiber.join(answering);
+          yield* untilItem(client, sessionId, turnRequestId, ({ closing }) => closing !== null);
+          const unconfirmed = Effect.map(wholeOf(client, sessionId), ({ items }) =>
+            items.filter(({ content }) => content._tag === "AnswerUnconfirmed"),
+          );
+          yield* until(Effect.map(unconfirmed, (lines) => lines.length > 0));
+          const request = yield* itemAt(client, sessionId, turnRequestId);
+
+          assert.isTrue(Exit.isSuccess(answered));
+          assert.strictEqual(request?.closing, "completed");
+          assert.lengthOf(yield* unconfirmed, 1);
+          assert.strictEqual(fixture.seen.open, 1);
+        }),
+    );
+  }
+
+  it.effect(
+    "as an answer a report of the Harness's waits with never replaces it once accepted",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const { client, database } = yield* hostWithItsDatabase(fixture);
+        const other = yield* newSession(client);
+        yield* send(client, other, worksOn);
+        yield* untilSeen(client, () => fixture.starts.length === 1);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, presentsAPlan);
+        yield* untilItem(client, sessionId, planRequestId, isOpen);
+        fixture.takeAnswersClosingNothing();
+        const emittedBefore = fixture.seen.emittedReportTags.length;
+        const emitted = (reports: number) =>
+          until(
+            Effect.sync(() => fixture.seen.emittedReportTags.length === emittedBefore + reports),
+          );
+
+        const holding = yield* database.hold;
+        const answering = yield* onItsWay(
+          client,
+          client.AnswerRequest({
+            sessionId,
+            itemId: planRequestId,
+            answer: new KeepPlanning({ words: null }),
+          }),
+        );
+        // The other Session's Turn ends, whose save has the permit that the report and then the answer
+        // wait for once the answer's look for its Receipt went ahead.
+        yield* Queue.offer(fixture.control, "endsItsTurn");
+        yield* emitted(1);
+        yield* onItsWay(client, Effect.void);
+        yield* Queue.offer(fixture.control, planRequest(new Approve({})));
+        yield* emitted(2);
+        yield* onItsWay(client, Effect.void);
+        yield* holding.letOneThrough;
+        yield* onItsWay(client, Effect.void);
+        yield* holding.letGo;
+        const answered = yield* Fiber.join(answering);
+        yield* untilItem(client, sessionId, planRequestId, ({ closing }) => closing !== null);
+        const whole = yield* wholeOf(client, sessionId);
+        const request = whole.items.find(({ id }) => id === planRequestId)?.content;
+
+        assert.strictEqual(refusalOf(answered), "requestNotOpen");
+        assert.deepStrictEqual(
+          request?._tag === "HarnessRequest" ? request.request.answer : null,
+          new Approve({}),
+        );
+        assert.isFalse(whole.items.some(({ content }) => content._tag === "AnswerUnconfirmed"));
       }),
   );
 

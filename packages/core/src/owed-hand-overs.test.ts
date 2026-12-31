@@ -1003,7 +1003,7 @@ const kindNoting = (name: string, atHostStart: OwedWorkKind["atHostStart"], done
     carryOut: (_sessionId, { say }) =>
       say === "fail"
         ? Effect.die(new Error("This piece fails."))
-        : Effect.sync(() => done.push(`${name}: ${say}`)),
+        : Effect.sync(() => void done.push(`${name}: ${say}`)),
   });
 
 /** The kind, whose pieces that say "throw" throw as they are begun, before there is an effect. */

@@ -10,7 +10,6 @@ import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { RecordedItems } from "./recorded-items.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
-import type { TurnSide } from "./snapshots.ts";
 import type { ItemWrite } from "./session-records/changes.ts";
 import type { MessageTaking, StartedTurn, TaskClosing, TurnToRecord } from "./started-turn.ts";
 import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
@@ -184,7 +183,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const takeItem = (report: ItemReported): Effect.Effect<void> => {
+  const takeItem = (report: ItemReported) => Effect.suspend(() => takenItem(report));
+
+  const takenItem = (report: ItemReported): Effect.Effect<void> => {
     const known = items.byId.get(report.id);
     if (known !== undefined && isAnsweredRequest(known)) {
       return Effect.void;
@@ -259,12 +260,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
   };
 
-  const placeOf = (side: TurnSide) => ({
-    folder: run.workingFolder,
-    sessionId: run.sessionId,
-    turnId: turn.id,
-    side,
-  });
+  const place = { folder: run.workingFolder, sessionId: run.sessionId, turnId: run.turn.id };
 
   const turnHere = Effect.map(
     Effect.suspend(() => records.turn(run.sessionId, turn.id)),
@@ -272,7 +268,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   );
 
   const capturingBefore = (after: Effect.Effect<void>) =>
-    Effect.flatMap(snapshots.capture(placeOf("before"), turnHere, after), (taken) =>
+    Effect.flatMap(snapshots.captureFirst(place, turnHere, after), (taken) =>
       saving.withPermit(
         Effect.sync(() => {
           if (Option.isSome(taken)) {
@@ -408,6 +404,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     openRequest: (id) => {
       const item = items.byId.get(id);
       return item !== undefined && isOpenRequest(item) ? item : undefined;
+    },
+    answerGiven: (id) => {
+      const content = items.byId.get(id)?.content;
+      return content?._tag === "HarnessRequest" ? content.request.answer : null;
     },
     saveAnswer,
     noteAnswered: (answered) => items.noteSaved(answered),

@@ -193,12 +193,12 @@ export class StoredImages extends Context.Service<
                   const stillUnlisted = yield* Effect.filter(unlisted, (id) =>
                     Effect.map(find(id), Option.isNone),
                   );
-                  const left = yield* Effect.forEach(
+                  const left = (yield* Effect.forEach(
                     [...ids, ...stillUnlisted].filter((id) => !named.includes(id)),
                     removeOne,
-                  );
-                  if (left.flat().length > 0) {
-                    return yield* new FilesNotRemoved({ ids: left.flat() });
+                  )).flat();
+                  if (left.length > 0) {
+                    return yield* new FilesNotRemoved({ ids: left });
                   }
                 }),
               );

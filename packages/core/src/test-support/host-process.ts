@@ -1,4 +1,4 @@
-import { Deferred, Effect, Option, Schema } from "effect";
+import { Console, Deferred, Effect, Logger, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { spawn } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -6,11 +6,13 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 
+import { startHost } from "../host.ts";
+import type { HostModule } from "../host.ts";
 import { owedPieces } from "../owed-work.ts";
 import { connectionPath } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import { inDatabase } from "./client-requests.ts";
-import { connect } from "./warm-streams.ts";
+import { access, connect } from "./warm-streams.ts";
 
 const loopbackEndpoint =
   /^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(?<port>[1-9]\d{0,4})(?<path>\/.*)$/u;
@@ -32,6 +34,7 @@ export const HostTold = Schema.fromJsonString(
     Schema.TaggedStruct("ReplacementWaits", {}),
     Schema.TaggedStruct("OwedWorkWaits", {}),
     Schema.TaggedStruct("TitleAsked", {}),
+    Schema.TaggedStruct("OwedWorkGivenUp", {}),
   ]),
 );
 
@@ -70,40 +73,52 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
 };
 
 /**
- * What stands still in the Host's process: a stream asked for the next message; that message, behind
- * a stream that takes none and ends in an hour; the whole process, before it hands a message to a
- * second stream; or each title call and each name handed to a stream, which get no answer.
+ * What stands still in the Host's process, such as `theNextMessage` behind a stream that takes none, or
+ * the process itself before it hands a message to a second stream. A stream that ends takes an hour, and
+ * `theTitles` are title calls and names handed to a stream, which get no answer.
  */
 export const StandsStill = Schema.Literals([
   "theStreamAsked",
   "theNextMessage",
   "theProcessAtAReplacement",
   "theTitles",
+  "theStreamAsItEnds",
+  "nothingAndNamesAreRefused",
 ]);
+export type StandsStill = typeof StandsStill.Type;
+
+const listStandsStill = owedPieces("standsStill", Schema.Struct({}));
 
 /**
- * The kind of owed work at which a killable Host's list stands still, once a test put a piece of it on
- * a Session's list: what the Session owes behind it is saved and never carried out.
+ * The kind of owed work of which a killable Host fails each try; once it gave a piece up, it tells the
+ * test, and the piece stays on the list.
  */
-export const listStandsStill = owedPieces("standsStill", Schema.Struct({}));
-type StandsStill = typeof StandsStill.Type;
+export const alwaysFails = owedPieces("alwaysFails", Schema.Struct({}));
 
-const startProcess = (dataFolder: string, standsStill: StandsStill, searchPath?: string) => {
-  const child = spawn(
-    process.execPath,
-    [join(import.meta.dirname, "killable-host.ts"), dataFolder, standsStill],
-    {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...(searchPath === undefined ? null : { PATH: searchPath }) },
-    },
-  );
+interface HostProgram {
+  /** The file that calls `runKillableHost`: the Core's own, on a stand-in for a Harness, unless named. */
+  readonly program?: string;
+  /** Its `PATH`, that of the test unless named. */
+  readonly searchPath?: string;
+}
+
+const startProcess = (
+  dataFolder: string,
+  standsStill: StandsStill,
+  { program = join(import.meta.dirname, "killable-host.ts"), searchPath }: HostProgram,
+) => {
+  const child = spawn(process.execPath, [program, dataFolder, standsStill], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...(searchPath === undefined ? null : { PATH: searchPath }) },
+  });
   const ended = Deferred.makeUnsafe<NodeJS.Signals | null, Error>();
   const ready = Deferred.makeUnsafe<string>();
   const streamAsked = Deferred.makeUnsafe<void>();
   const replacementWaits = Deferred.makeUnsafe<void>();
   const owedWorkWaits = Deferred.makeUnsafe<void>();
   const titleAsked = Deferred.makeUnsafe<void>();
-  const waits = { streamAsked, replacementWaits, owedWorkWaits, titleAsked };
+  const owedWorkGivenUp = Deferred.makeUnsafe<void>();
+  const waits = { streamAsked, replacementWaits, owedWorkWaits, titleAsked, owedWorkGivenUp };
   const started = { child, ended, ready, ...waits, diagnostics: "" };
   child.on("error", (error) => Deferred.doneUnsafe(ended, Effect.fail(error)));
   child.once("close", (_code, signal) => Deferred.doneUnsafe(ended, Effect.succeed(signal)));
@@ -119,6 +134,8 @@ const startProcess = (dataFolder: string, standsStill: StandsStill, searchPath?:
       Deferred.doneUnsafe(owedWorkWaits, Effect.void);
     } else if (told?._tag === "TitleAsked") {
       Deferred.doneUnsafe(titleAsked, Effect.void);
+    } else if (told?._tag === "OwedWorkGivenUp") {
+      Deferred.doneUnsafe(owedWorkGivenUp, Effect.void);
     }
   });
   child.stderr.on("data", (chunk: Buffer) => {
@@ -150,15 +167,16 @@ const untilTold = <A>(host: HostProcess, told: Deferred.Deferred<A>) => {
 
 /**
  * A Host in a process of its own on the Data Folder, with a Client of it. `kill` ends it at once,
- * with no stop of its own, as the test's end does where it still runs. `searchPath` is its `PATH`.
+ * with no stop of its own, as the test's end does where it still runs. `holdTheListOf` has a Session's
+ * list stand still from the next work on, which is saved and never carried out.
  */
 export const killableHost = Effect.fnUntraced(function* (
   dataFolder: string,
   standsStill: StandsStill = "theStreamAsked",
-  searchPath?: string,
+  program: HostProgram = {},
 ) {
   const host = yield* Effect.acquireRelease(
-    Effect.sync(() => startProcess(dataFolder, standsStill, searchPath)),
+    Effect.sync(() => startProcess(dataFolder, standsStill, program)),
     signalOnceKilled,
   );
   const url = yield* untilTold(host, host.ready);
@@ -178,7 +196,64 @@ export const killableHost = Effect.fnUntraced(function* (
       }),
     untilTheListStandsStill: untilTold(host, host.owedWorkWaits),
     untilTitleAsked: untilTold(host, host.titleAsked),
+    untilOwedWorkGivenUp: untilTold(host, host.owedWorkGivenUp),
     untilStreamAsked: untilTold(host, host.streamAsked),
     untilReplacementWaits: untilTold(host, host.replacementWaits),
   };
 });
+
+const standingStill = listStandsStill.kind({
+  atHostStart: "cancelled",
+  carryOut: () => Effect.andThen(Console.log(tellTheTest({ _tag: "OwedWorkWaits" })), Effect.never),
+});
+
+const failing = alwaysFails.kind({
+  atHostStart: "takenUpAgain",
+  carryOut: () => Effect.fail({ message: "Each try fails." }),
+  onGivenUp: () =>
+    Effect.andThen(Console.log(tellTheTest({ _tag: "OwedWorkGivenUp" })), Effect.never),
+});
+
+const runHostOn = (folder: string, module: HostModule) =>
+  Effect.scoped(
+    startHost({
+      dataFolder: folder,
+      port: 0,
+      access,
+      modules: [{ ...module, owedWork: [standingStill, failing] }],
+    }).pipe(
+      Effect.tap(({ url }) => Console.log(tellTheTest({ _tag: "Ready", url }))),
+      Effect.andThen(Effect.never),
+    ),
+  );
+
+const refuseToStart = Effect.andThen(
+  Console.error(
+    "The Host of a test runs only on an existing throwaway folder, named by its absolute path, and told what stands still in it.",
+  ),
+  Effect.sync(() => {
+    process.exitCode = 2;
+  }),
+);
+
+/**
+ * Runs the Host that `killableHost` starts, as the program of its process: on the Data Folder the
+ * process was given, its Slot filled as `moduleWhere` says.
+ */
+export const runKillableHost = (
+  moduleWhere: (standsStill: StandsStill, dataFolder: string) => HostModule,
+): void => {
+  const [, , dataFolder = "", standsStill] = process.argv;
+  Effect.runFork(
+    Option.match(
+      Option.all({
+        folder: throwawayFolderAt(dataFolder),
+        still: Schema.decodeUnknownOption(StandsStill)(standsStill),
+      }),
+      {
+        onNone: () => refuseToStart,
+        onSome: ({ folder, still }) => runHostOn(folder, moduleWhere(still, folder)),
+      },
+    ).pipe(Effect.provideService(Logger.LogToStderr, true)),
+  );
+};

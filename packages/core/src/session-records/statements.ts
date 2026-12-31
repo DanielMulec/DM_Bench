@@ -170,7 +170,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
     Result: ConversationRow,
     execute: ({ harness, sessionId }) =>
-      sql`SELECT id, harness, conversation_id, resume_at, name_written
+      sql`SELECT id, harness, conversation_id, resume_at, name_written, name_given_up
           FROM harness_conversations
           WHERE session_id = ${sessionId} AND harness = ${harness}
           ORDER BY rowid DESC LIMIT 1`,

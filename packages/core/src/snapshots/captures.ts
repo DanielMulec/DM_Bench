@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { NoSnapshot, SnapshotTaken } from "../shapes.ts";
 import type { SessionId, SnapshotOutcome } from "../shapes.ts";
 import { commitOf, dropRefAt, pointRefAt, removeRefsOf } from "./capture.ts";
-import type { SnapshotPlace } from "./capture.ts";
+import type { PlaceOfTurn, SnapshotPlace } from "./capture.ts";
 import { GitFailed } from "./git.ts";
 import { makeFirstSnapshotPauses } from "./timeouts.ts";
 
@@ -42,6 +42,9 @@ const topOfRepositoryAt = (folder: string): string | undefined => {
 
 type CaptureFailure = Effect.Error<ReturnType<typeof commitOf>>;
 
+/** Why a capture failed that can go through when it is tried again. */
+export type SnapshotNotTaken = Exclude<CaptureFailure, { readonly _tag: "NotARepository" }>;
+
 const logFailure = (failure: CaptureFailure) =>
   failure._tag === "NotARepository"
     ? Effect.logDebug("No Snapshot: the folder is no Git repository.", failure)
@@ -57,6 +60,9 @@ const noSnapshotFor = (failure: CaptureFailure): NoSnapshot => {
       return new NoSnapshot({ reason: "failed" });
   }
 };
+
+const outcomeOf = (failure: CaptureFailure) =>
+  Effect.as(logFailure(failure), Option.some<SnapshotOutcome>(noSnapshotFor(failure)));
 
 const ranAMinute = new GitFailed({ args: [], missing: false, code: null, stderr: "Ran a minute." });
 
@@ -108,7 +114,7 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     physical: string,
     publishing: Publishing,
     after: Effect.Effect<void>,
-  ): Effect.Effect<Option.Option<SnapshotOutcome>> =>
+  ): Effect.Effect<Option.Option<SnapshotOutcome>, CaptureFailure> =>
     Effect.andThen(
       after,
       permitFor(physical).withPermit(
@@ -118,16 +124,15 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       ),
     ).pipe(
       Effect.timeoutOrElse({ duration: captureRunsAtMost, orElse: () => Effect.fail(ranAMinute) }),
-      Effect.tapError(logFailure),
-      Effect.catch((error) => Effect.succeedSome(noSnapshotFor(error))),
     );
 
   const captureFirst = Effect.fnUntraced(function* (
-    place: SnapshotPlace,
-    physical: string,
+    ofTurn: PlaceOfTurn,
     wanted: Effect.Effect<boolean>,
     after: Effect.Effect<void>,
   ) {
+    const place: SnapshotPlace = { ...ofTurn, side: "before" };
+    const physical = physicalPathOf(place.folder);
     if (!pauses.mayTry(physical, yield* Clock.currentTimeMillis)) {
       yield* Effect.logInfo("No first Snapshot tried: the folder's last ones timed out.", {
         folder: place.folder,
@@ -151,7 +156,7 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       return claim === "gaveUp";
     });
     const capturing = yield* Effect.forkIn(
-      captured(place, physical, publishing, after),
+      Effect.catch(captured(place, physical, publishing, after), outcomeOf),
       background,
     );
     const waited = yield* Fiber.join(capturing).pipe(
@@ -173,16 +178,16 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     return Option.some<SnapshotOutcome>(new NoSnapshot({ reason: "timedOut" }));
   });
 
-  const capture = (
-    place: SnapshotPlace,
-    wanted: Effect.Effect<boolean>,
-    after: Effect.Effect<void> = Effect.void,
-  ): Effect.Effect<Option.Option<SnapshotOutcome>> => {
-    const physical = physicalPathOf(place.folder);
-    return place.side === "before"
-      ? captureFirst(place, physical, wanted, after)
-      : captured(place, physical, { begin: wanted, keep: Effect.succeed(true) }, after);
-  };
+  const captureSecond = (ofTurn: PlaceOfTurn, wanted: Effect.Effect<boolean>) =>
+    captured(
+      { ...ofTurn, side: "after" },
+      physicalPathOf(ofTurn.folder),
+      { begin: wanted, keep: Effect.succeed(true) },
+      Effect.void,
+    ).pipe(
+      Effect.catchTag("NotARepository", outcomeOf),
+      Effect.catchIf((failure) => noSnapshotFor(failure).reason === "gitMissing", outcomeOf),
+    );
 
   const removeSnapshotsOf = (folder: string, sessionId: SessionId) => {
     const there = topOfRepositoryAt(folder);
@@ -201,5 +206,5 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
           );
   };
 
-  return { capture, removeSnapshotsOf };
+  return { captureFirst, captureSecond, removeSnapshotsOf };
 };

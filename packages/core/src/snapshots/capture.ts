@@ -11,10 +11,14 @@ import { filtersOf, refusedAsOutsideAWorkTree, repositoryOf } from "./repository
 
 export type TurnSide = "before" | "after";
 
-export interface SnapshotPlace {
+/** A Turn whose Snapshots are of the Working Folder `folder`. */
+export interface PlaceOfTurn {
   readonly folder: string;
   readonly sessionId: SessionId;
   readonly turnId: TurnId;
+}
+
+export interface SnapshotPlace extends PlaceOfTurn {
   readonly side: TurnSide;
 }
 

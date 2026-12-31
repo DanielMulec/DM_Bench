@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { Fiber, FiberSet, Semaphore } from "effect";
+import type { Deferred, Fiber, FiberSet, Semaphore } from "effect";
 
 import type { OwedWork, OwedWorkKindOf } from "../owed-work.ts";
 import type { HarnessSlot } from "../harness-slot.ts";
@@ -11,7 +11,7 @@ import type { Snapshots } from "../snapshots.ts";
 import type { SessionId, SessionItemId, TurnId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 import type { OwedMessage } from "./owed-message.ts";
-import type { OpenStream } from "./stream-state.ts";
+import type { OpenStream, StreamState } from "./stream-state.ts";
 
 export interface SendingState {
   readonly slot: HarnessSlot["Service"];
@@ -30,7 +30,7 @@ export interface SendingState {
    * The open streams, the idle sweep, the asks whether a stream takes the next Turn, title calls,
    * name writes, second Snapshots and deletes, in a scope the Host's stop closes.
    */
-  readonly running: FiberSet.FiberSet<void>;
+  readonly running: FiberSet.FiberSet<unknown, unknown>;
   /**
    * The permit that orders the Sessions' messages, stops, answers and changes of what they are set
    * to, what a stream's reports change of it, the idle sweep, their titles, the hand-over of what is
@@ -42,12 +42,20 @@ export interface SendingState {
    * saved until it has ended.
    */
   readonly streams: Map<SessionId, OpenStream>;
+  /**
+   * The stream that holds each Session's Harness Conversation, from its opening on the Harness Adapter
+   * until it has ended: nothing else writes into the conversation's file meanwhile.
+   */
+  readonly holding: Map<SessionId, StreamState>;
   /** The name write on its way of each Session, from its start, which a delete waits for. */
-  readonly namings: Map<SessionId, Fiber.Fiber<void, unknown>>;
+  readonly namings: Map<SessionId, Fiber.Fiber<unknown, unknown>>;
   /** The title call on its way of each Session, from its start. */
-  readonly titleCalls: Map<SessionId, Fiber.Fiber<void, unknown>>;
-  /** The second Snapshot on its way of each Turn, from its start. */
-  readonly secondSnapshots: Map<TurnId, Fiber.Fiber<void>>;
+  readonly titleCalls: Map<SessionId, Fiber.Fiber<unknown, unknown>>;
+  /** The newest second Snapshot owed of each Session, from the save of its Turn's end until `settled`. */
+  readonly secondSnapshots: Map<
+    SessionId,
+    { readonly turn: TurnId; readonly settled: Deferred.Deferred<void> }
+  >;
   /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
   hostStops: boolean;

@@ -13,6 +13,7 @@ import type {
   AnswerRefused,
   ItemClosing,
   PermissionMode,
+  RequestAnswer,
   SessionId,
   SessionItemId,
   TurnId,
@@ -35,7 +36,6 @@ export interface TurnToRecord {
   readonly oweSecondSnapshot: Effect.Effect<void>;
 }
 
-/** What saving a further message into a Turn came to. */
 export type MessageTaking =
   | { readonly _tag: "saved" }
   | { readonly _tag: "turnEnded" }
@@ -91,6 +91,8 @@ export interface StartedTurn {
   readonly runsIn: (permissionMode: PermissionMode) => Effect.Effect<void>;
   /** The Harness Request of the Turn with that id that waits for its answer, if one does. */
   readonly openRequest: (id: SessionItemId) => ItemWrite | undefined;
+  /** The answer that the Harness Request of the Turn with that id holds, if it holds one. */
+  readonly answerGiven: (id: SessionItemId) => RequestAnswer | null;
   /**
    * Saves an answer, and that this Turn's Permission Mode is not known from now on where the answer
    * says so, as `beside` admits it, all in one transaction; whether it was admitted. A failure of any

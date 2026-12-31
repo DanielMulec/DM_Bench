@@ -1,23 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, Effect, Exit, Queue, Schema } from "effect";
+import { Clock, Context, Deferred, Effect, Exit, Layer, Queue, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { execFileSync } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import type { HostClient } from "./client/connection.ts";
 import { hostImagesOf } from "./client/images.ts";
+import { Database } from "./database/database.ts";
 import type { ConversationNaming } from "./harness-contract.ts";
 import { coreMigrations, owedWorkKind } from "./host.ts";
-import { Allow, Deny } from "./shapes.ts";
-import type { RequestAnswer, SessionId, SessionItemId, WholeSession } from "./shapes.ts";
+import { OwedWork } from "./owed-work.ts";
+import { Allow, Deny, SessionId } from "./shapes.ts";
+import type { RequestAnswer, SessionItemId, WholeSession } from "./shapes.ts";
 import { filesFolderName } from "./stored-images.ts";
 import {
   inDatabase,
@@ -26,8 +21,9 @@ import {
   newRequestId,
   refusalOf,
 } from "./test-support/client-requests.ts";
-import { killableHost } from "./test-support/host-process.ts";
-import { servedRequests, until } from "./test-support/served-requests.ts";
+import { repositoryWithAGitThatHangs } from "./test-support/hanging-git.ts";
+import { alwaysFails, killableHost } from "./test-support/host-process.ts";
+import { held, servedRequests, until } from "./test-support/served-requests.ts";
 import {
   access,
   asksInItsTurn,
@@ -35,6 +31,7 @@ import {
   conversation,
   endsOf,
   hostOfItsOwn,
+  neverReadAtTheGate,
   newSession,
   send,
   startsATask,
@@ -63,6 +60,14 @@ const owedIn = (dataFolder: string) =>
       .all()
       .map((row) => row["kind"]),
   );
+
+/** How many pieces the list in the database file holds. */
+const listed = (file: string): number => {
+  const db = new DatabaseSync(file, { timeout: 5000 });
+  const rows = db.prepare("SELECT id FROM owed_work").all();
+  db.close();
+  return rows.length;
+};
 
 /** How the Harness Request closed, and the answer it holds. */
 const answerIn = (whole: WholeSession, id: SessionItemId) => {
@@ -125,6 +130,8 @@ const notingTitles = (made = "Made title") => {
       }),
   };
 };
+
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 const noSnapshot = { _tag: "NoSnapshot", reason: "failed" };
 
@@ -246,6 +253,177 @@ describe("owed work safe to repeat that fails", () => {
   );
 });
 
+/** The database at the file, whose looks at the list `afterTheLook` holds once each has read it. */
+const pausedAtTheList = (file: string, afterTheLook: () => Effect.Effect<void>) =>
+  Layer.effect(
+    Database,
+    Effect.map(
+      Database,
+      (sql) =>
+        new Proxy(sql, {
+          apply: (target, _self, [asked, ...values]: [TemplateStringsArray, ...Array<unknown>]) => {
+            const statement = target(asked, ...values);
+            return asked.join("").includes("available_at FROM owed_work")
+              ? Effect.tap(statement, () => Effect.suspend(afterTheLook))
+              : statement;
+          },
+        }),
+    ),
+  ).pipe(Layer.provide(Database.layer(file, coreMigrations)));
+
+describe("a piece lost with the Harness's stream", () => {
+  it.effect("is carried out once, also where the list was read right before it left it", () =>
+    Effect.gen(function* () {
+      const file = join(yield* throwawayDataFolder, "list.sqlite");
+      const begun = new Array<string>();
+      const waiting = (name: string, besideTheRest: boolean) => {
+        const goesOn = Deferred.makeUnsafe<void>();
+        const kind = owedWorkKind({
+          name,
+          atHostStart: "cancelled",
+          besideTheRest,
+          piece: Schema.Struct({}),
+          carryOut: () =>
+            Effect.suspend(() => {
+              begun.push(name);
+              return Deferred.await(goesOn);
+            }),
+        });
+        return { kind, goesOn: Deferred.succeed(goesOn, undefined) };
+      };
+      const [once, beside] = [waiting("once", false), waiting("beside", true)];
+      let look: ReturnType<typeof held> | null = null;
+      const services = yield* Layer.build(
+        OwedWork.layer([once.kind, beside.kind]).pipe(
+          Layer.provide(pausedAtTheList(file, () => look?.pass ?? Effect.void)),
+        ),
+      );
+      const owedWork = Context.get(services, OwedWork);
+      const sessionId = SessionId.make("a-session");
+      yield* owedWork.owe(sessionId, once.kind.owes({}));
+      yield* owedWork.owe(sessionId, beside.kind.owes({}));
+      yield* owedWork.wake(sessionId);
+      yield* until(() => begun.length === 2);
+
+      const looking = held();
+      look = looking;
+      yield* beside.goesOn;
+      yield* looking.reached;
+      const asItWasRead = listed(file);
+      yield* once.goesOn;
+      yield* Effect.forEach(Array.from({ length: 1000 }), () => Effect.yieldNow);
+      yield* looking.letGo;
+      yield* until(() => listed(file) === 0);
+
+      assert.strictEqual(asItWasRead, 1);
+      assert.deepStrictEqual(begun, ["once", "beside"]);
+    }),
+  );
+});
+
+/** What the list holds of its oldest piece. */
+const firstOwedIn = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) =>
+    db.prepare("SELECT kind, tries, available_at FROM owed_work ORDER BY id LIMIT 1").get(),
+  );
+
+/** Two pieces on a Session's list, one of which no try goes through, as a killable Host takes them. */
+const failingWithOneBehind = Effect.fnUntraced(function* (triedBefore: number) {
+  const dataFolder = yield* throwawayDataFolder;
+  const { client, kill, untilOwedWorkGivenUp } = yield* killableHost(dataFolder);
+  const sessionId = yield* newSession(client);
+  const kinds = triedKinds(0);
+  const [fails, behind] = [alwaysFails.owes({}), kinds.notes.owes({ say: "behind" })];
+  inDatabase(dataFolder, (db) => {
+    const owe = db.prepare(
+      "INSERT INTO owed_work (session_id, kind, piece, tries) VALUES (?, ?, ?, ?)",
+    );
+    owe.run(sessionId, fails.kind, fails.saved, triedBefore);
+    owe.run(sessionId, behind.kind, behind.saved, 0);
+  });
+  yield* client.RenameSession({ sessionId, title: "Wakes the list" });
+  const tries = new Array<number>();
+  const givenUp = new Array<string>();
+  const again = alwaysFails.kind({
+    atHostStart: "takenUpAgain",
+    carryOut: () =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => void tries.push(now))),
+    onGivenUp: () => Effect.sync(() => void givenUp.push("given up")),
+  });
+  const nextStart = Effect.map(
+    hostOfItsOwn(
+      { module: { ...warmAdapterFixture().module, owedWork: [again, kinds.notes] } },
+      dataFolder,
+    ),
+    ({ client: next }) => next,
+  );
+  return {
+    client,
+    dataFolder,
+    done: kinds.done,
+    givenUp,
+    kill,
+    nextStart,
+    tries,
+    untilOwedWorkGivenUp,
+  };
+});
+
+describe("a Host killed while owed work is tried again", { timeout: 30_000 }, () => {
+  it.effect(
+    "in the wait before a next try waits out what is left of it at its next start, and what is behind waits with it",
+    () =>
+      Effect.gen(function* () {
+        const left = yield* failingWithOneBehind(3);
+        const { dataFolder, done, kill, nextStart, tries } = left;
+        yield* untilThere(
+          left.client,
+          () => typeof firstOwedIn(dataFolder)?.["available_at"] === "number",
+        );
+        yield* kill;
+        const waiting = firstOwedIn(dataFolder);
+        const availableAt = Number(waiting?.["available_at"]);
+
+        yield* TestClock.setTime(availableAt - 300);
+        const client = yield* nextStart;
+        yield* client.DescribeHost();
+        yield* TestClock.adjust(299);
+        yield* client.DescribeHost();
+        const early = [tries.length, done.length];
+        yield* TestClock.adjust(1);
+        yield* untilSeen(client, () => done.length === 1);
+
+        assert.strictEqual(waiting?.["tries"], 4);
+        assert.deepStrictEqual(early, [0, 0]);
+        assert.deepStrictEqual(tries, [availableAt]);
+        assert.deepStrictEqual(done, ["behind"]);
+        assert.deepStrictEqual(owedIn(dataFolder), []);
+      }),
+  );
+
+  it.effect(
+    "right after its fifth try failed gives it up at its next start, and tries it no more",
+    () =>
+      Effect.gen(function* () {
+        const left = yield* failingWithOneBehind(4);
+        const { dataFolder, done, givenUp, kill, nextStart, tries, untilOwedWorkGivenUp } = left;
+        yield* untilOwedWorkGivenUp;
+        yield* kill;
+        const failed = firstOwedIn(dataFolder);
+
+        const client = yield* nextStart;
+        yield* untilSeen(client, () => done.length === 1);
+        yield* TestClock.adjust("1 hour");
+        yield* client.DescribeHost();
+
+        assert.strictEqual(failed?.["tries"], 5);
+        assert.deepStrictEqual(givenUp, ["given up"]);
+        assert.deepStrictEqual(tries, []);
+        assert.deepStrictEqual(owedIn(dataFolder), []);
+      }),
+  );
+});
+
 /** The Host's requests, served on the stand-in below the Core whose stream stays open. */
 const servedOn = Effect.fnUntraced(function* (fixture: WarmAdapterFixture) {
   const dataFolder = yield* throwawayDataFolder;
@@ -270,7 +448,7 @@ describe("the order of what a Session owes", () => {
       yield* until(() => fixture.starts.length === 1);
 
       assert.strictEqual(handedMeanwhile, 0);
-      assert.deepStrictEqual(owedMeanwhile, ["handOver"]);
+      assert.deepStrictEqual(owedMeanwhile, ["handOver", "nameIntoFile"]);
       assert.deepStrictEqual(titles.asked, ["Hello."]);
     }),
   );
@@ -311,6 +489,169 @@ describe("the order of what a Session owes", () => {
           "StopTurn",
         ]);
         assert.strictEqual(knownOf(dataFolder, further), "never handed over");
+      }),
+  );
+});
+
+/** A Module's kind of owed work whose pieces wait until the test lets them go. */
+const heldList = () => {
+  const goesOn = Deferred.makeUnsafe<void>();
+  const kind = owedWorkKind({
+    name: "held",
+    atHostStart: "cancelled",
+    piece: Schema.Struct({}),
+    carryOut: () => Deferred.await(goesOn),
+  });
+  return {
+    kind,
+    /** Has the Session's list stand still behind a piece, which the next work saved wakes. */
+    hold: (dataFolder: string, sessionId: SessionId) => {
+      const { kind: name, saved } = kind.owes({});
+      inDatabase(dataFolder, (db) =>
+        db
+          .prepare("INSERT INTO owed_work (session_id, kind, piece) VALUES (?, ?, ?)")
+          .run(sessionId, name, saved),
+      );
+    },
+    letGo: Deferred.succeed(goesOn, undefined),
+  };
+};
+
+/** A Host whose lists the test can hold, with a Client of it and a Session. */
+const hostWithAHeldList = Effect.fnUntraced(function* (fixture: WarmAdapterFixture) {
+  const list = heldList();
+  const dataFolder = yield* throwawayDataFolder;
+  const { client } = yield* hostOfItsOwn(
+    { module: { ...fixture.module, owedWork: [list.kind] } },
+    dataFolder,
+  );
+  const sessionId = yield* newSession(client);
+  return { client, dataFolder, list, sessionId };
+});
+
+const namingOnItsStream = () => {
+  const { makeTitle: _none, ...titles } = notingTitles();
+  return {
+    titles,
+    fixture: warmAdapterFixture(undefined, undefined, { ...titles, namesOnStream: true }),
+  };
+};
+
+describe("a Stop, among what its Session owes", () => {
+  it.effect(
+    "reaches the Harness past a message that waits, also with a title between the two, and that message is never handed over",
+    () =>
+      Effect.gen(function* () {
+        const { fixture } = namingOnItsStream();
+        const { ask, dataFolder, holdAnswer, send: say, session } = yield* servedOn(fixture);
+        const sessionId = yield* session;
+        const further = newMessageId();
+        const answer = holdAnswer("2");
+        yield* say(0, "1", { sessionId, itemId: newMessageId(), text: worksOn });
+        yield* until(() => fixture.starts.length === 1 && owedIn(dataFolder).length === 0);
+        fixture.holdTheStop();
+        yield* say(0, "2", { sessionId, itemId: further, text: "And this." });
+        yield* answer.reached;
+        yield* ask(1, "3", "RenameSession", {
+          requestId: newRequestId(),
+          sessionId,
+          title: "Mine",
+        });
+        yield* until(() => owedIn(dataFolder).length === 2);
+        const owedMeanwhile = owedIn(dataFolder);
+
+        yield* ask(1, "4", "StopTurn", { requestId: newRequestId(), sessionId });
+        yield* until(() => fixture.seen.inputs.includes("StopTurn"));
+        const inputs = [...fixture.seen.inputs];
+        yield* Queue.offer(fixture.control, "stopEnds");
+        yield* until(() => fixture.seen.open === 0);
+        yield* answer.letGo;
+        yield* until(() => owedIn(dataFolder).length === 0);
+
+        assert.deepStrictEqual(owedMeanwhile, ["handOver", "nameOnStream"]);
+        assert.deepStrictEqual(inputs, ["StopTurn"]);
+        assert.strictEqual(knownOf(dataFolder, further), "never handed over");
+      }),
+  );
+
+  it.effect(
+    "of a Background Task reaches the Harness while it gives no answer to a title, before that is given up",
+    () =>
+      Effect.gen(function* () {
+        const { fixture } = namingOnItsStream();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsATask);
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.RenameSession({ sessionId, title: "Mine" });
+        yield* untilSeen(client, () => fixture.seen.inputs.includes("NameConversation"));
+
+        yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
+        yield* untilSeen(client, () => fixture.seen.inputs.includes("StopTask"));
+
+        assert.deepStrictEqual(fixture.seen.inputs, ["NameConversation", "StopTask"]);
+        assert.deepStrictEqual(owedIn(dataFolder), ["nameOnStream"]);
+      }),
+  );
+
+  it.effect("lets an answer saved before it go to the Harness first", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture();
+      const { client, dataFolder, list, sessionId } = yield* hostWithAHeldList(fixture);
+      yield* send(client, sessionId, asksInItsTurn);
+      yield* untilOpen(client, sessionId, turnRequestId);
+      list.hold(dataFolder, sessionId);
+
+      yield* client.AnswerRequest({ sessionId, itemId: turnRequestId, answer: new Allow({}) });
+      yield* client.StopTurn({ sessionId });
+      yield* client.DescribeHost();
+      const [inputsWhileHeld, owedWhileHeld] = [[...fixture.seen.inputs], owedIn(dataFolder)];
+      yield* list.letGo;
+      const whole = yield* untilEnded(client, sessionId, 1);
+
+      assert.deepStrictEqual(inputsWhileHeld, []);
+      assert.deepStrictEqual(owedWhileHeld, ["held", "answerRequest", "stopTurn"]);
+      assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest", "StopTurn"]);
+      assert.deepStrictEqual(answerIn(whole, turnRequestId), answeredWith(new Allow({})));
+      assert.deepStrictEqual(unconfirmedIn(whole), []);
+      assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
+    }),
+  );
+
+  it.effect(
+    "of a Background Task is saved with the Turn that holds the task, and is handed over for that Turn's alone",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const { client, dataFolder, list, sessionId } = yield* hostWithAHeldList(fixture);
+        yield* send(client, sessionId, startsATask);
+        const { turns } = yield* untilEnded(client, sessionId, 1);
+        list.hold(dataFolder, sessionId);
+        const requestId = newRequestId();
+        yield* client.StopBackgroundTask({ requestId, sessionId, itemId: taskId });
+        const saved = inDatabase(dataFolder, (db) => ({
+          piece: db.prepare("SELECT piece FROM owed_work WHERE kind = 'stopTasks'").get()?.[
+            "piece"
+          ],
+          turn: db.prepare("SELECT turn_id FROM receipts WHERE request_id = ?").get(requestId)?.[
+            "turn_id"
+          ],
+        }));
+        inDatabase(dataFolder, (db) =>
+          db
+            .prepare("UPDATE owed_work SET piece = json_set(piece, '$.tasks[0].turn', 'another')")
+            .run(),
+        );
+        yield* list.letGo;
+        yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
+        yield* client.DescribeHost();
+
+        assert.deepStrictEqual(JSON.parse(String(saved.piece)), {
+          tasks: [{ task: taskId, turn: turns[0]?.id }],
+        });
+        assert.strictEqual(saved.turn, turns[0]?.id);
+        assert.deepStrictEqual(fixture.seen.inputs, []);
       }),
   );
 });
@@ -377,6 +718,43 @@ describe("an answer to a Harness Request", () => {
     );
   }
 
+  for (const [why, itThen] of [
+    ["the Harness closes with another answer", "recordsADenial"],
+    ["the Harness never confirms before its Background Task ends", "closesTheTask"],
+  ] as const) {
+    it.effect(
+      `that ${why} stays as the user gave it, and the Session says so at once, while its stream goes on`,
+      () =>
+        Effect.gen(function* () {
+          const fixture = warmAdapterFixture();
+          const { client } = yield* hostOfItsOwn(fixture);
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, asksInTheBackground);
+          yield* untilOpen(client, sessionId, backgroundRequestId);
+          fixture.takeAnswersClosingNothing();
+          yield* client.AnswerRequest({
+            sessionId,
+            itemId: backgroundRequestId,
+            answer: new Allow({}),
+          });
+          yield* untilSeen(client, () => handedAnswers(fixture) === 1);
+          const before = yield* wholeOf(client, sessionId);
+
+          yield* Queue.offer(fixture.control, itThen);
+          const told = yield* untilWhole(
+            client,
+            sessionId,
+            (whole) => unconfirmedIn(whole).length > 0,
+          );
+
+          assert.deepStrictEqual(unconfirmedIn(before), []);
+          assert.deepStrictEqual(answerIn(told, backgroundRequestId), answeredWith(new Allow({})));
+          assert.deepStrictEqual(unconfirmedIn(told), [backgroundRequestId]);
+          assert.strictEqual(fixture.seen.open, 1);
+        }),
+    );
+  }
+
   it.effect("that the Harness takes leaves no such line", () =>
     Effect.gen(function* () {
       const fixture = warmAdapterFixture();
@@ -433,43 +811,87 @@ describe("a title on its way to an open stream", () => {
         ]);
       }),
   );
-});
 
-/** A repository of a commit, and a `git` first on `searchPath` that hangs at `at` once told to. */
-const repositoryWithAGitThatHangs = Effect.fnUntraced(function* (at: string) {
-  const folder = realpathSync(yield* throwawayDataFolder);
-  const wrapper = realpathSync(yield* throwawayDataFolder);
-  const git = (...args: ReadonlyArray<string>) =>
-    execFileSync("git", args, { cwd: folder, encoding: "utf8", timeout: 10_000 });
-  git("init", "--quiet");
-  writeFileSync(join(folder, "a.txt"), "one\n");
-  git("add", ".");
-  const [name, email] = ["user.name=Someone", "user.email=someone@example.com"];
-  git("-c", name, "-c", email, "commit", "--quiet", "--no-verify", "-m", "First");
-  const realGit = execFileSync("which", ["git"], { encoding: "utf8", timeout: 10_000 }).trim();
-  const [told, pid] = [join(wrapper, "hang"), join(wrapper, "pid")];
-  writeFileSync(
-    join(wrapper, "git"),
-    `#!/bin/sh
-case " $* " in *" ${at} "*)
-  if [ -e "${told}" ]; then echo $$ > "${pid}.part"; mv "${pid}.part" "${pid}"; exec sleep 600; fi;;
-esac
-exec "${realGit}" "$@"
-`,
+  it.effect(
+    "that a stream of another Permission Mode replaces reaches the conversation once, and the next message waits for no name",
+    () =>
+      Effect.gen(function* () {
+        const { titles, fixture } = namingOnItsStream();
+        const replaced = {
+          ...fixture,
+          module: {
+            ...fixture.module,
+            harnessAdapter: () => {
+              const adapter = fixture.module.harnessAdapter();
+              return {
+                ...adapter,
+                runTurn: (...asked: Parameters<typeof adapter.runTurn>) => ({
+                  ...adapter.runTurn(...asked),
+                  takesTurn: () => Effect.succeed(false),
+                }),
+              };
+            },
+          },
+        };
+        const { client, dataFolder, list, sessionId } = yield* hostWithAHeldList(replaced);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        list.hold(dataFolder, sessionId);
+        yield* client.RenameSession({ sessionId, title: "Mine" });
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        yield* send(client, sessionId, "Next.");
+        yield* untilSeen(client, () => fixture.seen.open === 0);
+        const owedWhileHeld = owedIn(dataFolder).slice(0, 3);
+        const startedWhileHeld = fixture.starts.length;
+        fixture.answerNames("written");
+        const heldAt = yield* Clock.currentTimeMillis;
+        yield* list.letGo;
+        yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => fixture.seen.inputs.includes("NameConversation"));
+        const waited = (yield* Clock.currentTimeMillis) - heldAt;
+        yield* Queue.offer(fixture.control, "ends");
+        yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
+
+        assert.deepStrictEqual(owedWhileHeld, ["held", "nameOnStream", "handOver"]);
+        assert.strictEqual(startedWhileHeld, 1);
+        assert.strictEqual(waited, 0);
+        assert.deepStrictEqual(fixture.seen.inputs, ["NameConversation"]);
+        assert.deepStrictEqual(titles.names, []);
+      }),
   );
-  chmodSync(join(wrapper, "git"), 0o755);
-  return {
-    folder,
-    refs: () =>
-      git("for-each-ref", "--format=%(refname)", "refs/dm-bench/")
-        .split("\n")
-        .filter((ref) => ref !== ""),
-    searchPath: `${wrapper}:${process.env["PATH"] ?? ""}`,
-    hangFromNowOn: Effect.sync(() => writeFileSync(told, "")),
-    hangs: () => existsSync(pid),
-    // The killed Host leaves it running.
-    endTheHangingGit: Effect.sync(() => process.kill(Number(readFileSync(pid, "utf8")))),
-  };
+
+  it.effect("goes into the conversation's file at a second try where the first failed", () =>
+    Effect.gen(function* () {
+      const { makeTitle: _none, ...titles } = notingTitles();
+      let tried = 0;
+      const fixture = warmAdapterFixture(undefined, undefined, {
+        nameConversation: (naming) =>
+          Effect.suspend(() => {
+            tried += 1;
+            return tried === 1
+              ? Effect.fail({ _tag: "ConversationNotNamed" as const, message: "Not now." })
+              : titles.nameConversation(naming);
+          }),
+      });
+      const { client } = yield* hostOfItsOwn(fixture);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      yield* client.RenameSession({ sessionId, title: "Mine" });
+      yield* client.DescribeHost();
+      const whileItsStreamHoldsIt = tried;
+      yield* Queue.offer(fixture.control, "ends");
+      yield* untilSeen(client, () => tried === 1);
+      yield* untilDoneOnTheClock(client, () => titles.names.length === 1);
+
+      assert.strictEqual(whileItsStreamHoldsIt, 0);
+      assert.strictEqual(tried, 2);
+      assert.deepStrictEqual(
+        titles.names.map(({ name }) => name),
+        ["Mine"],
+      );
+    }),
+  );
 });
 
 const sessionIn = Effect.fnUntraced(function* (client: HostClient, folder: string) {
@@ -486,6 +908,10 @@ const untilThere = Effect.fnUntraced(function* (client: HostClient, there: () =>
     yield* client.DescribeHost();
   }
 });
+
+/** As `untilEnded`, of the one Turn there is, whose Snapshots a real `git` takes. */
+const untilTheTurnEnded = (client: HostClient, dataFolder: string) =>
+  untilThere(client, () => typeof allRows(dataFolder, "turns")[0]?.["end_reason"] === "string");
 
 describe("a Data Folder saved before every kind of work was owed", () => {
   it.effect("owes the second Snapshot of a Turn that a stop cut, which its next start takes", () =>
@@ -608,6 +1034,56 @@ describe("a Host killed", { timeout: 30_000 }, () => {
       }),
   );
 
+  for (const [when, standsStill, title] of [
+    ["after a rename while the Session's stream ends", "theStreamAsItEnds", "Mine"],
+    ["after its stream refused a title and before that ended", "nothingAndNamesAreRefused", "Mine"],
+  ] as const) {
+    it.effect(`${when} writes the title into the conversation's file at its next start, once`, () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, kill } = yield* killableHost(dataFolder, standsStill);
+        const sessionId = yield* newSession(client);
+        if (standsStill === "theStreamAsItEnds") {
+          yield* send(client, sessionId, worksOn);
+          yield* untilTurns(client, sessionId, 1);
+          yield* untilThere(client, () => owedIn(dataFolder).length === 0);
+          yield* client.StopTurn({ sessionId });
+        } else {
+          yield* send(client, sessionId, "Hello.");
+        }
+        yield* untilThere(
+          client,
+          () =>
+            allRows(dataFolder, "turns")[0]?.["end_reason"] !== null &&
+            allRows(dataFolder, "harness_conversations")[0]?.["conversation_id"] !== undefined &&
+            owedIn(dataFolder).length === 0,
+        );
+        // What a Turn that was stopped before its end leaves unsaid.
+        inDatabase(dataFolder, (db) =>
+          db.prepare("UPDATE harness_conversations SET conversation_id = ?").run(conversation),
+        );
+        yield* client.RenameSession({ sessionId, title });
+        yield* untilThere(client, () => owedIn(dataFolder)[0] === "nameIntoFile");
+        yield* kill;
+        const left = owedIn(dataFolder);
+
+        const { titles, fixture: next } = namingOnItsStream();
+        const { client: again } = yield* hostOfItsOwn(next, dataFolder);
+        yield* untilSeen(again, () => owedIn(dataFolder).length === 0);
+        yield* TestClock.adjust("1 minute");
+        yield* send(again, sessionId, "Next.");
+        yield* untilEnded(again, sessionId, 2);
+
+        assert.deepStrictEqual(left, ["nameIntoFile"]);
+        assert.deepStrictEqual(
+          titles.names.map(({ conversationId, name }) => [conversationId, name]),
+          [[conversation, title]],
+        );
+        assert.notInclude(next.seen.inputs, "NameConversation");
+      }),
+    );
+  }
+
   it.effect(
     "between the save of an answer and its delivery holds the answer of the closed request, and its next start hands it to nothing",
     () =>
@@ -717,6 +1193,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           yield* untilTheListStandsStill;
           yield* kill;
           const left = owedIn(dataFolder);
+          const saved = allRows(dataFolder, "owed_work").at(-1)?.["piece"];
 
           const next = warmAdapterFixture();
           const { client: again } = yield* hostOfItsOwn(next, dataFolder);
@@ -727,6 +1204,9 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           yield* again.DescribeHost();
 
           assert.deepStrictEqual(left, ["standsStill", "stopTasks"]);
+          assert.deepStrictEqual(JSON.parse(String(saved)), {
+            tasks: [{ task: taskId, turn: whole.turns[0]?.id }],
+          });
           assert.strictEqual(whole.items.find(({ id }) => id === taskId)?.closing, "cancelled");
           assert.deepStrictEqual(next.seen.inputs, []);
           assert.deepStrictEqual(owedIn(dataFolder), []);
@@ -740,11 +1220,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         const repository = yield* repositoryWithAGitThatHangs("commit-tree");
-        const { client, kill } = yield* killableHost(
-          dataFolder,
-          "theStreamAsked",
-          repository.searchPath,
-        );
+        const { client, kill } = yield* killableHost(dataFolder, "theStreamAsked", repository);
         const sessionId = yield* sessionIn(client, repository.folder);
         yield* send(client, sessionId, worksOn);
         yield* untilThere(client, () => repository.refs().length === 1);
@@ -779,13 +1255,8 @@ describe("a Host killed", { timeout: 30_000 }, () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         const repository = yield* repositoryWithAGitThatHangs("for-each-ref");
-        const { client, kill, url } = yield* killableHost(
-          dataFolder,
-          "theStreamAsked",
-          repository.searchPath,
-        );
+        const { client, kill, url } = yield* killableHost(dataFolder, "theStreamAsked", repository);
         const sessionId = yield* sessionIn(client, repository.folder);
-        const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
         const image = yield* TestClock.withLive(hostImagesOf({ url, access }).store(png));
         yield* client.SendMessage({
           sessionId,
@@ -793,7 +1264,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           text: "Look.",
           images: [image.id],
         });
-        yield* untilEnded(client, sessionId, 1);
+        yield* untilTheTurnEnded(client, dataFolder);
         yield* untilThere(client, () => owedIn(dataFolder).length === 0);
         yield* repository.hangFromNowOn;
 
@@ -830,5 +1301,78 @@ describe("a Host killed", { timeout: 30_000 }, () => {
         assert.deepStrictEqual(files(), []);
         assert.deepStrictEqual(allRows(dataFolder, "stored_files"), []);
       }),
+  );
+});
+
+describe("what a deleted Session left", { timeout: 30_000 }, () => {
+  it.effect(
+    "is removed also where its Harness Adapter took a message, never asked for the next input and did not end in time",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { folder, refs } = yield* repositoryWithAGitThatHangs("nothing");
+        const fixture = warmAdapterFixture();
+        const { client, host } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* sessionIn(client, folder);
+        const image = yield* TestClock.withLive(hostImagesOf({ url: host.url, access }).store(png));
+        yield* client.SendMessage({
+          sessionId,
+          itemId: newMessageId(),
+          text: "Look.",
+          images: [image.id],
+        });
+        yield* untilTheTurnEnded(client, dataFolder);
+        yield* untilThere(client, () => owedIn(dataFolder).length === 0);
+        yield* send(client, sessionId, neverReadAtTheGate);
+        yield* untilThere(client, () => fixture.seen.inputs.length === 1);
+        const before = { owed: owedIn(dataFolder), refs: refs().length };
+
+        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+        yield* untilDoneOnTheClock(client, () => deleting.pollUnsafe() !== undefined);
+        const streamsThen = fixture.seen.open;
+        yield* untilThere(client, () => owedIn(dataFolder).length === 0);
+
+        assert.deepStrictEqual(before, { owed: ["handOver"], refs: 3 });
+        assert.strictEqual(streamsThen, 1);
+        assert.deepStrictEqual(refs(), []);
+        assert.deepStrictEqual(readdirSync(join(dataFolder, filesFolderName)), []);
+        yield* fixture.openTheGate;
+      }),
+  );
+
+  it.effect("is removed at a second try where the first failed", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, host } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+      const sessionId = yield* newSession(client);
+      const image = yield* TestClock.withLive(hostImagesOf({ url: host.url, access }).store(png));
+      yield* client.SendMessage({
+        sessionId,
+        itemId: newMessageId(),
+        text: "Look.",
+        images: [image.id],
+      });
+      yield* untilEnded(client, sessionId, 1);
+      yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
+      const files = join(dataFolder, filesFolderName);
+      chmodSync(files, 0o500);
+      const failed = yield* Effect.ensuring(
+        Effect.gen(function* () {
+          yield* client.DeleteSession({ sessionId });
+          yield* untilThere(
+            client,
+            () => typeof firstOwedIn(dataFolder)?.["available_at"] === "number",
+          );
+          return firstOwedIn(dataFolder);
+        }),
+        Effect.sync(() => chmodSync(files, 0o755)),
+      );
+      const filesThen = readdirSync(files).length;
+      yield* untilDoneOnTheClock(client, () => owedIn(dataFolder).length === 0);
+
+      assert.deepStrictEqual([failed?.["kind"], failed?.["tries"]], ["removeLeftovers", 1]);
+      assert.strictEqual(filesThen, 1);
+      assert.deepStrictEqual(readdirSync(files), []);
+    }),
   );
 });

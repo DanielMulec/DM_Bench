@@ -1,7 +1,8 @@
 import { Deferred, Effect, Queue } from "effect";
 
 import { takeBackNotTaken } from "./handing.ts";
-import { turnRuns } from "./stream-state.ts";
+import { leaveTheList } from "./owed-message.ts";
+import { messagesOf, turnRuns } from "./stream-state.ts";
 import type { StreamState } from "./stream-state.ts";
 
 const noteStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
@@ -32,14 +33,18 @@ const takeBackOnceStopped = (stream: StreamState) =>
     stream.turn.stopping
       ? Effect.map(takeBackNotTaken(stream), (back) => {
           stream.takenBackAtTheStop = [...stream.takenBackAtTheStop, ...back];
+          const neverToBeHanded = messagesOf(stream.turn).filter(({ message }) =>
+            stream.turn.started.neverHanded(message.id),
+          );
+          leaveTheList(neverToBeHanded);
         })
       : Effect.void,
   );
 
 /**
- * Asks the Turn that runs on the stream, if any, to stop, under the permit of `taking`: from then on
- * it takes no answer, and the Harness Adapter no message it has not taken; `handStop` then hands the
- * stop on. The user's (`Sending.stop`) closes the stream's open Background Tasks as interrupted (#95).
+ * Asks the Turn that runs on the stream, if any, to stop, under the permit of `taking`: from then on it
+ * takes no answer, nor its Harness Adapter a message it has not taken, for which the list of owed work
+ * waits no more; `handStop` hands the stop on. The user's closes the open Background Tasks (#95).
  */
 export const askStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
   Effect.uninterruptible(Effect.andThen(noteStop(stream, by), takeBackOnceStopped(stream)));
