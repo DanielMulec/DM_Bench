@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 
+import type { TestPage } from "./test-page.ts";
+
 const gitEnvironment = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -21,7 +23,7 @@ const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
     timeout: 30_000,
   });
 
-const made = new Set<string>();
+const made = new Map<string, string>();
 
 export interface FileChanges {
   readonly write?: Readonly<Record<string, string>>;
@@ -72,15 +74,19 @@ const apply = (folder: string, changes: FileChanges) => {
   }
 };
 
-const makeRepository = (files: Readonly<Record<string, string>>, name?: string): string => {
+const makeRepository = (
+  { sessionId }: TestPage,
+  files: Readonly<Record<string, string>>,
+  name?: string,
+): string => {
   if (name !== undefined && !/^[\w.-]+$/u.test(name)) {
     throw new Error(`${name} is no name of one folder.`);
   }
   const throwaway = mkdtempSync(join(tmpdir(), "dm-bench-window-repository-"));
   const folder = name === undefined ? throwaway : join(throwaway, name);
   mkdirSync(folder, { recursive: true });
-  made.add(throwaway);
-  made.add(folder);
+  made.set(throwaway, sessionId);
+  made.set(folder, sessionId);
   gitIn(folder, "init", "--quiet", "--initial-branch=main");
   apply(folder, { write: files });
   gitIn(folder, "add", "--all");
@@ -88,9 +94,9 @@ const makeRepository = (files: Readonly<Record<string, string>>, name?: string):
   return folder;
 };
 
-const makeFolder = (files: Readonly<Record<string, string>>): string => {
+const makeFolder = ({ sessionId }: TestPage, files: Readonly<Record<string, string>>): string => {
   const folder = mkdtempSync(join(tmpdir(), "dm-bench-window-folder-"));
-  made.add(folder);
+  made.set(folder, sessionId);
   apply(folder, { write: files });
   return folder;
 };
@@ -148,20 +154,21 @@ const unmakeRepository = (folder: string) => {
   rmSync(join(folder, ".git"), { recursive: true });
 };
 
-/** Removes every repository and folder this file made. */
-export const endRepositories = (): void => {
-  for (const folder of made) {
-    rmSync(folder, { recursive: true, force: true });
+/** Removes every repository and folder made for the page of that Vitest session. */
+export const endRepositories = (sessionId: string): void => {
+  for (const [folder, madeBy] of made) {
+    if (madeBy === sessionId) {
+      rmSync(folder, { recursive: true, force: true });
+      made.delete(folder);
+    }
   }
-
-  made.clear();
 };
 
 /** The browser commands for the repositories of the Window's journeys. */
 export const repositoryCommands = {
-  makeRepository: (_context: unknown, files: Readonly<Record<string, string>>, name?: string) =>
-    makeRepository(files, name),
-  makeFolder: (_context: unknown, files: Readonly<Record<string, string>>) => makeFolder(files),
+  makeRepository: (page: TestPage, files: Readonly<Record<string, string>>, name?: string) =>
+    makeRepository(page, files, name),
+  makeFolder: (page: TestPage, files: Readonly<Record<string, string>>) => makeFolder(page, files),
   changeRepository: (_context: unknown, folder: string, changes: FileChanges) => {
     refuseOtherFolder(folder);
     apply(folder, changes);

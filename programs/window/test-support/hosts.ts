@@ -13,7 +13,7 @@ import {
   stoppingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import type { UsersOwnCommand } from "@dm-bench/host-program/test-modules";
-import { Effect, Exit, ManagedRuntime, Redacted, Schema, Scope } from "effect";
+import { Effect, Exit, Layer, Logger, ManagedRuntime, Redacted, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -23,6 +23,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 
 import { endRepositories, repositoryCommands } from "./repositories.ts";
+import type { TestPage } from "./test-page.ts";
 
 export interface RunningHost {
   readonly url: string;
@@ -62,6 +63,7 @@ export interface HostOptions {
 }
 
 interface Started {
+  readonly startedBy: string;
   readonly dataFolder: string;
   /** The messages the Harness of a played recording read from the Host, as JSON. */
   readonly read: Array<string>;
@@ -92,7 +94,7 @@ const modulesOf = (options: HostOptions, read: Array<string>) => {
 };
 
 const running = new Map<string, Started>();
-const throwaway = new Set<string>();
+const throwaway = new Map<string, string>();
 const hostsOnFolder = new Map<string, number>();
 
 const refuseOtherFolder = (dataFolder: string): void => {
@@ -101,18 +103,65 @@ const refuseOtherFolder = (dataFolder: string): void => {
   }
 };
 
-const startHost = async (options: HostOptions = {}): Promise<RunningHost> => {
+interface TestLog {
+  readonly lines: Array<string>;
+  over: boolean;
+}
+
+const logs = new Map<string, TestLog>();
+
+const logOfTheTest = (sessionId: string): TestLog => {
+  const last = logs.get(sessionId);
+  if (last !== undefined && !last.over) {
+    return last;
+  }
+  const log: TestLog = { lines: [], over: false };
+  logs.set(sessionId, log);
+  return log;
+};
+
+const endLog = (sessionId: string): void => {
+  const log = logs.get(sessionId);
+  if (log === undefined || log.over) {
+    logs.delete(sessionId);
+    return;
+  }
+  log.over = true;
+};
+
+const loggingInto = ({ lines }: TestLog) =>
+  Logger.layer([
+    Logger.map(Logger.formatSimple, (line) => {
+      lines.push(line);
+    }),
+  ]);
+
+const shownLogLines = 60;
+
+const hostLog = ({ sessionId }: TestPage): string =>
+  (logs.get(sessionId)?.lines ?? []).slice(-shownLogLines).join("\n");
+
+const startHost = async (
+  { sessionId }: TestPage,
+  options: HostOptions = {},
+): Promise<RunningHost> => {
   if (options.dataFolder !== undefined) {
     refuseOtherFolder(options.dataFolder);
   }
   const dataFolder = options.dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
-  throwaway.add(dataFolder);
+  throwaway.set(dataFolder, sessionId);
   hostsOnFolder.set(dataFolder, (hostsOnFolder.get(dataFolder) ?? 0) + 1);
   const access = options.access ?? randomBytes(24).toString("base64url");
   const started: Started = {
+    startedBy: sessionId,
     dataFolder,
     read: [],
-    runtime: ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" })),
+    runtime: ManagedRuntime.make(
+      Layer.merge(
+        TestClock.layer({ warningDelay: "1 hour" }),
+        loggingInto(logOfTheTest(sessionId)),
+      ),
+    ),
     scope: Scope.makeUnsafe(),
   };
   try {
@@ -169,13 +218,21 @@ const stopHostMovingClock = async (url: string): Promise<void> => {
   await stopHost(url);
 };
 
-const endHosts = async (): Promise<void> => {
-  const all = [...running.values()];
-  running.clear();
-  await Promise.all(all.map(stop));
-  await Promise.all([...throwaway].map((folder) => rm(folder, { recursive: true, force: true })));
-  throwaway.clear();
-  endRepositories();
+const endHosts = async ({ sessionId }: TestPage): Promise<void> => {
+  endLog(sessionId);
+  const own = [...running].filter(([, { startedBy }]) => startedBy === sessionId);
+  for (const [url] of own) {
+    running.delete(url);
+  }
+  await Promise.all(own.map(([, started]) => stop(started)));
+  const folders = [...throwaway].flatMap(([folder, madeBy]) =>
+    madeBy === sessionId ? [folder] : [],
+  );
+  await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })));
+  for (const folder of folders) {
+    throwaway.delete(folder);
+  }
+  endRepositories(sessionId);
 };
 
 const refuseOtherOrRunningFolder = (dataFolder: string): void => {
@@ -297,12 +354,13 @@ const settleBackgroundTasks = (
 };
 
 const copyDataFolder = async (
+  { sessionId }: TestPage,
   dataFolder: string,
   hostId?: string,
 ): Promise<{ readonly dataFolder: string; readonly hostId: string }> => {
   refuseOtherOrRunningFolder(dataFolder);
   const copy = await mkdtemp(join(tmpdir(), "dm-bench-window-test-"));
-  throwaway.add(copy);
+  throwaway.set(copy, sessionId);
   await cp(dataFolder, copy, { recursive: true });
   const id = hostId ?? randomUUID();
   const db = new DatabaseSync(join(copy, databaseFileName));
@@ -333,14 +391,16 @@ const removeStoredImage = async (dataFolder: string, id: string) => {
 /** The Vitest browser commands of the Window's journeys, which run in Node. */
 export const hostCommands = {
   ...repositoryCommands,
-  startHost: (_context: unknown, options?: HostOptions) => startHost(options),
+  startHost: (page: TestPage, options?: HostOptions) => startHost(page, options),
   advanceClock: (_context: unknown, url: string, millis: number) => advanceClock(url, millis),
   stopHost: (_context: unknown, url: string) => stopHost(url),
   /** As `stopHost`, for a recording in which Claude Code answers the stop, which takes it time. */
   stopHostMovingClock: (_context: unknown, url: string) => stopHostMovingClock(url),
   readByTheHarness: (_context: unknown, url: string, message: string) =>
     running.get(url)?.read.includes(JSON.stringify(message)) ?? false,
-  endHosts: () => endHosts(),
+  endHosts: (page: TestPage) => endHosts(page),
+  /** The last lines the Hosts of the page's test logged, also once `endHosts` ended them. */
+  hostLog: (page: TestPage) => hostLog(page),
   recordedMessage: (_context: unknown, recording?: string) =>
     recordedMessage(recording ?? plainTextAnswer),
   recordedMessages: (_context: unknown, recording?: string) =>
@@ -364,8 +424,8 @@ export const hostCommands = {
     endLine: string,
     forgetOpeners: boolean,
   ) => settleBackgroundTasks(dataFolder, sessionId, closing, endLine, forgetOpeners),
-  copyDataFolder: (_context: unknown, dataFolder: string, hostId?: string) =>
-    copyDataFolder(dataFolder, hostId),
+  copyDataFolder: (page: TestPage, dataFolder: string, hostId?: string) =>
+    copyDataFolder(page, dataFolder, hostId),
   replaceStoredImage: (_context: unknown, dataFolder: string, id: string, base64: string) =>
     replaceStoredImage(dataFolder, id, base64),
   removeStoredImage: (_context: unknown, dataFolder: string, id: string) =>

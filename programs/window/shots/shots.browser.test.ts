@@ -12,7 +12,7 @@ import {
   QuestionAnswers,
   SessionItemId,
 } from "@dm-bench/core/shapes";
-import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
+import type { SessionId } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -21,6 +21,7 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
 import { untilDeclared } from "../test-support/declarations.ts";
+import { showHostLogOnFailure } from "../test-support/host-log.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
@@ -28,40 +29,7 @@ import { restartedHost } from "../test-support/restarted-host.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
-    startHost: (options?: HostOptions) => Promise<RunningHost>;
-    advanceClock: (url: string, millis: number) => Promise<void>;
-    stopHost: (url: string) => Promise<void>;
-    stopHostMovingClock: (url: string) => Promise<void>;
-    endHosts: () => Promise<void>;
-    recordedMessage: (recording?: string) => Promise<string>;
-    recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
-    recordedSettings: (recording?: string) => Promise<{
-      readonly permissionMode: PermissionMode;
-      readonly plan: boolean;
-      readonly picks: OptionPicks;
-    }>;
     colourScheme: (scheme: "light" | "dark") => Promise<void>;
-    makeRepository: (files: Readonly<Record<string, string>>, name?: string) => Promise<string>;
-    changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
-    unmakeRepository: (folder: string) => Promise<void>;
-    snapshotsIn: (folder: string) => Promise<number>;
-    removeSnapshots: (folder: string) => Promise<ReadonlyArray<readonly [string, string]>>;
-    restoreSnapshots: (
-      folder: string,
-      refs: ReadonlyArray<readonly [string, string]>,
-    ) => Promise<void>;
-    recordedImages: (
-      recording: string,
-    ) => Promise<ReadonlyArray<{ readonly type: string; readonly base64: string }>>;
-    replaceStoredImage: (dataFolder: string, id: string, base64: string) => Promise<void>;
-    removeStoredImage: (dataFolder: string, id: string) => Promise<void>;
-    settleBackgroundTasks: (
-      dataFolder: string,
-      sessionId: string,
-      closing: "failed" | "interrupted",
-      endLine: string,
-      forgetOpeners: boolean,
-    ) => Promise<void>;
   }
 }
 
@@ -127,7 +95,8 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   }
 });
 
-afterEach(async () => {
+afterEach(async (test) => {
+  showHostLogOnFailure(test);
   document.body.replaceChildren();
   shell.host = undefined;
   shell.throwing = [];
