@@ -44,15 +44,28 @@ const sleeps: Command = ["/bin/sleep", "60"];
 const sleepsOnceItsParentEnds: Command = ["/bin/sh", "-c", "read line; exec /bin/sleep 60"];
 
 /** What `ps` says of the process, asked apart from the code under test; undefined when there is none. */
-const psSays = (what: "command" | "lstart", pid: number): string | undefined => {
-  const { error, status, stdout } = spawnSync("/bin/ps", ["-o", `${what}=`, "-p", String(pid)], {
-    encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
-    timeout: fixtureLimitMillis,
-  });
+const psSays = (
+  what: "command" | "lstart",
+  pid: number,
+  program = "/bin/ps",
+): string | undefined => {
+  const { error, signal, status, stderr, stdout } = spawnSync(
+    program,
+    ["-o", `${what}=`, "-p", String(pid)],
+    {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+      timeout: fixtureLimitMillis,
+    },
+  );
+  if (error !== undefined) {
+    throw error;
+  }
   const said = stdout.trim();
-  if (error !== undefined || (status !== 0 && said !== "")) {
-    throw error ?? new Error(`ps ended with ${String(status)}: ${said}`);
+  const complaint = stderr.trim();
+  const foundNone = status === 1 && said === "" && complaint === "";
+  if (status !== 0 && !foundNone) {
+    throw new Error(`ps ended with ${signal ?? String(status)}: ${said}${complaint}`);
   }
   return said === "" ? undefined : said;
 };
@@ -62,16 +75,46 @@ type ReadsStartTime = (pid: number) => string | undefined;
 
 const startTimeSaid: ReadsStartTime = (pid) => psSays("lstart", pid);
 
-const killGroupOf = (root: ChildProcess) => {
-  if (root.pid === undefined) {
-    return;
-  }
+const killUnlessEnded = (pid: number) => {
   try {
-    process.kill(-root.pid, "SIGKILL");
+    process.kill(pid, "SIGKILL");
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
       throw error;
     }
+  }
+};
+
+/**
+ * Starts the command as the first of a process group of its own, with a `cat` in that group that is
+ * below no process of it. The `cat` ends once its pipe closes, by `letGroupGo` or with this process,
+ * and until then the group's id is no other group's.
+ */
+const startInItsGroup = ([file, ...args]: Command) => {
+  const keepsTheGroup = "(/bin/cat <&3 >/dev/null 2>&1 &)";
+  const root = spawn("/bin/sh", ["-c", `${keepsTheGroup}; exec "$@" 3<&-`, "sh", file, ...args], {
+    detached: true,
+    stdio: ["pipe", "pipe", "inherit", "pipe"],
+  });
+  return {
+    root,
+    killGroup: () => {
+      if (root.pid !== undefined) {
+        process.kill(-root.pid, "SIGKILL");
+      }
+    },
+    letGroupGo: () => {
+      root.kill("SIGKILL");
+      root.stdio[3]?.destroy();
+    },
+  };
+};
+
+const groupIsGone = ({ pid }: ChildProcess): boolean => {
+  try {
+    return pid === undefined || !process.kill(-pid, 0);
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "ESRCH";
   }
 };
 
@@ -83,16 +126,19 @@ const decodeProcessId = Schema.decodeUnknownSync(PrintedProcessId);
  * process does not become known by its id and start time, or cannot be looked for as the scope closes.
  */
 const treeOf = Effect.fnUntraced(function* (
-  [file, ...args]: Command,
+  command: Command,
   readStartTime: ReadsStartTime = startTimeSaid,
 ) {
-  const root = yield* Effect.acquireRelease(
-    Effect.sync(() => spawn(file, args, { detached: true, stdio: ["pipe", "pipe", "inherit"] })),
-    (started) => Effect.sync(() => started.kill("SIGKILL")),
+  const { killGroup, root } = yield* Effect.acquireRelease(
+    Effect.sync(() => startInItsGroup(command)),
+    ({ letGroupGo }) => Effect.sync(letGroupGo),
   );
   const last = yield* Effect.acquireRelease(
     Effect.promise(async () => {
       try {
+        if (root.stdout === null) {
+          throw new Error("The root has no output to read.");
+        }
         const [line] = await once(createInterface({ input: root.stdout }), "line", {
           signal: AbortSignal.timeout(fixtureLimitMillis),
         });
@@ -103,19 +149,21 @@ const treeOf = Effect.fnUntraced(function* (
         }
         return { pid, startedAt };
       } catch (error) {
-        killGroupOf(root);
+        killGroup();
         throw error;
       }
     }),
     ({ pid, startedAt }) =>
       Effect.sync(() => {
+        let startTimeNow: string | undefined;
         try {
-          if (readStartTime(pid) === startedAt) {
-            process.kill(pid, "SIGKILL");
-          }
+          startTimeNow = readStartTime(pid);
         } catch (error) {
-          killGroupOf(root);
+          killGroup();
           throw error;
+        }
+        if (startTimeNow === startedAt) {
+          killUnlessEnded(pid);
         }
       }),
   );
@@ -127,21 +175,21 @@ const treeOf = Effect.fnUntraced(function* (
   return { root, lastId: last.pid, endRoot };
 }, Effect.uninterruptible);
 
-/** Has the code under test find a `ps` that fails at its call of that number, counted from now. */
-const psFailsAtCall = Effect.fnUntraced(function* (failing: number) {
+/** A folder with a `ps` that runs the shell script. */
+const folderWithPs = Effect.fnUntraced(function* (script: string) {
   const folder = yield* Effect.acquireRelease(
     Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-ps-"))),
     (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
   );
-  writeFileSync(
-    join(folder, "ps"),
-    `#!/bin/sh
-echo call >> "$0.calls"
+  writeFileSync(join(folder, "ps"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return folder;
+});
+
+/** Has the code under test find a `ps` that fails at its call of that number, counted from now. */
+const psFailsAtCall = Effect.fnUntraced(function* (failing: number) {
+  const folder = yield* folderWithPs(`echo call >> "$0.calls"
 [ "$(grep -c call "$0.calls")" -eq ${failing} ] && exit 1
-exec /bin/ps "$@"
-`,
-    { mode: 0o755 },
-  );
+exec /bin/ps "$@"`);
   yield* Effect.acquireRelease(
     Effect.sync(() => vi.stubEnv("PATH", `${folder}:${process.env["PATH"] ?? ""}`)),
     () => Effect.sync(() => vi.unstubAllEnvs()),
@@ -298,21 +346,57 @@ describe("the processes a killed one had started", () => {
   );
 });
 
+const untilSo = (isSo: () => boolean) =>
+  Effect.promise(() => vi.waitUntil(isSo, fixtureLimitMillis));
+
+const endedByASignal = "kill -TERM $$";
+const failsWithWords = "echo 'ps: it failed' >&2; exit 1";
+
 describe("the processes these tests start", () => {
+  it.live(
+    "are all gone once the scope has closed",
+    () =>
+      Effect.gen(function* () {
+        const { lastId, root } = yield* Effect.scoped(treeOf(parentOf(sleeps)));
+
+        yield* untilSo(() => startTimeSaid(lastId) === undefined && groupIsGone(root));
+      }),
+    testLimit,
+  );
+
+  it.live(
+    "keep the id of their group from any other until the scope closes, also once they have ended",
+    () =>
+      Effect.gen(function* () {
+        const ended = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { endRoot, lastId, root } = yield* treeOf(parentOf(sleeps));
+            yield* endRoot;
+            process.kill(lastId, "SIGKILL");
+            yield* untilSo(() => startTimeSaid(lastId) === undefined);
+            assert.isFalse(groupIsGone(root));
+            return root;
+          }),
+        );
+
+        yield* untilSo(() => groupIsGone(ended));
+      }),
+    testLimit,
+  );
+
   it.live.each([
-    ["as it starts", 1],
-    ["as it is to be killed, once the root has ended", 2],
+    ["as it starts, by a `ps` that a signal ended", 1, endedByASignal],
+    ["as it is to be killed after the root, by a `ps` that a signal ended", 2, endedByASignal],
+    ["as it is to be killed after the root, by a `ps` that only complains", 2, failsWithWords],
   ] as const)(
     "are all gone when the last one's start time cannot be read %s",
-    ([, failing]) =>
+    ([, failing, script]) =>
       Effect.gen(function* () {
+        const failingPs = join(yield* folderWithPs(script), "ps");
         const asked: Array<number> = [];
         const failsOnce: ReadsStartTime = (pid) => {
           asked.push(pid);
-          if (asked.length === failing) {
-            throw new Error("The start time was not read.");
-          }
-          return startTimeSaid(pid);
+          return asked.length === failing ? psSays("lstart", pid, failingPs) : startTimeSaid(pid);
         };
 
         const ran = yield* Effect.exit(
@@ -327,12 +411,36 @@ describe("the processes these tests start", () => {
           asked,
           Array.from({ length: failing }, () => lastId),
         );
-        yield* Effect.promise(() =>
-          vi.waitUntil(
-            () => lastId !== undefined && psSays("lstart", lastId) === undefined,
-            fixtureLimitMillis,
+        yield* untilSo(() => lastId !== undefined && startTimeSaid(lastId) === undefined);
+      }),
+    testLimit,
+  );
+
+  it.live(
+    "are let be with no failure when the last one ends between the look for it and its kill",
+    () =>
+      Effect.gen(function* () {
+        let looks = 0;
+        const endsOnceSeen: ReadsStartTime = (pid) => {
+          looks += 1;
+          const startedAt = startTimeSaid(pid);
+          if (looks === 2) {
+            process.kill(pid, "SIGKILL");
+            while (startTimeSaid(pid) !== undefined) {
+              // Each look takes a process of its own.
+            }
+          }
+          return startedAt;
+        };
+
+        const ran = yield* Effect.exit(
+          Effect.scoped(
+            Effect.flatMap(treeOf(parentOf(sleeps), endsOnceSeen), ({ endRoot }) => endRoot),
           ),
         );
+
+        assert.deepStrictEqual(ran, Exit.void);
+        assert.strictEqual(looks, 2);
       }),
     testLimit,
   );

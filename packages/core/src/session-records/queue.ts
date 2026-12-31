@@ -248,9 +248,9 @@ export const queueStatements = (sql: Database["Service"]) => {
     return messagesChanged || now.messages.length > 0 ? now : null;
   });
 
-  // Provably never handed over (ADR 0025) and in no queue. A message of a Turn the user stopped stays with
-  // that Turn, whether it was closed yet or not. So does the one that started a Turn which has ended,
-  // unless that end was the Host's own stop.
+  // Only what provably never reached the Harness may be sent later (ADR 0025). A saved Stop overtakes an
+  // unhanded message even where the Turn's end was not saved (ADR 0024). A Turn that ended by itself has
+  // told of the message that started it, which the Host's own stop has not (#106).
   const canReturnToQueue = sql`h.handing_at IS NULL AND h.confirmed_at IS NULL AND EXISTS (
     SELECT 1 FROM turns t WHERE t.id = i.turn_id AND t.stopping = 0 AND (
       i.closing IS NULL OR (
