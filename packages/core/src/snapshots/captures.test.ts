@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Option } from "effect";
 import { randomUUID } from "node:crypto";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SessionId, TurnId } from "../shapes.ts";
@@ -43,6 +43,25 @@ describe("the Snapshot after a Turn", () => {
     }),
   );
 
+  it.live("is none in a folder that stands and whose repository is gone", () =>
+    Effect.gen(function* () {
+      const { folder } = yield* repositoryWithAGitThatHangs("never-run");
+      const context = yield* Layer.build(Snapshots.layer(yield* throwawayDataFolder));
+      const turn = {
+        folder,
+        sessionId: SessionId.make(randomUUID()),
+        turnId: TurnId.make(randomUUID()),
+      };
+      yield* Effect.gen(function* () {
+        const snapshots = yield* Snapshots;
+        yield* snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+        rmSync(join(folder, ".git"), { recursive: true });
+
+        assert.isTrue(Option.isNone(yield* snapshots.secondStanding(turn)));
+      }).pipe(Effect.provideContext(context));
+    }),
+  );
+
   it.live("stays where a capture that comes to the same commit is refused", () =>
     Effect.gen(function* () {
       const git = yield* standInGit((wrapper) =>
@@ -79,9 +98,11 @@ describe("the Snapshot after a Turn", () => {
 });
 
 describe("the removal of a deleted Session's Snapshots", () => {
-  it.live(
-    "fails while the repository's folder may not be entered, and goes through after that",
-    () =>
+  for (const [which, closedFor] of [
+    ["the repository's folder", (repository: string) => repository],
+    ["the repository's `.git`", (repository: string) => join(repository, ".git")],
+  ] as const) {
+    it.live(`fails while ${which} may not be entered, and goes through after that`, () =>
       Effect.gen(function* () {
         const { folder, refs } = yield* repositoryWithAGitThatHangs("never-run");
         const context = yield* Layer.build(Snapshots.layer(yield* throwawayDataFolder));
@@ -93,10 +114,11 @@ describe("the removal of a deleted Session's Snapshots", () => {
           const captured = refs().length;
           const removal = snapshots.removeSnapshotsOf(folder, sessionId);
 
-          chmodSync(folder, 0o000);
+          const closed = closedFor(folder);
+          chmodSync(closed, 0o000);
           const refused = yield* Effect.ensuring(
             Effect.exit(removal),
-            Effect.sync(() => chmodSync(folder, 0o755)),
+            Effect.sync(() => chmodSync(closed, 0o755)),
           );
           const left = refs().length;
           yield* removal;
@@ -105,5 +127,6 @@ describe("the removal of a deleted Session's Snapshots", () => {
           assert.deepStrictEqual([captured, left, refs().length], [1, 1, 0]);
         }).pipe(Effect.provideContext(context));
       }),
-  );
+    );
+  }
 });

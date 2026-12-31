@@ -34,38 +34,47 @@ const tellsOfNothingThere = (error: unknown) =>
   "code" in error &&
   (error.code === "ENOENT" || error.code === "ENOTDIR");
 
-const standsOrThrows = (path: string): boolean => {
-  try {
-    statSync(path);
-    return true;
-  } catch (error) {
-    if (tellsOfNothingThere(error)) {
-      return false;
-    }
-    throw error;
-  }
-};
+const unlessNothingIsThere = <A>(look: () => A) =>
+  Effect.try({
+    try: () => {
+      try {
+        return Option.some(look());
+      } catch (error) {
+        if (tellsOfNothingThere(error)) {
+          return Option.none<A>();
+        }
+        throw error;
+      }
+    },
+    catch: lookFailed,
+  });
 
 const isThere = (path: string) =>
-  Effect.try({ try: () => standsOrThrows(path), catch: lookFailed });
+  Effect.map(
+    unlessNothingIsThere(() => statSync(path)),
+    Option.isSome,
+  );
+
+const realPathAt = (path: string) => unlessNothingIsThere(() => realpathSync(path));
 
 // Git finds a repository from a folder by looking for `.git` in it and in each folder above it
 // (https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES).
 /** None only where no folder on the way up holds a `.git`; it fails where one of them may. */
 export const topOfRepositoryAt = Effect.fnUntraced(function* (folder: string) {
   let at = folder;
-  while (!(yield* isThere(at)) && dirname(at) !== at) {
+  let physical = yield* realPathAt(at);
+  while (Option.isNone(physical) && dirname(at) !== at) {
     at = dirname(at);
+    physical = yield* realPathAt(at);
   }
-  const lowest = at;
-  at = yield* Effect.try({ try: () => realpathSync(lowest), catch: lookFailed });
-  while (!(yield* isThere(join(at, ".git")))) {
-    if (dirname(at) === at) {
+  let top = Option.getOrElse(physical, () => at);
+  while (!(yield* isThere(join(top, ".git")))) {
+    if (dirname(top) === top) {
       return Option.none<string>();
     }
-    at = dirname(at);
+    top = dirname(top);
   }
-  return Option.some(at);
+  return Option.some(top);
 });
 
 /** Where Git finds the folder's repository: in the folder or, once that is gone, at the top of it. */
@@ -74,8 +83,21 @@ export const folderOfItsRepository = (folder: string) =>
     stands ? Effect.succeedSome(folder) : topOfRepositoryAt(folder),
   );
 
-export const foundNoRepository = (failed: GitFailed) =>
+const foundNoRepository = (failed: GitFailed) =>
   failed.code === 128 && failed.stderr.includes("not a git repository");
+
+/**
+ * Has a `git` that found no repository from the folder answer `none`. It still fails where a `.git`
+ * stands or may stand, as Git says the same of a repository that it may not read.
+ */
+export const whereNoRepository =
+  <A>(folder: string, none: A) =>
+  (run: Effect.Effect<A, GitFailed>): Effect.Effect<A, GitFailed> =>
+    Effect.catchIf(run, foundNoRepository, (failed) =>
+      Effect.flatMap(topOfRepositoryAt(folder), (top) =>
+        Option.isNone(top) ? Effect.succeed(none) : Effect.fail(failed),
+      ),
+    );
 
 const refusedAsMissingOrOutsideAWorkTree = (failed: GitFailed) =>
   foundNoRepository(failed) || (failed.code === 128 && failed.stderr.includes("cannot change to"));

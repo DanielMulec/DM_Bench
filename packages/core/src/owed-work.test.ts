@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, Context, Deferred, Effect, Exit, Layer, Option, Queue, Schema } from "effect";
+import { Clock, Context, Deferred, Effect, Exit, Layer, Queue, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import {
   chmodSync,
@@ -1740,7 +1740,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
           yield* untilThere(again, () => owedIn(dataFolder).length === 0);
           const [turn] = (yield* wholeOf(again, sessionId)).turns;
-          const opened = yield* Effect.option(again.ChangesOfTurn({ sessionId, turnId: turn!.id }));
+          const opening = again.ChangesOfTurn({ sessionId, turnId: turn!.id });
 
           assert.deepStrictEqual([left?.["kind"], left?.["tries"]], ["secondSnapshot", last]);
           assert.deepStrictEqual(JSON.parse(String(left?.["piece"])), {
@@ -1754,13 +1754,21 @@ describe("a Host killed", { timeout: 30_000 }, () => {
             turn?.changes?.files.map(({ path }) => path) ?? null,
             changed,
           );
-          assert.deepStrictEqual(
-            Option.getOrNull(opened)?.files.map(({ hunks, path }) => [
-              path,
-              hunks.flatMap(({ lines }) => lines.map(({ sign, text }) => `${sign}${text}`)),
-            ]) ?? null,
-            changed && [["b.txt", ["+two"]]],
-          );
+          if (changed === null) {
+            const refused = yield* Effect.flip(opening);
+            assert.deepStrictEqual(
+              [refused._tag, "turnId" in refused ? refused.turnId : null],
+              ["ChangesUnavailable", turn?.id],
+            );
+          } else {
+            assert.deepStrictEqual(
+              (yield* opening).files.map(({ hunks, path }) => [
+                path,
+                hunks.flatMap(({ lines }) => lines.map(({ sign, text }) => `${sign}${text}`)),
+              ]),
+              [["b.txt", ["+two"]]],
+            );
+          }
         }),
     );
   }
@@ -1795,9 +1803,10 @@ describe("a Host killed", { timeout: 30_000 }, () => {
     );
   }
 
-  for (const [which, closedFor] of [
-    ["the folder above the repository", (repository: string) => dirname(repository)],
-    ["the repository's own folder", (repository: string) => repository],
+  for (const [which, closedFor, callsMeanwhile] of [
+    ["the folder above the repository", (repository: string) => dirname(repository), 0],
+    ["the repository's own folder", (repository: string) => repository, 0],
+    ["the repository's `.git`", (repository: string) => join(repository, ".git"), 1],
   ] as const) {
     it.effect(
       `right after Git published a second Snapshot at the fifth try, whose folder is gone since, saves that one once it may enter ${which} again`,
@@ -1827,7 +1836,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
               meanwhile: {
                 owed: [owed?.["kind"], owed?.["tries"]],
                 after: turn?.snapshots?.after,
-                calls: git.calls(),
+                calls: git.calls().length,
               },
             };
           }).pipe(Effect.ensuring(Effect.sync(() => chmodSync(closed, 0o755))));
@@ -1838,12 +1847,12 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           assert.deepStrictEqual(meanwhile, {
             owed: ["standingSnapshot", 1],
             after: null,
-            calls: [],
+            calls: callsMeanwhile,
           });
           assert.include(published, publishedRefLine(sessionId, turn));
           assert.isNull(turn?.changes);
-          assert.lengthOf(git.calls(), 1);
-          assert.include(git.calls()[0], "rev-parse --verify --quiet refs/");
+          assert.lengthOf(git.calls(), callsMeanwhile + 1);
+          assert.isTrue(git.calls().every((call) => call.includes("rev-parse --verify --quiet")));
           assert.deepStrictEqual(repository.refsWithCommits(), published);
         }),
     );

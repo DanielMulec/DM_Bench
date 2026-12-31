@@ -1,5 +1,4 @@
-import { Data, Effect } from "effect";
-import type { Option } from "effect";
+import { Data, Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,7 +6,7 @@ import { join } from "node:path";
 import type { SessionId, TurnId } from "../shapes.ts";
 import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
-import { filtersOf, foundNoRepository, repositoryOf } from "./repository.ts";
+import { filtersOf, repositoryOf, whereNoRepository } from "./repository.ts";
 
 export type TurnSide = "before" | "after";
 
@@ -183,7 +182,7 @@ export const pointRefAt = (place: SnapshotPlace, commit: string) =>
 
 // `rev-parse --verify --quiet` ends with 1 and says nothing where there is no such ref
 // (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the ref.
-/** The commit the Snapshot's ref points at; none where Git finds no such ref, or no repository. */
+/** The commit the Snapshot's ref points at; none where Git finds no such ref, or where there is no repository. */
 export const commitAtRef = (
   place: SnapshotPlace,
 ): Effect.Effect<Option.Option<string>, GitFailed> => {
@@ -191,9 +190,10 @@ export const commitAtRef = (
   return objectIdPrinted(place.folder, args).pipe(
     Effect.asSome,
     Effect.catchIf(
-      (failed) => (failed.code === 1 && failed.stderr === "") || foundNoRepository(failed),
+      (failed) => failed.code === 1 && failed.stderr === "",
       () => Effect.succeedNone,
     ),
+    whereNoRepository(place.folder, Option.none<string>()),
   );
 };
 
@@ -211,9 +211,7 @@ export const removeRefsOf = (folder: string, sessionId: SessionId) =>
     // `update-ref --stdin` makes its changes all or none
     // (https://git-scm.com/docs/git-for-each-ref, https://git-scm.com/docs/git-update-ref).
     const listing = ["for-each-ref", "--format=%(refname)", refsOfSession(sessionId)];
-    const listed = yield* git(folder, listing).pipe(
-      Effect.catchIf(foundNoRepository, () => Effect.succeed("")),
-    );
+    const listed = yield* git(folder, listing).pipe(whereNoRepository(folder, ""));
     const refs = yield* recordsOf(listing, listed, "\n");
     const ofTheSession = (ref: string) =>
       ref.startsWith(refsOfSession(sessionId)) &&
