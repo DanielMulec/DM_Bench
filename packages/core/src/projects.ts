@@ -340,7 +340,8 @@ export class Projects extends Context.Service<
       ) =>
         saveAndTellList(
           Effect.orDie(
-            sql<{ readonly id: string }>`UPDATE sessions SET title = ${to}
+            sql<{ readonly id: string }>`UPDATE sessions
+              SET title = ${to}, title_revision = title_revision + 1
               WHERE id = ${sessionId} AND title = ${from} AND title_set_by_user = 0
               RETURNING id`.pipe(
               Effect.tap((replaced) => (replaced.length > 0 ? keep : Effect.void)),
@@ -365,7 +366,7 @@ export class Projects extends Context.Service<
         const renamed = yield* saveAndTellList(
           Effect.orDie(
             sql<{ readonly id: string }>`UPDATE sessions
-              SET title = ${title}, title_set_by_user = 1
+              SET title = ${title}, title_revision = title_revision + 1, title_set_by_user = 1
               WHERE id = ${sessionId} RETURNING id`.pipe(
               Effect.tap((renamed) => (renamed.length > 0 ? keep : Effect.void)),
               sql.withTransaction,

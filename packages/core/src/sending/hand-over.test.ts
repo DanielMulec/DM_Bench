@@ -82,6 +82,11 @@ const handOvers = Effect.gen(function* () {
           leaveTheList(before);
         }),
       owedMessages,
+      /** As a delete does, which removes the Session's list with it. */
+      removeTheList: Effect.gen(function* () {
+        inDatabase(dataFolder, (db) => db.exec("DELETE FROM owed_work"));
+        yield* owedWork.endRemoved(sessionId);
+      }),
       pieceOf: (owed: OwedMessage) => pieceOf(owed).saved,
       taking,
       untilNothingIsOwed: Effect.gen(function* () {
@@ -97,6 +102,32 @@ const handOvers = Effect.gen(function* () {
 });
 
 describe("the hand-overs of a Session's messages", () => {
+  for (const [what, replaced] of [
+    ["forgets its message", false],
+    ["leaves the message that was owed in its place meanwhile", true],
+  ] as const) {
+    it.effect(`one cut because its Session was deleted ${what}`, () =>
+      Effect.gen(function* () {
+        const { looked, owe, owedMessages, removeTheList } = yield* handOvers;
+        const { owed } = sent();
+        yield* owe(owed);
+        yield* looked;
+        const before = owedMessages.get(owed.message.id);
+        const again = owedAnew(owed);
+        if (replaced) {
+          owedMessages.set(owed.message.id, again);
+        }
+
+        yield* removeTheList;
+        yield* Effect.forEach(Array.from({ length: 100 }), () => Effect.yieldNow);
+
+        assert.strictEqual(before, owed);
+        assert.strictEqual(owedMessages.get(owed.message.id), replaced ? again : undefined);
+        assert.isFalse(Deferred.isDoneUnsafe(owed.go));
+      }),
+    );
+  }
+
   it.effect(
     "are owed anew in their order also where the list had begun with the second of them, which then waits for the first",
     () =>

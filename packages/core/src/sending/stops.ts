@@ -1,10 +1,11 @@
 import { Effect, Queue, Schema } from "effect";
 
-import { owedPieces } from "../owed-work.ts";
-import type { OwedWorkKind } from "../owed-work.ts";
+import { owedPieces } from "../owed-work/kinds.ts";
+import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import { SessionItemId, TurnId } from "../shapes.ts";
 import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requests.ts";
 import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
+import { answersKind } from "./answers.ts";
 import { nameOnStreamKind } from "./naming.ts";
 import { turnRuns } from "./stream-state.ts";
 import { askStop, handStop } from "./stream-stops.ts";
@@ -22,7 +23,7 @@ const taskStops = owedPieces(
 export const stoppingTurns = (state: SendingState): OwedWorkKind =>
   turnStops.kind({
     atHostStart: "cancelled",
-    passes: [state.handingOver.name],
+    passes: () => [state.handingOver.name],
     carryOut: (sessionId, { turn }) =>
       state.taking.withPermit(
         Effect.suspend(() => {
@@ -75,12 +76,14 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
 
 /**
  * As `stoppingTurns`, the user's stop of Background Tasks, one after another, each with the Turn that
- * holds it: straight to the Harness Adapter, past the messages and the title that wait for the Harness.
+ * holds it: straight to the Harness Adapter, past the messages and the title that wait for the Harness,
+ * and behind each answer given before it, which goes past them with it.
  */
 export const stoppingTasks = (state: SendingState): OwedWorkKind =>
   taskStops.kind({
     atHostStart: "cancelled",
-    passes: [state.handingOver.name, nameOnStreamKind],
+    passes: () => [state.handingOver.name, nameOnStreamKind],
+    takesAlong: [answersKind],
     carryOut: (sessionId, { tasks }) =>
       state.taking.withPermit(
         Effect.sync(() => {

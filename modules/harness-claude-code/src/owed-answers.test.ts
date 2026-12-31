@@ -4,7 +4,7 @@
  */
 import type { HostClient } from "@dm-bench/core/client";
 import type { HostModule } from "@dm-bench/core/host";
-import { ClientRequestId, Deny } from "@dm-bench/core/shapes";
+import { Allow, ClientRequestId, Deny } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, WholeSession } from "@dm-bench/core/shapes";
 import { killableHost } from "@dm-bench/core/test-killable-host";
 import { assert, describe, it } from "@effect/vitest";
@@ -28,6 +28,7 @@ import {
 } from "./test-support/next-message.ts";
 import { answersToClaudeCode, notingAnswers } from "./test-support/noted-asks.ts";
 
+const permissionAllowed = "permission-allowed";
 const permissionDenied = "permission-denied";
 const permissionStopped = "permission-stopped";
 
@@ -35,6 +36,11 @@ const requestIn = (whole: WholeSession): SessionItem | undefined =>
   whole.items.find(({ content }) => content._tag === "HarnessRequest");
 
 const requestOpen = (whole: WholeSession) => requestIn(whole)?.closing === null;
+
+const isOpenRequest = ({ closing, content }: SessionItem) =>
+  content._tag === "HarnessRequest" && closing === null;
+
+const openRequestsIn = ({ items }: WholeSession) => items.filter(isOpenRequest).length;
 
 const answerIn = (whole: WholeSession) => {
   const content = requestIn(whole)?.content;
@@ -71,15 +77,27 @@ const untilAskedInItsOwnTime = Effect.fnUntraced(function* (client: HostClient, 
   return { sessionId, asked };
 });
 
+/** The Harness Adapter with each input it is given noted. */
+const notingInputs =
+  (inputs: Array<string>) =>
+  (module: HostModule): HostModule =>
+    withAdapter(module, (adapter) => ({
+      ...adapter,
+      runTurn: (start, given) =>
+        adapter.runTurn(
+          start,
+          Stream.tap(given, ({ _tag }) => Effect.sync(() => void inputs.push(_tag))),
+        ),
+    }));
+
 /** The Harness Adapter with its word that a request closed held on its way to the Host until `goesOn`. */
 const holdingTheClosing =
-  (goesOn: Deferred.Deferred<void>, inputs: Array<string>) =>
+  (goesOn: Deferred.Deferred<void>) =>
   (module: HostModule): HostModule =>
     withAdapter(module, (adapter) => ({
       ...adapter,
       runTurn: (start, given) => {
-        const noted = Stream.tap(given, ({ _tag }) => Effect.sync(() => void inputs.push(_tag)));
-        const stream = adapter.runTurn(start, noted);
+        const stream = adapter.runTurn(start, given);
         const reports = Stream.mapEffect(stream.reports, (report) =>
           report._tag === "ItemReported" &&
           report.content._tag === "HarnessRequest" &&
@@ -111,7 +129,7 @@ describe("an answer on its way to Claude Code", { timeout: 30_000 }, () => {
   );
 
   it.effect(
-    "never reaches it where the Host is killed between the answer's save and its delivery, also not at the next start",
+    "never reaches it where the Host is killed between the answer's save and its delivery, neither at the next start nor as the answer to what a later Claude Code asks",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -130,12 +148,38 @@ describe("an answer on its way to Claude Code", { timeout: 30_000 }, () => {
         yield* untilTheListStandsStill;
         yield* kill;
 
-        const { sdk } = notingAnswers(replayRecording(permissionDenied), dataFolder);
-        const again = yield* connect(yield* hostOn(dataFolder, sdk, {}, withoutTitles));
+        const inputs = new Array<string>();
+        const later = yield* throwawayDataFolder;
+        const { sdk } = notingAnswers(replayRecording(permissionAllowed), later);
+        const again = yield* connect(
+          yield* hostOn(dataFolder, sdk, {}, (module) =>
+            notingInputs(inputs)(withoutTitles(module)),
+          ),
+        );
         const repeated = yield* Effect.exit(again.AnswerRequest(answer));
         yield* TestClock.adjust("1 minute");
         const whole = yield* wholeOf(again, sessionId);
 
+        const [message = ""] = recordedMessages(permissionAllowed);
+        yield* send(again, sessionId, message);
+        const askedAgain = yield* playUntil(again, sessionId, (now) => openRequestsIn(now) === 1);
+        yield* again.AnswerRequest(answer);
+        const stillAsked = yield* wholeOf(again, sessionId);
+        const reachedIt = { inputs: [...inputs], answers: answersToClaudeCode(later) };
+        const asksNow = askedAgain.items.find(isOpenRequest)?.id;
+        yield* again.AnswerRequest({
+          requestId: ClientRequestId.make(randomUUID()),
+          sessionId,
+          itemId: asksNow ?? assert.fail("The later Claude Code asked for nothing."),
+          answer: new Allow({}),
+        });
+        yield* playUntil(again, sessionId, turnsEnded(2));
+
+        assert.notStrictEqual(asksNow, answer.itemId);
+        assert.deepStrictEqual(reachedIt, { inputs: [], answers: [] });
+        assert.strictEqual(openRequestsIn(stillAsked), 1);
+        assert.deepStrictEqual(inputs, ["AnswerRequest"]);
+        assert.deepStrictEqual(answersToClaudeCode(later), ["allow"]);
         assert.deepStrictEqual(answersToClaudeCode(dataFolder), []);
         assert.isTrue(Exit.isSuccess(repeated));
         assert.strictEqual(requestIn(whole)?.closing, "completed");
@@ -157,7 +201,7 @@ describe("an answer on its way to Claude Code", { timeout: 30_000 }, () => {
         );
         const client = yield* connect(
           yield* hostOn(dataFolder, sdk, {}, (module) =>
-            holdingTheClosing(goesOn, inputs)(withoutTitles(module)),
+            holdingTheClosing(goesOn)(notingInputs(inputs)(withoutTitles(module))),
           ),
         );
         const { asked, sessionId } = yield* untilAsked(client, permissionStopped);

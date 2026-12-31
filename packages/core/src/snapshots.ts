@@ -76,12 +76,14 @@ export class Snapshots extends Context.Service<
       after: Effect.Effect<void>,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>>;
     /**
-     * As `captureFirst`, after a Turn and within a minute. It fails with what can go through when it is
-     * tried again, and tells why there is no Snapshot where the folder has no repository or no Git.
+     * As `captureFirst`, after a Turn and within a minute, with `keep` run as the Snapshot's ref stands.
+     * It fails with what can go through when it is tried again, and tells why there is no Snapshot
+     * where the folder has no repository or no Git.
      */
     readonly captureSecond: (
       turn: PlaceOfTurn,
       wanted: Effect.Effect<boolean>,
+      keep: (taken: SnapshotTaken) => Effect.Effect<void>,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>, SnapshotNotTaken>;
     /**
      * Removes the refs of the Session's Snapshots from the folder's repository, found as Git

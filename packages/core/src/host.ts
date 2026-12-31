@@ -19,7 +19,7 @@ import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
 import { startingWhenReady, startShellEnvironment } from "./login-shell.ts";
 import type { LoginShell, ShellEnvironment } from "./login-shell.ts";
 import { OwedWork } from "./owed-work.ts";
-import type { OwedWorkKind } from "./owed-work.ts";
+import type { OwedWorkKind } from "./owed-work/kinds.ts";
 import { Projects } from "./projects.ts";
 import { Receipts } from "./receipts.ts";
 import { HarnessSlot } from "./harness-slot.ts";
@@ -45,8 +45,8 @@ export { titleInstruction } from "./titles.ts";
 export { nameLimit } from "./conversation-names.ts";
 export { usersLoginShell } from "./login-shell.ts";
 export type { LoginShell } from "./login-shell.ts";
-export { owedWorkKind } from "./owed-work.ts";
-export type { OwedWorkKind } from "./owed-work.ts";
+export { owedWorkKind } from "./owed-work/kinds.ts";
+export type { OwedWorkKind } from "./owed-work/kinds.ts";
 export type * from "./harness-contract.ts";
 
 export interface HostModule {

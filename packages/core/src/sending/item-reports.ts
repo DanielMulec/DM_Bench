@@ -16,7 +16,6 @@ import { contradicts, tellEachUnconfirmed, tellUnconfirmed } from "./unconfirmed
 interface ItemSteps extends Pick<StreamSteps, "passedOver" | "stamp" | "whileTaking"> {
   /** Whether the Harness Adapter reports Background Tasks. */
   readonly withTasks: boolean;
-  /** `StreamRun.planApproved`. */
   readonly planApproved: Effect.Effect<void>;
   readonly hostStops: () => boolean;
 }

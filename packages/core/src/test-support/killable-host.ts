@@ -37,6 +37,8 @@ const moduleWhere = (still: StandsStill): HostModule => {
       return warmAdapterFixture(Duration.zero, () =>
         Effect.andThen(Console.log(tellTheTest({ _tag: "StreamAsked" })), Effect.never),
       ).module;
+    case "theClock":
+      return warmAdapterFixture().module;
     case "theTitles":
       return warmAdapterFixture(undefined, undefined, {
         makeTitle: () =>

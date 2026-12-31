@@ -1288,16 +1288,28 @@ describe("the images of a Queued Message", () => {
       }),
   );
 
-  it.effect("are removed with their Session", () =>
+  it.effect("are removed with their Session, whose Queued Messages all go and start no Turn", () =>
     Effect.gen(function* () {
-      const { client, dataFolder, host, sessionId } = yield* working();
-      const { id } = yield* hostImagesOf({ url: host.url, access }).store(png);
-      const itemId = newMessageId();
-      yield* client.SendMessage({ sessionId, itemId, text: "", images: [id], queue: true });
+      const { client, dataFolder, fixture, host, sessionId } = yield* working();
+      const images = hostImagesOf({ url: host.url, access });
+      const stored = [yield* images.store(png), yield* images.store(png)];
+      for (const { id } of stored) {
+        const itemId = newMessageId();
+        yield* client.SendMessage({ sessionId, itemId, text: "", images: [id], queue: true });
+      }
 
       yield* client.DeleteSession({ sessionId });
+      const rowsOf = (table: "owed_work" | "queued_messages" | "stored_files") =>
+        inDatabase(dataFolder, (db) => db.prepare(`SELECT * FROM ${table}`).all());
+      const queuedAsItIsGone = rowsOf("queued_messages");
+      yield* untilSeen(client, () => rowsOf("owed_work").length === 0);
+      const left = stored.filter(({ id }) => existsSync(join(dataFolder, filesFolderName, id)));
 
-      assert.isFalse(existsSync(join(dataFolder, filesFolderName, id)));
+      assert.deepStrictEqual(queuedAsItIsGone, []);
+      assert.deepStrictEqual(rowsOf("stored_files"), []);
+      assert.deepStrictEqual(left, []);
+      assert.strictEqual(fixture.starts.length, 1);
+      assert.deepStrictEqual(startedTexts(fixture), []);
     }),
   );
 });

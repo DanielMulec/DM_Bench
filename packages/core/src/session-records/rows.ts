@@ -56,7 +56,9 @@ export const ConversationRow = Schema.Struct({
   conversation_id: Schema.NullOr(Schema.String),
   resume_at: Schema.NullOr(Schema.String),
   name_written: Schema.NullOr(Schema.String),
-  name_given_up: Schema.NullOr(Schema.String),
+  name_given_up: Schema.NullOr(Schema.Int),
+  title: Schema.NullOr(Schema.String),
+  title_revision: Schema.Int,
 });
 
 export const toItem = (row: typeof ItemRow.Type) =>

@@ -1588,6 +1588,57 @@ describe("the Snapshots of a Turn at the edges", () => {
   }
 
   it.effect(
+    "a second Snapshot whose changes Git fails to list once keeps what it captured, also where the folder was edited before the second try",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        const failingOnce = [
+          `case " $* " in *" update-ref "*) echo "$*" >> "$folder/updated";; esac`,
+          `case " $* " in *" diff-tree "*)`,
+          `  if [ ! -e "$folder/failed" ]; then : > "$folder/failed"; exit 1; fi;;`,
+          `esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+
+        const { refsAtTheFailure, turn, updated } = yield* withGit(failingOnce, (wrapper) =>
+          Effect.gen(function* () {
+            const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
+            const client = yield* connect(
+              yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
+            );
+            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const follower = yield* follow(client, sessionId);
+            const [message = ""] = recordedMessages(plainTextAnswer);
+            yield* sendWaitingForSnapshot(client, sessionId, folder, message);
+            writeFileSync(join(folder, "n.txt"), "new\n");
+            yield* playUntil(follower, ended);
+            while (nextTryIn(dataFolder, 1) === undefined) {
+              yield* client.DescribeHost();
+            }
+            const refs = benchRefs(folder);
+            writeFileSync(join(folder, "later.txt"), "after the capture\n");
+            yield* TestClock.adjust("100 millis");
+            yield* untilAfterSnapshot(follower);
+            return {
+              refsAtTheFailure: refs,
+              turn: lastTurn(follower.updates),
+              updated: readFileSync(join(wrapper, "updated"), "utf8").split("\n"),
+            };
+          }).pipe(Effect.scoped),
+        );
+
+        const after = commitOf(turn?.snapshots?.after ?? undefined);
+        assert.isTrue(refsAtTheFailure.some((line) => line.endsWith(`/after ${after}`)));
+        assert.deepStrictEqual(benchRefs(folder), refsAtTheFailure);
+        assert.lengthOf(
+          updated.filter((line) => line.includes("/after ")),
+          1,
+        );
+        assert.deepStrictEqual(listOf(turn), [["n.txt", "new", 1, 0]]);
+      }),
+  );
+
+  it.effect(
     "a next Turn that waited for the Turn before's slow second Snapshot, whose Claude Code then ends before it read the message, is handed once to a new Claude Code, and its first Snapshot is taken once",
     () =>
       Effect.gen(function* () {

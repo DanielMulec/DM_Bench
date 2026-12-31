@@ -1,11 +1,24 @@
 import { Deferred, Effect, Schema } from "effect";
 
-import { owedWorkKind } from "../owed-work.ts";
+import { owedWorkKind } from "../owed-work/kinds.ts";
 import type { OwedWork } from "../owed-work.ts";
 import { SessionItemId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendingState } from "./state.ts";
+
+/** Forgets the messages, apart from one owed anew since. */
+export const owedNoMore = (
+  { owedMessages }: Pick<SendingState, "owedMessages">,
+  messages: ReadonlyArray<OwedMessage>,
+) =>
+  Effect.sync(() => {
+    for (const owed of messages) {
+      if (owedMessages.get(owed.message.id) === owed) {
+        owedMessages.delete(owed.message.id);
+      }
+    }
+  });
 
 /**
  * Handing a message to a Harness, as the start of a Turn or into a running one, by the message's
@@ -31,18 +44,17 @@ export const handingOver = (
         if (owed === undefined) {
           return;
         }
-        yield* Effect.raceFirst(Deferred.await(owed.answered), Deferred.await(owed.left));
-        const letGo = yield* state.taking.withPermit(
-          Effect.flatMap(owedNext, (now) =>
-            now === owed ? Deferred.succeed(owed.go, undefined) : Effect.succeed(false),
-          ),
-        );
-        if (letGo) {
-          yield* Deferred.await(owed.left);
-        }
-        if (state.owedMessages.get(message) === owed) {
-          state.owedMessages.delete(message);
-        }
+        yield* Effect.gen(function* () {
+          yield* Effect.raceFirst(Deferred.await(owed.answered), Deferred.await(owed.left));
+          const letGo = yield* state.taking.withPermit(
+            Effect.flatMap(owedNext, (now) =>
+              now === owed ? Deferred.succeed(owed.go, undefined) : Effect.succeed(false),
+            ),
+          );
+          if (letGo) {
+            yield* Deferred.await(owed.left);
+          }
+        }).pipe(Effect.ensuring(owedNoMore(state, [owed])));
       }),
   });
   return kind;

@@ -1,7 +1,7 @@
 import { Effect, Option, Queue, Schema } from "effect";
 
-import { owedPieces } from "../owed-work.ts";
-import type { OwedWorkKind } from "../owed-work.ts";
+import { owedPieces } from "../owed-work/kinds.ts";
+import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import type { KeepReceipt } from "../receipts.ts";
 import type { ItemWrite, SavedBeside } from "../session-records/changes.ts";
 import {
@@ -146,6 +146,8 @@ const answers = owedPieces(
   }),
 );
 
+export const answersKind = answers.name;
+
 const saveAnswer = Effect.fnUntraced(function* (
   state: SendingState,
   given: Answer,
@@ -216,8 +218,9 @@ export const takeAnswer = (state: SendingState, asked: Answer) =>
   );
 
 /**
- * Handing the Harness an answer, once: to the stream on which it was given, and to no later one, also
- * ahead of a stop of its Turn asked since. A stream that takes it no more leaves it unconfirmed.
+ * Handing the Harness an answer, once: straight to the Harness Adapter of the stream on which it was
+ * given, and to no later one, also ahead of a stop asked since, which goes behind it on the same way. A
+ * stream that takes it no more leaves it unconfirmed.
  */
 export const handingAnswers = (state: SendingState): OwedWorkKind =>
   answers.kind({
@@ -234,9 +237,8 @@ export const handingAnswers = (state: SendingState): OwedWorkKind =>
             return tellUnconfirmed(stream, request, state.hostStops);
           }
           waited.offered = true;
-          return Effect.asVoid(
-            Queue.offer(stream.inputs, { _tag: "AnswerRequest", request, answer, permissionMode }),
-          );
+          const input = { _tag: "AnswerRequest", request, answer, permissionMode } as const;
+          return Effect.asVoid(Queue.offer(stream.given, { input, handed: null }));
         }),
       ),
   });

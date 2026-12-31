@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { Deferred, Fiber, FiberSet, Semaphore } from "effect";
 
-import type { OwedWork, OwedWorkKindOf } from "../owed-work.ts";
+import type { OwedWork } from "../owed-work.ts";
+import type { OwedWorkKindOf } from "../owed-work/kinds.ts";
 import type { HarnessSlot } from "../harness-slot.ts";
 import type { Projects } from "../projects.ts";
 import type { Receipts } from "../receipts.ts";
@@ -43,10 +44,13 @@ export interface SendingState {
    */
   readonly streams: Map<SessionId, OpenStream>;
   /**
-   * The stream that holds each Session's Harness Conversation, from its opening on the Harness Adapter
-   * until it has ended: nothing else writes into the conversation's file meanwhile.
+   * The stream that holds each Session's Harness Conversation, from its opening on the Harness Adapter,
+   * or right before its run where it replaced another, until it has ended: nothing else writes into the
+   * conversation's file meanwhile.
    */
   readonly holding: Map<SessionId, StreamState>;
+  /** The Sessions whose next stream waits until the titles owed to the conversation's file are done. */
+  readonly waitingForTheFile: Set<SessionId>;
   /** The name write on its way of each Session, from its start, which a delete waits for. */
   readonly namings: Map<SessionId, Fiber.Fiber<unknown, unknown>>;
   /** The title call on its way of each Session, from its start. */

@@ -12,8 +12,12 @@ export interface ConversationName {
   readonly conversationId: string | null;
   /** The name last written into it, or it was started with; null while there is none. */
   readonly nameWritten: string | null;
-  /** The title that was given up, as no try could write it into the conversation's file; null for none. */
-  readonly nameGivenUp: string | null;
+  /** The `titleRevision` that no try could write into the conversation's file; null for none. */
+  readonly nameGivenUp: number | null;
+  /** The Session's title, null while it has none. */
+  readonly title: string | null;
+  /** Tells this title from every other the Session had, also one of the same words. */
+  readonly titleRevision: number;
 }
 
 /** The names of the Harness Conversations, as `SessionRecords` tells and keeps them. */
@@ -26,6 +30,8 @@ export const conversationNames = (sql: Database["Service"], statements: RecordSt
           conversationId: row.conversation_id,
           nameWritten: row.name_written,
           nameGivenUp: row.name_given_up,
+          title: row.title,
+          titleRevision: row.title_revision,
         })),
       ),
       Effect.orDie,
@@ -37,8 +43,8 @@ export const conversationNames = (sql: Database["Service"], statements: RecordSt
       Effect.orDie,
     );
 
-  const keepGivenUp = (conversation: string, title: string) =>
-    sql`UPDATE harness_conversations SET name_given_up = ${title} WHERE id = ${conversation}`.pipe(
+  const keepGivenUp = (conversation: string, titleRevision: number) =>
+    sql`UPDATE harness_conversations SET name_given_up = ${titleRevision} WHERE id = ${conversation}`.pipe(
       Effect.asVoid,
       Effect.orDie,
     );

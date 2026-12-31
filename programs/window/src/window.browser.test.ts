@@ -1073,6 +1073,9 @@ const settingsOf = async (host: RunningHost, sessionId: SessionId) => {
 const turnEnded = (saved: { readonly turns: ReadonlyArray<{ readonly end: unknown }> }) =>
   saved.turns.some((turn) => turn.end !== null);
 
+const answersAndKindsIn = ({ items }: { readonly items: ReadonlyArray<SessionItem> }) =>
+  items.map(({ content }) => (content._tag === "AnswerText" ? content.text : content._tag));
+
 const answerArriving = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   answerOf(saved.items)?.closing === null;
 
@@ -2145,11 +2148,13 @@ describe("questions and plan approvals in the session view", () => {
     await buttonIn(window, "session.request.next").click();
     await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
     await buttonIn(window, "session.request.sendAnswers").click();
-    const finished = await playUntil(turnEnded);
     const finalAnswer = "You'd like tea with biscuits and cake, served in a tall glass.";
-    const kinds = finished.items.map(({ content }) =>
-      content._tag === "AnswerText" ? content.text : content._tag,
+    const finished = await playUntil(
+      (whole) =>
+        turnEnded(whole) &&
+        [finalAnswer, "AnswerUnconfirmed"].every((kind) => answersAndKindsIn(whole).includes(kind)),
     );
+    const kinds = answersAndKindsIn(finished);
     expect(kinds.indexOf("AnswerUnconfirmed")).toBeGreaterThan(kinds.indexOf(finalAnswer));
 
     const workIsFoldedAndTheAnswerStands = async () => {

@@ -91,7 +91,6 @@ export interface StartedTurn {
   readonly runsIn: (permissionMode: PermissionMode) => Effect.Effect<void>;
   /** The Harness Request of the Turn with that id that waits for its answer, if one does. */
   readonly openRequest: (id: SessionItemId) => ItemWrite | undefined;
-  /** The answer that the Harness Request of the Turn with that id holds, if it holds one. */
   readonly answerGiven: (id: SessionItemId) => RequestAnswer | null;
   /**
    * Saves an answer, and that this Turn's Permission Mode is not known from now on where the answer

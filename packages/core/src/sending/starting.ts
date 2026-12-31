@@ -19,7 +19,7 @@ import type { ImageOfMessage } from "./images.ts";
 import { savedAndOwed, savedInTurn } from "./message.ts";
 import type { Message } from "./message.ts";
 import { oweForMessage } from "./making-titles.ts";
-import { keepNamedAhead, oweNameNotWritten } from "./naming.ts";
+import { keepNamedAhead, onceTheFileIsNamed, oweNameNotWritten } from "./naming.ts";
 import { runStream } from "./open-streams.ts";
 import type { TurnStarted } from "./open-streams.ts";
 import { afterTheSecondSnapshot, oweSecondSnapshot } from "./second-snapshots.ts";
@@ -185,6 +185,9 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   const { running, streams, taking } = state;
   const { sessionId } = message;
   const before = streams.get(sessionId);
+  const holdsTheConversation = Effect.sync(() => {
+    state.holding.set(sessionId, stream);
+  });
   const run = runStream(stream, harness.adapter, start, {
     afterTheSecondSnapshot: afterTheSecondSnapshot(state, sessionId),
     whileTaking: (step) => taking.withPermit(step),
@@ -200,9 +203,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
           : state.settings.slashCommandsChanged(folder, report.slashCommands),
       ),
     named: (name) => takeName(state, stream, sessionId, name),
-    holdsTheConversation: Effect.sync(() => {
-      state.holding.set(sessionId, stream);
-    }),
+    holdsTheConversation,
     turnSaved: Effect.andThen(
       keepNamedAhead(state, stream, sessionId),
       state.owedWork.wake(sessionId),
@@ -235,7 +236,12 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   const fiber = yield* FiberSet.run(
     running,
     Effect.andThen(
-      before === undefined ? run : Effect.andThen(Fiber.await(before.fiber), runIfStillHere),
+      before === undefined
+        ? run
+        : Fiber.await(before.fiber).pipe(
+            Effect.andThen(onceTheFileIsNamed(state, stream, sessionId, holdsTheConversation)),
+            Effect.andThen(runIfStillHere),
+          ),
       nameAfterStream,
     ),
   );

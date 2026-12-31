@@ -11,6 +11,7 @@ import { SessionRecords } from "../session-records.ts";
 import { Access } from "../shapes.ts";
 import type { SessionId, SessionItemId } from "../shapes.ts";
 import { servicesOn, startedSession } from "./host-services.ts";
+import type { Around } from "./host-services.ts";
 
 type Exited = Extract<RpcMessage.FromServerEncoded, { readonly _tag: "Exit" }>;
 
@@ -50,7 +51,11 @@ interface Holding {
  * The requests of a Host on the Data Folder as it answers them, its Slot filled by `module`, on
  * connections of three Clients. `holdAnswer` holds the answer to the request of that id on its way out.
  */
-export const servedRequests = Effect.fnUntraced(function* (module: HostModule, dataFolder: string) {
+export const servedRequests = Effect.fnUntraced(function* (
+  module: HostModule,
+  dataFolder: string,
+  around: Pick<Around, "database" | "owedWork"> = {},
+) {
   const answersHeld = new Map<string, Held>();
   const holding: Holding = {
     nextMark: null,
@@ -130,7 +135,7 @@ export const servedRequests = Effect.fnUntraced(function* (module: HostModule, d
       Layer.succeed(Access)((effect) => effect),
     ).pipe(
       Layer.provide(HostIdentity.layer),
-      Layer.provideMerge(servicesOn(adapter, dataFolder, { receipts, records })),
+      Layer.provideMerge(servicesOn(adapter, dataFolder, { ...around, receipts, records })),
     ),
   );
   yield* serveRequests.pipe(

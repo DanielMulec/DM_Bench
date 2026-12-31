@@ -72,7 +72,7 @@ const ranAMinute = new GitFailed({ args: [], missing: false, code: null, stderr:
  */
 interface Publishing {
   readonly begin: Effect.Effect<boolean>;
-  readonly keep: Effect.Effect<boolean>;
+  readonly keep: (taken: SnapshotTaken) => Effect.Effect<boolean>;
 }
 
 const published = (place: SnapshotPlace, commit: string, publishing: Publishing) =>
@@ -84,8 +84,9 @@ const published = (place: SnapshotPlace, commit: string, publishing: Publishing)
       yield* restore(pointRefAt(place, commit)).pipe(
         Effect.onError(() => Effect.ignore(dropRefAt(place, commit))),
       );
-      if (yield* publishing.keep) {
-        return Option.some<SnapshotOutcome>(new SnapshotTaken({ commit }));
+      const taken = new SnapshotTaken({ commit });
+      if (yield* publishing.keep(taken)) {
+        return Option.some<SnapshotOutcome>(taken);
       }
       yield* dropRefAt(place, commit);
       return Option.none<SnapshotOutcome>();
@@ -142,12 +143,13 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     let claim: "waiting" | "gaveUp" | "kept" = "waiting";
     const publishing: Publishing = {
       begin: Effect.flatMap(wanted, (still) => Effect.sync(() => still && claim === "waiting")),
-      keep: Effect.sync(() => {
-        if (claim === "waiting") {
-          claim = "kept";
-        }
-        return claim === "kept";
-      }),
+      keep: () =>
+        Effect.sync(() => {
+          if (claim === "waiting") {
+            claim = "kept";
+          }
+          return claim === "kept";
+        }),
     };
     const givenUp = Effect.sync(() => {
       if (claim === "waiting") {
@@ -178,11 +180,15 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     return Option.some<SnapshotOutcome>(new NoSnapshot({ reason: "timedOut" }));
   });
 
-  const captureSecond = (ofTurn: PlaceOfTurn, wanted: Effect.Effect<boolean>) =>
+  const captureSecond = (
+    ofTurn: PlaceOfTurn,
+    wanted: Effect.Effect<boolean>,
+    keep: (taken: SnapshotTaken) => Effect.Effect<void>,
+  ) =>
     captured(
       { ...ofTurn, side: "after" },
       physicalPathOf(ofTurn.folder),
-      { begin: wanted, keep: Effect.succeed(true) },
+      { begin: wanted, keep: (taken) => Effect.as(keep(taken), true) },
       Effect.void,
     ).pipe(
       Effect.catchTag("NotARepository", outcomeOf),

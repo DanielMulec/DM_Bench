@@ -8,6 +8,7 @@ import type { HarnessAdapter } from "../harness-contract.ts";
 import { HarnessSlot } from "../harness-slot.ts";
 import { coreMigrations, databaseFileName } from "../host.ts";
 import { OwedWork } from "../owed-work.ts";
+import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import { Projects } from "../projects.ts";
 import { Receipts } from "../receipts.ts";
 import { Sending } from "../sending.ts";
@@ -17,10 +18,13 @@ import { Snapshots } from "../snapshots.ts";
 import { StoredImages } from "../stored-images.ts";
 import { newRequestId } from "./client-requests.ts";
 
-/** What a test puts around two of the Host's services, as to hold a step of one. */
-interface Around {
+/** What a test puts around the Host's services, as to hold a step of one, and what its Modules add. */
+export interface Around {
   readonly receipts?: (receipts: Receipts["Service"]) => Receipts["Service"];
   readonly records?: (records: SessionRecords["Service"]) => SessionRecords["Service"];
+  /** The database in the file. */
+  readonly database?: (file: string) => ReturnType<typeof Database.layer>;
+  readonly owedWork?: ReadonlyArray<OwedWorkKind>;
 }
 
 const asItIs = <A>(service: A): A => service;
@@ -29,7 +33,12 @@ const asItIs = <A>(service: A): A => service;
 export const servicesOn = (
   adapter: HarnessAdapter,
   dataFolder: string,
-  { receipts = asItIs, records = asItIs }: Around = {},
+  {
+    database = (file) => Database.layer(file, coreMigrations),
+    owedWork = [],
+    receipts = asItIs,
+    records = asItIs,
+  }: Around = {},
 ) =>
   Sending.layer.pipe(
     Layer.provideMerge(BenchSettingsStore.layer),
@@ -41,12 +50,12 @@ export const servicesOn = (
         Layer.provide(SessionRecords.layer),
       ),
     ),
-    Layer.provideMerge(OwedWork.layer([])),
+    Layer.provideMerge(OwedWork.layer(owedWork)),
     Layer.provideMerge(Projects.layer),
     Layer.provideMerge(
       Layer.effect(Receipts, Effect.map(Receipts, receipts)).pipe(Layer.provide(Receipts.layer)),
     ),
-    Layer.provideMerge(Database.layer(join(dataFolder, databaseFileName), coreMigrations)),
+    Layer.provideMerge(database(join(dataFolder, databaseFileName))),
     Layer.provideMerge(
       Layer.succeed(HarnessSlot)(Option.some({ id: "warm", adapter, readyWait: () => null })),
     ),

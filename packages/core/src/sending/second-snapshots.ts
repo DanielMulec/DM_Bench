@@ -1,19 +1,28 @@
-import { Cause, Data, Deferred, Effect, FiberSet, Option, Predicate, Schema } from "effect";
+import { Deferred, Effect, FiberSet, Option, Schema } from "effect";
 
-import { owedPieces } from "../owed-work.ts";
-import type { OwedWork, OwedWorkKind } from "../owed-work.ts";
-import { NoSnapshot, TurnId } from "../shapes.ts";
-import type { SessionId, SnapshotOutcome, SnapshotTaken, Turn } from "../shapes.ts";
+import { owedPieces } from "../owed-work/kinds.ts";
+import type { OwedWork } from "../owed-work.ts";
+import type { OwedWorkKind } from "../owed-work/kinds.ts";
+import { NoSnapshot, SnapshotTaken, TurnId } from "../shapes.ts";
+import type { SessionId, SnapshotOutcome, Turn } from "../shapes.ts";
 import { secondIsWorthTrying } from "../snapshots.ts";
 import { joinedUnlessHostStops } from "./on-its-way.ts";
 import type { SendingState } from "./state.ts";
 
-const secondSnapshotPieces = owedPieces("secondSnapshot", Schema.Struct({ turn: TurnId }));
+const SecondSnapshot = Schema.Struct({
+  turn: TurnId,
+  captured: Schema.NullOr(SnapshotTaken),
+});
+const secondSnapshotPieces = owedPieces("secondSnapshot", SecondSnapshot);
 
-class ChangesNotListed extends Data.TaggedError("ChangesNotListed")<{
-  readonly after: SnapshotTaken;
-  readonly cause: unknown;
-}> {}
+interface SecondSnapshotOwed {
+  readonly turn: TurnId;
+  /** The Snapshot once it is taken: its list of changes is then all that is left to make. */
+  readonly captured: SnapshotTaken | null;
+}
+
+const owes = (turn: TurnId, captured: SnapshotTaken | null = null) =>
+  secondSnapshotPieces.owes({ turn, captured });
 
 /** Owes a Turn its second Snapshot, in the transaction that saves the Turn's end. */
 export const oweSecondSnapshot = (
@@ -22,7 +31,7 @@ export const oweSecondSnapshot = (
   turn: TurnId,
 ): Effect.Effect<void> =>
   Effect.andThen(
-    owedWork.owe(sessionId, secondSnapshotPieces.owes({ turn })),
+    owedWork.owe(sessionId, owes(turn)),
     Effect.sync(() => {
       secondSnapshots.set(sessionId, { turn, settled: Deferred.makeUnsafe() });
     }),
@@ -34,7 +43,7 @@ export const oweSecondSnapshotsOf =
   (sessionId: SessionId, ended: ReadonlyArray<Turn>): Effect.Effect<void> =>
     Effect.forEach(
       ended.filter(({ snapshots }) => secondIsWorthTrying(snapshots?.before)),
-      ({ id }) => owedWork.owe(sessionId, secondSnapshotPieces.owes({ turn: id })),
+      ({ id }) => owedWork.owe(sessionId, owes(id)),
       { discard: true },
     );
 
@@ -58,10 +67,11 @@ const settled = ({ secondSnapshots }: SendingState, sessionId: SessionId, turn: 
   });
 
 const captureFromRecord = Effect.fnUntraced(function* (
-  { projects, records, snapshots }: SendingState,
+  { owedWork, projects, records, snapshots }: SendingState,
   sessionId: SessionId,
-  turnId: TurnId,
+  piece: SecondSnapshotOwed,
 ) {
+  const turnId = piece.turn;
   const found = yield* projects.session(sessionId);
   const kept = Option.getOrUndefined(yield* records.turn(sessionId, turnId))?.snapshots;
   if (Option.isNone(found) || !secondIsWorthTrying(kept?.before) || kept?.after !== null) {
@@ -70,28 +80,22 @@ const captureFromRecord = Effect.fnUntraced(function* (
   const { before } = kept;
   const { folder } = found.value;
   const stillThere = Effect.map(projects.session(sessionId), Option.isSome);
-  const captured = yield* snapshots.captureSecond({ folder, sessionId, turnId }, stillThere);
+  const keepCaptured = (captured: SnapshotTaken) =>
+    owedWork.replace(sessionId, secondSnapshotPieces.owes(piece), owes(turnId, captured));
+  const captured: Option.Option<SnapshotOutcome> =
+    piece.captured === null
+      ? yield* snapshots.captureSecond({ folder, sessionId, turnId }, stillThere, keepCaptured)
+      : Option.some(piece.captured);
   if (Option.isNone(captured)) {
     return;
   }
   const after = captured.value;
   const changes =
     after._tag === "SnapshotTaken" && before._tag === "SnapshotTaken"
-      ? yield* snapshots
-          .changesBetween(folder, before, after)
-          .pipe(Effect.mapError((cause) => new ChangesNotListed({ after, cause })))
+      ? yield* snapshots.changesBetween(folder, before, after)
       : null;
   yield* records.saveSecondSnapshot(sessionId, turnId, after, changes);
 });
-
-const isChangesNotListed = (failure: unknown): failure is ChangesNotListed =>
-  Predicate.isTagged(failure, "ChangesNotListed");
-
-const outcomeAfter = (lastFailure: Cause.Cause<unknown> | null): SnapshotOutcome => {
-  const failure =
-    lastFailure === null ? undefined : Option.getOrUndefined(Cause.findErrorOption(lastFailure));
-  return isChangesNotListed(failure) ? failure.after : new NoSnapshot({ reason: "failed" });
-};
 
 /**
  * A Turn's second Snapshot with the list of its changes, which this list alone starts. It is captured
@@ -101,18 +105,20 @@ const outcomeAfter = (lastFailure: Cause.Cause<unknown> | null): SnapshotOutcome
 export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
   secondSnapshotPieces.kind({
     atHostStart: "takenUpAgain",
-    carryOut: (sessionId, { turn }) =>
+    carryOut: (sessionId, piece) =>
       Effect.suspend(() =>
         state.hostStops
           ? Effect.never
-          : FiberSet.run(state.running, captureFromRecord(state, sessionId, turn)),
+          : FiberSet.run(state.running, captureFromRecord(state, sessionId, piece)),
       ).pipe(
         Effect.flatMap((capturing) => joinedUnlessHostStops(state, capturing)),
-        Effect.andThen(settled(state, sessionId, turn)),
+        Effect.andThen(settled(state, sessionId, piece.turn)),
       ),
-    onGivenUp: (sessionId, { turn }, lastFailure) =>
-      Effect.andThen(
-        state.records.saveSecondSnapshot(sessionId, turn, outcomeAfter(lastFailure), null),
+    onGivenUp: (sessionId, { captured, turn }) => {
+      const after = captured ?? new NoSnapshot({ reason: "failed" });
+      return Effect.andThen(
+        state.records.saveSecondSnapshot(sessionId, turn, after, null),
         settled(state, sessionId, turn),
-      ),
+      );
+    },
   });

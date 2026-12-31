@@ -1,7 +1,15 @@
 import { Clock, Effect, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+  watch,
+} from "node:fs";
 import { join } from "node:path";
 
 import { throwawayDataFolder } from "./warm-streams.ts";
@@ -19,14 +27,31 @@ const processIdIn = (file: string): number | undefined =>
       )
     : undefined;
 
+// `ps` ends with 1 where it found no process (https://man7.org/linux/man-pages/man1/ps.1p.html).
 const commandOf = (id: number): string => {
   try {
     return execFileSync("/bin/ps", ["-p", String(id), "-o", "args="], {
       encoding: "utf8",
       timeout: fixtureCommandMillis,
     }).trim();
-  } catch {
-    return "";
+  } catch (error) {
+    if (error instanceof Error && "status" in error && error.status === 1) {
+      return "";
+    }
+    throw error;
+  }
+};
+
+const hasCode = (error: unknown, code: string) =>
+  error instanceof Error && "code" in error && error.code === code;
+
+const killUnlessEnded = (id: number) => {
+  try {
+    process.kill(id, "SIGKILL");
+  } catch (error) {
+    if (!hasCode(error, "ESRCH")) {
+      throw error;
+    }
   }
 };
 
@@ -37,7 +62,7 @@ const endProcess = Effect.fnUntraced(function* (
   if (!isTheGit(commandOf(id))) {
     return;
   }
-  process.kill(id, "SIGKILL");
+  killUnlessEnded(id);
   const givenUpAt = (yield* Clock.currentTimeMillis) + 5000;
   while (isTheGit(commandOf(id))) {
     if ((yield* Clock.currentTimeMillis) > givenUpAt) {
@@ -46,11 +71,9 @@ const endProcess = Effect.fnUntraced(function* (
   }
 }, TestClock.withLive);
 
-/**
- * A repository of a commit, and a `git` first on `searchPath` that hangs at `at` once told to. A killed
- * Host leaves it running: `endTheHangingGit` ends it, as the end of the scope does.
- */
-export const repositoryWithAGitThatHangs = Effect.fnUntraced(function* (at: string) {
+const repositoryWithAGit = Effect.fnUntraced(function* (
+  scriptBeforeTheRealGit: (folder: string) => string,
+) {
   const folder = realpathSync(yield* throwawayDataFolder);
   const wrapper = realpathSync(yield* throwawayDataFolder);
   const git = (...args: ReadonlyArray<string>) =>
@@ -64,36 +87,119 @@ export const repositoryWithAGitThatHangs = Effect.fnUntraced(function* (at: stri
     encoding: "utf8",
     timeout: fixtureCommandMillis,
   }).trim();
-  const [told, launched] = [join(wrapper, "hang"), join(wrapper, "pid")];
+  const gitProgram = join(wrapper, "git");
+  writeFileSync(
+    gitProgram,
+    `#!/bin/sh\n${scriptBeforeTheRealGit(wrapper)}\nexec "${realGit}" "$@"\n`,
+  );
+  chmodSync(gitProgram, 0o755);
+  return {
+    folder,
+    wrapper,
+    gitProgram,
+    refsWithCommits: () =>
+      git("for-each-ref", "--format=%(refname) %(objectname)", "refs/dm-bench/")
+        .split("\n")
+        .filter((line) => line !== ""),
+    searchPath: `${wrapper}:${process.env["PATH"] ?? ""}`,
+  };
+});
+
+/** Waits, in real time and asking no Host, until something of the stand-in `git` in `wrapper` is there. */
+export const untilTheGit = ({ wrapper }: { readonly wrapper: string }, there: () => boolean) =>
+  Effect.callback<void>((resume) => {
+    const look = () => {
+      if (there()) {
+        resume(Effect.void);
+      }
+    };
+    const watching = watch(wrapper, look);
+    look();
+    return Effect.sync(() => watching.close());
+  }).pipe(Effect.timeout("20 seconds"), Effect.orDie, TestClock.withLive);
+
+const filesIn = (wrapper: string) => ({
+  told: join(wrapper, "hang"),
+  claim: join(wrapper, "claim"),
+  heldAtLaunch: join(wrapper, "held"),
+  launching: join(wrapper, "launching"),
+});
+
+/**
+ * A repository of a commit, and a `git` first on `searchPath` that hangs at `at`, once, when told to. A
+ * killed Host leaves it running: `endTheHangingGit` ends it, as the end of the scope does, and none
+ * hangs after that, also one just being launched, as the first of the two to make `claim` wins.
+ */
+export const repositoryWithAGitThatHangs = Effect.fnUntraced(function* (at: string) {
   const aLengthNoOtherSleepHas = `600.${process.pid}`;
   const hanging = `sleep ${aLengthNoOtherSleepHas}`;
+  const repository = yield* repositoryWithAGit((wrapper) => {
+    const { claim, heldAtLaunch, launching, told } = filesIn(wrapper);
+    return [
+      `case " $* " in *" ${at} "*)`,
+      `  if [ -e "${told}" ]; then`,
+      `    if [ -e "${heldAtLaunch}" ]; then`,
+      `      touch "${launching}"; while [ -e "${heldAtLaunch}" ]; do sleep 0.01; done`,
+      `    fi`,
+      `    echo $$ > "${claim}.$$"; if ln "${claim}.$$" "${claim}"; then exec ${hanging}; fi`,
+      `  fi;;`,
+      `esac 2> /dev/null`,
+    ].join("\n");
+  });
+  const { claim, heldAtLaunch, launching, told } = filesIn(repository.wrapper);
   const isTheGit = (command: string) =>
-    command === hanging || command.includes(join(wrapper, "git"));
-  writeFileSync(
-    join(wrapper, "git"),
-    `#!/bin/sh
-case " $* " in *" ${at} "*)
-  if [ -e "${told}" ]; then echo $$ > "${launched}.part"; mv "${launched}.part" "${launched}"; exec ${hanging}; fi;;
-esac
-exec "${realGit}" "$@"
-`,
-  );
-  chmodSync(join(wrapper, "git"), 0o755);
+    command === hanging || command.includes(repository.gitProgram);
+  const claimedByAGit = () => {
+    try {
+      writeFileSync(claim, "ended", { flag: "wx" });
+      return undefined;
+    } catch (error) {
+      if (!hasCode(error, "EEXIST")) {
+        throw error;
+      }
+      return processIdIn(claim);
+    }
+  };
   const endTheHangingGit = Effect.suspend(() => {
     rmSync(told, { force: true });
-    const id = processIdIn(launched);
+    const id = claimedByAGit();
     return id === undefined ? Effect.void : endProcess(id, isTheGit);
   });
   yield* Effect.addFinalizer(() => endTheHangingGit);
   return {
-    folder,
-    refs: () =>
-      git("for-each-ref", "--format=%(refname)", "refs/dm-bench/")
-        .split("\n")
-        .filter((ref) => ref !== ""),
-    searchPath: `${wrapper}:${process.env["PATH"] ?? ""}`,
+    ...repository,
+    refs: () => repository.refsWithCommits().map((line) => line.split(" ")[0]),
     hangFromNowOn: Effect.sync(() => writeFileSync(told, "")),
-    hangs: () => processIdIn(launched) !== undefined,
+    hangs: () => processIdIn(claim) !== undefined,
+    holdEachRightBeforeItsClaim: Effect.sync(() => {
+      writeFileSync(heldAtLaunch, "");
+      return {
+        reached: () => existsSync(launching),
+        letGo: Effect.sync(() => rmSync(heldAtLaunch, { force: true })),
+      };
+    }),
     endTheHangingGit,
+  };
+});
+
+/**
+ * As `repositoryWithAGitThatHangs`, one whose `git` fails each time at `at`, and has the process that
+ * ran it, a Host's of the test's own, stand still with `SIGSTOP` right before the `last` failure.
+ */
+export const repositoryWithAGitThatFails = Effect.fnUntraced(function* (at: string, last: number) {
+  const repository = yield* repositoryWithAGit((wrapper) =>
+    [
+      `case " $* " in *" ${at} "*)`,
+      `  echo >> "${wrapper}/called"`,
+      `  if [ "$(wc -l < "${wrapper}/called")" -eq ${last} ]; then`,
+      `    kill -STOP $PPID; touch "${wrapper}/stopped"`,
+      `  fi`,
+      `  exit 1;;`,
+      `esac`,
+    ].join("\n"),
+  );
+  return {
+    ...repository,
+    hasStoppedItsHost: () => existsSync(join(repository.wrapper, "stopped")),
   };
 });

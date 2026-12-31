@@ -153,7 +153,7 @@ export const recordStatements = (sql: Database["Service"]) => {
       return null;
     }
     const titled = yield* sql<{ readonly title: string }>`
-      UPDATE sessions SET title = ${change.title}
+      UPDATE sessions SET title = ${change.title}, title_revision = title_revision + 1
       WHERE id = ${sessionId} AND title IS NULL AND title_set_by_user = 0
       RETURNING title`;
     return titled[0]?.title ?? null;
@@ -170,10 +170,11 @@ export const recordStatements = (sql: Database["Service"]) => {
     Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
     Result: ConversationRow,
     execute: ({ harness, sessionId }) =>
-      sql`SELECT id, harness, conversation_id, resume_at, name_written, name_given_up
-          FROM harness_conversations
-          WHERE session_id = ${sessionId} AND harness = ${harness}
-          ORDER BY rowid DESC LIMIT 1`,
+      sql`SELECT c.id, c.harness, c.conversation_id, c.resume_at, c.name_written, c.name_given_up,
+            s.title, s.title_revision
+          FROM harness_conversations c JOIN sessions s ON s.id = c.session_id
+          WHERE c.session_id = ${sessionId} AND c.harness = ${harness}
+          ORDER BY c.rowid DESC LIMIT 1`,
   });
 
   const openTurn = SqlSchema.findOneOption({

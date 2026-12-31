@@ -1,4 +1,4 @@
-import { Console, Deferred, Effect, Logger, Option, Schema } from "effect";
+import { Clock, Console, Deferred, Effect, Logger, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { spawn } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 
 import { startHost } from "../host.ts";
 import type { HostModule } from "../host.ts";
-import { owedPieces } from "../owed-work.ts";
+import { owedPieces } from "../owed-work/kinds.ts";
 import { connectionPath } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import { inDatabase } from "./client-requests.ts";
@@ -74,8 +74,8 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
 
 /**
  * What stands still in the Host's process, such as `theNextMessage` behind a stream that takes none, or
- * the process itself before it hands a message to a second stream. A stream that ends takes an hour, and
- * `theTitles` are title calls and names handed to a stream, which get no answer.
+ * the process itself before it hands a message to a second stream. A stream that ends takes an hour,
+ * `theTitles`, calls and names handed to a stream, get no answer, and no wait on `theClock` is ever over.
  */
 export const StandsStill = Schema.Literals([
   "theStreamAsked",
@@ -83,6 +83,7 @@ export const StandsStill = Schema.Literals([
   "theProcessAtAReplacement",
   "theTitles",
   "theStreamAsItEnds",
+  "theClock",
   "nothingAndNamesAreRefused",
 ]);
 export type StandsStill = typeof StandsStill.Type;
@@ -214,6 +215,11 @@ const failing = alwaysFails.kind({
     Effect.andThen(Console.log(tellTheTest({ _tag: "OwedWorkGivenUp" })), Effect.never),
 });
 
+const onAClockThatStands = <A, E>(host: Effect.Effect<A, E>) =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.provide(Effect.andThen(TestClock.setTime(now), host), TestClock.layer()),
+  );
+
 const runHostOn = (folder: string, module: HostModule) =>
   Effect.scoped(
     startHost({
@@ -252,7 +258,10 @@ export const runKillableHost = (
       }),
       {
         onNone: () => refuseToStart,
-        onSome: ({ folder, still }) => runHostOn(folder, moduleWhere(still, folder)),
+        onSome: ({ folder, still }) => {
+          const host = runHostOn(folder, moduleWhere(still, folder));
+          return still === "theClock" ? onAClockThatStands(host) : host;
+        },
       },
     ).pipe(Effect.provideService(Logger.LogToStderr, true)),
   );

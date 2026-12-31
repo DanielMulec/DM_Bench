@@ -57,6 +57,9 @@ const until = Effect.fnUntraced(function* <E>(done: Effect.Effect<boolean, E>) {
   return assert.fail("What was waited for did not happen.");
 });
 
+const unconfirmedIn = ({ items }: { readonly items: ReadonlyArray<SessionItem> }) =>
+  items.filter(({ content }) => content._tag === "AnswerUnconfirmed");
+
 const isOpen = ({ closing }: SessionItem) => closing === null;
 
 const itemAt = (client: HostClient, sessionId: SessionId, id: SessionItemId) =>
@@ -409,6 +412,59 @@ describe("a request taken by the Host", () => {
           new Approve({}),
         );
         assert.isFalse(whole.items.some(({ content }) => content._tag === "AnswerUnconfirmed"));
+      }),
+  );
+
+  it.effect(
+    "as an answer accepted before a report of the Harness's stays, with the Session's Plan, when that says otherwise",
+    () =>
+      Effect.gen(function* () {
+        const { module, ...fixture } = warmAdapterFixture();
+        const withPlan = {
+          ...module,
+          harnessAdapter: () => ({ ...module.harnessAdapter(), plan: true }),
+        };
+        const { client, database } = yield* hostWithItsDatabase({ module: withPlan });
+        const sessionId = yield* newSession(client);
+        yield* client.ChangeSessionSettings({ sessionId, plan: true });
+        yield* send(client, sessionId, presentsAPlan);
+        yield* untilItem(client, sessionId, planRequestId, isOpen);
+        fixture.takeAnswersClosingNothing();
+        const emittedBefore = fixture.seen.emittedReportTags.length;
+
+        const holding = yield* database.hold;
+        const answering = yield* onItsWay(
+          client,
+          client.AnswerRequest({
+            sessionId,
+            itemId: planRequestId,
+            answer: new KeepPlanning({ words: null }),
+          }),
+        );
+        // Once its look for its Receipt went ahead, the answer has the permit that the report waits for.
+        yield* holding.letOneThrough;
+        yield* Queue.offer(fixture.control, planRequest(new Approve({})));
+        yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+        yield* onItsWay(client, Effect.void);
+        const answeredMeanwhile = answering.pollUnsafe() !== undefined;
+        yield* holding.letGo;
+        const answered = yield* Fiber.join(answering);
+        yield* until(
+          Effect.map(wholeOf(client, sessionId), (whole) => unconfirmedIn(whole).length > 0),
+        );
+        const whole = yield* wholeOf(client, sessionId);
+        const request = whole.items.find(({ id }) => id === planRequestId);
+        const content = request?.content;
+
+        assert.isFalse(answeredMeanwhile);
+        assert.isTrue(Exit.isSuccess(answered));
+        assert.strictEqual(request?.closing, "completed");
+        assert.deepStrictEqual(
+          content?._tag === "HarnessRequest" ? content.request.answer : null,
+          new KeepPlanning({ words: null }),
+        );
+        assert.lengthOf(unconfirmedIn(whole), 1);
+        assert.isTrue((yield* settingsOf(client, sessionId)).settings.plan);
       }),
   );
 

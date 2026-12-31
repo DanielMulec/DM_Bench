@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 
-import { owedPieces } from "../owed-work.ts";
-import type { OwedWorkKind } from "../owed-work.ts";
+import { owedPieces } from "../owed-work/kinds.ts";
+import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import type { Saved } from "../session-records/changes.ts";
 import { SessionItemId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";

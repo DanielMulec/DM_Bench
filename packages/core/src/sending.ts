@@ -152,6 +152,7 @@ export class Sending extends Context.Service<
         taking,
         streams: new Map(),
         holding: new Map(),
+        waitingForTheFile: new Set(),
         namings: new Map(),
         titleCalls: new Map(),
         secondSnapshots: new Map(),

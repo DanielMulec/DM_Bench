@@ -37,8 +37,8 @@ export interface NameToWrite {
  */
 export const nameToWrite = Effect.fnUntraced(function* (write: NameWrite, writtenAhead?: string) {
   const found = yield* write.projects.session(write.sessionId);
-  const title = Option.isSome(found) ? found.value.title : null;
   const conversation = yield* write.records.conversationNameOf(write.sessionId, write.harness);
+  const title = Option.isSome(conversation) ? conversation.value.title : null;
   const written =
     writtenAhead ?? (Option.isSome(conversation) ? conversation.value.nameWritten : null);
   if (
@@ -62,18 +62,22 @@ export const triedAgain =
 
 /**
  * Writes the Session's title into its newest Harness Conversation's file once the Harness has
- * reported its id, as `nameToWrite` says. A write that fails, or is given up at its limit, keeps the
- * name last written.
+ * reported its id, as `nameToWrite` says, unless another title than `titleRevision` is set by now or
+ * that one was given up. A write that fails, or is given up at its limit, keeps the name last written.
  */
 export const writeNameIntoFile = Effect.fnUntraced(function* (
   nameConversation: NonNullable<HarnessAdapter["nameConversation"]>,
   write: NameWrite,
+  titleRevision: number,
 ) {
   const toWrite = yield* nameToWrite(write);
   if (Option.isNone(toWrite) || toWrite.value.conversation.conversationId === null) {
     return;
   }
   const { conversation, title, workingFolder } = toWrite.value;
+  if (conversation.titleRevision !== titleRevision || conversation.nameGivenUp === titleRevision) {
+    return;
+  }
   yield* nameConversation({
     conversationId: toWrite.value.conversation.conversationId,
     workingFolder,

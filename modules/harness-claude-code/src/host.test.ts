@@ -6226,7 +6226,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a rename after the idle time ended a stream, before its Harness Adapter has stopped what it ran, reaches the query of the Session's next Turn, which starts once that has stopped",
+    "a rename after the idle time ended a stream, before its Harness Adapter has stopped what it ran, is written into the conversation's file once that has stopped, before the Session's next Turn starts, whose query is handed no name",
     () =>
       Effect.gen(function* () {
         const firstEnds = yield* Deferred.make<void>();
@@ -6251,7 +6251,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.deepStrictEqual(beforeTheStop, [startedWith(conversation, cutShort(firstOfTwo))]);
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          handedToQuery(conversation, ourName),
+          written(conversation, ourName),
         ]);
         assert.deepStrictEqual(
           whole.turns.map((turn) => [turn.end?.reason, turn.conversation.conversationId]),
