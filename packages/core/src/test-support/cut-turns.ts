@@ -30,7 +30,7 @@ import {
 } from "./warm-streams.ts";
 
 /** How many continuations are to start at once, told apart from what the Host goes by. */
-export const atOnce = Math.min(6, cpus().length);
+export const expectedContinuationStartLimit = Math.min(6, cpus().length);
 
 /** As `hostOfItsOwn`, at the time it is: Hosts in processes of their own ran before on the real clock. */
 export const hostNow = (

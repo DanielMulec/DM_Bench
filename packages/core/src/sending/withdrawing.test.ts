@@ -10,7 +10,11 @@ import { SessionRecords } from "../session-records.ts";
 import type { SessionId } from "../shapes.ts";
 import { inDatabase, knownOf, newRequestId } from "../test-support/client-requests.ts";
 import { continuationsOwed, goingOn, isOwed } from "../test-support/continuations.ts";
-import { atOnce, severalKilled, waitingAtAGate } from "../test-support/cut-turns.ts";
+import {
+  expectedContinuationStartLimit,
+  severalKilled,
+  waitingAtAGate,
+} from "../test-support/cut-turns.ts";
 import { servicesOn } from "../test-support/host-services.ts";
 import type { Around } from "../test-support/host-services.ts";
 import {
@@ -108,16 +112,17 @@ const triesOf = (dataFolder: string, sessionId: SessionId) =>
  * at the gate, `waiting` is the next in the line and `last` the one behind it.
  */
 const withALine = Effect.fnUntraced(function* (which: "parked" | "notYetInLine") {
-  const { dataFolder, sessions } = yield* severalKilled(atOnce + 2);
+  const { dataFolder, sessions } = yield* severalKilled(expectedContinuationStartLimit + 2);
   const [waiting = assert.fail("None waits."), last = assert.fail("None is last.")] =
-    sessions.slice(atOnce);
+    sessions.slice(expectedContinuationStartLimit);
   const [parked, heldBack] = which === "parked" ? [[waiting, last], []] : [[last], [waiting]];
   const line = watchedLine(new Set(heldBack));
   const gate = waitingAtAGate();
   const sending = yield* sendingAfterAKill(gate.going, dataFolder, { list: line.list });
   yield* until(
     () =>
-      gate.came() === atOnce && line.parked.size + line.heldBack.size === sessions.length - atOnce,
+      gate.came() === expectedContinuationStartLimit &&
+      line.parked.size + line.heldBack.size === sessions.length - expectedContinuationStartLimit,
   );
   assert.sameMembers([...line.parked], parked);
   assert.sameMembers([...line.heldBack], heldBack);
@@ -145,16 +150,16 @@ const assertTheLastGetsTheOnePlaceFreed = Effect.fnUntraced(function* ({
 }: Effect.Success<ReturnType<typeof withALine>>) {
   const triesBefore = triesOf(dataFolder, last);
   yield* letOneThrough;
-  yield* until(() => came() === atOnce + 1);
+  yield* until(() => came() === expectedContinuationStartLimit + 1);
   assert.deepStrictEqual([triesBefore, triesOf(dataFolder, last)], [0, 1]);
   assert.lengthOf(going.asked, 1);
   assert.isFalse(isOwed(dataFolder, waiting));
 
   yield* open;
-  yield* until(() => going.asked.length === atOnce + 1);
+  yield* until(() => going.asked.length === expectedContinuationStartLimit + 1);
   yield* TestClock.adjust("10 minutes");
-  assert.lengthOf(going.asked, atOnce + 1);
-  assert.lengthOf(fixture.starts, atOnce + 1);
+  assert.lengthOf(going.asked, expectedContinuationStartLimit + 1);
+  assert.lengthOf(fixture.starts, expectedContinuationStartLimit + 1);
   assert.isFalse(isOwed(dataFolder, last));
 });
 
@@ -192,7 +197,7 @@ describe("a continuation withdrawn before its start has a place", { timeout: 60_
         yield* withALine("parked");
       yield* sending.changeBenchSettings({ continueCutTurns: false });
       yield* until(() => line.ended.has(waiting) && line.ended.has(last));
-      yield* until(() => left() === atOnce);
+      yield* until(() => left() === expectedContinuationStartLimit);
       yield* sending.changeBenchSettings({ continueCutTurns: true });
       yield* open;
       yield* TestClock.adjust("10 minutes");
@@ -202,10 +207,7 @@ describe("a continuation withdrawn before its start has a place", { timeout: 60_
   );
 });
 
-/**
- * DM Bench's own settings, whose next reading by Sending waits, once it has read them, for the gate. The
- * changes Sending has begun to save are counted.
- */
+/** DM Bench's own settings, whose next reading by Sending waits, once it has read them, for the gate. */
 const heldAtItsNextReading = () => {
   const gate = Deferred.makeUnsafe<void>();
   const read = { changesBegun: 0, holds: false, waits: false };

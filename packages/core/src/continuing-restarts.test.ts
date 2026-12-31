@@ -19,8 +19,8 @@ import {
 } from "./test-support/continuations.ts";
 import {
   assertBegunUnhanded,
-  atOnce,
   betweenTwoTries,
+  expectedContinuationStartLimit,
   failedFor,
   hostNow,
   killedWhileATurnRuns,
@@ -229,18 +229,18 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
     "waits its 180 s from the Host's start also where such a one first waits behind older ones for a place",
     () =>
       Effect.gen(function* () {
-        const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
+        const { dataFolder, sessions } = yield* severalKilled(expectedContinuationStartLimit + 1);
         const youngest = sessions.at(-1) ?? assert.fail("None was cut.");
         const atTheGate = waitingAtAGate();
         const { client, stopHost } = yield* hostNow(atTheGate.going, dataFolder);
-        yield* untilSeen(client, () => atTheGate.came() === atOnce);
+        yield* untilSeen(client, () => atTheGate.came() === expectedContinuationStartLimit);
         yield* stopHost;
         const left = cutInTheTryAfter60s(dataFolder, youngest);
 
         const going = goingOn(warmAdapterFixture(), takenInSilence);
         const { client: back } = yield* hostNow(going, dataFolder);
         const startedAt = yield* Clock.currentTimeMillis;
-        yield* untilSeen(back, () => going.asked.length === atOnce);
+        yield* untilSeen(back, () => going.asked.length === expectedContinuationStartLimit);
         yield* TestClock.adjust("29 seconds");
         yield* back.DescribeHost();
         const whileItWaits = continuationsOwed(dataFolder, youngest);
@@ -254,7 +254,7 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
         assert.deepStrictEqual(whileItWaits, left);
         assert.isAtLeast(placeFrom, startedAt + 30_000);
         assert.strictEqual(last.at, startedAt + 180_000);
-        assert.lengthOf(going.asked, atOnce);
+        assert.lengthOf(going.asked, expectedContinuationStartLimit);
       }),
   );
 

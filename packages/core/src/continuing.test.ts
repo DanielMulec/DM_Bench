@@ -26,9 +26,9 @@ import { inDatabase, knownOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { adapterWith, queue, textsIn, waitingIn } from "./test-support/queues.ts";
 import {
-  atOnce,
   betweenTwoTries,
   changeSetting,
+  expectedContinuationStartLimit,
   failedFor,
   hostNow,
   isConfirmed,
@@ -813,31 +813,37 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
         });
         const { asked, module, settle, startedIn } = settledByTheTest(dataFolder);
         const { client: back } = yield* hostNow({ module }, dataFolder);
-        yield* untilSeen(back, () => asked.length === atOnce);
+        yield* untilSeen(back, () => asked.length === expectedContinuationStartLimit);
         yield* TestClock.adjust("10 seconds");
         yield* back.DescribeHost();
         const first = startedIn();
         yield* settle(0, "read");
-        yield* untilSeen(back, () => asked.length === atOnce + 1);
+        yield* untilSeen(back, () => asked.length === expectedContinuationStartLimit + 1);
         yield* TestClock.adjust("10 seconds");
         yield* back.DescribeHost();
         const afterOne = asked.length;
         yield* settle(1, "failed");
-        yield* untilSeen(back, () => asked.length === Math.min(8, atOnce + 2));
+        yield* untilSeen(
+          back,
+          () => asked.length === Math.min(8, expectedContinuationStartLimit + 2),
+        );
 
-        assert.sameMembers(first, cutInOrder.slice(0, atOnce));
-        assert.strictEqual(afterOne, atOnce + 1);
-        assert.deepStrictEqual(startedIn().slice(atOnce), cutInOrder.slice(atOnce, atOnce + 2));
+        assert.sameMembers(first, cutInOrder.slice(0, expectedContinuationStartLimit));
+        assert.strictEqual(afterOne, expectedContinuationStartLimit + 1);
+        assert.deepStrictEqual(
+          startedIn().slice(expectedContinuationStartLimit),
+          cutInOrder.slice(expectedContinuationStartLimit, expectedContinuationStartLimit + 2),
+        );
       }),
   );
 
   const waitingBehindAFullPool = Effect.fnUntraced(function* () {
-    const { dataFolder, sessions } = yield* severalKilled(atOnce + 2);
+    const { dataFolder, sessions } = yield* severalKilled(expectedContinuationStartLimit + 2);
     const [waiting = assert.fail("None waits."), last = assert.fail("None is last.")] =
-      sessions.slice(atOnce);
+      sessions.slice(expectedContinuationStartLimit);
     const { asked, module, settle, startedIn } = settledByTheTest(dataFolder);
     const { client } = yield* hostNow({ module }, dataFolder);
-    yield* untilSeen(client, () => asked.length === atOnce);
+    yield* untilSeen(client, () => asked.length === expectedContinuationStartLimit);
     assert.deepStrictEqual(
       [waiting, last].map((id) => triesOf(dataFolder, id)),
       [0, 0],
@@ -864,15 +870,18 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
         yield* untilSeen(client, () => !isOwed(dataFolder, waiting));
         const before = asked.length;
         yield* freeOnePlace;
-        yield* untilSeen(client, () => asked.length === atOnce + 1);
+        yield* untilSeen(client, () => asked.length === expectedContinuationStartLimit + 1);
         const started = startedIn();
         yield* TestClock.adjust("10 minutes");
         yield* client.DescribeHost();
 
-        assert.strictEqual(before, atOnce);
-        assert.sameMembers(started.slice(0, atOnce), sessions.slice(0, atOnce));
-        assert.strictEqual(started[atOnce], last);
-        assert.lengthOf(asked, atOnce + 1);
+        assert.strictEqual(before, expectedContinuationStartLimit);
+        assert.sameMembers(
+          started.slice(0, expectedContinuationStartLimit),
+          sessions.slice(0, expectedContinuationStartLimit),
+        );
+        assert.strictEqual(started[expectedContinuationStartLimit], last);
+        assert.lengthOf(asked, expectedContinuationStartLimit + 1);
       }),
     );
   }
@@ -891,7 +900,7 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
         yield* client.DescribeHost();
 
         assert.deepStrictEqual(owed, [false, false]);
-        assert.lengthOf(asked, atOnce);
+        assert.lengthOf(asked, expectedContinuationStartLimit);
       }),
   );
 
@@ -899,22 +908,28 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
     "go ahead past Harnesses that took the message and tell nothing for 30 s, each of which is left as it is and asked no second time",
     () =>
       Effect.gen(function* () {
-        const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
+        const { dataFolder, sessions } = yield* severalKilled(expectedContinuationStartLimit + 1);
         const going: ReturnType<typeof goingOn> = goingOn(warmAdapterFixture(), () =>
-          going.asked.length > atOnce ? worksOn : takenInSilence,
+          going.asked.length > expectedContinuationStartLimit ? worksOn : takenInSilence,
         );
         const { client } = yield* hostNow(going, dataFolder);
-        yield* untilSeen(client, () => going.asked.length === atOnce);
+        yield* untilSeen(client, () => going.asked.length === expectedContinuationStartLimit);
         yield* TestClock.adjust("29 seconds");
         yield* client.DescribeHost();
         const early = going.asked.length;
-        yield* untilDoneOnTheClock(client, () => going.asked.length === atOnce + 1);
+        yield* untilDoneOnTheClock(
+          client,
+          () => going.asked.length === expectedContinuationStartLimit + 1,
+        );
         yield* TestClock.adjust("1 hour");
         const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
 
-        assert.strictEqual(early, atOnce);
-        assert.lengthOf(going.asked, atOnce + 1);
-        assert.strictEqual(new Set(going.asked.map(({ message }) => message.id)).size, atOnce + 1);
+        assert.strictEqual(early, expectedContinuationStartLimit);
+        assert.lengthOf(going.asked, expectedContinuationStartLimit + 1);
+        assert.strictEqual(
+          new Set(going.asked.map(({ message }) => message.id)).size,
+          expectedContinuationStartLimit + 1,
+        );
         for (const whole of wholes) {
           assert.deepStrictEqual(endsWithContinuations(whole), [
             "completed",
@@ -929,10 +944,10 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
     "all go on, each once, after a clean stop of the Host while some start and another waits for a place",
     () =>
       Effect.gen(function* () {
-        const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
+        const { dataFolder, sessions } = yield* severalKilled(expectedContinuationStartLimit + 1);
         const { came, going } = waitingAtAGate();
         const { client, stopHost } = yield* hostNow(going, dataFolder);
-        yield* untilSeen(client, () => came() === atOnce);
+        yield* untilSeen(client, () => came() === expectedContinuationStartLimit);
         yield* stopHost;
         const triesAtTheStop = sessions.map((id) => triesOf(dataFolder, id));
         const later = goingOn(warmAdapterFixture(), ({ message }) => message.text);
@@ -943,7 +958,7 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
 
         assert.deepStrictEqual(going.asked, []);
         assert.deepStrictEqual(triesAtTheStop, [...sessions.slice(1).map(() => 1), 0]);
-        assert.lengthOf(later.asked, atOnce + 1);
+        assert.lengthOf(later.asked, expectedContinuationStartLimit + 1);
         for (const whole of wholes) {
           assert.deepStrictEqual(endsWithContinuations(whole), [
             "completed",

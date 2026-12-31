@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Fiber, Queue } from "effect";
+import { Effect, Exit, Fiber, Queue, Tracer } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -114,8 +114,30 @@ describe("the user's Stop of a continuation", { timeout: 60_000 }, () => {
   }
 });
 
+const titleOf = (dataFolder: string, sessionId: SessionId) =>
+  inDatabase(dataFolder, (db) =>
+    db.prepare("SELECT title FROM sessions WHERE id = ?").get(sessionId),
+  )?.["title"];
+
 const offAndOnAgain = (client: HostClient) =>
   Effect.andThen(changeSetting(client, false), changeSetting(client, true));
+
+/** Counts the Host's readings of DM Bench's own settings, each from right before it asks for the connection. */
+const countingSettingsReadings = () => {
+  const spans = new Array<Tracer.NativeSpan>();
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  const readings = () =>
+    spans.filter(({ attributes }) =>
+      String(attributes.get("db.query.text")).includes("FROM bench_settings"),
+    ).length;
+  return { readings, tracer };
+};
 
 describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
   it.effect("before a continuation's message is handed over leaves nothing of it", () =>
@@ -200,17 +222,19 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
     }),
   );
 
-  const handedInSilence = Effect.fnUntraced(function* (migrations?: HostOptions["migrations"]) {
+  const handedWhileOn = Effect.fnUntraced(function* (migrations?: HostOptions["migrations"]) {
     const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
     const fixture = warmAdapterFixture();
     const going = goingOn(fixture, takenInSilence);
     const { client } = yield* hostNow(going, dataFolder, migrations);
     yield* untilTurns(client, sessionId, 3);
     yield* untilSeen(client, () => going.asked.length === 1);
-    yield* changeSetting(client, false);
     const [{ message } = assert.fail("None went on.")] = going.asked;
     return { client, dataFolder, fixture, going, message, sessionId };
   });
+
+  const handedInSilence = (migrations?: HostOptions["migrations"]) =>
+    Effect.tap(handedWhileOn(migrations), ({ client }) => changeSetting(client, false));
 
   it.effect("leaves one whose message a Harness was handed as it is", () =>
     Effect.gen(function* () {
@@ -318,17 +342,25 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
 
   it.effect("leaves such a one the completed end its Harness told before it", () =>
     Effect.gen(function* () {
-      const { client, fixture, going, message, sessionId } = yield* handedInSilence();
+      const { client, dataFolder, fixture, going, message, sessionId } = yield* handedWhileOn();
       const further = yield* send(client, sessionId, takenInSilence);
       yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+      // The Host takes a stream's reports in their order: once it has the name, it has the end.
       yield* Queue.offerAll(fixture.control, [
         ended("completed"),
-        notRead(message.id, true),
-        notRead(further, true),
-        "ends",
+        { _tag: "ConversationNamed", name: "Named after the end" },
       ]);
+      yield* untilSeen(client, () => titleOf(dataFolder, sessionId) === "Named after the end");
+      const held = yield* wholeOf(client, sessionId);
+      yield* changeSetting(client, false);
+      yield* Queue.offerAll(fixture.control, [notRead(message.id, true), notRead(further, true)]);
+      yield* untilSeen(client, () =>
+        [message.id, further].every((id) => knownOf(dataFolder, id) === "never handed over"),
+      );
+      yield* Queue.offer(fixture.control, "ends");
       const whole = yield* untilWhole(client, sessionId, ({ turns }) => !!turns[2]?.end);
 
+      assert.strictEqual(endsWithContinuations(held)[2], "goes on: null");
       assert.strictEqual(endsWithContinuations(whole)[2], "goes on: completed");
       assert.lengthOf(going.asked, 1);
     }),
@@ -336,26 +368,24 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
 
   const overlapping = Effect.fnUntraced(function* (first: "theReport" | "theSwitch") {
     const database = heldDatabase();
-    const handed = yield* handedInSilence(database.migrations);
+    const { readings, tracer } = countingSettingsReadings();
+    const handed = yield* Effect.withTracer(handedInSilence(database.migrations), tracer);
     const { client, fixture, message } = handed;
     const { letGo } = yield* database.hold;
+    const before = readings();
+    const until = Effect.fnUntraced(function* (done: () => boolean) {
+      yield* Effect.repeat(onItsWay(client, Effect.void), { until: done, times: 100 });
+      assert.isTrue(done());
+    });
+    const readsTheSettings = until(() => readings() === before + 1);
     const switchOn = onItsWay(client, changeSetting(client, true));
-    // `onItsWay` reads no database, which the test holds.
     const report = Queue.offer(fixture.control, notRead(message.id, true)).pipe(
-      Effect.andThen(
-        Effect.repeat(onItsWay(client, Effect.void), {
-          until: () => fixture.seen.emittedReportTags.includes("MessageNeverRead"),
-          times: 100,
-        }),
-      ),
-      Effect.andThen(onItsWay(client, Effect.void)),
+      Effect.andThen(until(() => fixture.seen.emittedReportTags.includes("MessageNeverRead"))),
     );
-    // The Host asks its one connection in this order, and none of it is answered before `letGo`.
     const switching =
       first === "theSwitch"
-        ? yield* Effect.tap(switchOn, report)
-        : yield* Effect.andThen(report, switchOn);
-    assert.include(fixture.seen.emittedReportTags, "MessageNeverRead");
+        ? yield* switchOn.pipe(Effect.tap(readsTheSettings), Effect.tap(report))
+        : yield* report.pipe(Effect.andThen(readsTheSettings), Effect.andThen(switchOn));
     yield* letGo;
     assert.isTrue(Exit.isSuccess(yield* Fiber.join(switching)));
     yield* untilSeen(client, () => knownOf(handed.dataFolder, message.id) === "never handed over");
