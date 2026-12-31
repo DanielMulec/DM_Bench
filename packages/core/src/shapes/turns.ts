@@ -46,7 +46,10 @@ export type StopReason = typeof StopReason.Type;
 export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symbol }>("TurnEnd")({
   at: Schema.DateTimeUtcFromMillis,
   reason: TurnEndReason,
-  /** The Harness's own words on why the Turn ended, when it gave any. */
+  /**
+   * The Harness's own words on why the Turn ended, when it gave any; the Host's, for the Turn of a
+   * Queued Message that it handed to no Harness.
+   */
   message: Schema.NullOr(Schema.String),
   /** What stopped the Turn, when its Harness Adapter knew it; null for every other end. */
   stopReason: Schema.NullOr(StopReason).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
@@ -98,6 +101,8 @@ export class Turn extends Schema.Class<Turn, { readonly brand: unique symbol }>(
   startedAt: Schema.DateTimeUtcFromMillis,
   /** How the Turn ended, or null while it runs. */
   end: Schema.NullOr(TurnEnd),
+  /** Whether the user stopped it and its end is still to come. */
+  stopping: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
   /** The usage totals the Harness reported, or null when it reported none. */
   usage: Schema.NullOr(TurnUsage),
   /** The Turn's Snapshots or why it lacks them; null for a Turn saved before DM Bench made any. */

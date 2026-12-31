@@ -115,7 +115,7 @@ describe("sending a Session's message", () => {
     registry.mount(atoms.send);
     registry.set(atoms.draft, "Typed meanwhile");
 
-    registry.set(atoms.send, { chosen: false, queued: false });
+    registry.set(atoms.send, { chosen: "send", goesTo: "conversation" });
     await expect.poll(() => registry.get(atoms.send)._tag).toBe("Success");
 
     expect({ cleared, sent }).toEqual({ cleared: [], sent: [] });
@@ -127,7 +127,7 @@ describe("sending a Session's message", () => {
       Effect.succeed({ ...nothingUnsent, images: [{ image, name: "circle.png" }] }),
     );
     await expect.poll(() => registry.get(atoms.attached)).toHaveLength(1);
-    registry.set(atoms.send, { chosen: false, queued: false });
+    registry.set(atoms.send, { chosen: "send", goesTo: "conversation" });
 
     await expect
       .poll(() => sent)
@@ -159,7 +159,7 @@ describe("sending a Session's message", () => {
     // Nothing is sent before the kept draft is read.
     await expect
       .poll(() => {
-        registry.set(atoms.send, { chosen: false, queued: false });
+        registry.set(atoms.send, { chosen: "send", goesTo: "conversation" });
         return sent.length;
       })
       .toBe(1);

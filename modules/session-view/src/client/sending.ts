@@ -8,6 +8,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { AttachedImage, AttachedAtoms } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
+import type { Sending } from "./shown-queue.ts";
 import { openTurnOf, unansweredFromNow, unsavedOf } from "./shown-session.ts";
 import type { PendingMessage } from "./shown-session.ts";
 import { keptImagesOf } from "./unsent-message.ts";
@@ -55,14 +56,6 @@ const notSentOf = (
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
-/** How a message is sent while a Turn runs, or while this page takes one to. */
-export interface Queueing {
-  /** Whether the user chose to queue it. */
-  readonly chosen: boolean;
-  /** Whether it will wait as a Queued Message, chosen or not, as far as this page can tell. */
-  readonly queued: boolean;
-}
-
 interface MessageBoxAtoms {
   readonly draft: Atom.Writable<string>;
   readonly attached: Atom.Writable<ReadonlyArray<AttachedImage>>;
@@ -74,7 +67,7 @@ interface SendingAtoms {
   /** Keeps a message sent from this page also once the Host saved it, but not one handed back. */
   readonly pending: Atom.Writable<ReadonlyArray<PendingMessage>>;
   readonly notSent: Atom.Writable<NotSent | undefined>;
-  readonly send: Atom.AtomResultFn<Queueing, void>;
+  readonly send: Atom.AtomResultFn<Sending, void>;
 }
 
 export const makeSendingAtoms = (
@@ -136,7 +129,7 @@ export const makeSendingAtoms = (
 
   const send = Atom.keepAlive(
     runtime.fn(
-      ({ chosen, queued }: Queueing, get) =>
+      ({ chosen, goesTo }: Sending, get) =>
         Effect.gen(function* () {
           const registry = yield* AtomRegistry.AtomRegistry;
           const { unsent } = yield* WindowClient;
@@ -154,7 +147,7 @@ export const makeSendingAtoms = (
             return;
           }
           const id = SessionItemId.make(globalThis.crypto.randomUUID());
-          const message: PendingMessage = { id, text, images: images.value, queued };
+          const message: PendingMessage = { id, text, images: images.value, goesTo };
           get.set(draft, "");
           get.set(attached, []);
           unsent.clear(box);
@@ -167,7 +160,7 @@ export const makeSendingAtoms = (
               itemId: id,
               text,
               images: images.value.map((image) => image.id),
-              queue: chosen,
+              queue: chosen === "queue",
             }),
             connectionOpen,
             onWaitOver: leaveUnanswered(registry, id),

@@ -8,6 +8,7 @@ import type {
   OptionPicks,
   PermissionMode,
   QueuedMessage,
+  QueuedMessageId,
   SessionItemId,
   StopReason,
   TurnEndReason,
@@ -71,20 +72,25 @@ type QueuedWrite = Pick<QueuedMessage, "id" | "images" | "sentBy" | "text"> & Se
 
 /**
  * What a save changes of the Session's queue. A message back from its Turn waits where it was sent,
- * behind those sent before it. `byWaitingForTasks`: the message whose Turn would end the open
- * Background Tasks, where that holds the queue.
+ * behind those sent before it.
  */
 export type QueueChange =
   | { readonly _tag: "AddedLast"; readonly message: QueuedWrite }
   | { readonly _tag: "BackFromItsTurn"; readonly item: SessionItemId }
-  | { readonly _tag: "Taken"; readonly message: SessionItemId }
-  | { readonly _tag: "Held"; readonly byWaitingForTasks: SessionItemId | null }
+  | { readonly _tag: "Taken"; readonly message: QueuedMessageId }
+  | {
+      readonly _tag: "Held";
+      /** The message whose Turn would end the open Background Tasks, where that holds the queue. */
+      readonly byWaitingForTasks: QueuedMessageId | null;
+    }
   | { readonly _tag: "Released" };
 
 /** What one save changes. `newItems` must not be in the Session yet. */
 export interface Changes {
   readonly conversations?: ReadonlyArray<ConversationWrite>;
   readonly turns?: ReadonlyArray<TurnWrite>;
+  /** The running Turn that the user stops, whose end is still to come. */
+  readonly stopping?: TurnId;
   readonly items?: ReadonlyArray<ItemWrite>;
   readonly newItems?: ReadonlyArray<ItemWrite>;
   /** What the Session is set to as the messages of the user's in `newItems` are sent. */

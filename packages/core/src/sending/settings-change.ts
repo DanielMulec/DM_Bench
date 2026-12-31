@@ -11,8 +11,9 @@ import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
 const whyUndeclared = (
-  change: ChangeOfSession,
+  change: SettingsChange,
   declared: HarnessDeclarations,
+  whosePicks: "the Session's" | "the message's",
 ): string | undefined => {
   if (
     change.permissionMode !== undefined &&
@@ -24,7 +25,7 @@ const whyUndeclared = (
     change.permissionMode !== undefined &&
     declared.unsupportedModes.includes(change.permissionMode)
   ) {
-    return `The Harness does not report that it can run the Permission Mode ${change.permissionMode} with the Session's picks, such as its Model.`;
+    return `The Harness does not report that it can run the Permission Mode ${change.permissionMode} with ${whosePicks} picks, such as the Model.`;
   }
   if (change.plan === true && !declared.plan) {
     return "The Harness Adapter does not declare Plan.";
@@ -86,23 +87,30 @@ export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
   );
 
 /**
- * What the Turn of a Queued Message runs with: what the Session was set to when the message was
- * sent, in the Permission Mode the Session is set to now; none for a Session that is gone. Read under
- * the permit of `taking`.
+ * What a Queued Message's Turn is to run with, also where the Harness cannot (`whyNotRunnable`): the
+ * picks and Plan it was sent with, in the Permission Mode the Session is set to now; none for a
+ * Session that is gone. Read under the permit of `taking`.
  */
-export const settingsForQueued = Effect.fnUntraced(function* (
+export const settingsForQueued = (
   state: SendingState,
   sessionId: SessionId,
   { picks, plan }: SentWith,
-) {
-  const now = yield* state.settings.of(sessionId);
-  const declared = yield* state.settings.declarations(sessionId);
-  return Option.map(
-    now,
-    ({ permissionMode }) =>
-      declared.settle(new SessionSettings({ permissionMode, picks, plan })).settings,
+) =>
+  Effect.map(
+    state.settings.of(sessionId),
+    Option.map(({ permissionMode }) => new SessionSettings({ permissionMode, picks, plan })),
   );
-});
+
+/** Why the Harness cannot run a Queued Message's Turn as it is set, or undefined where it can. */
+export const whyNotRunnable = (
+  { permissionMode, picks, plan }: SessionSettings,
+  now: Declarations,
+): string | undefined =>
+  whyUndeclared(
+    { permissionMode, plan, picks: now.answerKept ? picks : {} },
+    now.declaredFor(picks),
+    "the message's",
+  );
 
 const checkAndSave = Effect.fnUntraced(function* (
   state: SendingState,
@@ -115,7 +123,7 @@ const checkAndSave = Effect.fnUntraced(function* (
       change.sessionId,
       (current, now) => {
         const { changed, saved } = withChange(current, change, now);
-        const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks));
+        const notDeclared = whyUndeclared(change, now.declaredFor(changed.picks), "the Session's");
         return notDeclared === undefined
           ? Effect.succeed(saved)
           : refuseSettings("notDeclared", notDeclared);

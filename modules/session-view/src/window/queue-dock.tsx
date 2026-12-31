@@ -19,13 +19,21 @@ const countOfImages = (count: number): string =>
     ? text("session.queue.oneImage")
     : text("session.queue.images", { count: String(count) });
 
+// `scrollWidth` is a whole number of pixels, which misses a line cut by less
+// (https://www.w3.org/TR/cssom-view-1/#dom-element-scrollwidth).
+const isCut = (line: HTMLElement): boolean => {
+  const written = line.ownerDocument.createRange();
+  written.selectNodeContents(line);
+  return written.getBoundingClientRect().width > line.getBoundingClientRect().width;
+};
+
 const useCutLine = () => {
   const [cut, setCut] = useState(false);
   const line = useCallback((drawn: HTMLElement | null) => {
     if (drawn === null) {
       return undefined;
     }
-    const measured = new ResizeObserver(() => setCut(drawn.scrollWidth > drawn.clientWidth));
+    const measured = new ResizeObserver(() => setCut(isCut(drawn)));
     measured.observe(drawn);
     return () => measured.disconnect();
   }, []);
@@ -35,6 +43,9 @@ const useCutLine = () => {
 const intoView = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: "nearest" });
 };
+
+const firstLineWithWords = (written: string): string =>
+  written.split("\n").find((line) => line.trim() !== "") ?? "";
 
 const Written = ({
   id,
@@ -53,8 +64,8 @@ const Written = ({
       {written}
     </p>
   ) : (
-    <p ref={line} className={cn("truncate", mono)}>
-      {written.split("\n")[0]}
+    <p ref={line} className={cn("overflow-hidden text-ellipsis whitespace-pre", mono)}>
+      {firstLineWithWords(written)}
     </p>
   );
 };
@@ -106,8 +117,9 @@ const QueuedRow = ({ message }: { readonly message: ShownQueued }) => {
   const [open, setOpen] = useState(false);
   const { cut, line } = useCutLine();
   const id = useId();
-  const written = message.text.trim();
-  const imagesAlone = written === "";
+  const { text: written } = message;
+  const imagesAlone = written.trim() === "";
+  const moreToShow = !imagesAlone && (cut || firstLineWithWords(written) !== written);
   return (
     <li
       ref={message.saving ? intoView : undefined}
@@ -134,9 +146,7 @@ const QueuedRow = ({ message }: { readonly message: ShownQueued }) => {
           {text("session.queue.saving")}
         </span>
       ) : null}
-      {cut || written.includes("\n") ? (
-        <ShowWhole controls={id} open={open} onOpen={setOpen} />
-      ) : null}
+      {moreToShow ? <ShowWhole controls={id} open={open} onOpen={setOpen} /> : null}
     </li>
   );
 };
@@ -167,11 +177,16 @@ export const QueueDock = ({
       data-queue-dock={open ? "open" : "folded"}
       className={cn("mx-3 border border-b-0 bg-panel max-md:mx-2", under ? null : "rounded-t-xl")}
     >
-      <button
+      <Button
         type="button"
+        variant="ghost"
         aria-expanded={open}
         onClick={() => onOpen(!open)}
-        className="flex min-h-10 w-full items-center gap-2.5 px-3.5 text-left text-[13px]"
+        className={cn(
+          "flex h-auto min-h-10 w-full justify-start gap-2.5 rounded-none border-0 px-3.5 text-left text-[13px] font-normal",
+          "hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent",
+          "focus-visible:ring-0 focus-visible:[outline-style:auto] active:not-aria-[haspopup]:translate-y-0",
+        )}
       >
         <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">
@@ -189,7 +204,7 @@ export const QueueDock = ({
             open ? "rotate-90" : "-rotate-90",
           )}
         />
-      </button>
+      </Button>
       {open ? (
         <ul className="max-h-[30dvh] overflow-y-auto pb-1.5">
           {messages.map((message) => (

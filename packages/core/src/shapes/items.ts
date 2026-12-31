@@ -1,5 +1,5 @@
 import { Effect, Schema, SchemaTransformation } from "effect";
-import { SessionItemId, TurnId } from "./ids.ts";
+import { QueuedMessageId, SessionItemId, TurnId } from "./ids.ts";
 import { StoredImage } from "./images.ts";
 import { HarnessRequest } from "./requests.ts";
 
@@ -25,7 +25,7 @@ export class UserMessage extends Schema.TaggedClass<
     Schema.withConstructorDefault(Effect.succeed([])),
   ),
   /** The id it was sent under where it waited as a Queued Message, else null. */
-  queuedAs: Schema.NullOr(SessionItemId).pipe(
+  queuedAs: Schema.NullOr(QueuedMessageId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
     Schema.withConstructorDefault(Effect.succeed(null)),
   ),

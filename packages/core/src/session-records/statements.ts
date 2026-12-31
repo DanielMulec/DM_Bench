@@ -6,7 +6,7 @@ import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
 import { firstTitle } from "../titles.ts";
 import { HarnessRequest, SessionChange, TodoList } from "../shapes.ts";
-import type { SessionId, SessionQueue } from "../shapes.ts";
+import type { SessionId, SessionQueue, TurnId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
   ConversationRow,
@@ -67,7 +67,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     Result: TurnRow,
     execute: ({ ids, sessionId }) =>
       sql`SELECT t.id, t.started_at, t.ended_at, t.end_reason, t.end_message, t.stop_reason,
-            t.usage, t.snapshots, t.changes, t.harness_started, t.permission_mode,
+            t.usage, t.snapshots, t.changes, t.harness_started, t.permission_mode, t.stopping,
             c.id AS conversation, c.harness, c.conversation_id
           FROM turns t JOIN harness_conversations c ON c.id = t.harness_conversation_id
           WHERE t.session_id = ${sessionId}
@@ -115,6 +115,14 @@ export const recordStatements = (sql: Database["Service"]) => {
           end_message = excluded.end_message, stop_reason = excluded.stop_reason,
           usage = excluded.usage, snapshots = excluded.snapshots, changes = excluded.changes,
           harness_started = excluded.harness_started, permission_mode = excluded.permission_mode`;
+
+  const markStopping = (sessionId: SessionId, turn: TurnId) =>
+    Effect.map(
+      sql<{ readonly id: TurnId }>`
+        UPDATE turns SET stopping = 1
+        WHERE session_id = ${sessionId} AND id = ${turn} AND stopping = 0 RETURNING id`,
+      (rows) => rows.map(({ id }) => id),
+    );
 
   const endsATurn = Effect.fnUntraced(function* (
     sessionId: SessionId,
@@ -254,6 +262,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     itemExists,
     writeItem,
     writeTurn,
+    markStopping,
     endsATurn,
     writeRow,
     writeConversation,

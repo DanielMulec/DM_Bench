@@ -294,10 +294,9 @@ const playToTheEnd = Effect.fnUntraced(function* (
 const userMessagesIn = (items: ReadonlyArray<SessionItem>) =>
   items.filter((item) => item.content._tag === "UserMessage");
 
-/** The ids of the Queued Messages, in their order. */
-const queuedIn = ({ queue }: SessionUpdate) => (queue?.messages ?? []).map(({ id }) => id);
+const queuedIn = ({ queue }: SessionUpdate) => (queue?.messages ?? []).map(({ id }): string => id);
 
-const queuedAsOf = (item: SessionItem | undefined) =>
+const queuedAsOf = (item: SessionItem | undefined): string | null | undefined =>
   item?.content._tag === "UserMessage" ? item.content.queuedAs : undefined;
 
 const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>

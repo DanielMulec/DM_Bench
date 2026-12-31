@@ -49,6 +49,8 @@ const settledPicks = (
 export interface Declarations {
   /** The Slash Commands the Harness takes in the folder, in its order. */
   readonly slashCommands: ReadonlyArray<SlashCommand>;
+  /** Whether an answer of the Harness is kept, without which nothing is known of a pick. */
+  readonly answerKept: boolean;
   /** What the Harness Adapter declares for these picks as they are. */
   readonly declaredFor: (picks: OptionPicks) => HarnessDeclarations;
   /**
@@ -82,6 +84,7 @@ export const declarationsOf = (
     const declared = new HarnessDeclarations({ ...fixed, slashCommands });
     return {
       slashCommands,
+      answerKept: false,
       declaredFor: () => declared,
       settle: (settings) => ({ settings, declared }),
     };
@@ -96,6 +99,7 @@ export const declarationsOf = (
     });
   return {
     slashCommands,
+    answerKept: true,
     declaredFor: (picks) => declaredWith(answer.declare(picks)),
     settle: (settings) => {
       const settled = settledPicks(settings.picks, answer);

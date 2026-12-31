@@ -466,7 +466,7 @@ const pendingOf = (id: string): PendingMessage => ({
   id: SessionItemId.make(id),
   text: id,
   images: [],
-  queued: false,
+  goesTo: "conversation",
 });
 
 const recordOf = (items: ReadonlyArray<SessionItem>, turns: ReadonlyArray<Turn>) => ({

@@ -77,7 +77,11 @@ const withoutContent =
     content: null,
   });
 
-/** The request that sends the message, under the message's own id as `id` has it checked. */
+/**
+ * The request that sends the message, under the message's own id as `id` has it checked. One not
+ * chosen to wait is the same request as one that says nothing of it, as every Receipt from before
+ * the choice has it.
+ */
 export const messageRequest = (
   id: ClientRequestId,
   { images = [], queue = false, sessionId, text }: SentMessage,
@@ -85,7 +89,7 @@ export const messageRequest = (
   id,
   kind: message,
   of: { sessionId },
-  content: { text, images, queue },
+  content: { text, images, ...(queue ? { queue } : null) },
   liftable: ({ reason }) => liftable.has(reason),
 });
 

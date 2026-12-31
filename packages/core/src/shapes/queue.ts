@@ -1,13 +1,12 @@
 import { Schema } from "effect";
-import { SessionItemId } from "./ids.ts";
+import { QueuedMessageId } from "./ids.ts";
 import { StoredImage } from "./images.ts";
 
 /** A message the Host accepted and that waits until the Harness can take it: no Session Item yet. */
 export class QueuedMessage extends Schema.Class<QueuedMessage, { readonly brand: unique symbol }>(
   "QueuedMessage",
 )({
-  /** The id it was sent under. The Session Item it becomes gets another, which the Host makes. */
-  id: SessionItemId,
+  id: QueuedMessageId,
   /** Empty for a message of images alone. */
   text: Schema.String,
   /** In the order they were attached. */

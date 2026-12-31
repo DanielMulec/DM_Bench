@@ -2028,28 +2028,28 @@ describe("the queue above the message box, in Light and Dark", () => {
     ]);
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "119-queue-open");
+    await shoot(opened, "120-queue-open");
 
     await queueOf(opened)
       .getByRole("button", { name: text("session.queue.showWhole") })
       .first()
       .click();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "120-queue-message-shown-whole");
+    await shoot(opened, "121-queue-message-shown-whole");
     await queueOf(opened)
       .getByRole("button", { name: text("session.queue.showLess") })
       .click();
 
     await headOfQueue(opened).click();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "121-queue-folded");
+    await shoot(opened, "122-queue-folded");
     await headOfQueue(opened).click();
 
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
     await playUntil(host, id, turnEnded);
     await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "122-queue-paused");
+    await shoot(opened, "123-queue-paused");
   });
 
   it("a message being saved", async () => {
@@ -2066,7 +2066,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
     await expect.element(queueOf(opened).getByText(text("session.queue.saving"))).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "123-queue-message-being-saved");
+    await shoot(opened, "124-queue-message-being-saved");
   });
 
   it("long, scrolling", async () => {
@@ -2077,7 +2077,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     ]);
     await expect.poll(() => opened.doc()?.querySelectorAll("[data-queued]").length ?? 0).toBe(17);
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "124-queue-long");
+    await shoot(opened, "125-queue-long");
   });
 
   it("under the background tasks' line, with a row that says why it waits for them", async () => {
@@ -2096,13 +2096,13 @@ describe("the queue above the message box, in Light and Dark", () => {
     await expect.element(requestCard(opened)).toBeVisible();
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "129-queue-above-request-card");
+    await shoot(opened, "130-queue-above-request-card");
     await answerEach(host, id, new Allow({}), (saved) => saved.queue.held);
     await expect
       .element(queueOf(opened).getByText(text("session.queue.waitsForBackgroundTasks")))
       .toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "125-queue-waits-for-background-tasks");
+    await shoot(opened, "126-queue-waits-for-background-tasks");
   });
 
   it("under the todo list's line", async () => {
@@ -2115,7 +2115,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await queueTo(host, id, linedUp.slice(0, 2));
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "126-queue-under-todo-list");
+    await shoot(opened, "127-queue-under-todo-list");
   });
 });
 
@@ -2225,14 +2225,14 @@ describe("the Settings page, in Light and Dark", () => {
     const enter = opened.window.getByRole("combobox", { name: text("settings.enter") });
     await expect.element(enter).toHaveTextContent(text("settings.enter.send"));
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "127-settings-enter");
+    await shoot(opened, "128-settings-enter");
 
     await enter.click();
     await expect.poll(() => opened.window.getByRole("option").elements().length).toBe(2);
     await userEvent.hover(
       opened.window.getByRole("option", { name: text("settings.enter.queue") }),
     );
-    await shoot(opened, "128-settings-enter-open");
+    await shoot(opened, "129-settings-enter-open");
   });
 
   it("the soft message of a fault in the Settings page", async () => {

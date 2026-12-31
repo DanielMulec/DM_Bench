@@ -1,15 +1,9 @@
 import type { HeldRecord } from "@dm-bench/core/client";
-import { startsWithSlashCommand } from "@dm-bench/core/shapes";
-import type {
-  EnterWhileTurnRuns,
-  HarnessDescription,
-  QueuedMessage,
-  Turn,
-  TurnId,
-} from "@dm-bench/core/shapes";
+import { QueuedMessageId, startsWithSlashCommand } from "@dm-bench/core/shapes";
+import type { EnterWhileTurnRuns, HarnessDescription, QueuedMessage } from "@dm-bench/core/shapes";
 
 import { openTasksOf, openTurnOf, turnRunning, unsavedOf } from "./shown-session.ts";
-import type { PendingMessage } from "./shown-session.ts";
+import type { Destination, PendingMessage } from "./shown-session.ts";
 
 export interface ShownQueued extends Pick<QueuedMessage, "id" | "images" | "text"> {
   /** Whether the Host has not said yet that it saved the message. */
@@ -39,11 +33,11 @@ export const shownQueue = (
         saving: false,
         waitsForBackgroundTasks: message.waitsForBackgroundTasks && tasksOpen,
       })),
-      ...unsavedOf(record, pending).flatMap(({ id, images, queued, text, unanswered }) =>
-        queued
+      ...unsavedOf(record, pending).flatMap(({ goesTo, id, images, text, unanswered }) =>
+        goesTo === "queue"
           ? [
               {
-                id,
+                id: QueuedMessageId.make(id),
                 text,
                 images,
                 saving: unanswered === undefined,
@@ -58,41 +52,80 @@ export const shownQueue = (
 
 /** What becomes of a message sent while a Turn runs. */
 export interface WhileTurnRuns {
-  /** What Enter does, and so Send. */
-  readonly enter: EnterWhileTurnRuns;
+  /** What Enter does, and so Send; null while the Host has not told the setting that decides it. */
+  readonly enter: EnterWhileTurnRuns | null;
   /** Whether ⌘Enter does the other: where the message can only wait, both queue it. */
   readonly offersBoth: boolean;
 }
 
-/**
- * What becomes of the message being written while a Turn runs, or null while none does. As the
- * Host does, it takes a message for one that waits which begins with a Slash Command, which the
- * Harness takes none of meanwhile, or whose Turn the user stopped.
- */
+/** What becomes of the message being written while a Turn runs, or null while none does. */
 export const whileTurnRunsOf = ({
   draft,
   harness,
   pending,
   record,
   setting,
-  stopAsked,
 }: {
   readonly record: HeldRecord | undefined;
   readonly pending: ReadonlyArray<PendingMessage>;
   readonly draft: string;
   readonly harness: HarnessDescription | null;
-  /** DM Bench's own setting for Enter. */
-  readonly setting: EnterWhileTurnRuns;
-  /** The Turn this page last asked the Host to stop. */
-  readonly stopAsked: TurnId | null;
+  /** DM Bench's own setting for Enter, or null while the Host has not told it. */
+  readonly setting: EnterWhileTurnRuns | null;
 }): WhileTurnRuns | null => {
   if (!turnRunning(record, pending)) {
     return null;
   }
-  const openTurn: Turn | undefined = openTurnOf(record);
   const canOnlyWait =
     startsWithSlashCommand(draft) ||
     harness?.capabilities.includes("messageWhileTurnRuns") !== true ||
-    (openTurn !== undefined && openTurn.id === stopAsked);
+    openTurnOf(record)?.stopping === true;
   return canOnlyWait ? { enter: "queue", offersBoth: false } : { enter: setting, offersBoth: true };
+};
+
+/** A key that sends the message; the Send control does as Enter does. */
+export type SendKey = "Enter" | "CommandEnter";
+
+/** How a message is sent. */
+export interface Sending {
+  /** What the user chose for it where a Turn runs. */
+  readonly chosen: EnterWhileTurnRuns;
+  readonly goesTo: Destination;
+}
+
+const theOther = { send: "queue", queue: "send" } as const satisfies Record<
+  EnterWhileTurnRuns,
+  EnterWhileTurnRuns
+>;
+
+const oneIsFreeToGo = (record: HeldRecord | undefined): boolean =>
+  record !== undefined && !record.queue.held && record.queue.messages.length > 0;
+
+/**
+ * How the key sends the message, or null where a Turn runs, or may run, and the Host has not told
+ * which of the two the key does.
+ */
+export const sendingBy = (
+  key: SendKey,
+  {
+    record,
+    setting,
+    whileTurnRuns,
+  }: {
+    readonly record: HeldRecord | undefined;
+    readonly setting: EnterWhileTurnRuns | null;
+    readonly whileTurnRuns: WhileTurnRuns | null;
+  },
+): Sending | null => {
+  if (whileTurnRuns === null) {
+    return record === undefined && setting === null
+      ? null
+      : { chosen: setting ?? "send", goesTo: oneIsFreeToGo(record) ? "queue" : "conversation" };
+  }
+  const { enter, offersBoth } = whileTurnRuns;
+  if (enter === null) {
+    return null;
+  }
+  const chosen = offersBoth && key === "CommandEnter" ? theOther[enter] : enter;
+  return { chosen, goesTo: chosen === "queue" ? "queue" : "conversation" };
 };

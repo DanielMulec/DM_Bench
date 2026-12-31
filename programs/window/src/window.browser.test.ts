@@ -108,11 +108,16 @@ const shell: {
   styleElements: number;
   /**
    * What of what the Host sends the page waits while the rest arrives: what its streams send
-   * (Effect RPC's `Chunk`), the answers to requests (`Exit`), or both.
+   * (Effect RPC's `Chunk`), the stream of DM Bench's own settings alone, the answers to requests
+   * (`Exit`), or both `Chunk` and `Exit`.
    */
-  held: "Chunk" | "Exit" | "Both" | undefined;
+  held: "Chunk" | "OpenBenchSettings" | "Exit" | "Both" | undefined;
   /** What the Host sent the page while held, each to be handed on in its order. */
   heldMessages: Array<{ readonly tag: string | undefined; readonly handOn: () => void }>;
+  /** A Session Item, as the Host sends one, that the page gets with a whole Session's own. */
+  besideItsItems: object | undefined;
+  /** The messages the page sends while they wait for the test, or undefined while none does. */
+  messagesOnTheirWay: Array<() => void> | undefined;
   /** The requests the page sent the Host, by name. */
   requests: Array<string>;
   /** The Client Requests the page sent, each with the id it carried and with what it asked. */
@@ -155,6 +160,8 @@ const shell: {
   styleElements: 0,
   held: undefined,
   heldMessages: [],
+  besideItsItems: undefined,
+  messagesOnTheirWay: undefined,
   requests: [],
   requestIds: [],
   benchChanges: [],
@@ -224,6 +231,15 @@ const letStreamsThrough = () => {
   }
 };
 
+/** Lets the messages the page sent go to the Host, and holds none any more. */
+const letMessagesGo = () => {
+  const waiting = shell.messagesOnTheirWay ?? [];
+  shell.messagesOnTheirWay = undefined;
+  for (const go of waiting) {
+    go();
+  }
+};
+
 const handedOn = new WeakSet<Event>();
 
 const tagOf = (message: unknown): string | undefined =>
@@ -234,23 +250,60 @@ const tagOf = (message: unknown): string | undefined =>
     ? message._tag
     : undefined;
 
-const isHeld = (message: unknown): boolean =>
-  shell.held === "Both"
-    ? ["Chunk", "Exit"].includes(tagOf(message) ?? "")
-    : tagOf(message) === shell.held;
+/** The ids Effect RPC gave the page's requests for the stream of DM Bench's own settings. */
+const benchSettingsStreams = new Set<unknown>();
+
+const isOfBenchSettings = (message: unknown): boolean =>
+  typeof message === "object" &&
+  message !== null &&
+  "requestId" in message &&
+  benchSettingsStreams.has(message.requestId);
+
+const isHeld = (message: unknown): boolean => {
+  const tag = tagOf(message);
+  switch (shell.held) {
+    case "Both":
+      return tag === "Chunk" || tag === "Exit";
+    case "OpenBenchSettings":
+      return tag === "Chunk" && isOfBenchSettings(message);
+    default:
+      return tag !== undefined && tag === shell.held;
+  }
+};
 
 const messagesIn = (data: string): ReadonlyArray<unknown> => {
   const parsed: unknown = JSON.parse(data);
   return Array.isArray(parsed) ? parsed : [parsed];
 };
 
+const withOneMoreItem = (message: string): string =>
+  JSON.stringify(
+    JSON.parse(message, (_key, value: unknown) =>
+      typeof value === "object" &&
+      value !== null &&
+      "_tag" in value &&
+      value._tag === "WholeSession" &&
+      "items" in value &&
+      Array.isArray(value.items)
+        ? { ...value, items: [...value.items, shell.besideItsItems] }
+        : value,
+    ),
+  );
+
 /** Holds back what of the message is `shell.held`, and hands the rest on at once. */
 const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
-  if (shell.held === undefined || handedOn.has(event) || typeof event.data !== "string") {
+  const { besideItsItems, held } = shell;
+  if (
+    (held === undefined && besideItsItems === undefined) ||
+    handedOn.has(event) ||
+    typeof event.data !== "string"
+  ) {
     return;
   }
-  const messages = messagesIn(event.data);
-  if (!messages.some(isHeld)) {
+  const messages = messagesIn(
+    besideItsItems === undefined ? event.data : withOneMoreItem(event.data),
+  );
+  if (besideItsItems === undefined && !messages.some(isHeld)) {
     return;
   }
   event.stopImmediatePropagation();
@@ -321,6 +374,15 @@ const troubleOf = (name: string) => {
   return trouble.what;
 };
 
+const noteName = (name: string, message: object) => {
+  if (typeof shell.closeHeard === "object" && name === shell.closeHeard.after) {
+    queueMicrotask(hearClose);
+  }
+  if (name === "OpenBenchSettings" && "id" in message) {
+    benchSettingsStreams.add(message.id);
+  }
+};
+
 const noteRequests = (sent: string) => {
   let trouble: ReturnType<typeof troubleOf>;
   for (const message of messagesIn(sent)) {
@@ -334,9 +396,7 @@ const noteRequests = (sent: string) => {
       const name = String(message.tag);
       shell.requests.push(name);
       trouble ??= troubleOf(name);
-      if (typeof shell.closeHeard === "object" && name === shell.closeHeard.after) {
-        queueMicrotask(hearClose);
-      }
+      noteName(name, message);
       const payload = payloadOf(message);
       if (name === "ChangeBenchSettings") {
         shell.benchChanges.push(payload);
@@ -382,6 +442,14 @@ const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
       }
       if (trouble === "unreadable" && typeof data === "string") {
         replyUnreadably(this, data);
+        return;
+      }
+      if (
+        shell.messagesOnTheirWay !== undefined &&
+        typeof data === "string" &&
+        data.includes('"tag":"SendMessage"')
+      ) {
+        shell.messagesOnTheirWay.push(() => super.send(data));
         return;
       }
       super.send(data);
@@ -493,6 +561,9 @@ afterEach(async () => {
   shell.storageBreaks = false;
   shell.held = undefined;
   shell.heldMessages = [];
+  shell.besideItsItems = undefined;
+  shell.messagesOnTheirWay = undefined;
+  benchSettingsStreams.clear();
   shell.requests = [];
   const requestIds = shell.requestIds.splice(0);
   shell.benchChanges = [];
@@ -1151,7 +1222,10 @@ describe("the session view", () => {
     const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
     // The Harness remembered the code word of the first message.
     await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
-    expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
+    await expect
+      .poll(() => items().map((item) => item.id))
+      .toEqual(finished.items.map((item) => item.id));
   });
 
   it("a second message in a Session is sent and answered, on the Harness Conversation of the first Turn", async () => {
@@ -1295,6 +1369,15 @@ const queuedRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
     state: row.getAttribute("data-state"),
     line: row.querySelector("p")?.textContent,
   }));
+
+/** What is docked on the message box, from the top, and the box itself. */
+const docksIn = (all: (selector: string) => ReadonlyArray<Element>) =>
+  [...(all("[data-queue-dock]")[0]?.parentElement?.children ?? [])].map(
+    (part) =>
+      ["data-background-dock", "data-todo-dock", "data-queue-dock"].find((dock) =>
+        part.hasAttribute(dock),
+      ) ?? (part.querySelector("textarea") === null ? "something else" : "the message box"),
+  );
 
 const queueIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.queue") });
@@ -2818,6 +2901,9 @@ describe("a message sent into a running Turn", () => {
       saved.items.some((item) => item.content._tag === "HarnessRequest" && item.closing === null),
     );
     const request = waiting.items.find((item) => item.content._tag === "HarnessRequest");
+    await expect.poll(() => shell.heldMessages.length).toBeGreaterThan(0);
+    await expect.element(requestCardIn(window)).not.toBeInTheDocument();
+    await expectEnterSays(window, "session.messageBox.enterSends");
 
     await messageBoxIn(window).fill("one more");
     await userEvent.keyboard("{Enter}");
@@ -2825,7 +2911,7 @@ describe("a message sent into a running Turn", () => {
     await expect
       .poll(async () => (await savedSession(host, sessionId()))?.queue.messages.length)
       .toBe(1);
-    expect(requestCardIn(window).query()).toBeNull();
+    await expect.element(requestCardIn(window)).not.toBeInTheDocument();
     letThrough();
     await expect.element(requestCardIn(window)).toBeVisible();
     await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "one more" }]);
@@ -2841,7 +2927,7 @@ describe("a message sent into a running Turn", () => {
     await expect.element(requestCardIn(window)).not.toBeInTheDocument();
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(queuedRowsIn(all)).toEqual([{ state: "waiting", line: "one more" }]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "one more" }]);
   });
 
   it("shows a Slash Command in the queue, and no bubble of it, where another Client started a Turn after the Window last heard", async () => {
@@ -2860,6 +2946,11 @@ describe("a message sent into a running Turn", () => {
         text: second,
       }),
     );
+    await expect
+      .poll(async () => (await savedSession(host, sessionId()))?.turns.at(-1)?.end)
+      .toBeNull();
+    await expect.poll(() => shell.heldMessages.length).toBeGreaterThan(0);
+    await expect.element(stopButtonIn(window)).not.toBeInTheDocument();
 
     await messageBoxIn(window).fill("/compact keep it short");
     await userEvent.keyboard("{Enter}");
@@ -2872,9 +2963,11 @@ describe("a message sent into a running Turn", () => {
     await expect
       .poll(() => queuedRowsIn(all))
       .toEqual([{ state: "waiting", line: "/compact keep it short" }]);
-    expect(regionIn(window).getByText("/compact keep it short").query()).toBeNull();
+    await expect
+      .element(regionIn(window).getByText("/compact keep it short"))
+      .not.toBeInTheDocument();
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("leaves a message an ordinary bubble when the user stopped the Turn and nothing tells whether the Harness took it", async () => {
@@ -3031,7 +3124,7 @@ describe("the queue above the message box", () => {
     await expect
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(2);
-    expect(queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
   });
 
   it("⌘Enter sends as Enter does while no Turn runs, and Shift+Enter makes a new line while one does", async () => {
@@ -3063,6 +3156,105 @@ describe("the queue above the message box", () => {
     await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Next." }]);
   });
 
+  it("shows no Turn as running once it has ended while a message is still on its way to the queue", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionAtWork();
+    const harness = await harnessOf(host);
+    shell.messagesOnTheirWay = [];
+
+    await messageBoxIn(window).fill("Next.");
+    await userEvent.keyboard(commandEnter);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "saving", line: "Next." }]);
+    await playUntil(allTurnsEnded);
+
+    await expect.element(stopButtonIn(window)).not.toBeInTheDocument();
+    await expect
+      .element(messageBoxIn(window))
+      .toHaveAttribute(
+        "placeholder",
+        text("session.messageBox.placeholder", { harness: harness.name }),
+      );
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "saving", line: "Next." }]);
+    letMessagesGo();
+    await expect
+      .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
+      .toBe(2);
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
+  });
+
+  it("sends nothing on either key after a reload while a Turn runs, until the Host has told what Enter does, and then queues where that is the setting", async () => {
+    const { all, host, reload, sessionId, window } = await sessionAtWork();
+    const harness = await harnessOf(host);
+    await askHost(host, (client) => client.ChangeBenchSettings({ enterWhileTurnRuns: "queue" }));
+    await expectEnterSays(window, "session.messageBox.enterQueues");
+    shell.held = "OpenBenchSettings";
+    await reload();
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    await expect.poll(() => shell.heldMessages.length).toBeGreaterThan(0);
+    await expect
+      .element(messageBoxIn(window))
+      .toHaveAttribute(
+        "placeholder",
+        text("session.messageBox.placeholder", { harness: harness.name }),
+      );
+    const sentBefore = shell.requests.filter((name) => name === "SendMessage").length;
+
+    await messageBoxIn(window).fill("Later.");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(commandEnter);
+
+    await expect.element(sendButtonIn(window)).toBeDisabled();
+    await expect.element(messageBoxIn(window)).toHaveValue("Later.");
+    expect(shell.requests.filter((name) => name === "SendMessage")).toHaveLength(sentBefore);
+    letThrough();
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
+  });
+
+  it("says in every Window of the Host that a message waits while the Turn is being stopped, and shows one sent there in the queue alone", async () => {
+    const { address, host, playUntil, sessionId, window } = await sessionAtWork(stoppedTurn);
+    await playUntil(answerArriving);
+    const beside = openWindow(address(), 600, { beside: true });
+    await expectEnterSays(beside.window, "session.messageBox.enterSends");
+    const bubbles = beside.watchBubbles();
+
+    await stopButtonIn(window).click();
+
+    await expectEnterSays(window, "session.messageBox.waits");
+    await expectEnterSays(beside.window, "session.messageBox.waits");
+    await sendIn(beside.window, "Sent beside.");
+    await expect
+      .poll(() => queuedRowsIn(beside.all))
+      .toEqual([{ state: "waiting", line: "Sent beside." }]);
+    const stopping = await savedSession(host, sessionId());
+    expect(stopping?.turns.map(({ end, stopping: asked }) => ({ end, asked }))).toEqual([
+      { end: null, asked: true },
+    ]);
+    expect(bubbles.flat().filter((bubble) => bubble.startsWith("sending"))).toEqual([]);
+  });
+
+  it("⌘Enter queues the Slash Command as typed while the menu is open, and Enter puts the active one into the message box", async () => {
+    const { all, window } = await sessionWithSlashCommands();
+    await sendIn(window, await commands.recordedMessage(slashCommands));
+    await expect.element(stopButtonIn(window)).toBeVisible();
+
+    await messageBoxIn(window).fill(`/${foldersOwnCommand}`);
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    await expect.poll(() => menuRowsIn(all).active).toBe(0);
+    await userEvent.keyboard(commandEnter);
+
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect
+      .poll(() => queuedRowsIn(all))
+      .toEqual([{ state: "waiting", line: `/${foldersOwnCommand}` }]);
+    await messageBoxIn(window).fill(`/${foldersOwnCommand}`);
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(messageBoxIn(window)).toHaveValue(`/${foldersOwnCommand} `);
+    await expect.poll(() => queuedRowsIn(all)).toHaveLength(1);
+  });
+
   it("puts a message the Host does not queue back into the message box, with its image and the reason", async () => {
     const { all, host, sessionId, view, window } = await sessionAtWork();
     pickFiles(view(), await imageFilesOf(imageDescribed));
@@ -3078,7 +3270,7 @@ describe("the queue above the message box", () => {
       .toHaveTextContent(text("session.refused.imageNotFound"));
     await expect.element(messageBoxIn(window)).toHaveValue("Look at this.");
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
-    expect(queuedRowsIn(all)).toEqual([]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([]);
   });
 
   it("shows a message's images as a count beside its first line, and one of images alone as that count", async () => {
@@ -3107,7 +3299,8 @@ describe("the queue above the message box", () => {
 
   it("folds to its head with how many wait and opens again, cuts a message to its first line and shows all of it on demand, and scrolls when long", async () => {
     const { all, host, sessionId, window } = await sessionAtWork();
-    const long = `${"A first line that goes on ".repeat(12).trim()}\nand a second one`;
+    const line = `  ${"An indented first line that goes on ".repeat(12)}`;
+    const long = `\n${line}\n\n  and a second one \n`;
     await queueByHost(host, sessionId(), [
       long,
       "Short.",
@@ -3115,9 +3308,13 @@ describe("the queue above the message box", () => {
     ]);
     await expect.poll(() => queuedRowsIn(all)).toHaveLength(20);
 
-    const list = all("[data-queue-dock] ul")[0];
-    expect((list?.scrollHeight ?? 0) > (list?.clientHeight ?? 0)).toBe(true);
-    expect(queuedRowsIn(all)[0]?.line).toBe(long.split("\n")[0]);
+    await expect
+      .poll(() => {
+        const list = all("[data-queue-dock] ul")[0];
+        return (list?.scrollHeight ?? 0) > (list?.clientHeight ?? 0);
+      })
+      .toBe(true);
+    await expect.poll(() => queuedRowsIn(all)[0]?.line).toBe(line);
     const showsWhole = queueIn(window).getByRole("button", {
       name: text("session.queue.showWhole"),
     });
@@ -3127,13 +3324,13 @@ describe("the queue above the message box", () => {
     await queueIn(window)
       .getByRole("button", { name: text("session.queue.showLess") })
       .click();
-    await expect.poll(() => queuedRowsIn(all)[0]?.line).toBe(long.split("\n")[0]);
+    await expect.poll(() => queuedRowsIn(all)[0]?.line).toBe(line);
 
     const head = queueIn(window).getByRole("button").first();
     await head.click();
     await expect.element(head).toHaveAttribute("aria-expanded", "false");
     await expect.element(head).toMatchTextContent(text("session.queue.waiting", { count: "20" }));
-    expect(queuedRowsIn(all)).toEqual([]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([]);
     await head.click();
     await expect.poll(() => queuedRowsIn(all)).toHaveLength(20);
   });
@@ -3156,7 +3353,9 @@ describe("the queue above the message box", () => {
     const next = await startHost({ dataFolder: host.dataFolder, recording: stoppedTurn });
     const again = openWindow();
     await expect.element(pausedIn(again.window)).toBeVisible();
-    expect(queuedRowsIn(again.all)).toEqual([{ state: "waiting", line: "Behind it." }]);
+    await expect
+      .poll(() => queuedRowsIn(again.all))
+      .toEqual([{ state: "waiting", line: "Behind it." }]);
     await sendIn(again.window, second);
 
     await expect.element(regionIn(again.window).getByText(second, { exact: true })).toBeVisible();
@@ -3188,7 +3387,72 @@ describe("the queue above the message box", () => {
       .element(queueIn(window).getByRole("button", { name: text("session.queue.paused") }))
       .toHaveTextContent(text("session.queue.paused"));
     await expect.element(tasksDockIn(window)).toBeVisible();
-    expect(queuedRowsIn(all)).toEqual([{ state: "waiting", line: "In another mode." }]);
+    await expect
+      .poll(() => queuedRowsIn(all))
+      .toEqual([{ state: "waiting", line: "In another mode." }]);
+    await expect
+      .poll(() => docksIn(all))
+      .toEqual(["data-background-dock", "data-queue-dock", "the message box"]);
+  });
+
+  it("stands right above the message box, below the todo list's line, which stands below the background tasks'", async () => {
+    const { all, host, playUntil, reload, sessionId, window } = await sessionInWindow({
+      recording: todoListLong,
+    });
+    await sendIn(window, await commands.recordedMessage(todoListLong));
+    const working = await playUntil((saved) =>
+      saved.items.some((item) => item.content._tag === "TodoList"),
+    );
+    await queueByHost(host, sessionId(), ["Behind it."]);
+    const itsDocks = ["data-todo-dock", "data-queue-dock", "the message box"];
+    await expect.poll(() => docksIn(all)).toEqual(itsDocks);
+
+    // No recording has a todo list and a background task at once.
+    shell.besideItsItems = {
+      id: "a-background-task",
+      rawId: null,
+      turnId: working.turns[0]?.id,
+      closing: null,
+      position: 1000,
+      subagent: null,
+      content: {
+        _tag: "BackgroundTask",
+        kind: "command",
+        title: "Serve the docs",
+        asked: "serve",
+        toolCall: null,
+        activity: null,
+        endLine: null,
+        ranForMillis: null,
+        startedAt: null,
+      },
+    };
+    await reload();
+
+    await expect.poll(() => docksIn(all)).toEqual(["data-background-dock", ...itsDocks]);
+  });
+
+  it("offers to show the whole of a message whose one line is cut by less than a pixel, and not of one that fits", async () => {
+    const { all, host, sessionId, view, window } = await sessionAtWork();
+    await queueByHost(host, sessionId(), ["A line that fits by itself"]);
+    await expect.poll(() => queuedRowsIn(all)).toHaveLength(1);
+    const showsWhole = queueIn(window).getByRole("button", {
+      name: text("session.queue.showWhole"),
+    });
+    const line = view()?.document.querySelector<HTMLElement>("[data-queued] p");
+    const range = view()?.document.createRange();
+    if (line === null || line === undefined || range === undefined) {
+      throw new Error("The queue shows no line.");
+    }
+    range.selectNodeContents(line);
+    const { width } = range.getBoundingClientRect();
+    await afterTwoFrames(view());
+    await expect.element(showsWhole).not.toBeInTheDocument();
+
+    line.style.width = `${width - 0.25}px`;
+
+    await expect.element(showsWhole).toBeVisible();
+    expect(line.scrollWidth).toBe(line.clientWidth);
   });
 });
 
@@ -6754,9 +7018,13 @@ describe("the list of background tasks above the message box", () => {
     await expect.element(pickerIn(window, text("session.thinkingLevel"))).toBeEnabled();
     await expect.element(permissionModeIn(window)).toBeEnabled();
     await expect.element(planSwitchIn(window)).toBeEnabled();
+    const { name } = await harnessOf(host);
     await expect
       .element(messageBoxIn(window))
-      .not.toHaveAttribute("placeholder", text("session.messageBox.enterSends"));
+      .toHaveAttribute(
+        "placeholder",
+        text("session.messageBox.placeholderWithSlashCommands", { harness: name }),
+      );
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.fullAccess"));
     await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     await expect

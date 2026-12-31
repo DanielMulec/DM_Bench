@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect";
 
 import type { Database } from "../database/database.ts";
+import { SessionItemId } from "../shapes.ts";
 import type { SessionChange, SessionId } from "../shapes.ts";
 import { ItemIdTaken } from "./changes.ts";
 import type { Changes } from "./changes.ts";
@@ -33,9 +34,9 @@ export const writingOf = (
     const { confirmed = [], conversations = [], newItems = [], turns = [] } = changes;
     const items = [...newItems, ...(changes.items ?? [])];
     const queued = (changes.queue ?? []).flatMap((change) =>
-      change._tag === "AddedLast" ? [change.message] : [],
+      change._tag === "AddedLast" ? [SessionItemId.make(change.message.id)] : [],
     );
-    for (const { id } of [...newItems, ...queued]) {
+    for (const id of [...newItems.map((item) => item.id), ...queued]) {
       if (Option.isSome(yield* statements.itemExists({ sessionId, id }))) {
         return yield* new ItemIdTaken({ id });
       }
@@ -48,12 +49,17 @@ export const writingOf = (
       statements.writeConversation(sessionId, conversation),
     );
     yield* Effect.forEach(turns, (turn) => statements.writeTurn(sessionId, turn));
+    const stopping =
+      changes.stopping === undefined
+        ? []
+        : yield* statements.markStopping(sessionId, changes.stopping);
     yield* Effect.forEach(items, (item) => statements.writeItem(sessionId, item));
     yield* handOvers.unmarked(sessionId, newItems, changes.sentWith);
     yield* handOvers.confirmed(sessionId, confirmed);
     const queueNow = yield* queue.writeAndReadIfChanged(sessionId, changes.queue ?? []);
     const ofTheQueueAlone =
-      changes.queue !== undefined && items.length + turns.length + conversations.length === 0;
+      changes.queue !== undefined &&
+      items.length + turns.length + stopping.length + conversations.length === 0;
     if (ofTheQueueAlone && queueNow === null) {
       return Option.none<Written>();
     }
@@ -61,7 +67,7 @@ export const writingOf = (
     const change = yield* statements.nextChange(
       sessionId,
       items.map((item) => item.id),
-      turns.map((turn) => turn.id),
+      [...turns.map((turn) => turn.id), ...stopping],
       queueNow,
     );
     return Option.some<Written>({ change, firstTitle });

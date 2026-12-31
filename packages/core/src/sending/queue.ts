@@ -4,29 +4,16 @@ import { randomUUID } from "node:crypto";
 import type { NextQueued } from "../session-records/queue.ts";
 import type { SavedChange } from "../session-records.ts";
 import { SessionItemId } from "../shapes.ts";
-import type { SendRefused, SessionId } from "../shapes.ts";
+import type { QueuedMessage, SendRefused, SessionId, SessionSettings } from "../shapes.ts";
 import { readImagesOfMessage } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { askTheStream, nextTurnOf } from "./next-turn.ts";
 import type { Asked, ToAsk } from "./next-turn.ts";
-import { settingsForQueued } from "./settings-change.ts";
-import { startTurnFor } from "./starting.ts";
+import { refuseHeldBack } from "./refusals.ts";
+import { settingsForQueued, whyNotRunnable } from "./settings-change.ts";
+import { failQueued, startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
-
-/**
- * Holds the Session's queue, saved with `keep`: for the message named, whose Turn would end the open
- * Background Tasks, or null for another cause.
- */
-export const holdQueue = (
-  state: SendingState,
-  sessionId: SessionId,
-  byWaitingForTasks: SessionItemId | null,
-  keep: Effect.Effect<void> = Effect.void,
-) =>
-  state.records
-    .save(sessionId, { queue: [{ _tag: "Held", byWaitingForTasks }] }, { keep })
-    .pipe(Effect.asVoid, Effect.orDie);
 
 /**
  * Whether the next Queued Message may be free to go after the change: a Turn ended, a Harness Request
@@ -49,6 +36,22 @@ const freeToGo = Effect.fnUntraced(function* (state: SendingState, sessionId: Se
 
 type ImagesRead = Result.Result<ReadonlyArray<ImageOfMessage>, SendRefused>;
 
+const imagesUnlessRefused = Effect.fnUntraced(function* (
+  state: SendingState,
+  sessionId: SessionId,
+  { text }: QueuedMessage,
+  setTo: SessionSettings,
+  read: ImagesRead,
+): Effect.fn.Return<Result.Result<ReadonlyArray<ImageOfMessage>, string>> {
+  const now = yield* state.settings.declarations(sessionId);
+  const heldBack = yield* Effect.result(refuseHeldBack(text, now.slashCommands));
+  if (Result.isFailure(heldBack)) {
+    return Result.fail(heldBack.failure.message);
+  }
+  const why = whyNotRunnable(setTo, now);
+  return why === undefined ? Result.mapError(read, ({ message }) => message) : Result.fail(why);
+});
+
 const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
@@ -65,12 +68,16 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   if (Option.isNone(state.slot) || Option.isNone(here) || Option.isNone(setTo)) {
     return undefined;
   }
-  if (Result.isFailure(read)) {
-    yield* Effect.logWarning(
-      "The queue is held: an image of its next message cannot be handed over.",
-      read.failure.message,
+  const harness = state.slot.value;
+  const { message } = now.value;
+  const handed = yield* imagesUnlessRefused(state, sessionId, message, setTo.value, read);
+  if (Result.isFailure(handed)) {
+    yield* failQueued(
+      state,
+      sessionId,
+      { harness, message, setTo: setTo.value },
+      `The queued message was not sent to the Harness. ${handed.failure}`,
     );
-    yield* holdQueue(state, sessionId, null);
     return undefined;
   }
   const next = yield* nextTurnOf(state, sessionId, setTo.value, asked);
@@ -79,10 +86,12 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   }
   // T3 Code holds the queue here, so that no message queued long ago ends a dev server (#103).
   if (next._tag === "wouldEndTasks") {
-    yield* holdQueue(state, sessionId, id);
+    yield* state.records
+      .save(sessionId, { queue: [{ _tag: "Held", byWaitingForTasks: id }] })
+      .pipe(Effect.orDie);
     return undefined;
   }
-  const { images, sentBy, text } = now.value.message;
+  const { images, sentBy, text } = message;
   const answered = Deferred.makeUnsafe<void>();
   Deferred.doneUnsafe(answered, Effect.void);
   yield* startTurnFor(
@@ -97,8 +106,8 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
         queuedAs: id,
         answered,
       },
-      images: read.success,
-      harness: state.slot.value,
+      images: handed.success,
+      harness,
       folder: here.value.folder,
       setTo: setTo.value,
       queue: { _tag: "Taken", message: id },

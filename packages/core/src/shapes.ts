@@ -62,6 +62,7 @@ export {
   ClientRequestId,
   HostId,
   ProjectId,
+  QueuedMessageId,
   SessionId,
   SessionItemId,
   TurnId,

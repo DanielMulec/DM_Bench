@@ -97,6 +97,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       usage: ending.usage,
     };
     turnChanged = true;
+    heldEnd = null;
   };
 
   const endAt = (reported: TurnEnding, at: number) => {

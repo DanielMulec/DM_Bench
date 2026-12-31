@@ -78,7 +78,7 @@ const movedTo = (active: number | undefined, step: 1 | -1, count: number): numbe
 };
 
 const picksTheActiveRow = (event: KeyboardEvent<HTMLTextAreaElement>): boolean =>
-  (event.key === "Enter" || event.key === "Tab") && !event.shiftKey;
+  ((event.key === "Enter" && !event.metaKey) || event.key === "Tab") && !event.shiftKey;
 
 const placedAboveTheBox = "absolute inset-x-0 bottom-full z-20 mb-2";
 
@@ -155,7 +155,7 @@ export interface SlashMenu {
 /**
  * The menu of the Slash Commands the Harness declares. Enter or Tab on the active row, or a
  * click on a row, writes `/name ` in place of the typed word and sends nothing; while no row is
- * active, as when only descriptions match, Enter is left to the message box.
+ * active, as when only descriptions match, Enter is left to the message box, and ⌘Enter always is.
  */
 export const useSlashMenu = ({
   commands,

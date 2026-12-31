@@ -9,13 +9,12 @@ import type {
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
 import { Effect, Option, Stream } from "effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
 import { makeSendingAtoms } from "./sending.ts";
-import { openTurnOf } from "./shown-session.ts";
 import { makeUnsentAtoms } from "./unsent-message.ts";
 
 export type NotAnswered =
@@ -68,8 +67,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
-  const openTurnNow = (registry: AtomRegistry.AtomRegistry) =>
-    openTurnOf(AsyncResult.getOrElse(registry.get(record), () => undefined));
   const unsentRef = { ...ref, draft: messageBoxDraft };
   const { attached, draft, kept, persistDraft } = makeUnsentAtoms(runtime, unsentRef);
   const attachedAtoms = makeAttachedAtoms(runtime, attached, kept);
@@ -84,17 +81,12 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     draft,
     imagesToSend,
   });
-  const stopAsked = Atom.keepAlive(Atom.make<TurnId | null>(null));
   const stop = Atom.keepAlive(
     runtime.fn(
-      (_: void, get) =>
-        Effect.gen(function* () {
-          get.set(stopAsked, openTurnNow(yield* AtomRegistry.AtomRegistry)?.id ?? null);
-          const { client } = yield* connection;
-          yield* client
-            .StopTurn({ sessionId: ref.sessionId })
-            .pipe(Effect.mapError(notCarriedOutOf));
-        }).pipe(Effect.onError(() => Effect.sync(() => get.set(stopAsked, null)))),
+      () =>
+        Effect.flatMap(connection, ({ client }) =>
+          client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(notCarriedOutOf)),
+        ),
       { concurrent: true },
     ),
   );
@@ -205,7 +197,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     image: attachedAtoms.image,
     send,
     stop,
-    stopAsked,
     stoppingTasks,
     stopTask,
     stopAllTasks,

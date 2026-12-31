@@ -1,5 +1,7 @@
 import { text } from "@dm-bench/core/texts";
+import type { TextKey } from "@dm-bench/core/texts";
 import type {
+  EnterWhileTurnRuns,
   HarnessDescription,
   PermissionMode,
   SettingsChange,
@@ -19,12 +21,17 @@ import { HeldBackNotice, NextMessageModeNotice } from "./quiet-notices.tsx";
 import { ModeControls, OptionControls } from "./settings-controls.tsx";
 import type { SlashMenu } from "./slash-menu.tsx";
 
-const enterText = ({ enter, offersBoth }: WhileTurnRuns): string => {
-  if (!offersBoth) {
-    return text("session.messageBox.waits");
+const enterTexts = {
+  queue: "session.messageBox.enterQueues",
+  send: "session.messageBox.enterSends",
+} as const satisfies Record<EnterWhileTurnRuns, TextKey>;
+
+const enterText = (whileTurnRuns: WhileTurnRuns | null): string | null => {
+  if (whileTurnRuns === null || whileTurnRuns.enter === null) {
+    return null;
   }
   return text(
-    enter === "queue" ? "session.messageBox.enterQueues" : "session.messageBox.enterSends",
+    whileTurnRuns.offersBoth ? enterTexts[whileTurnRuns.enter] : "session.messageBox.waits",
   );
 };
 
@@ -36,8 +43,9 @@ const placeholderOf = (
   if (harness === null) {
     return text("session.messageBox");
   }
-  if (whileTurnRuns !== null) {
-    return enterText(whileTurnRuns);
+  const saysWhatEnterDoes = enterText(whileTurnRuns);
+  if (saysWhatEnterDoes !== null) {
+    return saysWhatEnterDoes;
   }
   return slashCommands
     ? text("session.messageBox.placeholderWithSlashCommands", { harness: harness.name })
@@ -79,7 +87,7 @@ const SendOrStop = ({
         size="icon-sm"
         className="ml-1 rounded-full"
         aria-label={text("session.send")}
-        title={whileTurnRuns === null ? text("session.send") : enterText(whileTurnRuns)}
+        title={enterText(whileTurnRuns) ?? text("session.send")}
         disabled={!sendable}
       >
         <ArrowUpIcon aria-hidden />
@@ -114,11 +122,6 @@ const nextMessageModeOf = (
     ? null
     : settings.settings.permissionMode;
 
-/**
- * The message box. Send is disabled while nothing is written or attached, until `imagesReady`,
- * and while `settling`. What the Session is set to can be changed at any time; a
- * Permission Mode another than the running Turn runs in says so above the box.
- */
 export const MessageBox = ({
   alert,
   attached,
@@ -138,6 +141,7 @@ export const MessageBox = ({
   onSettings,
   onStop,
   whileTurnRuns,
+  enterKnown,
   settings,
   settling,
   openTurn,
@@ -167,6 +171,8 @@ export const MessageBox = ({
   readonly onStop: () => void;
   /** What Enter does with the message while a Turn runs, or null while none does. */
   readonly whileTurnRuns: WhileTurnRuns | null;
+  /** Whether it is known what Enter does with the message, which a message waits for. */
+  readonly enterKnown: boolean;
   /** What the Session is set to, once the Host has told it. */
   readonly settings: SettingsOfSession | undefined;
   /** Whether a change of what the Session is set to is on its way, which a message waits for. */
@@ -226,7 +232,7 @@ export const MessageBox = ({
               <SendOrStop
                 empty={empty}
                 whileTurnRuns={whileTurnRuns}
-                sendable={!empty && imagesReady && heldBack === null && !settling}
+                sendable={!empty && imagesReady && heldBack === null && !settling && enterKnown}
                 onStop={onStop}
               />
             </div>

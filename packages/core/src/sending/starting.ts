@@ -11,12 +11,12 @@ import type {
   QueueChange,
   TurnWrite,
 } from "../session-records/changes.ts";
-import { HarnessStarted, SessionSettings, TurnId } from "../shapes.ts";
-import type { SessionId } from "../shapes.ts";
+import { HarnessStarted, SessionItemId, SessionSettings, TurnId } from "../shapes.ts";
+import type { PermissionMode, QueuedMessage, SessionId } from "../shapes.ts";
 import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
 import type { ImageOfMessage } from "./images.ts";
-import { savedAndOwed } from "./message.ts";
+import { savedAndOwed, savedInTurn } from "./message.ts";
 import type { Message } from "./message.ts";
 import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
 import { keepWhileRunning, runStream } from "./open-streams.ts";
@@ -63,25 +63,38 @@ const planOffOnceApproved = (state: SendingState, sessionId: SessionId) =>
       : Effect.void,
   );
 
-const conversationFor = Effect.fnUntraced(function* (
-  state: SendingState,
-  { harness, message }: TurnToStart,
-  open: StreamState | undefined,
+const conversationToResume = Effect.fnUntraced(function* (
+  { records }: SendingState,
+  sessionId: SessionId,
+  harness: SlotFilling["id"],
 ) {
-  if (open !== undefined) {
-    return open.turn.started.conversation();
-  }
   const resumable = Option.filter(
-    yield* state.records.conversationOf(message.sessionId, harness.id),
+    yield* records.conversationOf(sessionId, harness),
     (kept) => kept.conversationId !== null,
   );
   return Option.getOrElse(resumable, (): ConversationWrite => ({
     id: randomUUID(),
-    harness: harness.id,
+    harness,
     conversationId: null,
     resumeAt: null,
   }));
 });
+
+const newTurn = (
+  conversation: ConversationWrite,
+  permissionMode: PermissionMode | null,
+): Effect.Effect<TurnWrite> =>
+  Effect.map(Clock.currentTimeMillis, (startedAt) => ({
+    id: TurnId.make(randomUUID()),
+    conversation: conversation.id,
+    startedAt,
+    end: null,
+    usage: null,
+    snapshots: null,
+    changes: null,
+    harnessStarted: null,
+    permissionMode,
+  }));
 
 const recordTurn = (
   state: SendingState,
@@ -126,15 +139,8 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
   }
   const conversation = stream.turn.started.conversation();
   const turn: TurnWrite = {
-    id: TurnId.make(randomUUID()),
-    conversation: conversation.id,
-    startedAt: yield* Clock.currentTimeMillis,
-    end: null,
-    usage: null,
-    snapshots: null,
-    changes: null,
+    ...(yield* newTurn(conversation, stream.turn.started.permissionMode())),
     harnessStarted: new HarnessStarted({ task }),
-    permissionMode: stream.turn.started.permissionMode(),
   };
   yield* state.records.save(sessionId, { turns: [turn] }).pipe(Effect.orDie);
   const recorded = yield* recordTurn(state, sessionId, folder, turn, conversation, null);
@@ -304,18 +310,10 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const { folder, images, message, queue, setTo } = toStart;
   const { sessionId } = message;
   const open = state.streams.get(sessionId);
-  const conversation = yield* conversationFor(state, toStart, onOpen);
-  const turn: TurnWrite = {
-    id: TurnId.make(randomUUID()),
-    conversation: conversation.id,
-    startedAt: yield* Clock.currentTimeMillis,
-    end: null,
-    usage: null,
-    snapshots: null,
-    changes: null,
-    harnessStarted: null,
-    permissionMode: setTo.permissionMode,
-  };
+  const conversation =
+    onOpen?.turn.started.conversation() ??
+    (yield* conversationToResume(state, sessionId, toStart.harness.id));
+  const turn = yield* newTurn(conversation, setTo.permissionMode);
   const { owed, saved: userMessage } = savedAndOwed(message, images, turn.id);
   const saved = yield* records
     .save(
@@ -367,6 +365,48 @@ export const startTurnFor = Effect.fnUntraced(function* (
   }
   yield* handOverNext(state, sessionId, owed);
   yield* startTitleCall(state, message, saved.firstTitle);
+});
+
+/**
+ * Takes the Queued Message as a Turn that failed for `why`, handed to no Harness, which holds the
+ * rest of the queue as any failed Turn does. Run under the permit of `taking`.
+ */
+export const failQueued = Effect.fnUntraced(function* (
+  state: SendingState,
+  sessionId: SessionId,
+  {
+    harness,
+    message,
+    setTo,
+  }: {
+    readonly harness: SlotFilling;
+    readonly message: QueuedMessage;
+    readonly setTo: SessionSettings;
+  },
+  why: string,
+) {
+  const conversation = yield* conversationToResume(state, sessionId, harness.id);
+  const turn = yield* newTurn(conversation, setTo.permissionMode);
+  const { id: queuedAs, images, sentBy, text } = message;
+  const itemId = SessionItemId.make(randomUUID());
+  const saved = savedInTurn({ itemId, queuedAs, sentBy, text }, images, turn.id);
+  yield* state.records
+    .save(sessionId, {
+      conversations: [conversation],
+      turns: [
+        {
+          ...turn,
+          end: { at: turn.startedAt, reason: "failed", message: why, stopReason: null },
+        },
+      ],
+      newItems: [{ ...saved, closing: "cancelled" }],
+      sentWith: setTo,
+      queue: [
+        { _tag: "Taken", message: queuedAs },
+        { _tag: "Held", byWaitingForTasks: null },
+      ],
+    })
+    .pipe(Effect.orDie);
 });
 
 /**

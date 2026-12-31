@@ -2,7 +2,7 @@ import { Effect, Option, Queue } from "effect";
 
 import type { SlotFilling } from "../harness-slot.ts";
 import type { KeepReceipt } from "../receipts.ts";
-import { startsWithSlashCommand } from "../shapes.ts";
+import { QueuedMessageId, startsWithSlashCommand } from "../shapes.ts";
 import { handOverNext, oweHandOver } from "./hand-over.ts";
 import { storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
@@ -52,11 +52,12 @@ const waitsForTheTurnsEnd = (
 
 const queueMessage = Effect.fnUntraced(function* (
   state: SendingState,
-  { itemId: id, sentBy, sessionId, text }: SentMessage,
+  { itemId, sentBy, sessionId, text }: SentMessage,
   named: ReadonlyArray<ImageOfMessage>,
   keep: KeepReceipt<undefined>,
 ) {
   const { picks, plan } = (yield* settingsForTurn(state, sessionId)).settings;
+  const id = QueuedMessageId.make(itemId);
   const message = { id, text, images: storedOf(named), sentBy, picks, plan };
   yield* state.records
     .save(
@@ -88,8 +89,6 @@ const sendIntoRunningTurn = Effect.fnUntraced(function* (
       Effect.andThen(keep(undefined), oweHandOver(state, message.sessionId, message.itemId)),
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
-  // #88 takes T3 Code's refusal of a change of the mode while a turn is active as the refusal
-  // of a message into a Turn that runs in another Permission Mode than the Session's.
   if (taking._tag === "permissionModeChanged") {
     const recordChange = yield* records.newestChangeOf(message.sessionId);
     return yield* refuse(
@@ -118,7 +117,7 @@ const sendIntoRunningTurn = Effect.fnUntraced(function* (
 
 /**
  * Takes a sent message: into the running Turn, as a Queued Message, or as the start of a Turn, ahead
- * of what waits in a held queue, which the start releases. It answers what the open stream is to be
+ * of what waits in a held queue, which the start releases, and never of what waits in another. It answers what the open stream is to be
  * asked before, if anything. Run under the permit of `taking`.
  */
 export const takeSent = Effect.fnUntraced(function* (
@@ -137,10 +136,14 @@ export const takeSent = Effect.fnUntraced(function* (
     return undefined;
   }
   const taking = turnOpen ? yield* sendIntoRunningTurn(state, message, named, keep) : "turnEnded";
-  if (taking === "requestOpen") {
-    yield* queueMessage(state, message, named, keep);
+  if (taking === "saved") {
+    return undefined;
   }
-  if (taking !== "turnEnded") {
+  // Orca queues a message behind one that is free to go, as where the Turn ended while this one's
+  // images were read (#103).
+  const oneIsFreeToGo = Option.isSome(yield* state.records.nextQueued(message.sessionId));
+  if (taking === "requestOpen" || oneIsFreeToGo) {
+    yield* queueMessage(state, message, named, keep);
     return undefined;
   }
   const setTo = (yield* settingsForTurn(state, message.sessionId)).settings;

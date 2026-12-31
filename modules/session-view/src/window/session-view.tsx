@@ -20,6 +20,7 @@ import type { KeyboardEvent } from "react";
 import {
   makeSessionAtoms,
   openTasksOf,
+  sendingBy,
   shownQueue,
   shownSession,
   openTaskOf,
@@ -29,7 +30,7 @@ import {
   waitingRequests,
   whileTurnRunsOf,
 } from "../client.ts";
-import type { NotCarriedOut, PanelOpening, ShownEntry } from "../client.ts";
+import type { NotCarriedOut, PanelOpening, SendKey, ShownEntry } from "../client.ts";
 import { failedRequestText, useFailedRequest } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
@@ -126,17 +127,17 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const enterSetting = Option.match(
       AsyncResult.getOrElse(useAtomValue(benchSettings), () => Option.none()),
-      { onNone: () => "send" as const, onSome: (now) => now.enterWhileTurnRuns },
+      { onNone: () => null, onSome: (now) => now.enterWhileTurnRuns },
     );
-    const stopAsked = useAtomValue(atoms.stopAsked);
     const whileTurnRuns = whileTurnRunsOf({
       record,
       pending,
       draft,
       harness,
       setting: enterSetting,
-      stopAsked,
     });
+    const sending = (key: SendKey) =>
+      sendingBy(key, { record, setting: enterSetting, whileTurnRuns });
     const [queueOpen, setQueueOpen] = useAtom(atoms.queueOpen);
     const openTurn = openTurnOf(record);
     const todos = todoListOf(record);
@@ -154,20 +155,19 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const declaredCommands = settings?.declared.slashCommands ?? [];
     const heldBack = heldBackCommandOf(draft, declaredCommands);
 
-    const submit = (theOther = false) => {
+    const submit = (key: SendKey) => {
+      const by = sending(key);
       const staysInTheMessageBox =
         (draft.trim().length === 0 && attached.length === 0) ||
         !imagesReady ||
         heldBack !== null ||
         settingsChangesUnderway > 0;
-      if (staysInTheMessageBox) {
+      if (by === null || staysInTheMessageBox) {
         return;
       }
       setFailed(undefined);
       setSendAttempts((count) => count + 1);
-      const chosen = (enterSetting === "queue") !== (theOther && whileTurnRuns !== null);
-      const queued = whileTurnRuns !== null && (chosen || !whileTurnRuns.offersBoth);
-      send({ chosen, queued });
+      send(by);
     };
 
     const stop = async (
@@ -275,7 +275,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       }
       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
         event.preventDefault();
-        submit(event.metaKey);
+        submit(event.metaKey ? "CommandEnter" : "Enter");
       }
     };
 
@@ -308,7 +308,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             onSubmit={(event) => {
               event.preventDefault();
               if (requestOnTheCard === undefined) {
-                submit();
+                submit("Enter");
               }
             }}
           >
@@ -352,6 +352,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 onDraft={setDraft}
                 onKeyDown={onKeyDown}
                 whileTurnRuns={whileTurnRuns}
+                enterKnown={sending("Enter") !== null}
                 onStop={() => void stop("NotStopped", stopTurn)}
                 settings={settings}
                 settling={settingsChangesUnderway > 0}

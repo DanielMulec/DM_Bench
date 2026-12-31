@@ -377,11 +377,6 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
-  /**
-   * `place`: the order in which a Session's messages were sent, over both tables. `picks` and `plan`:
-   * what the Session was set to as a message was sent. `images`: as the Host stored them, as JSON.
-   * A row of `message_hand_overs` from before lacks all three.
-   */
   {
     id: 23,
     name: "queued-messages",
@@ -405,6 +400,9 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`
         ALTER TABLE sessions ADD COLUMN
           queue_held INTEGER NOT NULL DEFAULT 0 CHECK (queue_held IN (0, 1))
+      `;
+      yield* sql`
+        ALTER TABLE turns ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0 CHECK (stopping IN (0, 1))
       `;
       yield* sql`ALTER TABLE message_hand_overs ADD COLUMN place INTEGER`;
       yield* sql`ALTER TABLE message_hand_overs ADD COLUMN picks TEXT`;

@@ -2,7 +2,13 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { OptionPicks, QueuedMessage, SessionItemId, SessionQueue, StoredImage } from "../shapes.ts";
+import {
+  OptionPicks,
+  QueuedMessage,
+  QueuedMessageId,
+  SessionQueue,
+  StoredImage,
+} from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import type { QueueChange, SentWith } from "./changes.ts";
 
@@ -10,7 +16,7 @@ const Images = Schema.fromJsonString(Schema.Array(StoredImage));
 const Picks = Schema.fromJsonString(OptionPicks);
 
 const QueuedRow = Schema.Struct({
-  id: SessionItemId,
+  id: QueuedMessageId,
   text: Schema.String,
   images: Images,
   sent_by: Schema.String,
@@ -34,7 +40,6 @@ const toQueued = (row: typeof QueuedRow.Type) =>
   });
 
 const encodeImages = Schema.encodeSync(Images);
-const encodeQueue = Schema.encodeSync(Schema.fromJsonString(SessionQueue));
 export const encodePicks = Schema.encodeSync(Picks);
 
 /**
@@ -46,14 +51,24 @@ export const nextPlace = (sql: Database["Service"], sessionId: SessionId) =>
         SELECT place FROM queued_messages WHERE session_id = ${sessionId}
         UNION ALL SELECT place FROM message_hand_overs WHERE session_id = ${sessionId}))`;
 
+const holdsOrReleases = ({ _tag }: QueueChange) => _tag === "Held" || _tag === "Released";
+
 /** The Session's Queued Messages and whether they are held, in the Core's database. */
 export const queueStatements = (sql: Database["Service"]) => {
+  const inOrder = (sessionId: string) =>
+    sql`SELECT id, text, images, sent_by, picks, plan, waits_for_background_tasks
+        FROM queued_messages WHERE session_id = ${sessionId} ORDER BY place`;
+
   const waiting = SqlSchema.findAll({
     Request: Schema.String,
     Result: QueuedRow,
-    execute: (sessionId) =>
-      sql`SELECT id, text, images, sent_by, picks, plan, waits_for_background_tasks
-          FROM queued_messages WHERE session_id = ${sessionId} ORDER BY place`,
+    execute: inOrder,
+  });
+
+  const first = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: QueuedRow,
+    execute: (sessionId) => sql`${inOrder(sessionId)} LIMIT 1`,
   });
 
   const heldRow = SqlSchema.findOneOption({
@@ -77,18 +92,19 @@ export const queueStatements = (sql: Database["Service"]) => {
   });
 
   const nextOf = Effect.fnUntraced(function* (sessionId: SessionId) {
-    const [next] = yield* waiting(sessionId);
-    return next === undefined || (yield* isHeld(sessionId))
-      ? Option.none<NextQueued>()
-      : Option.some<NextQueued>({
-          message: toQueued(next),
-          picks: next.picks,
-          plan: next.plan === 1,
-        });
+    if (yield* isHeld(sessionId)) {
+      return Option.none<NextQueued>();
+    }
+    return Option.map(yield* first(sessionId), (next): NextQueued => ({
+      message: toQueued(next),
+      picks: next.picks,
+      plan: next.plan === 1,
+    }));
   });
 
   const setHeld = (sessionId: SessionId, held: 0 | 1) =>
-    sql`UPDATE sessions SET queue_held = ${held} WHERE id = ${sessionId}`;
+    sql`UPDATE sessions SET queue_held = ${held}
+        WHERE id = ${sessionId} AND queue_held <> ${held} RETURNING id`;
 
   const writeOne = (sessionId: SessionId, change: QueueChange) => {
     switch (change._tag) {
@@ -97,7 +113,8 @@ export const queueStatements = (sql: Database["Service"]) => {
         return sql`INSERT INTO queued_messages
               (session_id, id, place, text, images, sent_by, picks, plan)
             VALUES (${sessionId}, ${id}, ${nextPlace(sql, sessionId)}, ${text},
-              ${encodeImages(images)}, ${sentBy}, ${encodePicks(picks)}, ${plan ? 1 : 0})`;
+              ${encodeImages(images)}, ${sentBy}, ${encodePicks(picks)}, ${plan ? 1 : 0})
+            RETURNING id`;
       }
       case "BackFromItsTurn":
         return sql`INSERT INTO queued_messages
@@ -106,21 +123,25 @@ export const queueStatements = (sql: Database["Service"]) => {
               i.content -> '$.images', i.content ->> '$.sentBy', h.picks, h.plan
             FROM message_hand_overs h
               JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
-            WHERE h.session_id = ${sessionId} AND h.item_id = ${change.item}`;
+            WHERE h.session_id = ${sessionId} AND h.item_id = ${change.item}
+            RETURNING id`;
       case "Taken":
         return sql`DELETE FROM queued_messages
-                   WHERE session_id = ${sessionId} AND id = ${change.message}`;
+                   WHERE session_id = ${sessionId} AND id = ${change.message} RETURNING id`;
       case "Held":
-        return Effect.andThen(
+        return Effect.zipWith(
           setHeld(sessionId, 1),
           sql`UPDATE queued_messages SET waits_for_background_tasks = 1
-              WHERE session_id = ${sessionId} AND id = ${change.byWaitingForTasks}`,
+              WHERE session_id = ${sessionId} AND id = ${change.byWaitingForTasks}
+                AND waits_for_background_tasks = 0 RETURNING id`,
+          (held, waits) => [...held, ...waits],
         );
       case "Released":
-        return Effect.andThen(
+        return Effect.zipWith(
           setHeld(sessionId, 0),
           sql`UPDATE queued_messages SET waits_for_background_tasks = 0
-              WHERE session_id = ${sessionId}`,
+              WHERE session_id = ${sessionId} AND waits_for_background_tasks = 1 RETURNING id`,
+          (released, waits) => [...released, ...waits],
         );
     }
   };
@@ -129,13 +150,21 @@ export const queueStatements = (sql: Database["Service"]) => {
     sessionId: SessionId,
     changes: ReadonlyArray<QueueChange>,
   ) {
-    if (changes.length === 0) {
+    let holdChanged = false;
+    let messagesChanged = false;
+    for (const change of changes) {
+      const changed = (yield* writeOne(sessionId, change)).length > 0;
+      if (holdsOrReleases(change)) {
+        holdChanged ||= changed;
+      } else {
+        messagesChanged ||= changed;
+      }
+    }
+    if (!holdChanged && !messagesChanged) {
       return null;
     }
-    const before = yield* queueOf(sessionId);
-    yield* Effect.forEach(changes, (change) => writeOne(sessionId, change), { discard: true });
     const now = yield* queueOf(sessionId);
-    return encodeQueue(before) === encodeQueue(now) ? null : now;
+    return messagesChanged || now.messages.length > 0 ? now : null;
   });
 
   const holdEach = sql`UPDATE sessions SET queue_held = 1

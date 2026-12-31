@@ -15,8 +15,7 @@ export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
   readonly images: ReadonlyArray<StoredImage>;
-  /** Whether it is sent to wait as a Queued Message, as far as this Client can tell. */
-  readonly queued: boolean;
+  readonly goesTo: Destination;
   /** Set once the Client's wait for the Host's answer is over: the message is no longer on its way. */
   readonly unanswered?: Unanswered;
 }
@@ -28,6 +27,9 @@ interface Unanswered {
    */
   readonly after?: string | null;
 }
+
+/** Where a sent message goes, as far as this Client can tell before the Host has it. */
+export type Destination = "conversation" | "queue";
 
 /** The messages the Host has not shown to have: as a Session Item, or queued. */
 export const unsavedOf = (
@@ -44,17 +46,18 @@ export const unsavedOf = (
 };
 
 /**
- * Whether a Turn runs in the Session as the session view holds it, or a sent message is still
- * on its way to start one.
+ * Whether a Turn runs in the Session as the session view holds it, or a message on its way may be
+ * starting one: one on its way to the queue starts none.
  */
 export const turnRunning = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
 ): boolean =>
   openTurnOf(record) !== undefined ||
-  unsavedOf(record, pending).some(({ unanswered }) => unanswered === undefined);
+  unsavedOf(record, pending).some(
+    ({ goesTo, unanswered }) => goesTo === "conversation" && unanswered === undefined,
+  );
 
-/** The Turn that runs in the Session as the session view holds it, if one does. */
 export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
   (record?.turns ?? []).findLast((turn) => turn.end === null);
 
@@ -470,7 +473,7 @@ export const shownSession = (
         ? shownTurn(entry.id, turns.get(entry.id), turnItems.get(entry.id) ?? [], saved)
         : entry,
     ),
-    unsavedOf(record, pending).filter(({ queued }) => !queued),
+    unsavedOf(record, pending).filter(({ goesTo }) => goesTo === "conversation"),
   );
 };
 

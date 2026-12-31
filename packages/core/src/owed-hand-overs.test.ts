@@ -298,7 +298,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
         yield* untilEnded(client, sessionId, 3);
 
         assert.strictEqual(closingOf(whole, further), "interrupted");
-        assert.deepStrictEqual(
+        assert.deepStrictEqual<ReadonlyArray<string>>(
           whole.queue.messages.map(({ id }) => id),
           [further],
         );
@@ -836,12 +836,50 @@ describe("what the Harness tells of a message after its Turn has ended", () => {
           [read, unread].map((id) => closingOf(after, id)),
           ["completed", "interrupted"],
         );
+        assert.deepStrictEqual<ReadonlyArray<string>>(
+          after.queue.messages.map(({ id }) => id),
+          [unread],
+        );
         assert.deepStrictEqual(after.turns[0]?.end, before.turns[0]?.end);
         assert.deepStrictEqual(endsOf(after), nextTurnRuns ? ["failed", null] : ["failed"]);
         assert.strictEqual(fixture.seen.opened, 1);
       }),
     );
   }
+});
+
+describe("a message the Harness never read, as it tells once its Turn has failed after a completed end", () => {
+  it.effect("goes back to the queue, and out with the next message the user sends", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture();
+      const dataFolder = yield* throwawayDataFolder;
+      const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, worksOn);
+      const unread = yield* send(client, sessionId, takenInSilence);
+      yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+      yield* Queue.offerAll(fixture.control, [ended("completed"), ended("failed", itsWords)]);
+      const failed = yield* untilEnded(client, sessionId, 1);
+
+      yield* Queue.offer(fixture.control, notRead(unread, false));
+      yield* untilSeen(client, () => knownOf(dataFolder, unread) === "never handed over");
+      const told = yield* wholeOf(client, sessionId);
+      yield* send(client, sessionId, "Next.");
+      yield* untilSeen(client, () => fixture.seen.startTurns.length === 2);
+
+      assert.deepStrictEqual(endsOf(failed), ["failed"]);
+      assert.deepStrictEqual(failed.queue.messages, []);
+      assert.deepStrictEqual(
+        { held: told.queue.held, ids: told.queue.messages.map(({ id }): string => id) },
+        { held: true, ids: [unread] },
+      );
+      assert.strictEqual(closingOf(told, unread), "interrupted");
+      assert.deepStrictEqual(
+        fixture.seen.startTurns.map(({ message }) => message.text),
+        ["Next.", takenInSilence],
+      );
+    }),
+  );
 });
 
 describe("a Host killed", { timeout: 30_000 }, () => {
