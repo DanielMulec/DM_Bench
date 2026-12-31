@@ -77,10 +77,7 @@ const withoutContent =
     content: null,
   });
 
-/**
- * The request that sends the message, under the message's own id as `id` has it checked. `queue` left
- * out and `queue: false` are one and the same request.
- */
+/** `queue` left out and `queue: false` are one and the same request. */
 export const messageRequest = (
   id: ClientRequestId,
   { images = [], queue = false, sessionId, text }: SentMessage,

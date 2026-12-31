@@ -40,6 +40,12 @@ export interface PanelAt extends PanelOpening {
   readonly openings: number;
 }
 
+/** One press of Stop: the Turn it was for, and which of the page's presses in the Session it was. */
+interface StopAsked {
+  readonly turnId: TurnId;
+  readonly attempt: number;
+}
+
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
 const notAnsweredOf = (
@@ -82,15 +88,27 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     draft,
     imagesToSend,
   });
-  const stopAsked = Atom.keepAlive(Atom.make<TurnId | null>(null));
+  const stopAsked = Atom.keepAlive(Atom.make<StopAsked | null>(null));
+  let stopAttempts = 0;
   const stop = Atom.keepAlive(
     runtime.fn(
-      (_: void, get) => {
-        const held = AsyncResult.getOrElse(get(record), () => undefined);
-        get.set(stopAsked, openTurnOf(held)?.id ?? null);
+      (_: void, { registry }) => {
+        const held = AsyncResult.getOrElse(registry.get(record), () => undefined);
+        const turnId = openTurnOf(held)?.id;
+        stopAttempts += 1;
+        const attempt = stopAttempts;
+        registry.set(stopAsked, turnId === undefined ? null : { turnId, attempt });
         return Effect.flatMap(connection, ({ client }) =>
           client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(notCarriedOutOf)),
-        ).pipe(Effect.onError(() => Effect.sync(() => get.set(stopAsked, null))));
+        ).pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (registry.get(stopAsked)?.attempt === attempt) {
+                registry.set(stopAsked, null);
+              }
+            }),
+          ),
+        );
       },
       { concurrent: true },
     ),

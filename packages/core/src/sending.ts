@@ -289,7 +289,9 @@ export class Sending extends Context.Service<
         });
 
       const takeNext = (sessionId: SessionId) =>
-        afterTheMessagesBefore(sessionId, takeNextQueued(state, sessionId)).pipe(
+        takeNextQueued(state, sessionId, (taking) =>
+          afterTheMessagesBefore(sessionId, taking),
+        ).pipe(
           Effect.catchDefect((defect) =>
             Effect.logWarning("The next Queued Message could not be taken.", defect),
           ),

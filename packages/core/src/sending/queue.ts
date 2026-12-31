@@ -11,7 +11,7 @@ import type { ImageOfMessage, ImagesRefused } from "./images.ts";
 import { askTheStream, nextTurnOf } from "./next-turn.ts";
 import type { Asked, ToAsk } from "./next-turn.ts";
 import { settingsForQueued, whyNotRunnable } from "./settings-change.ts";
-import type { Undeclared } from "./settings-change.ts";
+import type { NotSentWithDetail } from "./settings-change.ts";
 import { failQueued, startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -42,7 +42,7 @@ const imagesOrWhyNotSent = (
   setTo: SessionSettings,
   now: Declarations,
   read: ImagesRead,
-): Result.Result<ReadonlyArray<ImageOfMessage>, Undeclared> => {
+): Result.Result<ReadonlyArray<ImageOfMessage>, NotSentWithDetail> => {
   const command = heldBackCommandOf(text, now.slashCommands);
   if (command !== null) {
     return Result.fail({
@@ -123,22 +123,22 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   return undefined;
 });
 
-/**
- * Takes the Session's next Queued Message as the start of a Turn, unless the queue is held, a Turn
- * runs or a Harness Request is open. Run after the messages sent to the Session before.
- */
-export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
+const takeOrSayWhereUndeclared = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
+  askedIn: string | undefined,
 ) {
   const next = yield* freeToGo(state, sessionId);
   const here = yield* sessionHere(state, sessionId);
   if (Option.isNone(next) || Option.isNone(here) || Option.isNone(state.slot)) {
-    return;
+    return undefined;
+  }
+  const { folder } = here.value;
+  if (folder !== askedIn) {
+    return folder;
   }
   const { adapter } = state.slot.value;
   const images = next.value.message.images.map(({ id }) => id);
-  yield* state.settings.ensureDeclarations(here.value.folder);
   let asked: Asked | undefined;
   for (;;) {
     const read = yield* Effect.result(readImagesOfMessage(state.images, adapter, images));
@@ -146,8 +146,31 @@ export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
       Effect.uninterruptible(startNextOrSayWhatToAsk(state, sessionId, next.value, read, asked)),
     );
     if (toAsk === undefined) {
-      return;
+      return undefined;
     }
     asked = yield* askTheStream(state, toAsk);
+  }
+});
+
+/**
+ * Takes the Session's next Queued Message as the start of a Turn, unless the queue is held, a Turn
+ * runs or a Harness Request is open. Each look at the queue runs `afterTheMessagesBefore`; the wait
+ * for what the Harness declares does not, so that a message sent meanwhile is taken (#103).
+ */
+export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
+  state: SendingState,
+  sessionId: SessionId,
+  afterTheMessagesBefore: <A, E>(taking: Effect.Effect<A, E>) => Effect.Effect<A, E>,
+) {
+  let askedIn: string | undefined;
+  for (;;) {
+    const undeclaredIn: string | undefined = yield* afterTheMessagesBefore(
+      takeOrSayWhereUndeclared(state, sessionId, askedIn),
+    );
+    if (undeclaredIn === undefined) {
+      return;
+    }
+    yield* state.settings.ensureDeclarations(undeclaredIn);
+    askedIn = undeclaredIn;
   }
 });

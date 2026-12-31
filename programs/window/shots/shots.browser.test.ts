@@ -2074,8 +2074,8 @@ describe("the queue above the message box, in Light and Dark", () => {
       .fill("Then open the docs site and check its links.");
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "124-queue-message-being-saved");
     await expect.element(queueOf(opened).getByText(text("session.queue.saving"))).toBeVisible();
+    await shoot(opened, "124-queue-message-being-saved");
   });
 
   it("long, scrolling", async () => {

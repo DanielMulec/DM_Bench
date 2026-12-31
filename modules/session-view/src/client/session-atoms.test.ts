@@ -228,33 +228,63 @@ describe("sending a Session's message", () => {
   );
 });
 
+const running = new Turn({
+  id: TurnId.make("a-turn"),
+  conversation: new TurnConversation({ id: "one", harness: "a-harness", conversationId: null }),
+  startedAt: DateTime.makeUnsafe(0),
+  end: null,
+  usage: null,
+});
+
+/** A Session whose Turn runs, in a Window that can press Stop. */
+const whileItRuns = async () => {
+  const { answer, kept, layer, updates } = windowReading();
+  const atoms = makeSessionAtoms(Atom.runtime(layer))(session);
+  const registry = AtomRegistry.make();
+  onTestFinished(() => {
+    registry.dispose();
+    Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
+  });
+  registry.mount(atoms.stop);
+  registry.mount(atoms.record);
+  Queue.offerUnsafe(updates, sessionHolding({ turns: [running] }));
+  await expect.poll(() => registry.get(atoms.record)._tag).toBe("Success");
+  /** Presses Stop, and gives what has the Host's answer to that press fail. */
+  const press = async () => {
+    const asked = Deferred.makeUnsafe<void>();
+    const fails = Deferred.makeUnsafe<void>();
+    answer.stop = Deferred.succeed(asked, undefined).pipe(
+      Effect.andThen(Deferred.await(fails)),
+      Effect.andThen(Effect.fail(lost)),
+    );
+    registry.set(atoms.stop, undefined);
+    await Effect.runPromise(Deferred.await(asked));
+    return () => Deferred.doneUnsafe(fails, Effect.void);
+  };
+  return { atoms, press, registry, stopAskedOf: () => registry.get(atoms.stopAsked)?.turnId };
+};
+
 describe("the stop of a Session's Turn", () => {
   it("is known for the Turn from its press on, and no longer once the Host did not take it", async () => {
-    const { answer, kept, layer, updates } = windowReading();
-    const atoms = makeSessionAtoms(Atom.runtime(layer))(session);
-    const registry = AtomRegistry.make();
-    onTestFinished(() => {
-      registry.dispose();
-      Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
-    });
-    registry.mount(atoms.stop);
-    registry.mount(atoms.record);
-    const running = new Turn({
-      id: TurnId.make("a-turn"),
-      conversation: new TurnConversation({ id: "one", harness: "a-harness", conversationId: null }),
-      startedAt: DateTime.makeUnsafe(0),
-      end: null,
-      usage: null,
-    });
-    Queue.offerUnsafe(updates, sessionHolding({ turns: [running] }));
-    await expect.poll(() => registry.get(atoms.record)._tag).toBe("Success");
-    const fails = Deferred.makeUnsafe<void>();
-    answer.stop = Effect.andThen(Deferred.await(fails), Effect.fail(lost));
+    const { press, stopAskedOf } = await whileItRuns();
 
-    registry.set(atoms.stop, undefined);
+    const fail = await press();
 
-    await expect.poll(() => registry.get(atoms.stopAsked)).toBe(running.id);
-    Deferred.doneUnsafe(fails, Effect.void);
-    await expect.poll(() => registry.get(atoms.stopAsked)).toBeNull();
+    expect(stopAskedOf()).toBe(running.id);
+    fail();
+    await expect.poll(stopAskedOf).toBeUndefined();
+  });
+
+  it("is known for the Turn while a second press waits for its answer, though the first one failed", async () => {
+    const { atoms, press, registry, stopAskedOf } = await whileItRuns();
+    const failFirst = await press();
+    const failSecond = await press();
+
+    failFirst();
+    await expect.poll(() => registry.get(atoms.stop)._tag).toBe("Failure");
+
+    expect(stopAskedOf()).toBe(running.id);
+    failSecond();
+    await expect.poll(stopAskedOf).toBeUndefined();
   });
 });

@@ -349,10 +349,18 @@ describe("a message sent while a Harness Request is open", () => {
         yield* send(client, sessionId, "Next.");
         yield* until(waits("Next."));
         yield* client.AnswerRequest({ sessionId, itemId: turnRequestId, answer: new Allow({}) });
-        yield* until((shown) => shown.turns.length > 0 && isAnswered(turnRequestId)(shown));
+        const answered = yield* until(
+          (shown) => shown.turns.length > 0 && isAnswered(turnRequestId)(shown),
+        );
         yield* Queue.offer(fixture.control, "endsItsTurn");
         const whole = yield* until(endedTurns(2));
+        const inTheFirstTurn = told
+          .slice(told.indexOf(answered))
+          .filter((shown) => shown.turns[0]?.end === null);
 
+        assert.deepStrictEqual(waitingIn(answered), { held: false, texts: ["Next."] });
+        assert.include(inTheFirstTurn, answered);
+        assert.isTrue(inTheFirstTurn.every(waits("Next.")));
         assert.deepStrictEqual(fixture.seen.sentInto, []);
         assert.deepStrictEqual(textsIn(whole), [asksInItsTurn, "Next."]);
         assert.isTrue(told.every((shown) => openTurnsIn(shown) <= 1));
@@ -1097,6 +1105,83 @@ describe("the next Queued Message after a restart, before the Harness has declar
         }),
     );
   }
+});
+
+describe("a message sent while the Host waits for what the Harness declares, to start the next Queued Message's Turn", () => {
+  /** After a restart: "Waits." is free to go, and the Harness is asked and gives no answer yet. */
+  const askedForDeclarations = Effect.gen(function* () {
+    const dataFolder = yield* throwawayDataFolder;
+    const first = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+    const sessionId = yield* newSession(first.client);
+    yield* send(first.client, sessionId, worksOn);
+    yield* queue(first.client, sessionId, "Waits.");
+    yield* first.stopHost;
+
+    const fixture = warmAdapterFixture();
+    const answers = yield* Queue.unbounded<HarnessAnswer | null>();
+    let asks = 0;
+    const askDeclarations = () => {
+      asks += 1;
+      return Queue.take(answers);
+    };
+    const { client } = yield* hostOfItsOwn(adapterWith(fixture, { askDeclarations }), dataFolder);
+    yield* send(client, sessionId, "Now.");
+    yield* untilSeen(client, () => asks === 1);
+    yield* untilEnded(client, sessionId, 2);
+    return { answers, asks: () => asks, client, fixture, sessionId };
+  });
+
+  it.effect("starts its Turn before any answer where Stop has the queue held", () =>
+    Effect.gen(function* () {
+      const { answers, asks, client, sessionId } = yield* askedForDeclarations;
+
+      yield* client.StopTurn({ sessionId });
+      const held = yield* wholeOf(client, sessionId);
+      yield* send(client, sessionId, "Fresh.");
+      const beforeTheAnswer = yield* untilEnded(client, sessionId, 3);
+      yield* Queue.offer(answers, null);
+      const whole = yield* untilEnded(client, sessionId, 4);
+
+      assert.deepStrictEqual(waitingIn(held), { held: true, texts: ["Waits."] });
+      assert.deepStrictEqual(textsIn(beforeTheAnswer), [worksOn, "Now.", "Fresh."]);
+      assert.deepStrictEqual(waitingIn(beforeTheAnswer), { held: false, texts: ["Waits."] });
+      assert.deepStrictEqual(textsIn(whole), [worksOn, "Now.", "Fresh.", "Waits."]);
+      assert.strictEqual(asks(), 1);
+    }),
+  );
+
+  it.effect("goes behind the queued one where that is free to go", () =>
+    Effect.gen(function* () {
+      const { answers, client, sessionId } = yield* askedForDeclarations;
+
+      yield* send(client, sessionId, "Fresh.");
+      const beforeTheAnswer = yield* wholeOf(client, sessionId);
+      yield* Queue.offer(answers, null);
+      const whole = yield* untilEnded(client, sessionId, 4);
+
+      assert.deepStrictEqual(waitingIn(beforeTheAnswer), {
+        held: false,
+        texts: ["Waits.", "Fresh."],
+      });
+      assert.strictEqual(beforeTheAnswer.turns.length, 2);
+      assert.deepStrictEqual(textsIn(whole), [worksOn, "Now.", "Waits.", "Fresh."]);
+    }),
+  );
+
+  it.effect("has that wait end where a Turn in the same Working Folder declares it", () =>
+    Effect.gen(function* () {
+      const { asks, client, fixture, sessionId } = yield* askedForDeclarations;
+      const beside = yield* newSession(client);
+
+      yield* send(client, beside, worksOn);
+      yield* Queue.offer(fixture.control, { _tag: "HarnessAnswered", answer: declaring });
+      const whole = yield* untilEnded(client, sessionId, 3);
+
+      assert.deepStrictEqual(textsIn(whole), [worksOn, "Now.", "Waits."]);
+      assert.deepStrictEqual(endsOf(whole).slice(1), ["completed", "completed"]);
+      assert.strictEqual(asks(), 1);
+    }),
+  );
 });
 
 describe("a Queued Message's Permission Mode", () => {

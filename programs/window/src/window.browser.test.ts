@@ -2920,6 +2920,7 @@ describe("a message sent into a running Turn", () => {
     await expect
       .poll(async () => (await savedSession(host, sessionId()))?.queue.messages.length)
       .toBe(1);
+    expect(choicesToQueueSent()).toEqual([false, false]);
     await expect.element(requestCardIn(window)).not.toBeInTheDocument();
     letThrough();
     await expect.element(requestCardIn(window)).toBeVisible();
@@ -3037,9 +3038,12 @@ describe("a message sent into a running Turn", () => {
   });
 
   it("queues a message that starts with a Slash Command while a Turn runs, and says that Enter does; sends a path into the Turn", async () => {
-    const { all, host, sessionId, window } = await sessionInWindow();
+    const { all, host, sessionId, watchBubbles, window } = await sessionInWindow();
     await sendIn(window, await commands.recordedMessage());
     await expect.element(stopButtonIn(window)).toBeVisible();
+    await expect.poll(() => all("[data-state=sending]")).toHaveLength(0);
+    const bubbles = watchBubbles();
+    shell.held = "Chunk";
 
     await messageBoxIn(window).fill("/compact");
     await expect
@@ -3048,8 +3052,11 @@ describe("a message sent into a running Turn", () => {
     await userEvent.keyboard("{Enter}");
 
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "/compact" }]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "saving", line: "/compact" }]);
     expect(choicesToQueueSent()).toEqual([false, false]);
+    letThrough();
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "/compact" }]);
+    expect(bubbles.flat().filter((bubble) => bubble.startsWith("sending"))).toEqual([]);
     await expect
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(1);
@@ -3326,10 +3333,13 @@ describe("the queue above the message box", () => {
       .poll(() => queuedRowsIn(all))
       .toEqual([{ state: "waiting", line: "Look at this." }]);
     await queueByHost(host, sessionId(), ["Behind it."]);
-    const queued = await savedSession(host, sessionId());
-    const image = queued?.queue.messages[0]?.images[0]?.id ?? "";
+    const imageOfTheQueued = async () =>
+      (await savedSession(host, sessionId()))?.queue.messages.find(
+        (message) => message.text === "Look at this.",
+      )?.images[0]?.id ?? "";
+    await expect.poll(imageOfTheQueued).not.toBe("");
 
-    await commands.removeStoredImage(host.dataFolder, image);
+    await commands.removeStoredImage(host.dataFolder, await imageOfTheQueued());
     await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 
     await expect
@@ -8420,6 +8430,7 @@ const sendUnderAUsedId = async (
     window,
   }: Pick<Awaited<ReturnType<typeof sessionInWindow>>, "host" | "sessionId" | "view" | "window">,
   words: string,
+  key = "{Enter}",
 ) => {
   const usedId = ClientRequestId.make(crypto.randomUUID());
   await askHost(host, (client) =>
@@ -8432,7 +8443,7 @@ const sendUnderAUsedId = async (
     return usedId;
   };
   Reflect.defineProperty(makesIds, "randomUUID", { value: once, configurable: true });
-  await userEvent.keyboard("{Enter}");
+  await userEvent.keyboard(key);
   await expect.poll(() => messagesSent().at(-1)?.id).toBe(usedId);
   return text("session.refused.itemIdTaken", {
     detail: `The id ${usedId} was used before, by another Client Request.`,
@@ -8811,6 +8822,146 @@ describe("a message on its way to the Host", () => {
     expect(again).toEqual(first);
     expect(more).toEqual([]);
     expect((await savedSession(host, sessionId()))?.items).toEqual([]);
+  });
+});
+
+/** The ids of the messages the Host has in the Session's queue. */
+const queuedByTheHost = async ({
+  host,
+  sessionId,
+}: Pick<Awaited<ReturnType<typeof sessionAtWork>>, "host" | "sessionId">) =>
+  (await savedSession(host, sessionId()))?.queue.messages.map(({ id }) => String(id));
+
+describe("a message on its way to the queue", () => {
+  const saving = { state: "saving", line: "Next." };
+  const waiting = { state: "waiting", line: "Next." };
+
+  /** Whether the one message meant for the queue is an ordinary row of it alone, and not handed back. */
+  const expectOneOrdinaryRow = async ({
+    all,
+    sessionId,
+    window,
+  }: Awaited<ReturnType<typeof sessionAtWork>>) => {
+    await expect.poll(() => queuedRowsIn(all)).toEqual([waiting]);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
+    expect(regionIn(window).getByText("Next.", { exact: true }).query()).toBeNull();
+  };
+
+  it("is an ordinary row once 30 s passed without word from the Host that has it, and is one row once that word comes", async () => {
+    const opened = await sessionAtWork();
+    const { all, window } = opened;
+    shell.held = "Both";
+    await messageBoxIn(window).fill("Next.");
+    await userEvent.keyboard(commandEnter);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([saving]);
+    await expect
+      .poll(() => queuedByTheHost(opened))
+      .toEqual([messagesSent()[1]?.id ?? "none sent"]);
+
+    await passTheWait(() => expect(queuedRowsIn(all)).toEqual([saving]));
+
+    await expectOneOrdinaryRow(opened);
+    const rows: Array<ReturnType<typeof queuedRowsIn>> = [];
+    new MutationObserver(() => rows.push(queuedRowsIn(all))).observe(
+      all("body")[0] ?? expect.fail("The page has no body."),
+      { childList: true, subtree: true, attributes: true },
+    );
+    letThrough();
+    // Its row stands behind the Host's word of the first one, on the same stream.
+    await queueByHost(opened.host, opened.sessionId(), ["Behind it."]);
+    await expect
+      .poll(() => queuedRowsIn(all))
+      .toEqual([waiting, { state: "waiting", line: "Behind it." }]);
+    expect(rows.map((shown) => shown.filter(({ line }) => line === "Next."))).toEqual(
+      rows.map(() => [waiting]),
+    );
+    expect(messagesSent()).toHaveLength(2);
+  });
+
+  it.each([
+    { cut: "before the Host has it", what: "lost", heldBefore: 0 },
+    { cut: "after the Host has it", what: "closesAfter", heldBefore: 1 },
+  ] as const)(
+    "is an ordinary row once 30 s passed after the connection was lost $cut, goes out again as it went out, and is queued once",
+    async ({ heldBefore, what }) => {
+      const opened = await sessionAtWork();
+      const { all, window } = opened;
+      shell.held = "Both";
+      shell.trouble = { name: "SendMessage", what, times: 1 };
+      await messageBoxIn(window).fill("Next.");
+      await cutOff(async () => {
+        await userEvent.keyboard(commandEnter);
+        await expect.poll(messagesSent).toHaveLength(2);
+        if (what === "lost") {
+          shell.socket?.close();
+        }
+      });
+      await expect.poll(async () => (await queuedByTheHost(opened))?.length).toBe(heldBefore);
+
+      await passTheWait(() => expect(queuedRowsIn(all)).toEqual([saving]));
+
+      await expectOneOrdinaryRow(opened);
+      expect(messagesSent()).toHaveLength(2);
+      shell.unreachable = false;
+      await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(3);
+      const [, first, again] = messagesSent();
+      expect(again).toEqual(first);
+      expect(choicesToQueueSent()).toEqual([false, true, true]);
+      await expect.poll(() => queuedByTheHost(opened)).toEqual([first?.id]);
+      letThrough();
+      await expectOneOrdinaryRow(opened);
+      expect(await queuedByTheHost(opened)).toEqual([first?.id]);
+    },
+  );
+
+  it("goes back to the message box with its image, and leaves the queue, when it could not be put on the connection for 30 s", async () => {
+    const opened = await sessionAtWork();
+    const { all, view, window } = opened;
+    pickFiles(view(), [await theCircle()]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await messageBoxIn(window).fill("Next.");
+    closeBeforeTheMessage();
+    await userEvent.keyboard(commandEnter);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([saving]);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+
+    await passTheWait(() => {
+      expect(queuedRowsIn(all)).toEqual([saving]);
+      expect(thumbnailsIn(view())).toEqual([]);
+    });
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notSent.unreachable"));
+    await expect.element(messageBoxIn(window)).toHaveValue("Next.");
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([]);
+    expect(await queuedByTheHost(opened)).toEqual([]);
+  });
+
+  it("goes back to the message box with its image, and leaves the queue, also after it was an ordinary row, when the Host refuses it as it goes out again", async () => {
+    const opened = await sessionAtWork();
+    const { all, view, window } = opened;
+    pickFiles(view(), [await theCircle()]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    shell.trouble = { name: "SendMessage", what: "lost", times: 1 };
+    const refusal = await sendUnderAUsedId(opened, "Next.", commandEnter);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([saving]);
+    await cutOff();
+    await passTheWait();
+    await expectOneOrdinaryRow(opened);
+    expect(messagesSent()).toHaveLength(2);
+
+    shell.unreachable = false;
+
+    await expect.element(window.getByRole("alert"), { timeout: 10_000 }).toHaveTextContent(refusal);
+    await expect.element(messageBoxIn(window)).toHaveValue("Next.");
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([]);
+    expect(choicesToQueueSent()).toEqual([false, true, true]);
+    expect(await queuedByTheHost(opened)).toEqual([]);
   });
 });
 

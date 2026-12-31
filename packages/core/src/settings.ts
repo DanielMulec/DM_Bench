@@ -89,8 +89,8 @@ export class Settings extends Context.Service<
       }>
     >;
     /**
-     * Waits until the Harness was asked once in the Host's run what it declares in the Working
-     * Folder and its answer is kept, or it gave none; at once where an answer is kept already.
+     * Waits until an answer of the Harness is kept for the Working Folder, a Turn's as well, or it
+     * gave none when asked, once in the Host's run; at once where an answer is kept already.
      */
     readonly ensureDeclarations: (folder: string) => Effect.Effect<void>;
     /**
@@ -317,6 +317,10 @@ export class Settings extends Context.Service<
                 kept: changed,
                 revision,
               });
+              const waitedFor = asked.get(folder);
+              if (waitedFor !== undefined && Option.isSome(changed.answer)) {
+                yield* Deferred.succeed(waitedFor, undefined);
+              }
             }),
           ),
         );
@@ -431,25 +435,31 @@ export class Settings extends Context.Service<
           }),
         );
 
-      const settledNow = (sessionId: SessionId) =>
+      const settledAndDeclared = (sessionId: SessionId) =>
         savesInOrder.withPermit(
           Effect.gen(function* () {
             const saved = yield* of(sessionId);
             const inFolder = yield* keptIn(yield* folderOf(sessionId));
-            return Option.map(saved, (settings) => settledOf({ settings, inFolder, revision }));
+            return Option.map(saved, (settings) => ({
+              settled: settledOf({ settings, inFolder, revision }),
+              declared: declarationsOf(fixed, inFolder),
+            }));
           }),
         );
 
+      const settledNow = (sessionId: SessionId) =>
+        Effect.map(
+          settledAndDeclared(sessionId),
+          Option.map(({ settled }) => settled),
+        );
+
       const forQueued = (sessionId: SessionId) =>
-        savesInOrder.withPermit(
-          Effect.gen(function* () {
-            const saved = yield* of(sessionId);
-            const now = yield* declarations(sessionId);
-            return Option.map(saved, (settings) => ({
-              permissionMode: now.settle(settings).settings.permissionMode,
-              declarations: now,
-            }));
-          }),
+        Effect.map(
+          settledAndDeclared(sessionId),
+          Option.map(({ declared, settled }) => ({
+            permissionMode: settled.settings.permissionMode,
+            declarations: declared,
+          })),
         );
 
       return Settings.of({

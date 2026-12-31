@@ -16,8 +16,8 @@ import type { ChangeOfSession } from "./client-requests.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
-/** What of a change or of a message the Harness Adapter does not declare. */
-export interface Undeclared {
+/** Why DM Bench hands a message, or a change of the settings, to no Harness. */
+export interface NotSentWithDetail {
   readonly reason: NotSentReason;
   /** The same in the Host's words, with the values. */
   readonly detail: string;
@@ -27,7 +27,7 @@ const whyUndeclared = (
   change: SettingsChange,
   declared: HarnessDeclarations,
   whosePicks: "the Session's" | "the message's",
-): Undeclared | undefined => {
+): NotSentWithDetail | undefined => {
   const { permissionMode } = change;
   if (permissionMode !== undefined && !declared.permissionModes.includes(permissionMode)) {
     return {
@@ -132,7 +132,7 @@ export const settingsForQueued = (
 export const whyNotRunnable = (
   { permissionMode, picks, plan }: SessionSettings,
   now: Declarations,
-): Undeclared | undefined =>
+): NotSentWithDetail | undefined =>
   whyUndeclared({ permissionMode, plan, picks }, now.declaredFor(picks), "the message's");
 
 const checkAndSave = Effect.fnUntraced(function* (

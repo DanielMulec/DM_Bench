@@ -745,6 +745,30 @@ describe("a message sent into a running Turn", () => {
       }),
   );
 
+  it.effect(
+    "that Claude Code had not read when the user stopped the Turn was not taken, and is handed to Claude Code no more",
+    () =>
+      Effect.gen(function* () {
+        const stopping = readingOneMessage(replayRecording(plainAnswer), () => [
+          firstResultOf(plainAnswer),
+        ]);
+        const { client, sessionId } = yield* sessionOn(stopping.sdk, plainAnswer);
+        const first = yield* send(client, sessionId, "First.");
+        const further = yield* send(client, sessionId, "And this.");
+        yield* untilStill(client, sessionId, () => stopping.read.length === 1);
+
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+
+        assert.strictEqual(endOf(whole)?.reason, "interrupted");
+        assert.deepStrictEqual(
+          [first, further].map((id) => closingOf(whole, id)),
+          ["cancelled", "interrupted"],
+        );
+        assert.deepStrictEqual(stopping.read, ["First."]);
+      }),
+  );
+
   for (const { closing, name, readsBefore } of [
     {
       name: "had not read when the user stopped the Turn was not taken",
