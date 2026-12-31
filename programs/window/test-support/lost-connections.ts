@@ -8,10 +8,10 @@ import { shell } from "./shell-state.ts";
 export const timesAsked = (name: string) => shell.requests.filter((sent) => sent === name).length;
 
 /** Passes the page's wait for the Host's answer, up to its last moment and then to its end. */
-export const passTheWait = async (whileItLasts: () => void = () => {}) => {
+export const passTheWait = async (whileItLasts: () => Promise<void> | void = () => {}) => {
   await expect.poll(() => shell.longTimers.size).toBe(1);
   await passTime(29_999);
-  whileItLasts();
+  await whileItLasts();
   await passTime(1);
 };
 

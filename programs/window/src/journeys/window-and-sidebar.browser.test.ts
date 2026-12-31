@@ -100,7 +100,7 @@ describe("the Window", () => {
     await expect
       .element(window.getByRole("button", { name: text("frame.pickFolder") }))
       .toBeVisible();
-    expect(window.getByRole("button").all()).toHaveLength(1);
+    await expect.element(window.getByRole("button")).toHaveLength(1);
   });
 
   it("makes the picked folder a Project and opens a new Session in it, with the session view in the main area", async () => {
@@ -379,7 +379,7 @@ describe("the sidebar", () => {
     await commands.advanceClock(host.url, 60_000);
     await expect.element(headIn(window)).toHaveTextContent(cutShort(message));
     expect(rowIn(all, started)?.title).toBe(cutShort(message));
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows a new Session as New Session, then its first message cut short, then the title the Harness made, in the sidebar and above the conversation, without a reload", async () => {
@@ -470,7 +470,7 @@ describe("the sidebar", () => {
     const { window } = openWindow();
 
     await expect.element(window.getByText(text("frame.emptyState.title"))).toBeVisible();
-    expect(sidebarIn(window).query()).toBeNull();
+    await expect.element(sidebarIn(window)).not.toBeInTheDocument();
   });
 });
 
@@ -710,8 +710,10 @@ describe("several Sessions at once", () => {
         text("frame.mark.waitingForUser"),
       ],
     });
-    expect(markOfProject(window, "site", "frame.mark.working").query()).toBeNull();
-    expect(requestCardIn(window).query()).toBeNull();
+    await expect
+      .element(markOfProject(window, "site", "frame.mark.working"))
+      .not.toBeInTheDocument();
+    await expect.element(requestCardIn(window)).not.toBeInTheDocument();
     await switchTo(window, "site");
     await expect
       .element(requestCardIn(window))
@@ -737,7 +739,7 @@ describe("several Sessions at once", () => {
     await playUntilIn(host, () => inApp)(requestWaiting);
     await switchTo(window, "app");
     await expect.element(requestCardIn(window)).toBeVisible();
-    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).not.toBeInTheDocument();
     await switchTo(window, "site");
     await switchTo(window, "app");
     await buttonIn(window, "session.request.allow").click();
@@ -767,10 +769,10 @@ describe("renaming a Session", () => {
     await userEvent.keyboard("Lighthouse   lens{Enter}");
     await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Lighthouse lens");
     await expect.element(headIn(window)).toHaveTextContent("Lighthouse lens");
-    expect(field.query()).toBeNull();
+    await expect.element(field).not.toBeInTheDocument();
     await expect.element(rowNamed(window, "Lighthouse lens")).toHaveFocus();
     expect(await titleAtHost(host, sessionId())).toBe("Lighthouse lens");
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("a double click on the row puts the title into an edit field; Escape and leaving the field drop the edit and keep the old title", async () => {
@@ -781,7 +783,7 @@ describe("renaming a Session", () => {
     await expect.element(titleFieldIn(window, "Tea notes")).toHaveFocus();
     await userEvent.keyboard("Dropped by Escape{Escape}");
     await expect.element(rowNamed(window, "Tea notes")).toHaveFocus();
-    expect(titleFieldIn(window, "Tea notes").query()).toBeNull();
+    await expect.element(titleFieldIn(window, "Tea notes")).not.toBeInTheDocument();
 
     await rowNamed(window, "Tea notes").dblClick();
     await expect.element(titleFieldIn(window, "Tea notes")).toHaveFocus();
@@ -789,7 +791,7 @@ describe("renaming a Session", () => {
     await messageBoxIn(window).click();
 
     await expect.element(rowNamed(window, "Tea notes")).toBeVisible();
-    expect(titleFieldIn(window, "Tea notes").query()).toBeNull();
+    await expect.element(titleFieldIn(window, "Tea notes")).not.toBeInTheDocument();
     await expect.element(headIn(window)).toHaveTextContent("Tea notes");
     expect(await titleAtHost(host, sessionId())).toBe("Tea notes");
   });
@@ -1169,7 +1171,7 @@ describe("deleting a Session", () => {
     await expect.element(headIn(window)).toHaveTextContent("Second in app");
     await expect.poll(() => sidebarOf(all).flatMap((listed) => listed.sessions)).toHaveLength(3);
     expect(rowIn(all, deleted)).toBeUndefined();
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("deleting the last Session of a Project leaves the Project in the sidebar with no Session open, the main area says so, and a new Session can be started in it", async () => {
@@ -1180,7 +1182,7 @@ describe("deleting a Session", () => {
 
     await expect.element(noSessionOpenIn(window)).toBeVisible();
     expect(sidebarOf(all)).toEqual([{ name: "app", path: app, sessions: [] }]);
-    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).not.toBeInTheDocument();
     expect(await hostHolds(host, deleted)).toBe(false);
     await newSessionIn(window, "app").click();
     await expect.element(messageBoxIn(window)).toBeVisible();
@@ -1232,8 +1234,8 @@ describe("deleting a Session", () => {
     await expect.poll(() => sessionIdIn(address())).toBe(next.id);
     await expect.element(headIn(window)).toHaveTextContent("The next one");
     expect(rowIn(all, deleted)).toBeUndefined();
-    expect(window.getByRole("alert").query()).toBeNull();
-    expect(window.getByRole("alertdialog").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(window.getByRole("alertdialog")).not.toBeInTheDocument();
     expect(shell.notifications).toEqual([]);
   });
 
@@ -1294,7 +1296,7 @@ describe("the fault boundaries", () => {
     const { all, playUntil, window } = await sessionInWindow();
 
     await expect.element(window.getByText(text("fault.sidebar"))).toBeVisible();
-    expect(sidebarIn(window).query()).toBeNull();
+    await expect.element(sidebarIn(window)).not.toBeInTheDocument();
     await sendIn(window, await commands.recordedMessage());
     await playUntil(turnEnded);
     await expect.element(answerIn(window)).toBeVisible();
@@ -1313,7 +1315,7 @@ describe("the fault boundaries", () => {
     const { address, all, window } = openWindow(addressOf(await hostIdOf(host), first?.id ?? ""));
 
     await expect.element(window.getByText(text("fault.mainArea"))).toBeVisible();
-    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).not.toBeInTheDocument();
     await expect.poll(() => all("[data-session]").length).toBe(2);
     await rowOfProject(window, "site").click();
     await expect.poll(() => sessionIdIn(address())).toBe(second?.id);

@@ -66,7 +66,7 @@ describe("a Harness Request in the session view", () => {
       )
       .toBeVisible();
     await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
-    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).not.toBeInTheDocument();
     // Nothing goes on while the request waits.
     const waiting = await playUntil(requestWaiting);
     expect(turnEnded(waiting)).toBe(false);
@@ -197,7 +197,7 @@ describe("a Harness Request in the session view", () => {
     expect(requestWaiting(beforeRequest)).toBe(false);
     await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(20);
     await expect.poll(() => fromTheEndOf(list())).toBeLessThan(2);
-    expect(requestCardIn(window).query()).toBeNull();
+    await expect.element(requestCardIn(window)).not.toBeInTheDocument();
     scrollListTo(list(), 0);
     expect(fromTheEndOf(list())).toBeGreaterThan(20);
 
@@ -251,11 +251,13 @@ describe("a Harness Request in the session view", () => {
     await buttonIn(window, "session.request.allow").click();
 
     await expect.element(requestCardIn(window)).toHaveAttribute("data-request", newer?.id ?? "");
-    expect(
-      requestCardIn(window)
-        .getByText(text("session.request.position", { position: "1", count: "2" }))
-        .query(),
-    ).toBeNull();
+    await expect
+      .element(
+        requestCardIn(window).getByText(
+          text("session.request.position", { position: "1", count: "2" }),
+        ),
+      )
+      .not.toBeInTheDocument();
     await expect
       .element(
         requestCardIn(window).getByText(text("session.subagent", { task: "Write b.txt file" })),
@@ -334,13 +336,13 @@ describe("questions and plan approvals in the session view", () => {
     const numbered = (number: string) =>
       card.getByText(text("session.request.questionNumber", { number, count: "3" }));
     await expect.element(card).toBeVisible();
-    expect(messageBoxIn(window).query()).toBeNull();
+    await expect.element(messageBoxIn(window)).not.toBeInTheDocument();
     await expect.element(numbered("1")).toBeVisible();
     await expect.element(questionIn("Which drink would you like?")).toBeVisible();
     await expect.element(card.getByText("A cup of tea")).toBeVisible();
-    expect(questionIn("Which snacks would you like?").query()).toBeNull();
-    expect(buttonIn(window, "session.request.previous").query()).toBeNull();
-    expect(buttonIn(window, "session.request.sendAnswers").query()).toBeNull();
+    await expect.element(questionIn("Which snacks would you like?")).not.toBeInTheDocument();
+    await expect.element(buttonIn(window, "session.request.previous")).not.toBeInTheDocument();
+    await expect.element(buttonIn(window, "session.request.sendAnswers")).not.toBeInTheDocument();
     const next = buttonIn(window, "session.request.next");
     const marked = () => all("[data-slot=choice][data-invalid]").length;
     await next.click();
@@ -624,7 +626,7 @@ describe("questions and plan approvals in the session view", () => {
       .toBeVisible();
     await expect.element(card.getByRole("heading", { name: "Steps" })).toBeVisible();
     await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
-    expect(card.element().textContent).not.toContain("## Steps");
+    await expect.element(card).not.toHaveTextContent("## Steps");
 
     await buttonIn(window, "session.request.approve").click();
 

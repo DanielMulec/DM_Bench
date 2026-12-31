@@ -67,7 +67,7 @@ describe("the Message Scroller", () => {
   it("opens at its end, shows the button that leads back once scrolled well away, and the button puts the list at its end and hands it the focus", async () => {
     const container = draw(30);
     await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
-    expect(jumpIn().query()).toBeNull();
+    await expect.element(jumpIn()).not.toBeInTheDocument();
 
     scrollTo(container, 0);
 
@@ -84,7 +84,7 @@ describe("the Message Scroller", () => {
     const list = listIn(container);
     scrollTo(container, (list?.scrollTop ?? 0) - 40);
     const reading = list?.scrollTop;
-    expect(jumpIn().query()).toBeNull();
+    await expect.element(jumpIn()).not.toBeInTheDocument();
 
     render(40);
 
@@ -103,7 +103,7 @@ describe("the Message Scroller", () => {
     await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
     render(36, 1);
     await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
-    expect(jumpIn().query()).toBeNull();
+    await expect.element(jumpIn()).not.toBeInTheDocument();
   });
 
   it("puts the list at its end when asked to as the list grows shorter, as when a card takes the place below it, and follows the end while it shrinks further", async () => {
@@ -119,6 +119,6 @@ describe("the Message Scroller", () => {
     render(30, 1, 80);
     await expect.poll(() => listIn(container)?.clientHeight).toBe(80);
     await expect.poll(() => fromTheEnd(container)).toBeLessThan(2);
-    expect(jumpIn().query()).toBeNull();
+    await expect.element(jumpIn()).not.toBeInTheDocument();
   });
 });

@@ -33,8 +33,8 @@ describe("the answer's text", () => {
     );
 
     await expect.element(page.getByRole("heading", { level: 1, name: "Teas" })).toBeVisible();
-    expect(page.getByRole("listitem").all()).toHaveLength(2);
-    expect(page.getByRole("row").all()).toHaveLength(2);
+    await expect.element(page.getByRole("listitem")).toHaveLength(2);
+    await expect.element(page.getByRole("row")).toHaveLength(2);
     await expect.element(page.getByRole("cell", { name: "Japan" })).toBeVisible();
     const link = page.getByRole("link", { name: "Example" });
     await expect.element(link).toHaveAttribute("href", "https://example.com");

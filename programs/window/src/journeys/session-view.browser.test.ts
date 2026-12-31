@@ -133,9 +133,9 @@ describe("the session view", () => {
     expect(shownSteps.length).toBeGreaterThanOrEqual(3);
     const region = window.getByRole("region", { name: text("session.items") });
     await expect.element(answerIn(window)).toBeVisible();
-    expect(region.getByRole("listitem").all()).toHaveLength(4);
+    await expect.element(region.getByRole("listitem")).toHaveLength(4);
     await expect.element(region.getByRole("table")).toBeVisible();
-    expect(region.getByRole("row").all()).toHaveLength(3);
+    await expect.element(region.getByRole("row")).toHaveLength(3);
     await expect
       .element(region.getByRole("link", { name: "Example Domain" }))
       .toHaveAttribute("href", "https://example.com");
@@ -162,7 +162,9 @@ describe("the session view", () => {
 
     await expect.element(answerIn(window)).toBeVisible();
     const region = window.getByRole("region", { name: text("session.items") });
-    expect(region.getByRole("link", { name: "Example Domain" }).query()).toBeNull();
+    await expect
+      .element(region.getByRole("link", { name: "Example Domain" }))
+      .not.toBeInTheDocument();
     const finished = await playUntil(turnEnded);
     await expect.element(region.getByRole("link", { name: "Example Domain" })).toBeVisible();
     expect(items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
@@ -290,7 +292,7 @@ describe("the session view", () => {
     await expect.element(answerIn(again.window)).toBeVisible();
     await messageBoxIn(again.window).fill("And now?");
     await expect.element(sendButtonIn(again.window)).toBeEnabled();
-    expect(stopButtonIn(again.window).query()).toBeNull();
+    await expect.element(stopButtonIn(again.window)).not.toBeInTheDocument();
   });
 
   it("shows a cut Turn as cut off, and after it the line of DM Bench's asking where the Turn that goes on begins, in no bubble, with the queue still paused", async () => {
@@ -345,11 +347,11 @@ describe("the session view", () => {
   it("shows Stop beside Send while a Turn runs; Stop ends the Turn, which says the user stopped it with its answer so far, and the next message goes on", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: stoppedTurn });
     const [task = "", next = ""] = await commands.recordedMessages(stoppedTurn);
-    expect(stopButtonIn(window).query()).toBeNull();
+    await expect.element(stopButtonIn(window)).not.toBeInTheDocument();
     await sendIn(window, task);
 
     await expect.element(stopButtonIn(window)).toBeVisible();
-    expect(sendButtonIn(window).query()).toBeNull();
+    await expect.element(sendButtonIn(window)).not.toBeInTheDocument();
     await messageBoxIn(window).fill(next);
     const buttonNamed = (name: string) =>
       all("button").find((button) => button.getAttribute("aria-label") === name);
@@ -484,7 +486,7 @@ describe("the work of a Turn in the session view", () => {
     await expect
       .element(turnIn(window).getByText(/^Step 1 failed: the Write call was refused/u))
       .toBeVisible();
-    expect(workingLineIn(window).query()).toBeNull();
+    await expect.element(workingLineIn(window)).not.toBeInTheDocument();
 
     await line.click();
 
@@ -642,7 +644,7 @@ describe("the answer in the session view", () => {
     await playUntil(turnEnded);
     // The answer, one number a line, is taller than the list.
     await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(300);
-    expect(latest.query()).toBeNull();
+    await expect.element(latest).not.toBeInTheDocument();
 
     scrollTo(0);
 
@@ -678,7 +680,7 @@ describe("the answer in the session view", () => {
     expect(again.items().map((item) => item.id)).toEqual(finished.items.map((item) => item.id));
     const saved = await savedSession(restarted, session);
     expect(saved?.items.map((item) => item.content._tag)).toContain("OtherKind");
-    expect(again.window.getByRole("alert").query()).toBeNull();
+    await expect.element(again.window.getByRole("alert")).not.toBeInTheDocument();
   });
 });
 
@@ -716,7 +718,9 @@ describe("the notices of a Turn that a known reason stopped", () => {
           ],
         },
       ]);
-    expect(regionIn(window).getByText(text("session.turn.failedWithoutWords")).query()).toBeNull();
+    await expect
+      .element(regionIn(window).getByText(text("session.turn.failedWithoutWords")))
+      .not.toBeInTheDocument();
     const shown = noticesIn(all);
     const hostId = await hostIdOf(host);
     await commands.stopHost(host.url);
@@ -829,8 +833,8 @@ describe("the Permission Mode and Plan in the message box", () => {
 
     // What the Session is set to has arrived, with nothing declared.
     await expect.poll(() => all("[data-session-settings]").length).toBe(1);
-    expect(permissionModeIn(window).query()).toBeNull();
-    expect(planSwitchIn(window).query()).toBeNull();
+    await expect.element(permissionModeIn(window)).not.toBeInTheDocument();
+    await expect.element(planSwitchIn(window)).not.toBeInTheDocument();
   });
 
   it("saves a pick with its Session, for that Session only, and shows it after a reload and after the Host was stopped and started again", async () => {
@@ -979,8 +983,8 @@ describe("the Model and the thinking level in the message box", () => {
     await pickFolderIn(window);
     // The Session opened without waiting for the Harness's answer.
     await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
-    expect(modelIn(window).query()).toBeNull();
-    expect(thinkingLevelIn(window).query()).toBeNull();
+    await expect.element(modelIn(window)).not.toBeInTheDocument();
+    await expect.element(thinkingLevelIn(window)).not.toBeInTheDocument();
 
     const told = await untilDeclared(host, sessionIdIn(address()));
 
@@ -1122,7 +1126,7 @@ describe("the Model and the thinking level in the message box", () => {
     expect(saved.turns[0]?.end?.stopReason?._tag).toBe("HarnessMissing");
     await expect.poll(() => noticesIn(all).map(({ stop }) => stop)).toEqual(["HarnessMissing"]);
     expect(all("[data-session-settings]")).toHaveLength(1);
-    expect(modelIn(window).query()).toBeNull();
-    expect(thinkingLevelIn(window).query()).toBeNull();
+    await expect.element(modelIn(window)).not.toBeInTheDocument();
+    await expect.element(thinkingLevelIn(window)).not.toBeInTheDocument();
   });
 });

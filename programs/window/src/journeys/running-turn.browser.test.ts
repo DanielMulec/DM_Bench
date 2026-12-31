@@ -237,7 +237,7 @@ describe("a message sent into a running Turn", () => {
 
     await expect.element(messageBoxIn(window)).toHaveValue("one more");
     await afterTwoFrames(view());
-    expect(window.getByRole("alert").query()).toBeNull();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     const saved = await savedSession(host, sessionId());
     expect(userMessagesIn(saved)).toHaveLength(1);
     expect(saved?.turns[0]?.end).toBeNull();
@@ -271,7 +271,9 @@ describe("a message sent into a running Turn", () => {
     letThrough();
     await expect.element(requestCardIn(window)).toBeVisible();
     await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "one more" }]);
-    expect(regionIn(window).getByText("one more", { exact: true }).query()).toBeNull();
+    await expect
+      .element(regionIn(window).getByText("one more", { exact: true }))
+      .not.toBeInTheDocument();
     await askHost(host, (client) =>
       client.AnswerRequest({
         sessionId: sessionId(),
@@ -692,7 +694,7 @@ describe("the commands DM Bench holds back", () => {
     await messageBoxIn(withoutOwn.window).fill("/new");
     // Not /init, whose description holds "new".
     await expect.poll(namesWithout).toEqual(["/new-feature"]);
-    expect(heldBackNoticeIn(withoutOwn.window, "new").query()).not.toBeNull();
+    await expect.element(heldBackNoticeIn(withoutOwn.window, "new")).toBeVisible();
     await expect.poll(() => menuEndsAbove(withoutOwn.all, "[data-held-back]")).toBe(true);
     await messageBoxIn(withoutOwn.window).fill("/reset");
     await expect.element(heldBackNoticeIn(withoutOwn.window, "reset")).toBeVisible();
@@ -712,7 +714,7 @@ describe("the commands DM Bench holds back", () => {
       .toEqual({ listsOwn: true, heldBack: [] });
     await messageBoxIn(withOwn.window).fill("/new");
     await expect.element(sendButtonIn(withOwn.window)).toBeEnabled();
-    expect(heldBackNoticeIn(withOwn.window, "new").query()).toBeNull();
+    await expect.element(heldBackNoticeIn(withOwn.window, "new")).not.toBeInTheDocument();
   });
 
   it("offers no command whose description alone holds the word of /clear, /new or /reset beside their notice, and keeps each in the message box on the arrow keys, Tab and Enter", async () => {

@@ -46,6 +46,7 @@ const switchedOff = (rules: ReadonlyArray<string>): Rules =>
   Object.fromEntries(rules.map((rule) => [rule, "off" as const]));
 
 const testFiles = ["**/*.test.ts", "**/*.test.tsx"];
+const browserTestFiles = ["**/*.browser.test.{ts,tsx}"];
 const testAndSupportFiles = [...testFiles, "**/test-support/**"];
 
 const testFilesOverTheCap = [
@@ -57,6 +58,11 @@ const testFilesOverTheCap = [
   "packages/core/src/owed-work.test.ts",
   "packages/core/src/receipts.test.ts",
   "programs/window/shots/shots.browser.test.ts",
+];
+
+const listsThatOnlyGrow = [
+  "packages/core/src/texts.ts",
+  "packages/core/src/database/migrations.ts",
 ];
 
 export default defineConfig({
@@ -152,7 +158,12 @@ export default defineConfig({
         },
       },
       {
-        files: [...testFilesOverTheCap, "**/vite.config.ts", "scripts/fixtures/**"],
+        files: [
+          ...testFilesOverTheCap,
+          ...listsThatOnlyGrow,
+          "**/vite.config.ts",
+          "scripts/fixtures/**",
+        ],
         rules: switchedOff(["eslint/max-lines"]),
       },
       {
@@ -169,6 +180,16 @@ export default defineConfig({
         // No test waits on real time, as a trial: in the test files and their support files.
         files: testAndSupportFiles,
         rules: { "dm-bench/no-real-time-wait-in-tests": "error" },
+      },
+      {
+        // A journey waits for every state it checks.
+        files: browserTestFiles,
+        rules: { "dm-bench/no-unpolled-page-read": "error" },
+      },
+      {
+        // The same rule of Vitest's plugin misses the testers of @effect/vitest.
+        files: testFiles,
+        rules: { "dm-bench/no-identical-title": "error" },
       },
       {
         // Effect marks its RPC, socket, HTTP, SQL, file system, Node runtime and atom modules

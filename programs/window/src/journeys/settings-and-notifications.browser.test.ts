@@ -224,7 +224,9 @@ describe("the marks finished and unread and failed", () => {
     );
 
     await expect.element(markOfProject(window, "site", "frame.mark.working")).toBeVisible();
-    expect(markOfProject(window, "site", "frame.mark.failed").query()).toBeNull();
+    await expect
+      .element(markOfProject(window, "site", "frame.mark.failed"))
+      .not.toBeInTheDocument();
     expect(marksOf(all)).toEqual({
       [inSite]: ["working", text("frame.mark.working"), text("frame.mark.working")],
     });

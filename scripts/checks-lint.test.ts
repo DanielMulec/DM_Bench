@@ -41,6 +41,36 @@ const childFile = (name: string) => `scripts/child-${name}.test.ts`;
 const childRun = (options: string) =>
   `import { execFileSync } from "node:child_process";\nexecFileSync("true", []${options});\n`;
 
+const journeyFile = (name: string) => `programs/window/src/journeys/read-${name}.browser.test.ts`;
+
+const componentTestFile = (name: string) => `packages/ui/src/read-${name}.browser.test.tsx`;
+
+const titledFile = (name: string) => `packages/core/src/titled-${name}.test.ts`;
+
+const pageReadBy = (check: string) =>
+  [
+    'import { expect, it } from "vite-plus/test";',
+    'import { page } from "vite-plus/test/browser";',
+    'it("reads", async () => {',
+    '  const alert = page.getByRole("alert");',
+    "  await expect.element(alert).toBeVisible();",
+    `  ${check}`,
+    "});",
+    "",
+  ].join("\n");
+
+const groupOfTests = (titles: ReadonlyArray<string>) =>
+  [
+    'import { assert, describe, it } from "@effect/vitest";',
+    'import { Effect } from "effect";',
+    'describe("a group", () => {',
+    ...titles.map(
+      (name) => `  it.effect("${name}", () => Effect.sync(() => assert.isTrue(true)));`,
+    ),
+    "});",
+    "",
+  ].join("\n");
+
 const effectFile = (name: string) => `modules/session-view/src/window/effect-${name}.tsx`;
 
 const colourFile = (name: string) => `modules/session-view/src/window/colour-${name}.tsx`;
@@ -360,6 +390,37 @@ describe("the lint", { timeout: 60_000 }, () => {
     expect(status, output).toBe(0);
   });
 
+  it("fails a plain expect on a page read in a browser test, and passes the ones that wait and a reasoned read", () => {
+    const fails = {
+      query: pageReadBy("expect(alert.query()).toBeNull();"),
+      all: pageReadBy("expect(alert.all()).toHaveLength(1);"),
+    };
+    const passes = {
+      element: pageReadBy("await expect.element(alert).not.toBeInTheDocument();"),
+      poll: pageReadBy("await expect.poll(() => alert.query()).toBeNull();"),
+      reasoned: pageReadBy(
+        "// oxlint-disable-next-line dm-bench/no-unpolled-page-read -- the planted single read\n  expect(alert.query()).toBeNull();",
+      ),
+    };
+
+    const { output } = lintPlanted({
+      ...plantedCases(journeyFile, { ...fails, ...passes }),
+      ...plantedCases(componentTestFile, { ...fails, ...passes }),
+    });
+
+    expectRule(output, "no-unpolled-page-read", journeyFile, { fails, passes });
+    expectRule(output, "no-unpolled-page-read", componentTestFile, { fails, passes });
+  });
+
+  it("fails two tests of one group under one title, also those of @effect/vitest", () => {
+    const fails = { alike: groupOfTests(["holds", "holds"]) };
+    const passes = { apart: groupOfTests(["holds", "lets go"]) };
+
+    const { output } = lintPlanted(plantedCases(titledFile, { ...fails, ...passes }));
+
+    expectRule(output, "no-identical-title", titledFile, { fails, passes });
+  });
+
   it("fails a function atom that does not say whether its calls may overlap, and passes one that does", () => {
     const declared = [
       "type Fn = (...args: ReadonlyArray<unknown>) => unknown;",
@@ -415,6 +476,21 @@ describe("the lint", { timeout: 60_000 }, () => {
     expect(reportsOn(output, files.long)).toContain("max-lines");
     expect(reportsOn(output, files.longTest)).not.toContain("max-lines");
     expect(reportsOn(output, files.padded)).not.toContain("max-lines");
+  });
+
+  it("passes the lists that only grow at any length, and fails a file of logic beside them", () => {
+    const lists = ["packages/core/src/texts.ts", "packages/core/src/database/migrations.ts"];
+    const logic = "packages/core/src/session-records.ts";
+    const long = `${numberedExports(401).join("\n")}\n`;
+
+    const { output } = lintPlanted(
+      Object.fromEntries([...lists, logic].map((file) => [file, long])),
+    );
+
+    for (const list of lists) {
+      expect(reportsOn(output, list), list).not.toContain("max-lines");
+    }
+    expect(reportsOn(output, logic)).toContain("max-lines");
   });
 
   it("fails a test and a test's support file over 1500 lines of code, and passes blank and comment lines", () => {

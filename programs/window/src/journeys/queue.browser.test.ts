@@ -166,7 +166,9 @@ describe("the queue above the message box", () => {
     await expect
       .element(queueIn(window).getByRole("button", { name: text("session.queue.queued") }))
       .toHaveAttribute("aria-expanded", "true");
-    expect(regionIn(window).getByText(second, { exact: true }).query()).toBeNull();
+    await expect
+      .element(regionIn(window).getByText(second, { exact: true }))
+      .not.toBeInTheDocument();
     expect(userMessagesIn(await savedSession(host, sessionId()))).toHaveLength(1);
     const next = await playUntil((saved) => saved.turns.length === 2);
     await expect.element(queueIn(window)).not.toBeInTheDocument();
@@ -227,7 +229,9 @@ describe("the queue above the message box", () => {
     await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "saving", line: "Next." }]);
     await expect.element(queueIn(window).getByText(text("session.queue.saving"))).toBeVisible();
     await expect.element(messageBoxIn(window)).toHaveValue("");
-    expect(regionIn(window).getByText("Next.", { exact: true }).query()).toBeNull();
+    await expect
+      .element(regionIn(window).getByText("Next.", { exact: true }))
+      .not.toBeInTheDocument();
     letThrough();
     await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Next." }]);
   });
@@ -1010,9 +1014,9 @@ describe("Resume and Clear all whose connection is lost", () => {
       shell.socket?.close();
     });
 
-    await passTheWait(() => {
-      expect(wholeQueueIn(window, "resume").element()).toBeDisabled();
-      expect(wholeQueueIn(window, "clearAll").element()).toBeDisabled();
+    await passTheWait(async () => {
+      await expect.element(wholeQueueIn(window, "resume")).toBeDisabled();
+      await expect.element(wholeQueueIn(window, "clearAll")).toBeDisabled();
     });
 
     await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
@@ -1222,10 +1226,9 @@ describe("Send now whose connection is lost", () => {
       shell.socket?.close();
     });
     await passTheWait(() =>
-      expect(rowControlIn(window, "/compact", "sendNow").element()).toHaveAttribute(
-        "aria-disabled",
-        "true",
-      ),
+      expect
+        .element(rowControlIn(window, "/compact", "sendNow"))
+        .toHaveAttribute("aria-disabled", "true"),
     );
     await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeEnabled();
     shell.held = "Exit";

@@ -75,7 +75,7 @@ import {
 } from "../../test-support/window-page.ts";
 
 /** Passes that wait while a request that went out is still to go out again, and a minute more. */
-const passTheWaitUnconnected = async (whileItLasts?: () => void) => {
+const passTheWaitUnconnected = async (whileItLasts?: () => Promise<void> | void) => {
   await passTheWait(whileItLasts);
   await expect.poll(() => shell.longTimers.size).toBe(0);
   await passTime(60_000);
@@ -220,8 +220,8 @@ describe("a message on its way to the Host", () => {
     await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(1);
     await messageBoxIn(window).fill("Typed since");
 
-    await passTheWait(() => {
-      expect(window.getByRole("alert").query()).toBeNull();
+    await passTheWait(async () => {
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
       expect(thumbnailsIn(view())).toEqual([]);
     });
 
@@ -519,7 +519,9 @@ describe("a message on its way to the queue", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
-    expect(regionIn(window).getByText("Next.", { exact: true }).query()).toBeNull();
+    await expect
+      .element(regionIn(window).getByText("Next.", { exact: true }))
+      .not.toBeInTheDocument();
   };
 
   const expectOneRowAsTheHostsWordComes = async (

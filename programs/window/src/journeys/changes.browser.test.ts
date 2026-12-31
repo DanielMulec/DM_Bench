@@ -154,7 +154,7 @@ describe("the card of the files a Turn changed", () => {
     await reload();
 
     await expect.element(answerIn(window)).toBeVisible();
-    expect(changesCardIn(window, /files? changed/u).query()).toBeNull();
+    await expect.element(changesCardIn(window, /files? changed/u)).not.toBeInTheDocument();
   });
 });
 
