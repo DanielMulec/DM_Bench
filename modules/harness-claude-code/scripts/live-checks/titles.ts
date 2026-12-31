@@ -10,7 +10,8 @@ import { claudeCodesOwnFolder } from "../claude-folder.ts";
 import { cheapestModel } from "../journey.ts";
 import { heldOf } from "../held.ts";
 import { titlesOf } from "../journey-steps.ts";
-import { claudeProcesses, isClaudeCodeItself } from "../processes.ts";
+import { claudeProcesses, isClaudeCodeItself, isSameProcess } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import type { BetweenTurns, JourneyResult } from "../journey-types.ts";
 import { textOf } from "./check.ts";
 import type { Check } from "./check.ts";
@@ -56,9 +57,9 @@ const awaitListed = (conversationId: string, folder: string, name: string | unde
 export interface ListedNames {
   made?: string | undefined;
   afterMade?: string | undefined;
-  runningAfterMade?: ReadonlyArray<string>;
+  runningAfterMade?: ReadonlyArray<ProcessIdentity>;
   afterRename?: string | undefined;
-  runningAfterRename?: ReadonlyArray<string>;
+  runningAfterRename?: ReadonlyArray<ProcessIdentity>;
 }
 
 const claudeCodeRunning = () => claudeProcesses().filter(isClaudeCodeItself);
@@ -202,7 +203,7 @@ export const conversationNameChecks = (
       "after the rename in DM Bench, with that process still running, Claude Code lists the conversation under the new name",
       listed.afterRename === renamedTo &&
         runningProcess !== undefined &&
-        (listed.runningAfterRename ?? []).includes(runningProcess),
+        (listed.runningAfterRename ?? []).some((each) => isSameProcess(each, runningProcess)),
     ],
     [
       "DM Bench handed each name once to the running query, the made title, then the new name, and wrote none into the conversation's file",

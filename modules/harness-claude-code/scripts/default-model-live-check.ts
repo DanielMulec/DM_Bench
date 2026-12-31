@@ -18,14 +18,15 @@ import { awaitStartUp } from "./journey-steps.ts";
 import { tellWhatToRemove, watchPlans } from "./journey.ts";
 import type { Check } from "./live-checks/check.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
-import { awaitGone, claudeProcesses, pidOf, turnProcesses } from "./processes.ts";
+import { awaitGone, claudeProcesses, described, turnProcesses } from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 
 interface Seen {
   readonly what: string;
   /** The Models Claude Code names in the Turn's usage. */
   readonly models: ReadonlyArray<string>;
-  /** Claude Code itself once the Turn had ended, each as `claudeProcesses` describes it. */
-  readonly processes: ReadonlyArray<string>;
+  /** Claude Code itself once the Turn had ended. */
+  readonly processes: ReadonlyArray<ProcessIdentity>;
 }
 
 const turnLimit = Duration.minutes(3);
@@ -140,17 +141,14 @@ const journey = Effect.fn("defaultModelJourney")(function* () {
   return { seen, other, goneAfterTheFirstHost, leftAfterStop };
 }, Effect.provide(NodeFileSystem.layer));
 
-const pidsOf = (processes: ReadonlyArray<string>) =>
-  processes.flatMap((entry) => pidOf(entry) ?? []);
-
 const pid = (turn: Seen | undefined) => {
-  const pids = pidsOf(turn?.processes ?? []);
-  return pids.length === 1 ? pids[0] : undefined;
+  const [only, ...others] = turn?.processes ?? [];
+  return others.length === 0 ? only?.pid : undefined;
 };
 
 const startedOnDefault = (turn: Seen | undefined) =>
   (turn?.processes ?? []).some(
-    (entry) => entry.includes("--resume") && /--model[= ]default(\s|$)/u.test(entry),
+    ({ command }) => command.includes("--resume") && /--model[= ]default(\s|$)/u.test(command),
   );
 
 const checksOf = ({
@@ -225,7 +223,7 @@ const program = Effect.gen(function* () {
     yield* Console.log(`  ${turn.what}: ${JSON.stringify(turn)}`);
   }
   for (const left of result.leftAfterStop) {
-    yield* Console.log(`  Left: ${left}`);
+    yield* Console.log(`  Left: ${described(left)}`);
   }
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   yield* passedOrFailed(checks);

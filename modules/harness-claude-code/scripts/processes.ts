@@ -1,23 +1,66 @@
 import { Clock, Console, Duration, Effect } from "effect";
 import { execFileSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 
-interface ProcessRow {
-  readonly pid: string;
-  readonly ppid: string;
+/**
+ * A process as `ps` listed it. Its id and start time tell it from a later process of that id, also
+ * once it runs another command; the command only tells a reader what it was.
+ */
+export interface ProcessIdentity {
+  readonly pid: number;
+  readonly startedAt: string;
   readonly command: string;
 }
 
-const processes = (): ReadonlyArray<ProcessRow> =>
-  execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8", timeout: 10_000 })
-    .split("\n")
-    .flatMap((line) => {
-      const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
-      return match?.[1] === undefined || match[2] === undefined
-        ? []
-        : [{ pid: match[1], ppid: match[2], command: match[3] ?? "" }];
-    });
+interface ProcessRow extends ProcessIdentity {
+  readonly ppid: number;
+}
 
-const withDescendants = (rows: ReadonlyArray<ProcessRow>, roots: ReadonlySet<string>) => {
+const rowPattern =
+  /^\s*([1-9]\d*)\s+(\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})(?:\s+(.*))?$/u;
+
+const rowsOf = (line: string): ReadonlyArray<ProcessRow> => {
+  const [, pid, ppid, state, startedAt, command = ""] = rowPattern.exec(line) ?? [];
+  if (pid === undefined || ppid === undefined || state === undefined || startedAt === undefined) {
+    throw new Error(`ps printed a line that is no process: ${line}`);
+  }
+  const hasEnded = state.startsWith("Z");
+  return hasEnded
+    ? []
+    : [
+        {
+          pid: Number(pid),
+          ppid: Number(ppid),
+          startedAt: startedAt.replaceAll(/\s+/gu, " "),
+          command: command.trim(),
+        },
+      ];
+};
+
+const processes = (): ReadonlyArray<ProcessRow> =>
+  execFileSync("ps", ["-A", "-o", "pid=,ppid=,stat=,lstart=,command="], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 10_000,
+  })
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .flatMap(rowsOf);
+
+const keyOf = ({ pid, startedAt }: ProcessIdentity): string => `${pid} ${startedAt}`;
+
+export const isSameProcess = (one: ProcessIdentity, other: ProcessIdentity): boolean =>
+  keyOf(one) === keyOf(other);
+
+/** Each process once, as it was seen first. */
+export const eachOnce = (seen: ReadonlyArray<ProcessIdentity>): ReadonlyArray<ProcessIdentity> =>
+  seen.filter((each, at) => seen.findIndex((other) => isSameProcess(other, each)) === at);
+
+/** The process as a report names it. */
+export const described = ({ command, pid }: ProcessIdentity): string => `${pid} ${command}`;
+
+const withDescendants = (rows: ReadonlyArray<ProcessRow>, roots: ReadonlySet<number>) => {
   const below = new Set(roots);
   let grown = true;
   while (grown) {
@@ -32,60 +75,56 @@ const withDescendants = (rows: ReadonlyArray<ProcessRow>, roots: ReadonlySet<str
   return rows.filter((row) => below.has(row.pid));
 };
 
-const described = (row: ProcessRow) => `${row.pid} ${row.command}`;
+const identityOf = ({ command, pid, startedAt }: ProcessRow): ProcessIdentity => ({
+  pid,
+  startedAt,
+  command,
+});
 
-const runsClaudeCodeItself = (command: string): boolean => /(^|\/)claude(\s|$)/u.test(command);
+/** Whether the process is Claude Code itself. */
+export const isClaudeCodeItself = ({ command }: ProcessIdentity): boolean =>
+  /(^|\/)claude(\s|$)/u.test(command);
 
 /** The `claude` processes that descend from this process, with every process they started. */
-export const claudeProcesses = (): ReadonlyArray<string> => {
+export const claudeProcesses = (): ReadonlyArray<ProcessIdentity> => {
   const rows = processes();
-  const ours = withDescendants(rows, new Set([String(process.pid)]));
-  const claude = ours.filter((row) => runsClaudeCodeItself(row.command));
-  return withDescendants(rows, new Set(claude.map((row) => row.pid))).map(described);
+  const ours = withDescendants(rows, new Set([process.pid]));
+  const claude = ours.filter(isClaudeCodeItself);
+  return withDescendants(rows, new Set(claude.map((row) => row.pid))).map(identityOf);
 };
 
-/** The processes that descend from the one with that id, as `claudeProcesses` describes them. */
-export const processesBelow = (pid: number): ReadonlyArray<string> => {
-  const root = String(pid);
-  return withDescendants(processes(), new Set([root]))
+const processesBelow = (root: number): ReadonlyArray<ProcessIdentity> =>
+  withDescendants(processes(), new Set([root]))
     .filter((row) => row.pid !== root)
-    .map(described);
-};
-
-/** Whether a process, as `claudeProcesses` describes it, is Claude Code itself. */
-export const isClaudeCodeItself = (entry: string): boolean =>
-  runsClaudeCodeItself(entry.replace(/^\d+ /u, ""));
-
-/** The id of a process as `claudeProcesses` describes it, when it is a positive integer. */
-export const pidOf = (entry: string): number | undefined => {
-  const pid = Number(/^\d+/u.exec(entry)?.[0] ?? Number.NaN);
-  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-};
+    .map(identityOf);
 
 // A Turn's query starts Claude Code with `--permission-mode=`; DM Bench's title call starts it
 // with none (#93, `src/title-call.ts`).
-const startedForATurn = (entry: string): boolean =>
-  isClaudeCodeItself(entry) && entry.includes(" --permission-mode=");
+const startedForATurn = (seen: ProcessIdentity): boolean =>
+  isClaudeCodeItself(seen) && seen.command.includes(" --permission-mode=");
 
 /** The Claude Code processes running now that a Turn's query started. */
-export const turnProcesses = (): ReadonlyArray<string> => claudeProcesses().filter(startedForATurn);
+export const turnProcesses = (): ReadonlyArray<ProcessIdentity> =>
+  claudeProcesses().filter(startedForATurn);
 
-const turnIdsOf = (entries: ReadonlyArray<string>) =>
-  entries.filter(startedForATurn).flatMap((entry) => pidOf(entry) ?? []);
+const turnIdsOf = (seen: ReadonlyArray<ProcessIdentity>) =>
+  seen.flatMap((each) => (startedForATurn(each) ? [each.pid] : []));
 
 /**
  * The ids of the Turn processes seen after a first Turn, and of those among the processes seen
  * while a second Turn's answer streamed.
  */
 export const turnProcessIds = (
-  afterTheFirst: ReadonlyArray<string>,
-  duringTheSecond: ReadonlyArray<string>,
+  afterTheFirst: ReadonlyArray<ProcessIdentity>,
+  duringTheSecond: ReadonlyArray<ProcessIdentity>,
 ) => ({ first: turnIdsOf(afterTheFirst), second: turnIdsOf(duringTheSecond) });
 
-/** Of the processes given as `claudeProcesses` described them, those that still run. */
-export const stillRunning = (seen: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const now = new Set(processes().map(described));
-  return seen.filter((entry) => now.has(entry));
+/** Of the processes, those that still run, whatever command they run now. */
+export const stillRunning = (
+  seen: ReadonlyArray<ProcessIdentity>,
+): ReadonlyArray<ProcessIdentity> => {
+  const now = new Set(processes().map(keyOf));
+  return seen.filter((each) => now.has(keyOf(each)));
 };
 
 const processesEndWithin = Duration.seconds(15);
@@ -95,7 +134,7 @@ export const goneLookedForEvery = Duration.millis(200);
 
 /** Waits until none of the processes is left, or the time is up; those still left. */
 export const awaitGone = Effect.fnUntraced(function* (
-  seen: ReadonlyArray<string>,
+  seen: ReadonlyArray<ProcessIdentity>,
   within: Duration.Duration = processesEndWithin,
 ) {
   const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
@@ -105,34 +144,56 @@ export const awaitGone = Effect.fnUntraced(function* (
   return stillRunning(seen);
 });
 
-const killIfThere = (pid: number) => {
+const killIfStillThere = (seen: ProcessIdentity): boolean => {
+  if (stillRunning([seen]).length === 0) {
+    return false;
+  }
   try {
-    process.kill(pid, "SIGKILL");
+    process.kill(seen.pid, "SIGKILL");
+    return true;
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
       throw error;
     }
+    return false;
   }
 };
 
 /**
- * Waits as `awaitGone` does, then kills those of the processes still left, each by the id it was seen
- * with and only while that id is still the process seen; those that had to be killed.
+ * Waits as `awaitGone` does, then kills those of the processes still left, each looked for once more
+ * right before; all that were left, also one that ended by itself before it could be killed.
  */
 export const endThoseLeft = Effect.fnUntraced(function* (
-  seen: ReadonlyArray<string>,
+  seen: ReadonlyArray<ProcessIdentity>,
   within: Duration.Duration = processesEndWithin,
 ) {
   const left = yield* awaitGone(seen, within);
-  for (const entry of stillRunning(left)) {
-    const pid = pidOf(entry);
-    if (pid !== undefined) {
-      yield* Console.log(`Outlived what started it, and is killed: ${entry}`);
-      killIfThere(pid);
-    }
+  for (const each of left) {
+    const killed = yield* Effect.sync(() => killIfStillThere(each));
+    yield* Console.log(
+      `Outlived what started it, and ${killed ? "was killed" : "was gone before it could be"}: ${described(each)}`,
+    );
   }
-  for (const entry of yield* awaitGone(left)) {
-    yield* Console.log(`Could not be killed: ${entry}`);
+  for (const each of yield* awaitGone(left)) {
+    yield* Console.log(`Could not be killed: ${described(each)}`);
   }
   return left;
 });
+
+/**
+ * What a child process starts, gathered by each `look`, which gives those below it now: a process
+ * whose parent ended is below it no more. A look at a child that ended finds none, as its id may be
+ * another's. `endThoseLeft` is for all that any look saw.
+ */
+export const startedBy = (child: Pick<ChildProcess, "exitCode" | "pid" | "signalCode">) => {
+  let seen: ReadonlyArray<ProcessIdentity> = [];
+  return {
+    look: (): ReadonlyArray<ProcessIdentity> => {
+      const runs = child.exitCode === null && child.signalCode === null;
+      const below = runs && child.pid !== undefined ? processesBelow(child.pid) : [];
+      seen = eachOnce([...seen, ...below]);
+      return below;
+    },
+    endThoseLeft: (within?: Duration.Duration) => Effect.suspend(() => endThoseLeft(seen, within)),
+  };
+};

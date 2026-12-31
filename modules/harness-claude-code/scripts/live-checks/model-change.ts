@@ -9,6 +9,7 @@ import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcesses } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import { streamChecks, structuredCallsOf, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -76,7 +77,7 @@ export interface ModelChangeRun {
   readonly entries: ReadonlyArray<Entry>;
   readonly answered: ReadonlyArray<Answered>;
   /** The Turns' Claude Code processes running once the first Turn had ended. */
-  readonly afterTheFirst: ReadonlyArray<string>;
+  readonly afterTheFirst: ReadonlyArray<ProcessIdentity>;
 }
 
 /**
@@ -89,7 +90,7 @@ export const liveModelChange = Effect.fnUntraced(function* (
 ) {
   const entries: Array<Entry> = [];
   const answered: Array<Answered> = [];
-  const afterTheFirst: Array<string> = [];
+  const afterTheFirst: Array<ProcessIdentity> = [];
   const result = yield* liveJourney(
     recordingThrough(answering(sdk, entries, answered), entries),
     twoTurns,

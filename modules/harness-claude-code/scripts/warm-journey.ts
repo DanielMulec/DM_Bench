@@ -15,7 +15,8 @@ import { heldOf } from "./held.ts";
 import { cheapPicks } from "./journey.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { codeWord } from "./live-checks/turns.ts";
-import { awaitGone, claudeProcesses, isClaudeCodeItself, pidOf } from "./processes.ts";
+import { awaitGone, claudeProcesses, eachOnce, isClaudeCodeItself } from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 
 const warmMessages = [
   `Remember the code word ${codeWord}. Reply with the single word ok.`,
@@ -24,21 +25,21 @@ const warmMessages = [
   "What was the code word I asked you to remember? Reply with that word only.",
 ] as const;
 
-/** What the journey saw of Claude Code's processes, each as `claudeProcesses` describes it. */
+/** What the journey saw of Claude Code's processes. */
 export interface WarmResult {
   readonly updates: ReadonlyArray<SessionUpdate>;
   /** Claude Code itself, once each Turn had ended, by the Turn's place. */
-  readonly processesAfterEachTurn: ReadonlyArray<ReadonlyArray<string>>;
+  readonly processesAfterEachTurn: ReadonlyArray<ReadonlyArray<ProcessIdentity>>;
   /** Claude Code itself after the idle time, before the third message. */
-  readonly afterTheIdleTime: ReadonlyArray<string>;
+  readonly afterTheIdleTime: ReadonlyArray<ProcessIdentity>;
   /** The process the journey ended by its id, with every process it had started. */
-  readonly runningBeforeTheKill: ReadonlyArray<string>;
+  readonly runningBeforeTheKill: ReadonlyArray<ProcessIdentity>;
   /** Of those, the ones that still ran a while after the end. */
-  readonly leftAfterTheKill: ReadonlyArray<string>;
+  readonly leftAfterTheKill: ReadonlyArray<ProcessIdentity>;
   /** Every `claude` process and those they started, as the Host stopped. */
-  readonly runningBeforeStop: ReadonlyArray<string>;
+  readonly runningBeforeStop: ReadonlyArray<ProcessIdentity>;
   /** Of those, the ones still running after the Host stopped, and any other `claude` below it. */
-  readonly leftAfterStop: ReadonlyArray<string>;
+  readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
 }
 
 const claudeItself = () => claudeProcesses().filter(isClaudeCodeItself);
@@ -105,7 +106,7 @@ export const liveWarmJourney = Effect.fn("liveWarmJourney")(function* (
       const afterTheIdleTime = claudeItself();
       const afterThird = yield* turn(third);
       const [only, ...others] = afterThird;
-      const pid = only === undefined || others.length > 0 ? undefined : pidOf(only);
+      const pid = only === undefined || others.length > 0 ? undefined : only.pid;
       const runningBeforeTheKill = pid === undefined ? [] : claudeProcesses();
       if (pid !== undefined) {
         process.kill(pid, "SIGTERM");
@@ -123,5 +124,5 @@ export const liveWarmJourney = Effect.fn("liveWarmJourney")(function* (
     }),
   );
   const leftAfterStop = [...(yield* awaitGone(seen.runningBeforeStop)), ...claudeProcesses()];
-  return { ...seen, leftAfterStop: [...new Set(leftAfterStop)] } satisfies WarmResult;
+  return { ...seen, leftAfterStop: eachOnce(leftAfterStop) } satisfies WarmResult;
 }, Effect.provide(NodeFileSystem.layer));

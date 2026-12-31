@@ -12,17 +12,18 @@ import type { AgentSdk } from "../src/host.ts";
 import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
 import { cheapPicks } from "./journey.ts";
-import { claudeProcesses, isClaudeCodeItself, stillRunning } from "./processes.ts";
+import { claudeProcesses, eachOnce, isClaudeCodeItself, stillRunning } from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 
 export interface SessionsAtOnceResult {
   /** Per Session, each update its stream delivered while the Host ran, the whole Session first. */
   readonly updates: ReadonlyArray<ReadonlyArray<SessionUpdate>>;
   /** The `claude` processes, and those they started, when the most ran at once. */
-  readonly runningTogether: ReadonlyArray<string>;
+  readonly runningTogether: ReadonlyArray<ProcessIdentity>;
   /** How many of those were Claude Code itself. */
   readonly claudeTogether: number;
   /** The `claude` processes left after the Host stopped. */
-  readonly leftAfterStop: ReadonlyArray<string>;
+  readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
 }
 
 const sendInOneOf = Effect.fnUntraced(function* (
@@ -61,8 +62,8 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });
   const workingFolder = yield* throwawayWorkingFolder();
   const access = Redacted.make(randomBytes(24).toString("base64url"));
-  let runningTogether: ReadonlyArray<string> = [];
-  const seenAtAnyLook = new Set<string>();
+  let runningTogether: ReadonlyArray<ProcessIdentity> = [];
+  let seenAtAnyLook: ReadonlyArray<ProcessIdentity> = [];
   const updates = yield* Effect.scoped(
     Effect.gen(function* () {
       const host = yield* startHost({
@@ -81,9 +82,7 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
       const sessionsRunning = new Set<SessionId>();
       const look = Effect.sync(() => {
         const seen = claudeProcesses();
-        for (const entry of seen) {
-          seenAtAnyLook.add(entry);
-        }
+        seenAtAnyLook = eachOnce([...seenAtAnyLook, ...seen]);
         if (
           sessionsRunning.size === sessions.length &&
           seen.filter(isClaudeCodeItself).length > runningTogether.filter(isClaudeCodeItself).length
@@ -112,6 +111,6 @@ export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
     updates,
     runningTogether,
     claudeTogether: runningTogether.filter(isClaudeCodeItself).length,
-    leftAfterStop: [...new Set([...stillRunning([...seenAtAnyLook]), ...claudeProcesses()])],
+    leftAfterStop: eachOnce([...stillRunning(seenAtAnyLook), ...claudeProcesses()]),
   } satisfies SessionsAtOnceResult;
 }, Effect.provide(NodeFileSystem.layer));

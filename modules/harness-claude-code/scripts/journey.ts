@@ -25,7 +25,7 @@ import {
   sendEach,
 } from "./journey-steps.ts";
 import type { JourneyOptions, JourneyResult } from "./journey-types.ts";
-import { claudeProcesses, stillRunning } from "./processes.ts";
+import { claudeProcesses, eachOnce, stillRunning } from "./processes.ts";
 
 /** The cheapest Model. */
 export const cheapestModel = "haiku";
@@ -228,9 +228,7 @@ export const liveJourney = Effect.fn("liveJourney")(function* (
       };
     }),
   );
-  const leftAfterStop = [
-    ...new Set([...stillRunning(sent.runningDuringTurn), ...claudeProcesses()]),
-  ];
+  const leftAfterStop = eachOnce([...stillRunning(sent.runningDuringTurn), ...claudeProcesses()]);
   const afterRestart =
     options.cutLastTurn === "stopHost"
       ? yield* Effect.scoped(

@@ -14,6 +14,7 @@ import {
   twoMessagesHeading,
 } from "./live-checks/hand-overs.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
+import { described } from "./processes.ts";
 
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check of handing messages to Claude Code on ${cheapestModel}…`);
@@ -25,7 +26,7 @@ const program = Effect.gen(function* () {
   ]);
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   for (const left of twoMessages.result.leftAfterStop) {
-    yield* Console.log(`Left after the Host stopped: ${left}`);
+    yield* Console.log(`Left after the Host stopped: ${described(left)}`);
   }
   yield* passedOrFailed(checks);
 });

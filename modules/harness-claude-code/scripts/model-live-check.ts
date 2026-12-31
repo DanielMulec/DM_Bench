@@ -17,6 +17,7 @@ import {
 } from "./live-checks/model-change.ts";
 import type { ModelChangeRun } from "./live-checks/model-change.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
+import { described } from "./processes.ts";
 
 const told = Effect.fnUntraced(function* (run: ModelChangeRun) {
   yield* Console.log(`  After the first Turn: ${JSON.stringify(run.afterTheFirst)}`);
@@ -31,7 +32,7 @@ const told = Effect.fnUntraced(function* (run: ModelChangeRun) {
     `  Models of the second answer: ${JSON.stringify(modelsOfTheSecondAnswer(run.entries))}`,
   );
   for (const left of run.result.leftAfterStop) {
-    yield* Console.log(`  Left: ${left}`);
+    yield* Console.log(`  Left: ${described(left)}`);
   }
 });
 

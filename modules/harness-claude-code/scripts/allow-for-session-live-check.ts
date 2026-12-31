@@ -14,6 +14,7 @@ import {
   liveAllowForSession,
 } from "./live-checks/allow-for-session.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
+import { described } from "./processes.ts";
 
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check of "Allow for this Session" on ${cheapestModel}…`);
@@ -29,7 +30,7 @@ const program = Effect.gen(function* () {
   yield* Console.log(`While the second answered: ${JSON.stringify(run.result.runningDuringTurn)}`);
   yield* Console.log(`In the working folder: ${JSON.stringify(run.result.inWorkingFolder)}`);
   for (const left of run.result.leftAfterStop) {
-    yield* Console.log(`Left: ${left}`);
+    yield* Console.log(`Left: ${described(left)}`);
   }
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   yield* passedOrFailed(checks);

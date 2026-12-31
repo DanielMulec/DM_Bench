@@ -1,9 +1,13 @@
 import { heldOf } from "../held.ts";
-import { isClaudeCodeItself } from "../processes.ts";
+import { isClaudeCodeItself, isSameProcess } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import type { WarmResult } from "../warm-journey.ts";
 import { cheapestModelCheck, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 import { codeWord } from "./turns.ts";
+
+const isOneProcess = (one: ProcessIdentity | undefined, other: ProcessIdentity | undefined) =>
+  one !== undefined && other !== undefined && isSameProcess(one, other);
 
 export const warmChecks = (result: WarmResult): ReadonlyArray<Check> => {
   const { items, turns } = heldOf(result.updates);
@@ -21,15 +25,16 @@ export const warmChecks = (result: WarmResult): ReadonlyArray<Check> => {
     ],
     [
       "one Claude Code process answered the first two Turns and was still running after them",
-      afterSecond?.length === 1 && afterFirst?.includes(afterSecond[0] ?? "") === true,
+      afterSecond?.length === 1 &&
+        afterFirst?.some((each) => isOneProcess(each, afterSecond[0])) === true,
     ],
     [
       "the same process still ran after the idle time and answered the third message",
       afterSecond?.length === 1 &&
         result.afterTheIdleTime.length === 1 &&
-        result.afterTheIdleTime[0] === afterSecond[0] &&
+        isOneProcess(result.afterTheIdleTime[0], afterSecond[0]) &&
         afterThird?.length === 1 &&
-        afterThird[0] === afterSecond[0],
+        isOneProcess(afterThird[0], afterSecond[0]),
     ],
     [
       "the process ended by its id, with what it had started, was gone a while after",
@@ -38,7 +43,7 @@ export const warmChecks = (result: WarmResult): ReadonlyArray<Check> => {
     [
       "a new process answered the fourth message, resuming the conversation: it names the code word",
       afterFourth?.length === 1 &&
-        afterFourth[0] !== afterThird?.[0] &&
+        !isOneProcess(afterFourth[0], afterThird?.[0]) &&
         last.map(textOf).join("\n").toLowerCase().includes(codeWord),
     ],
     [

@@ -15,6 +15,7 @@ import { throwawayWorkingFolder } from "../claude-folder.ts";
 import { heldOf } from "../held.ts";
 import { cheapPicks } from "../journey.ts";
 import { claudeProcesses } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import { cheapestModelCheck } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -61,7 +62,7 @@ export interface SnapshotJourneyResult {
   readonly before: RepositoryState;
   readonly after: RepositoryState;
   readonly benchRefs: ReadonlyArray<string>;
-  readonly leftAfterStop: ReadonlyArray<string>;
+  readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
 }
 
 /**

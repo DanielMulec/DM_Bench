@@ -7,7 +7,14 @@ import type { AgentSdk } from "../../src/host.ts";
 import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
-import { claudeProcesses, goneLookedForEvery, isClaudeCodeItself } from "../processes.ts";
+import {
+  claudeProcesses,
+  described,
+  goneLookedForEvery,
+  isClaudeCodeItself,
+  isSameProcess,
+} from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import { cheapestModelCheck, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -30,7 +37,7 @@ const killedByTheLatest = [processGrace, afterTheKill, goneLookedForEvery].reduc
 /** What the journey saw `quietWaitAfterTheStop` after the stopped Turn's processes were gone. */
 interface AfterTheStop {
   readonly inWorkingFolder: ReadonlyArray<string>;
-  readonly claudeRunning: ReadonlyArray<string>;
+  readonly claudeRunning: ReadonlyArray<ProcessIdentity>;
 }
 
 /** The journey's result, with what it saw after the quiet wait; undefined if it never got there. */
@@ -65,7 +72,7 @@ export const liveTurnStop = Effect.fnUntraced(function* (sdk: AgentSdk) {
 export const logTurnStop = Effect.fnUntraced(function* ({ result, afterTheStop }: TurnStopRun) {
   yield* Console.log(`Running when stopped: ${JSON.stringify(result.runningWhenStopped)}`);
   yield* Console.log(
-    `The command when stopped: ${result.runningWhenStopped.find(isTheSleepProcessItself)}`,
+    `The command when stopped: ${result.runningWhenStopped.filter(isTheSleepProcessItself).map(described).join(", ")}`,
   );
   yield* Console.log(`Gone after the stop, in milliseconds: ${result.goneAfterTheStopMillis}`);
   yield* Console.log(
@@ -78,11 +85,11 @@ export const logTurnStop = Effect.fnUntraced(function* ({ result, afterTheStop }
 export const turnStopHeading =
   "A Turn stopped while its command runs in the background, then a next message:";
 
-const isTheSleepProcessItself = (entry: string) => /^\d+ sleep 40$/.test(entry);
+const isTheSleepProcessItself = ({ command }: ProcessIdentity) => command === "sleep 40";
 
-const goneInTime = (result: JourneyResult, command: string | undefined) =>
+const goneInTime = (result: JourneyResult, command: ProcessIdentity | undefined) =>
   command !== undefined &&
-  !result.leftAfterTurnStop.includes(command) &&
+  !result.leftAfterTurnStop.some((left) => isSameProcess(left, command)) &&
   result.goneAfterTheStopMillis !== null &&
   result.goneAfterTheStopMillis <= Duration.toMillis(killedByTheLatest);
 

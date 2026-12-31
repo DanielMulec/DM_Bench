@@ -9,6 +9,7 @@ import { agentSdk } from "../src/host.ts";
 import { cheapestModel, tellWhatToRemove, watchPlans } from "./journey.ts";
 import { queueAfterAKillChecks, queueAfterAKillHeading } from "./live-checks/queue-after-a-kill.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
+import { described } from "./processes.ts";
 import { liveQueueAfterAKill } from "./queue-after-a-kill-journey.ts";
 
 const program = Effect.gen(function* () {
@@ -21,7 +22,7 @@ const program = Effect.gen(function* () {
   );
   const checks = yield* report(queueAfterAKillHeading, queueAfterAKillChecks(result));
   for (const left of result.leftAtTheEnd) {
-    yield* Console.log(`Left after the Host stopped: ${left}`);
+    yield* Console.log(`Left after the Host stopped: ${described(left)}`);
   }
   yield* passedOrFailed(checks);
 });

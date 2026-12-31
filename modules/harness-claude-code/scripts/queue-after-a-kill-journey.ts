@@ -14,6 +14,7 @@ import { followUntil, hostProgram, turnEnded, untilWhole, wholeOf } from "./host
 import { awaitStartUp } from "./journey-steps.ts";
 import { cheapPicks } from "./journey.ts";
 import { awaitGone, claudeProcesses, turnProcesses } from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 import { userEntriesOf } from "./sent-again-journey.ts";
 
 const firstMessage = "Reply with the single word ok.";
@@ -34,16 +35,17 @@ export interface QueueAfterAKill {
   readonly foundHeld: boolean;
   /** The Session a while after that. */
   readonly after: WholeSession | undefined;
-  readonly runningAtTheKill: ReadonlyArray<string>;
+  /** What the Host had started that ran just before it was killed. */
+  readonly runningAtTheKill: ReadonlyArray<ProcessIdentity>;
   /** What the killed Host had started and did not end by itself. */
-  readonly leftAfterTheKill: ReadonlyArray<string>;
+  readonly leftAfterTheKill: ReadonlyArray<ProcessIdentity>;
   /** The user's messages in Claude Code's conversations, after the kill and once the next Host ran. */
   readonly entries: { readonly before: UserEntries; readonly after: UserEntries };
   /** How many queries for a Turn the next Host started. */
   readonly queries: number;
   /** The Claude Code processes for a Turn that ran beside the next Host. */
-  readonly turnProcesses: ReadonlyArray<string>;
-  readonly leftAtTheEnd: ReadonlyArray<string>;
+  readonly turnProcesses: ReadonlyArray<ProcessIdentity>;
+  readonly leftAtTheEnd: ReadonlyArray<ProcessIdentity>;
 }
 
 /** Whether the message alone waits in the Session's queue, held or not. */
@@ -89,7 +91,7 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
 
   const killed = yield* Effect.scoped(
     Effect.gen(function* () {
-      const { outlivedIt, pid, url } = yield* hostProgram(dataFolder, access);
+      const { outlivedIt, pid, startedByIt, url } = yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
       yield* client.ChangeBenchSettings({ projectTrust: false });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
@@ -112,7 +114,7 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
         sessionId,
         (whole) => turnRuns(whole, task) && waitsAlone(whole, queuedAs, false),
       );
-      return { pid, sessionId, before, outlivedIt, runningAtTheKill: claudeProcesses() };
+      return { pid, sessionId, before, outlivedIt, runningAtTheKill: startedByIt() };
     }),
   );
   const leftAfterTheKill = killed.outlivedIt();
@@ -134,7 +136,7 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
       yield* Effect.sleep(lookedAtFor);
       return {
         foundHeld: Exit.isSuccess(found),
-        after: yield* wholeOf(client, killed.sessionId),
+        after: yield* wholeOf(client, killed.sessionId).pipe(Effect.timeout("10 seconds")),
         turnProcesses: turnProcesses(),
       };
     }),

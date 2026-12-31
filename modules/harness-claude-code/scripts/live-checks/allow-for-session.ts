@@ -8,6 +8,7 @@ import { heldOf } from "../held.ts";
 import { liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcesses } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import { cheapestModelCheck, streamChecks, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -25,13 +26,13 @@ export interface AllowForSessionRun {
   readonly result: JourneyResult;
   readonly entries: ReadonlyArray<Entry>;
   /** The Turns' Claude Code processes running once the first Turn had ended. */
-  readonly afterTheFirst: ReadonlyArray<string>;
+  readonly afterTheFirst: ReadonlyArray<ProcessIdentity>;
 }
 
 /** Runs `allowForSession` on the Harness behind `sdk`, with Project Trust off; spends usage. */
 export const liveAllowForSession = Effect.fnUntraced(function* (sdk: AgentSdk) {
   const entries: Array<Entry> = [];
-  const afterTheFirst: Array<string> = [];
+  const afterTheFirst: Array<ProcessIdentity> = [];
   const result = yield* liveJourney(recordingThrough(sdk, entries), allowForSession, {
     projectTrust: false,
     permissionMode: "askForApproval",

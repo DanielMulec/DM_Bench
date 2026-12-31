@@ -13,7 +13,8 @@ import type { AgentSdk } from "../src/host.ts";
 import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.ts";
 import { cheapPicks, tellWhatToRemove, watchPlans } from "./journey.ts";
 import { awaitStartUp } from "./journey-steps.ts";
-import { awaitGone, claudeProcesses } from "./processes.ts";
+import { awaitGone, claudeProcesses, described, eachOnce } from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 import {
   isMessageFrame,
   messagesSentBy,
@@ -68,27 +69,27 @@ export interface SentAgainResult {
   }>;
   /** The user's entries in Claude Code's conversations of the folder. */
   readonly userEntries: ReadonlyArray<{ readonly uuid: string; readonly text: string }>;
-  readonly leftAfterStop: ReadonlyArray<string>;
+  readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
 }
 
 const tellLeftovers = Effect.fnUntraced(function* (
   plansWritten: () => ReadonlyArray<string>,
-  running: Exit.Exit<ReadonlyArray<string>>,
+  running: Exit.Exit<ReadonlyArray<ProcessIdentity>>,
 ) {
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   const looks = yield* Effect.forEach(
     [Effect.flatMap(running, awaitGone), Effect.sync(claudeProcesses)],
     Effect.exit,
   );
-  const left = new Set(looks.flatMap((look) => (Exit.isSuccess(look) ? look.value : [])));
+  const left = eachOnce(looks.flatMap((look) => (Exit.isSuccess(look) ? look.value : [])));
   for (const entry of left) {
-    yield* Console.log(`Left after the Host stopped: ${entry}`);
+    yield* Console.log(`Left after the Host stopped: ${described(entry)}`);
   }
   const failed = looks.filter(Exit.isFailure);
   for (const { cause } of failed) {
     yield* Console.log(`Could not look for processes left: ${Cause.pretty(cause)}`);
   }
-  return failed[0] ?? Exit.succeed([...left]);
+  return failed[0] ?? Exit.succeed(left);
 });
 
 /**
@@ -102,7 +103,7 @@ export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk
   const access = Redacted.make(randomBytes(24).toString("base64url"));
   const itemId = SessionItemId.make(randomUUID());
   const plansWritten = watchPlans();
-  let running: Exit.Exit<ReadonlyArray<string>> = Exit.succeed([]);
+  let running: Exit.Exit<ReadonlyArray<ProcessIdentity>> = Exit.succeed([]);
   let left = running;
   const { frames, ...seen } = yield* withinThreeMinutes(
     Effect.gen(function* () {

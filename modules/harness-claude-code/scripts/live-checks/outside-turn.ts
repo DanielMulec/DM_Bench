@@ -8,7 +8,8 @@ import type { Entry } from "../../src/recordings.ts";
 import { heldOf } from "../held.ts";
 import { cheapestModel, liveJourney } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { awaitGone, pidOf, turnProcesses } from "../processes.ts";
+import { awaitGone, described, isSameProcess, turnProcesses } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 import { cheapestModelCheck, streamChecks, textOf, turnProcessChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
@@ -119,26 +120,27 @@ export interface OutsideTurnRun {
   readonly result: JourneyResult;
   readonly entries: ReadonlyArray<Entry>;
   /** The Turns' Claude Code processes running once the first Turn had ended. */
-  readonly afterTheFirst: ReadonlyArray<string>;
+  readonly afterTheFirst: ReadonlyArray<ProcessIdentity>;
   /** The Turns' Claude Code processes running once the turn outside had ended. */
-  readonly afterTheOutside: ReadonlyArray<string>;
+  readonly afterTheOutside: ReadonlyArray<ProcessIdentity>;
   readonly conversationId: string | null;
   readonly outside: OutsideTurn | undefined;
 }
 
-const endFirstProcess = Effect.fnUntraced(function* (running: ReadonlyArray<string>) {
+const endFirstProcess = Effect.fnUntraced(function* (running: ReadonlyArray<ProcessIdentity>) {
   const [only, ...others] = running;
-  const pid = only === undefined ? undefined : pidOf(only);
-  if (pid === undefined || others.length > 0) {
+  if (only === undefined || others.length > 0) {
     return yield* Effect.die(
       new Error(`Not one Claude Code process ran after the first Turn, but ${running.length}.`),
     );
   }
-  process.kill(pid, "SIGTERM");
+  process.kill(only.pid, "SIGTERM");
   const left = yield* awaitGone(running);
   if (left.length > 0) {
     return yield* Effect.die(
-      new Error(`The first Turn's Claude Code process did not end: ${left.join(", ")}`),
+      new Error(
+        `The first Turn's Claude Code process did not end: ${left.map(described).join(", ")}`,
+      ),
     );
   }
 });
@@ -152,8 +154,8 @@ export const liveOutsideTurn = Effect.fnUntraced(function* (
   firstProcess: FirstProcess,
 ) {
   const entries: Array<Entry> = [];
-  const afterTheFirst: Array<string> = [];
-  const afterTheOutside: Array<string> = [];
+  const afterTheFirst: Array<ProcessIdentity> = [];
+  const afterTheOutside: Array<ProcessIdentity> = [];
   const seen: { conversationId: string | null; outside: OutsideTurn | undefined } = {
     conversationId: null,
     outside: undefined,
@@ -191,18 +193,25 @@ export const outsideTurnHeading = {
     "The same with the first Turn's process ended before the turn outside, as after the idle time or a restart:",
 } as const satisfies Record<FirstProcess, string>;
 
-const firstProcessCheck = (run: OutsideTurnRun): Check =>
-  run.firstProcess === "idle"
+const firstProcessCheck = ({
+  afterTheFirst: [first, ...othersFirst],
+  afterTheOutside: [after, ...othersAfter],
+  firstProcess,
+}: OutsideTurnRun): Check => {
+  const oneRanFirst = first !== undefined && othersFirst.length === 0;
+  return firstProcess === "idle"
     ? [
         "the first Turn's process still ran, idle, after the turn outside",
-        run.afterTheFirst.length === 1 &&
-          run.afterTheOutside.length === 1 &&
-          run.afterTheOutside[0] === run.afterTheFirst[0],
+        oneRanFirst &&
+          after !== undefined &&
+          othersAfter.length === 0 &&
+          isSameProcess(after, first),
       ]
     : [
         "the first Turn's process had ended, and none ran after the turn outside",
-        run.afterTheFirst.length === 1 && run.afterTheOutside.length === 0,
+        oneRanFirst && after === undefined,
       ];
+};
 
 export const outsideTurnChecks = (run: OutsideTurnRun): ReadonlyArray<Check> => {
   const { items, turns } = heldOf(run.result.updates);

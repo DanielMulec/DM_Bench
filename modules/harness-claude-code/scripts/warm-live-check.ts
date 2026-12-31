@@ -9,6 +9,7 @@ import { agentSdk } from "../src/host.ts";
 import { cheapestModel } from "./journey.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
 import { warmChecks } from "./live-checks/warm.ts";
+import { described } from "./processes.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
 
 const program = Effect.gen(function* () {
@@ -23,7 +24,7 @@ const program = Effect.gen(function* () {
   yield* Console.log(`Ended by its id: ${JSON.stringify(result.runningBeforeTheKill)}`);
   yield* Console.log(`Running as the Host stopped: ${JSON.stringify(result.runningBeforeStop)}`);
   for (const left of [...result.leftAfterTheKill, ...result.leftAfterStop]) {
-    yield* Console.log(`Left: ${left}`);
+    yield* Console.log(`Left: ${described(left)}`);
   }
   yield* passedOrFailed(checks);
 });

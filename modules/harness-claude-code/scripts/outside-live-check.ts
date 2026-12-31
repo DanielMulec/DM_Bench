@@ -14,6 +14,7 @@ import {
 } from "./live-checks/outside-turn.ts";
 import type { FirstProcess } from "./live-checks/outside-turn.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
+import { described } from "./processes.ts";
 
 const checked = Effect.fnUntraced(function* (firstProcess: FirstProcess) {
   const run = yield* Effect.scoped(liveOutsideTurn(agentSdk, firstProcess));
@@ -29,7 +30,7 @@ const checked = Effect.fnUntraced(function* (firstProcess: FirstProcess) {
     `  Queries: ${JSON.stringify(run.entries.flatMap((entry) => ("query" in entry ? [entry.query] : [])))}`,
   );
   for (const left of run.result.leftAfterStop) {
-    yield* Console.log(`  Left: ${left}`);
+    yield* Console.log(`  Left: ${described(left)}`);
   }
   return checks;
 });

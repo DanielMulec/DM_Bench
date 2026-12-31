@@ -16,7 +16,7 @@ import {
   UserMessage,
 } from "../shapes.ts";
 import type { BackgroundTaskKind, SessionId, SnapshotOutcome } from "../shapes.ts";
-import { isShownTurn } from "./shown-turns.ts";
+import { shownTurnCondition } from "./shown-turns.ts";
 import type { RecordStatements } from "./statements.ts";
 
 const ChangedTurnRow = Schema.Struct({
@@ -38,7 +38,7 @@ const notARepository = (outcome: SnapshotOutcome | null | undefined): boolean =>
 
 /** Reads the light list of a Session's Turns that changed files from the Session Record. */
 export const changedTurnsStatements = (sql: Database["Service"], statements: RecordStatements) => {
-  const shown = sql.literal(isShownTurn("turns"));
+  const shown = sql.literal(shownTurnCondition("turns"));
 
   const changedTurns = SqlSchema.findAll({
     Request: Schema.String,

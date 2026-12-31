@@ -12,6 +12,8 @@ import type {
 } from "@dm-bench/core/shapes";
 import type { Duration, Effect } from "effect";
 
+import type { ProcessIdentity } from "./processes.ts";
+
 /**
  * How the journey answers a Harness Request; `pick` picks each question's first options, `stop`
  * stops the Turn and `stopTask` the Background Task whose subagent asked, as Stop on its card
@@ -113,7 +115,7 @@ export interface JourneyResult {
   /** What the Session's settings told once Claude Code's start-up answer arrived, if it did. */
   readonly declaredAtStart: SettingsOfSession | undefined;
   /** The `claude` processes still running a while after Claude Code's start-up answer arrived. */
-  readonly leftAfterStartUp: ReadonlyArray<string>;
+  readonly leftAfterStartUp: ReadonlyArray<ProcessIdentity>;
   /** Every update the Session's stream delivered while the Host ran, the whole Session first. */
   readonly updates: ReadonlyArray<SessionUpdate>;
   /** The ids under which the messages were sent, in their order. */
@@ -121,20 +123,20 @@ export interface JourneyResult {
   /** With `sendWhileRunning`, the id under which the message was sent into the first Turn. */
   readonly sentIntoId: SessionItemId | undefined;
   /** The `claude` processes seen while the answer to the last message streamed. */
-  readonly runningDuringTurn: ReadonlyArray<string>;
+  readonly runningDuringTurn: ReadonlyArray<ProcessIdentity>;
   /** The `claude` processes seen when the user stopped the first Turn. */
-  readonly runningWhenStopped: ReadonlyArray<string>;
+  readonly runningWhenStopped: ReadonlyArray<ProcessIdentity>;
   /** Of those, the ones that still ran a while after the Turn had ended. */
-  readonly leftAfterTurnStop: ReadonlyArray<string>;
+  readonly leftAfterTurnStop: ReadonlyArray<ProcessIdentity>;
   /** How many milliseconds after the stop none of those ran any more; null while some did. */
   readonly goneAfterTheStopMillis: number | null;
   /** The `claude` processes left after the Host stopped. */
-  readonly leftAfterStop: ReadonlyArray<string>;
+  readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
   /**
    * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes running past the
    * wait for a Turn of Claude Code's own after the background work, before the Host stopped.
    */
-  readonly runningPastTheNoticeWait: ReadonlyArray<string>;
+  readonly runningPastTheNoticeWait: ReadonlyArray<ProcessIdentity>;
   /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */
   readonly afterRestart: WholeSession | undefined;
   /** What the Session was set to once its last Turn had ended; none once it was deleted. */
@@ -154,9 +156,9 @@ export interface JourneyResult {
 /** What the journey saw of a delete while the last answer streamed. */
 export interface DeleteSeen {
   /** The `claude` processes seen as the delete was asked. */
-  readonly runningAtDelete: ReadonlyArray<string>;
+  readonly runningAtDelete: ReadonlyArray<ProcessIdentity>;
   /** Of those, the ones that still ran once the Host answered the delete. */
-  readonly leftAtAnswer: ReadonlyArray<string>;
+  readonly leftAtAnswer: ReadonlyArray<ProcessIdentity>;
   /** Whether the list still held the Session after the delete. */
   readonly listed: boolean | undefined;
   /** What opening the Session answered after the delete: its error's tag, or that it opened. */

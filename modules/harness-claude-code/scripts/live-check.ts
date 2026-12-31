@@ -78,6 +78,7 @@ import {
 } from "./live-checks/outside-turn.ts";
 import { queueAfterAKillChecks, queueAfterAKillHeading } from "./live-checks/queue-after-a-kill.ts";
 import { sentAgainChecks, sentAgainHeading } from "./live-checks/sent-again.ts";
+import { described } from "./processes.ts";
 import { liveQueueAfterAKill } from "./queue-after-a-kill-journey.ts";
 import { liveSentAgain } from "./sent-again-journey.ts";
 import { warmChecks } from "./live-checks/warm.ts";
@@ -128,13 +129,12 @@ const cuts: ReadonlyArray<CutJourneyOptions> = [
 
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check against the real Claude Code on ${cheapestModel}…`);
+  const plansWritten = watchPlans();
+  yield* Effect.addFinalizer(() => tellWhatToRemove({ plans: plansWritten(), taskLists: [] }));
   const twoMessages = yield* liveTwoMessages(agentSdk);
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const sentAgain = yield* Effect.scoped(liveSentAgain(agentSdk));
-  const plansWritten = watchPlans();
-  const queued = yield* Effect.scoped(liveQueueAfterAKill(agentSdk)).pipe(
-    Effect.onError(() => tellWhatToRemove({ plans: plansWritten(), taskLists: [] })),
-  );
+  const queued = yield* Effect.scoped(liveQueueAfterAKill(agentSdk));
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
   const wentOnOutsideOnceEnded = yield* Effect.scoped(liveOutsideTurn(agentSdk, "ended"));
   const titleEntries: Array<Entry> = [];
@@ -213,7 +213,6 @@ const program = Effect.gen(function* () {
     plan: true,
     replies: ["approve"],
   });
-  const plansLeft = plansWritten();
   const picked = yield* Effect.scoped(
     liveJourney(agentSdk, ["Reply with the single word ok."], { picks }),
   );
@@ -317,9 +316,9 @@ const program = Effect.gen(function* () {
   yield* titleCost(titled, titleEntries);
   yield* Console.log(`What the workflow run did: ${JSON.stringify(workflowRunSeen(workflow))}`);
   yield* logTurnStop(stoppedWithTask);
-  yield* tellWhatToRemove({ plans: plansLeft, taskLists: taskListsLeft });
+  yield* tellWhatToRemove({ plans: [], taskLists: taskListsLeft });
   for (const left of stoppedTurn.leftAfterTurnStop) {
-    yield* Console.log(`Left after the stopped Turn ended: ${left}`);
+    yield* Console.log(`Left after the stopped Turn ended: ${described(left)}`);
   }
   for (const left of [
     ...twoMessages.result.leftAfterStop,
@@ -357,9 +356,9 @@ const program = Effect.gen(function* () {
     ...todosSwitchedOn.leftAfterStop,
     ...todosWithoutTheSwitch.leftAfterStop,
   ]) {
-    yield* Console.log(`Left after the Host stopped: ${left}`);
+    yield* Console.log(`Left after the Host stopped: ${described(left)}`);
   }
   yield* passedOrFailed(results);
-});
+}).pipe(Effect.scoped);
 
 NodeRuntime.runMain(program);

@@ -6,7 +6,7 @@ import { SessionId, SnapshotOutcome } from "../shapes.ts";
 import type { TurnChanges, TurnId } from "../shapes.ts";
 import { encodeChanges } from "./rows.ts";
 import type { queueStatements } from "./queue.ts";
-import { isShownTurn } from "./shown-turns.ts";
+import { shownTurnCondition } from "./shown-turns.ts";
 import type { RecordStatements } from "./statements.ts";
 
 const encodeOutcome = Schema.encodeSync(Schema.fromJsonString(SnapshotOutcome));
@@ -16,7 +16,7 @@ export const leftOpenStatements = (
   statements: RecordStatements,
   queue: ReturnType<typeof queueStatements>,
 ) => {
-  const shown = sql.literal(isShownTurn("turns"));
+  const shown = sql.literal(shownTurnCondition("turns"));
 
   const sessionsLeftOpen = SqlSchema.findAll({
     Request: Schema.Void,

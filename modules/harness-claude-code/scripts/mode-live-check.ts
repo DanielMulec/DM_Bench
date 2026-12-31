@@ -9,6 +9,7 @@ import { agentSdk } from "../src/host.ts";
 import { cheapestModel, tellWhatToRemove, watchPlans } from "./journey.ts";
 import { liveModeChange, modeChangeChecks, modeChangeHeading } from "./live-checks/mode-change.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
+import { described } from "./processes.ts";
 
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check of a changed Permission Mode on ${cheapestModel}…`);
@@ -21,7 +22,7 @@ const program = Effect.gen(function* () {
     `Queries: ${JSON.stringify(run.entries.flatMap((entry) => ("query" in entry ? [entry.query] : [])))}`,
   );
   for (const left of run.result.leftAfterStop) {
-    yield* Console.log(`Left: ${left}`);
+    yield* Console.log(`Left: ${described(left)}`);
   }
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   yield* passedOrFailed(checks);

@@ -14,6 +14,7 @@ import {
   turnStopChecks,
   turnStopHeading,
 } from "./live-checks/turn-stop.ts";
+import { described } from "./processes.ts";
 
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check of a Turn stopped while a command runs, on ${cheapestModel}…`);
@@ -22,7 +23,7 @@ const program = Effect.gen(function* () {
   const checks = yield* report(turnStopHeading, turnStopChecks(stopped));
   yield* logTurnStop(stopped);
   for (const left of stopped.result.leftAfterStop) {
-    yield* Console.log(`Left after the Host stopped: ${left}`);
+    yield* Console.log(`Left after the Host stopped: ${described(left)}`);
   }
   yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   yield* passedOrFailed(checks);

@@ -6,6 +6,7 @@ import type { Entry } from "../../src/recordings.ts";
 import { cheapestModel } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
 import { turnProcessIds } from "../processes.ts";
+import type { ProcessIdentity } from "../processes.ts";
 
 export type Check = readonly [description: string, passed: boolean];
 
@@ -74,7 +75,7 @@ export const completedTurn = (
  * `same` one or by `another`; and that none was left after the Host stopped.
  */
 export const turnProcessChecks = (
-  afterTheFirst: ReadonlyArray<string>,
+  afterTheFirst: ReadonlyArray<ProcessIdentity>,
   result: Pick<JourneyResult, "runningDuringTurn" | "leftAfterStop">,
   answeredBy: "same" | "another",
 ): ReadonlyArray<Check> => {

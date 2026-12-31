@@ -27,6 +27,7 @@ import { noticeTurnWithin, startUpLimit } from "../src/host.ts";
 import type { DeleteSeen, JourneyOptions, RequestReply } from "./journey-types.ts";
 import { heldOf } from "./held.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 import { stopEachTaskInTurn, stopTheFirstTaskThenTheOthersWithStopAll } from "./stopping-tasks.ts";
 
 /**
@@ -242,7 +243,7 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
   return [];
 });
 
-const millisSinceIfNoneLeft = (since: number, left: ReadonlyArray<string>) =>
+const millisSinceIfNoneLeft = (since: number, left: ReadonlyArray<ProcessIdentity>) =>
   Effect.map(Clock.currentTimeMillis, (now) => (left.length === 0 ? now - since : null));
 
 /** Sends each message in the Session once the Turn before has ended. */
@@ -266,9 +267,9 @@ export const sendEach = Effect.fnUntraced(function* (
   const updates: Array<SessionUpdate> = [];
   const messageIds: Array<SessionItemId> = [];
   let sentIntoId: SessionItemId | undefined;
-  let runningDuringTurn: ReadonlyArray<string> = [];
-  let runningWhenStopped: ReadonlyArray<string> = [];
-  let leftAfterTurnStop: ReadonlyArray<string> = [];
+  let runningDuringTurn: ReadonlyArray<ProcessIdentity> = [];
+  let runningWhenStopped: ReadonlyArray<ProcessIdentity> = [];
+  let leftAfterTurnStop: ReadonlyArray<ProcessIdentity> = [];
   let stoppedAt = 0;
   let goneAfterTheStopMillis: number | null = null;
   let repliesGiven = 0;

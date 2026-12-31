@@ -14,7 +14,14 @@ import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
 import { followUntil, hostProgram, turnEnded, wholeOf } from "./host-program.ts";
 import { cheapPicks } from "./journey.ts";
-import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
+import {
+  awaitGone,
+  claudeProcesses,
+  eachOnce,
+  isClaudeCodeItself,
+  stillRunning,
+} from "./processes.ts";
+import type { ProcessIdentity } from "./processes.ts";
 
 const markerFile = "redo-marker.txt";
 
@@ -40,14 +47,14 @@ export interface CutJourneyResult {
   readonly after: WholeSession | undefined;
   /** When the Turn was cut, in milliseconds since 1970. */
   readonly cutAt: number;
-  /** The `claude` processes seen as the Turn was cut. */
-  readonly runningAtCut: ReadonlyArray<string>;
+  /** The `claude` processes seen as the Turn was cut, and what else a Host to be killed had started. */
+  readonly runningAtCut: ReadonlyArray<ProcessIdentity>;
   /** Of those, the ones still running a while after the cut. */
-  readonly leftAfterCut: ReadonlyArray<string>;
+  readonly leftAfterCut: ReadonlyArray<ProcessIdentity>;
   /** The lines of the marker file once the next Turn ended: one for each run of the tool call. */
   readonly markerLines: number;
   /** Any `claude` process still below this one after the last Host stopped. */
-  readonly leftAtTheEnd: ReadonlyArray<string>;
+  readonly leftAtTheEnd: ReadonlyArray<ProcessIdentity>;
 }
 
 const cutDue =
@@ -86,9 +93,9 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
 
   const cutting = yield* Effect.scoped(
     Effect.gen(function* () {
-      const { outlivedIt, url } =
+      const { outlivedIt, startedByIt, url } =
         options.how === "stop"
-          ? { url: (yield* hostHere).url, outlivedIt: () => [] }
+          ? { url: (yield* hostHere).url, startedByIt: claudeProcesses, outlivedIt: () => [] }
           : yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
@@ -103,15 +110,16 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
       return {
         sessionId: session.id,
         outlivedIt,
-        runningAtCut: claudeProcesses(),
+        runningAtCut: startedByIt(),
         cutAt: yield* Clock.currentTimeMillis,
       };
     }),
   );
   const { cutAt } = cutting;
-  const leftAfterCut = [
-    ...new Set([...cutting.outlivedIt(), ...(yield* awaitGone(cutting.runningAtCut))]),
-  ];
+  const leftAfterCut = eachOnce([
+    ...cutting.outlivedIt(),
+    ...(yield* awaitGone(cutting.runningAtCut)),
+  ]);
 
   const { after, cut } = yield* Effect.scoped(
     Effect.gen(function* () {
@@ -137,7 +145,7 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
           .split("\n")
           .filter((line) => line.length > 0).length
       : 0,
-    leftAtTheEnd: [...new Set([...stillRunning(cutting.runningAtCut), ...claudeProcesses()])],
+    leftAtTheEnd: eachOnce([...stillRunning(cutting.runningAtCut), ...claudeProcesses()]),
   } satisfies CutJourneyResult;
 }, Effect.provide(NodeFileSystem.layer));
 
@@ -164,7 +172,10 @@ const cutTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
         ];
   return [
     boundary,
-    ["a Claude Code process ran when the Turn was cut", result.runningAtCut.length > 0],
+    [
+      "a Claude Code process ran when the Turn was cut",
+      result.runningAtCut.some(isClaudeCodeItself),
+    ],
     [
       "no Claude Code process of the cut Turn is left a while after the cut",
       result.leftAfterCut.length === 0,

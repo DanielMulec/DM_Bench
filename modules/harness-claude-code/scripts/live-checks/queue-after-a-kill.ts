@@ -1,5 +1,6 @@
 import { cheapestModel } from "../journey.ts";
 import { queuedMessage, waitsAlone } from "../queue-after-a-kill-journey.ts";
+import { isClaudeCodeItself } from "../processes.ts";
 import type { QueueAfterAKill } from "../queue-after-a-kill-journey.ts";
 import { ranOnTheCheapestModel } from "./check.ts";
 import type { Check } from "./check.ts";
@@ -12,7 +13,7 @@ export const queueAfterAKillChecks = (result: QueueAfterAKill): ReadonlyArray<Ch
     [
       `the second Turn and a Claude Code process ran and the message waited, not held, as the Host's process ${result.pid} was killed`,
       result.pid !== undefined &&
-        result.runningAtTheKill.length > 0 &&
+        result.runningAtTheKill.some(isClaudeCodeItself) &&
         before.turns.length === 2 &&
         waitsAlone(before, queuedAs, false),
     ],

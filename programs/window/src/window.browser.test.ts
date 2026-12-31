@@ -3221,20 +3221,34 @@ const openedAfterSimulatedCrash = async (marked: boolean) => {
   const { host, playUntil, second, sessionId, window } = await sessionAtWork();
   await playUntil(allTurnsEnded);
   await sendIn(window, second);
-  await playUntil((saved) => saved.turns.length === 2);
+  await expect.poll(async () => (await savedSession(host, sessionId()))?.turns.length).toBe(2);
   await queueByHost(host, sessionId(), ["Later."]);
-  const working = await savedSession(host, sessionId());
-  const [first, last, ...others] = userMessagesIn(working);
+  let working: Awaited<ReturnType<typeof savedSession>>;
+  await expect
+    .poll(async () => {
+      working = await savedSession(host, sessionId());
+      const sent = userMessagesIn(working);
+      return {
+        sent: sent.map(({ content }) => content),
+        turns: working?.turns.map(({ end, id }) => ({
+          ended: end !== null,
+          messages: sent.flatMap(({ turnId }, at) => (turnId === id ? [at] : [])),
+        })),
+        queue: working?.queue,
+      };
+    })
+    .toMatchObject({
+      sent: [{ _tag: "UserMessage" }, { text: second }],
+      turns: [
+        { ended: true, messages: [0] },
+        { ended: false, messages: [1] },
+      ],
+      queue: { held: false, messages: [{ text: "Later." }] },
+    });
+  const [first, last] = userMessagesIn(working);
   if (first === undefined || last === undefined) {
     throw new Error("The Session does not hold both messages.");
   }
-  expect(others).toEqual([]);
-  expect(last.content).toMatchObject({ text: second });
-  expect(working?.turns.map(({ end, id }) => ({ id, ended: end !== null }))).toEqual([
-    { id: first.turnId, ended: true },
-    { id: last.turnId, ended: false },
-  ]);
-  expect(working?.queue).toMatchObject({ held: false, messages: [{ text: "Later." }] });
   await commands.stopHost(host.url);
   expect(await commands.leaveAsKilledAtTheHandOver(host.dataFolder, last.id, marked)).toEqual({
     openTurns: [last.turnId],

@@ -250,7 +250,7 @@ export const queueStatements = (sql: Database["Service"]) => {
 
   // Provably never handed over (ADR 0025) and in no queue. The message that started a Turn stays with
   // that Turn's end, unless that was the Host's own stop; so does any message of a Turn the user stopped.
-  const keptFromItsQueue = sql`h.handing_at IS NULL AND h.confirmed_at IS NULL AND (
+  const canReturnToQueue = sql`h.handing_at IS NULL AND h.confirmed_at IS NULL AND (
     i.closing IS NULL OR (
       i.closing = 'cancelled' AND (i.content ->> '$.backInQueue') IS NOT 1 AND EXISTS (
         SELECT 1 FROM turns t WHERE t.id = i.turn_id AND t.stopping = 0 AND (
@@ -262,7 +262,7 @@ export const queueStatements = (sql: Database["Service"]) => {
   const sessionsToSortOut = sql`
     SELECT h.session_id FROM message_hand_overs h
       JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
-    WHERE ${keptFromItsQueue}
+    WHERE ${canReturnToQueue}
     UNION SELECT q.session_id FROM queued_messages q JOIN sessions s ON s.id = q.session_id
     WHERE s.queue_held = 0`;
 
@@ -271,7 +271,7 @@ export const queueStatements = (sql: Database["Service"]) => {
     const back = yield* queueFromTheirItems(
       sessionId,
       sql`${placeOfTheFirst(sql, sessionId)} - ROW_NUMBER() OVER (ORDER BY i.position DESC)`,
-      keptFromItsQueue,
+      canReturnToQueue,
     );
     const ids = back.map(({ id }) => id);
     if (ids.length > 0) {
