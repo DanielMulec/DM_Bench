@@ -1,13 +1,14 @@
 import { Deferred, Effect, Option, Result } from "effect";
 import { randomUUID } from "node:crypto";
 
-import type { NextQueued } from "../session-records/queue.ts";
+import type { WaitingMessage } from "../session-records/queue.ts";
 import type { SavedChange } from "../session-records.ts";
 import type { Declarations } from "../settings/declarations.ts";
 import { HeldBack, heldBackCommandOf, ImagesNotRead, SessionItemId } from "../shapes.ts";
 import type { QueuedMessage, SessionId, SessionSettings } from "../shapes.ts";
 import { readImagesOfMessage } from "./images.ts";
 import type { ImageOfMessage, ImagesRefused } from "./images.ts";
+import type { Message } from "./message.ts";
 import { askTheStream, nextTurnOf } from "./next-turn.ts";
 import type { Asked, ToAsk } from "./next-turn.ts";
 import { settingsForQueued, whyNotRunnable } from "./settings-change.ts";
@@ -32,12 +33,13 @@ const freeToGo = Effect.fnUntraced(function* (state: SendingState, sessionId: Se
     !state.hostStops &&
     Option.isNone(yield* state.records.openTurnOf(sessionId)) &&
     Option.isNone(yield* state.records.openRequestOf(sessionId));
-  return free ? yield* state.records.nextQueued(sessionId) : Option.none<NextQueued>();
+  return free ? yield* state.records.nextQueued(sessionId) : Option.none<WaitingMessage>();
 });
 
-type ImagesRead = Result.Result<ReadonlyArray<ImageOfMessage>, ImagesRefused>;
+export type ImagesRead = Result.Result<ReadonlyArray<ImageOfMessage>, ImagesRefused>;
 
-const imagesOrWhyNotSent = (
+/** The images a Queued Message is handed over with, or why no Harness can be handed it. */
+export const imagesOrWhyNotSent = (
   { text }: QueuedMessage,
   setTo: SessionSettings,
   now: Declarations,
@@ -59,10 +61,25 @@ const imagesOrWhyNotSent = (
     : Result.fail(why);
 };
 
+/** The Queued Message as it is taken, under a new id of the Host's. */
+export const asSessionItem = (
+  sessionId: SessionId,
+  { id, images, sentBy, text }: QueuedMessage,
+  answered: Message["answered"],
+): Message => ({
+  sessionId,
+  itemId: SessionItemId.make(randomUUID()),
+  text,
+  images: images.map((image) => image.id),
+  sentBy,
+  queuedAs: id,
+  answered,
+});
+
 const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
-  { message: { id } }: NextQueued,
+  { message: { id } }: WaitingMessage,
   read: ImagesRead,
   asked: Asked | undefined,
 ): Effect.fn.Return<ToAsk | undefined> {
@@ -96,26 +113,17 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
       .pipe(Effect.orDie);
     return undefined;
   }
-  const { images, sentBy, text } = message;
   const answered = Deferred.makeUnsafe<void>();
   Deferred.doneUnsafe(answered, Effect.void);
   yield* startTurnFor(
     state,
     {
-      message: {
-        sessionId,
-        itemId: SessionItemId.make(randomUUID()),
-        text,
-        images: images.map((image) => image.id),
-        sentBy,
-        queuedAs: id,
-        answered,
-      },
+      message: asSessionItem(sessionId, message, answered),
       images: handed.success,
       harness,
       folder: here.value.folder,
       setTo,
-      queue: { _tag: "Taken", message: id },
+      queue: [{ _tag: "Taken", message: id }],
     },
     next._tag === "take" ? next.stream : undefined,
     Effect.void,
@@ -154,17 +162,17 @@ const takeOrSayFolderToCheck = Effect.fnUntraced(function* (
 
 /**
  * Takes the Session's next Queued Message as the start of a Turn, unless the queue is held, a Turn
- * runs or a Harness Request is open. Each look at the queue runs `afterTheMessagesBefore`; the wait
+ * runs or a Harness Request is open. Each look at the queue runs in the Session's send lane; the wait
  * for what the Harness declares does not, so that a message sent meanwhile is taken (#103).
  */
 export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
   state: SendingState,
   sessionId: SessionId,
-  afterTheMessagesBefore: <A, E>(taking: Effect.Effect<A, E>) => Effect.Effect<A, E>,
 ) {
   let checkedFolder: string | undefined;
   for (;;) {
-    const folderToCheck: string | undefined = yield* afterTheMessagesBefore(
+    const folderToCheck: string | undefined = yield* state.inSendLane(
+      sessionId,
       takeOrSayFolderToCheck(state, sessionId, checkedFolder),
     );
     if (folderToCheck === undefined) {

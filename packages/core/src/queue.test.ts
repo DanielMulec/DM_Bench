@@ -1,29 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, Exit, Fiber, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  existsSync,
-  openSync,
-  rmSync,
-  writeFileSync,
-  writeSync,
-} from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { HostClient } from "./client/connection.ts";
 import { hostImagesOf } from "./client/images.ts";
-import { followSession } from "./client/session-record.ts";
-import type {
-  DeclarationReport,
-  HarnessAdapter,
-  HarnessAnswer,
-  TurnSettings,
-} from "./harness-contract.ts";
-import type { HostModule } from "./host.ts";
+import type { DeclarationReport, HarnessAnswer, TurnSettings } from "./harness-contract.ts";
 import {
   Allow,
   HarnessOption,
@@ -34,9 +18,8 @@ import {
   OptionNotDeclared,
   OptionValue,
   SlashCommand,
-  thinkingLevelOption,
 } from "./shapes.ts";
-import type { SessionId, SessionItemId, WholeSession } from "./shapes.ts";
+import type { SessionId } from "./shapes.ts";
 import { filesFolderName } from "./stored-images.ts";
 import {
   inDatabase,
@@ -48,6 +31,27 @@ import {
   savedOf,
 } from "./test-support/client-requests.ts";
 import { held, servedRequests, until } from "./test-support/served-requests.ts";
+import {
+  adapterWith,
+  declaring,
+  endedTurns,
+  following,
+  isAnswered,
+  itemOpen,
+  messagesIn,
+  openTurnsIn,
+  png,
+  queue,
+  queueHeld,
+  readHeldUp,
+  startedTexts,
+  takesOnDefault,
+  textsIn,
+  waitingIds,
+  waitingIn,
+  waits,
+  working,
+} from "./test-support/queues.ts";
 import { settingsOf, untilDeclared } from "./test-support/settings.ts";
 import {
   access,
@@ -79,70 +83,6 @@ import {
 } from "./test-support/warm-streams.ts";
 import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
-/** Sends the message for the user who chose to queue it. */
-const queue = (client: HostClient, sessionId: SessionId, text: string) =>
-  Effect.gen(function* () {
-    const itemId = newMessageId();
-    yield* client.SendMessage({ sessionId, itemId, text, queue: true });
-    return itemId;
-  });
-
-/** What of a Session these tests look at, as the Host sends it whole or a Client holds it. */
-type Shown = Pick<WholeSession, "items" | "queue" | "turns">;
-
-const waitingIds = ({ queue }: Shown) => queue.messages.map(({ id }): string => id);
-
-const waitingIn = ({ queue: { held, messages } }: Shown) => ({
-  held,
-  texts: messages.map(({ text }) => text),
-});
-
-interface MessageInTheConversation {
-  readonly id: SessionItemId;
-  readonly text: string;
-  readonly queuedAs: string | null;
-}
-
-const messagesIn = (whole: Shown): ReadonlyArray<MessageInTheConversation> =>
-  whole.items.flatMap(({ content, id }) =>
-    content._tag === "UserMessage" && !content.backInQueue
-      ? [{ id, text: content.text, queuedAs: content.queuedAs }]
-      : [],
-  );
-
-const textsIn = (whole: Shown) => messagesIn(whole).map(({ text }) => text);
-
-const itemOpen = (id: SessionItemId) => (whole: Shown) =>
-  whole.items.some((item) => item.id === id && item.closing === null);
-
-const isAnswered = (id: SessionItemId) => (whole: Shown) =>
-  whole.items.some((item) => item.id === id && item.closing !== null);
-
-const openTurnsIn = ({ turns }: Shown) => turns.filter((turn) => turn.end === null).length;
-
-/** Every state of the Session the Host tells a Client from now on, in their order. */
-const following = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  const told: Array<Shown> = [];
-  yield* followSession(client.OpenSession({ sessionId })).pipe(
-    Stream.runForEach((shown) => Effect.sync(() => told.push(shown))),
-    Effect.forkScoped,
-  );
-  yield* untilSeen(client, () => told.length > 0);
-  return {
-    told,
-    until: (holds: (shown: Shown) => boolean) =>
-      Effect.map(
-        untilSeen(client, () => told.some(holds)),
-        () => told.find(holds) ?? assert.fail("The Session did not come to stand so."),
-      ),
-  };
-});
-
-const waits = (text: string) => (shown: Shown) => waitingIn(shown).texts.includes(text);
-
-const endedTurns = (count: number) => (shown: Shown) =>
-  shown.turns.length === count && openTurnsIn(shown) === 0;
-
 /**
  * Waits until the Host is through with the Queued Message whose Turn it is asking the open stream to
  * take: a message sent after that ask began is refused only behind it.
@@ -151,28 +91,6 @@ const behindTheOneAsked = Effect.fnUntraced(function* (client: HostClient, sessi
   const message = { sessionId, itemId: newMessageId(), text: "/clear" };
   assert.strictEqual(refusalOf(yield* Effect.exit(client.SendMessage(message))), "commandHeldBack");
 });
-
-const adapterWith = (
-  { module }: WarmAdapterFixture,
-  changed: Partial<HarnessAdapter>,
-): { readonly module: HostModule } => ({
-  module: {
-    id: module.id,
-    harnessAdapter: () => ({ ...module.harnessAdapter(), ...changed }),
-  },
-});
-
-/** A Session whose Turn runs until the test ends it. */
-const working = Effect.fnUntraced(function* (fixture: WarmAdapterFixture = warmAdapterFixture()) {
-  const dataFolder = yield* throwawayDataFolder;
-  const { client, host, stopHost } = yield* hostOfItsOwn(fixture, dataFolder);
-  const sessionId = yield* newSession(client);
-  yield* send(client, sessionId, worksOn);
-  return { client, dataFolder, fixture, host, sessionId, stopHost };
-});
-
-const startedTexts = ({ seen }: Pick<WarmAdapterFixture, "seen">) =>
-  seen.startTurns.map(({ message }) => message.text);
 
 describe("a message sent while a Turn runs", () => {
   it.effect("waits as a Queued Message or goes into the Turn, as the request says", () =>
@@ -372,18 +290,6 @@ describe("a message sent while a Harness Request is open", () => {
   );
 });
 
-const oneValue = (id: string, value: string) =>
-  new HarnessOption({ id, name: null, values: [new OptionValue({ id: value, name: value })] });
-
-/** Declares the Model "big", which cannot run under Full access, and the thinking level "high". */
-const declaring: HarnessAnswer = {
-  slashCommands: [],
-  declare: ({ model }) => ({
-    options: [oneValue(modelOption, "big"), oneValue(thinkingLevelOption, "high")],
-    unsupportedModes: model === "big" ? ["fullAccess"] : [],
-  }),
-};
-
 const planning = (fixture: WarmAdapterFixture) =>
   adapterWith(fixture, { plan: true, askDeclarations: () => Effect.succeed(declaring) });
 
@@ -580,10 +486,6 @@ describe("a message sent into a Turn that ended before it was handed over", () =
     }),
   );
 });
-
-const queueHeld = ({ queue }: Shown) => queue.held;
-
-const takesOnDefault = ({ picks }: TurnSettings) => Effect.succeed(picks["model"] === undefined);
 
 describe("a held queue", () => {
   it.effect("is held by the user's stop, and by a restart of the Host, also after another", () =>
@@ -812,43 +714,6 @@ describe("the next Queued Message, while the open stream is asked whether it tak
       assert.strictEqual(fixture.starts.length, 1);
     }),
   );
-});
-
-const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
-
-/** Has a stored image's file hold up whoever reads it, until the test writes it. */
-const readHeldUp = Effect.fnUntraced(function* (file: string) {
-  rmSync(file);
-  execFileSync("mkfifo", [file], { timeout: 10_000 });
-  let written: number | undefined;
-  const close = Effect.sync(() => {
-    if (written !== undefined) {
-      closeSync(written);
-      written = undefined;
-    }
-  });
-  yield* Effect.addFinalizer(() => close);
-  return {
-    /** Whether the file is being read: a pipe that nobody reads does not open (`open(2)`, ENXIO). */
-    isRead: () => {
-      try {
-        written ??= openSync(file, constants.O_WRONLY | constants.O_NONBLOCK);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    goesOn: Effect.andThen(
-      Effect.sync(() => {
-        if (written !== undefined) {
-          writeSync(written, png);
-        }
-        rmSync(file);
-        writeFileSync(file, png);
-      }),
-      close,
-    ),
-  };
 });
 
 describe("a message that starts no Turn yet as the Turn before it ends", () => {

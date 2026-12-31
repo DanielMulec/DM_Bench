@@ -1,8 +1,19 @@
 import { Schema } from "effect";
 
-import { HostId, SessionId, StoredImage } from "../../shapes.ts";
+import { HostId, QueuedMessageId, SessionId, StoredImage } from "../../shapes.ts";
 
 export const messageBoxDraft = "message-box";
+
+const editDraftPrefix = "queued-message/";
+
+/** The draft in which a Queued Message is edited, beside what the Session's message box holds. */
+export const editDraftOf = (message: QueuedMessageId): string => `${editDraftPrefix}${message}`;
+
+/** The Queued Message that the draft is the edit of, or null for another draft. */
+export const editedIn = (draft: string): QueuedMessageId | null =>
+  draft.startsWith(editDraftPrefix)
+    ? QueuedMessageId.make(draft.slice(editDraftPrefix.length))
+    : null;
 
 /**
  * Names a draft: one of a Session's, filed under its Host (ADR 0018). A Session's drafts differ in

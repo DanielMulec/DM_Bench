@@ -2,16 +2,18 @@ import { Effect, Option, Queue } from "effect";
 
 import type { SlotFilling } from "../harness-slot.ts";
 import type { KeepReceipt } from "../receipts.ts";
+import type { WaitingMessage } from "../session-records/queue.ts";
 import { QueuedMessageId, startsWithSlashCommand } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
 import { handOverNext } from "./hand-over.ts";
 import { storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { oweForMessage } from "./making-titles.ts";
 import { savedAndOwed } from "./message.ts";
-import type { SentMessage } from "./message.ts";
+import type { Message, SentMessage } from "./message.ts";
 import { nextTurnOf } from "./next-turn.ts";
 import type { Asked } from "./next-turn.ts";
-import { refuse, refuseHeldBack, refuseTaken } from "./refusals.ts";
+import { refuse, refuseHeldBack, refuseTaken, refuseToEndTasks } from "./refusals.ts";
 import { settingsForTurn } from "./settings-change.ts";
 import { startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
@@ -41,15 +43,18 @@ const checkMessage = Effect.fnUntraced(function* (state: SendingState, message: 
   };
 });
 
+/** Whether a running Turn cannot take the message, whichever it is: it starts one of its own. */
+export const startsItsOwnTurn = ({ adapter }: SlotFilling, text: string): boolean =>
+  startsWithSlashCommand(text) || !adapter.capabilities.includes("messageWhileTurnRuns");
+
+export const isBeingStopped = (state: SendingState, sessionId: SessionId): boolean =>
+  state.streams.get(sessionId)?.turn.stopping === true;
+
 const waitsForTheTurnsEnd = (
   state: SendingState,
-  { adapter }: SlotFilling,
+  harness: SlotFilling,
   { queue = false, sessionId, text }: SentMessage,
-): boolean =>
-  queue ||
-  startsWithSlashCommand(text) ||
-  !adapter.capabilities.includes("messageWhileTurnRuns") ||
-  state.streams.get(sessionId)?.turn.stopping === true;
+): boolean => queue || startsItsOwnTurn(harness, text) || isBeingStopped(state, sessionId);
 
 const queueMessage = Effect.fnUntraced(function* (
   state: SendingState,
@@ -69,11 +74,16 @@ const queueMessage = Effect.fnUntraced(function* (
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
 });
 
-const sendIntoRunningTurn = Effect.fnUntraced(function* (
+/**
+ * Saves a message into the running Turn, with its hand-over owed: one just sent, or one that `waited`
+ * in the queue, which it leaves with what it was sent with kept. Run under the permit of `taking`.
+ */
+export const sendIntoRunningTurn = Effect.fnUntraced(function* (
   state: SendingState,
-  message: SentMessage,
+  message: Message,
   named: ReadonlyArray<ImageOfMessage>,
-  keep: KeepReceipt<undefined>,
+  keep: Effect.Effect<void>,
+  waited?: WaitingMessage,
 ) {
   const { records, streams } = state;
   const stream = streams.get(message.sessionId);
@@ -84,12 +94,12 @@ const sendIntoRunningTurn = Effect.fnUntraced(function* (
   const { settings: setTo, revision } = yield* settingsForTurn(state, message.sessionId);
   const { owed, saved } = savedAndOwed(message, named, last.started.id);
   const taking = yield* last.started
-    .saveMessage(saved, setTo, (asSaved) =>
-      Effect.andThen(
-        keep(undefined),
-        oweForMessage(state, message.sessionId, message.itemId)(asSaved),
-      ),
-    )
+    .saveMessage(saved, setTo.permissionMode, {
+      sentWith: waited ?? setTo,
+      queue: waited === undefined ? [] : [{ _tag: "Taken", message: waited.message.id }],
+      keep: (asSaved) =>
+        Effect.andThen(keep, oweForMessage(state, message.sessionId, message.itemId)(asSaved)),
+    })
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
   if (taking._tag === "permissionModeChanged") {
     const recordChange = yield* records.newestChangeOf(message.sessionId);
@@ -136,7 +146,9 @@ export const takeSent = Effect.fnUntraced(function* (
     yield* queueMessage(state, message, named, keep);
     return undefined;
   }
-  const taking = turnOpen ? yield* sendIntoRunningTurn(state, message, named, keep) : "turnEnded";
+  const taking = turnOpen
+    ? yield* sendIntoRunningTurn(state, message, named, keep(undefined))
+    : "turnEnded";
   if (taking === "saved") {
     return undefined;
   }
@@ -155,15 +167,11 @@ export const takeSent = Effect.fnUntraced(function* (
   // A message that would end a stream while a Background Task runs on it is refused, as in T3 Code
   // (#93).
   if (next._tag === "wouldEndTasks") {
-    return yield* refuse(
-      "backgroundTasksRunning",
-      "A Background Task of the Session is open, and the stream it runs on cannot take a Turn with what the Session is set to now; its end would end the task.",
-      { _tag: "BackgroundTasks", itemIds: next.tasks },
-    );
+    return yield* refuseToEndTasks(next.tasks);
   }
   yield* startTurnFor(
     state,
-    { message, images: named, harness, folder, setTo, queue: { _tag: "Released" } },
+    { message, images: named, harness, folder, setTo, queue: [{ _tag: "Released" }] },
     next._tag === "take" ? next.stream : undefined,
     keep(undefined),
   );

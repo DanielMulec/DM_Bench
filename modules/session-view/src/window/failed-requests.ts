@@ -1,10 +1,17 @@
 import type { SessionItem, SessionItemId, SettingsOfSession, Turn } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { useAtom } from "@effect/atom-react";
+import type { Exit } from "effect";
 import type { Atom } from "effect/reactivity";
 import { useState } from "react";
 
-import type { NotCarriedOut, NotAnswered, NotChanged, NotSent } from "../client.ts";
+import type {
+  NotCarriedOut,
+  NotAnswered,
+  NotChanged,
+  NotSent,
+  QueueNotChanged,
+} from "../client.ts";
 
 /** A Client Request of the message box or of a request card that was not carried out, and why. */
 export type FailedRequest =
@@ -12,7 +19,18 @@ export type FailedRequest =
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered }
   | { readonly _tag: "NotStopped"; readonly why: NotCarriedOut }
   | { readonly _tag: "TaskNotStopped"; readonly why: NotCarriedOut }
-  | { readonly _tag: "NotChanged"; readonly why: NotChanged };
+  | { readonly _tag: "NotChanged"; readonly why: NotChanged }
+  | { readonly _tag: "QueueNotChanged"; readonly why: QueueNotChanged };
+
+/** What a request failed with, or that it never came to an answer. */
+export const failureOrNotReached = <E>(
+  exit: Exit.Failure<unknown, E>,
+): E | { readonly _tag: "NotReached"; readonly detail: string } => {
+  const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
+  return failure?._tag === "Fail"
+    ? failure.error
+    : { _tag: "NotReached", detail: String(exit.cause) };
+};
 
 const unreachableTexts = {
   NotSent: "session.notSent.unreachable",
@@ -20,6 +38,7 @@ const unreachableTexts = {
   NotStopped: "session.notStopped.unreachable",
   TaskNotStopped: "session.backgroundTasks.notStopped.unreachable",
   NotChanged: "session.notChanged.unreachable",
+  QueueNotChanged: "session.notChanged.unreachable",
 } as const;
 
 // A Turn whose mode is not known, as after a plan approved in a mode not taken, is not said to run
@@ -48,6 +67,10 @@ const refusalText = (failed: FailedRequest): string | undefined => {
       return text(`session.answerRefused.${failed.why.reason}`);
     case "NotChanged":
       return text(`session.settingsRefused.${failed.why.reason}`);
+    case "QueueNotChanged":
+      return failed.why.detail === null
+        ? text("session.settingsRefused.sessionNotFound")
+        : text("problem.hostRefused", { detail: failed.why.detail });
     case "NotStopped":
     case "TaskNotStopped":
       return undefined;

@@ -8,15 +8,15 @@ import type {
   SettingsChange,
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
 import { makeSendingAtoms } from "./sending.ts";
 import { openTurnOf } from "./shown-session.ts";
-import { makeUnsentAtoms } from "./unsent-message.ts";
+import { makeQueueAtoms } from "./queue-actions.ts";
+import { makeWrittenMessage } from "./written-message.ts";
 
 export type NotAnswered =
   | { readonly _tag: "Refused"; readonly reason: AnswerRefusal }
@@ -74,20 +74,9 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
-  const unsentRef = { ...ref, draft: messageBoxDraft };
-  const { attached, draft, kept, persistDraft } = makeUnsentAtoms(runtime, unsentRef);
-  const attachedAtoms = makeAttachedAtoms(runtime, attached, kept);
-  const imagesToSend = Atom.make((get) =>
-    AsyncResult.isInitial(get(kept)) || get(attachedAtoms.checking) > 0
-      ? Option.none()
-      : storedImagesOf(get(attached)),
-  );
-  const { notSent, pending, send } = makeSendingAtoms(runtime, unsentRef, record, {
-    attached,
-    attachedAtoms,
-    draft,
-    imagesToSend,
-  });
+  const messageBox = makeWrittenMessage(runtime, { ...ref, draft: messageBoxDraft });
+  const { notSent, pending, send } = makeSendingAtoms(runtime, messageBox, record);
+  const queue = makeQueueAtoms(runtime, { messageBox, notSent, pending, record });
   const stopAsked = Atom.keepAlive(Atom.make<StopAsked | null>(null));
   let stopAttempts = 0;
   const stop = Atom.keepAlive(
@@ -207,17 +196,11 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     ),
   );
   return {
+    ...messageBox,
     record,
     pending,
     notSent,
-    draft,
-    attached,
-    persistDraft,
-    refusedFiles: attachedAtoms.refused,
-    imagesToSend,
-    attach: attachedAtoms.attach,
-    removeAttached: attachedAtoms.remove,
-    image: attachedAtoms.image,
+    queue,
     send,
     stop,
     stopAsked,

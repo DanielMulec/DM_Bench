@@ -2,11 +2,11 @@ import type { Effect, Exit } from "effect";
 
 import type { TurnReport } from "./harness-contract.ts";
 import type {
+  Changes,
   ConversationWrite,
   ItemIdTaken,
   ItemWrite,
   SavedBeside,
-  SentWith,
   TurnWrite,
 } from "./session-records/changes.ts";
 import type {
@@ -82,8 +82,8 @@ export interface StartedTurn {
    */
   readonly saveMessage: (
     message: ItemWrite,
-    setTo: SentWith & { readonly permissionMode: PermissionMode },
-    keep: SavedBeside<never>["keep"],
+    sessionsMode: PermissionMode,
+    beside: Pick<Changes, "queue" | "sentWith"> & Pick<SavedBeside<never>, "keep">,
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
   readonly permissionMode: () => PermissionMode | null;

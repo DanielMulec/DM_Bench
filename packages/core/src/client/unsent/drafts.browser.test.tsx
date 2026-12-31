@@ -13,6 +13,7 @@ import {
   Project,
   ProjectId,
   ProjectWithSessions,
+  QueuedMessageId,
   SessionGone,
   SessionId,
   SessionRow,
@@ -26,7 +27,14 @@ import {
   removalsKept,
   settled,
 } from "../../test-support/unsent-storage.ts";
-import { DraftRef, messageBoxDraft, nothingUnsent, UnsentDraft } from "./draft.ts";
+import {
+  DraftRef,
+  editDraftOf,
+  editedIn,
+  messageBoxDraft,
+  nothingUnsent,
+  UnsentDraft,
+} from "./draft.ts";
 import { UnsentDrafts } from "./drafts.ts";
 import { journalCharacterLimits } from "./journal.ts";
 
@@ -105,6 +113,11 @@ const startPage = Effect.gen(function* () {
   const context = yield* Layer.buildWithScope(UnsentDrafts.browser, scope);
   const drafts = yield* Effect.provide(UnsentDrafts, context);
   return { drafts, leave: Scope.close(scope, Exit.void) };
+});
+
+const editOf = (message: string): DraftRef => ({
+  ...box,
+  draft: editDraftOf(QueuedMessageId.make(message)),
 });
 
 const loadPage = Effect.tap(startPage, ({ drafts }) => drafts.kept(box));
@@ -405,6 +418,27 @@ describe("what the Window keeps of unsent text", () => {
       expect(yield* drafts.kept(box)).toEqual(words("Unsent"));
       expect(yield* drafts.kept(second)).toEqual(nothingUnsent);
       yield* leave;
+    }),
+  );
+
+  it.effect("names a Session's drafts that something is left of, on the next page too", () =>
+    Effect.gen(function* () {
+      const first = yield* loadPage;
+      first.drafts.keep(box, words("My own"));
+      first.drafts.keep(editOf("one"), words("An edit"));
+      first.drafts.keep(editOf("two"), words("Another"));
+      first.drafts.keep(boxOf("another-session"), words("Of another"));
+      first.drafts.clear(editOf("two"));
+      const now = yield* first.drafts.draftsOf(box);
+      yield* hidePage;
+      yield* first.leave;
+      const next = yield* startPage;
+      const after = yield* next.drafts.draftsOf(box);
+      yield* next.leave;
+
+      expect(new Set(now)).toEqual(new Set([messageBoxDraft, editOf("one").draft]));
+      expect(new Set(after)).toEqual(new Set(now));
+      expect(now.flatMap((draft) => editedIn(draft) ?? [])).toEqual(["one"]);
     }),
   );
 

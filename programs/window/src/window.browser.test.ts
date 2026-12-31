@@ -9158,3 +9158,605 @@ describe("a request other than a message whose connection is lost before its ans
       .toHaveTextContent(text("session.notChanged.unreachable"));
   });
 });
+
+const queuedRowIn = (window: FrameLocator, message: string) =>
+  queueIn(window).getByRole("listitem").filter({ hasText: message });
+
+type RowControl = "sendNow" | "edit" | "remove" | "moveUp" | "moveDown" | "cancelEdit";
+
+const rowControlIn = (window: FrameLocator, message: string, control: RowControl) =>
+  queuedRowIn(window, message).getByRole("button", {
+    name: text(`session.queue.${control}`),
+    exact: true,
+  });
+
+/** The two ways to use a control of a row: a click with the row hovered, and a key with the focus on it. */
+const waysToUse = [
+  {
+    way: "by pointer",
+    use: async (window: FrameLocator, message: string, control: RowControl) => {
+      await userEvent.hover(queuedRowIn(window, message));
+      await rowControlIn(window, message, control).click();
+    },
+  },
+  {
+    way: "by keyboard",
+    use: async (window: FrameLocator, message: string, control: RowControl) => {
+      const element = rowControlIn(window, message, control);
+      await expect.element(element).toBeEnabled();
+      element.element().focus();
+      await userEvent.keyboard("{Enter}");
+    },
+  },
+] as const;
+
+const [byPointer] = waysToUse;
+
+const linesIn = (all: (selector: string) => ReadonlyArray<Element>) =>
+  queuedRowsIn(all).map(({ line }) => line);
+
+const queueHeadIn = (window: FrameLocator, reads: "queued" | "paused") =>
+  queueIn(window).getByRole("button", { name: text(`session.queue.${reads}`), exact: true });
+
+const noticeIn = (
+  window: FrameLocator,
+  notice: "alreadySent" | "waitsInFront" | "editedOneSent" | "editKept" | "editDropped",
+) => window.getByText(text(`session.queue.notice.${notice}`), { exact: true });
+
+/**
+ * A Session with a held queue and no Turn, once a Turn was stopped. The Harness answers `next` in a
+ * Turn after it.
+ */
+const sessionWithHeldQueue = async (queued: (next: string) => ReadonlyArray<string>) => {
+  const { second: next, ...opened } = await sessionAtWork(stoppedTurn);
+  await opened.playUntil(answerArriving);
+  await queueByHost(opened.host, opened.sessionId(), queued(next));
+  await stopButtonIn(opened.window).click();
+  await opened.playUntil(turnEnded);
+  await expect.element(queueHeadIn(opened.window, "paused")).toBeVisible();
+  await expect.element(stopButtonIn(opened.window)).not.toBeInTheDocument();
+  return { ...opened, next };
+};
+
+const requestsNamed = (name: string) => shell.requestIds.filter((sent) => sent.name === name);
+
+/** Has another Client send the Queued Message now, as one that was taken meanwhile. */
+const takenMeanwhile = async (
+  { host, sessionId }: Pick<Awaited<ReturnType<typeof sessionAtWork>>, "host" | "sessionId">,
+  message: string,
+) => {
+  const saved = await savedSession(host, sessionId());
+  const queued = saved?.queue.messages.find((one) => one.text === message);
+  const messageId = queued?.id ?? expect.fail(`Nothing is queued as ${message}`);
+  await askHost(host, (client) => client.SendQueuedNow({ sessionId: sessionId(), messageId }));
+};
+
+describe("the controls on a row of the queue", () => {
+  it("are Send now at all times, and Edit, Remove, Move up and Move down while the row is hovered or has the focus", async () => {
+    const { host, sessionId, window } = await sessionAtWork();
+    await queueByHost(host, sessionId(), ["One.", "Two."]);
+    const opacity = (control: RowControl) => {
+      const tools = rowControlIn(window, "One.", control).element().closest("li > div > span");
+      return getComputedStyle(tools ?? rowControlIn(window, "One.", control).element()).opacity;
+    };
+    const hidden = ["edit", "remove", "moveUp", "moveDown"] as const;
+    await expect.element(rowControlIn(window, "One.", "sendNow")).toBeVisible();
+    await expect.poll(() => hidden.map(opacity)).toEqual(["0", "0", "0", "0"]);
+    expect(opacity("sendNow")).toBe("1");
+
+    await userEvent.hover(queuedRowIn(window, "One."));
+    await expect.poll(() => hidden.map(opacity)).toEqual(["1", "1", "1", "1"]);
+    await userEvent.hover(messageBoxIn(window));
+    await expect.poll(() => hidden.map(opacity)).toEqual(["0", "0", "0", "0"]);
+
+    rowControlIn(window, "One.", "sendNow").element().focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.poll(() => hidden.map(opacity)).toEqual(["1", "1", "1", "1"]);
+    await expect.element(rowControlIn(window, "One.", "moveDown")).toHaveFocus();
+  });
+
+  it.each(waysToUse)(
+    "move a message up and down and remove one $way, and the first cannot go up nor the last down",
+    async ({ use, way }) => {
+      const { all, host, sessionId, window } = await sessionAtWork();
+      for (const message of ["One.", "Two.", "Three."]) {
+        await messageBoxIn(window).fill(message);
+        await userEvent.keyboard(commandEnter);
+      }
+      await expect.poll(() => linesIn(all)).toEqual(["One.", "Two.", "Three."]);
+      const atHost = async () =>
+        (await savedSession(host, sessionId()))?.queue.messages.map((message) => message.text);
+
+      await use(window, "Three.", "moveUp");
+      await expect.poll(() => linesIn(all)).toEqual(["One.", "Three.", "Two."]);
+      if (way === "by keyboard") {
+        await expect.element(rowControlIn(window, "Three.", "moveUp")).toHaveFocus();
+        await userEvent.keyboard("{Enter}");
+      } else {
+        await use(window, "Three.", "moveUp");
+      }
+      await expect.poll(() => linesIn(all)).toEqual(["Three.", "One.", "Two."]);
+      await expect.element(rowControlIn(window, "Three.", "moveUp")).toBeDisabled();
+      await expect.element(rowControlIn(window, "Two.", "moveDown")).toBeDisabled();
+      await use(window, "One.", "moveDown");
+      await expect.poll(() => linesIn(all)).toEqual(["Three.", "Two.", "One."]);
+      await use(window, "Two.", "remove");
+
+      await expect.poll(() => linesIn(all)).toEqual(["Three.", "One."]);
+      await expect.poll(atHost).toEqual(["Three.", "One."]);
+      expect(queuedRowsIn(all).map(({ state }) => state)).toEqual(["waiting", "waiting"]);
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(waysToUse)(
+    "Send now while no Turn runs, $way, starts the message's Turn ahead of the others and has the paused queue go on",
+    async ({ use }) => {
+      const { all, host, next, playUntil, sessionId, window } = await sessionWithHeldQueue(
+        (answered) => ["Behind it.", answered],
+      );
+
+      await use(window, next, "sendNow");
+
+      const saved = await playUntil((now) => now.turns.length === 2);
+      expect(userMessagesIn(saved)).toHaveLength(2);
+      await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
+      await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
+      await expect.element(queueHeadIn(window, "queued")).toBeVisible();
+      expect((await savedSession(host, sessionId()))?.queue.held).toBe(false);
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(waysToUse)(
+    "Send now while a Turn runs, $way, hands the message into the Turn, which goes on",
+    async ({ use }) => {
+      const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+        recording: messageIntoTurn,
+      });
+      const [first = "", second = ""] = await commands.recordedMessages(messageIntoTurn);
+      await sendIn(window, first);
+      await playUntil(toolRunning);
+      await queueByHost(host, sessionId(), ["Behind it.", second]);
+
+      await use(window, second, "sendNow");
+
+      await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
+      await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
+      const saved = await savedSession(host, sessionId());
+      const [sentFirst, handedIn] = userMessagesIn(saved);
+      expect(handedIn?.turnId).toBe(sentFirst?.turnId);
+      expect(saved?.turns.map(({ end }) => end)).toEqual([null]);
+      await expect.element(stopButtonIn(window)).toBeVisible();
+      const finished = await playUntil(turnEnded);
+      expect(finished.turns[0]?.end?.reason).toBe("completed");
+    },
+  );
+
+  it("Send now on a Slash Command while a Turn runs moves it to the front, stops nothing and says that it goes first", async () => {
+    const { all, host, sessionId, window } = await sessionAtWork();
+    await queueByHost(host, sessionId(), ["One.", "/compact"]);
+    await expect
+      .element(rowControlIn(window, "/compact", "sendNow"))
+      .toHaveAttribute("title", text("session.queue.sendNow.goesToTheFront"));
+
+    await byPointer.use(window, "/compact", "sendNow");
+
+    await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
+    await expect.element(noticeIn(window, "waitsInFront")).toBeVisible();
+    await expect.element(stopButtonIn(window)).toBeVisible();
+    expect((await savedSession(host, sessionId()))?.turns.map(({ end }) => end)).toEqual([null]);
+  });
+
+  it("Send now while a request waits is refused above its card with the reason, the message stays queued, and the notice goes with the answer", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: permissionAllowed,
+    });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await playUntil(requestWaiting);
+    await queueByHost(host, sessionId(), ["Next."]);
+
+    await byPointer.use(window, "Next.", "sendNow");
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.requestOpen"));
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Next." }]);
+    await userEvent.hover(queuedRowIn(window, "Next."));
+    await expect.element(rowControlIn(window, "Next.", "edit")).toBeDisabled();
+    await expect
+      .element(rowControlIn(window, "Next.", "edit"))
+      .toHaveAttribute("title", text("session.queue.edit.answerFirst"));
+    await buttonIn(window, "session.request.allow").click();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Send now into a Turn in another Permission Mode says why as a sent message does, and the message stays queued", async () => {
+    const { all, host, sessionId, window } = await turnInAnotherModeThanTheBox();
+    await queueByHost(host, sessionId(), ["Next."]);
+
+    await byPointer.use(window, "Next.", "sendNow");
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.refused.permissionModeChanged"));
+    await expect.poll(() => linesIn(all)).toEqual(["Next."]);
+    await expect.element(messageBoxIn(window)).toHaveValue("one more");
+  });
+
+  it("Send now is off while the Turn is being stopped, as the Turn takes no message then", async () => {
+    const { host, playUntil, sessionId, window } = await sessionAtWork(stoppedTurn);
+    await playUntil(answerArriving);
+    await queueByHost(host, sessionId(), ["Next."]);
+    await expect.element(rowControlIn(window, "Next.", "sendNow")).toBeEnabled();
+
+    await stopButtonIn(window).click();
+
+    await expect.element(rowControlIn(window, "Next.", "sendNow")).toBeDisabled();
+    await playUntil(turnEnded);
+    await expect.element(rowControlIn(window, "Next.", "sendNow")).toBeEnabled();
+  });
+});
+
+const sendFirstKeys = "{Meta>}{Shift>}{Enter}{/Shift}{/Meta}";
+
+describe("⌘⇧Enter", () => {
+  it("sends the first Queued Message now from the message box, whose text and open menu of Slash Commands stay, and from anywhere else in the page", async () => {
+    const { all, next, playUntil, sessionId, window } = await sessionWithHeldQueue((answered) => [
+      answered,
+      "Behind it.",
+      "Last.",
+    ]);
+    await expect
+      .element(rowControlIn(window, next, "sendNow"))
+      .toHaveAttribute(
+        "title",
+        text("session.queue.sendNow.byKey", { does: text("session.queue.sendNow.startsATurn") }),
+      );
+    await messageBoxIn(window).fill("Mine");
+
+    await userEvent.keyboard(sendFirstKeys);
+
+    await playUntil((saved) => saved.turns.length === 2);
+    await expect.poll(() => linesIn(all)).toEqual(["Behind it.", "Last."]);
+    await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("Mine");
+    expect(messagesSent()).toHaveLength(1);
+
+    queueHeadIn(window, "queued").element().focus();
+    await userEvent.keyboard(sendFirstKeys);
+
+    await expect.poll(() => linesIn(all)).toEqual(["Last."]);
+    expect(requestsNamed("SendQueuedNow")).toHaveLength(2);
+    await expect.poll(() => draftsKeptOf(sessionId())).toHaveLength(1);
+  });
+
+  it("puts no command from the open menu of Slash Commands into the message box, and sends nothing where nothing is queued", async () => {
+    const { all, window } = await sessionWithSlashCommands();
+    await messageBoxIn(window).fill("/con");
+    await expect.element(slashMenuIn(window)).toBeVisible();
+
+    await userEvent.keyboard(sendFirstKeys);
+
+    await expect.element(messageBoxIn(window)).not.toHaveValue("/context ");
+    expect(requestsNamed("SendQueuedNow")).toEqual([]);
+    expect(messagesSent()).toEqual([]);
+    expect(linesIn(all)).toEqual([]);
+  });
+});
+
+/** Edits a message queued while a Turn runs, which that Turn answers once it is sent into it. */
+const editingWhileATurnRuns = async (written: string, own: string) => {
+  const opened = await sessionInWindow({ recording: messageIntoTurn });
+  const { host, playUntil, sessionId, window } = opened;
+  const [first = "", second = ""] = await commands.recordedMessages(messageIntoTurn);
+  await sendIn(window, first);
+  await playUntil(toolRunning);
+  await queueByHost(host, sessionId(), [second]);
+  if (own !== "") {
+    await messageBoxIn(window).fill(own);
+  }
+  await byPointer.use(window, second, "edit");
+  await expect.element(messageBoxIn(window)).toHaveValue(second);
+  if (written !== second && written !== "") {
+    await messageBoxIn(window).fill(written);
+  }
+  return { ...opened, second };
+};
+
+describe("the edit of a Queued Message", () => {
+  it.each(waysToUse)(
+    "$way takes its text and images into the message box and leaves the Session's own unsent text and image as they were, both also after a reload, until it is saved",
+    async ({ use }) => {
+      const opened = await sessionAtWork(imageIntoTurn);
+      const { all, host, reload, sessionId, view, window } = opened;
+      const circle = await theCircle();
+      pickFiles(view(), [{ ...circle, name: "queued.png" }]);
+      await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+      await messageBoxIn(window).fill("As sent.");
+      await userEvent.keyboard(commandEnter);
+      await expect.poll(() => linesIn(all)).toEqual(["As sent."]);
+      await queueByHost(host, sessionId(), ["Behind it."]);
+      const before = await savedSession(host, sessionId());
+      await messageBoxIn(window).fill("My own");
+      pickFiles(view(), [
+        { ...circle, name: "own.png" },
+        { ...circle, name: "own too.png" },
+      ]);
+      await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+
+      await use(window, "As sent.", "edit");
+
+      await expect.element(messageBoxIn(window)).toHaveValue("As sent.");
+      await expect.element(messageBoxIn(window)).toHaveFocus();
+      await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+      await expect
+        .element(queuedRowIn(window, "As sent.").getByText(text("session.queue.editing")))
+        .toBeVisible();
+      await expect
+        .poll(() => queuedRowsIn(all).map(({ state }) => state))
+        .toEqual(["editing", "waiting"]);
+      await expect.element(rowControlIn(window, "As sent.", "sendNow")).not.toBeInTheDocument();
+      await userEvent.hover(queuedRowIn(window, "Behind it."));
+      await expect.element(rowControlIn(window, "Behind it.", "edit")).toBeDisabled();
+      await messageBoxIn(window).fill("Edited.");
+      await expect.poll(() => draftsKeptOf(sessionId())).toHaveLength(2);
+      await expect
+        .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+        .toEqual(expect.arrayContaining(["Edited.", "My own"]));
+
+      await reload();
+
+      await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+      await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+      await expect.poll(() => linesIn(all)).toEqual(["As sent.", "Behind it."]);
+      await window.getByRole("button", { name: text("session.messageBox.saveEdit") }).click();
+
+      await expect.poll(() => linesIn(all)).toEqual(["Edited.", "Behind it."]);
+      await expect.element(messageBoxIn(window)).toHaveValue("My own");
+      await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+      const after = await savedSession(host, sessionId());
+      expect(after?.queue.messages[0]).toMatchObject({
+        id: before?.queue.messages[0]?.id,
+        text: "Edited.",
+        images: before?.queue.messages[0]?.images,
+      });
+      expect(after?.queue.messages[0]?.images).toHaveLength(1);
+      await reload();
+      await expect.element(messageBoxIn(window)).toHaveValue("My own");
+      await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    },
+  );
+
+  it("is saved by Enter, and cannot be saved with nothing in it", async () => {
+    const { all, host, sessionId, window } = await sessionAtWork();
+    await queueByHost(host, sessionId(), ["As sent."]);
+    await byPointer.use(window, "As sent.", "edit");
+    const save = window.getByRole("button", { name: text("session.messageBox.saveEdit") });
+
+    await messageBoxIn(window).fill("");
+    await expect.element(save).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    expect(requestsNamed("EditQueuedMessage")).toEqual([]);
+    await messageBoxIn(window).fill("Edited.");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => linesIn(all)).toEqual(["Edited."]);
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
+    expect(messagesSent()).toHaveLength(1);
+  });
+
+  it.each(waysToUse)(
+    "$way is cancelled on its row, which leaves the message as it was and brings the Session's own unsent text back",
+    async ({ use }) => {
+      const { all, host, reload, sessionId, window } = await sessionAtWork();
+      await queueByHost(host, sessionId(), ["As sent."]);
+      await messageBoxIn(window).fill("My own");
+      await use(window, "As sent.", "edit");
+      await messageBoxIn(window).fill("Edited.");
+
+      await use(window, "As sent.", "cancelEdit");
+
+      await expect.element(messageBoxIn(window)).toHaveValue("My own");
+      await expect.element(messageBoxIn(window)).toHaveFocus();
+      await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "As sent." }]);
+      expect(requestsNamed("EditQueuedMessage")).toEqual([]);
+      await expect
+        .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+        .toEqual(["My own"]);
+      await reload();
+      await expect.element(messageBoxIn(window)).toHaveValue("My own");
+    },
+  );
+
+  it.each([
+    { keeps: "stays in the empty message box", own: "", box: "Edited.", notice: "editKept" },
+    { keeps: "is dropped for own text", own: "My own", box: "My own", notice: "editDropped" },
+  ] as const)(
+    "whose message is taken meanwhile $keeps, a notice says so, and a reload shows the same",
+    async ({ box, notice, own }) => {
+      const opened = await editingWhileATurnRuns("Edited.", own);
+      const { all, reload, second, sessionId, window } = opened;
+
+      await takenMeanwhile(opened, second);
+
+      await expect.element(noticeIn(window, notice)).toBeVisible();
+      await expect.element(messageBoxIn(window)).toHaveValue(box);
+      await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
+      await expect.poll(() => linesIn(all)).toEqual([]);
+      await expect.element(sendButtonIn(window)).toBeEnabled();
+      await expect
+        .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+        .toEqual([box]);
+      await reload();
+      await expect.element(messageBoxIn(window)).toHaveValue(box);
+    },
+  );
+
+  it("whose message is taken as it was sent leaves nothing in the message box, and a notice says so", async () => {
+    const opened = await editingWhileATurnRuns("", "");
+    const { second, sessionId, window } = opened;
+
+    await takenMeanwhile(opened, second);
+
+    await expect.element(noticeIn(window, "editedOneSent")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("");
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
+  });
+
+  it("whose message is taken while the Window is away is closed as it comes back", async () => {
+    const opened = await editingWhileATurnRuns("Edited.", "");
+    const { address, host, second } = opened;
+    const id = opened.sessionId();
+    await expect
+      .poll(async () => (await draftsKeptOf(id)).map(({ draft }) => draft.text))
+      .toEqual(["Edited."]);
+    const at = address();
+    document.body.replaceChildren();
+    await takenMeanwhile({ host, sessionId: () => id }, second);
+
+    const { window } = openWindow(at);
+
+    await expect.element(noticeIn(window, "editKept")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+  });
+
+  it("that is saved once the message was taken says so, and stays in the message box", async () => {
+    const opened = await editingWhileATurnRuns("Edited.", "");
+    const { all, second, window } = opened;
+    shell.held = "Chunk";
+    await takenMeanwhile(opened, second);
+    expect(linesIn(all)).toEqual([second]);
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(noticeIn(window, "editKept")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+    await expect.element(sendButtonIn(window)).toBeEnabled();
+    letThrough();
+    await expect.poll(() => linesIn(all)).toEqual([]);
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+  });
+});
+
+describe("an action on a Queued Message that was already sent", () => {
+  it.each([
+    { control: "sendNow", asks: "SendQueuedNow" },
+    { control: "remove", asks: "RemoveQueuedMessage" },
+    { control: "moveDown", asks: "MoveQueuedMessage" },
+  ] as const)("says so on $control, and changes nothing", async ({ asks, control }) => {
+    const opened = await sessionInWindow({ recording: messageIntoTurn });
+    const { all, host, playUntil, sessionId, window } = opened;
+    const [first = "", second = ""] = await commands.recordedMessages(messageIntoTurn);
+    await sendIn(window, first);
+    await playUntil(toolRunning);
+    await queueByHost(host, sessionId(), [second, "Behind it."]);
+    await expect.poll(() => linesIn(all)).toEqual([second, "Behind it."]);
+    shell.held = "Chunk";
+    await takenMeanwhile(opened, second);
+    const before = await savedSession(host, sessionId());
+
+    await byPointer.use(window, second, control);
+
+    await expect.element(noticeIn(window, "alreadySent")).toBeVisible();
+    expect(requestsNamed(asks)).toHaveLength(1);
+    expect(await savedSession(host, sessionId())).toEqual(before);
+    letThrough();
+    await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Send now whose connection is lost", () => {
+  it.each([
+    { cut: "before the Host has it", what: "lost", turnsBefore: 1 },
+    { cut: "after the Host has it", what: "closesAfter", turnsBefore: 2 },
+  ] as const)(
+    "goes out again under its id when that is $cut, and is carried out once",
+    async ({ turnsBefore, what }) => {
+      const { all, host, next, playUntil, sessionId, window } = await sessionWithHeldQueue(
+        (answered) => ["Behind it.", answered],
+      );
+      shell.trouble = { name: "SendQueuedNow", what, times: 1 };
+      // Nothing the Host did reaches the page before the connection is gone.
+      shell.held = "Both";
+      await cutOff(async () => {
+        await byPointer.use(window, next, "sendNow");
+        await expect.poll(() => requestsNamed("SendQueuedNow")).toHaveLength(1);
+        if (what === "lost") {
+          shell.socket?.close();
+        }
+      });
+      await expect
+        .poll(async () => (await savedSession(host, sessionId()))?.turns.length)
+        .toBe(turnsBefore);
+      await expect.element(rowControlIn(window, next, "sendNow")).toBeDisabled();
+
+      shell.unreachable = false;
+      await expect.poll(() => requestsNamed("SendQueuedNow"), { timeout: 10_000 }).toHaveLength(2);
+      letThrough();
+
+      await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
+      await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
+      const [first, again] = requestsNamed("SendQueuedNow");
+      expect(again).toEqual(first);
+      const saved = await playUntil((now) => now.turns.length === 2);
+      expect(userMessagesIn(saved)).toHaveLength(2);
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+      await expect.element(noticeIn(window, "alreadySent")).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not go out again where the Session Record showed the message sent before that", async () => {
+    const { all, next, window } = await sessionWithHeldQueue((answered) => [answered]);
+    shell.held = "Exit";
+
+    await byPointer.use(window, next, "sendNow");
+    await expect.poll(() => linesIn(all)).toEqual([]);
+    await loseConnection();
+    await loseConnection();
+
+    expect(requestsNamed("SendQueuedNow")).toHaveLength(1);
+    await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says that the Host cannot be reached where it could not be put on the connection for 30 s, and the message stays queued", async () => {
+    const { all, next, window } = await sessionWithHeldQueue((answered) => [answered]);
+    shell.unreachable = true;
+    shell.closeHeard = { after: "SendQueuedNow" };
+    shell.socket?.close();
+    await byPointer.use(window, next, "sendNow");
+
+    await passTheWait();
+
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notSent.unreachable"));
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: next }]);
+    await expect.element(rowControlIn(window, next, "sendNow")).toBeEnabled();
+  });
+
+  it.each([
+    { control: "remove", asks: "RemoveQueuedMessage" },
+    { control: "moveUp", asks: "MoveQueuedMessage" },
+  ] as const)(
+    "a $control is not asked again, and the queue is as the Host has it",
+    async (action) => {
+      const { all, host, sessionId, window } = await sessionAtWork();
+      await queueByHost(host, sessionId(), ["One.", "Two."]);
+      await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+      loseOnItsWay(action.asks);
+
+      await byPointer.use(window, "Two.", action.control);
+
+      await expectNotAskedAgain(action.asks);
+      await expect
+        .element(window.getByRole("alert"))
+        .toHaveTextContent(text("session.notChanged.unreachable"));
+      await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+    },
+  );
+});

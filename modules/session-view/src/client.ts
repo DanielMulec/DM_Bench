@@ -19,8 +19,16 @@ export type {
   PanelOpening,
   SessionAtoms,
 } from "./client/session-atoms.ts";
-export { sendingBy, shownQueue, whileTurnRunsOf } from "./client/shown-queue.ts";
-export type { SendKey, ShownQueue, ShownQueued, WhileTurnRuns } from "./client/shown-queue.ts";
+export type { QueueNotChanged } from "./client/queue-actions.ts";
+export { sendingBy, sendNowDoesOf, shownQueue, whileTurnRunsOf } from "./client/shown-queue.ts";
+export type {
+  SendKey,
+  SendNowDoes,
+  ShownQueue,
+  ShownQueued,
+  WhileTurnRuns,
+} from "./client/shown-queue.ts";
+export type { WrittenMessage } from "./client/written-message.ts";
 export {
   isAllowedForSession,
   isDecision,

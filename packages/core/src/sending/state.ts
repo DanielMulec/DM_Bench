@@ -12,6 +12,7 @@ import type { Snapshots } from "../snapshots.ts";
 import type { SessionId, SessionItemId, TurnId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 import type { OwedMessage } from "./owed-message.ts";
+import type { SendLane } from "./send-lane.ts";
 import type { OpenStream, StreamState } from "./stream-state.ts";
 
 export interface SendingState {
@@ -32,6 +33,8 @@ export interface SendingState {
    * name writes, second Snapshots and deletes, in a scope the Host's stop closes.
    */
   readonly running: FiberSet.FiberSet<unknown, unknown>;
+  /** What is asked of a Session's messages waits here for its turn, before the permit of `taking`. */
+  readonly inSendLane: SendLane;
   /**
    * The permit that orders the Sessions' messages, stops, answers and changes of what they are set
    * to, what a stream's reports change of it, the idle sweep, their titles, the hand-over of what is

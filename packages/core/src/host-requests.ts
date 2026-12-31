@@ -34,6 +34,11 @@ export const hostHandlers = HostRpcs.toLayer(
         Effect.flatMap(AnswerIsOut, (answered) =>
           sending.send({ ...message, answered, sentBy: windowAccess, queuedAs: null }),
         ),
+      SendQueuedNow: (asked) =>
+        Effect.flatMap(AnswerIsOut, (answered) => sending.sendQueuedNow({ ...asked, answered })),
+      EditQueuedMessage: (edit) => sending.editQueued(edit),
+      RemoveQueuedMessage: (asked) => sending.removeQueued(asked),
+      MoveQueuedMessage: (asked) => sending.moveQueued(asked),
       StopTurn: (asked) => sending.stop(asked),
       StopBackgroundTask: (asked) => sending.stopTask(asked),
       StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),

@@ -14,7 +14,7 @@ import type {
 import { heldBackCommandOf, listedInTheMenu } from "@dm-bench/core/shapes";
 import { Effect, Exit, Option, Stream, SubscriptionRef } from "effect";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import {
@@ -31,7 +31,7 @@ import {
   whileTurnRunsOf,
 } from "../client.ts";
 import type { NotCarriedOut, PanelOpening, SendKey, ShownEntry } from "../client.ts";
-import { failedRequestText, useFailedRequest } from "./failed-requests.ts";
+import { failedRequestText, failureOrNotReached, useFailedRequest } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
@@ -48,6 +48,7 @@ import { OpenTaskRows } from "./task-rows-open.tsx";
 import { hasOpenTodo, TodoDock } from "./todo-dock.tsx";
 import { TurnView } from "./turn.tsx";
 import type { NoticeActions } from "./turn.tsx";
+import { useQueue } from "./use-queue.ts";
 
 const Entry = ({
   entry,
@@ -71,15 +72,6 @@ const Entry = ({
   ) : (
     <TurnView shown={entry} harness={harness} actions={actions} onShowChanges={onShowChanges} />
   );
-
-const failureOrNotReached = <E,>(
-  exit: Exit.Failure<unknown, E>,
-): E | { readonly _tag: "NotReached"; readonly detail: string } => {
-  const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
-  return failure?._tag === "Fail"
-    ? failure.error
-    : { _tag: "NotReached", detail: String(exit.cause) };
-};
 
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
@@ -111,13 +103,17 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
     const settings = AsyncResult.getOrElse(useAtomValue(atoms.settings), () => undefined);
     const setSettings = useAtomSet(atoms.changeSettings, { mode: "promiseExit" });
+    const edited = useAtomValue(atoms.queue.editing);
+    const written = edited === null ? atoms : atoms.queue.editOf(edited);
     useAtomMount(atoms.persistDraft);
-    const [draft, setDraft] = useAtom(atoms.draft);
-    const attached = useAtomValue(atoms.attached);
-    const refusals = useAtomValue(atoms.refusedFiles).map(refusedFileText);
-    const intake = useImageIntake(atoms, harness);
-    const removeAttached = useAtomSet(atoms.removeAttached);
-    const imagesReady = Option.isSome(useAtomValue(atoms.imagesToSend));
+    useAtomMount(written.persistDraft);
+    const [draft, setDraft] = useAtom(written.draft);
+    const attached = useAtomValue(written.attached);
+    const refusals = useAtomValue(written.refusedFiles).map(refusedFileText);
+    const intake = useImageIntake(written, harness);
+    const removeAttached = useAtomSet(written.removeAttached);
+    const imagesReady = Option.isSome(useAtomValue(written.imagesToSend));
+    const field = useRef<HTMLTextAreaElement>(null);
     const setPanelAt = useAtomSet(atoms.panel);
     const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
     const [tasksListOpen, setTasksListOpen] = useAtom(atoms.backgroundTasksOpen);
@@ -129,13 +125,14 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       AsyncResult.getOrElse(useAtomValue(benchSettings), () => Option.none()),
       { onNone: () => null, onSome: (now) => now.enterWhileTurnRuns },
     );
+    const stopAsked = useAtomValue(atoms.stopAsked)?.turnId ?? null;
     const whileTurnRuns = whileTurnRunsOf({
       record,
       pending,
       draft,
       harness,
       setting: enterSetting,
-      stopAsked: useAtomValue(atoms.stopAsked)?.turnId ?? null,
+      stopAsked,
     });
     const sending = (key: SendKey) =>
       sendingBy(key, { record, setting: enterSetting, whileTurnRuns });
@@ -147,6 +144,16 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const request = waiting[0];
     const openTasks = openTasksOf(record);
     const [failed, setFailed] = useFailedRequest(atoms.notSent, { record, settings });
+    const queue = useQueue(atoms.queue, {
+      covered,
+      field,
+      harness,
+      onFailed: setFailed,
+      record,
+      requestOpen: request !== undefined,
+      stopAsked,
+    });
+    const notices = [...queue.notices, ...refusals];
     const [sendAttempts, setSendAttempts] = useState(0);
     const [lastShownRequest, setLastShownRequest] = useState(request?.id);
     if (!covered && request !== undefined && request.id !== lastShownRequest) {
@@ -159,14 +166,19 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const submit = (key: SendKey) => {
       const by = sending(key);
       const staysInTheMessageBox =
-        (draft.trim().length === 0 && attached.length === 0) ||
-        !imagesReady ||
-        heldBack !== null ||
-        settingsChangesUnderway > 0;
-      if (by === null || staysInTheMessageBox) {
+        (draft.trim().length === 0 && attached.length === 0) || !imagesReady || heldBack !== null;
+      if (staysInTheMessageBox) {
+        return;
+      }
+      if (edited !== null) {
+        queue.saveEdit();
+        return;
+      }
+      if (by === null || settingsChangesUnderway > 0) {
         return;
       }
       setFailed(undefined);
+      queue.clearNotice();
       setSendAttempts((count) => count + 1);
       send(by);
     };
@@ -248,6 +260,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           under={openTasks.length > 0}
         />
         <QueueDock
+          actions={queue.actions}
           queue={shownQueue(record, pending)}
           open={queueOpen}
           onOpen={setQueueOpen}
@@ -316,7 +329,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
             {requestOnTheCard !== undefined ? (
               <>
                 {failedAlert}
-                <BoxNotices notices={refusals} />
+                <BoxNotices notices={notices} />
                 <div className="flex flex-col">
                   {docked}
                   <RequestCard
@@ -341,12 +354,14 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 docked={docked}
                 harness={harness}
                 draft={draft}
+                editing={edited !== null}
+                field={field}
                 heldBack={heldBack}
                 slashMenu={slashMenu}
                 attached={attached}
                 imageAt={atoms.image}
                 imagesReady={imagesReady}
-                notices={refusals}
+                notices={notices}
                 onAttach={intake.take}
                 onPaste={intake.onPaste}
                 onRemoveAttached={removeAttached}

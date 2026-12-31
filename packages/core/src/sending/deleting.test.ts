@@ -18,6 +18,7 @@ import { throwawayDataFolder, warmAdapterFixture } from "../test-support/warm-st
 import { deleteSession, removingLeftovers } from "./deleting.ts";
 import { handingOver, handOverNext, oweHandOver } from "./hand-over.ts";
 import { owedMessage } from "./owed-message.ts";
+import { makeSendLane } from "./send-lane.ts";
 import type { SendingState } from "./state.ts";
 
 /** Work of a Session's under way that never ends, behind which the rest of its list waits. */
@@ -54,6 +55,7 @@ const sendingState = Effect.gen(function* () {
     owedMessages,
     running: yield* FiberSet.make<unknown, unknown>(),
     taking,
+    inSendLane: makeSendLane(),
     streams: new Map(),
     holding: new Map(),
     waitingForTheFile: new Set(),

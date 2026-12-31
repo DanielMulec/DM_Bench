@@ -3,7 +3,7 @@ import type { HarnessDescription } from "@dm-bench/core/shapes";
 import type { ClipboardEvent, DragEvent, ReactNode } from "react";
 
 import { refusedWithoutImages } from "../client.ts";
-import type { SessionAtoms } from "../client.ts";
+import type { WrittenMessage } from "../client.ts";
 
 const carriesFiles = (data: DataTransfer | null): boolean => data?.types.includes("Files") === true;
 
@@ -32,7 +32,7 @@ export interface ImageIntake {
 
 /** How the Session's message box takes the files of a paste or a drop. */
 export const useImageIntake = (
-  atoms: SessionAtoms,
+  atoms: Pick<WrittenMessage, "attach" | "refusedFiles">,
   harness: HarnessDescription | null,
 ): ImageIntake => {
   const attach = useAtomSet(atoms.attach);

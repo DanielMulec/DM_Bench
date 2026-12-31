@@ -9,8 +9,8 @@ import type {
   Turn,
 } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
-import { ArrowUpIcon, SquareIcon } from "@dm-bench/ui/icons";
-import type { ClipboardEvent, KeyboardEvent, ReactNode } from "react";
+import { ArrowUpIcon, CheckIcon, SquareIcon } from "@dm-bench/ui/icons";
+import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from "react";
 
 import type { AttachedImage, WhileTurnRuns } from "../client.ts";
 import { AttachButton } from "./attach-button.tsx";
@@ -39,7 +39,11 @@ const placeholderOf = (
   harness: HarnessDescription | null,
   whileTurnRuns: WhileTurnRuns | null,
   slashCommands: boolean,
+  editing: boolean,
 ): string => {
+  if (editing) {
+    return text("session.messageBox.editing");
+  }
   if (harness === null) {
     return text("session.messageBox");
   }
@@ -57,11 +61,13 @@ const SettingsGroup = ({ children }: { readonly children: ReactNode }) => (
 );
 
 const SendOrStop = ({
+  editing,
   empty,
   whileTurnRuns,
   sendable,
   onStop,
 }: {
+  readonly editing: boolean;
   readonly empty: boolean;
   readonly whileTurnRuns: WhileTurnRuns | null;
   readonly sendable: boolean;
@@ -71,7 +77,7 @@ const SendOrStop = ({
     {whileTurnRuns === null ? null : (
       <Button
         type="button"
-        variant={empty ? "default" : "outline"}
+        variant={empty && !editing ? "default" : "outline"}
         size="icon-sm"
         className="ml-1 rounded-full"
         aria-label={text("session.stop")}
@@ -81,7 +87,19 @@ const SendOrStop = ({
         <SquareIcon aria-hidden className="size-3 fill-current" />
       </Button>
     )}
-    {whileTurnRuns !== null && empty ? null : (
+    {editing ? (
+      <Button
+        type="submit"
+        size="icon-sm"
+        className="ml-1 rounded-full"
+        aria-label={text("session.messageBox.saveEdit")}
+        title={text("session.messageBox.saveEdit")}
+        disabled={!sendable}
+      >
+        <CheckIcon aria-hidden />
+      </Button>
+    ) : null}
+    {editing || (whileTurnRuns !== null && empty) ? null : (
       <Button
         type="submit"
         size="icon-sm"
@@ -127,6 +145,8 @@ export const MessageBox = ({
   attached,
   docked,
   draft,
+  editing,
+  field,
   harness,
   heldBack,
   imageAt,
@@ -153,6 +173,9 @@ export const MessageBox = ({
   /** What stands right atop the box, such as the Session's todo list. */
   readonly docked: ReactNode;
   readonly draft: string;
+  /** Whether what is written is the edit of a Queued Message, which the main button saves. */
+  readonly editing: boolean;
+  readonly field: RefObject<HTMLTextAreaElement | null>;
   readonly harness: HarnessDescription | null;
   /** The command DM Bench holds back that the message starts with, or null. */
   readonly heldBack: string | null;
@@ -197,12 +220,14 @@ export const MessageBox = ({
         <div className="rounded-2xl border bg-card shadow-lg transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
           <AttachedThumbnails images={attached} imageAt={imageAt} onRemove={onRemoveAttached} />
           <textarea
+            ref={field}
             aria-label={text("session.messageBox")}
             {...slashMenu.field}
             placeholder={placeholderOf(
               harness,
               whileTurnRuns,
               (settings?.declared.slashCommands.length ?? 0) > 0,
+              editing,
             )}
             rows={1}
             value={draft}
@@ -230,9 +255,15 @@ export const MessageBox = ({
                 </SettingsGroup>
               )}
               <SendOrStop
+                editing={editing}
                 empty={empty}
                 whileTurnRuns={whileTurnRuns}
-                sendable={!empty && imagesReady && heldBack === null && !settling && enterKnown}
+                sendable={
+                  !empty &&
+                  imagesReady &&
+                  heldBack === null &&
+                  (editing || (!settling && enterKnown))
+                }
                 onStop={onStop}
               />
             </div>

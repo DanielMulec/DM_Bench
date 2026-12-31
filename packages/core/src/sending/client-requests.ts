@@ -4,14 +4,18 @@ import { requestKind } from "../receipts.ts";
 import type { ClientRequest, RequestKind } from "../receipts.ts";
 import {
   AnswerRefused,
+  QueueChangeOutcome,
   RenameRefused,
   RequestAnswer,
+  SendNowOutcome,
   SendRefused,
   SessionNotFound,
   SettingsRefused,
 } from "../shapes.ts";
 import type {
   ClientRequestId,
+  QueuedMessageId,
+  QueueMove,
   SendRefusal,
   SessionId,
   SessionItemId,
@@ -31,6 +35,21 @@ export interface SessionItemRequest extends SessionRequest {
   readonly itemId: SessionItemId;
 }
 
+/** A Client Request about one Queued Message. */
+export interface QueuedMessageRequest extends SessionRequest {
+  readonly messageId: QueuedMessageId;
+}
+
+export interface QueuedEdit extends QueuedMessageRequest {
+  readonly text: string;
+  /** The ids of its images, in their order. */
+  readonly images: ReadonlyArray<string>;
+}
+
+export interface QueuedMove extends QueuedMessageRequest {
+  readonly move: QueueMove;
+}
+
 export interface Answer extends SessionItemRequest {
   /** The Harness Request's answer; `itemId` names the request's Session Item. */
   readonly answer: RequestAnswer;
@@ -48,6 +67,10 @@ export interface Seen extends SessionRequest {
 export type ChangeOfSession = SessionRequest & SettingsChange;
 
 const message = requestKind("SendMessage", Schema.Undefined, SendRefused);
+const sendNow = requestKind("SendQueuedNow", SendNowOutcome, SendRefused);
+const queueEdit = requestKind("EditQueuedMessage", QueueChangeOutcome, SendRefused);
+const queueRemoval = requestKind("RemoveQueuedMessage", QueueChangeOutcome, SessionNotFound);
+const queueMove = requestKind("MoveQueuedMessage", QueueChangeOutcome, SessionNotFound);
 const stop = requestKind("StopTurn", Schema.Void, Schema.Never);
 const taskStop = requestKind("StopBackgroundTask", Schema.Void, Schema.Never);
 const allTasksStop = requestKind("StopAllBackgroundTasks", Schema.Void, Schema.Never);
@@ -66,6 +89,9 @@ const liftable: ReadonlySet<SendRefusal> = new Set<SendRefusal>([
   "permissionModeChanged",
   "backgroundTasksRunning",
   "hostStopping",
+  "requestOpen",
+  "turnStopping",
+  "notRunnable",
 ]);
 
 const withoutContent =
@@ -87,6 +113,57 @@ export const messageRequest = (
   of: { sessionId },
   content: { text, images, ...(queue ? { queue } : null) },
   liftable: ({ reason }) => liftable.has(reason),
+});
+
+export const sendNowRequest = ({
+  messageId,
+  requestId,
+  sessionId,
+}: QueuedMessageRequest): ClientRequest<SendNowOutcome, SendRefused> => ({
+  id: requestId,
+  kind: sendNow,
+  of: { sessionId },
+  content: { messageId },
+  liftable: ({ reason }) => liftable.has(reason),
+});
+
+export const queueEditRequest = ({
+  images,
+  messageId,
+  requestId,
+  sessionId,
+  text,
+}: QueuedEdit): ClientRequest<QueueChangeOutcome, SendRefused> => ({
+  id: requestId,
+  kind: queueEdit,
+  of: { sessionId },
+  content: { messageId, text, images },
+  liftable: ({ reason }) => liftable.has(reason),
+});
+
+export const queueRemovalRequest = ({
+  messageId,
+  requestId,
+  sessionId,
+}: QueuedMessageRequest): ClientRequest<QueueChangeOutcome, SessionNotFound> => ({
+  id: requestId,
+  kind: queueRemoval,
+  of: { sessionId },
+  content: { messageId },
+  liftable: () => true,
+});
+
+export const queueMoveRequest = ({
+  messageId,
+  move,
+  requestId,
+  sessionId,
+}: QueuedMove): ClientRequest<QueueChangeOutcome, SessionNotFound> => ({
+  id: requestId,
+  kind: queueMove,
+  of: { sessionId },
+  content: { messageId, move },
+  liftable: () => true,
 });
 
 export const stopRequest = withoutContent(stop);

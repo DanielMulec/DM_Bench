@@ -18,7 +18,7 @@ import type { Capability } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { sendingBy, shownQueue, whileTurnRunsOf } from "./shown-queue.ts";
+import { sendingBy, sendNowDoesOf, shownQueue, whileTurnRunsOf } from "./shown-queue.ts";
 import { shownSession, unansweredFromNow } from "./shown-session.ts";
 
 const turnId = TurnId.make("a-turn");
@@ -127,7 +127,7 @@ describe("the queue as the session view shows it", () => {
     const unanswered = unansweredFromNow(record, pending("sent", "queue"));
 
     expect(shownQueue(record, [unanswered]).messages).toMatchObject([
-      { id: "sent", saving: false },
+      { id: "sent", saved: false, saving: false },
     ]);
     expect(shownSession(record, [unanswered])).toEqual([]);
   });
@@ -163,6 +163,36 @@ const harnessWith = (capabilities: ReadonlyArray<Capability>) =>
     conversationRetentionSetting: "keepDays",
     capabilities,
   });
+
+describe("what Send now does with a Queued Message", () => {
+  const takesThem = harnessWith(["messageWhileTurnRuns"]);
+  const [message, command] = [{ text: "One." }, { text: "/compact" }];
+
+  it("starts a Turn while none runs, goes into the running one, and puts first what that one does not take", () => {
+    const none = { record: recordWith([]), harness: takesThem, stopAsked: null };
+    const oneRuns = { ...none, record: recordWith([], emptyQueue, [running]) };
+
+    expect([message, command].map((one) => sendNowDoesOf(one, none))).toEqual([
+      "startsATurn",
+      "startsATurn",
+    ]);
+    expect([message, command].map((one) => sendNowDoesOf(one, oneRuns))).toEqual([
+      "goesIntoTheTurn",
+      "goesToTheFront",
+    ]);
+    expect(sendNowDoesOf(message, { ...oneRuns, harness: harnessWith([]) })).toBe("goesToTheFront");
+  });
+
+  it("waits for a stop to be done, also one the Host has told nothing of yet, but for a Slash Command", () => {
+    for (const now of [
+      { record: recordWith([], emptyQueue, [stoppingTurn]), harness: takesThem, stopAsked: null },
+      { record: recordWith([], emptyQueue, [running]), harness: takesThem, stopAsked: running.id },
+    ]) {
+      expect(sendNowDoesOf(message, now)).toBe("waitsForTheStop");
+      expect(sendNowDoesOf(command, now)).toBe("goesToTheFront");
+    }
+  });
+});
 
 describe("what becomes of a message while a Turn runs", () => {
   const now = {

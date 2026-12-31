@@ -4,6 +4,7 @@ import type {
   EnterWhileTurnRuns,
   HarnessDescription,
   QueuedMessage,
+  Turn,
   TurnId,
 } from "@dm-bench/core/shapes";
 
@@ -17,7 +18,9 @@ import {
 import type { Destination, PendingMessage } from "./shown-session.ts";
 
 export interface ShownQueued extends Pick<QueuedMessage, "id" | "images" | "text"> {
-  /** Whether the Host has not said yet that it saved the message. */
+  /** Whether the Host is known to hold it, without which nothing can be done with it. */
+  readonly saved: boolean;
+  /** Whether it is on its way to the Host, whose answer is still waited for. */
   readonly saving: boolean;
   /** Whether it holds the queue for the sake of the open Background Tasks, as its row then says. */
   readonly waitsForBackgroundTasks: boolean;
@@ -41,6 +44,7 @@ export const shownQueue = (
         id: message.id,
         text: message.text,
         images: message.images,
+        saved: true,
         saving: false,
         waitsForBackgroundTasks: message.waitsForBackgroundTasks && tasksOpen,
       })),
@@ -51,6 +55,7 @@ export const shownQueue = (
                 id: QueuedMessageId.make(id),
                 text,
                 images,
+                saved: false,
                 saving: unanswered === undefined,
                 waitsForBackgroundTasks: false,
               },
@@ -62,6 +67,12 @@ export const shownQueue = (
 };
 
 const requestOpen = (record: HeldRecord | undefined): boolean => waitingRequests(record).length > 0;
+
+const startsItsOwnTurn = (text: string, harness: HarnessDescription | null): boolean =>
+  startsWithSlashCommand(text) || harness?.capabilities.includes("messageWhileTurnRuns") !== true;
+
+const isBeingStopped = ({ id, stopping }: Turn, stopAsked: TurnId | null): boolean =>
+  stopping || id === stopAsked;
 
 /** What becomes of a message sent while a Turn runs. */
 export interface WhileTurnRuns {
@@ -98,10 +109,34 @@ export const whileTurnRunsOf = ({
   const openTurn = openTurnOf(record);
   const canOnlyWait =
     requestOpen(record) ||
-    startsWithSlashCommand(draft) ||
-    harness?.capabilities.includes("messageWhileTurnRuns") !== true ||
-    (openTurn !== undefined && (openTurn.stopping || openTurn.id === stopAsked));
+    startsItsOwnTurn(draft, harness) ||
+    (openTurn !== undefined && isBeingStopped(openTurn, stopAsked));
   return canOnlyWait ? { enter: "queue", offersBoth: false } : { enter: setting, offersBoth: true };
+};
+
+/** What "Send now" does with a Queued Message as things stand, or that the Host refuses it now. */
+export type SendNowDoes = "startsATurn" | "goesIntoTheTurn" | "goesToTheFront" | "waitsForTheStop";
+
+export const sendNowDoesOf = (
+  { text }: Pick<ShownQueued, "text">,
+  {
+    harness,
+    record,
+    stopAsked,
+  }: {
+    readonly record: HeldRecord | undefined;
+    readonly harness: HarnessDescription | null;
+    readonly stopAsked: TurnId | null;
+  },
+): SendNowDoes => {
+  const openTurn = openTurnOf(record);
+  if (openTurn === undefined) {
+    return "startsATurn";
+  }
+  if (startsItsOwnTurn(text, harness)) {
+    return "goesToTheFront";
+  }
+  return isBeingStopped(openTurn, stopAsked) ? "waitsForTheStop" : "goesIntoTheTurn";
 };
 
 /** A key that sends the message; the Send control does as Enter does. */

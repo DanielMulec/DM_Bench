@@ -6,6 +6,7 @@ import { Projects } from "./projects.ts";
 import { SessionId, SessionItemId, SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
 import type {
   ChangedTurns,
+  QueuedMessageId,
   SessionChange,
   SessionItem,
   SessionUpdate,
@@ -28,7 +29,7 @@ import { handOverStatements } from "./session-records/hand-overs.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
 import { queueStatements } from "./session-records/queue.ts";
-import type { NextQueued } from "./session-records/queue.ts";
+import type { WaitingMessage } from "./session-records/queue.ts";
 import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
 import { writingOf } from "./session-records/writing.ts";
 
@@ -129,7 +130,12 @@ export class SessionRecords extends Context.Service<
     /** The Turn of the Session that has not ended, if one has not. */
     readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
     /** The Queued Message the Host takes next, none while the Session's queue is held or empty. */
-    readonly nextQueued: (sessionId: SessionId) => Effect.Effect<Option.Option<NextQueued>>;
+    readonly nextQueued: (sessionId: SessionId) => Effect.Effect<Option.Option<WaitingMessage>>;
+    /** The Queued Message with that id, held or not, if it still waits. */
+    readonly queuedMessage: (
+      sessionId: SessionId,
+      id: QueuedMessageId,
+    ) => Effect.Effect<Option.Option<WaitingMessage>>;
     /** The number of the Session's newest saved change, 0 while it has none or is gone. */
     readonly newestChangeOf: (sessionId: SessionId) => Effect.Effect<number>;
     /** Runs a check and what it lets be saved in one transaction, which a failure undoes whole. */
@@ -228,6 +234,9 @@ export class SessionRecords extends Context.Service<
         );
 
       const nextQueued = (sessionId: SessionId) => Effect.orDie(queue.nextOf(sessionId));
+
+      const queuedMessage = (sessionId: SessionId, id: QueuedMessageId) =>
+        Effect.orDie(queue.messageOf(sessionId, id));
 
       const openRequestOf = (sessionId: SessionId) =>
         statements
@@ -438,6 +447,7 @@ export class SessionRecords extends Context.Service<
         save,
         saved,
         nextQueued,
+        queuedMessage,
         open,
         openChangedTurns,
         conversationOf,

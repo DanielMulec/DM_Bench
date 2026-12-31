@@ -41,7 +41,7 @@ export interface TurnToStart {
   readonly folder: string;
   readonly setTo: SessionSettings;
   /** What its start changes of the Session's queue. */
-  readonly queue: QueueChange;
+  readonly queue: ReadonlyArray<QueueChange>;
 }
 
 // Every start resumes at the conversation's end, with what was said in it outside DM Bench, as in
@@ -334,7 +334,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
         turns: [turn],
         newItems: [userMessage],
         sentWith: setTo,
-        queue: [queue],
+        queue,
       },
       {
         keep: (saved) =>

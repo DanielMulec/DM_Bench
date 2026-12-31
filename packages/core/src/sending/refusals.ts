@@ -13,6 +13,7 @@ import type {
   RefusedFor,
   RenameRefusal,
   SendRefusal,
+  SessionItemId,
   SettingsRefusal,
   SlashCommand,
 } from "../shapes.ts";
@@ -21,6 +22,8 @@ export const refuse = (reason: SendRefusal, message: string, refusedFor?: Refuse
   Effect.fail(
     new SendRefused({ reason, message, ...(refusedFor === undefined ? null : { refusedFor }) }),
   );
+
+export const refuseSessionGone = refuse("sessionNotFound", "The Host has no such Session.");
 
 export const refuseAnswer = (reason: AnswerRefusal, message: string) =>
   Effect.fail(new AnswerRefused({ reason, message }));
@@ -33,6 +36,15 @@ export const refuseRename = (reason: RenameRefusal, message: string) =>
 
 export const refuseTaken = (taken: ItemIdTaken) =>
   refuse("itemIdTaken", `The Session already holds a Session Item with the id ${taken.id}.`);
+
+export const refuseToEndTasks = (
+  itemIds: readonly [SessionItemId, ...ReadonlyArray<SessionItemId>],
+) =>
+  refuse(
+    "backgroundTasksRunning",
+    "A Background Task of the Session is open, and the stream it runs on cannot take a Turn set as the message needs it; its end would end the task.",
+    { _tag: "BackgroundTasks", itemIds },
+  );
 
 /**
  * Refuses a message that starts with a command DM Bench holds back, with the Slash Commands the

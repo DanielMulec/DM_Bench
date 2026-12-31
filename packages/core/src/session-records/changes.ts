@@ -11,8 +11,10 @@ import type {
   PermissionMode,
   QueuedMessage,
   QueuedMessageId,
+  QueueMove,
   SessionItemId,
   StopReason,
+  StoredImage,
   TurnEndReason,
   TurnChanges,
   TurnId,
@@ -80,7 +82,18 @@ type QueuedWrite = Pick<QueuedMessage, "id" | "images" | "sentBy" | "text"> & Se
 export type QueueChange =
   | { readonly _tag: "AddedLast"; readonly message: QueuedWrite }
   | { readonly _tag: "BackFromItsTurn"; readonly item: SessionItemId }
-  | { readonly _tag: "Taken"; readonly message: QueuedMessageId }
+  | { readonly _tag: "Taken" | "Removed"; readonly message: QueuedMessageId }
+  | {
+      readonly _tag: "Edited";
+      readonly message: QueuedMessageId;
+      readonly text: string;
+      readonly images: ReadonlyArray<StoredImage>;
+    }
+  | {
+      readonly _tag: "Moved";
+      readonly message: QueuedMessageId;
+      readonly to: QueueMove | "front";
+    }
   | {
       readonly _tag: "Held";
       /** The message whose Turn would end the open Background Tasks, where that holds the queue. */

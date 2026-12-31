@@ -144,7 +144,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
   });
 
-  const saveMessage: StartedTurn["saveMessage"] = (message, setTo, keep) =>
+  const saveMessage: StartedTurn["saveMessage"] = (message, mode, { keep, ...sent }) =>
     saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
@@ -154,13 +154,11 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           if (items.some(isOpenRequest)) {
             return Effect.succeed<MessageTaking>({ _tag: "requestOpen" });
           }
-          if (turn.permissionMode !== setTo.permissionMode) {
+          if (turn.permissionMode !== mode) {
             return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });
           }
           return saveChanged.pipe(
-            Effect.andThen(
-              records.save(run.sessionId, { newItems: [message], sentWith: setTo }, { keep }),
-            ),
+            Effect.andThen(records.save(run.sessionId, { newItems: [message], ...sent }, { keep })),
             Effect.map((): MessageTaking => {
               items.addSaved(message);
               return { _tag: "saved" };

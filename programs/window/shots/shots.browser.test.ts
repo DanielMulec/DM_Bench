@@ -2113,6 +2113,88 @@ describe("the queue above the message box, in Light and Dark", () => {
     await shoot(opened, "123-queue-paused");
   });
 
+  it("with a row's controls, by pointer and by keyboard, with one being edited, and after the edited one was sent", async () => {
+    const { host, id, opened, window } = await sessionAtWork();
+    const { store } = hostImagesOf({ url: host.url, access: Redacted.make(host.access) });
+    const picture = bytesOf(await drawnPicture(640, 400, "#2563eb"));
+    const image = (await Effect.runPromise(store(picture))).id;
+    const [, second = ""] = await commands.recordedMessages("message-into-turn");
+    const withPicture = "Compare this screenshot with the page.";
+    await queueTo(host, id, [...linedUp, { text: withPicture, images: [image] }, { text: second }]);
+    const rowOf = (message: string) =>
+      queueOf(opened).getByRole("listitem").filter({ hasText: message });
+    const [long = ""] = linedUp.map((message) => message.text);
+    await userEvent.hover(rowOf(long));
+    await shoot(opened, "134-queue-row-controls");
+
+    await rowOf(long)
+      .getByRole("button", { name: text("session.queue.showWhole") })
+      .click();
+    await shoot(opened, "136-queue-row-controls-shown-whole");
+    await rowOf(long)
+      .getByRole("button", { name: text("session.queue.showLess") })
+      .click();
+
+    await userEvent.hover(window.getByRole("banner"));
+    rowOf("/compact")
+      .getByRole("button", { name: text("session.queue.remove") })
+      .element()
+      .focus();
+    await userEvent.keyboard("{Tab}");
+    await shoot(opened, "137-queue-row-controls-by-keyboard");
+
+    const edit = async (message: string) => {
+      await userEvent.hover(rowOf(message));
+      await rowOf(message)
+        .getByRole("button", { name: text("session.queue.edit") })
+        .click();
+    };
+    const box = window.getByRole("textbox", { name: text("session.messageBox") });
+    await edit(withPicture);
+    await box.fill(`${withPicture} Say first what differs.`);
+    await userEvent.hover(window.getByRole("banner"));
+    await expect.element(window.getByRole("img", { name: /Image 1/u })).toBeVisible();
+    await shoot(opened, "135-queue-row-editing");
+    await rowOf(withPicture)
+      .getByRole("button", { name: text("session.queue.cancelEdit") })
+      .click();
+    await edit(second);
+    await box.fill(`${second} Say it in capitals.`);
+
+    const saved = await savedSession(host, id);
+    const messageId = saved?.queue.messages.find((message) => message.text === second)?.id;
+    await askHost(host, (client) =>
+      client.SendQueuedNow({
+        sessionId: id,
+        messageId: messageId ?? expect.fail("The message is not queued."),
+      }),
+    );
+    await expect
+      .element(window.getByText(text("session.queue.notice.editKept"), { exact: true }))
+      .toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "138-queue-edited-message-sent");
+  });
+
+  it("with Send now refused while a request waits", async () => {
+    const recording = "background-task-stopped";
+    const { host, id, opened, window } = await oneSession(
+      recording,
+      "Two sleeps in the background",
+    );
+    const [first = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await playUntil(host, id, requestWaiting);
+    await queueTo(host, id, linedUp.slice(1));
+    await queueOf(opened)
+      .getByRole("button", { name: text("session.queue.sendNow") })
+      .first()
+      .click();
+    await expect.element(window.getByRole("alert")).toBeVisible();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "139-queue-send-now-refused");
+  });
+
   it("a message being saved", async () => {
     const { host, id, opened, window } = await sessionAtWork();
     await queueTo(host, id, linedUp.slice(0, 2));

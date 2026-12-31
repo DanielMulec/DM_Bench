@@ -11,7 +11,10 @@ export const keptImagesOf = (attached: ReadonlyArray<AttachedImage>): UnsentDraf
     state._tag === "Stored" ? [{ image: state.image, name }] : [],
   );
 
-const attachedAgain = ({ images }: UnsentDraft): ReadonlyArray<AttachedImage> =>
+/** The images as attached ones, each shown from the Host. */
+export const attachedAgain = ({
+  images,
+}: Pick<UnsentDraft, "images">): ReadonlyArray<AttachedImage> =>
   images.map(({ image, name }) => ({
     key: image.id,
     name,

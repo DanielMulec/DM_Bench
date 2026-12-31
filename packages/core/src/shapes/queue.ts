@@ -29,4 +29,19 @@ export class SessionQueue extends Schema.Class<SessionQueue, { readonly brand: u
   messages: Schema.Array(QueuedMessage),
 }) {}
 
+/** One place up or down in a Session's queue. */
+export const QueueMove = Schema.Literals(["up", "down"]);
+export type QueueMove = typeof QueueMove.Type;
+
+/**
+ * What came of an edit, a removal or a move of a Queued Message; `alreadySent` changed nothing, as
+ * the message no longer waited.
+ */
+export const QueueChangeOutcome = Schema.Literals(["changed", "alreadySent"]);
+export type QueueChangeOutcome = typeof QueueChangeOutcome.Type;
+
+/** What came of sending a Queued Message now; `waitsInFront` for one that no running Turn takes. */
+export const SendNowOutcome = Schema.Literals(["sent", "waitsInFront", "alreadySent"]);
+export type SendNowOutcome = typeof SendNowOutcome.Type;
+
 export const emptyQueue = new SessionQueue({ held: false, messages: [] });

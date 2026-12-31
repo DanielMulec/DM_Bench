@@ -100,6 +100,28 @@ const english = {
   "session.queue.images": "{count} images",
   "session.queue.waitsForBackgroundTasks":
     "Waits: its Turn needs a new Harness, and starting one would end the background tasks still running.",
+  "session.queue.sendNow": "Send now",
+  "session.queue.sendNow.startsATurn": "Start a Turn with this message",
+  "session.queue.sendNow.goesIntoTheTurn": "Send into this Turn, which goes on",
+  "session.queue.sendNow.goesToTheFront": "Put first: it starts a Turn once this one has ended",
+  "session.queue.sendNow.waitsForTheStop": "This Turn is being stopped and takes no message",
+  "session.queue.sendNow.byKey": "{does} (⌘⇧Enter)",
+  "session.queue.edit": "Edit",
+  "session.queue.edit.answerFirst": "Edit it once you have answered the request",
+  "session.queue.edit.oneAtATime": "Edit it once the other edit is saved or cancelled",
+  "session.queue.editing": "Editing below",
+  "session.queue.cancelEdit": "Cancel",
+  "session.queue.remove": "Remove",
+  "session.queue.moveUp": "Move up",
+  "session.queue.moveDown": "Move down",
+  "session.queue.notice.alreadySent": "Nothing changed: that message had already been sent.",
+  "session.queue.notice.waitsInFront":
+    "That message goes first now. It starts its Turn once this one has ended.",
+  "session.queue.notice.editedOneSent": "The message you were editing had already been sent.",
+  "session.queue.notice.editKept":
+    "The message you were editing had already been sent. Your edit stays in the message box as a new message.",
+  "session.queue.notice.editDropped":
+    "The message you were editing had already been sent. Your edit was dropped, and your unsent text is back in the message box.",
   "session.queue.notSent.heldBack":
     "Not sent: /{command} is not available in DM Bench yet. A new Session gives a fresh conversation.",
   "session.queue.notSent.permissionMode":
@@ -139,6 +161,13 @@ const english = {
   "session.refused.hostStopping": "Not sent: DM Bench is stopping. Send it again once it is back.",
   "session.refused.backgroundTasksRunning":
     "Not sent: this change would end the background tasks still running in this Session. Send it again once they have finished, or stop them first.",
+  "session.refused.requestOpen":
+    "Not sent: a request of the Harness waits for your answer. Answer it, then send the message.",
+  "session.refused.turnStopping":
+    "Not sent: this Turn is being stopped. Send the message once it has ended.",
+  "session.refused.notRunnable":
+    "Not sent: the Harness does not report that it can run what this message was queued with, such as its Model, in the Session's Permission Mode. Pick another mode, or write the message again with other picks.",
+  "session.refused.messageEmpty": "Not saved: a queued message needs a text or an image.",
   "session.attach": "Attach images",
   "session.attached": "Attached images",
   "session.attached.remove": "Remove {name}",
@@ -255,6 +284,8 @@ const english = {
   "session.diff.showLess": "Show less",
   "session.diff.everyOccurrence": "Replaces every occurrence in the file.",
   "session.copied": "Copied",
+  "session.messageBox.editing": "Edit the queued message",
+  "session.messageBox.saveEdit": "Save edit",
   "session.messageBox.enterSends": "Enter sends into this Turn, ⌘Enter queues",
   "session.messageBox.enterQueues": "Enter queues, ⌘Enter sends into this Turn",
   "session.messageBox.waits": "Enter queues your message until this Turn has ended",

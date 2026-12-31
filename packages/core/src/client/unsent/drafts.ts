@@ -1,6 +1,7 @@
 import { Clock, Context, Deferred, Effect, Layer, Queue } from "effect";
 
 import type { HostId, ListUpdate } from "../../shapes.ts";
+import type { SessionRef } from "../held.ts";
 import { makeDatabase } from "./database.ts";
 import {
   draftAfter,
@@ -29,6 +30,8 @@ export class UnsentDrafts extends Context.Service<
      * is written from then on is held in memory alone, for as long as the page lives.
      */
     readonly kept: (ref: DraftRef) => Effect.Effect<UnsentDraft>;
+    /** The names of the Session's drafts, as `kept` has them, that something is left of. */
+    readonly draftsOf: (ref: SessionRef) => Effect.Effect<ReadonlyArray<string>>;
     /**
      * Keeps the fields of the draft as they are now, written 250 ms later, and leaves its others
      * as they were kept; a draft with nothing left is removed.
@@ -251,6 +254,15 @@ export class UnsentDrafts extends Context.Service<
       return {
         kept: (ref) =>
           Effect.map(Deferred.await(loaded), () => ({ ...nothingUnsent, ...heldNow(ref)?.draft })),
+        draftsOf: ({ hostId, sessionId }) =>
+          Effect.map(Deferred.await(loaded), () =>
+            [...(phase === "hydrated" ? drafts : editsOnUnread).values()].flatMap(
+              ({ draft, ref }) =>
+                draft !== null && ref.hostId === hostId && ref.sessionId === sessionId
+                  ? [ref.draft]
+                  : [],
+            ),
+          ),
         keep: (ref, fields) => {
           const before = drafts.get(draftKey(ref))?.draft ?? nothingUnsent;
           const unchanged = phase === "hydrated" && sameDraft(before, { ...before, ...fields });

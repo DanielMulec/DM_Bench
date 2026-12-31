@@ -25,8 +25,10 @@ import { StoredImages } from "./stored-images.ts";
 import { ClientRequestId } from "./shapes.ts";
 import type {
   AnswerRefused,
+  QueueChangeOutcome,
   RenameRefused,
   RequestIdUsed,
+  SendNowOutcome,
   SendRefused,
   SessionId,
   SessionNotFound,
@@ -38,6 +40,9 @@ import { messageRequest } from "./sending/client-requests.ts";
 import type {
   Answer,
   ChangeOfSession,
+  QueuedEdit,
+  QueuedMessageRequest,
+  QueuedMove,
   Rename,
   Seen,
   SessionItemRequest,
@@ -53,6 +58,10 @@ import type { Asked } from "./sending/next-turn.ts";
 import { readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import type { SentMessage } from "./sending/message.ts";
+import { editQueued, moveQueued, removeQueued } from "./sending/queue-changes.ts";
+import { inStepsUnderItsId, makeSendLane } from "./sending/send-lane.ts";
+import { sendQueuedNow } from "./sending/send-now.ts";
+import type { SendNow } from "./sending/send-now.ts";
 import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { mayFreeTheNext, takeNextQueued } from "./sending/queue.ts";
 import { turnRuns } from "./sending/stream-state.ts";
@@ -80,6 +89,23 @@ export class Sending extends Context.Service<
      * saved. Its own id is the request's. Unless it went into a Turn, it releases a held queue.
      */
     readonly send: (message: SentMessage) => Effect.Effect<void, SendRefused>;
+    /**
+     * Sends a Queued Message now, as the start of a Turn or into the running one, saved with the
+     * hand-over as `send` does, or moves it to the front of the queue. A refused one stays queued.
+     */
+    readonly sendQueuedNow: (
+      asked: SendNow,
+    ) => Effect.Effect<SendNowOutcome, SendRefused | RequestIdUsed>;
+    /** Replaces a Queued Message's text and images; an image it no longer names is removed as one never sent. */
+    readonly editQueued: (
+      edit: QueuedEdit,
+    ) => Effect.Effect<QueueChangeOutcome, SendRefused | RequestIdUsed>;
+    readonly removeQueued: (
+      asked: QueuedMessageRequest,
+    ) => Effect.Effect<QueueChangeOutcome, SessionNotFound | RequestIdUsed>;
+    readonly moveQueued: (
+      asked: QueuedMove,
+    ) => Effect.Effect<QueueChangeOutcome, SessionNotFound | RequestIdUsed>;
     /**
      * Stops the Session's running Turn, also one that is still starting, once that is saved. As it
      * ends, the Session's open Background Tasks close as interrupted, and its stream ends, held or
@@ -150,6 +176,7 @@ export class Sending extends Context.Service<
         owedMessages,
         running: yield* FiberSet.make<unknown, unknown>().pipe(Scope.provide(turnsScope)),
         taking,
+        inSendLane: makeSendLane(),
         streams: new Map(),
         holding: new Map(),
         waitingForTheFile: new Set(),
@@ -260,40 +287,12 @@ export class Sending extends Context.Service<
         }
       });
 
-      const inOrder = new Map<
-        SessionId,
-        { readonly permit: Semaphore.Semaphore; sending: number }
-      >();
-      const afterTheMessagesBefore = <A, E>(sessionId: SessionId, sending: Effect.Effect<A, E>) =>
-        Effect.acquireUseRelease(
-          Effect.sync(() => {
-            const order = inOrder.get(sessionId) ?? {
-              permit: Semaphore.makeUnsafe(1),
-              sending: 0,
-            };
-            order.sending += 1;
-            inOrder.set(sessionId, order);
-            return order;
-          }),
-          (order) => order.permit.withPermit(sending),
-          (order) =>
-            Effect.sync(() => {
-              order.sending -= 1;
-              if (order.sending === 0) {
-                inOrder.delete(sessionId);
-              }
-            }),
-        );
-
       const sendUnder = (id: ClientRequestId, message: SentMessage) => {
         const request = messageRequest(id, message);
-        return Effect.acquireUseRelease(
-          receipts.once(request, (_keep, holdId) => Effect.sync(holdId)),
-          (held) =>
-            held === undefined
-              ? Effect.void
-              : afterTheMessagesBefore(message.sessionId, take(message, request)),
-          (held) => Effect.sync(() => held?.()),
+        return inStepsUnderItsId(
+          receipts,
+          request,
+          state.inSendLane(message.sessionId, take(message, request)),
         ).pipe(Effect.catchTag("RequestIdUsed", (used) => refuse("itemIdTaken", used.message)));
       };
 
@@ -305,9 +304,7 @@ export class Sending extends Context.Service<
         });
 
       const takeNext = (sessionId: SessionId) =>
-        takeNextQueued(state, sessionId, (taking) =>
-          afterTheMessagesBefore(sessionId, taking),
-        ).pipe(
+        takeNextQueued(state, sessionId).pipe(
           Effect.catchDefect((defect) =>
             Effect.logWarning("The next Queued Message could not be taken.", defect),
           ),
@@ -324,6 +321,10 @@ export class Sending extends Context.Service<
 
       return Sending.of({
         send,
+        sendQueuedNow: (asked) => sendQueuedNow(state, asked),
+        editQueued: (edit) => editQueued(state, edit),
+        removeQueued: (asked) => removeQueued(state, asked),
+        moveQueued: (asked) => moveQueued(state, asked),
         stop: (asked) => stopTurn(state, asked),
         stopTask: (asked) => stopTask(state, asked),
         stopAllTasks: (asked) => stopAllTasks(state, asked),

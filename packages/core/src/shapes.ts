@@ -6,6 +6,7 @@ import {
   ClientRequestId,
   newClientRequestId,
   ProjectId,
+  QueuedMessageId,
   SessionId,
   SessionItemId,
   TurnId,
@@ -23,6 +24,7 @@ import {
   SettingsRefused,
 } from "./shapes/refusals.ts";
 import { RequestAnswer } from "./shapes/answers.ts";
+import { QueueChangeOutcome, QueueMove, SendNowOutcome } from "./shapes/queue.ts";
 import { Project, SessionUpdate } from "./shapes/sessions.ts";
 import { ChangesUnavailable, TurnChangeLines } from "./shapes/snapshots.ts";
 import {
@@ -141,7 +143,14 @@ export {
   takesKindOf,
   answeredRequest,
 } from "./shapes/requests.ts";
-export { emptyQueue, QueuedMessage, SessionQueue } from "./shapes/queue.ts";
+export {
+  emptyQueue,
+  QueueChangeOutcome,
+  QueuedMessage,
+  QueueMove,
+  SendNowOutcome,
+  SessionQueue,
+} from "./shapes/queue.ts";
 export { Project, Session, WholeSession, SessionChange, SessionUpdate } from "./shapes/sessions.ts";
 export {
   PermissionMode,
@@ -200,7 +209,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 40;
+export const connectionVersion = 41;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -285,6 +294,42 @@ export const HostRpcs = RpcGroup.make(
       queue: Schema.optionalKey(Schema.Boolean),
     },
     error: SendRefused,
+  }),
+  /**
+   * Sends a Queued Message now. While no Turn runs it starts one, ahead of the others, and releases
+   * the queue. A running Turn takes it and goes on; one that starts with a Slash Command, or that the
+   * Harness does not take while it works, waits in front instead. A refused one stays queued.
+   */
+  Rpc.make("SendQueuedNow", {
+    payload: { requestId, sessionId: SessionId, messageId: QueuedMessageId },
+    success: SendNowOutcome,
+    error: Schema.Union([SendRefused, RequestIdUsed]),
+  }),
+  /**
+   * Replaces a Queued Message's text and images, named by their ids in their order; its id, its place
+   * and what it was sent with stay. This, a removal and a move leave a held queue held.
+   */
+  Rpc.make("EditQueuedMessage", {
+    payload: {
+      requestId,
+      sessionId: SessionId,
+      messageId: QueuedMessageId,
+      text: Schema.String,
+      images: Schema.Array(Schema.String),
+    },
+    success: QueueChangeOutcome,
+    error: Schema.Union([SendRefused, RequestIdUsed]),
+  }),
+  Rpc.make("RemoveQueuedMessage", {
+    payload: { requestId, sessionId: SessionId, messageId: QueuedMessageId },
+    success: QueueChangeOutcome,
+    error: Schema.Union([SessionNotFound, RequestIdUsed]),
+  }),
+  /** Moves a Queued Message past its neighbour; the first one up, or the last one down, stays. */
+  Rpc.make("MoveQueuedMessage", {
+    payload: { requestId, sessionId: SessionId, messageId: QueuedMessageId, move: QueueMove },
+    success: QueueChangeOutcome,
+    error: Schema.Union([SessionNotFound, RequestIdUsed]),
   }),
   /**
    * Stops the Session's running Turn, which ends as interrupted, and holds the Session's queue, also

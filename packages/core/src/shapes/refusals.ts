@@ -49,9 +49,9 @@ export const MessageImagesRefusal = Schema.Literals([
 export type MessageImagesRefusal = typeof MessageImagesRefusal.Type;
 
 /**
- * Why a message was neither taken nor queued: `imageTypeNotTaken` for an
- * image no longer of its type, `itemIdTaken` for an id used before, `permissionModeChanged` into a Turn in another or an unknown mode,
- * `backgroundTasksRunning` where a task's stream cannot take the Turn, `hostStopping` as it stops.
+ * Why a message was neither taken nor queued, or, where it was a Queued Message, not sent now or not
+ * edited: `permissionModeChanged` into a Turn in another or an unknown mode, `notRunnable` with what
+ * it was queued with, `backgroundTasksRunning` where a task's stream cannot take the Turn.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -63,6 +63,10 @@ export const SendRefusal = Schema.Literals([
   "commandHeldBack",
   "backgroundTasksRunning",
   "hostStopping",
+  "requestOpen",
+  "turnStopping",
+  "notRunnable",
+  "messageEmpty",
 ]);
 export type SendRefusal = typeof SendRefusal.Type;
 

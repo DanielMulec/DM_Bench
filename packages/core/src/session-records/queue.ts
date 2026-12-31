@@ -9,7 +9,7 @@ import {
   SessionQueue,
   StoredImage,
 } from "../shapes.ts";
-import type { SessionId } from "../shapes.ts";
+import type { QueueMove, SessionId } from "../shapes.ts";
 import type { QueueChange, SentWith } from "./changes.ts";
 
 const Images = Schema.fromJsonString(Schema.Array(StoredImage));
@@ -26,7 +26,7 @@ const QueuedRow = Schema.Struct({
 });
 
 /** A Queued Message with what the Session was set to when it was sent. */
-export interface NextQueued extends SentWith {
+export interface WaitingMessage extends SentWith {
   readonly message: QueuedMessage;
 }
 
@@ -39,17 +39,38 @@ const toQueued = (row: typeof QueuedRow.Type) =>
     waitsForBackgroundTasks: row.waits_for_background_tasks === 1,
   });
 
+const toWaiting = (row: typeof QueuedRow.Type): WaitingMessage => ({
+  message: toQueued(row),
+  picks: row.picks,
+  plan: row.plan === 1,
+});
+
 const encodeImages = Schema.encodeSync(Images);
 export const encodePicks = Schema.encodeSync(Picks);
 
+const everyPlace = (sql: Database["Service"], sessionId: SessionId) =>
+  sql`(SELECT place FROM queued_messages WHERE session_id = ${sessionId}
+       UNION ALL SELECT place FROM message_hand_overs WHERE session_id = ${sessionId})`;
+
+const nextPlace = (sql: Database["Service"], sessionId: SessionId) =>
+  sql`(SELECT COALESCE(MAX(place), 0) + 1 FROM ${everyPlace(sql, sessionId)})`;
+
+const placeBeforeAll = (sql: Database["Service"], sessionId: SessionId) =>
+  sql`(SELECT MIN(place) - 1 FROM ${everyPlace(sql, sessionId)})`;
+
 /**
- * The place after every message sent to the Session before, of those waiting and those that went
- * into a Turn: one that comes back from its Turn stands where it was sent.
+ * The place a message keeps on its way to a Harness, where it stands again if it comes back from its
+ * Turn: the one it waited in, or the one after every message sent to the Session before.
  */
-export const nextPlace = (sql: Database["Service"], sessionId: SessionId) =>
-  sql`(SELECT COALESCE(MAX(place), 0) + 1 FROM (
-        SELECT place FROM queued_messages WHERE session_id = ${sessionId}
-        UNION ALL SELECT place FROM message_hand_overs WHERE session_id = ${sessionId}))`;
+export const placeKept = (
+  sql: Database["Service"],
+  sessionId: SessionId,
+  queuedAs: QueuedMessageId | null,
+) =>
+  queuedAs === null
+    ? nextPlace(sql, sessionId)
+    : sql`(SELECT place FROM queued_messages
+           WHERE session_id = ${sessionId} AND id = ${queuedAs})`;
 
 const holdsOrReleases = ({ _tag }: QueueChange) => _tag === "Held" || _tag === "Released";
 
@@ -69,6 +90,14 @@ export const queueStatements = (sql: Database["Service"]) => {
     Request: Schema.String,
     Result: QueuedRow,
     execute: (sessionId) => sql`${inOrder(sessionId)} LIMIT 1`,
+  });
+
+  const one = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, id: Schema.String }),
+    Result: QueuedRow,
+    execute: ({ id, sessionId }) =>
+      sql`SELECT id, text, images, sent_by, picks, plan, waits_for_background_tasks
+          FROM queued_messages WHERE session_id = ${sessionId} AND id = ${id}`,
   });
 
   const heldRow = SqlSchema.findOneOption({
@@ -93,18 +122,53 @@ export const queueStatements = (sql: Database["Service"]) => {
 
   const nextOf = Effect.fnUntraced(function* (sessionId: SessionId) {
     if (yield* isHeld(sessionId)) {
-      return Option.none<NextQueued>();
+      return Option.none<WaitingMessage>();
     }
-    return Option.map(yield* first(sessionId), (next): NextQueued => ({
-      message: toQueued(next),
-      picks: next.picks,
-      plan: next.plan === 1,
-    }));
+    return Option.map(yield* first(sessionId), toWaiting);
   });
+
+  const messageOf = (sessionId: SessionId, id: QueuedMessageId) =>
+    Effect.map(one({ sessionId, id }), Option.map(toWaiting));
 
   const setHeld = (sessionId: SessionId, held: 0 | 1) =>
     sql`UPDATE sessions SET queue_held = ${held}
         WHERE id = ${sessionId} AND queue_held <> ${held} RETURNING id`;
+
+  const places = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ id: QueuedMessageId, place: Schema.Int }),
+    execute: (sessionId) =>
+      sql`SELECT id, place FROM queued_messages WHERE session_id = ${sessionId} ORDER BY place`,
+  });
+
+  const placeAt = (sessionId: SessionId, id: QueuedMessageId, place: number) =>
+    sql`UPDATE queued_messages SET place = ${place}
+        WHERE session_id = ${sessionId} AND id = ${id} RETURNING id`;
+
+  const swapWithNeighbour = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    id: QueuedMessageId,
+    move: QueueMove,
+  ) {
+    const waiting = yield* places(sessionId);
+    const at = waiting.findIndex((message) => message.id === id);
+    const moving = waiting[at];
+    const neighbour = at === -1 ? undefined : waiting[move === "up" ? at - 1 : at + 1];
+    return moving === undefined || neighbour === undefined
+      ? []
+      : yield* Effect.andThen(
+          placeAt(sessionId, neighbour.id, moving.place),
+          placeAt(sessionId, moving.id, neighbour.place),
+        );
+  });
+
+  const moveToTheFront = Effect.fnUntraced(function* (sessionId: SessionId, id: QueuedMessageId) {
+    const [front] = yield* places(sessionId);
+    return front === undefined || front.id === id
+      ? []
+      : yield* sql`UPDATE queued_messages SET place = ${placeBeforeAll(sql, sessionId)}
+                   WHERE session_id = ${sessionId} AND id = ${id} RETURNING id`;
+  });
 
   const writeOne = (sessionId: SessionId, change: QueueChange) => {
     switch (change._tag) {
@@ -125,7 +189,16 @@ export const queueStatements = (sql: Database["Service"]) => {
               JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
             WHERE h.session_id = ${sessionId} AND h.item_id = ${change.item}
             RETURNING id`;
+      case "Edited":
+        return sql`UPDATE queued_messages
+                   SET text = ${change.text}, images = ${encodeImages(change.images)}
+                   WHERE session_id = ${sessionId} AND id = ${change.message} RETURNING id`;
+      case "Moved":
+        return change.to === "front"
+          ? moveToTheFront(sessionId, change.message)
+          : swapWithNeighbour(sessionId, change.message, change.to);
       case "Taken":
+      case "Removed":
         return sql`DELETE FROM queued_messages
                    WHERE session_id = ${sessionId} AND id = ${change.message} RETURNING id`;
       case "Held":
@@ -170,5 +243,5 @@ export const queueStatements = (sql: Database["Service"]) => {
   const holdEach = sql`UPDATE sessions SET queue_held = 1
                        WHERE id IN (SELECT session_id FROM queued_messages)`;
 
-  return { queueOf, nextOf, writeAndReadIfChanged, holdEach };
+  return { queueOf, nextOf, messageOf, writeAndReadIfChanged, holdEach };
 };

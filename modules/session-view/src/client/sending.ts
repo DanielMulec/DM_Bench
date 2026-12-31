@@ -1,17 +1,18 @@
 import { askAgainOnceBack, WindowClient, withHandedBack } from "@dm-bench/core/client";
-import type { DraftRef, HeldRecord } from "@dm-bench/core/client";
+import type { HeldRecord } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { RefusedFor, SendRefusal, StoredImage, Turn } from "@dm-bench/core/shapes";
+import type { RefusedFor, SendRefusal, Turn } from "@dm-bench/core/shapes";
 import { Effect, Option, Stream, SubscriptionRef } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import type { AttachedImage, AttachedAtoms } from "./attached-images.ts";
+import type { AttachedImage } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
 import type { Sending } from "./shown-queue.ts";
 import { openTurnOf, unansweredFromNow, unsavedOf } from "./shown-session.ts";
 import type { PendingMessage } from "./shown-session.ts";
 import { keptImagesOf } from "./unsent-message.ts";
+import type { WrittenMessage } from "./written-message.ts";
 
 /**
  * A refused message keeps whether the running Turn's Permission Mode was not known as the refusal
@@ -28,12 +29,12 @@ export type NotSent =
     }
   | NotCarriedOut;
 
-const notReached: NotSent = {
+export const notReached: NotSent = {
   _tag: "NotReached",
   detail: "The message was not put on the connection to the Host.",
 };
 
-const notSentOf = (
+export const notSentOf = (
   failure:
     | {
         readonly _tag: "SendRefused";
@@ -56,15 +57,8 @@ const notSentOf = (
 
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
-interface MessageBoxAtoms {
-  readonly draft: Atom.Writable<string>;
-  readonly attached: Atom.Writable<ReadonlyArray<AttachedImage>>;
-  readonly attachedAtoms: AttachedAtoms;
-  readonly imagesToSend: Atom.Atom<Option.Option<ReadonlyArray<StoredImage>>>;
-}
-
 interface SendingAtoms {
-  /** Keeps a message sent from this page also once the Host saved it, but not one handed back. */
+  /** The messages sent from this page, but one handed back and one the Session Record showed since. */
   readonly pending: Atom.Writable<ReadonlyArray<PendingMessage>>;
   readonly notSent: Atom.Writable<NotSent | undefined>;
   readonly send: Atom.AtomResultFn<Sending, void>;
@@ -72,9 +66,8 @@ interface SendingAtoms {
 
 export const makeSendingAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
-  box: DraftRef,
+  { attached, draft, imagesToSend, ref: box, refusedFiles, release }: WrittenMessage,
   record: Atom.Atom<AsyncResult.AsyncResult<HeldRecord, unknown>>,
-  { attached, attachedAtoms, draft, imagesToSend }: MessageBoxAtoms,
 ): SendingAtoms => {
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
   const notSent = Atom.keepAlive(Atom.make<NotSent | undefined>(undefined));
@@ -151,7 +144,7 @@ export const makeSendingAtoms = (
           get.set(draft, "");
           get.set(attached, []);
           unsent.clear(box);
-          get.set(attachedAtoms.refused, []);
+          get.set(refusedFiles, []);
           get.set(notSent, undefined);
           get.set(pending, [...get(pending), message]);
           const settled = askAgainOnceBack({
@@ -175,9 +168,7 @@ export const makeSendingAtoms = (
             ),
           );
           const why = yield* Effect.raceFirst(settled, untilSaved(registry, message));
-          yield* why === undefined
-            ? attachedAtoms.release(sent)
-            : handBack(registry, message, sent, why);
+          yield* why === undefined ? release(sent) : handBack(registry, message, sent, why);
         }),
       { concurrent: true },
     ),
