@@ -3,19 +3,19 @@
  * clean stop or by a kill of its process, and what of DM Bench's own message is tried again.
  */
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, DateTime, Deferred, Effect, Option, Queue, Stream } from "effect";
+import { DateTime, Deferred, Effect, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 
-import type { HostClient } from "./client/connection.ts";
 import type { HarnessAdapter, HarnessReport, TurnStart } from "./harness-contract.ts";
 import { ConversationGone, HarnessMissing, NotSignedIn, UsageLimit } from "./shapes.ts";
-import type { SessionId, SessionItemId, StopReason, WholeSession } from "./shapes.ts";
+import type { SessionId, WholeSession } from "./shapes.ts";
 import {
   askedIn,
+  continuationsOwed,
   endsWithContinuations,
   goingOn,
   goOn,
@@ -26,6 +26,19 @@ import { inDatabase, knownOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { adapterWith, queue, textsIn, waitingIn } from "./test-support/queues.ts";
 import {
+  betweenTwoTries,
+  changeSetting,
+  failedFor,
+  hostNow,
+  isConfirmed,
+  killedWhileATurnRuns,
+  leaveRunning,
+  leftAlone,
+  quitWhileATurnRuns,
+  severalKilled,
+  waitingAtAGate,
+} from "./test-support/cut-turns.ts";
+import {
   asksInItsTurn,
   backgroundTask,
   breaksUnread,
@@ -34,11 +47,9 @@ import {
   dropped,
   ended,
   givenUpRequest,
-  hostOfItsOwn,
   itsWords,
   neverReadAnywhere,
   newSession,
-  notRead,
   send,
   startsATask,
   taken,
@@ -54,64 +65,6 @@ import {
   worksOn,
 } from "./test-support/warm-streams.ts";
 import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
-
-/** As `hostOfItsOwn`, at the time it is: Hosts in processes of their own ran before on the real clock. */
-const hostNow = (fixture: ReturnType<typeof adapterWith>, dataFolder: string) =>
-  TestClock.withLive(Clock.currentTimeMillis).pipe(
-    Effect.flatMap(TestClock.setTime),
-    Effect.andThen(hostOfItsOwn(fixture, dataFolder)),
-  );
-
-const isConfirmed = (dataFolder: string, id: SessionItemId) => () =>
-  knownOf(dataFolder, id) === "confirmed";
-
-/** Leaves a Turn running in a Session whose conversation the Turn before it began. */
-const leaveRunning = Effect.fnUntraced(function* (
-  client: HostClient,
-  dataFolder: string,
-  text = worksOn,
-) {
-  const sessionId = yield* newSession(client);
-  yield* send(client, sessionId, "Hello.");
-  yield* untilEnded(client, sessionId, 1);
-  const running = yield* send(client, sessionId, text);
-  if (text !== takenInSilence) {
-    yield* untilSeen(client, isConfirmed(dataFolder, running));
-  }
-  return sessionId;
-});
-
-const killedWhileATurnRuns = Effect.fnUntraced(function* (text = worksOn) {
-  const dataFolder = yield* throwawayDataFolder;
-  const { client, kill } = yield* killableHost(dataFolder, "theClock");
-  const sessionId = yield* leaveRunning(client, dataFolder, text);
-  yield* kill;
-  return { dataFolder, sessionId };
-});
-
-const quitWhileATurnRuns = Effect.fnUntraced(function* (
-  text = worksOn,
-  fixture: ReturnType<typeof adapterWith> = warmAdapterFixture(),
-) {
-  const dataFolder = yield* throwawayDataFolder;
-  const { client, stopHost } = yield* hostNow(fixture, dataFolder);
-  const sessionId = yield* leaveRunning(client, dataFolder, text);
-  yield* stopHost;
-  return { dataFolder, sessionId };
-});
-
-const changeSetting = (client: HostClient, on: boolean) =>
-  client.ChangeBenchSettings({ continueCutTurns: on });
-
-/** The Session a while after a start in which nothing goes on. */
-const leftAlone = Effect.fnUntraced(function* (dataFolder: string, sessionId: SessionId) {
-  const going = goingOn(warmAdapterFixture(), worksOn);
-  const { client } = yield* hostNow(going, dataFolder);
-  yield* TestClock.adjust("10 minutes");
-  const whole = yield* wholeOf(client, sessionId);
-  assert.isFalse(isOwed(dataFolder, sessionId));
-  return { asked: going.asked.length, ends: endsWithContinuations(whole) };
-});
 
 describe("a Turn that DM Bench's stop cut", { timeout: 60_000 }, () => {
   for (const [how, cut] of [
@@ -184,7 +137,7 @@ describe("a Turn that DM Bench's stop cut", { timeout: 60_000 }, () => {
 
 describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 }, () => {
   it.effect(
-    "names the ended Background Tasks where some were cut with the Turn, at every try",
+    "names the ended Background Tasks where some were cut with the Turn, at each of the seven tries",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -200,12 +153,17 @@ describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 },
 
         const going = goingOn(warmAdapterFixture(), breaksUnread);
         const { client: back } = yield* hostNow(going, dataFolder);
-        yield* untilDoneOnTheClock(back, () => going.asked.length === 3);
+        yield* untilDoneOnTheClock(back, () => going.asked.length === 7, "1 second");
+        const whole = yield* untilEnded(back, sessionId, 6);
 
         assert.notStrictEqual(goOnWithoutTheTasks, goOn);
         assert.deepStrictEqual(
           going.asked.map(({ message }) => message.text),
-          [goOnWithoutTheTasks, goOnWithoutTheTasks, goOnWithoutTheTasks],
+          Array.from({ length: 7 }, () => goOnWithoutTheTasks),
+        );
+        assert.deepStrictEqual(
+          askedIn(whole),
+          Array.from({ length: 3 }, () => goOnWithoutTheTasks),
         );
       }),
   );
@@ -446,33 +404,6 @@ describe("a cut Turn does not go on", { timeout: 60_000 }, () => {
   );
 });
 
-/** A Host whose first try to go on no Harness read: its Turn waits for the next, on a clock that stands. */
-const betweenTwoTries = Effect.fnUntraced(function* (dataFolder: string, sessionId: SessionId) {
-  const going = goingOn(warmAdapterFixture(), breaksUnread);
-  const { client, stopHost } = yield* hostNow(going, dataFolder);
-  const isGoOnUnread = () =>
-    inDatabase(dataFolder, (db) =>
-      db
-        .prepare(
-          `SELECT 1 FROM session_items i JOIN message_hand_overs h ON h.item_id = i.id
-           WHERE i.kind = 'ContinuationMessage' AND h.handing_at IS NULL`,
-        )
-        .all(),
-    ).length === 1;
-  yield* untilSeen(client, isGoOnUnread);
-  const whole = yield* wholeOf(client, sessionId);
-  assert.deepStrictEqual(endsWithContinuations(whole).at(-1), "goes on: null");
-  return { asked: going.asked, client, stopHost };
-});
-
-/** The stand-in, which starts no stream until the gate is open: DM Bench's message waits unhanded. */
-const waitingAtAGate = () => {
-  const gate = Deferred.makeUnsafe<void>();
-  const fixture = warmAdapterFixture();
-  const going = goingOn(fixture, worksOn, { recordTrust: () => Deferred.await(gate) });
-  return { fixture, going, open: Deferred.succeed(gate, undefined) };
-};
-
 describe(
   "a message of the user's before DM Bench's own was handed over",
   { timeout: 60_000 },
@@ -684,13 +615,6 @@ describe("a continuation that is cut again", { timeout: 120_000 }, () => {
   );
 });
 
-const failedFor =
-  (stopReason: StopReason) =>
-  (start: TurnStart): ReadonlyArray<HarnessReport> => [
-    notRead(start.message.id, true),
-    { _tag: "TurnEnded", reason: "failed", message: null, stopReason, usage: null },
-  ];
-
 describe("a continuation whose start fails", { timeout: 60_000 }, () => {
   for (const [how, as] of [
     ["ends its stream", breaksUnread],
@@ -866,18 +790,17 @@ describe("a continuation whose start fails", { timeout: 60_000 }, () => {
   }
 });
 
+const atOnce = Math.min(6, cpus().length);
+
+const triesOf = (dataFolder: string, sessionId: SessionId) =>
+  continuationsOwed(dataFolder, sessionId)[0]?.tries;
+
 describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
   it.effect(
     "start six at once at most, the one cut first at first, and another once one was handed over or failed",
     () =>
       Effect.gen(function* () {
-        const atOnce = Math.min(6, cpus().length);
-        const dataFolder = yield* throwawayDataFolder;
-        const { client, kill } = yield* killableHost(dataFolder, "theClock");
-        const sessions = yield* Effect.forEach(Array.from({ length: 8 }), () =>
-          leaveRunning(client, dataFolder),
-        );
-        yield* kill;
+        const { dataFolder, sessions } = yield* severalKilled(8);
         // Cut in another order than they were started and are listed in.
         const cutInOrder = [...sessions.slice(3), ...sessions.slice(0, 3)];
         inDatabase(dataFolder, (db) => {
@@ -916,12 +839,12 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
         const settle = (at: number, how: "read" | "failed") =>
           Deferred.succeed(outcomes.get(at) ?? assert.fail("It did not start."), how);
         yield* untilSeen(back, () => asked.length === atOnce);
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("10 seconds");
         yield* back.DescribeHost();
         const first = asked.map(sessionOf);
         yield* settle(0, "read");
         yield* untilSeen(back, () => asked.length === atOnce + 1);
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("10 seconds");
         yield* back.DescribeHost();
         const afterOne = asked.length;
         yield* settle(1, "failed");
@@ -933,6 +856,68 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
           asked.slice(atOnce).map(sessionOf),
           cutInOrder.slice(atOnce, atOnce + 2),
         );
+      }),
+  );
+
+  it.effect(
+    "go ahead past Harnesses that took the message and tell nothing for 30 s, each of which is left as it is and asked no second time",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
+        const going: ReturnType<typeof goingOn> = goingOn(warmAdapterFixture(), () =>
+          going.asked.length > atOnce ? worksOn : takenInSilence,
+        );
+        const { client } = yield* hostNow(going, dataFolder);
+        yield* untilSeen(client, () => going.asked.length === atOnce);
+        yield* TestClock.adjust("29 seconds");
+        yield* client.DescribeHost();
+        const early = going.asked.length;
+        yield* untilDoneOnTheClock(client, () => going.asked.length === atOnce + 1);
+        yield* TestClock.adjust("1 hour");
+        const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
+
+        assert.strictEqual(early, atOnce);
+        assert.lengthOf(going.asked, atOnce + 1);
+        assert.strictEqual(new Set(going.asked.map(({ message }) => message.id)).size, atOnce + 1);
+        for (const whole of wholes) {
+          assert.deepStrictEqual(endsWithContinuations(whole), [
+            "completed",
+            "hostStopped",
+            "goes on: null",
+          ]);
+        }
+      }),
+  );
+
+  it.effect(
+    "all go on, each once, after a clean stop of the Host while some start and another waits for a place",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
+        const { going } = waitingAtAGate();
+        const { client, stopHost } = yield* hostNow(going, dataFolder);
+        yield* untilSeen(
+          client,
+          () => sessions.filter((id) => triesOf(dataFolder, id) === 1).length === atOnce,
+        );
+        yield* stopHost;
+        const triesAtTheStop = sessions.map((id) => triesOf(dataFolder, id));
+        const later = goingOn(warmAdapterFixture(), ({ message }) => message.text);
+        const { client: back } = yield* hostNow(later, dataFolder);
+        const wholes = yield* Effect.forEach(sessions, (sessionId) =>
+          untilEnded(back, sessionId, 3),
+        );
+
+        assert.deepStrictEqual(going.asked, []);
+        assert.deepStrictEqual(triesAtTheStop, [...sessions.slice(1).map(() => 1), 0]);
+        assert.lengthOf(later.asked, atOnce + 1);
+        for (const whole of wholes) {
+          assert.deepStrictEqual(endsWithContinuations(whole), [
+            "completed",
+            "hostStopped",
+            "goes on: completed",
+          ]);
+        }
       }),
   );
 });
@@ -960,6 +945,38 @@ describe("a held queue", { timeout: 60_000 }, () => {
       assert.deepStrictEqual(waitingIn(later), { held: true, texts: ["Queued."] });
       assert.deepStrictEqual(fixture.seen.startTurns, []);
     }),
+  );
+
+  // T3 Code and Orca go on too, with the message that came back waiting in its queue (#108).
+  it.effect(
+    "holds a message sent into the cut Turn that was never handed over, as the Turn goes on",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, holdTheListOf, kill } = yield* killableHost(dataFolder, "theClock");
+        const sessionId = yield* leaveRunning(client, dataFolder);
+        yield* holdTheListOf(sessionId);
+        const followUp = yield* send(client, sessionId, "And this.");
+        assert.strictEqual(knownOf(dataFolder, followUp), "never handed over");
+        yield* kill;
+
+        const fixture = warmAdapterFixture();
+        const going = goingOn(fixture, ({ message }) => message.text);
+        const { client: back } = yield* hostNow(going, dataFolder);
+        const whole = yield* untilEnded(back, sessionId, 3);
+        yield* TestClock.adjust("10 minutes");
+        const later = yield* wholeOf(back, sessionId);
+
+        assert.lengthOf(going.asked, 1);
+        assert.deepStrictEqual(endsWithContinuations(whole), [
+          "completed",
+          "hostStopped",
+          "goes on: completed",
+        ]);
+        assert.deepStrictEqual(waitingIn(later), { held: true, texts: ["And this."] });
+        assert.deepStrictEqual(textsIn(later), ["Hello.", worksOn]);
+        assert.deepStrictEqual([fixture.seen.startTurns, fixture.seen.sentInto], [[], []]);
+      }),
   );
 });
 

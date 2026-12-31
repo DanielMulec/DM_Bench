@@ -11,7 +11,7 @@ import type {
   SessionSettings,
   TurnId,
 } from "../shapes.ts";
-import { beginTurn, newTurn } from "./beginning.ts";
+import { beginTurn, endUnhandedContinuation, newTurn } from "./beginning.ts";
 import type { TurnPlace } from "./beginning.ts";
 import { oweHandOver } from "./hand-over.ts";
 import type { ImageOfMessage } from "./images.ts";
@@ -93,9 +93,18 @@ export const startTurnFor = Effect.fnUntraced(function* (
     turn,
     conversation,
     saved: "before",
-    outcome: null,
+    origin: { _tag: "User" },
+    mayPrepareAnotherStream: true,
   });
 });
+
+/** A try to have the Harness go on with a cut Turn, once its Turn began. */
+export interface BegunTry {
+  readonly turn: TurnId;
+  /** Done once the Harness Adapter has the message, or is not to get it. */
+  readonly handed: Deferred.Deferred<void>;
+  readonly outcome: Deferred.Deferred<TryOutcome>;
+}
 
 /** What DM Bench has the Harness go on with a cut Turn by. */
 export interface ContinuationToStart extends TurnPlace {
@@ -105,26 +114,28 @@ export interface ContinuationToStart extends TurnPlace {
   /** DM Bench's own message, as the Harness is handed it. */
   readonly text: string;
   readonly isLastTry: boolean;
+  /** Run with what the start saves before the Turn itself is saved, with the Turn's id. */
+  readonly keep: (turn: TurnId) => Effect.Effect<void>;
 }
 
 /**
  * Starts a Turn on a new stream with DM Bench's own message, which goes on with a cut one. Turn and
- * message are saved only as the message is handed over. How the try comes out is told by what it answers.
- * Run under the permit of `taking`.
+ * message are saved only as the message is handed over. Run under the permit of `taking`.
  */
 export const startContinuation = Effect.fnUntraced(function* (
   state: SendingState,
   toStart: ContinuationToStart,
 ) {
-  const { conversation, cut, isLastTry, sessionId, setTo, text } = toStart;
+  const { conversation, cut, isLastTry, keep, sessionId, setTo, text } = toStart;
   const turn = { ...(yield* newTurn(conversation, setTo.permissionMode)), continues: cut };
   const id = SessionItemId.make(randomUUID());
   const begins = Deferred.makeUnsafe<void>();
   Deferred.doneUnsafe(begins, Effect.void);
   const outcome = Deferred.makeUnsafe<TryOutcome>();
-  yield* oweHandOver(state, sessionId, id);
+  const owed = owedMessage({ id, text, images: [] }, begins);
+  yield* state.records.inOneStep(Effect.andThen(keep(turn.id), oweHandOver(state, sessionId, id)));
   yield* beginTurn(state, toStart, undefined, {
-    owed: owedMessage({ id, text, images: [] }, begins),
+    owed,
     item: {
       id,
       rawId: null,
@@ -136,10 +147,10 @@ export const startContinuation = Effect.fnUntraced(function* (
     turn,
     conversation,
     saved: "withTheFirstMark",
-    outcome,
-    moved: isLastTry,
+    origin: { _tag: "Continuation", outcome },
+    mayPrepareAnotherStream: !isLastTry,
   });
-  return outcome;
+  return { turn: turn.id, handed: owed.left, outcome } satisfies BegunTry;
 });
 
 /**
@@ -160,6 +171,7 @@ export const failQueued = Effect.fnUntraced(function* (
   },
   notSent: NotSentReason,
 ) {
+  yield* endUnhandedContinuation(state, sessionId);
   const conversation = yield* conversationToResume(state, sessionId, harness.id);
   const turn = yield* newTurn(conversation, setTo.permissionMode);
   const { id: queuedAs, images, sentBy, text } = message;

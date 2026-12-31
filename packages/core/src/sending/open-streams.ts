@@ -385,7 +385,9 @@ export const runStream = (
         const unread =
           first !== null && !started.ended() && started.neverHanded(first.owed.message.id);
         return Effect.map(
-          unread && !first.moved ? run.handOver(turn, first) : Effect.succeed(false),
+          unread && first.mayPrepareAnotherStream
+            ? run.handOver(turn, first)
+            : Effect.succeed(false),
           (handedOver) => ({ handed: handedOver, last: turn, unread }),
         );
       }),

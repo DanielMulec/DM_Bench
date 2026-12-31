@@ -77,7 +77,6 @@ const toolCalls = "tool-calls";
 const subagent = "subagent";
 // The recording of a Turn the user stopped while its answer streamed, and a message after it.
 const stoppedTurn = "stopped-turn";
-// The recording of a Turn the Host's stop cut while its command ran, and the one that goes on with it.
 const continuedTurn = "continued-turn";
 // The recordings of a permission Claude Code asked for: allowed, denied with words, and
 // stopped; and of two subagents whose permissions waited at once.
@@ -1323,7 +1322,7 @@ describe("the session view", () => {
       recording: continuedTurn,
     });
     await sendIn(window, await commands.recordedMessage(continuedTurn));
-    await playUntil((saved) => toolCallIn(saved.items, "Bash") !== undefined);
+    await playUntil(itsCommandRuns);
     await askHost(host, (client) =>
       client.SendMessage({
         sessionId: sessionId(),
@@ -1332,6 +1331,10 @@ describe("the session view", () => {
         queue: true,
       }),
     );
+    await expect.element(window.getByText("And after that?")).toBeVisible();
+    const before = await savedSession(host, sessionId());
+    expect(before?.queue.messages.map(({ text: queued }) => queued)).toEqual(["And after that?"]);
+    expect(before === undefined ? false : itsCommandRuns(before)).toBe(true);
 
     await commands.stopHostMovingClock(host.url);
     const back = await startHost({
@@ -1347,15 +1350,19 @@ describe("the session view", () => {
     await expect.element(line, { timeout: 10_000 }).toBeVisible();
     await expect.element(regionIn(window).getByText("harbour", { exact: true })).toBeVisible();
     await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
-    expect(
-      all(
-        "[data-kind=UserMessage], [data-turn-end], [data-kind=ContinuationMessage], [data-turn]",
-      ).map(
-        (each) => each.getAttribute("data-kind") ?? each.getAttribute("data-turn-end") ?? "Turn",
-      ),
-    ).toEqual(["UserMessage", "Turn", "hostStopped", "ContinuationMessage", "Turn"]);
-    expect(items().map(({ text: shown }) => shown)).not.toContain(text("harness.goOn"));
-    expect(window.getByText(text("harness.goOn")).query()).toBeNull();
+    await expect
+      .poll(() =>
+        all(
+          "[data-kind=UserMessage], [data-turn-end], [data-kind=ContinuationMessage], [data-turn]",
+        ).map(
+          (each) => each.getAttribute("data-kind") ?? each.getAttribute("data-turn-end") ?? "Turn",
+        ),
+      )
+      .toEqual(["UserMessage", "Turn", "hostStopped", "ContinuationMessage", "Turn"]);
+    await expect
+      .poll(() => items().map(({ text: shown }) => shown))
+      .not.toContain(text("harness.goOn"));
+    await expect.poll(() => window.getByText(text("harness.goOn")).query()).toBeNull();
     await expect.element(window.getByText(text("session.queue.paused"))).toBeVisible();
   });
 
@@ -1483,6 +1490,9 @@ const harnessOf = async (host: RunningHost) => {
 };
 const toolCallIn = (items: ReadonlyArray<SessionItem>, tool: string) =>
   items.find((item) => item.content._tag === "ToolCall" && item.content.tool === tool);
+
+const itsCommandRuns = ({ items, turns }: Pick<SavedSession, "items" | "turns">) =>
+  turns.length === 1 && turns[0]?.end === null && toolCallIn(items, "Bash")?.closing === null;
 
 const requestCardIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.request") });
@@ -5566,6 +5576,32 @@ describe("system notifications", () => {
       .toEqual([await notificationOf(host, sessionId(), "notification.failed", "app")]);
   });
 
+  it("asks for one when a Turn that goes on after a restart completes while the Window is not in front, and for none for the one that was cut", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: continuedTurn,
+    });
+    await sendIn(window, await commands.recordedMessage(continuedTurn));
+    await playUntil(itsCommandRuns);
+    setInFront(false);
+
+    await commands.stopHostMovingClock(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      recording: continuedTurn,
+      clockAt: 60_000,
+    });
+    await expect
+      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
+      .toBeVisible();
+    await playUntilIn(back, sessionId)((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    await expect
+      .poll(notificationsAsked, { timeout: 10_000 })
+      .toEqual([await notificationOf(back, sessionId(), "notification.finished", "app")]);
+  });
+
   it("asks for one for each Harness Request that becomes the oldest open one, saying that the Session waits for the user's answer, and never twice for the same request", async () => {
     const { all, host, playUntil, sessionId, window } = await sessionInWindow({
       recording: subagentRequests,
@@ -6274,7 +6310,7 @@ describe("the Settings page", () => {
     await expect.poll(() => atHost(host)).toBe(false);
     await closeSettingsIn(window);
     await sendIn(window, await commands.recordedMessage(continuedTurn));
-    await playUntil((saved) => toolCallIn(saved.items, "Bash") !== undefined);
+    await playUntil(itsCommandRuns);
 
     await commands.stopHostMovingClock(host.url);
     const back = await startHost({
@@ -6288,9 +6324,16 @@ describe("the Settings page", () => {
       .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
       .toBeVisible();
     await commands.advanceClock(back.url, 300_000);
+    // What the Host tells next shows that the Window has all it told before.
+    await askHost(back, (client) =>
+      client.RenameSession({ sessionId: sessionId(), title: "After five minutes" }),
+    );
+    await expect.element(window.getByText("After five minutes").first()).toBeVisible();
 
-    expect((await savedSession(back, sessionId()))?.turns).toHaveLength(1);
-    expect(regionIn(window).getByText(text("session.continued")).query()).toBeNull();
+    await expect.poll(async () => (await savedSession(back, sessionId()))?.turns.length).toBe(1);
+    await expect
+      .poll(() => regionIn(window).getByText(text("session.continued")).query())
+      .toBeNull();
     await openSettingsIn(window);
     await shown.click();
     await expect.poll(() => atHost(back)).toBe(true);

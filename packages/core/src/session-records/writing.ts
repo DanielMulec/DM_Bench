@@ -5,6 +5,7 @@ import { SessionItemId } from "../shapes.ts";
 import type { SessionChange, SessionId } from "../shapes.ts";
 import { ItemIdTaken } from "./changes.ts";
 import type { Changes } from "./changes.ts";
+import type { cutTurnStatements } from "./cut-turns.ts";
 import { handOverStatements } from "./hand-overs.ts";
 import type { queueStatements } from "./queue.ts";
 import { rowChangeOf } from "./statements.ts";
@@ -24,8 +25,23 @@ export const writingOf = (
   sql: Database["Service"],
   statements: RecordStatements,
   queue: ReturnType<typeof queueStatements>,
+  cutTurns: Pick<ReturnType<typeof cutTurnStatements>, "countCrashesInARowAnew">,
 ) => {
   const handOvers = handOverStatements(sql);
+
+  const countCrashesAnewWhereTheRowEnds = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    { newItems = [], queue: queueChanges = [], turns = [] }: Changes,
+  ) {
+    const completed = turns.filter(({ end }) => end?.reason === "completed");
+    if (
+      newItems.some(({ content }) => content._tag === "UserMessage") ||
+      queueChanges.some(({ _tag }) => _tag === "AddedLast") ||
+      (yield* statements.endsATurn(sessionId, completed))
+    ) {
+      yield* cutTurns.countCrashesInARowAnew(sessionId);
+    }
+  });
 
   return Effect.fnUntraced(function* (sessionId: SessionId, changes: Changes) {
     if (!(yield* statements.sessionHere(sessionId))) {
@@ -41,6 +57,7 @@ export const writingOf = (
         return yield* new ItemIdTaken({ id });
       }
     }
+    yield* countCrashesAnewWhereTheRowEnds(sessionId, changes);
     const rowChange = yield* rowChangeOf(
       newItems,
       queued.length > 0 || (yield* statements.endsATurn(sessionId, turns)),

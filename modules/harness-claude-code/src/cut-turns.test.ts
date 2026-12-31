@@ -363,7 +363,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
   );
 
   it.effect(
-    "a first Turn cut before Claude Code settled a place leaves the conversation it began, which the next message resumes at its end",
+    "a first Turn cut before Claude Code settled a place leaves the conversation it began, with no place in it, which the next message resumes at its end",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
@@ -383,11 +383,14 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         );
 
         yield* Scope.close(run, Exit.void);
+        const placesAtTheCut = placesKept(dataFolder);
         const back = yield* connect(yield* hostOn(dataFolder, watched.sdk));
         const cut = yield* wholeOf(back, sessionId);
         yield* send(back, sessionId, second);
         const after = yield* playUntil(back, sessionId);
 
+        assert.deepStrictEqual(placesAtTheCut, [null]);
+        assert.isString(placesKept(dataFolder)[0]);
         const conversation = conversationOf(secondTurn);
         assert.strictEqual(cut.turns[0]?.conversation.conversationId, conversation);
         assert.deepStrictEqual(

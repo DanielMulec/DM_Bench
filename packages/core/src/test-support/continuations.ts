@@ -2,7 +2,7 @@ import { Effect, Stream } from "effect";
 
 import type { HarnessAdapter, HarnessReport, TurnStart } from "../harness-contract.ts";
 import type { HostModule } from "../host.ts";
-import { messageOf } from "../sending/continuation-pieces.ts";
+import { continuationPieces, messageOf } from "../sending/continuation-pieces.ts";
 import type { SessionId, WholeSession } from "../shapes.ts";
 import { inDatabase } from "./client-requests.ts";
 import { adapterWith } from "./queues.ts";
@@ -49,7 +49,6 @@ export const goingOn = (
   return { module, asked };
 };
 
-/** The texts of the messages that DM Bench itself started a Turn with. */
 export const askedIn = ({ items }: WholeSession) =>
   items.flatMap(({ content }) => (content._tag === "ContinuationMessage" ? [content.text] : []));
 
@@ -65,12 +64,36 @@ export const endsWithContinuations = (whole: WholeSession) => {
   );
 };
 
-/** Whether a continuation is owed the Session. */
+interface OwedContinuation {
+  readonly piece: string;
+  readonly later: number | null;
+  readonly tries: number;
+  readonly availableAt: number | null;
+}
+
+export const continuationsOwed = (dataFolder: string, sessionId: SessionId) =>
+  inDatabase(dataFolder, (db) =>
+    db
+      .prepare(
+        `SELECT piece, piece ->> '$.later' AS later, tries, available_at AS availableAt
+         FROM owed_work WHERE session_id = ? AND kind = ?`,
+      )
+      .all(sessionId, continuationPieces.name)
+      .map(({ availableAt, later, piece, tries }): OwedContinuation => ({
+        piece: String(piece),
+        later: later === null ? null : Number(later),
+        tries: Number(tries),
+        availableAt: availableAt === null ? null : Number(availableAt),
+      })),
+  );
+
 export const isOwed = (dataFolder: string, sessionId: SessionId) =>
-  inDatabase(
-    dataFolder,
-    (db) =>
-      db
-        .prepare("SELECT 1 FROM owed_work WHERE session_id = ? AND kind = 'continueTurn'")
-        .all(sessionId).length > 0,
+  continuationsOwed(dataFolder, sessionId).length > 0;
+
+/** Puts a continuation on the Session's list, as a crash can leave one there. */
+export const putBackOnTheList = (dataFolder: string, sessionId: SessionId, piece: string) =>
+  inDatabase(dataFolder, (db) =>
+    db
+      .prepare("INSERT INTO owed_work (session_id, kind, piece) VALUES (?, ?, ?)")
+      .run(sessionId, continuationPieces.name, piece),
   );

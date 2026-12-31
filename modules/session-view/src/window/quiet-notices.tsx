@@ -9,25 +9,29 @@ import { itemData } from "./item-data.ts";
 // Drawn as Variant A draws a quiet notice: small and muted, with its icon in the muted colour (#10).
 const QuietNotice = ({
   marker,
+  icon: Icon = TriangleAlertIcon,
+  announced = true,
   className,
   children,
 }: {
   readonly marker:
     | { readonly "data-held-back": string }
     | { readonly "data-next-message-mode": PermissionMode }
-    | ReturnType<typeof itemData>;
+    | Pick<ReturnType<typeof itemData>, "data-item-id" | "data-kind">;
+  readonly icon?: typeof TriangleAlertIcon;
+  readonly announced?: boolean;
   readonly className: string;
   readonly children: ReactNode;
 }) => (
   <p
-    role="status"
+    role={announced ? "status" : undefined}
     {...marker}
     className={cn(
       "flex items-start gap-2 text-[13px] text-pretty text-muted-foreground",
       className,
     )}
   >
-    <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+    <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
     {children}
   </p>
 );
@@ -61,14 +65,13 @@ export const AnswerUnconfirmedLine = ({
   </QuietNotice>
 );
 
-/** The line in the conversation where DM Bench asked the Harness to go on with a cut Turn. */
 export const ContinuedLine = ({ id }: { readonly id: SessionItemId }) => (
-  <p
-    data-item-id={id}
-    data-kind="ContinuationMessage"
-    className="mt-2 flex items-start gap-2 text-[13px] text-pretty text-muted-foreground"
+  <QuietNotice
+    marker={{ "data-item-id": id, "data-kind": "ContinuationMessage" }}
+    icon={RotateCwIcon}
+    announced={false}
+    className="mt-2"
   >
-    <RotateCwIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
     {text("session.continued")}
-  </p>
+  </QuietNotice>
 );

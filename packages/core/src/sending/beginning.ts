@@ -16,7 +16,8 @@ import { keepNamedAhead, onceTheFileIsNamed, oweNameNotWritten } from "./naming.
 import { runStream } from "./open-streams.ts";
 import type { TurnStarted } from "./open-streams.ts";
 import { leaveTheList, owedAnew, owedMessage } from "./owed-message.ts";
-import type { FirstMessage, HandedStart, OwedMessage } from "./owed-message.ts";
+import type { FirstMessage, HandedStart } from "./owed-message.ts";
+import { dropContinuation } from "./continuation-pieces.ts";
 import { afterTheSecondSnapshot, oweSecondSnapshot } from "./second-snapshots.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
@@ -31,7 +32,6 @@ import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
 import { askStop, endStream } from "./stream-stops.ts";
 import { stoppedBeforeTheHarness } from "./turn-ends.ts";
 
-/** Where a Session's Turn runs. */
 export interface TurnPlace {
   readonly sessionId: SessionId;
   readonly harness: SlotFilling;
@@ -94,6 +94,10 @@ const recordTurn = (
       saved,
       sessionHere: Effect.map(state.projects.session(sessionId), Option.isSome),
       oweSecondSnapshot: oweSecondSnapshot(state, sessionId, turn.id),
+      onceOver:
+        turn.continues === undefined
+          ? Effect.void
+          : dropContinuation(state.owedWork, sessionId, turn.id),
     }).pipe(
       Effect.provideService(SessionRecords, state.records),
       Effect.provideService(Snapshots, state.snapshots),
@@ -261,10 +265,10 @@ const handOverOnce = Effect.fnUntraced(function* (
     first: {
       ...first,
       owed:
-        first.outcome === null
+        first.origin._tag === "User"
           ? owedAnew(first.owed)
           : owedMessage(first.owed.message, Deferred.makeUnsafe()),
-      moved: true,
+      mayPrepareAnotherStream: false,
     },
     sentInto: taken,
   });
@@ -291,24 +295,29 @@ const handOverOnce = Effect.fnUntraced(function* (
   return true;
 }, Effect.uninterruptible);
 
-/** A Turn with the message that starts it, as it is to begin on a stream. */
-interface TurnToBegin extends Pick<TurnToRecord, "conversation" | "saved" | "turn"> {
-  readonly owed: OwedMessage;
+interface TurnToBegin
+  extends
+    Pick<TurnToRecord, "conversation" | "saved" | "turn">,
+    Pick<FirstMessage, "mayPrepareAnotherStream" | "origin" | "owed"> {
   readonly item: ItemWrite;
-  readonly outcome: FirstMessage["outcome"];
-  readonly moved?: boolean;
 }
 
-// A message of the user's before the continuation's is handed over takes its place, as in T3 Code,
-// where a newer run drops it (#108).
-const endForTheNext = Effect.fnUntraced(function* (open: OpenStream) {
-  if (isUnhandedContinuation(open)) {
-    yield* askStop(open, "deleteOrHost");
-    yield* open.turn.started.take(stoppedBeforeTheHarness);
-    tellOutcome(open.turn, "over");
-  }
+const endContinuation = Effect.fnUntraced(function* (open: OpenStream) {
+  yield* askStop(open, "deleteOrHost");
+  yield* open.turn.started.take(stoppedBeforeTheHarness);
+  tellOutcome(open.turn, "over");
   yield* endStream(open);
 });
+
+/**
+ * Ends the Session's continuation, with its stream, where no Harness has its message yet: one of the
+ * user's takes its place, as in T3 Code, where a newer run drops it (#108). Run under the permit of `taking`.
+ */
+export const endUnhandedContinuation = ({ streams }: SendingState, sessionId: SessionId) =>
+  Effect.suspend(() => {
+    const open = streams.get(sessionId);
+    return open !== undefined && isUnhandedContinuation(open) ? endContinuation(open) : Effect.void;
+  });
 
 /**
  * Begins a Turn on `onOpen`, the open stream that takes it, else on a new one once the open one has
@@ -318,7 +327,7 @@ export const beginTurn = Effect.fnUntraced(function* (
   state: SendingState,
   place: TurnPlace & { readonly setTo: SessionSettings },
   onOpen: StreamState | undefined,
-  { conversation, item, moved = false, outcome, owed, saved, turn }: TurnToBegin,
+  { conversation, item, mayPrepareAnotherStream, origin, owed, saved, turn }: TurnToBegin,
 ) {
   const { records } = state;
   const { folder, sessionId, setTo } = place;
@@ -338,12 +347,13 @@ export const beginTurn = Effect.fnUntraced(function* (
   const streamTurn: StreamTurn = {
     ...(yield* recordTurn(state, sessionId, folder, turn, conversation, item, saved)),
     identity: { _tag: "User", message: item.id },
-    first: { owed, start, moved, outcome },
+    first: { owed, start, origin, mayPrepareAnotherStream },
   };
   if (onOpen === undefined) {
     const open = state.streams.get(sessionId);
+    yield* endUnhandedContinuation(state, sessionId);
     if (open !== undefined) {
-      yield* endForTheNext(open);
+      yield* endStream(open);
     }
     const resume = resumeOf(conversation);
     if (resume === null) {

@@ -3,9 +3,6 @@ import { SqlClient } from "effect/sql";
 
 import type { Migration } from "./database.ts";
 
-// `host_runs`: 1 once the last run of the Host stopped cleanly. `turns.continues`: the cut Turn DM Bench's
-// own message goes on with, else null. `sessions.continuations_cut`: how many of those a crash cut in a
-// row, counted at the Host's start (#108).
 export const continuingCutTurns: Migration = {
   id: 26,
   name: "continuing-cut-turns",

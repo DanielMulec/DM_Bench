@@ -68,7 +68,6 @@ export interface SendingState {
   >;
   /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
-  /** Where the continuations of all Sessions wait to start. */
   readonly startPlaces: StartPlaces;
   hostStops: boolean;
 }

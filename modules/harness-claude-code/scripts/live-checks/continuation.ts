@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { cheapestModel } from "../journey.ts";
-import { cutTask } from "../continuation-journey.ts";
+import { begunStep, cutTask, doneStep } from "../continuation-journey.ts";
 import type { ContinuationSeen, CutHow } from "../continuation-journey.ts";
 import { isClaudeCodeItself } from "../processes.ts";
 import { ranOnTheCheapestModel } from "./check.ts";
@@ -18,9 +20,12 @@ export const continuationChecks = (seen: ContinuationSeen): ReadonlyArray<Check>
     ({ content, turnId }) => content._tag === "AnswerText" && turnId === goesOn?.id,
   );
   const handed = (text: string) =>
-    conversation.atTheEnd.filter((line) => line.includes(JSON.stringify(text).slice(1, -1))).length;
+    conversation.atTheEnd.filter(({ content, role }) => role === "user" && content === text).length;
   return [
-    [`the Turn was cut while its command ran (${steps.atTheCut})`, steps.atTheCut === "begun"],
+    [
+      `the Turn was cut while its command ran (${steps.atTheCut.join(", ")})`,
+      isDeepStrictEqual(steps.atTheCut, [begunStep]),
+    ],
     [
       "no Claude Code of the Host that ended is left a while after; a command it ran may be",
       !seen.leftAfterTheCut.some(isClaudeCodeItself),
@@ -44,8 +49,8 @@ export const continuationChecks = (seen: ContinuationSeen): ReadonlyArray<Check>
         ),
     ],
     [
-      `Claude Code finished the task (${steps.atTheEnd})`,
-      steps.atTheEnd.split(", ").includes("done") &&
+      `Claude Code finished the task (${steps.atTheEnd.join(", ")})`,
+      steps.atTheEnd.includes(doneStep) &&
         answer?.content._tag === "AnswerText" &&
         /harbour/iu.test(answer.content.text),
     ],

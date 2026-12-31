@@ -98,6 +98,11 @@ export class Snapshots extends Context.Service<
       turn: PlaceOfTurn,
     ) => Effect.Effect<Option.Option<SnapshotTaken>, GitFailed>;
     /**
+     * Removes the ref of the Snapshot before a Turn, if it stands, after the captures in the folder that
+     * run or wait, within a minute.
+     */
+    readonly removeFirst: (turn: PlaceOfTurn) => Effect.Effect<void, GitFailed>;
+    /**
      * Removes the refs of the Session's Snapshots from the folder's repository, found as Git
      * finds it, also once the folder itself is gone, after the captures in the folder that run
      * or wait, within a minute; one that fails goes to the log too.

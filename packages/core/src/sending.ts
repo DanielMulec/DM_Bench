@@ -26,6 +26,7 @@ import { StoredImages } from "./stored-images.ts";
 import { ClientRequestId } from "./shapes.ts";
 import type {
   AnswerRefused,
+  BenchSettingsChange,
   QueueChangeOutcome,
   RenameRefused,
   RequestIdUsed,
@@ -49,7 +50,7 @@ import type {
   SessionItemRequest,
   SessionRequest,
 } from "./sending/client-requests.ts";
-import { continuingTurns } from "./sending/continuing.ts";
+import { continuingTurns, removingUnsavedSnapshots } from "./sending/continuing.ts";
 import { deleteSession, removingLeftovers } from "./sending/deleting.ts";
 import { handingOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
@@ -75,6 +76,7 @@ import { refuse } from "./sending/refusals.ts";
 import { renameSession, tellSeen } from "./sending/row-changes.ts";
 import { takeSettings } from "./sending/settings-change.ts";
 import type { SendingState } from "./sending/state.ts";
+import { changeBenchSettings } from "./sending/withdrawing.ts";
 
 // Orca bounds what its restart starts at once in the same way (#108).
 const continuationsStartingAtOnce = Math.max(1, Math.min(6, cpus().length));
@@ -147,6 +149,11 @@ export class Sending extends Context.Service<
      * Conversation; also when the Client goes away.
      */
     readonly rename: (asked: Rename) => Effect.Effect<void, RenameRefused | RequestIdUsed>;
+    /**
+     * Changes DM Bench's own settings as `BenchSettingsStore.change` does. Going on with cut Turns
+     * switched off drops each continuation whose message no Harness has been handed.
+     */
+    readonly changeBenchSettings: (change: BenchSettingsChange) => Effect.Effect<void>;
     /** Keeps that the user sees the Session as `Projects.seen` does. */
     readonly seen: (asked: Seen) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
     /**
@@ -210,6 +217,7 @@ export class Sending extends Context.Service<
         lookingForSecondSnapshots(state),
         removingLeftovers(state),
         continuingTurns(state),
+        removingUnsavedSnapshots(state),
       ];
       yield* Effect.forEach(kinds, owedWork.add, { discard: true });
       yield* FiberSet.run(
@@ -344,6 +352,7 @@ export class Sending extends Context.Service<
         answer: (given) => takeAnswer(state, given),
         changeSettings: (change) => takeSettings(state, change),
         rename: (asked) => renameSession(state, asked),
+        changeBenchSettings: (change) => changeBenchSettings(state, change),
         seen: (asked) => tellSeen(state, asked),
         delete: (asked) => deleteSession(state, asked),
       });

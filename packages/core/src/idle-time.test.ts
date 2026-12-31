@@ -139,7 +139,7 @@ const countedTurn = () => {
       counted.saves += 1;
     }),
     ended: () => counted.ended,
-    failedUnexplained: notAsked,
+    mayStartAgain: notAsked,
     cutByHost: () => false,
     captureBefore: () => Effect.void,
     afterTheHarness: notAsked,

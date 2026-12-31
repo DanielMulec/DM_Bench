@@ -5,14 +5,14 @@ import type { SessionId, Turn } from "../shapes.ts";
 import type { cutTurnStatements, ToContinue } from "./cut-turns.ts";
 import type { leftOpenStatements } from "./left-open.ts";
 
-/** What the Host's start owes for a Session it sorts out, in the transaction that does. */
+/** What the Host's start owes for the Sessions it sorts out, each in the transaction that does. */
 export interface OwedAtTheStart {
-  /** The second Snapshots of the Turns it ended. */
   readonly secondSnapshots: (
     sessionId: SessionId,
     ended: ReadonlyArray<Turn>,
   ) => Effect.Effect<void>;
-  /** The continuation of the Turn that the last run was cut in. */
+  /** The Sessions that the last run still owed a continuation. */
+  readonly sessionsToGoOn: Effect.Effect<ReadonlyArray<SessionId>>;
   readonly continuation: (sessionId: SessionId, toContinue: ToContinue) => Effect.Effect<void>;
 }
 

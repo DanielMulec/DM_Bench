@@ -24,8 +24,8 @@ export interface StreamTurn {
   /** Done once `stopping` is. */
   readonly stopAsked: Deferred.Deferred<void>;
   /**
-   * The user's message the Turn started with, until the Harness reports it taken; null for a
-   * Turn the Harness started, and once it is taken.
+   * The message the Turn started with, the user's or DM Bench's own, until the Harness reports it
+   * taken; null for a Turn the Harness started, and once it is taken.
    */
   untakenStart: SessionItemId | null;
   /**
@@ -45,11 +45,11 @@ export interface StreamTurn {
   sentInto: ReadonlyArray<OwedMessage>;
 }
 
-/** The messages of the user's in a Turn, in the order they were sent. */
+/** The messages of a Turn, in the order they were sent. */
 export const messagesOf = ({ first, sentInto }: StreamTurn): ReadonlyArray<OwedMessage> =>
   first === null ? sentInto : [first.owed, ...sentInto];
 
-/** A message of the user's as it is handed over, with the Turn it is of. */
+/** A message as it is handed over, with the Turn it is of. */
 export interface HandedMessage {
   readonly turn: StreamTurn;
   readonly owed: OwedMessage;
@@ -167,33 +167,29 @@ export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
   stream.turnRunning.openUnsafe();
 };
 
-/**
- * Whether the stream's Turn is to go on with a cut one and its message is handed to no Harness yet: one
- * of the user's then takes its place.
- */
-export const isUnhandedContinuation = (stream: StreamState): boolean => {
+const messageOfContinuationOn = (stream: StreamState): "unhanded" | "handed" | null => {
   const { first, started } = stream.turn;
-  return (
-    first !== null &&
-    first.outcome !== null &&
-    turnRuns(stream) &&
-    started.neverHanded(first.owed.message.id)
-  );
+  if (first === null || first.origin._tag !== "Continuation" || !turnRuns(stream)) {
+    return null;
+  }
+  return started.neverHanded(first.owed.message.id) ? "unhanded" : "handed";
 };
 
-/** Tells the list of owed work how the Turn's try came out, where it is a continuation. */
+export const isUnhandedContinuation = (stream: StreamState): boolean =>
+  messageOfContinuationOn(stream) === "unhanded";
+
+export const isHandedContinuation = (stream: StreamState): boolean =>
+  messageOfContinuationOn(stream) === "handed";
+
 export const tellOutcome = ({ first }: Pick<StreamTurn, "first">, outcome: TryOutcome): void => {
-  if (first !== null && first.outcome !== null) {
-    Deferred.doneUnsafe(first.outcome, Effect.succeed(outcome));
+  if (first?.origin._tag === "Continuation") {
+    Deferred.doneUnsafe(first.origin.outcome, Effect.succeed(outcome));
   }
 };
 
-/** As `tellOutcome`, for a Turn that has ended. */
-export const tellOutcomeAtItsEnd = ({ first, started, stopping }: StreamTurn): void => {
-  if (first !== null && started.ended()) {
-    const mayGoOnLater =
-      !stopping && started.failedUnexplained() && started.neverHanded(first.owed.message.id);
-    tellOutcome({ first }, mayGoOnLater ? "neverRead" : "over");
+export const tellOutcomeAtItsEnd = ({ first, started }: StreamTurn): void => {
+  if (first?.origin._tag === "Continuation" && started.ended()) {
+    tellOutcome({ first }, started.mayStartAgain() ? "neverRead" : "over");
   }
 };
 

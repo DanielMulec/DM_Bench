@@ -37,13 +37,14 @@ export interface TurnToRecord {
    * message's first mark, so that one never handed over leaves nothing of the Turn.
    */
   readonly saved: "before" | "withTheFirstMark";
-  /** Whether the Turn's Session is there. */
   readonly sessionHere: Effect.Effect<boolean>;
   /**
    * Owes the Turn's second Snapshot, run in the transaction that saves the Turn's end; not for one
    * whose first capture found no repository or no Git.
    */
   readonly oweSecondSnapshot: Effect.Effect<void>;
+  /** Run in the transaction that saves the Turn's end, unless it `mayStartAgain`. */
+  readonly onceOver: Effect.Effect<void>;
 }
 
 export interface TurnEnding {
@@ -74,16 +75,19 @@ export interface StartedTurn {
   readonly id: TurnId;
   /**
    * Saves what the Harness reported of the Turn. Its end closes its open Session Items as
-   * `RecordedItems.closeAtTheEnd` says, no Background Task's; a failed one holds the queue. A resume
-   * position in another conversation starts a new one, so that the Turns before keep theirs.
+   * `RecordedItems.closeAtTheEnd` says, no Background Task's; a failed one holds the queue. Another
+   * conversation than the one it runs on starts a new one, so that the Turns before keep theirs.
    */
   readonly take: (report: TurnReport) => Effect.Effect<void>;
   /** Saves what changed of the Turn and its Session Items since the last save. */
   readonly save: Effect.Effect<void>;
   /** Whether the Turn has ended: its end is taken, and saved or being saved. */
   readonly ended: () => boolean;
-  /** Whether the Turn ended as failed, with no reason known that the next one would meet again. */
-  readonly failedUnexplained: () => boolean;
+  /**
+   * Whether another Turn may do what this one was to: it failed with no message handed to a Harness, for
+   * no reason known that the next would meet again, and nothing had asked it to stop.
+   */
+  readonly mayStartAgain: () => boolean;
   /** Whether the Host's stop cut the Turn, which stays open for the Host's next start. */
   readonly cutByHost: () => boolean;
   /** The Harness Conversation the Turn runs on, as it stands. */

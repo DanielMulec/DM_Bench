@@ -339,6 +339,7 @@ const owedASecond = (dataFolder: string) =>
     const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
     yield* records.closeLeftOpen({
       secondSnapshots: oweSecondSnapshotsOf(owedWork),
+      sessionsToGoOn: Effect.succeed([]),
       continuation: () => Effect.void,
     });
     return inDatabase(dataFolder, (db) =>

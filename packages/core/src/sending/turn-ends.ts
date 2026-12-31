@@ -23,8 +23,8 @@ const newStreamTakesTheTurn = (stream: StreamState, end: TurnEnded): boolean => 
   return (
     end.stopReason === null &&
     first !== null &&
-    (stream.endsUnread || first.outcome !== null) &&
-    !first.moved &&
+    (stream.endsUnread || first.origin._tag === "Continuation") &&
+    first.mayPrepareAnotherStream &&
     !stopping &&
     started.reportedNeverRead(first.owed.message.id)
   );

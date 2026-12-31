@@ -3,9 +3,9 @@ import { Deferred, Effect } from "effect";
 import type { TurnMessage, TurnStart } from "../harness-contract.ts";
 
 /**
- * A message whose hand-over the Host owes, a saved one of the user's or DM Bench's own. Its stream hands it over once the
- * list of owed work lets it `go`, and the list goes on once it has `left`: the Harness Adapter has
- * it, or the Host gave it up.
+ * A message whose hand-over the Host owes, a saved one of the user's or DM Bench's own. Its stream hands
+ * it over once the list of owed work lets it `go`, and the list goes on once it has `left`: the Harness
+ * Adapter has it, or the Host gave it up.
  */
 export interface OwedMessage {
   readonly message: TurnMessage;
@@ -24,14 +24,21 @@ export type HandedStart = Omit<TurnStart, "resume">;
  */
 export type TryOutcome = "over" | "neverRead";
 
+/** Whose message a Turn started with: the user's, or DM Bench's own, with how the try under way comes out. */
+type FirstMessageOrigin =
+  | { readonly _tag: "User" }
+  | { readonly _tag: "Continuation"; readonly outcome: Deferred.Deferred<TryOutcome> };
+
 /** The message a Turn started with. */
 export interface FirstMessage {
   readonly owed: OwedMessage;
   readonly start: HandedStart;
-  /** Whether its Turn moves to no new stream any more: it does once, and a continuation at each try. */
-  readonly moved: boolean;
-  /** For DM Bench's own message, how the try under way comes out; null for one of the user's. */
-  readonly outcome: Deferred.Deferred<TryOutcome> | null;
+  readonly origin: FirstMessageOrigin;
+  /**
+   * Whether another stream may take the Turn where the Harness never read the message: one does once
+   * for the user's, and after each try but the last for DM Bench's own.
+   */
+  readonly mayPrepareAnotherStream: boolean;
 }
 
 export const owedMessage = (

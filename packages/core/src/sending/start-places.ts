@@ -14,13 +14,13 @@ interface InLine extends CutSession {
 }
 
 /**
- * The places for continuations that start at once, over all Sessions. The one cut first goes first,
- * also before one that came earlier: those the Host's start owes are `expect`ed before any comes, and
- * one that will not come is expected no more. `within` a place a start runs, which frees it as it is over.
+ * The places for continuations that start at once, over all Sessions. The one cut first goes first, and
+ * none goes past one cut before it that is `expect`ed and has not come, or is not `expectNoMore`. A start
+ * runs `within` a place, which is free again as the start is over, or before that by `free`.
  */
 export const makeStartPlaces = (places: number) => {
   const line: Array<InLine> = [];
-  let taken = 0;
+  const starting = new Set<SessionId>();
 
   const join = (one: InLine) => {
     const behind = line.findIndex(({ cutAt }) => cutAt > one.cutAt);
@@ -35,12 +35,13 @@ export const makeStartPlaces = (places: number) => {
   };
 
   const fill = () => {
-    for (const { goes, sessionId } of line.slice(0, Math.max(0, places - taken))) {
-      if (goes !== null) {
-        leave((one) => one.sessionId === sessionId);
-        taken += 1;
-        Deferred.doneUnsafe(goes, Effect.void);
+    for (let next = line[0]; next !== undefined && next.goes !== null; next = line[0]) {
+      if (starting.size >= places) {
+        return;
       }
+      line.shift();
+      starting.add(next.sessionId);
+      Deferred.doneUnsafe(next.goes, Effect.void);
     }
   };
 
@@ -52,18 +53,20 @@ export const makeStartPlaces = (places: number) => {
     return goes;
   };
 
+  const free = (sessionId: SessionId) =>
+    Effect.sync(() => {
+      starting.delete(sessionId);
+      fill();
+    });
+
   const waitForAPlace = (cut: CutSession) =>
     Effect.suspend(() => {
       const goes = comes(cut);
       return Deferred.await(goes).pipe(
         Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            if (Deferred.isDoneUnsafe(goes)) {
-              taken -= 1;
-            } else {
-              leave((one) => one.goes === goes);
-            }
-            fill();
+          Effect.suspend(() => {
+            leave((one) => one.goes === goes);
+            return Deferred.isDoneUnsafe(goes) ? free(cut.sessionId) : Effect.sync(fill);
           }),
         ),
       );
@@ -84,12 +87,9 @@ export const makeStartPlaces = (places: number) => {
       Effect.acquireUseRelease(
         Effect.interruptible(waitForAPlace(cut)),
         () => start,
-        () =>
-          Effect.sync(() => {
-            taken -= 1;
-            fill();
-          }),
+        () => free(cut.sessionId),
       ),
+    free,
   };
 };
 

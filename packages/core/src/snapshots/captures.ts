@@ -179,14 +179,17 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       Effect.catchIf((failure) => noSnapshotFor(failure).reason === "gitMissing", outcomeOf),
     );
 
-  const removeSnapshotsOf = (folder: string, sessionId: SessionId) =>
+  const inTheRepositoryOf = (
+    folder: string,
+    remove: (top: string) => Effect.Effect<void, GitFailed>,
+  ) =>
     topOfRepositoryAt(folder).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.void,
           onSome: (top) =>
             permitFor(physicalPathOf(folder))
-              .withPermit(removeRefsOf(top, sessionId))
+              .withPermit(remove(top))
               .pipe(
                 Effect.timeoutOrElse({
                   duration: Duration.minutes(1),
@@ -195,10 +198,26 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
               ),
         }),
       ),
+    );
+
+  const removeFirst = (ofTurn: PlaceOfTurn) =>
+    inTheRepositoryOf(ofTurn.folder, (top) => {
+      const place: SnapshotPlace = { ...ofTurn, folder: top, side: "before" };
+      return Effect.flatMap(
+        commitAtRef(place),
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (commit) => dropRefAt(place, commit),
+        }),
+      );
+    });
+
+  const removeSnapshotsOf = (folder: string, sessionId: SessionId) =>
+    inTheRepositoryOf(folder, (top) => removeRefsOf(top, sessionId)).pipe(
       Effect.tapError((failed) =>
         Effect.logWarning("The refs of a deleted Session's Snapshots stay.", failed),
       ),
     );
 
-  return { captureFirst, captureSecond, secondStanding, removeSnapshotsOf };
+  return { captureFirst, captureSecond, secondStanding, removeFirst, removeSnapshotsOf };
 };

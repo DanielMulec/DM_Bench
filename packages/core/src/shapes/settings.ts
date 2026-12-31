@@ -140,7 +140,6 @@ export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand:
    */
   idleTime: IdleTime,
   enterWhileTurnRuns: EnterWhileTurnRuns,
-  /** Whether the Host's start has the Harness go on with the Turns that DM Bench's stop cut. */
   continueCutTurns: Schema.Boolean,
 }) {}
 

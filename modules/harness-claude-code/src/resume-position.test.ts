@@ -1,5 +1,6 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
+import { SessionItemId } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 
 import { readRecording } from "./recordings.ts";
@@ -35,6 +36,8 @@ const translated = (
   return messages.flatMap((message) => translation.read(message));
 };
 
+const tagsOf = (reports: ReadonlyArray<HarnessReport>) => reports.map(({ _tag }) => _tag);
+
 const placesIn = (reports: ReadonlyArray<HarnessReport>) => ({
   named: reports.flatMap((report, at) =>
     report._tag === "ResumePositionMoved" ? [[report.conversationId, at] as const] : [],
@@ -69,7 +72,7 @@ describe("the place a later Turn resumes Claude Code's conversation at", () => {
     assert.strictEqual(conversationOf(second), conversationOf(first));
   });
 
-  it("is the first message of a new conversation as Claude Code takes it, before the message counts as taken, and is not told so where the Turn resumes one", () => {
+  it("is none yet as a new conversation begins: its id alone is told, once, before the message it begins with counts as taken, and nothing where the Turn resumes one", () => {
     const messages = delivered("plain-text-answer");
     const message = messages.find((each) => each.type === "user")?.uuid ?? "-";
     const beforeTheAnswer = messages.slice(
@@ -79,15 +82,23 @@ describe("the place a later Turn resumes Claude Code's conversation at", () => {
 
     const begun = translated(beforeTheAnswer, message);
     const resumed = translated(beforeTheAnswer, message, true);
+    const whole = translated(messages, message);
 
-    const taken = begun.findIndex((report) => report._tag === "MessageTaken");
-    assert.deepStrictEqual(placesIn(begun), {
-      named: [[conversationOf(messages) ?? "-", taken - 1]],
-      moved: [[message, taken - 1]],
-      ended: [],
-    });
-    assert.isTrue(resumed.some((report) => report._tag === "MessageTaken"));
-    assert.deepStrictEqual(placesIn(resumed), { named: [], moved: [], ended: [] });
+    assert.deepStrictEqual(begun.slice(0, 2), [
+      { _tag: "ConversationBegan", conversationId: conversationOf(messages) ?? "-" },
+      { _tag: "MessageTaken", id: SessionItemId.make(message), rawId: message },
+    ]);
+    assert.notInclude(tagsOf(begun), "ResumePositionMoved");
+    assert.include(tagsOf(resumed), "MessageTaken");
+    assert.notInclude(tagsOf(resumed), "ConversationBegan");
+    assert.lengthOf(
+      whole.filter(({ _tag }) => _tag === "ConversationBegan"),
+      1,
+    );
+    assert.deepStrictEqual(
+      placesIn(whole).moved.map(([position]) => position),
+      [lastUuidOf(messages, "assistant") ?? "-"],
+    );
   });
 
   it("settles nothing while the answer streams, before Claude Code's result, also for a message it delivered whole", () => {

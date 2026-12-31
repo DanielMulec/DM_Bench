@@ -1,7 +1,6 @@
 import { NodeRuntime } from "@effect/platform-node";
 import { Console, Data, DateTime, Duration, Effect, Schema } from "effect";
-import { writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { argv } from "node:process";
 import { parseArgs } from "node:util";
 
@@ -9,9 +8,8 @@ import { PermissionMode } from "@dm-bench/core/shapes";
 
 import { agentSdk } from "../src/host.ts";
 import { picksOf } from "../src/options.ts";
-import { recordingThrough, recordingsFolder } from "../src/recordings.ts";
+import { recordingThrough } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
-import { replacements, tidied } from "../src/scrubbing.ts";
 import {
   cheapestModel,
   foldersOwnCommand,
@@ -22,6 +20,7 @@ import {
 } from "./journey.ts";
 import { titlesOf } from "./journey-steps.ts";
 import type { JourneyOptions, RequestReply } from "./journey-types.ts";
+import { writeRecording } from "./write-recording.ts";
 
 class Usage extends Data.TaggedError("Usage")<{ readonly message: string }> {}
 
@@ -335,11 +334,6 @@ const program = Effect.gen(function* () {
   );
   const titleCame = titlesOf(result.rowsTold).length >= 2;
   const foldersOwn = foldersOwnCommandsOf(ownCommand);
-  const init = entries.flatMap((entry) =>
-    "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
-      ? [entry.out]
-      : [],
-  )[0];
   const about = {
     made: DateTime.formatIsoDate(yield* DateTime.now),
     messages,
@@ -365,20 +359,15 @@ const program = Effect.gen(function* () {
     ...(answers.length === 0
       ? null
       : { requests: answers, ...(words === undefined ? null : { words }) }),
-    model: init?.model ?? null,
-    claudeCode: init?.claude_code_version ?? null,
   };
 
-  const lines = [{ about }, ...entries.flatMap((entry) => tidied(entry, new Set(foldersOwn)))].map(
-    (line) =>
-      replacements(result.workingFolder).reduce(
-        (text, [path, replacement]) => text.replaceAll(path, replacement),
-        JSON.stringify(line),
-      ),
-  );
-  const file = join(recordingsFolder, `${name}.jsonl`);
-  writeFileSync(file, `${lines.join("\n")}\n`);
-  yield* Console.log(`Wrote ${lines.length} lines to ${file}.`);
+  yield* writeRecording({
+    name,
+    about,
+    entries,
+    workingFolder: result.workingFolder,
+    foldersOwnCommands: foldersOwn,
+  });
   yield* tellWhatToRemove({ plans: plansLeft, taskLists: taskListsLeft });
   if (awaitTitle && !titleCame) {
     yield* Console.log("No title came for the first message: the recording holds no made title.");

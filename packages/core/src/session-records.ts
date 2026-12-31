@@ -202,12 +202,12 @@ export class SessionRecords extends Context.Service<
       const statements = recordStatements(sql);
       const handOvers = handOverStatements(sql);
       const queue = queueStatements(sql);
-      const write = writingOf(sql, statements, queue);
+      const cutTurns = cutTurnStatements(sql);
+      const write = writingOf(sql, statements, queue, cutTurns);
       const inOneStep = inOneStepOf(sql);
       const names = conversationNames(sql, statements);
       const leftOpen = leftOpenStatements(sql, statements, queue);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
-      const cutTurns = cutTurnStatements(sql);
       const hostRuns = hostRunStatements(sql);
       const sortOut = sortingOut(leftOpen, cutTurns, owedWork);
 
@@ -428,6 +428,7 @@ export class SessionRecords extends Context.Service<
           const sessions = new Set([
             ...(yield* leftOpen.sessionsLeftOpen()).map((left) => left.session_id),
             ...(yield* owedWork.sessionsWithLost),
+            ...(yield* owes.sessionsToGoOn),
           ]);
           for (const sessionId of sessions) {
             yield* savesInOrder.withPermit(

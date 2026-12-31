@@ -4,14 +4,13 @@
  * and once more when its Session Item closes; each save is one numbered change.
  */
 import { Clock, Effect, Exit, Option, Predicate, Semaphore } from "effect";
-import { randomUUID } from "node:crypto";
 
 import { capturingOnce } from "./first-snapshot.ts";
 import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { RecordedItems } from "./recorded-items.ts";
-import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
-import type { ItemWrite } from "./session-records/changes.ts";
+import { Snapshots } from "./snapshots.ts";
+import type { ConversationWrite, ItemWrite } from "./session-records/changes.ts";
 import type {
   MessageTaking,
   StartedTurn,
@@ -27,6 +26,8 @@ import {
   isWorkOfSubagentStartedBy,
   toolCallOfTask,
 } from "./turn-items.ts";
+import { conversationTold } from "./turn-conversation.ts";
+import { endOnceHeldUp, failedUnexplained, followingItsEnd } from "./turn-endings.ts";
 import { usageOfBothEnds } from "./turn-usage.ts";
 import type { PermissionMode, SessionItemId } from "./shapes.ts";
 
@@ -47,6 +48,12 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   let endToSave = false;
   let isSaved = run.saved === "before";
 
+  const mayStartAgain = () =>
+    !stopping &&
+    failedUnexplained(turn) &&
+    run.message !== null &&
+    messages.neverHanded(run.message.id);
+
   const saving = yield* Semaphore.make(1);
   const saveChangedWith = (keep: Effect.Effect<void>) =>
     Effect.uninterruptible(
@@ -66,10 +73,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           ...changed,
           ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
         };
-        const owesSecond = withEnd && secondIsWorthTrying(turn.snapshots?.before);
         return records
           .save(run.sessionId, changes, {
-            keep: () => (owesSecond ? Effect.andThen(run.oweSecondSnapshot, keep) : keep),
+            keep: () =>
+              withEnd ? Effect.andThen(followingItsEnd(run, turn, mayStartAgain()), keep) : keep,
           })
           .pipe(Effect.asVoid, Effect.orDie);
       }),
@@ -79,15 +86,11 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const change = (item: ItemWrite) => Effect.sync(() => items.change(item));
 
-  const moveResumePosition = (conversationId: string, position: string) =>
-    Effect.sync(() => {
-      conversation =
-        conversation.conversationId === null || conversation.conversationId === conversationId
-          ? { ...conversation, conversationId, resumeAt: position }
-          : { id: randomUUID(), harness: conversation.harness, conversationId, resumeAt: position };
-      turn = { ...turn, conversation: conversation.id };
-      turnChanged = true;
-    });
+  const goOnIn = (next: ConversationWrite) => {
+    conversation = next;
+    turn = { ...turn, conversation: next.id };
+    turnChanged = true;
+  };
 
   const messageUntaken = () => items.some((item) => messages.holdsTheEnd(item));
 
@@ -122,11 +125,6 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     }
     return saveChangedWith(keep);
   };
-
-  const heldEndUnlessStopped = (held: TurnEnding): TurnEnding =>
-    stopping
-      ? { reason: "interrupted", message: null, stopReason: null, usage: null }
-      : { ...held, usage: null };
 
   const end = Effect.fnUntraced(function* (reported: TurnEnding, mayHold = true) {
     const at = yield* Clock.currentTimeMillis;
@@ -214,8 +212,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const take = (report: TurnReport): Effect.Effect<void> => {
     switch (report._tag) {
+      case "ConversationBegan":
       case "ResumePositionMoved":
-        return Effect.andThen(moveResumePosition(report.conversationId, report.position), save);
+        goOnIn(conversationTold(conversation, report));
+        return save;
       case "MessageTaken": {
         const message = items.byId.get(report.id);
         if (
@@ -247,7 +247,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         : save;
     }
     if (heldEnd !== null && Exit.isSuccess(reported)) {
-      return end(heldEndUnlessStopped(heldEnd), false);
+      return end(endOnceHeldUp(heldEnd, stopping), false);
     }
     return Effect.andThen(
       Exit.isFailure(reported)
@@ -262,7 +262,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const turnHere = Effect.suspend(() =>
     isSaved
       ? Effect.map(records.turn(run.sessionId, turn.id), Option.isSome)
-      : Effect.map(run.sessionHere, (here) => here && turn.end === null),
+      : Effect.map(run.sessionHere, (here) => here && !stopping && turn.end === null),
   );
 
   const captureBefore = capturingOnce(
@@ -362,7 +362,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
             before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void;
           return held === null
             ? saveChangedWith(unmark)
-            : endAt(heldEndUnlessStopped(held), at, unmark);
+            : endAt(endOnceHeldUp(held, stopping), at, unmark);
         }),
       ),
     );
@@ -404,7 +404,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     take,
     save,
     ended: () => turn.end !== null,
-    failedUnexplained: () => turn.end?.reason === "failed" && turn.end.stopReason === null,
+    mayStartAgain,
     cutByHost: () => cutByHost,
     conversation: () => conversation,
     afterTheHarness,

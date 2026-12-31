@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import type { Duration } from "effect";
 
 import type { SessionId } from "../shapes.ts";
 
@@ -12,6 +13,10 @@ export interface OwedWorkKind {
    * fails while the Host runs.
    */
   readonly atHostStart: "cancelled" | "takenUpAgain";
+  /** How often a piece safe to repeat is tried in all, those before a restart among them; else five times. */
+  readonly triesInAll?: (saved: string) => Effect.Effect<number>;
+  /** The longest a piece waits for its next try, whatever the clock was set to meanwhile; else 30 s. */
+  readonly longestWait?: Duration.Duration;
   /** Whether its pieces run beside the rest of their Session's, one after another among themselves. */
   readonly besideTheRest?: boolean;
   /** The kinds whose pieces the Session's do not wait behind now, by name. */
@@ -30,6 +35,15 @@ export interface OwedWorkKind {
   readonly onceCancelled?: (sessionId: SessionId) => Effect.Effect<void>;
   /** Run before the Host takes its list up, with the pieces of the kind that can begin at once. */
   readonly beforeTakeUp?: (due: ReadonlyArray<SavedPiece>) => Effect.Effect<void>;
+  /**
+   * Runs `aTry` once the Host has room for one more, which only then counts among the piece's tries; to be
+   * run once at most. Without it each try begins as soon as it may.
+   */
+  readonly onceThereIsRoom?: <A>(
+    sessionId: SessionId,
+    saved: string,
+    aTry: Effect.Effect<A>,
+  ) => Effect.Effect<A>;
   /**
    * What waits behind the piece in its Session goes ahead once it is done or given up. A piece whose
    * `carryOut` is interrupted stays on the list. A piece it answers takes its place at the list's end,
@@ -50,6 +64,8 @@ export interface OwedWorkKind {
 export interface OwedPiece {
   readonly kind: string;
   readonly saved: string;
+  /** When its first try may begin, in milliseconds on Effect's clock, also over a restart; else at once. */
+  readonly availableAt?: number;
 }
 
 export interface SavedPiece {
@@ -58,16 +74,22 @@ export interface SavedPiece {
 }
 
 export interface OwedWorkKindOf<Piece> extends OwedWorkKind {
-  readonly owes: (piece: Piece) => OwedPiece;
+  readonly owes: (piece: Piece, availableAt?: number) => OwedPiece;
 }
 
 type OwedWorkRule<Piece> = Omit<
   OwedWorkKind,
-  "beforeTakeUp" | "carryOut" | "name" | "onGivenUp"
+  "beforeTakeUp" | "carryOut" | "name" | "onceThereIsRoom" | "onGivenUp" | "triesInAll"
 > & {
+  readonly triesInAll?: (piece: Piece) => number;
   readonly beforeTakeUp?: (
     due: ReadonlyArray<{ readonly sessionId: SessionId; readonly piece: Piece }>,
   ) => Effect.Effect<void>;
+  readonly onceThereIsRoom?: <A>(
+    sessionId: SessionId,
+    piece: Piece,
+    aTry: Effect.Effect<A>,
+  ) => Effect.Effect<A>;
   readonly carryOut: (
     sessionId: SessionId,
     piece: Piece,
@@ -81,19 +103,29 @@ export const owedPieces = <Piece, Encoded>(name: string, piece: Schema.Codec<Pie
   const saved = Schema.fromJsonString(Schema.toCodecJson(piece));
   const encode = Schema.encodeSync(saved);
   const decode = (text: string) => Effect.orDie(Schema.decodeEffect(saved)(text));
-  const owes = (owed: Piece): OwedPiece => ({ kind: name, saved: encode(owed) });
+  const owes = (owed: Piece, availableAt?: number): OwedPiece => ({
+    kind: name,
+    saved: encode(owed),
+    ...(availableAt === undefined ? null : { availableAt }),
+  });
   return {
     name,
     owes,
+    decode,
     kind: ({
       beforeTakeUp,
       carryOut,
+      onceThereIsRoom,
       onGivenUp,
+      triesInAll,
       ...rule
     }: OwedWorkRule<Piece>): OwedWorkKindOf<Piece> => ({
       ...rule,
       name,
       owes,
+      ...(triesInAll === undefined
+        ? null
+        : { triesInAll: (text) => Effect.map(decode(text), triesInAll) }),
       ...(beforeTakeUp === undefined
         ? null
         : {
@@ -104,6 +136,12 @@ export const owedPieces = <Piece, Encoded>(name: string, piece: Schema.Codec<Pie
                 ),
                 beforeTakeUp,
               ),
+          }),
+      ...(onceThereIsRoom === undefined
+        ? null
+        : {
+            onceThereIsRoom: (sessionId, text, aTry) =>
+              Effect.flatMap(decode(text), (owed) => onceThereIsRoom(sessionId, owed, aTry)),
           }),
       carryOut: (sessionId, text, isLastTry) =>
         Effect.flatMap(decode(text), (owed) => carryOut(sessionId, owed, isLastTry)),

@@ -680,7 +680,6 @@ describe("the Claude Code Harness Adapter", () => {
         const reopened = Option.getOrThrow(
           yield* client.OpenSession({ sessionId: before.sessionId }).pipe(Stream.runHead),
         );
-        // Nothing goes on after the start: going on with cut Turns is switched off.
         yield* TestClock.adjust("10 seconds");
         const later = yield* newestNumber(client, before.sessionId);
 

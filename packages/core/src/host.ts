@@ -24,7 +24,7 @@ import { Projects } from "./projects.ts";
 import { Receipts } from "./receipts.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
-import { oweContinuationOf } from "./sending/continuation-pieces.ts";
+import { continuationPieces, oweContinuationOf } from "./sending/continuation-pieces.ts";
 import { oweSecondSnapshotsOf } from "./sending/second-snapshots.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
@@ -271,6 +271,7 @@ export const startHost = Effect.fn("startHost")(function* (
     const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
     yield* records.closeLeftOpen({
       secondSnapshots: oweSecondSnapshotsOf(owedWork),
+      sessionsToGoOn: owedWork.sessionsOwed(continuationPieces.name),
       continuation: oweContinuationOf(owedWork),
     });
     yield* owedWork.takeUp;

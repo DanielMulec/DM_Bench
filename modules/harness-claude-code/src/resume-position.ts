@@ -47,6 +47,12 @@ export class ResumePosition {
     this.#conversation = conversationId;
   }
 
+  /** As a new conversation has begun: its id, no place in it, as none has settled yet. */
+  began(): ReadonlyArray<HarnessReport> {
+    const conversationId = this.#conversation;
+    return conversationId === null ? [] : [{ _tag: "ConversationBegan", conversationId }];
+  }
+
   /**
    * Notes a message Claude Code delivered. A message of a subagent, and one Claude Code made up
    * for an error, is no place in the conversation.
@@ -63,14 +69,6 @@ export class ResumePosition {
       uuid: message.uuid,
       usersMessage: message.type === "user" && "isReplay" in message && message.isReplay === true,
     };
-  }
-
-  /** At the message a new conversation begins with, by its `uuid`: that message, in its conversation. */
-  begins(uuid: string): ReadonlyArray<HarnessReport> {
-    const conversationId = this.#conversation;
-    return conversationId === null
-      ? []
-      : [{ _tag: "ResumePositionMoved", conversationId, position: uuid }];
   }
 
   /**

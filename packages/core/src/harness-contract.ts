@@ -214,12 +214,19 @@ type StreamInputs = Stream.Stream<StreamInput>;
  */
 interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";
-  /**
-   * The Harness's own id of the conversation. A new one is told as the Harness takes its first
-   * message, whose place is the position then, so that a first Turn cut later can be gone on with.
-   */
+  /** The Harness's own id of the conversation. */
   readonly conversationId: string;
   readonly position: string;
+}
+
+/**
+ * The Harness began a new Harness Conversation, told once, before its first message is reported taken,
+ * so that a later Turn can resume it at its end though this one is cut before a position settled.
+ */
+interface ConversationBegan {
+  readonly _tag: "ConversationBegan";
+  /** The Harness's own id of the conversation. */
+  readonly conversationId: string;
 }
 
 /**
@@ -380,6 +387,7 @@ export interface TakingNotAnswered {
 
 /** What a Harness reports of a Turn that runs on the stream. */
 export type TurnReport =
+  | ConversationBegan
   | ResumePositionMoved
   | MessageTaken
   | ItemReported
