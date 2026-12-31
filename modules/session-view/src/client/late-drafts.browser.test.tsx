@@ -37,7 +37,7 @@ import {
 } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { TestClock } from "effect/testing";
-import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { makeSessionAtoms } from "./session-atoms.ts";
 import { attachedAgain, keptImagesOf } from "./unsent-message.ts";
@@ -79,7 +79,8 @@ const sessionWith = (waiting: ReadonlyArray<QueuedMessageId>) =>
     }),
   });
 
-/** One load of the page with the Session open, until `leave`. */
+const teardown: Array<() => Promise<void>> = [];
+
 const openPage = async (waiting: ReadonlyArray<QueuedMessageId> = []) => {
   const clock = ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" }));
   const onTheClock = Layer.succeed(Clock.Clock)(clock.runSync(Clock.Clock));
@@ -109,7 +110,7 @@ const openPage = async (waiting: ReadonlyArray<QueuedMessageId> = []) => {
     registry.dispose();
     await clock.dispose();
   };
-  onTestFinished(leave);
+  teardown.push(leave);
   for (const one of [atoms.record, atoms.persistDraft, atoms.settling, atoms.send]) {
     registry.mount(one);
   }
@@ -123,7 +124,7 @@ const openPage = async (waiting: ReadonlyArray<QueuedMessageId> = []) => {
     registry,
     sent,
     leave,
-    isRead: () => !registry.get(atoms.settling),
+    boxIsReady: () => !registry.get(atoms.settling),
     inTheBox: (): UnsentDraft => ({
       text: registry.get(atoms.draft),
       images: keptImagesOf(registry.get(atoms.attached)),
@@ -137,19 +138,18 @@ const draftsInStorage = async () => (await draftsKept()).map(({ draft }) => draf
 /** Loads the page on a storage that is not read within 10 s, and gives what lets it be read. */
 const openPageThatReadsForLong = async (waiting?: ReadonlyArray<QueuedMessageId>) => {
   const release = await holdDatabase();
-  onTestFinished(release);
+  teardown.push(release);
   const page = await openPage(waiting);
   await page.pass(9999);
-  expect(page.isRead()).toBe(false);
+  expect(page.boxIsReady()).toBe(false);
   await page.pass(1);
-  await expect.poll(page.isRead).toBe(true);
+  await expect.poll(page.boxIsReady).toBe(true);
   expect(page.inTheBox()).toEqual({ text: "", images: [] });
   return { ...page, release };
 };
 
 type Page = Awaited<ReturnType<typeof openPage>>;
 
-/** Has the page write what it keeps, however late it began to wait for that, until `drafts` is it. */
 const untilWritten = ({ pass }: Pick<Page, "pass">, drafts: ReadonlyArray<UnsentDraft>) =>
   expect
     .poll(async () => {
@@ -161,8 +161,10 @@ const untilWritten = ({ pass }: Pick<Page, "pass">, drafts: ReadonlyArray<Unsent
 const inTheBoxOnly = { text: "In the box", images: [] };
 
 afterEach(async () => {
+  const ended = await Promise.allSettled(teardown.splice(0).map((end) => end()));
   localStorage.clear();
   await settled(indexedDB.deleteDatabase(unsentStorage.database));
+  expect(ended.filter(({ status }) => status === "rejected")).toEqual([]);
 });
 
 describe("a message box open since before its draft was read, after more than 10 s", () => {
@@ -170,7 +172,7 @@ describe("a message box open since before its draft was read, after more than 10
 
   const boxOfOneKept = async () => {
     const first = await openPage();
-    await expect.poll(first.isRead).toBe(true);
+    await expect.poll(first.boxIsReady).toBe(true);
     first.registry.set(first.atoms.draft, kept.text);
     first.registry.set(first.atoms.attached, attachedAgain(kept));
     await untilWritten(first, [kept]);
@@ -236,7 +238,7 @@ describe("a message box open since before its draft was read, after more than 10
     expect(inTheBox()).toEqual({ text: "", images: [] });
     await leave();
     const next = await openPage();
-    await expect.poll(next.isRead).toBe(true);
+    await expect.poll(next.boxIsReady).toBe(true);
     expect(next.inTheBox()).toEqual({ text: "", images: [] });
   });
 });
@@ -247,7 +249,7 @@ describe("the edit of a Queued Message that was read only after more than 10 s",
   const pageOfOneEdited = async (waiting: ReadonlyArray<QueuedMessageId>) => {
     const first = await openPage([queued]);
     const { atoms, registry } = first;
-    await expect.poll(first.isRead).toBe(true);
+    await expect.poll(first.boxIsReady).toBe(true);
     const edit = atoms.queue.editOf(queued);
     registry.mount(edit.persistDraft);
     registry.set(atoms.queue.beginEdit, { id: queued, unsent: asQueued });
