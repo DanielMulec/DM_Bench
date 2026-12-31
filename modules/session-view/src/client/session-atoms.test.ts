@@ -101,6 +101,7 @@ const windowReading = () => {
   const window: WindowClient["Service"] = Object.assign(Object.create(null), {
     unsent: {
       kept: () => Deferred.await(kept),
+      hydrated: Effect.asVoid(Deferred.await(kept)),
       keep: () => undefined,
       handBack: () => undefined,
       draftsOf: () => Effect.succeed([]),

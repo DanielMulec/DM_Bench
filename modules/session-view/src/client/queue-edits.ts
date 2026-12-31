@@ -233,18 +233,26 @@ export const makeQueueEdits = (
     return mayClose ? id : null;
   });
 
-  const follow = Effect.fnUntraced(function* (get: Atom.AtomContext) {
-    const { registry } = get;
-    const services = yield* Effect.context<WindowClient>();
+  const openEditLeft = Effect.fnUntraced(function* (
+    registry: AtomRegistry.AtomRegistry,
+    mayOpen: (id: QueuedMessageId) => boolean,
+  ) {
     const { unsent } = yield* WindowClient;
     const drafts = yield* unsent.draftsOf(messageBox.ref);
-    const [left] = drafts.flatMap((draft) => editedIn(draft) ?? []);
+    const left = drafts.flatMap((draft) => editedIn(draft) ?? []).find(mayOpen);
     if (left !== undefined) {
       const { editedFrom } = yield* unsent.kept(editOf(left).ref);
       if (registry.get(openEdit) === null) {
         registry.set(openEdit, { id: left, editedFrom });
       }
     }
+  });
+
+  const follow = Effect.fnUntraced(function* (get: Atom.AtomContext) {
+    const { registry } = get;
+    const services = yield* Effect.context<WindowClient>();
+    const { unsent } = yield* WindowClient;
+    yield* openEditLeft(registry, () => true);
     get.subscribe(
       editedOneGone,
       (id) => {
@@ -256,6 +264,8 @@ export const makeQueueEdits = (
       },
       { immediate: true },
     );
+    yield* unsent.hydrated;
+    yield* openEditLeft(registry, (id) => waitsIn(heldRecordOf(registry, record), id));
   });
 
   return {

@@ -108,7 +108,7 @@ const watchers = () =>
   process.getActiveResourcesInfo().filter((resource) => resource === "FSEventWrap").length;
 
 /** A read of the disk, for whose answer the event loop waits, and closes meanwhile what was closed. */
-const aTurnOfTheEventLoop = Effect.promise(() => stat("/"));
+const aTurnOfTheEventLoop = Effect.promise(() => stat(process.cwd()));
 
 const untilWatching = (count: number) =>
   Effect.gen(function* () {

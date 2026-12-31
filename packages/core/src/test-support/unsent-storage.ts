@@ -2,6 +2,8 @@ import { Schema } from "effect";
 
 import { DraftRef, UnsentDraft } from "../client/unsent/draft.ts";
 
+export { UnsentDrafts } from "../client/unsent/drafts.ts";
+
 export const unsentStorage = {
   database: "dm-bench-unsent",
   drafts: "drafts",

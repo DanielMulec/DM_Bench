@@ -30,6 +30,8 @@ export class UnsentDrafts extends Context.Service<
      * 10 s, it is what was written on this page alone, which joins what was kept once that is read.
      */
     readonly kept: (ref: DraftRef) => Effect.Effect<UnsentDraft>;
+    /** Done once the storage was read or that failed: from then on `kept` has all there is. */
+    readonly hydrated: Effect.Effect<void>;
     /** The names of the Session's drafts, as `kept` has them, that something is left of. */
     readonly draftsOf: (ref: SessionRef) => Effect.Effect<ReadonlyArray<string>>;
     /**
@@ -66,6 +68,7 @@ export class UnsentDrafts extends Context.Service<
       const unwritten = new Map<string, DraftChange>();
       const editsOnUnread = new Map<string, DraftEdit>();
       const loaded = yield* Deferred.make<void>();
+      const hydrated = yield* Deferred.make<void>();
       const writing = yield* Queue.unbounded<"soon" | "now">();
       let phase: "unread" | "hydrated" = "unread";
       let writesFail = false;
@@ -208,6 +211,7 @@ export class UnsentDrafts extends Context.Service<
           onSuccess: (read) =>
             Effect.sync(() => hydrateAndReplayJournal(read)).pipe(
               Effect.tap(Deferred.succeed(loaded, undefined)),
+              Effect.tap(Deferred.succeed(hydrated, undefined)),
               Effect.flatMap(write),
               Effect.andThen(forgetOldRemovals(read)),
               Effect.andThen(Effect.forever(writeWhenAsked)),
@@ -215,6 +219,7 @@ export class UnsentDrafts extends Context.Service<
           onFailure: (error) =>
             Queue.shutdown(writing).pipe(
               Effect.andThen(Deferred.succeed(loaded, undefined)),
+              Effect.andThen(Deferred.succeed(hydrated, undefined)),
               Effect.andThen(
                 Effect.logWarning("The unsent text kept earlier could not be read", error),
               ),
@@ -252,6 +257,7 @@ export class UnsentDrafts extends Context.Service<
       return {
         kept: (ref) =>
           Effect.map(Deferred.await(loaded), () => ({ ...nothingUnsent, ...heldNow(ref)?.draft })),
+        hydrated: Deferred.await(hydrated),
         draftsOf: ({ hostId, sessionId }) =>
           Effect.map(Deferred.await(loaded), () =>
             [...(phase === "hydrated" ? drafts : editsOnUnread).values()].flatMap(

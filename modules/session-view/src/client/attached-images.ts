@@ -3,6 +3,7 @@ import type { ImageFailure, UnsentDraft } from "@dm-bench/core/client";
 import { imageLimits, imageSignatureLength, imageTypeOf } from "@dm-bench/core/shapes";
 import type { ImageId, StoredImage } from "@dm-bench/core/shapes";
 import { Deferred, Effect, Option } from "effect";
+import type { Cause } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import type { AsyncResult } from "effect/reactivity";
 
@@ -138,7 +139,7 @@ const giveUp = (images: ReadonlyArray<AttachedImage>) =>
 export const makeAttachedAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   attached: Atom.Writable<ReadonlyArray<AttachedImage>>,
-  kept: Atom.Atom<AsyncResult.AsyncResult<UnsentDraft>>,
+  kept: Atom.Atom<AsyncResult.AsyncResult<UnsentDraft, Cause.NoSuchElementError>>,
 ) => {
   const refused = Atom.keepAlive(Atom.make<ReadonlyArray<RefusedFile>>([]));
   const checking = Atom.keepAlive(Atom.make(0));
@@ -189,10 +190,12 @@ export const makeAttachedAtoms = (
                 return { file, image };
               });
               registry.set(refused, sorted.refused);
-              registry.set(attached, [
-                ...registry.get(attached),
-                ...accepted.map(({ image }) => image),
-              ]);
+              if (accepted.length > 0) {
+                registry.set(attached, [
+                  ...registry.get(attached),
+                  ...accepted.map(({ image }) => image),
+                ]);
+              }
               return accepted;
             }),
             Effect.ensuring(Effect.sync(() => registry.set(checking, registry.get(checking) - 1))),

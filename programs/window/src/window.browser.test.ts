@@ -9101,9 +9101,9 @@ describe("a message on its way to the Host", () => {
       .toEqual([messagesSent()[0]?.id ?? "none sent"]);
     const state = () => bubbleOf(messagesSent()[0]?.id)?.dataset["state"];
 
-    await passTheWaitUnconnected();
+    await passTheWaitUnconnected(() => expect(state()).toBe("sending"));
 
-    expect(state()).toBe("sending");
+    await expect.poll(state).toBe("sending");
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
@@ -9147,10 +9147,11 @@ describe("a message on its way to the Host", () => {
     await sendIn(window, await commands.recordedMessage());
     await expect.poll(messagesSent).toHaveLength(1);
     await cutOff();
+    const state = () => bubbleOf(items()[0]?.id)?.dataset["state"];
 
-    await passTheWaitUnconnected();
+    await passTheWaitUnconnected(() => expect(state()).toBe("sending"));
 
-    expect(bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
+    await expect.poll(state).toBe("sending");
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     shell.unreachable = false;
@@ -9237,14 +9238,17 @@ describe("a message on its way to the Host", () => {
     pickFiles(view(), [{ ...circle, name: "since.png" }]);
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
     await cutOff();
-    const states: Array<string | undefined> = [];
+    const states: Array<string | null | undefined> = [];
     const [bubble] = items().map(({ id }) => bubbleOf(id));
-    new MutationObserver(() => states.push(bubble?.dataset["state"])).observe(
-      bubble ?? expect.fail("The message is not shown."),
-      { attributes: true },
-    );
-    await passTheWaitUnconnected();
-    expect(bubble?.dataset["state"]).toBe("sending");
+    const state = () => bubble?.dataset["state"];
+    new MutationObserver((changes) =>
+      states.push(...changes.map(({ oldValue }) => oldValue), state()),
+    ).observe(bubble ?? expect.fail("The message is not shown."), {
+      attributeFilter: ["data-state"],
+      attributeOldValue: true,
+    });
+    await passTheWaitUnconnected(() => expect(state()).toBe("sending"));
+    await expect.poll(state).toBe("sending");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await messageBoxIn(window).fill("Typed since");
     expect(messagesSent()).toHaveLength(1);
