@@ -82,7 +82,6 @@ export class RecordedItems {
     }
   }
 
-  /** Closes what the Turn's end closes. */
   closeAtTheEnd(closes: (item: ItemWrite) => boolean): void {
     for (const item of this.#items.values()) {
       if (item.closing === null && closes(item)) {

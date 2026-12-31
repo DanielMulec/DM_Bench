@@ -83,7 +83,10 @@ export const neverReadAtTheGate = "Never read, at the gate.";
 export const neverReadAnywhere = "Never read anywhere.";
 /** The Harness Adapter takes it, reports nothing of it, and works on; also as one sent into a Turn. */
 export const takenInSilence = "Take it and say nothing.";
-/** Its Turn is answered once the gate is open, and nothing is reported before. */
+/**
+ * Its Turn is answered once the gate is open, and nothing is reported before. Sent into a Turn, the
+ * Harness Adapter takes no further input before the gate either.
+ */
 export const takenAtTheGate = "Take it at the gate.";
 /**
  * The first stream handed it reads nothing: once the gate is open it reports it never read, with
@@ -460,6 +463,11 @@ export const warmAdapterFixture = (
       Stream.tap((report) => Effect.sync(() => seen.emittedReportTags.push(report._tag))),
     );
   const controlled = Stream.fromQueue(control).pipe(Stream.map(stepControlled));
+  const sentInto = (message: TurnStart["message"]): Effect.Effect<Step> => {
+    seen.sentInto.push(message.text);
+    const goesOn = message.text === takenAtTheGate ? Deferred.await(gate) : Effect.void;
+    return Effect.as(goesOn, sentIntoStep(message));
+  };
   const afterTheStart = (start: TurnStart, input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
     if (input._tag === "StartTurn") {
@@ -472,8 +480,7 @@ export const warmAdapterFixture = (
         }
         return Effect.succeed(startTurnStep(input.message));
       case "SendMessage":
-        seen.sentInto.push(input.message.text);
-        return Effect.succeed(sentIntoStep(input.message));
+        return sentInto(input.message);
       case "StopTurn":
         return Effect.succeed(stopStep(stopHeld, starts.at(-1)?.message.text === holdsAndWorksOn));
       case "StopTask":

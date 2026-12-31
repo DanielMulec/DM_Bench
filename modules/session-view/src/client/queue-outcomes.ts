@@ -15,10 +15,35 @@ export type QueueNotice =
   | "editKept"
   | "editDropped";
 
+/** What is told once a Clear all met a message already sent, beside what was told of the open edit. */
+export const withSomeAlreadySent = (told: QueueNotice | undefined): QueueNotice => {
+  switch (told) {
+    case "clearedEditKept":
+    case "someAlreadySentEditKept":
+      return "someAlreadySentEditKept";
+    case "editedOneSent":
+    case "editKept":
+    case "editDropped":
+      return told;
+    default:
+      return "someAlreadySent";
+  }
+};
+
+/** What is told once the edit of a removed message was kept, beside what was told of a Clear all. */
+export const withClearedEditKept = (told: QueueNotice | undefined): QueueNotice =>
+  told === "someAlreadySent" ? "someAlreadySentEditKept" : "clearedEditKept";
+
 /** Why an edit, a removal or a move of a Queued Message, or a Resume, came to nothing. */
 export type QueueNotChanged =
   | { readonly _tag: "Refused"; readonly reason: SendRefusal }
-  | NotCarriedOut;
+  | NotCarriedOut
+  | {
+      /** A Clear all, one of whose answers was lost: it came to nothing only while one of `ids` waits. */
+      readonly _tag: "NotAllAnswered";
+      readonly detail: string;
+      readonly ids: ReadonlyArray<QueuedMessageId>;
+    };
 
 export const notChangedOf = (
   failure:

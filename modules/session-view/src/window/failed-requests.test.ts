@@ -2,7 +2,13 @@ import { text } from "@dm-bench/core/texts";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
-import { SessionItemId, SessionSettings, TurnEnd, TurnId } from "@dm-bench/core/shapes";
+import {
+  QueuedMessageId,
+  SessionItemId,
+  SessionSettings,
+  TurnEnd,
+  TurnId,
+} from "@dm-bench/core/shapes";
 import type { PermissionMode, SendRefusal, RefusedFor } from "@dm-bench/core/shapes";
 
 import { failedRequestText, stillHolds } from "./failed-requests.ts";
@@ -12,6 +18,9 @@ const turn = TurnId.make("turn-1");
 const nextTurn = TurnId.make("turn-2");
 const [task, otherTask] = [SessionItemId.make("task-1"), SessionItemId.make("task-2")];
 const ended = new TurnEnd({ at: DateTime.makeUnsafe(9000), reason: "completed", message: null });
+
+const queuedId = (number: number) =>
+  QueuedMessageId.make(`00000000-0000-4000-8000-00000000000${number}`);
 
 const refusedFor = (
   reason: SendRefusal,
@@ -25,6 +34,7 @@ const refusedFor = (
 const holding = ({
   turns = [],
   items = [],
+  waiting = [],
   permissionMode = "askForApproval",
   revision = 0,
   newestChange = 0,
@@ -35,6 +45,8 @@ const holding = ({
     readonly permissionMode?: PermissionMode | null;
   }>;
   readonly items?: ReadonlyArray<{ readonly id: SessionItemId; readonly closed?: boolean }>;
+  /** The Session's Queued Messages. */
+  readonly waiting?: ReadonlyArray<QueuedMessageId>;
   readonly permissionMode?: PermissionMode;
   readonly revision?: number;
   readonly newestChange?: number;
@@ -50,6 +62,7 @@ const holding = ({
       id: held.id,
       closing: held.closed === true ? "completed" : null,
     })),
+    queue: { messages: waiting.map((id) => ({ id })) },
   },
   settings: {
     settings: new SessionSettings({ permissionMode, plan: false }),
@@ -214,6 +227,21 @@ describe("how long the session view says why a message was not sent", () => {
     expect(
       stillHolds(failed, holding({ items: [{ id: task, closed: true }, { id: otherTask }] })),
     ).toBe(false);
+  });
+
+  it("says that a Clear all with a lost answer changed nothing until the Window holds that none of its messages waits, whatever others wait", () => {
+    const ids = [queuedId(1), queuedId(2)];
+    const failed: FailedRequest = {
+      _tag: "QueueNotChanged",
+      why: { _tag: "NotAllAnswered", detail: "gone", ids },
+    };
+
+    expect(failedRequestText(failed)).toBe(text("session.notChanged.unreachable"));
+    expect(stillHolds(failed, holding({ waiting: ids }))).toBe(true);
+    expect(stillHolds(failed, holding({ waiting: ids.slice(1) }))).toBe(true);
+    expect(stillHolds(failed, { record: undefined, settings: undefined })).toBe(true);
+    expect(stillHolds(failed, holding({ waiting: [queuedId(3)] }))).toBe(false);
+    expect(stillHolds(failed, holding({}))).toBe(false);
   });
 
   it("keeps saying a refusal the Host named no cause for, and every other failure", () => {

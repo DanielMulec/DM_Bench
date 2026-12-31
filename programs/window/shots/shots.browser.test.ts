@@ -76,11 +76,14 @@ const shell: {
   imageReads: Promise<void> | undefined;
   /** Whether what the page sends the Host is dropped on its way. */
   sendsNothing: boolean;
+  /** What the page sends the Host while a shot holds it, or undefined while none does. */
+  onItsWay: Array<() => void> | undefined;
 } = {
   host: undefined,
   throwing: [],
   imageReads: undefined,
   sendsNothing: false,
+  onItsWay: undefined,
 };
 const standIn: ShellChannel = {
   hostAddress: async () => {
@@ -103,7 +106,9 @@ Reflect.set(globalThis, installShellName, (child: Window) => {
   const page: Window & typeof globalThis = Object.assign(child);
   page.WebSocket = class extends page.WebSocket {
     override send(data: Parameters<WebSocket["send"]>[0]) {
-      if (!shell.sendsNothing) {
+      if (shell.onItsWay !== undefined) {
+        shell.onItsWay.push(() => super.send(data));
+      } else if (!shell.sendsNothing) {
         super.send(data);
       }
     }
@@ -126,6 +131,7 @@ afterEach(async () => {
   shell.throwing = [];
   shell.imageReads = undefined;
   shell.sendsNothing = false;
+  shell.onItsWay = undefined;
   localStorage.clear();
   await commands.endHosts();
 });
@@ -216,6 +222,8 @@ const turnEnded = (saved: Saved) =>
 const openRequestOf = (saved: Saved) =>
   saved.items.find((item) => item.content._tag === "HarnessRequest" && item.closing === null);
 const requestWaiting = (saved: Saved) => openRequestOf(saved) !== undefined;
+const answerStreams = (saved: Saved) =>
+  saved.items.some((item) => item.content._tag === "AnswerText" && item.closing === null);
 const toolCallRunning = (saved: Saved) =>
   saved.items.some((item) => item.content._tag === "ToolCall" && item.closing === null);
 
@@ -2194,6 +2202,58 @@ describe("the queue above the message box, in Light and Dark", () => {
       .toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
     await shoot(opened, "138-queue-edited-message-sent");
+  });
+
+  it("cleared, with one message that had been sent and an edit that is kept", async () => {
+    const recording = "stopped-turn";
+    const { host, id, opened, window } = await oneSession(
+      recording,
+      "Tests for the scripts and a docs site",
+    );
+    const [first = "", second = ""] = await commands.recordedMessages(recording);
+    await sendTo(host, id, first);
+    await playUntil(host, id, answerStreams);
+    const [, , changelog = { text: "" }] = linedUp;
+    await queueTo(host, id, [changelog, { text: second }]);
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    const stopped = await playUntil(host, id, turnEnded);
+    const messageId = stopped.queue.messages.find((message) => message.text === second)?.id;
+    const box = window.getByRole("textbox", { name: text("session.messageBox") });
+    await box.fill("Then open the docs site and check its links.");
+    const row = queueOf(opened).getByRole("listitem").first();
+    await userEvent.hover(row);
+    await row.getByRole("button", { name: text("session.queue.edit") }).click();
+    await expect.element(box).toHaveValue(changelog.text);
+    await box.fill(`${changelog.text} Link each to its ticket.`);
+
+    const onItsWay = new Array<() => void>();
+    shell.onItsWay = onItsWay;
+    await queueOf(opened)
+      .getByRole("button", { name: text("session.queue.clearAll") })
+      .click();
+    await expect.poll(() => onItsWay.length).toBeGreaterThan(1);
+    await askHost(host, (client) =>
+      client.SendQueuedNow({
+        sessionId: id,
+        messageId: messageId ?? expect.fail("The message is not queued."),
+      }),
+    );
+    shell.onItsWay = undefined;
+    for (const goes of onItsWay) {
+      goes();
+    }
+    await expect
+      .element(
+        window.getByText(text("session.queue.notice.someAlreadySentEditKept"), { exact: true }),
+      )
+      .toBeVisible();
+    await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await expect.element(queueOf(opened)).not.toBeInTheDocument();
+    await expect
+      .element(window.getByRole("button", { name: text("session.stop"), exact: true }))
+      .not.toBeInTheDocument();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "142-queue-cleared-one-sent-edit-kept");
   });
 
   it("with Send now refused while a request waits", async () => {

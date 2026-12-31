@@ -1,5 +1,5 @@
 import { askAgainOnceBack, WindowClient } from "@dm-bench/core/client";
-import type { HostClient } from "@dm-bench/core/client";
+import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import { ClientRequestId } from "@dm-bench/core/shapes";
 import type { QueuedMessageId, QueueChangeOutcome, QueueMove } from "@dm-bench/core/shapes";
 import { Effect, Option, Result, Stream, SubscriptionRef } from "effect";
@@ -9,7 +9,7 @@ import { heldRecordOf } from "./held-record.ts";
 import type { RecordAtom } from "./held-record.ts";
 import { makeQueueClaims } from "./queue-claims.ts";
 import { makeQueueEdits } from "./queue-edits.ts";
-import { itemItWasSentAs, notChangedOf, waitsIn } from "./queue-outcomes.ts";
+import { itemItWasSentAs, notChangedOf, waitsIn, withSomeAlreadySent } from "./queue-outcomes.ts";
 import type { QueueNotChanged } from "./queue-outcomes.ts";
 import { notReached, notSentOf } from "./sending.ts";
 import type { NotSent } from "./sending.ts";
@@ -22,6 +22,13 @@ const removalsAtOnce = 8;
 const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
 const newRequestId = () => ClientRequestId.make(globalThis.crypto.randomUUID());
+
+/** A removal of a Clear all whose answer was lost. */
+interface LostRemoval {
+  readonly id: QueuedMessageId;
+  /** The Session Record held as the answer was lost; any other one after it tells the outcome. */
+  readonly heldThen: HeldRecord | undefined;
+}
 
 interface OfTheSession {
   readonly messageBox: WrittenMessage;
@@ -140,20 +147,44 @@ export const makeQueueAtoms = (
     ),
   );
 
+  const lostRemovals = Atom.keepAlive(Atom.make<ReadonlyArray<LostRemoval>>([]));
+
+  const settleLostRemovals = (registry: AtomRegistry.AtomRegistry) => {
+    const held = heldRecordOf(registry, record);
+    const lost = registry.get(lostRemovals);
+    const isTold = held !== undefined && lost.every(({ heldThen }) => heldThen !== held);
+    if (lost.length === 0 || !isTold) {
+      return;
+    }
+    registry.set(lostRemovals, []);
+    if (lost.some(({ id }) => itemItWasSentAs(held, id) !== undefined)) {
+      registry.update(notice, withSomeAlreadySent);
+    }
+  };
+
   const removeEach = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     ids: ReadonlyArray<QueuedMessageId>,
   ) {
     const { client } = yield* connection;
+    const lost: Array<LostRemoval> = [];
     const removals = yield* Effect.forEach(
       ids,
-      (messageId) => Effect.result(client.RemoveQueuedMessage({ sessionId, messageId })),
+      (id) =>
+        client.RemoveQueuedMessage({ sessionId, messageId: id }).pipe(
+          Effect.tapErrorTag("RpcClientError", () =>
+            Effect.sync(() => lost.push({ id, heldThen: heldRecordOf(registry, record) })),
+          ),
+          Effect.result,
+        ),
       { concurrency: removalsAtOnce },
     );
     const outcomes = removals.map((removal) => Option.getOrNull(Result.getSuccess(removal)));
     if (outcomes.includes("alreadySent")) {
-      registry.set(notice, "someAlreadySent");
+      registry.update(notice, withSomeAlreadySent);
     }
+    registry.set(lostRemovals, lost);
+    settleLostRemovals(registry);
     const underEdit = registry.get(editing);
     const edited = underEdit === null ? null : (outcomes[ids.indexOf(underEdit)] ?? null);
     if (underEdit !== null && edited !== null && edited !== "alreadySent") {
@@ -161,7 +192,10 @@ export const makeQueueAtoms = (
     }
     yield* Effect.mapError(
       Effect.forEach(removals, Effect.fromResult, { discard: true }),
-      notChangedOf,
+      (failure): QueueNotChanged =>
+        failure._tag === "RpcClientError"
+          ? { _tag: "NotAllAnswered", detail: failure.message, ids }
+          : notChangedOf(failure),
     );
   });
 
@@ -215,6 +249,7 @@ export const makeQueueAtoms = (
           if (unsaved.length < all.length) {
             registry.set(pending, unsaved);
           }
+          settleLostRemovals(registry);
         },
         { immediate: true },
       );

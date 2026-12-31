@@ -10250,6 +10250,30 @@ const editingInAHeldQueue = async (queued: (next: string) => ReadonlyArray<strin
   return { ...opened, box: "My own\n\nEdited." };
 };
 
+/** The answers of the Host to the page's removals that are held back. */
+const removalsAnswered = () =>
+  shell.heldMessages.filter(({ name, tag }) => tag === "Exit" && name === "RemoveQueuedMessage");
+
+/**
+ * Clicks "Clear all" while the Host's answers are held back, and loses them all with the connection once
+ * the Host has given them; no other connection is to be had.
+ */
+const clearAllUnanswered = async (
+  { host, sessionId, window }: SessionAtTheHost & { readonly window: FrameLocator },
+  messages: number,
+) => {
+  await cutOff(async () => {
+    await wholeQueueIn(window, "clearAll").click();
+    await expect.poll(removalsAnswered).toHaveLength(messages);
+    expect(await waitingAtHost(host, sessionId())).toEqual({ held: false, texts: [] });
+    shell.heldMessages = [];
+    shell.socket?.close();
+  });
+  await expect
+    .element(window.getByRole("alert"))
+    .toHaveTextContent(text("session.notChanged.unreachable"));
+};
+
 describe("Clear all while a changed edit is open and the message box holds other text", () => {
   it("keeps the edit behind that text where another Client removed its message, and tells of none that was sent", async () => {
     const opened = await editingInAHeldQueue(() => ["One.", "Two."]);
@@ -10320,7 +10344,39 @@ describe("Clear all while a changed edit is open and the message box holds other
       .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
       .toEqual([box]);
     expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
   });
+
+  it.each([
+    { edit: "One.", edited: "changed nothing", kept: false },
+    { edit: "Edited.", edited: "was changed", kept: true },
+  ])(
+    "tells once the page is connected again that another message had been sent where both answers were lost, asks no removal again, and says no more that nothing changed: the edit $edited",
+    async ({ edit, kept }) => {
+      const opened = await editingInAHeldQueue((answered) => ["One.", answered]);
+      const { all, box, host, next, sessionId, window } = opened;
+      await messageBoxIn(window).fill(edit);
+      shell.held = "Both";
+      await takenMeanwhile(opened, next);
+      await askHost(host, (client) => client.StopTurn({ sessionId: sessionId() }));
+      await expect
+        .poll(() => waitingAtHost(host, sessionId()))
+        .toEqual({ held: true, texts: ["One."] });
+      await clearAllUnanswered(opened, 2);
+      await expect.poll(() => linesIn(all)).toEqual(["One.", next]);
+
+      shell.held = undefined;
+      shell.unreachable = false;
+
+      const notice = kept ? "someAlreadySentEditKept" : "someAlreadySent";
+      await expect.element(noticeIn(window, notice), { timeout: 10_000 }).toBeVisible();
+      await expect.element(queueIn(window)).not.toBeInTheDocument();
+      await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
+      await expect.element(messageBoxIn(window)).toHaveValue(kept ? box : "My own");
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+      expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
+    },
+  );
 });
 
 describe("Resume and Clear all whose connection is lost", () => {
@@ -10433,6 +10489,41 @@ describe("Resume and Clear all whose connection is lost", () => {
     await expect.poll(() => linesIn(all)).toEqual(["One."]);
     await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
     expect(await waitingAtHost(host, sessionId())).toEqual({ held: true, texts: ["One."] });
+  });
+
+  it("Clear all says no more that nothing changed once the page is connected again and holds the queue cleared", async () => {
+    const opened = await sessionWithHeldQueue(() => ["One.", "Two."]);
+    const { all, window } = opened;
+    shell.held = "Both";
+    await clearAllUnanswered(opened, 2);
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+
+    shell.held = undefined;
+    shell.unreachable = false;
+
+    await expect.element(queueIn(window), { timeout: 10_000 }).not.toBeInTheDocument();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(noticeIn(window, "someAlreadySent")).not.toBeInTheDocument();
+    expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
+  });
+
+  it("Clear all goes on saying that it did not go through while one of its messages still waits, though the Host removed another", async () => {
+    const { all, host, sessionId, window } = await sessionWithHeldQueue(() => ["One.", "Two."]);
+    loseOnItsWay("RemoveQueuedMessage");
+
+    await wholeQueueIn(window, "clearAll").click();
+    await expect
+      .poll(() => waitingAtHost(host, sessionId()))
+      .toEqual({ held: true, texts: ["One."] });
+    await loseConnection();
+
+    await expect.poll(() => linesIn(all)).toEqual(["One."]);
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notChanged.unreachable"));
+    await expect.element(noticeIn(window, "someAlreadySent")).not.toBeInTheDocument();
+    await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
+    expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
   });
 });
 

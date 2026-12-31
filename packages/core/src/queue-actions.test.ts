@@ -1100,22 +1100,49 @@ describe("an action on a message that no longer waits", () => {
 
 describe("a change of a message that was removed", () => {
   it.effect(
-    "changes nothing and says that it is not queued, also under the id it was asked by",
+    "changes nothing and says that it is not queued, once for the id it was asked by, which is refused with other content",
     () =>
       Effect.gen(function* () {
-        const { client, idOf, sessionId } = yield* heldWhileATurnRuns(["One.", "Two."]);
+        const { client, dataFolder, idOf, sessionId } = yield* heldWhileATurnRuns(["One.", "Two."]);
         const messageId = queuedAs(idOf("One."));
         yield* client.RemoveQueuedMessage({ sessionId, messageId });
         const before = yield* wholeOf(client, sessionId);
+        const of = () => ({ requestId: newRequestId(), sessionId, messageId });
+        const edit = { ...of(), text: "Edited.", images: [] };
+        const removal = of();
+        const move = { ...of(), move: "down" } as const;
+        const changes = [
+          client.EditQueuedMessage(edit),
+          client.RemoveQueuedMessage(removal),
+          client.MoveQueuedMessage(move),
+        ];
 
-        const changes = everyAction(client, sessionId, idOf("One.")).slice(1);
         const outcomes = yield* Effect.all([...changes, ...changes]);
+        const saved = [edit, removal, move].map(({ requestId }) =>
+          inDatabase(dataFolder, (db) =>
+            db.prepare("SELECT outcome FROM receipts WHERE request_id = ?").all(requestId),
+          ).map(({ outcome }) => outcome),
+        );
+        const refused = yield* Effect.all([
+          Effect.exit(client.EditQueuedMessage({ ...edit, text: "Other." })),
+          Effect.exit(
+            client.RemoveQueuedMessage({ ...removal, messageId: queuedAs(idOf("Two.")) }),
+          ),
+          Effect.exit(client.MoveQueuedMessage({ ...move, move: "up" })),
+        ]);
         const after = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(
           outcomes,
-          Array.from({ length: 6 }, () => Exit.succeed("notQueued")),
+          outcomes.map(() => "notQueued"),
         );
+        assert.strictEqual(outcomes.length, 6);
+        assert.deepStrictEqual(saved, [["accepted"], ["accepted"], ["accepted"]]);
+        assert.deepStrictEqual(refused.map(refusalOf), [
+          "RequestIdUsed",
+          "RequestIdUsed",
+          "RequestIdUsed",
+        ]);
         assert.deepStrictEqual(shownOf(after), shownOf(before));
       }),
   );

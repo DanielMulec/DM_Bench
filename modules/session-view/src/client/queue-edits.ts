@@ -13,7 +13,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { heldRecordOf } from "./held-record.ts";
 import type { RecordAtom } from "./held-record.ts";
 import type { QueueClaims } from "./queue-claims.ts";
-import { itemItWasSentAs, notChangedOf, waitsIn } from "./queue-outcomes.ts";
+import { itemItWasSentAs, notChangedOf, waitsIn, withClearedEditKept } from "./queue-outcomes.ts";
 import { attachedAgain } from "./unsent-message.ts";
 import { isStillAsWritten, makeWrittenMessage, write, written } from "./written-message.ts";
 import type { Written, WrittenMessage } from "./written-message.ts";
@@ -178,10 +178,7 @@ export const makeQueueEdits = (
     const together = withHandedBack(own, edited);
     write(registry, messageBox, together.text, [...own.attached, ...edited.attached]);
     unsent.handBack(messageBox.ref, { text: edited.text, images: edited.images });
-    registry.set(
-      notice,
-      registry.get(notice) === "someAlreadySent" ? "someAlreadySentEditKept" : "clearedEditKept",
-    );
+    registry.update(notice, withClearedEditKept);
     return yield* closeEdit(registry, id, "imagesMoved");
   });
 

@@ -1,4 +1,5 @@
 import type {
+  QueuedMessage,
   SendRefusal,
   SessionItem,
   SessionItemId,
@@ -109,6 +110,7 @@ export interface RefusalGrounds {
         readonly newestChange: number;
         readonly turns: ReadonlyArray<Pick<Turn, "id" | "end" | "permissionMode">>;
         readonly items: ReadonlyArray<Pick<SessionItem, "id" | "closing">>;
+        readonly queue: { readonly messages: ReadonlyArray<Pick<QueuedMessage, "id">> };
       }
     | undefined;
   readonly settings: Pick<SettingsOfSession, "settings" | "revision"> | undefined;
@@ -117,9 +119,13 @@ export interface RefusalGrounds {
 /**
  * Whether a refusal still holds: until the Window holds its Turn, tasks or request ended, and for the
  * Turn's mode also until it holds settings and the Session Record as late as the Host compared, or later,
- * on the Turn's mode.
+ * on the Turn's mode. A Clear all that lost an answer holds until none of its messages waits.
  */
 export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
+  if (failed.why._tag === "NotAllAnswered") {
+    const { ids } = failed.why;
+    return now.record?.queue.messages.some(({ id }) => ids.includes(id)) ?? true;
+  }
   const refusedFor =
     failed._tag === "NotSent" && failed.why._tag === "Refused" ? failed.why.refusedFor : undefined;
   const itemOf = (id: SessionItemId) => now.record?.items.find((item) => item.id === id);

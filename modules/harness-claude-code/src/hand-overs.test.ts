@@ -25,6 +25,7 @@ import type { Played } from "./replay/recorded.ts";
 import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
 import {
   beginningTwoTurnsOfItsOwn,
+  completingEach,
   endingOnTheNextMessage,
   endingUnread,
   neverConfirming,
@@ -97,6 +98,29 @@ const endingItsTurnOnceInterrupted = (sdk: AgentSdk): AgentSdk => ({
         interrupt: Effect.andThen(running.interrupt, Deferred.succeed(interrupted, undefined)),
       };
     }),
+});
+
+/** Claude Code whose first query is that of `first`, and each later one that of `later`. */
+const eachQueryBy = (first: AgentSdk, later: AgentSdk): AgentSdk => {
+  let queries = 0;
+  return {
+    ...first,
+    query: (params) =>
+      Effect.suspend(() => {
+        queries += 1;
+        return (queries === 1 ? first : later).query(params);
+      }),
+  };
+};
+
+/** Claude Code that delivers each message of `sdk` only once `until` gives way to it. */
+const holdingAnswers = (sdk: AgentSdk, until: () => Effect.Effect<void>): AgentSdk => ({
+  ...sdk,
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => ({
+      ...running,
+      messages: Stream.tap(running.messages, until),
+    })),
 });
 
 const secondMessageAfterTheFirstResult = (lines: ReadonlyArray<Played>): ReadonlyArray<Played> => {
@@ -790,12 +814,17 @@ describe("a message sent into a running Turn", () => {
     it.effect(`that Claude Code ${name}`, () =>
       Effect.gen(function* () {
         const [next] = waiting;
-        let queries = 0;
-        const stopped = readingOneMessage(replayRecording(plainAnswer), (id) => {
-          queries += 1;
-          return [queries === 1 ? initOf(plainAnswer) : resultThat("completed", [id])];
-        });
-        const sdk = endingItsTurnOnceInterrupted(stopped.sdk);
+        const stopped = readingOneMessage(replayRecording(plainAnswer), () => [
+          initOf(plainAnswer),
+        ]);
+        const resumed = completingEach(replayRecording(plainAnswer));
+        const nextIsAnswered = Deferred.makeUnsafe<void>();
+        const sdk = eachQueryBy(
+          endingItsTurnOnceInterrupted(stopped.sdk),
+          holdingAnswers(resumed.sdk, () =>
+            resumed.read.at(-1) === next ? Deferred.await(nextIsAnswered) : Effect.void,
+          ),
+        );
         const { client, sessionId } = yield* sessionOn(sdk, plainAnswer);
         const first = yield* send(client, sessionId, "First.");
         const further = yield* send(client, sessionId, "And this.");
@@ -810,7 +839,10 @@ describe("a message sent into a running Turn", () => {
         const whole = yield* playUntil(client, sessionId, turnsEnded(1));
         const readByTheStop = [...stopped.read];
         yield* send(client, sessionId, "Fresh.");
-        const after = yield* playUntil(client, sessionId, () => stopped.read.includes(next));
+        const after = yield* playUntil(client, sessionId, () => resumed.read.includes(next));
+        const readFirst = [...resumed.read];
+        yield* Deferred.succeed(nextIsAnswered, undefined);
+        const drained = yield* playUntil(client, sessionId, turnsEnded(2 + waiting.length));
 
         assert.strictEqual(endOf(whole)?.reason, "interrupted");
         assert.deepStrictEqual(
@@ -819,14 +851,25 @@ describe("a message sent into a running Turn", () => {
         );
         assert.deepStrictEqual(readByTheStop, [...readsBefore]);
         assert.deepStrictEqual(
-          [whole, after].map(({ queue }) => [queue.held, queue.messages.map(({ text }) => text)]),
+          [whole, after, drained].map(({ queue }) => [
+            queue.held,
+            queue.messages.map(({ text }) => text),
+          ]),
           [
             [true, [...waiting]],
             [false, waiting.slice(1)],
+            [false, []],
           ],
         );
-        assert.deepStrictEqual(stopped.read, [...readsBefore, "Fresh.", next]);
-        assert.strictEqual(closingOf(after, further), closing);
+        assert.deepStrictEqual(readFirst, ["Fresh.", next]);
+        assert.deepStrictEqual(
+          [...stopped.read, ...resumed.read],
+          [...readsBefore, "Fresh.", ...waiting],
+        );
+        assert.deepStrictEqual(
+          [after, drained].map((shown) => closingOf(shown, further)),
+          [closing, closing],
+        );
       }),
     );
   }

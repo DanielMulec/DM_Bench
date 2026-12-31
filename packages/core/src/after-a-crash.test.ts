@@ -13,7 +13,14 @@ import { join } from "node:path";
 import { whileConnectionLost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import { hostImagesOf } from "./client/images.ts";
-import { connectionPath, SessionId, SnapshotTaken, TurnChanges, TurnSnapshots } from "./shapes.ts";
+import {
+  connectionPath,
+  QueuedMessageId,
+  SessionId,
+  SnapshotTaken,
+  TurnChanges,
+  TurnSnapshots,
+} from "./shapes.ts";
 import type { SessionItemId, WholeSession } from "./shapes.ts";
 import { coreMigrations } from "./host.ts";
 import { OwedWork } from "./owed-work.ts";
@@ -38,6 +45,8 @@ import {
   newSession,
   notRead,
   send,
+  takenAtTheGate,
+  takenInSilence,
   throwawayDataFolder,
   toMillis,
   untilEnded,
@@ -425,6 +434,12 @@ describe("the messages of a Turn that ran as the Host was killed", { timeout: 60
   );
 });
 
+/** Whether the user's stop of the Session's one Turn is saved, and how that Turn ended. */
+const turnIn = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) => ({
+    ...db.prepare("SELECT stopping, end_reason FROM turns").get(),
+  }));
+
 /**
  * A Session killed with its Host between the save of the user's stop of its Turn and that Turn's end:
  * the message that was to start the Turn and one sent into it wait behind a Git that hangs at the
@@ -468,7 +483,115 @@ const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
   return { dataFolder, sessionId, starting, sentInto };
 });
 
+/**
+ * As `killedAsATurnWasStopped`, where "Send now" sent the first of two Queued Messages into the Turn.
+ */
+const killedAsATurnWithOneSentNowWasStopped = Effect.fnUntraced(function* () {
+  const dataFolder = yield* throwawayDataFolder;
+  const repository = yield* repositoryWithAGitThatHangs("commit-tree");
+  yield* repository.hangFromNowOn;
+  const { client, kill } = yield* killableHost(dataFolder, "theClock", repository);
+  const project = yield* client.ProjectForFolder({ folder: repository.folder });
+  const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+  yield* send(client, sessionId, "Start.");
+  yield* untilTheGit(repository, repository.hangs);
+  const one = yield* queue(client, sessionId, "One.");
+  yield* queue(client, sessionId, "Two.");
+  yield* client.SendQueuedNow({ sessionId, messageId: QueuedMessageId.make(one) });
+  yield* client.StopTurn({ sessionId });
+  const whole = yield* wholeOf(client, sessionId);
+  assert.deepStrictEqual(textsIn(whole), ["Start.", "One."]);
+  assert.deepStrictEqual(waitingIn(whole).texts, ["Two."]);
+  const sentInto = shownMessages(whole)[1]?.id ?? assert.fail("Nothing was sent into the Turn.");
+  yield* kill;
+  assert.strictEqual(knownOf(dataFolder, sentInto), "never handed over");
+  assert.deepStrictEqual(turnIn(dataFolder), { stopping: 1, end_reason: null });
+  yield* repository.endTheHangingGit;
+  return { dataFolder, sessionId };
+});
+
+/**
+ * A Session killed with its Host between the save of the user's stop of its Turn and that Turn's end:
+ * of two messages sent into the Turn, the Harness Adapter took the first and says nothing of it, nor
+ * takes the second or the stop, on a clock that stands. One message was queued between the two.
+ */
+const killedInAStoppedTurn = Effect.fnUntraced(function* () {
+  const dataFolder = yield* throwawayDataFolder;
+  const { client, kill } = yield* killableHost(dataFolder, "theClock");
+  const sessionId = yield* newSession(client);
+  const starting = yield* send(client, sessionId, worksOn);
+  yield* untilSeen(client, () => knownOf(dataFolder, starting) === "confirmed");
+  const inDoubt = yield* send(client, sessionId, takenAtTheGate);
+  yield* untilSeen(client, () => knownOf(dataFolder, inDoubt) === "possibly handed over");
+  yield* queue(client, sessionId, "Queued.");
+  const neverHanded = yield* send(client, sessionId, "Never handed over.");
+  yield* client.StopTurn({ sessionId });
+  const known = () => [starting, inDoubt, neverHanded].map((id) => knownOf(dataFolder, id));
+  const asSetUp = ["confirmed", "possibly handed over", "never handed over"];
+  assert.deepStrictEqual(known(), asSetUp);
+  yield* kill;
+  assert.deepStrictEqual(known(), asSetUp);
+  assert.deepStrictEqual(turnIn(dataFolder), { stopping: 1, end_reason: null });
+  return { dataFolder, sessionId, starting, inDoubt, neverHanded };
+});
+
 describe("the messages of a Turn the user had stopped as the Host was killed", () => {
+  it.effect(
+    "one that Send now had sent into it and was never handed over waits again where it stood in the queue, ahead of those queued after it",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedAsATurnWithOneSentNowWasStopped();
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
+
+        yield* client.ResumeQueue({ sessionId });
+        yield* Effect.promise(() => vi.waitUntil(() => handedTo(fixture).length === 2, 20_000));
+
+        assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["One.", "Two."] });
+        assert.deepStrictEqual(textsIn(whole), ["Start."]);
+        assert.deepStrictEqual(handedTo(fixture), ["One.", "Two."]);
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.effect(
+    "sent into it: one possibly handed over stays in the conversation and goes to nothing again, and one never handed over waits in the held queue and goes out once that is released",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, inDoubt, neverHanded, sessionId, starting } =
+          yield* killedInAStoppedTurn();
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
+
+        yield* client.ResumeQueue({ sessionId });
+        const released = yield* untilEnded(client, sessionId, 3);
+
+        const inTheTurn: ReturnType<typeof shownMessages> = [
+          { id: starting, text: worksOn, queuedAs: null, closing: "completed" },
+          { id: inDoubt, text: takenAtTheGate, queuedAs: null, closing: "cancelled" },
+        ];
+        assert.deepStrictEqual(shownMessages(whole), inTheTurn);
+        assert.deepStrictEqual(waitingIn(whole), {
+          held: true,
+          texts: ["Queued.", "Never handed over."],
+        });
+        assert.strictEqual<string | undefined>(whole.queue.messages[1]?.id, neverHanded);
+        assert.deepStrictEqual(handedTo(fixture), ["Queued.", "Never handed over."]);
+        assert.deepStrictEqual(shownMessages(released).slice(0, 2), inTheTurn);
+        assert.deepStrictEqual(textsIn(released), [
+          worksOn,
+          takenAtTheGate,
+          "Queued.",
+          "Never handed over.",
+        ]);
+        assert.deepStrictEqual(waitingIn(released), { held: false, texts: [] });
+        assert.strictEqual(knownOf(dataFolder, inDoubt), "possibly handed over");
+      }),
+    { timeout: 60_000 },
+  );
+
   it.effect(
     "never handed over: the one that started it stays with it and goes to nothing, and one sent into it waits in the held queue by when it was sent, once however often the Host starts",
     () =>
@@ -538,6 +661,32 @@ const killedAfterAFailedTurn = Effect.fnUntraced(function* () {
   return { dataFolder, sessionId, followUp };
 });
 
+/**
+ * A Session killed with its Host once the user had stopped its Turn: a message sent into that Turn was
+ * given to the Harness Adapter, which said nothing of it, and one queued before it and one after wait.
+ */
+const killedAfterAStoppedTurn = Effect.fnUntraced(function* () {
+  const dataFolder = yield* throwawayDataFolder;
+  const { client, kill } = yield* killableHost(dataFolder);
+  const sessionId = yield* newSession(client);
+  yield* send(client, sessionId, worksOn);
+  yield* queue(client, sessionId, "Queued before.");
+  const followUp = yield* send(client, sessionId, takenInSilence);
+  yield* untilSeen(client, () => knownOf(dataFolder, followUp) === "possibly handed over");
+  yield* queue(client, sessionId, "Queued after.");
+  yield* client.StopTurn({ sessionId });
+  const stopped = yield* untilEnded(client, sessionId, 1);
+  assert.deepStrictEqual(textsIn(stopped), [worksOn, takenInSilence]);
+  assert.deepStrictEqual(waitingIn(stopped), {
+    held: true,
+    texts: ["Queued before.", "Queued after."],
+  });
+  yield* kill;
+  assert.strictEqual(knownOf(dataFolder, followUp), "possibly handed over");
+  assert.deepStrictEqual(turnIn(dataFolder), { stopping: 1, end_reason: "interrupted" });
+  return { dataFolder, sessionId, followUp };
+});
+
 describe("a message sent into a Turn that had ended as the Host was killed", () => {
   it.effect(
     "waits first in the held queue where its first mark was taken back and its return not saved, once however often the Host starts",
@@ -588,22 +737,22 @@ describe("a message sent into a Turn that had ended as the Host was killed", () 
   );
 
   it.effect(
-    "waits behind what was queued before it where the user had stopped its Turn, and its first mark was taken back and its return not saved",
+    "waits behind what was queued before it and ahead of what was queued after where the user had stopped its Turn, and its first mark was taken back and its return not saved",
     () =>
       Effect.gen(function* () {
-        const { dataFolder, followUp, sessionId } = yield* killedAfterAFailedTurn();
+        const { dataFolder, followUp, sessionId } = yield* killedAfterAStoppedTurn();
         takeTheFirstMarkBack(dataFolder, followUp);
-        inDatabase(dataFolder, (db) => db.exec("UPDATE turns SET stopping = 1"));
 
         const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(waitingIn(whole), {
           held: true,
-          texts: ["Queued.", failsInSilence],
+          texts: ["Queued before.", takenInSilence, "Queued after."],
         });
+        assert.strictEqual<string | undefined>(whole.queue.messages[1]?.id, followUp);
         assert.deepStrictEqual(textsIn(whole), [worksOn]);
-        assert.deepStrictEqual(endsOf(whole), ["failed"]);
+        assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
       }),
     { timeout: 60_000 },
   );

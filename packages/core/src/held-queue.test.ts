@@ -438,6 +438,39 @@ describe("a message sent into a Turn that ended early", () => {
   );
 
   it.effect(
+    "by the user's Stop waits again where it stood in the queue where Send now had sent it from there and it was never handed over, ahead of those queued after it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOnThenReads);
+        const one = yield* queue(client, sessionId, "One.");
+        yield* queue(client, sessionId, "Two.");
+        const outcome = yield* client.SendQueuedNow({ sessionId, messageId: queuedAs(one) });
+        const sent = yield* wholeOf(client, sessionId);
+
+        yield* client.StopTurn({ sessionId });
+        yield* fixture.openTheGate;
+        const stopped = yield* untilEnded(client, sessionId, 1);
+        yield* client.ResumeQueue({ sessionId });
+        const whole = yield* untilEnded(client, sessionId, 3);
+
+        assert.strictEqual(outcome, "sent");
+        assert.deepStrictEqual(textsIn(sent), [worksOnThenReads, "One."]);
+        assert.deepStrictEqual(waitingIn(sent), { held: false, texts: ["Two."] });
+        assert.deepStrictEqual(waitingIn(stopped), { held: true, texts: ["One.", "Two."] });
+        assert.deepStrictEqual(textsIn(stopped), [worksOnThenReads]);
+        assert.deepStrictEqual(textsIn(whole), [worksOnThenReads, "One.", "Two."]);
+        assert.deepStrictEqual(fixture.seen.sentInto, []);
+        assert.deepStrictEqual(
+          [...fixture.starts, ...fixture.seen.startTurns].map(({ message }) => message.text),
+          [worksOnThenReads, "One.", "Two."],
+        );
+      }),
+  );
+
+  it.effect(
     "by the user's Stop stays in the conversation and is handed to nothing where it was possibly handed over, and waits in the queue where the Harness tells before that end that it never read it",
     () =>
       Effect.gen(function* () {
