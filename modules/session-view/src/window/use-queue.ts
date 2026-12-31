@@ -1,5 +1,11 @@
 import type { HeldRecord } from "@dm-bench/core/client";
-import type { HarnessDescription, TurnId } from "@dm-bench/core/shapes";
+import type {
+  HarnessDescription,
+  QueuedMessageId,
+  QueueMove,
+  StoredImage,
+  TurnId,
+} from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { useAtom, useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Exit } from "effect";
@@ -9,7 +15,7 @@ import type { RefObject } from "react";
 import { sendNowDoesOf } from "../client.ts";
 import type { QueueNotChanged, QueueNotice, SessionAtoms, ShownQueued } from "../client.ts";
 import { failureOrNotReached } from "./failed-requests.ts";
-import type { FailedRequest } from "./failed-requests.ts";
+import type { FailedRequest, QueuedChange } from "./failed-requests.ts";
 import type { WholeQueue } from "./queue-dock.tsx";
 import type { QueueActions } from "./queue-row.tsx";
 
@@ -65,12 +71,21 @@ export const useQueue = (
   const clearAll = useAtomSet(atoms.clearAll, { mode: "promiseExit" });
   const resume = useAtomSet(atoms.resume);
 
-  const change = async (changing: () => Promise<Exit.Exit<unknown, QueueNotChanged>>) => {
+  const change = async (
+    asked: QueuedChange | undefined,
+    changing: () => Promise<Exit.Exit<unknown, QueueNotChanged>>,
+  ) => {
     onFailed(undefined);
     const changed = await changing();
     if (Exit.isFailure(changed)) {
-      onFailed({ _tag: "QueueNotChanged", why: failureOrNotReached(changed) });
+      onFailed({ _tag: "QueueNotChanged", why: failureOrNotReached(changed), asked });
     }
+  };
+
+  const neighbourOf = (id: QueuedMessageId, to: QueueMove) => {
+    const waiting = record?.queue.messages ?? [];
+    const at = waiting.findIndex((message) => message.id === id);
+    return waiting[to === "up" ? at - 1 : at + 1]?.id;
   };
 
   const actions: QueueActions = {
@@ -95,15 +110,18 @@ export const useQueue = (
       cancelEdit();
       field.current?.focus();
     },
-    onRemove: (id) => void change(() => remove(id)),
-    onMove: (id, to) => void change(() => move({ id, to })),
+    onRemove: (id) => void change({ _tag: "Remove", id }, () => remove(id)),
+    onMove: (id, to) =>
+      void change({ _tag: "Move", id, to, neighbourId: neighbourOf(id, to) }, () =>
+        move({ id, to }),
+      ),
   };
 
   const whole: WholeQueue = {
     isBusy: wholeIsBusy,
     onClearAll: () => {
       field.current?.focus();
-      void change(clearAll);
+      void change(undefined, clearAll);
     },
     onResume: () => {
       field.current?.focus();
@@ -137,6 +155,12 @@ export const useQueue = (
     editing,
     notices: notice === undefined ? [] : [noticeText(notice, record?.queue.held === true)],
     clearNotice: () => setNotice(undefined),
-    saveEdit: () => void change(saveEdit),
+    saveEdit: (written: string, images: ReadonlyArray<StoredImage>) =>
+      void change(
+        editing === null
+          ? undefined
+          : { _tag: "Edit", id: editing, text: written, imageIds: images.map(({ id }) => id) },
+        saveEdit,
+      ),
   };
 };

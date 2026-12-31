@@ -3,6 +3,7 @@ import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  ImageId,
   QueuedMessageId,
   SessionItemId,
   SessionSettings,
@@ -12,7 +13,7 @@ import {
 import type { PermissionMode, SendRefusal, RefusedFor } from "@dm-bench/core/shapes";
 
 import { failedRequestText, stillHolds } from "./failed-requests.ts";
-import type { FailedRequest, RefusalGrounds } from "./failed-requests.ts";
+import type { FailedRequest, QueuedChange, RefusalGrounds } from "./failed-requests.ts";
 
 const turn = TurnId.make("turn-1");
 const nextTurn = TurnId.make("turn-2");
@@ -21,6 +22,11 @@ const ended = new TurnEnd({ at: DateTime.makeUnsafe(9000), reason: "completed", 
 
 const queuedId = (number: number) =>
   QueuedMessageId.make(`00000000-0000-4000-8000-00000000000${number}`);
+
+const imageId = (number: number) => ImageId.make(`00000000-0000-4000-9000-00000000000${number}`);
+
+const notReached = { _tag: "NotReached", detail: "gone" } as const;
+const nothingHeld: RefusalGrounds = { record: undefined, settings: undefined };
 
 const refusedFor = (
   reason: SendRefusal,
@@ -46,7 +52,14 @@ const holding = ({
     readonly permissionMode?: PermissionMode | null;
   }>;
   readonly items?: ReadonlyArray<{ readonly id: SessionItemId; readonly closed?: boolean }>;
-  readonly waiting?: ReadonlyArray<QueuedMessageId>;
+  readonly waiting?: ReadonlyArray<
+    | QueuedMessageId
+    | {
+        readonly id: QueuedMessageId;
+        readonly text: string;
+        readonly images: ReadonlyArray<ImageId>;
+      }
+  >;
   readonly permissionMode?: PermissionMode;
   readonly revision?: number;
   readonly newestChange?: number;
@@ -63,13 +76,28 @@ const holding = ({
       id: held.id,
       closing: held.closed === true ? "completed" : null,
     })),
-    queue: { held, messages: waiting.map((id) => ({ id })) },
+    queue: {
+      held,
+      messages: waiting.map((message) =>
+        typeof message === "string"
+          ? { id: message, text: "", images: [] }
+          : { ...message, images: message.images.map((id) => ({ id })) },
+      ),
+    },
   },
   settings: {
     settings: new SessionSettings({ permissionMode, plan: false }),
     revision,
   },
 });
+
+const notDone = (asked: QueuedChange): FailedRequest => ({
+  _tag: "QueueNotChanged",
+  why: notReached,
+  asked,
+});
+const waits = (failed: FailedRequest, waiting: Parameters<typeof holding>[0]["waiting"] = []) =>
+  stillHolds(failed, holding({ waiting }));
 
 describe("what the session view says of a message refused for the running Turn's Permission Mode", () => {
   it("says the Turn runs in a different Permission Mode when the Turn's mode was known as the refusal arrived", () => {
@@ -117,7 +145,11 @@ describe("what the session view says of a Queued Message", () => {
         "hostStopping",
       ] as const
     ).map((reason) =>
-      failedRequestText({ _tag: "QueueNotChanged", why: { _tag: "Refused", reason } }),
+      failedRequestText({
+        _tag: "QueueNotChanged",
+        why: { _tag: "Refused", reason },
+        asked: undefined,
+      }),
     );
 
     expect(said).toEqual([
@@ -237,6 +269,7 @@ describe("how long the session view says why a message was not sent", () => {
     const failed: FailedRequest = {
       _tag: "QueueNotChanged",
       why: { _tag: "NotAllAnswered", detail: "gone", ids },
+      asked: undefined,
     };
 
     expect(failedRequestText(failed)).toBe(text("session.queue.notAllAnswered"));
@@ -267,17 +300,184 @@ describe("how long the session view says why a message was not sent", () => {
     expect(
       stillHolds({ _tag: "NotSent", why: { _tag: "NotReached", detail: "gone" } }, quiet),
     ).toBe(true);
-    expect(
-      stillHolds({ _tag: "NotStopped", why: { _tag: "NotReached", detail: "gone" } }, quiet),
-    ).toBe(true);
+    expect(stillHolds({ _tag: "NotChanged", why: notReached }, quiet)).toBe(true);
   });
 
   it("says that the Host refused a Client Request whose id was used before, without that id", () => {
     const detail = "The id 00000000-0000-4000-8000-000000000009 was used before.";
 
-    expect(failedRequestText({ _tag: "NotStopped", why: { _tag: "RequestIdUsed", detail } })).toBe(
-      text("problem.requestIdUsed"),
-    );
+    expect(
+      failedRequestText({
+        _tag: "NotStopped",
+        why: { _tag: "RequestIdUsed", detail },
+        turnId: turn,
+        request: null,
+      }),
+    ).toBe(text("problem.requestIdUsed"));
     expect(text("problem.requestIdUsed", { detail })).not.toContain(detail);
+  });
+});
+
+describe("how long the session view says that a Stop or an answer was not carried out", () => {
+  it("says that a Turn was not stopped until the Window holds that Turn ended, whatever others run", () => {
+    const failed: FailedRequest = {
+      _tag: "NotStopped",
+      why: notReached,
+      turnId: turn,
+      request: null,
+    };
+    const nextRuns = [{ id: turn, ended: true }, { id: nextTurn }];
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(stillHolds(failed, holding({ turns: [{ id: turn }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ turns: [{ id: turn, ended: true }] }))).toBe(false);
+    expect(stillHolds(failed, holding({ turns: nextRuns }))).toBe(false);
+    expect(stillHolds(failed, holding({ turns: [{ id: nextTurn }] }))).toBe(false);
+  });
+
+  it("keeps saying that a Turn was not stopped where the Window held none as it was asked", () => {
+    const failed: FailedRequest = {
+      _tag: "NotStopped",
+      why: notReached,
+      turnId: null,
+      request: null,
+    };
+
+    expect(stillHolds(failed, holding({}))).toBe(true);
+    expect(stillHolds(failed, holding({ turns: [{ id: turn, ended: true }] }))).toBe(true);
+  });
+
+  it("says that a Stop on a request's card did nothing also while that request is open after its Turn was cut", () => {
+    const failed: FailedRequest = {
+      _tag: "NotStopped",
+      why: notReached,
+      turnId: turn,
+      request: task,
+    };
+    const cut = [{ id: turn, ended: true }];
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(stillHolds(failed, holding({ turns: [{ id: turn }], items: [{ id: task }] }))).toBe(
+      true,
+    );
+    expect(stillHolds(failed, holding({ turns: cut, items: [{ id: task }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ turns: cut, items: [{ id: task, closed: true }] }))).toBe(
+      false,
+    );
+  });
+
+  it("says that Background Tasks were not stopped until the Window holds none of them open, whatever others run", () => {
+    const failed: FailedRequest = {
+      _tag: "TaskNotStopped",
+      why: notReached,
+      itemIds: [task, otherTask],
+    };
+    const [closed, otherClosed] = [
+      { id: task, closed: true },
+      { id: otherTask, closed: true },
+    ];
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(stillHolds(failed, holding({ items: [{ id: task }, { id: otherTask }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ items: [closed, { id: otherTask }] }))).toBe(true);
+    expect(stillHolds(failed, holding({ items: [closed, otherClosed] }))).toBe(false);
+    expect(
+      stillHolds({ ...failed, itemIds: [task] }, holding({ items: [closed, { id: otherTask }] })),
+    ).toBe(false);
+  });
+
+  it("says that a request was not answered until the Window holds that request closed, whatever others wait", () => {
+    const failed: FailedRequest = { _tag: "NotAnswered", why: notReached, itemId: task };
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(stillHolds(failed, holding({ items: [{ id: task }] }))).toBe(true);
+    expect(
+      stillHolds(failed, holding({ items: [{ id: task, closed: true }, { id: otherTask }] })),
+    ).toBe(false);
+  });
+
+  it("keeps saying that the Host refused an answer once the request is closed, as another answer closed it", () => {
+    const failed: FailedRequest = {
+      _tag: "NotAnswered",
+      why: { _tag: "Refused", reason: "requestNotOpen" },
+      itemId: task,
+    };
+
+    expect(stillHolds(failed, holding({ items: [{ id: task, closed: true }] }))).toBe(true);
+  });
+});
+
+describe("how long the session view says that a Queued Message was not changed", () => {
+  const [first, second, third, fourth] = [queuedId(1), queuedId(2), queuedId(3), queuedId(4)];
+  it("says so of a removal until the message no longer waits, whatever others wait", () => {
+    const failed = notDone({ _tag: "Remove", id: first });
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(waits(failed, [first, second])).toBe(true);
+    expect(waits(failed, [second])).toBe(false);
+    expect(waits(failed)).toBe(false);
+  });
+
+  it("says so of a move up until the message stands before the one it was to pass, or either no longer waits", () => {
+    const failed = notDone({ _tag: "Move", id: third, to: "up", neighbourId: second });
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(waits(failed, [first, second, third])).toBe(true);
+    expect(waits(failed, [fourth, first, second, third])).toBe(true);
+    expect(waits(failed, [second, fourth, third])).toBe(true);
+    expect(waits(failed, [second, third])).toBe(true);
+    expect(waits(failed, [first, third, second])).toBe(false);
+    expect(waits(failed, [third, first, second])).toBe(false);
+    expect(waits(failed, [first, second])).toBe(false);
+    expect(waits(failed, [first, third])).toBe(false);
+  });
+
+  it("says so of a move down until the message stands behind the one it was to pass, or either no longer waits", () => {
+    const failed = notDone({ _tag: "Move", id: first, to: "down", neighbourId: second });
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(waits(failed, [first, second, third])).toBe(true);
+    expect(waits(failed, [fourth, first, second, third])).toBe(true);
+    expect(waits(failed, [second, first, third])).toBe(false);
+    expect(waits(failed, [second, third])).toBe(false);
+    expect(waits(failed, [first, third])).toBe(false);
+  });
+
+  it("says so of an edit until the message has its text and its images in their order, or no longer waits", () => {
+    const images = [imageId(1), imageId(2)];
+    const failed = notDone({ _tag: "Edit", id: first, text: "Edited.", imageIds: images });
+    const holdsWith = (text: string, held: ReadonlyArray<ImageId>) =>
+      waits(failed, [{ id: first, text, images: held }, second]);
+
+    expect(stillHolds(failed, nothingHeld)).toBe(true);
+    expect(holdsWith("As sent.", images)).toBe(true);
+    expect(holdsWith("Edited.", [])).toBe(true);
+    expect(holdsWith("Edited.", [imageId(1)])).toBe(true);
+    expect(holdsWith("Edited.", [imageId(2), imageId(1)])).toBe(true);
+    expect(holdsWith("Edited.", [...images, imageId(3)])).toBe(true);
+    expect(holdsWith("Edited.", images)).toBe(false);
+    expect(waits(failed, [second])).toBe(false);
+  });
+
+  it("says why the Host refused an edit until the message no longer waits, also of an edit that changed nothing", () => {
+    const failed: FailedRequest = {
+      _tag: "QueueNotChanged",
+      why: { _tag: "Refused", reason: "imageNotFound" },
+      asked: { _tag: "Edit", id: first, text: "As sent.", imageIds: [imageId(1)] },
+    };
+
+    expect(waits(failed, [{ id: first, text: "Before.", images: [imageId(1)] }])).toBe(true);
+    expect(waits(failed, [{ id: first, text: "As sent.", images: [imageId(1)] }])).toBe(true);
+    expect(waits(failed, [second])).toBe(false);
+  });
+
+  it("keeps saying why a Clear all failed where no answer was lost", () => {
+    const failed: FailedRequest = {
+      _tag: "QueueNotChanged",
+      why: { _tag: "Refused", reason: "sessionNotFound" },
+      asked: undefined,
+    };
+
+    expect(waits(failed)).toBe(true);
   });
 });

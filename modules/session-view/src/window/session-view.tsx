@@ -32,7 +32,7 @@ import {
 } from "../client.ts";
 import type { NotCarriedOut, PanelOpening, SendKey, ShownEntry } from "../client.ts";
 import { failedRequestText, failureOrNotReached, useFailedRequest } from "./failed-requests.ts";
-import type { FailedRequest } from "./failed-requests.ts";
+import type { FailedRequest, UndoneStop } from "./failed-requests.ts";
 import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
 import { BackgroundDock } from "./background-dock.tsx";
@@ -117,7 +117,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const refusals = useAtomValue(written.refusedFiles).map(refusedFileText);
     const intake = useImageIntake(written, harness);
     const removeAttached = useAtomSet(written.removeAttached);
-    const imagesReady = Option.isSome(useAtomValue(written.imagesToSend));
+    const imagesToSend = useAtomValue(written.imagesToSend);
+    const imagesReady = Option.isSome(imagesToSend);
     const field = useRef<HTMLTextAreaElement>(null);
     const setPanelAt = useAtomSet(atoms.panel);
     const [todoListOpen, setTodoListOpen] = useAtom(atoms.todoListOpen);
@@ -176,7 +177,10 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         return;
       }
       if (edited !== null) {
-        queue.saveEdit();
+        queue.saveEdit(
+          draft,
+          Option.getOrElse(imagesToSend, () => []),
+        );
         return;
       }
       if (by === null || settingsChangesUnderway > 0) {
@@ -189,13 +193,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     };
 
     const stop = async (
-      what: "NotStopped" | "TaskNotStopped",
+      undone: UndoneStop,
       stopping: () => Promise<Exit.Exit<void, NotCarriedOut>>,
     ) => {
       setFailed(undefined);
       const stopped = await stopping();
       if (Exit.isFailure(stopped)) {
-        setFailed({ _tag: what, why: failureOrNotReached(stopped) });
+        setFailed({ ...undone, why: failureOrNotReached(stopped) });
       }
     };
 
@@ -226,7 +230,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       busyUnlessItFailed(item, async () => {
         const answered = await answerRequest({ itemId: item.id, answer: given });
         return Exit.isFailure(answered)
-          ? { _tag: "NotAnswered", why: failureOrNotReached(answered) }
+          ? { _tag: "NotAnswered", why: failureOrNotReached(answered), itemId: item.id }
           : undefined;
       });
 
@@ -234,9 +238,12 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       busyUnlessItFailed(item, async () => {
         const task = openTaskOf(record, item)?.item.id;
         const stopped = await (task === undefined ? stopTurn() : stopTask(task));
-        const what = task === undefined ? "NotStopped" : "TaskNotStopped";
+        const undone: UndoneStop =
+          task === undefined
+            ? { _tag: "NotStopped", turnId: item.turnId, request: item.id }
+            : { _tag: "TaskNotStopped", itemIds: [task] };
         return Exit.isFailure(stopped)
-          ? { _tag: what, why: failureOrNotReached(stopped) }
+          ? { ...undone, why: failureOrNotReached(stopped) }
           : undefined;
       });
 
@@ -252,10 +259,13 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           stopping={stoppingTasks}
           open={tasksListOpen}
           onOpen={setTasksListOpen}
-          onStop={(task) => void stop("TaskNotStopped", () => stopTask(task))}
-          onStopAll={() =>
-            void stop("TaskNotStopped", () => stopAllTasks(openTasks.map(({ item }) => item.id)))
+          onStop={(task) =>
+            void stop({ _tag: "TaskNotStopped", itemIds: [task] }, () => stopTask(task))
           }
+          onStopAll={() => {
+            const itemIds = openTasks.map(({ item }) => item.id);
+            void stop({ _tag: "TaskNotStopped", itemIds }, () => stopAllTasks(itemIds));
+          }}
         />
         <TodoDock
           todos={todos}
@@ -375,7 +385,12 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
                 onKeyDown={onKeyDown}
                 whileTurnRuns={whileTurnRuns}
                 enterKnown={sending("Enter") !== null}
-                onStop={() => void stop("NotStopped", stopTurn)}
+                onStop={() =>
+                  void stop(
+                    { _tag: "NotStopped", turnId: openTurn?.id ?? null, request: null },
+                    stopTurn,
+                  )
+                }
                 settings={settings}
                 settling={settingsChangesUnderway > 0}
                 openTurn={openTurn}
