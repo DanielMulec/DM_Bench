@@ -86,20 +86,22 @@ const liveSending = Effect.fnUntraced(function* (...on: Parameters<typeof servic
   return { services, stop: Scope.close(run, Exit.void) };
 });
 
-/** Lets the other fibers run until `look` sees what `holds`. */
+const lettingOthersRun = { between: Effect.yieldNow, looks: 10_000 };
+
 const untilSaved = <Seen, E, R>(
   look: Effect.Effect<Seen, E, R>,
   holds: (seen: Seen) => boolean,
   awaited: string,
 ) =>
-  untilHolds({
-    awaited,
-    look,
-    holds,
-    between: Effect.yieldNow,
-    looks: 10_000,
-    told: (last) => Effect.succeed(JSON.stringify(last, null, 2) ?? "nothing"),
-  });
+  Effect.asVoid(
+    untilHolds({
+      ...lettingOthersRun,
+      awaited,
+      look,
+      holds,
+      told: (last) => JSON.stringify(last, null, 2) ?? "nothing",
+    }),
+  );
 
 const unconfirmedIn = ({ items }: { readonly items: ReadonlyArray<SessionItem> }) =>
   items.filter(({ content }) => content._tag === "AnswerUnconfirmed");
@@ -115,11 +117,14 @@ const untilItem = (
   id: SessionItemId,
   is: (item: SessionItem) => boolean,
 ) =>
-  untilWhole(
-    client,
-    sessionId,
-    ({ items }) => items.some((item) => item.id === id && is(item)),
-    `the Session Item ${id} as ${String(is)}`,
+  Effect.asVoid(
+    untilWhole(
+      client,
+      sessionId,
+      ({ items }) => items.some((item) => item.id === id && is(item)),
+      `the Session Item ${id} as ${String(is)}`,
+      lettingOthersRun,
+    ),
   );
 
 const receiptsIn = (dataFolder: string) =>
@@ -923,7 +928,13 @@ describe("a request taken by the Host", () => {
         const answeredMeanwhile = answering.pollUnsafe() !== undefined;
         yield* holding.letGo;
         const answered = yield* Fiber.join(answering);
-        yield* untilWhole(client, sessionId, (whole) => unconfirmedIn(whole).length > 0);
+        yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => unconfirmedIn(whole).length > 0,
+          "the answer left unconfirmed",
+          lettingOthersRun,
+        );
         const whole = yield* wholeOf(client, sessionId);
         const request = whole.items.find(({ id }) => id === planRequestId);
         const content = request?.content;

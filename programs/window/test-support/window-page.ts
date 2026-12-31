@@ -105,7 +105,6 @@ export const app = "/Users/someone/code/app";
 
 export const site = "/Users/someone/code/site";
 
-/** Picks a folder in the empty state, or, once there is a Project, in the sidebar. */
 export const pickFolderIn = (window: FrameLocator) =>
   window.getByRole("button", { name: text("frame.pickFolder") }).click();
 
@@ -144,8 +143,8 @@ export const planSwitchIn = (window: FrameLocator) =>
   window.getByRole("switch", { name: text("session.plan") });
 
 /**
- * The Markdown of an answer as a reader sees it once drawn, without signs, spaces and the targets of
- * links, and without HTML that the cleaner takes out with its content.
+ * The Markdown of an answer as a reader sees it once drawn, without HTML that the cleaner takes out
+ * with its content.
  */
 export const visibleText = (markdown: string) =>
   markdown

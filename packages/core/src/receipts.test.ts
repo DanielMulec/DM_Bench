@@ -1069,7 +1069,7 @@ const untilFree = (
       awaited: `a Host that takes the id ${rename.requestId} again`,
       look: Effect.exit(client.RenameSession(rename)),
       holds: (renamed) => refusalOf(renamed) !== "RequestIdUsed",
-      told: () => Effect.succeed("the id refused as another request's"),
+      told: () => "the id refused as another request's",
     }),
     (renamed) => assert.isTrue(Exit.isSuccess(renamed)),
   );

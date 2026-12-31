@@ -40,24 +40,25 @@ const everySessionTold = Effect.fnUntraced(function* (client: HostClient) {
   return told.length === 0 ? "no Session" : told.join("\n");
 });
 
-const lastTold = <E>(told: Effect.Effect<string, E>) =>
-  told.pipe(
+const toldAfterwards = (client: HostClient) =>
+  everySessionTold(client).pipe(
     Effect.timeout("2 seconds"),
     TestClock.withLive,
-    Effect.catchCause(() => Effect.succeed("nothing, as the Host did not say")),
+    Effect.catchCause(() => Effect.succeed("It did not answer.")),
   );
 
-interface Wait<Seen, E, R, ToldE> {
-  /** What is awaited, as the failure names it. */
+interface Wait<Seen, E, R> {
   readonly awaited: string;
   readonly look: Effect.Effect<Seen, E, R>;
   readonly holds: (seen: Seen) => boolean;
-  /** What is done before each further look. */
   readonly between?: Effect.Effect<unknown, E, R>;
   readonly looks?: number;
-  /** The state the failure shows, from what the last look saw. */
-  readonly told: (last: Seen | undefined) => Effect.Effect<string, ToldE>;
-  /** Where the words go once the test's own time ran out; to the standard error when not named. */
+  /** How often `between` runs at most; after every look, the last one too, when not named. */
+  readonly steps?: number;
+  readonly told?: (last: Seen | undefined) => string;
+  /** The Host whose Sessions the words show as they stand once the wait is over. */
+  readonly askedAfterwards?: HostClient;
+  /** Where the words go when the wait is interrupted; to the standard error when not named. */
   readonly tell?: (words: string) => void;
 }
 
@@ -65,37 +66,41 @@ const tellOfTheTest = (name: string | undefined) => (words: string) => {
   stderr.write(`${name ?? "A wait outside a test"}\n${words}\n`);
 };
 
-/**
- * Looks until what it sees holds. After the last look it fails with what it awaited and the state
- * it last saw; where the test's own time runs out first, it tells them as it is interrupted.
- */
-export const untilHolds = <Seen, E, R, ToldE>({
+export const untilHolds = <Seen, E, R>({
+  askedAfterwards,
   awaited,
   between = Effect.void,
   holds,
   look,
   looks = 1000,
+  steps = looks,
   tell = tellOfTheTest(expect.getState().currentTestName),
   told,
-}: Wait<Seen, E, R, ToldE>): Effect.Effect<Seen, E, R> =>
+}: Wait<Seen, E, R>): Effect.Effect<Seen, E, R> =>
   Effect.suspend(() => {
     let last: Seen | undefined;
-    const unmet = Effect.map(
-      Effect.suspend(() => lastTold(told(last))),
-      (state) => `This did not come: ${awaited.replaceAll(/\s+/gu, " ")}\nLast seen:\n${state}`,
-    );
+    const unmet = Effect.gen(function* () {
+      const words = [`This did not come: ${awaited.replaceAll(/\s+/gu, " ")}`];
+      if (told !== undefined) {
+        words.push(`Last seen:\n${told(last)}`);
+      }
+      if (askedAfterwards !== undefined) {
+        words.push(`The Host, asked after the wait:\n${yield* toldAfterwards(askedAfterwards)}`);
+      }
+      return words.join("\n");
+    });
     return Effect.gen(function* () {
-      for (let looked = 1; ; looked += 1) {
+      for (let looked = 0; looked < looks; looked += 1) {
         const seen = yield* look;
         last = seen;
         if (holds(seen)) {
           return seen;
         }
-        if (looked >= looks) {
-          return assert.fail(yield* unmet);
+        if (looked < steps) {
+          yield* between;
         }
-        yield* between;
       }
+      return assert.fail(yield* unmet);
     }).pipe(Effect.onInterrupt(() => Effect.map(unmet, tell)));
   });
 
@@ -105,15 +110,14 @@ export const untilWhole = (
   sessionId: SessionId,
   holds: (whole: WholeSession) => boolean,
   awaited = String(holds),
-  between: Effect.Effect<unknown> = Effect.void,
+  pace: Pick<Wait<WholeSession, never, never>, "between" | "looks"> = {},
 ) =>
   untilHolds({
+    ...pace,
     awaited,
-    between,
     look: wholeOf(client, sessionId),
     holds,
-    told: (last) =>
-      Effect.succeed(last === undefined ? "nothing of the Session" : sessionTold(last)),
+    told: (last) => (last === undefined ? "nothing of the Session" : sessionTold(last)),
   });
 
 export const untilEnded = (client: HostClient, sessionId: SessionId, turns: number) =>
@@ -134,54 +138,43 @@ export const untilTurns = (client: HostClient, sessionId: SessionId, turns: numb
     ),
   );
 
-/** Asks the Host until it is `done`; the failure names `awaited`, or `done` as it is written. */
+const untilDone = <E, R>(
+  done: () => boolean,
+  steps: number,
+  wait: Pick<Wait<boolean, E, R>, "askedAfterwards" | "awaited" | "between">,
+) =>
+  Effect.asVoid(
+    untilHolds({
+      ...wait,
+      look: Effect.sync(done),
+      holds: (isDone) => isDone,
+      looks: steps + 1,
+      steps,
+    }),
+  );
+
 export const untilSeen = (
   client: HostClient,
   done: () => boolean,
   awaited = String(done),
-  looks = 1000,
-) =>
-  Effect.asVoid(
-    untilHolds({
-      awaited,
-      look: Effect.sync(done),
-      holds: (isDone) => isDone,
-      between: client.DescribeHost(),
-      looks,
-      told: () => everySessionTold(client),
-    }),
-  );
+  steps = 1000,
+) => untilDone(done, steps, { awaited, between: client.DescribeHost(), askedAfterwards: client });
 
-/** As `untilSeen`, moving the clock `by` before each question, with the Host's work done at each. */
 export const untilDoneOnTheClock = (
   client: HostClient,
   done: () => boolean,
   by: Duration.Input = "100 millis",
   awaited = String(done),
 ) =>
-  Effect.asVoid(
-    untilHolds({
-      awaited,
-      look: Effect.sync(done),
-      holds: (isDone) => isDone,
-      between: Effect.andThen(TestClock.adjust(by), client.DescribeHost()),
-      told: () => everySessionTold(client),
-    }),
-  );
+  untilDone(done, 1000, {
+    awaited,
+    between: Effect.andThen(TestClock.adjust(by), client.DescribeHost()),
+    askedAfterwards: client,
+  });
 
-/** Lets the other fibers run until it is `done`, where no Host serves a Client. */
 export const until = (
   done: () => boolean,
   awaited = String(done),
   between: Effect.Effect<unknown> = Effect.yieldNow,
-) =>
-  Effect.asVoid(
-    untilHolds({
-      awaited,
-      look: Effect.sync(done),
-      holds: (isDone) => isDone,
-      between,
-      looks: 10_000,
-      told: () => Effect.succeed("nothing, as no Host was asked"),
-    }),
-  );
+  steps = 10_000,
+) => untilDone(done, steps, { awaited, between });

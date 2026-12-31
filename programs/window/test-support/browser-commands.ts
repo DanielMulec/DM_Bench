@@ -11,6 +11,7 @@ declare module "vite-plus/test/browser" {
     stopHostMovingClock: (url: string) => Promise<void>;
     endHosts: () => Promise<void>;
     hostLog: () => Promise<string>;
+    forgetHostLog: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
     recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
     recordedSettings: (recording?: string) => Promise<{

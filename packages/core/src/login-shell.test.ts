@@ -1,7 +1,7 @@
 /** A small script stands in for the login shell; the user's own shell never runs. */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Exit, FileSystem, Option, Redacted, Stream } from "effect";
+import { Deferred, Effect, Exit, FileSystem, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,6 +14,7 @@ import { startHost } from "./host.ts";
 import type { HostModule, LoginShell } from "./host.ts";
 import { SessionItemId } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
+import { untilSeen, untilWhole } from "./test-support/waits.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -136,32 +137,20 @@ const sessionIn = (client: HostClient, folder: string) =>
 const send = (client: HostClient, sessionId: SessionId) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: "Hello" });
 
-const endOf = (client: HostClient, sessionId: SessionId) =>
+const until = (client: HostClient, holds: () => boolean) =>
+  untilSeen(client, holds, String(holds), 20_001);
+
+const untilEnded = (client: HostClient, sessionId: SessionId) =>
   Effect.map(
-    client.OpenSession({ sessionId }).pipe(Stream.runHead),
-    (opened) => Option.getOrThrow(opened).turns[0]?.end ?? null,
+    untilWhole(
+      client,
+      sessionId,
+      ({ turns }) => (turns[0]?.end ?? null) !== null,
+      "the end of the first Turn",
+      { looks: 20_002 },
+    ),
+    ({ turns }) => turns[0]?.end ?? assert.fail("The first Turn has no end."),
   );
-
-const until = Effect.fnUntraced(function* (client: HostClient, holds: () => boolean) {
-  for (let asked = 0; !holds(); asked += 1) {
-    if (asked > 20_000) {
-      return yield* Effect.die(new Error("What the test waits for did not come."));
-    }
-    yield* client.DescribeHost();
-  }
-});
-
-const untilEnded = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; ; asked += 1) {
-    const end = yield* endOf(client, sessionId);
-    if (end !== null) {
-      return end;
-    }
-    if (asked > 20_000) {
-      return yield* Effect.die(new Error("The Turn did not end."));
-    }
-  }
-});
 
 describe("the login shell's capture at the Host", () => {
   it.effect(

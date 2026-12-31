@@ -48,10 +48,11 @@ const switchedOff = (rules: ReadonlyArray<string>): Rules =>
 const testFiles = ["**/*.test.ts", "**/*.test.tsx"];
 const testAndSupportFiles = [...testFiles, "**/test-support/**"];
 
-// The test files over the cap on their length. No file is added here: new tests go into a file of
-// their own, and a file split below the cap leaves the list.
 const testFilesOverTheCap = [
-  "modules/harness-*/src/{host,snapshots}.test.ts",
+  // oxlint-disable-next-line dm-bench/no-harness-name -- the cap is lifted for each file on its own path, in whichever Module it is
+  "modules/harness-claude-code/src/host.test.ts",
+  // oxlint-disable-next-line dm-bench/no-harness-name -- the cap is lifted for each file on its own path, in whichever Module it is
+  "modules/harness-claude-code/src/snapshots.test.ts",
   "packages/core/src/host.test.ts",
   "packages/core/src/owed-work.test.ts",
   "packages/core/src/receipts.test.ts",
@@ -145,8 +146,6 @@ export default defineConfig({
         ]),
       },
       {
-        // Vitest runs a file's tests one after another on one worker, so one long file holds up
-        // the whole run.
         files: testAndSupportFiles,
         rules: {
           "eslint/max-lines": ["error", { max: 1500, skipBlankLines: true, skipComments: true }],

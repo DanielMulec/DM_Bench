@@ -39,6 +39,7 @@ class SlowingScheduler extends Scheduler.MixedScheduler {
         Effect.sync(() => this.#step()),
         Effect.yieldNow,
       ),
+      1000,
     );
 
   atFullSpeed(): void {

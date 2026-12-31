@@ -45,10 +45,9 @@ const filesOfWorkingTree = (): string => {
 
 /**
  * A throwaway copy in which a test plants what a mechanical check must fail on, before it runs the
- * real check there. Only for checks that read the installed packages: anything run through pnpm in
- * such a copy would install into the linked packages of this working tree.
+ * real check there.
  */
-export const copyOfWorkingTree = (): string => {
+export const copyWithLinkedPackages = (): string => {
   const copy = filesOfWorkingTree();
   symlinkSync(join(repo, "node_modules"), join(copy, "node_modules"));
   for (const group of ["packages", "modules", "programs"]) {

@@ -69,21 +69,23 @@ const png = () => {
 
 /** Waits until a delete of the Session has begun: a change of its settings is refused as gone. */
 const untilDeleting = (client: HostClient, sessionId: SessionId) =>
-  untilHolds({
-    awaited: "the start of the Session's delete",
-    look: Effect.exit(client.ChangeSessionSettings({ sessionId })),
-    holds: (changed) => {
-      const refused = Exit.isFailure(changed)
-        ? Cause.findErrorOption(changed.cause)
-        : Option.none();
-      return (
-        Option.isSome(refused) &&
-        refused.value._tag === "SettingsRefused" &&
-        refused.value.reason === "sessionNotFound"
-      );
-    },
-    told: (last) => Effect.succeed(`the change of its settings: ${String(last)}`),
-  });
+  Effect.asVoid(
+    untilHolds({
+      awaited: "the start of the Session's delete",
+      look: Effect.exit(client.ChangeSessionSettings({ sessionId })),
+      holds: (changed) => {
+        const refused = Exit.isFailure(changed)
+          ? Cause.findErrorOption(changed.cause)
+          : Option.none();
+        return (
+          Option.isSome(refused) &&
+          refused.value._tag === "SettingsRefused" &&
+          refused.value.reason === "sessionNotFound"
+        );
+      },
+      told: (last) => `the change of its settings: ${String(last)}`,
+    }),
+  );
 
 const refusalOf = (sent: Exit.Exit<unknown, { readonly _tag: string }>) => {
   const refused = Exit.isFailure(sent) ? Cause.findErrorOption(sent.cause) : Option.none();
@@ -130,11 +132,13 @@ const stopHeldWithATask = Effect.fnUntraced(function* (
 });
 
 const untilRequestIs = (client: HostClient, sessionId: SessionId, closing: "completed" | null) =>
-  untilWhole(
-    client,
-    sessionId,
-    (whole) => closingOf(whole, requestId) === closing,
-    `the Harness Request ${closing === null ? "open" : closing}`,
+  Effect.asVoid(
+    untilWhole(
+      client,
+      sessionId,
+      (whole) => closingOf(whole, requestId) === closing,
+      `the Harness Request ${closing === null ? "open" : closing}`,
+    ),
   );
 
 describe("a Session's stream between its Turns", () => {

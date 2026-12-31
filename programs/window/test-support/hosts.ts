@@ -1,4 +1,5 @@
 import { databaseFileName, startHost as startCoreHost } from "@dm-bench/core/host";
+import type { RunningHost as CoreHost } from "@dm-bench/core/host";
 import {
   hostModulesConfirmingNoAnswer,
   hostModulesTakingNoAnswer,
@@ -13,10 +14,21 @@ import {
   stoppingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import type { UsersOwnCommand } from "@dm-bench/host-program/test-modules";
-import { Effect, Exit, Layer, Logger, ManagedRuntime, Redacted, Schema, Scope } from "effect";
+import {
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  ManagedRuntime,
+  Redacted,
+  Schema,
+  Scope,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes, randomUUID } from "node:crypto";
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { cp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -69,6 +81,8 @@ interface Started {
   readonly read: Array<string>;
   readonly runtime: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>;
   readonly scope: Scope.Closeable;
+  readonly starting: Fiber.Fiber<CoreHost, unknown>;
+  stopped: Promise<void> | undefined;
 }
 
 const modulesOf = (options: HostOptions, read: Array<string>) => {
@@ -93,87 +107,80 @@ const modulesOf = (options: HostOptions, read: Array<string>) => {
     : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom, read);
 };
 
+const startingOrRunning = new Set<Started>();
 const running = new Map<string, Started>();
 const throwaway = new Map<string, string>();
-const hostsOnFolder = new Map<string, number>();
 
-const refuseOtherFolder = (dataFolder: string): void => {
-  if (!throwaway.has(dataFolder)) {
-    throw new Error(`${dataFolder} is no throwaway Data Folder of these tests.`);
+const newDataFolder = (sessionId: string): string => {
+  const folder = mkdtempSync(join(tmpdir(), "dm-bench-window-test-"));
+  throwaway.set(folder, sessionId);
+  return folder;
+};
+
+const refuseOtherFolder = ({ sessionId }: TestPage, dataFolder: string): void => {
+  if (throwaway.get(dataFolder) !== sessionId) {
+    throw new Error(`${dataFolder} is no throwaway Data Folder of this page's tests.`);
   }
 };
 
-interface TestLog {
-  readonly lines: Array<string>;
-  over: boolean;
-}
+const shownLogLines = 60;
 
-const logs = new Map<string, TestLog>();
+const logs = new Map<string, Array<string>>();
 
-const logOfTheTest = (sessionId: string): TestLog => {
-  const last = logs.get(sessionId);
-  if (last !== undefined && !last.over) {
-    return last;
-  }
-  const log: TestLog = { lines: [], over: false };
+const logOf = (sessionId: string): Array<string> => {
+  const log = logs.get(sessionId) ?? [];
   logs.set(sessionId, log);
   return log;
 };
 
-const endLog = (sessionId: string): void => {
-  const log = logs.get(sessionId);
-  if (log === undefined || log.over) {
-    logs.delete(sessionId);
-    return;
-  }
-  log.over = true;
-};
-
-const loggingInto = ({ lines }: TestLog) =>
+const loggingInto = (log: Array<string>) =>
   Logger.layer([
     Logger.map(Logger.formatSimple, (line) => {
-      lines.push(line);
+      log.push(line);
+      log.splice(0, log.length - shownLogLines);
     }),
   ]);
 
-const shownLogLines = 60;
+const hostLog = ({ sessionId }: TestPage): string => (logs.get(sessionId) ?? []).join("\n");
 
-const hostLog = ({ sessionId }: TestPage): string =>
-  (logs.get(sessionId)?.lines ?? []).slice(-shownLogLines).join("\n");
-
-const startHost = async (
-  { sessionId }: TestPage,
-  options: HostOptions = {},
-): Promise<RunningHost> => {
+const startHost = async (page: TestPage, options: HostOptions = {}): Promise<RunningHost> => {
+  const { sessionId } = page;
   if (options.dataFolder !== undefined) {
-    refuseOtherFolder(options.dataFolder);
+    refuseOtherFolder(page, options.dataFolder);
   }
-  const dataFolder = options.dataFolder ?? (await mkdtemp(join(tmpdir(), "dm-bench-window-test-")));
-  throwaway.set(dataFolder, sessionId);
-  hostsOnFolder.set(dataFolder, (hostsOnFolder.get(dataFolder) ?? 0) + 1);
+  const dataFolder = options.dataFolder ?? newDataFolder(sessionId);
   const access = options.access ?? randomBytes(24).toString("base64url");
-  const started: Started = {
-    startedBy: sessionId,
-    dataFolder,
-    read: [],
-    runtime: ManagedRuntime.make(
-      Layer.merge(
-        TestClock.layer({ warningDelay: "1 hour" }),
-        loggingInto(logOfTheTest(sessionId)),
-      ),
-    ),
-    scope: Scope.makeUnsafe(),
-  };
-  try {
-    await started.runtime.runPromise(TestClock.setTime(options.clockAt ?? 0));
-    const host = await started.runtime.runPromise(
+  const read: Array<string> = [];
+  const scope = Scope.makeUnsafe();
+  const runtime = ManagedRuntime.make(
+    Layer.merge(TestClock.layer({ warningDelay: "1 hour" }), loggingInto(logOf(sessionId))),
+  );
+  const starting = runtime.runFork(
+    Effect.andThen(
+      TestClock.setTime(options.clockAt ?? 0),
       startCoreHost({
         dataFolder,
         port: options.port ?? 0,
         access: Redacted.make(access),
-        modules: modulesOf(options, started.read),
-      }).pipe(Scope.provide(started.scope)),
-    );
+        modules: modulesOf(options, read),
+      }),
+    ).pipe(Scope.provide(scope)),
+  );
+  const started: Started = {
+    startedBy: sessionId,
+    dataFolder,
+    read,
+    runtime,
+    scope,
+    starting,
+    stopped: undefined,
+  };
+  startingOrRunning.add(started);
+  try {
+    const host = await Effect.runPromise(Fiber.join(starting));
+    if (started.stopped !== undefined) {
+      throw new Error("The Host was stopped as it started.");
+    }
     running.set(host.url, started);
     return { url: host.url, access, dataFolder, port: host.port };
   } catch (error) {
@@ -186,13 +193,20 @@ const advanceClock = async (url: string, millis: number): Promise<void> => {
   await running.get(url)?.runtime.runPromise(TestClock.adjust(millis));
 };
 
-const stop = async ({ dataFolder, runtime, scope }: Started) => {
+const stopNow = async (started: Started): Promise<void> => {
+  const { runtime, scope, starting } = started;
   try {
+    await Effect.runPromise(Fiber.interrupt(starting));
     await runtime.runPromise(Scope.close(scope, Exit.void));
   } finally {
     await runtime.dispose();
-    hostsOnFolder.set(dataFolder, (hostsOnFolder.get(dataFolder) ?? 1) - 1);
+    startingOrRunning.delete(started);
   }
+};
+
+const stop = (started: Started): Promise<void> => {
+  started.stopped ??= stopNow(started);
+  return started.stopped;
 };
 
 const stopHost = async (url: string): Promise<void> => {
@@ -219,12 +233,13 @@ const stopHostMovingClock = async (url: string): Promise<void> => {
 };
 
 const endHosts = async ({ sessionId }: TestPage): Promise<void> => {
-  endLog(sessionId);
-  const own = [...running].filter(([, { startedBy }]) => startedBy === sessionId);
-  for (const [url] of own) {
-    running.delete(url);
+  for (const [url, { startedBy }] of running) {
+    if (startedBy === sessionId) {
+      running.delete(url);
+    }
   }
-  await Promise.all(own.map(([, started]) => stop(started)));
+  const own = [...startingOrRunning].filter(({ startedBy }) => startedBy === sessionId);
+  await Promise.all(own.map(stop));
   const folders = [...throwaway].flatMap(([folder, madeBy]) =>
     madeBy === sessionId ? [folder] : [],
   );
@@ -235,15 +250,15 @@ const endHosts = async ({ sessionId }: TestPage): Promise<void> => {
   endRepositories(sessionId);
 };
 
-const refuseOtherOrRunningFolder = (dataFolder: string): void => {
-  refuseOtherFolder(dataFolder);
-  if ((hostsOnFolder.get(dataFolder) ?? 0) > 0) {
+const refuseOtherOrRunningFolder = (page: TestPage, dataFolder: string): void => {
+  refuseOtherFolder(page, dataFolder);
+  if ([...startingOrRunning].some((host) => host.dataFolder === dataFolder)) {
     throw new Error(`A Host still runs on ${dataFolder}.`);
   }
 };
 
-const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
-  refuseOtherOrRunningFolder(dataFolder);
+const saveItemOfUnknownKind = (page: TestPage, dataFolder: string, sessionId: string): void => {
+  refuseOtherOrRunningFolder(page, dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
     db.prepare(
@@ -271,11 +286,12 @@ const LeftRow = Schema.Struct({
 });
 
 const leaveAsKilledAtTheHandOver = (
+  page: TestPage,
   dataFolder: string,
   message: string,
   marked: boolean,
 ): LeftAtTheHandOver => {
-  refuseOtherOrRunningFolder(dataFolder);
+  refuseOtherOrRunningFolder(page, dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   const changeOne = (what: string, statement: string, ...values: ReadonlyArray<SQLInputValue>) => {
     const { changes } = db.prepare(statement).run(...values);
@@ -329,13 +345,14 @@ const leaveAsKilledAtTheHandOver = (
 };
 
 const settleBackgroundTasks = (
+  page: TestPage,
   dataFolder: string,
   sessionId: string,
   closing: "failed" | "interrupted",
   endLine: string,
   forgetOpeners: boolean,
 ): void => {
-  refuseOtherOrRunningFolder(dataFolder);
+  refuseOtherOrRunningFolder(page, dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
     db.prepare(
@@ -354,13 +371,12 @@ const settleBackgroundTasks = (
 };
 
 const copyDataFolder = async (
-  { sessionId }: TestPage,
+  page: TestPage,
   dataFolder: string,
   hostId?: string,
 ): Promise<{ readonly dataFolder: string; readonly hostId: string }> => {
-  refuseOtherOrRunningFolder(dataFolder);
-  const copy = await mkdtemp(join(tmpdir(), "dm-bench-window-test-"));
-  throwaway.set(copy, sessionId);
+  refuseOtherOrRunningFolder(page, dataFolder);
+  const copy = newDataFolder(page.sessionId);
   await cp(dataFolder, copy, { recursive: true });
   const id = hostId ?? randomUUID();
   const db = new DatabaseSync(join(copy, databaseFileName));
@@ -372,16 +388,21 @@ const copyDataFolder = async (
   return { dataFolder: copy, hostId: id };
 };
 
-const replaceStoredImage = async (dataFolder: string, id: string, base64: string) => {
-  refuseOtherFolder(dataFolder);
+const replaceStoredImage = async (
+  page: TestPage,
+  dataFolder: string,
+  id: string,
+  base64: string,
+) => {
+  refuseOtherFolder(page, dataFolder);
   if (!/^[0-9a-f-]{36}$/u.test(id)) {
     throw new Error(`${id} is no id of a stored image.`);
   }
   await writeFile(join(dataFolder, "files", id), Buffer.from(base64, "base64"));
 };
 
-const removeStoredImage = async (dataFolder: string, id: string) => {
-  refuseOtherFolder(dataFolder);
+const removeStoredImage = async (page: TestPage, dataFolder: string, id: string) => {
+  refuseOtherFolder(page, dataFolder);
   if (!/^[0-9a-f-]{36}$/u.test(id)) {
     throw new Error(`${id} is no id of a stored image.`);
   }
@@ -399,8 +420,11 @@ export const hostCommands = {
   readByTheHarness: (_context: unknown, url: string, message: string) =>
     running.get(url)?.read.includes(JSON.stringify(message)) ?? false,
   endHosts: (page: TestPage) => endHosts(page),
-  /** The last lines the Hosts of the page's test logged, also once `endHosts` ended them. */
+  /** The last lines the page's Hosts logged since `forgetHostLog`, also those of ended ones. */
   hostLog: (page: TestPage) => hostLog(page),
+  forgetHostLog: ({ sessionId }: TestPage) => {
+    logs.delete(sessionId);
+  },
   recordedMessage: (_context: unknown, recording?: string) =>
     recordedMessage(recording ?? plainTextAnswer),
   recordedMessages: (_context: unknown, recording?: string) =>
@@ -408,26 +432,26 @@ export const hostCommands = {
   recordedSettings: (_context: unknown, recording?: string) =>
     recordedSettings(recording ?? plainTextAnswer),
   recordedImages: (_context: unknown, recording: string) => recordedImages(recording),
-  saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
-    saveItemOfUnknownKind(dataFolder, sessionId),
+  saveItemOfUnknownKind: (page: TestPage, dataFolder: string, sessionId: string) =>
+    saveItemOfUnknownKind(page, dataFolder, sessionId),
   leaveAsKilledAtTheHandOver: (
-    _context: unknown,
+    page: TestPage,
     dataFolder: string,
     message: string,
     marked: boolean,
-  ) => leaveAsKilledAtTheHandOver(dataFolder, message, marked),
+  ) => leaveAsKilledAtTheHandOver(page, dataFolder, message, marked),
   settleBackgroundTasks: (
-    _context: unknown,
+    page: TestPage,
     dataFolder: string,
     sessionId: string,
     closing: "failed" | "interrupted",
     endLine: string,
     forgetOpeners: boolean,
-  ) => settleBackgroundTasks(dataFolder, sessionId, closing, endLine, forgetOpeners),
+  ) => settleBackgroundTasks(page, dataFolder, sessionId, closing, endLine, forgetOpeners),
   copyDataFolder: (page: TestPage, dataFolder: string, hostId?: string) =>
     copyDataFolder(page, dataFolder, hostId),
-  replaceStoredImage: (_context: unknown, dataFolder: string, id: string, base64: string) =>
-    replaceStoredImage(dataFolder, id, base64),
-  removeStoredImage: (_context: unknown, dataFolder: string, id: string) =>
-    removeStoredImage(dataFolder, id),
+  replaceStoredImage: (page: TestPage, dataFolder: string, id: string, base64: string) =>
+    replaceStoredImage(page, dataFolder, id, base64),
+  removeStoredImage: (page: TestPage, dataFolder: string, id: string) =>
+    removeStoredImage(page, dataFolder, id),
 };

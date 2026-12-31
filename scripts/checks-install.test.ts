@@ -2,7 +2,11 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { childTimeoutMillis, copyOfWorkingTree, repo } from "./test-support/working-tree-copies.ts";
+import {
+  childTimeoutMillis,
+  copyWithLinkedPackages,
+  repo,
+} from "./test-support/working-tree-copies.ts";
 
 const installCheck = (folder: string) => {
   const run = spawnSync(process.execPath, ["scripts/check-install.ts"], {
@@ -15,7 +19,7 @@ const installCheck = (folder: string) => {
 
 describe("the install check", { timeout: 60_000 }, () => {
   it("fails a checkout whose node_modules links to another checkout's packages, and passes this working tree", () => {
-    const linked = installCheck(copyOfWorkingTree());
+    const linked = installCheck(copyWithLinkedPackages());
     const own = installCheck(repo);
 
     const manifest: unknown = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));

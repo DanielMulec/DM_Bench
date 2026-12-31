@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   childTimeoutMillis,
-  copyOfWorkingTree,
+  copyWithLinkedPackages,
   plant,
   repo,
   withLine,
@@ -76,7 +76,7 @@ const importCheck = (copy: string, env: Record<string, string> = {}) => {
 
 describe("the import check", { timeout: 60_000 }, () => {
   it("passes this working tree, with two Modules that a program's registering list imports", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     twoModules(copy);
     programWithModules(copy);
 
@@ -87,7 +87,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("passes an import from one Module into another through its listed entry points", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     twoModules(copy);
     plant(copy, {
       "modules/alpha/src/index.ts":
@@ -102,14 +102,14 @@ describe("the import check", { timeout: 60_000 }, () => {
 
   it("fails an import from one Module into another past its listed entry points, by name and by path", () => {
     const secret = { "modules/beta/src/secret.ts": 'export const secret = "secret";\n' };
-    const byName = copyOfWorkingTree();
+    const byName = copyWithLinkedPackages();
     twoModules(byName);
     plant(byName, {
       ...secret,
       "modules/alpha/src/index.ts":
         'export { secret as alpha } from "@dm-bench/beta/src/secret.ts";\n',
     });
-    const byPath = copyOfWorkingTree();
+    const byPath = copyWithLinkedPackages();
     twoModules(byPath);
     plant(byPath, {
       ...secret,
@@ -125,7 +125,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import cycle between two Modules through their listed entry points", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     twoModules(copy);
     linkModule(copy, "beta", "alpha");
     plant(copy, {
@@ -142,7 +142,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import of a Harness Adapter into a Module", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     harnessAdapterBesideModules(copy);
     plant(copy, {
       "modules/alpha/src/index.ts":
@@ -156,7 +156,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import of a Module into a Harness Adapter", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     harnessAdapterBesideModules(copy);
     plant(copy, {
       "modules/harness-probe/src/index.ts":
@@ -172,7 +172,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import of a Module in a program anywhere but its registering list", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     twoModules(copy);
     programWithModules(copy);
     plant(copy, {
@@ -187,7 +187,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import from a Module into a program package", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     twoModules(copy);
     programWithModules(copy);
     plant(copy, {
@@ -201,17 +201,17 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import past a package's listed entry points, by name, by path and from a script", () => {
-    const byName = copyOfWorkingTree();
+    const byName = copyWithLinkedPackages();
     plant(byName, {
       "programs/host/src/deep.ts": 'export { Projects } from "@dm-bench/core/src/projects.ts";\n',
     });
-    const byPath = copyOfWorkingTree();
+    const byPath = copyWithLinkedPackages();
     plant(byPath, {
       "programs/host/src/deep.ts":
         'export { Projects } from "../../../packages/core/src/projects.ts";\n',
     });
 
-    const fromScripts = copyOfWorkingTree();
+    const fromScripts = copyWithLinkedPackages();
     plant(fromScripts, {
       "scripts/deep.ts": 'export { Projects } from "../packages/core/src/projects.ts";\n',
     });
@@ -229,7 +229,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import cycle", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     plant(copy, {
       "packages/core/src/ring-a.ts":
         'import { b } from "./ring-b.ts";\nexport const a = () => b();\n',
@@ -244,9 +244,9 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import of Electron into the Host program and into the Core's Host half", () => {
-    const program = copyOfWorkingTree();
+    const program = copyWithLinkedPackages();
     plant(program, { "programs/host/src/window.ts": 'import "electron";\n' });
-    const coreHostHalf = copyOfWorkingTree();
+    const coreHostHalf = copyWithLinkedPackages();
     plant(coreHostHalf, {
       "packages/core/src/database/window.ts": 'import "electron";\nexport const window = 1;\n',
       "packages/core/src/database/migrations.ts": `import "./window.ts";\n`,
@@ -262,18 +262,18 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import into the Shell of a Module, of another program and of the Core's Host half, also through another file or the Client half", () => {
-    const ofModule = copyOfWorkingTree();
+    const ofModule = copyWithLinkedPackages();
     twoModules(ofModule);
     plant(ofModule, {
       "programs/shell/src/probe.ts":
         'export { alpha } from "../../../modules/alpha/src/index.ts";\n',
     });
-    const ofProgram = copyOfWorkingTree();
+    const ofProgram = copyWithLinkedPackages();
     plant(ofProgram, {
       "programs/shell/src/probe.ts": 'export { hostModules } from "../../host/src/modules.ts";\n',
     });
     // By path: in a copy, the Core's name leads to this working tree's Core.
-    const ofHostHalf = copyOfWorkingTree();
+    const ofHostHalf = copyWithLinkedPackages();
     plant(ofHostHalf, {
       "programs/shell/src/relay.ts":
         'export { startHost } from "../../../packages/core/src/host.ts";\n',
@@ -281,7 +281,7 @@ describe("the import check", { timeout: 60_000 }, () => {
     });
 
     // A Host-only part of the Core, reached through the Core's Client half.
-    const throughClientHalf = copyOfWorkingTree();
+    const throughClientHalf = copyWithLinkedPackages();
     plant(throughClientHalf, {
       "packages/core/src/client/held.ts": `import "../projects.ts";\n${readFileSync(
         join(repo, "packages/core/src/client/held.ts"),
@@ -300,12 +300,12 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import of React into the Core's connection and state code, also through another file", () => {
-    const direct = copyOfWorkingTree();
+    const direct = copyWithLinkedPackages();
     plant(direct, {
       "packages/core/src/client/held.ts":
         'import { useState } from "react";\nexport const held = useState;\n',
     });
-    const throughAnother = copyOfWorkingTree();
+    const throughAnother = copyWithLinkedPackages();
     plant(throughAnother, {
       "packages/core/src/hooks.ts": 'export { useAtomValue } from "@effect/atom-react";\n',
       "packages/core/src/client/window.ts": 'export { useAtomValue } from "../hooks.ts";\n',
@@ -321,7 +321,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails an import of React into a Module's state half, also through the Core's frame", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     twoModules(copy);
     symlinkSync(
       join(repo, "packages/core"),
@@ -339,16 +339,16 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails the Host's code reached from the code of the Window's page, also through a file they share", () => {
-    const direct = copyOfWorkingTree();
+    const direct = copyWithLinkedPackages();
     plant(direct, {
       "packages/core/src/frame/probe.ts": 'export { Projects } from "../projects.ts";\n',
     });
-    const throughShared = copyOfWorkingTree();
+    const throughShared = copyWithLinkedPackages();
     plant(throughShared, {
       "packages/core/src/shapes/relay.ts": 'export { Projects } from "../projects.ts";\n',
       "packages/core/src/client/probe.ts": 'export { Projects } from "../shapes/relay.ts";\n',
     });
-    const ofProgram = copyOfWorkingTree();
+    const ofProgram = copyWithLinkedPackages();
     plant(ofProgram, {
       "packages/ui/src/probe.ts":
         'export { hostModules } from "../../../programs/host/src/modules.ts";\n',
@@ -367,7 +367,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails a Node module reached from the code of the Window's page, directly, through the shapes or through a file beside it", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     plant(copy, {
       "packages/ui/src/probe.ts": 'import "node:fs";\nexport const probe = 1;\n',
       "packages/core/src/shapes/probe.ts": 'import "node:path";\nexport const probe = 1;\n',
@@ -389,7 +389,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails React and the Window's frame reached from the Core's Host half through another file", () => {
-    const ofReact = copyOfWorkingTree();
+    const ofReact = copyWithLinkedPackages();
     plant(ofReact, {
       "packages/core/src/hooks-probe.ts": 'export { useState } from "react";\n',
       ...withLine(
@@ -398,7 +398,7 @@ describe("the import check", { timeout: 60_000 }, () => {
         'export { useState } from "./hooks-probe.ts";',
       ),
     });
-    const ofFrame = copyOfWorkingTree();
+    const ofFrame = copyWithLinkedPackages();
     plant(ofFrame, {
       "packages/core/src/frame-relay.ts": 'export { mountWindow } from "./frame/window.tsx";\n',
       ...withLine(
@@ -417,7 +417,7 @@ describe("the import check", { timeout: 60_000 }, () => {
   });
 
   it("fails when dependency-cruiser's compiler is missing", () => {
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
 
     const { output, status } = importCheck(copy, {
       NODE_OPTIONS: `--import ${new URL("fixtures/hide-typescript.mjs", import.meta.url).href}`,

@@ -8,7 +8,6 @@ import { untilHolds } from "./waits.ts";
 export const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-/** Waits until the Session's settings hold what is awaited, and gives them. */
 export const untilSettings = (
   client: HostClient,
   sessionId: SessionId,
@@ -19,7 +18,7 @@ export const untilSettings = (
     awaited,
     look: settingsOf(client, sessionId),
     holds,
-    told: (last) => Effect.succeed(JSON.stringify(last, null, 2) ?? "no settings"),
+    told: (last) => JSON.stringify(last, null, 2) ?? "no settings",
   });
 
 /** Waits until the Host knows what the Harness declares in the Session's folder. */

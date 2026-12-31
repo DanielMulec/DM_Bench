@@ -189,7 +189,7 @@ const untilEnded = (client: HostClient, sessionId: SessionId) =>
     sessionId,
     ({ turns }) => turns.length > 0 && turns.every((turn) => turn.end !== null),
     "the end of every Turn in the Session",
-    TestClock.adjust("10 millis"),
+    { between: TestClock.adjust("10 millis") },
   );
 
 const titleOf = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
@@ -756,13 +756,15 @@ const untilRemoved = (host: RunningHost, dataFolder: string, id: ImageId) => {
     refusal: Option.isSome(failed) && failed.value._tag === "Refused" ? failed.value.reason : null,
     listed: listedIds(dataFolder),
   }));
-  return untilHolds({
-    awaited: `the removal of the image ${id} and of its listing`,
-    look,
-    holds: ({ listed, refusal }) => refusal === "notFound" && !listed.includes(id),
-    looks: 500,
-    told: (last) => Effect.succeed(JSON.stringify(last)),
-  });
+  return Effect.asVoid(
+    untilHolds({
+      awaited: `the removal of the image ${id} and of its listing`,
+      look,
+      holds: ({ listed, refusal }) => refusal === "notFound" && !listed.includes(id),
+      looks: 500,
+      told: (last) => JSON.stringify(last) ?? "nothing",
+    }),
+  );
 };
 
 describe("removing stored files", () => {

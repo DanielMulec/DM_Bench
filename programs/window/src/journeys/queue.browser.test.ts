@@ -152,9 +152,6 @@ const openedAfterSimulatedCrash = async (marked: boolean) => {
   return { ...again, next, first, last, second };
 };
 
-const pausedHeadIn = (shown: FrameLocator) =>
-  queueIn(shown).getByRole("button", { name: text("session.queue.paused") });
-
 describe("the queue above the message box", () => {
   it("⌘Enter queues while a Turn runs: the message stands in the queue and not in the conversation, and once the Turn has ended it starts the next one and leaves the queue", async () => {
     const { all, host, playUntil, second, sessionId, window } = await sessionAtWork();
@@ -489,13 +486,13 @@ describe("the queue above the message box", () => {
     await stopButtonIn(window).click();
     await playUntil(turnEnded);
 
-    await expect.element(pausedHeadIn(window)).toBeVisible();
+    await expect.element(queueHeadIn(window, "paused")).toBeVisible();
     await reload();
-    await expect.element(pausedHeadIn(window)).toBeVisible();
+    await expect.element(queueHeadIn(window, "paused")).toBeVisible();
     await commands.stopHost(host.url);
     const next = await startHost({ dataFolder: host.dataFolder, recording: stoppedTurn });
     const again = openWindow();
-    await expect.element(pausedHeadIn(again.window)).toBeVisible();
+    await expect.element(queueHeadIn(again.window, "paused")).toBeVisible();
     await expect
       .poll(() => queuedRowsIn(again.all))
       .toEqual([{ state: "waiting", line: "Behind it." }]);

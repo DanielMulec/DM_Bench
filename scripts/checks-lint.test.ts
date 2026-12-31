@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   childTimeoutMillis,
-  copyOfWorkingTree,
+  copyWithLinkedPackages,
   plant,
   repo,
 } from "./test-support/working-tree-copies.ts";
@@ -68,19 +68,19 @@ const numberedExports = (count: number) =>
   Array.from({ length: count }, (_, index) => `export const n${index} = ${index};`);
 
 const lintPlanted = (files: Record<string, string>) => {
-  const copy = copyOfWorkingTree();
+  const copy = copyWithLinkedPackages();
   plant(copy, files);
   return lint(copy);
 };
 
 describe("the lint", { timeout: 60_000 }, () => {
   it("fails a component that holds a text of its own, as a child or as an attribute", () => {
-    const asChild = copyOfWorkingTree();
+    const asChild = copyWithLinkedPackages();
     plant(asChild, {
       "packages/core/src/frame/own-text.tsx":
         'export const OwnText = () => <p className="text-sm">Pick a folder</p>;\n',
     });
-    const asAttribute = copyOfWorkingTree();
+    const asAttribute = copyWithLinkedPackages();
     plant(asAttribute, {
       "packages/core/src/frame/own-text.tsx":
         'export const OwnText = () => <main aria-label="Session" className="flex-1" />;\n',
@@ -110,7 +110,7 @@ describe("the lint", { timeout: 60_000 }, () => {
       importPath: `export { Projects } from "@dm-bench/harness-${fourth}/host";\n`,
     };
     const results = Object.entries(planted).map(([name, content]) => {
-      const copy = copyOfWorkingTree();
+      const copy = copyWithLinkedPackages();
       plant(copy, { [`packages/core/src/${name}.tsx`]: content });
       return { name, ...lint(copy) };
     });
@@ -124,7 +124,7 @@ describe("the lint", { timeout: 60_000 }, () => {
   it("lets a Harness Adapter's package, a registering list and a comment name a Harness", () => {
     const [name = ""] = harnessNames;
     const code = `// Drives ${name} (#38).\nexport const ${name}Adapter = "${name}";\n`;
-    const copy = copyOfWorkingTree();
+    const copy = copyWithLinkedPackages();
     plant(copy, {
       [`modules/harness-${name}/src/host.ts`]: code,
       "programs/host/src/modules.ts": `${code}export const hostModules = [];\n`,
@@ -603,7 +603,7 @@ describe("the lint", { timeout: 60_000 }, () => {
   });
 
   it("passes this working tree", () => {
-    const { output, status } = lint(copyOfWorkingTree());
+    const { output, status } = lint(copyWithLinkedPackages());
 
     expect(status, output).toBe(0);
   });
