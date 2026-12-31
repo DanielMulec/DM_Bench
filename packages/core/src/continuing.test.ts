@@ -7,7 +7,6 @@ import { DateTime, Effect, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { cpus } from "node:os";
 import { join } from "node:path";
 
 import type { HostClient } from "./client/connection.ts";
@@ -27,6 +26,7 @@ import { inDatabase, knownOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { adapterWith, queue, textsIn, waitingIn } from "./test-support/queues.ts";
 import {
+  atOnce,
   betweenTwoTries,
   changeSetting,
   failedFor,
@@ -791,8 +791,6 @@ describe("a continuation whose start fails", { timeout: 60_000 }, () => {
     );
   }
 });
-
-const atOnce = Math.min(6, cpus().length);
 
 const triesOf = (dataFolder: string, sessionId: SessionId) =>
   continuationsOwed(dataFolder, sessionId)[0]?.tries;

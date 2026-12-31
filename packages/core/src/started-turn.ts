@@ -167,6 +167,8 @@ export interface StartedTurn {
     keepEndHeld: boolean,
     keep?: Effect.Effect<void>,
   ) => Effect.Effect<void>;
+  /** Whether an end the Harness reported is held up, as `neverRead` and `afterTheHarness` have it. */
+  readonly holdsAnEnd: () => boolean;
   /** Whether a message of the Turn provably never reached the Harness. */
   readonly neverHanded: (message: SessionItemId) => boolean;
   /** Whether the Harness Adapter reported a message never read, and it was not handed over since. */

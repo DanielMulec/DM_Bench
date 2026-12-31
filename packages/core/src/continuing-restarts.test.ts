@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { cpus } from "node:os";
 
+import type { Migration } from "./database/database.ts";
+import { coreMigrations } from "./host.ts";
 import { OwedWork } from "./owed-work.ts";
 import { SessionRecords } from "./session-records.ts";
 import type { ToContinue } from "./session-records/cut-turns.ts";
@@ -18,6 +19,7 @@ import {
 } from "./test-support/continuations.ts";
 import {
   assertBegunUnhanded,
+  atOnce,
   betweenTwoTries,
   failedFor,
   hostNow,
@@ -66,7 +68,24 @@ const beginNoTurn = (dataFolder: string) =>
                BEGIN SELECT RAISE(ABORT, 'The test begins no Turn.'); END`),
   );
 
-const atOnce = Math.min(6, cpus().length);
+/** Leaves the Session's piece as a crash does in the try after 60 s, before that has a Turn. */
+const cutInTheTryAfter60s = (dataFolder: string, sessionId: SessionId) => {
+  inDatabase(dataFolder, (db) =>
+    db
+      .prepare(
+        `UPDATE owed_work SET tries = 1, available_at = NULL,
+           piece = json_set(piece, '$.later', 0, '$.turn', NULL)
+         WHERE session_id = ? AND kind = 'continueTurn'`,
+      )
+      .run(sessionId),
+  );
+  const left = continuationsOwed(dataFolder, sessionId);
+  assert.deepStrictEqual(
+    left.map(({ availableAt, later, tries, turn }) => [later, tries, turn, availableAt]),
+    [[0, 1, null, null]],
+  );
+  return left;
+};
 
 const failuresAt = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
@@ -216,15 +235,7 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
         const { client, stopHost } = yield* hostNow(atTheGate.going, dataFolder);
         yield* untilSeen(client, () => atTheGate.came() === atOnce);
         yield* stopHost;
-        inDatabase(dataFolder, (db) =>
-          db
-            .prepare(
-              `UPDATE owed_work SET tries = 1, piece = json_set(piece, '$.later', 0)
-               WHERE session_id = ? AND kind = 'continueTurn'`,
-            )
-            .run(youngest),
-        );
-        const left = continuationsOwed(dataFolder, youngest);
+        const left = cutInTheTryAfter60s(dataFolder, youngest);
 
         const going = goingOn(warmAdapterFixture(), takenInSilence);
         const { client: back } = yield* hostNow(going, dataFolder);
@@ -240,15 +251,40 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
         const placeFrom = yield* Clock.currentTimeMillis;
         const last = yield* untilItsNextTryWaits(back, dataFolder, youngest);
 
-        assert.deepStrictEqual(
-          left.map(({ availableAt, later, tries, turn }) => [later, tries, turn, availableAt]),
-          [[0, 1, null, null]],
-        );
         assert.deepStrictEqual(whileItWaits, left);
         assert.isAtLeast(placeFrom, startedAt + 30_000);
         assert.strictEqual(last.at, startedAt + 180_000);
         assert.lengthOf(going.asked, atOnce);
       }),
+  );
+
+  it.effect("waits its 180 s from the Host's start also where that takes a while", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const atTheGate = waitingAtAGate();
+      const { client, stopHost } = yield* hostNow(atTheGate.going, dataFolder);
+      yield* untilSeen(client, () => atTheGate.came() === 1);
+      yield* stopHost;
+      cutInTheTryAfter60s(dataFolder, sessionId);
+      const startedAt = new Array<number>();
+      const takesAWhile: Migration = {
+        id: coreMigrations.length + 1,
+        name: "a test has the start take 5 s",
+        up: Effect.gen(function* () {
+          startedAt.push(yield* Clock.currentTimeMillis);
+          yield* TestClock.adjust("5 seconds");
+        }),
+      };
+
+      const going = goingOn(warmAdapterFixture(), worksOn);
+      const { client: back } = yield* hostNow(going, dataFolder, [...coreMigrations, takesAWhile]);
+      const upAt = yield* Clock.currentTimeMillis;
+      const last = yield* untilItsNextTryWaits(back, dataFolder, sessionId);
+
+      assert.deepStrictEqual(startedAt, [upAt - 5000]);
+      assert.strictEqual(last.at, upAt - 5000 + 180_000);
+      assert.lengthOf(going.asked, 0);
+    }),
   );
 
   for (const [lastTry, untilRightBefore, later, wait] of [

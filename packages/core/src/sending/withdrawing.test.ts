@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Fiber, Layer, Queue, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { cpus } from "node:os";
 
 import type { BenchSettingsStore } from "../bench-settings.ts";
 import { OwedWork } from "../owed-work.ts";
@@ -11,7 +10,7 @@ import { SessionRecords } from "../session-records.ts";
 import type { SessionId } from "../shapes.ts";
 import { inDatabase, knownOf, newRequestId } from "../test-support/client-requests.ts";
 import { continuationsOwed, goingOn, isOwed } from "../test-support/continuations.ts";
-import { severalKilled, waitingAtAGate } from "../test-support/cut-turns.ts";
+import { atOnce, severalKilled, waitingAtAGate } from "../test-support/cut-turns.ts";
 import { servicesOn } from "../test-support/host-services.ts";
 import type { Around } from "../test-support/host-services.ts";
 import {
@@ -21,8 +20,6 @@ import {
   warmAdapterFixture,
 } from "../test-support/warm-streams.ts";
 import { continuationPieces, oweContinuationOf } from "./continuation-pieces.ts";
-
-const atOnce = Math.min(6, cpus().length);
 
 const until = Effect.fnUntraced(function* (done: () => boolean) {
   for (let asked = 0; !done(); asked += 1) {
@@ -35,10 +32,11 @@ const until = Effect.fnUntraced(function* (done: () => boolean) {
 
 /**
  * Notes which Sessions' continuations are parked in the line for a place, and which are ended before they
- * are through. Those `heldBefore` never come to the line.
+ * are through. Those `heldBefore` never come to the line: they are noted as `heldBack` once they wait there.
  */
 const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
   const parked = new Set<SessionId>();
+  const heldBack = new Set<SessionId>();
   const gotAPlace = new Set<SessionId>();
   const ended = new Set<SessionId>();
   const watched = (kind: OwedWorkKind): OwedWorkKind => ({
@@ -54,7 +52,9 @@ const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
         : (kind.onceThereIsRoom?.(sessionId, saved, inItsPlace) ?? inItsPlace);
       // The race runs `inLine` until that waits, and only then what notes for what it waits.
       const noted = Effect.suspend(() => {
-        if (!heldBefore.has(sessionId) && !gotAPlace.has(sessionId)) {
+        if (heldBefore.has(sessionId)) {
+          heldBack.add(sessionId);
+        } else if (!gotAPlace.has(sessionId)) {
           parked.add(sessionId);
         }
         return Effect.never;
@@ -69,7 +69,7 @@ const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
     ...owedWork,
     add: (kind) => owedWork.add(kind.name === continuationPieces.name ? watched(kind) : kind),
   });
-  return { ended, list, parked };
+  return { ended, heldBack, list, parked };
 };
 
 /** Sending as the Host's start has it, on a Data Folder that a killed Host left. */
@@ -111,12 +111,16 @@ const withALine = Effect.fnUntraced(function* (which: "parked" | "notYetInLine")
   const { dataFolder, sessions } = yield* severalKilled(atOnce + 2);
   const [waiting = assert.fail("None waits."), last = assert.fail("None is last.")] =
     sessions.slice(atOnce);
-  const line = watchedLine(new Set(which === "parked" ? [] : [waiting]));
+  const [parked, heldBack] = which === "parked" ? [[waiting, last], []] : [[last], [waiting]];
+  const line = watchedLine(new Set(heldBack));
   const gate = waitingAtAGate();
   const sending = yield* sendingAfterAKill(gate.going, dataFolder, { list: line.list });
-  const parked = which === "parked" ? [waiting, last] : [last];
-  yield* until(() => gate.came() === atOnce && line.parked.size === parked.length);
+  yield* until(
+    () =>
+      gate.came() === atOnce && line.parked.size + line.heldBack.size === sessions.length - atOnce,
+  );
   assert.sameMembers([...line.parked], parked);
+  assert.sameMembers([...line.heldBack], heldBack);
   assert.deepStrictEqual(
     sessions.map((id) => triesOf(dataFolder, id)),
     [...sessions.slice(2).map(() => 1), 0, 0],
@@ -198,10 +202,13 @@ describe("a continuation withdrawn before its start has a place", { timeout: 60_
   );
 });
 
-/** DM Bench's own settings, whose next reading by Sending waits, once it has read them, for the gate. */
+/**
+ * DM Bench's own settings, whose next reading by Sending waits, once it has read them, for the gate. The
+ * changes Sending has begun to save are counted.
+ */
 const heldAtItsNextReading = () => {
   const gate = Deferred.makeUnsafe<void>();
-  const read = { holds: false, waits: false };
+  const read = { changesBegun: 0, holds: false, waits: false };
   const settings = (store: BenchSettingsStore["Service"]): BenchSettingsStore["Service"] => ({
     ...store,
     current: Effect.tap(store.current, () => {
@@ -212,6 +219,11 @@ const heldAtItsNextReading = () => {
       read.waits = true;
       return Deferred.await(gate);
     }),
+    change: (...asked) =>
+      Effect.suspend(() => {
+        read.changesBegun += 1;
+        return store.change(...asked);
+      }),
   });
   return { goesOn: Deferred.succeed(gate, undefined), read, settings };
 };
@@ -255,8 +267,8 @@ describe("a report that the Harness never read a continuation", { timeout: 60_00
           sending.changeBenchSettings({ continueCutTurns: true }),
           { startImmediately: true },
         );
-        yield* Effect.repeat(Effect.yieldNow, { times: 1000 });
-        const whileItIsTaken = saved();
+        // The fork ran until it had to wait: for the report, or for the database once the change is begun.
+        const whileItIsTaken = { ...saved(), changesBegun: read.changesBegun };
         yield* goesOn;
         yield* Fiber.join(switching);
         const after = saved();
@@ -267,7 +279,9 @@ describe("a report that the Harness never read a continuation", { timeout: 60_00
           on: 0,
           known: "possibly handed over",
           owed: true,
+          changesBegun: 1,
         });
+        assert.strictEqual(read.changesBegun, 2);
         assert.deepStrictEqual(savedAsItsTryEnds, [
           { on: 0, known: "never handed over", owed: false },
         ]);

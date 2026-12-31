@@ -1,5 +1,5 @@
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
-import { Effect, FileSystem, Layer, Option, Redacted, Schedule, Schema } from "effect";
+import { Clock, Effect, FileSystem, Layer, Option, Redacted, Schedule, Schema } from "effect";
 import type { Scope } from "effect";
 import { Headers, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -220,6 +220,7 @@ const serveConnection = Effect.fnUntraced(function* (
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
 ): Effect.fn.Return<RunningHost, HostStartRefused, Scope.Scope | FileSystem.FileSystem> {
+  const startedAt = yield* Clock.currentTimeMillis;
   // Electron runs as plain Node under it (https://www.electronjs.org/docs/latest/api/environment-variables#electron_run_as_node),
   // so an Electron app a Harness starts would too.
   delete process.env["ELECTRON_RUN_AS_NODE"];
@@ -260,7 +261,12 @@ export const startHost = Effect.fn("startHost")(function* (
       Layer.provideMerge(StoredImages.layer(options.dataFolder)),
       Layer.provideMerge(Settings.layer),
       Layer.provideMerge(SessionRecords.layer),
-      Layer.provideMerge(OwedWork.layer(options.modules.flatMap(({ owedWork = [] }) => owedWork))),
+      Layer.provideMerge(
+        OwedWork.layer(
+          options.modules.flatMap(({ owedWork = [] }) => owedWork),
+          startedAt,
+        ),
+      ),
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(Receipts.layer),
       Layer.provide([database, Layer.succeed(HarnessSlot)(slot)]),

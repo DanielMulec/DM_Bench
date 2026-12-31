@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Queue } from "effect";
+import { Effect, Exit, Fiber, Queue } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -45,6 +45,7 @@ import {
   untilEnded,
   untilSeen,
   untilTurns,
+  untilWhole,
   warmAdapterFixture,
   wholeOf,
   worksOn,
@@ -313,6 +314,80 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
       assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: interrupted"]);
       assert.lengthOf(going.asked, 1);
     }),
+  );
+
+  it.effect("leaves such a one the completed end its Harness told before it", () =>
+    Effect.gen(function* () {
+      const { client, fixture, going, message, sessionId } = yield* handedInSilence();
+      const further = yield* send(client, sessionId, takenInSilence);
+      yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
+      yield* Queue.offerAll(fixture.control, [
+        ended("completed"),
+        notRead(message.id, true),
+        notRead(further, true),
+        "ends",
+      ]);
+      const whole = yield* untilWhole(client, sessionId, ({ turns }) => !!turns[2]?.end);
+
+      assert.strictEqual(endsWithContinuations(whole)[2], "goes on: completed");
+      assert.lengthOf(going.asked, 1);
+    }),
+  );
+
+  const overlapping = Effect.fnUntraced(function* (first: "theReport" | "theSwitch") {
+    const database = heldDatabase();
+    const handed = yield* handedInSilence(database.migrations);
+    const { client, fixture, message } = handed;
+    const { letGo } = yield* database.hold;
+    const switchOn = onItsWay(client, changeSetting(client, true));
+    // `onItsWay` reads no database, which the test holds.
+    const report = Queue.offer(fixture.control, notRead(message.id, true)).pipe(
+      Effect.andThen(
+        Effect.repeat(onItsWay(client, Effect.void), {
+          until: () => fixture.seen.emittedReportTags.includes("MessageNeverRead"),
+          times: 100,
+        }),
+      ),
+      Effect.andThen(onItsWay(client, Effect.void)),
+    );
+    // The Host asks its one connection in this order, and none of it is answered before `letGo`.
+    const switching =
+      first === "theSwitch"
+        ? yield* Effect.tap(switchOn, report)
+        : yield* Effect.andThen(report, switchOn);
+    assert.include(fixture.seen.emittedReportTags, "MessageNeverRead");
+    yield* letGo;
+    assert.isTrue(Exit.isSuccess(yield* Fiber.join(switching)));
+    yield* untilSeen(client, () => knownOf(handed.dataFolder, message.id) === "never handed over");
+    const owed = isOwed(handed.dataFolder, handed.sessionId);
+    yield* Queue.offer(fixture.control, "ends");
+    return { ...handed, owed };
+  });
+
+  it.effect(
+    "makes the next try of such a one where the switch on came just before the report",
+    () =>
+      Effect.gen(function* () {
+        const { client, going, owed } = yield* overlapping("theSwitch");
+        yield* untilDoneOnTheClock(client, () => going.asked.length === 2);
+
+        assert.isTrue(owed);
+      }),
+  );
+
+  it.effect(
+    "makes no further try of such a one where the switch on came just after the report",
+    () =>
+      Effect.gen(function* () {
+        const { client, going, owed, sessionId } = yield* overlapping("theReport");
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* TestClock.adjust("1 hour");
+        yield* wholeOf(client, sessionId);
+
+        assert.isFalse(owed);
+        assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: interrupted"]);
+        assert.lengthOf(going.asked, 1);
+      }),
   );
 
   it.effect("takes such a one off the list in the save that its message was never read", () =>

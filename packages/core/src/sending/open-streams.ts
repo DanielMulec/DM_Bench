@@ -405,7 +405,8 @@ export const runStream = (
       if (handed || last.started.ended()) {
         return Effect.void;
       }
-      return unread && (last.stopping || last.retryWithdrawn)
+      const goesNowhere = last.retryWithdrawn && !last.started.holdsAnEnd();
+      return unread && (last.stopping || goesNowhere)
         ? last.started.take(stoppedBeforeTheHarness)
         : last.started.afterTheHarness(reported);
     });

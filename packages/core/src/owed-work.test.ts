@@ -368,7 +368,7 @@ describe("a piece lost with the Harness's stream", () => {
       const [once, beside] = [waiting("once", false), waiting("beside", true)];
       let look: ReturnType<typeof held> | null = null;
       const services = yield* Layer.build(
-        OwedWork.layer([once.kind, beside.kind]).pipe(
+        OwedWork.layer([once.kind, beside.kind], 0).pipe(
           Layer.provide(pausedAtTheList(file, () => look?.pass ?? Effect.void)),
         ),
       );

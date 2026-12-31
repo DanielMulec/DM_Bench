@@ -154,6 +154,7 @@ const countedTurn = () => {
     permissionMode: notAsked,
     runsIn: notAsked,
     openRequest: notAsked,
+    holdsAnEnd: notAsked,
     answerGiven: notAsked,
     saveAnswer: notAsked,
     noteAnswered: notAsked,

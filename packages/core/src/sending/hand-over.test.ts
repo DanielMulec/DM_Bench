@@ -37,7 +37,7 @@ const letGo = (owed: ReadonlyArray<OwedMessage>) => owed.map(({ go }) => Deferre
 const handOvers = Effect.gen(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const services = yield* Layer.build(
-    OwedWork.layer([]).pipe(
+    OwedWork.layer([], 0).pipe(
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(Receipts.layer),
       Layer.provideMerge(Database.layer(join(dataFolder, databaseFileName), coreMigrations)),

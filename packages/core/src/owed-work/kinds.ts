@@ -57,7 +57,7 @@ export interface OwedWorkKind {
   /**
    * Settles a piece none of whose tries went through, before it leaves the list. A crash in between has
    * the next start run it again. A piece it answers is carried out in its place, with tries of its own.
-   * `lastTryOver` is when the last try failed or, where the Host ended in it, when the next start took it up.
+   * `lastTryOver` is when the last try failed or, where the Host ended in it, when the next Host started.
    */
   readonly onGivenUp?: (
     sessionId: SessionId,

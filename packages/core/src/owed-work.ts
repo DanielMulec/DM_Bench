@@ -67,7 +67,8 @@ export class OwedWork extends Context.Service<
     readonly takeUp: Effect.Effect<void>;
   }
 >()("dm-bench/core/OwedWork") {
-  static readonly layer = (ofModules: ReadonlyArray<OwedWorkKind>) =>
+  /** `hostStartedAt` is on Effect's clock, in milliseconds, from before the Host sorted anything out. */
+  static readonly layer = (ofModules: ReadonlyArray<OwedWorkKind>, hostStartedAt: number) =>
     Layer.effect(
       OwedWork,
       Effect.gen(function* () {
@@ -139,7 +140,7 @@ export class OwedWork extends Context.Service<
           sql`UPDATE owed_work SET piece = ${by.saved} WHERE session_id = ${sessionId}
               AND kind = ${kind} AND piece = ${saved}`.pipe(Effect.asVoid, Effect.orDie);
 
-        const carryOut = carryingOut(sql, kinds);
+        const carryOut = carryingOut(sql, kinds, hostStartedAt);
 
         const noLongerUnderWay = (sessionId: SessionId, piece: UnderWay) => {
           const pieces = underWay.get(sessionId);

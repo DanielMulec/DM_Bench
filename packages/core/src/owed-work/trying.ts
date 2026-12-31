@@ -23,11 +23,6 @@ export interface OwedRow {
   readonly available_at: number | null;
 }
 
-interface TakenUpRow extends OwedRow {
-  /** When this run of the Host took it up, before any wait of it, in milliseconds on Effect's clock. */
-  readonly takenUpAt: number;
-}
-
 interface FailedTry {
   readonly cause: Cause.Cause<unknown>;
   readonly at: number;
@@ -49,7 +44,11 @@ const untilAvailable = ({ available_at }: OwedRow, kind: OwedWorkKind) =>
  * Carries out a piece on the list as its kind says: each try is counted before it begins, one that fails is
  * tried again after a wait, and once all have failed the piece is given up. It answers what is owed next.
  */
-export const carryingOut = (sql: Database["Service"], kinds: ReadonlyMap<string, OwedWorkKind>) => {
+export const carryingOut = (
+  sql: Database["Service"],
+  kinds: ReadonlyMap<string, OwedWorkKind>,
+  hostStartedAt: number,
+) => {
   const countTheTryAhead = ({ id }: OwedRow, triesAtMost: number) =>
     sql<{ readonly tries: number; readonly piece: string }>`
       UPDATE owed_work SET tries = tries + 1, available_at = NULL
@@ -74,7 +73,7 @@ export const carryingOut = (sql: Database["Service"], kinds: ReadonlyMap<string,
   const giveUpWhereListed = Effect.fnUntraced(function* (
     kind: OwedWorkKind,
     sessionId: SessionId,
-    row: TakenUpRow,
+    row: OwedRow,
     lastFailure: FailedTry | null,
   ): Effect.fn.Return<OwedPiece | void> {
     const listed = yield* listedAt(row);
@@ -82,7 +81,7 @@ export const carryingOut = (sql: Database["Service"], kinds: ReadonlyMap<string,
       return undefined;
     }
     yield* Effect.logWarning("A piece of owed work failed.", row.kind, lastFailure?.cause);
-    const lastTryOver = lastFailure?.at ?? row.takenUpAt;
+    const lastTryOver = lastFailure?.at ?? hostStartedAt;
     const settled = yield* Effect.exit(
       Effect.suspend(() => kind.onGivenUp?.(sessionId, listed, lastTryOver) ?? Effect.void),
     );
@@ -140,7 +139,7 @@ export const carryingOut = (sql: Database["Service"], kinds: ReadonlyMap<string,
   const tryUntilDone = Effect.fnUntraced(function* (
     kind: OwedWorkKind,
     sessionId: SessionId,
-    row: TakenUpRow,
+    row: OwedRow,
     lastFailure: FailedTry | null = null,
   ): Effect.fn.Return<OwedPiece | void> {
     const tried = yield* oneMoreTry(kind, sessionId, row);
@@ -156,7 +155,7 @@ export const carryingOut = (sql: Database["Service"], kinds: ReadonlyMap<string,
   const afterAFailedTry = Effect.fnUntraced(function* (
     kind: OwedWorkKind,
     sessionId: SessionId,
-    row: TakenUpRow,
+    row: OwedRow,
     {
       cause,
       isLast,
@@ -183,12 +182,7 @@ export const carryingOut = (sql: Database["Service"], kinds: ReadonlyMap<string,
     const kind = kinds.get(row.kind);
     return kind === undefined
       ? Effect.logWarning("Owed work of a kind the Host does not have was dropped.", row.kind)
-      : Effect.flatMap(Clock.currentTimeMillis, (takenUpAt) =>
-          Effect.andThen(
-            untilAvailable(row, kind),
-            tryUntilDone(kind, sessionId, { ...row, takenUpAt }),
-          ),
-        );
+      : Effect.andThen(untilAvailable(row, kind), tryUntilDone(kind, sessionId, row));
   };
 
   return carryOut;

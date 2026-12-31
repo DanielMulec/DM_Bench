@@ -1,5 +1,5 @@
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, Layer, Option } from "effect";
+import { Clock, Effect, Layer, Option } from "effect";
 import { join } from "node:path";
 
 import { BenchSettingsStore } from "../bench-settings.ts";
@@ -55,7 +55,9 @@ export const servicesUnderSending = (
     ),
     Layer.provideMerge(
       Layer.effect(OwedWork, Effect.map(OwedWork, list)).pipe(
-        Layer.provide(OwedWork.layer(owedWork)),
+        Layer.provide(
+          Layer.unwrap(Effect.map(Clock.currentTimeMillis, (now) => OwedWork.layer(owedWork, now))),
+        ),
       ),
     ),
     Layer.provideMerge(Projects.layer),

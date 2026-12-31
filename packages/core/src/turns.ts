@@ -428,6 +428,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     captureBefore,
     handing,
     neverRead,
+    holdsAnEnd: () => heldEnd !== null,
     neverHanded: (message) => messages.neverHanded(message),
     reportedNeverRead: (message) => messages.is(message, "neverRead"),
     movesOn,
