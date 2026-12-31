@@ -400,10 +400,16 @@ export class Translation {
     if ("isReplay" in message && message.isReplay) {
       const id = message.uuid;
       return id !== undefined && (this.#untaken.taken(id) || id === this.#messageId)
-        ? [takenAs(id)]
+        ? [...this.#begins(id), takenAs(id)]
         : [];
     }
     return toolResultsOf(message).flatMap((result) => this.#toolResult(result));
+  }
+
+  // A conversation DM Bench does not know yet is told as it begins, so that one whose first Turn is cut
+  // can be resumed, as T3 Code and Orca, which name it themselves, have it before they start it (#108).
+  #begins(id: string): ReadonlyArray<HarnessReport> {
+    return this.#resumed || id !== this.#messageId ? [] : this.#position.begins(id);
   }
 
   #toolResult(result: ToolResult): ReadonlyArray<HarnessReport> {

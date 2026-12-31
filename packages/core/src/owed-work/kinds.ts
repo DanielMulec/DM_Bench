@@ -28,14 +28,17 @@ export interface OwedWorkKind {
   readonly isDue?: (sessionId: SessionId) => boolean;
   /** Run where the Host's start cancels pieces of a Session's, in that transaction. */
   readonly onceCancelled?: (sessionId: SessionId) => Effect.Effect<void>;
+  /** Run before the Host takes its list up, with the pieces of the kind that can begin at once. */
+  readonly beforeTakeUp?: (due: ReadonlyArray<SavedPiece>) => Effect.Effect<void>;
   /**
    * What waits behind the piece in its Session goes ahead once it is done or given up. A piece whose
    * `carryOut` is interrupted stays on the list. A piece it answers takes its place at the list's end,
-   * unless the list holds the same one: both are one step.
+   * unless the list holds the same one: both are one step. Once `isLastTry` fails, it is given up.
    */
   readonly carryOut: (
     sessionId: SessionId,
     saved: string,
+    isLastTry: boolean,
   ) => Effect.Effect<OwedPiece | void, unknown>;
   /**
    * Settles a piece none of whose tries went through, before it leaves the list. A crash in between has
@@ -49,14 +52,26 @@ export interface OwedPiece {
   readonly saved: string;
 }
 
+export interface SavedPiece {
+  readonly sessionId: SessionId;
+  readonly saved: string;
+}
+
 export interface OwedWorkKindOf<Piece> extends OwedWorkKind {
   readonly owes: (piece: Piece) => OwedPiece;
 }
 
-type OwedWorkRule<Piece> = Omit<OwedWorkKind, "carryOut" | "name" | "onGivenUp"> & {
+type OwedWorkRule<Piece> = Omit<
+  OwedWorkKind,
+  "beforeTakeUp" | "carryOut" | "name" | "onGivenUp"
+> & {
+  readonly beforeTakeUp?: (
+    due: ReadonlyArray<{ readonly sessionId: SessionId; readonly piece: Piece }>,
+  ) => Effect.Effect<void>;
   readonly carryOut: (
     sessionId: SessionId,
     piece: Piece,
+    isLastTry: boolean,
   ) => Effect.Effect<OwedPiece | void, unknown>;
   readonly onGivenUp?: (sessionId: SessionId, piece: Piece) => Effect.Effect<OwedPiece | void>;
 };
@@ -70,12 +85,28 @@ export const owedPieces = <Piece, Encoded>(name: string, piece: Schema.Codec<Pie
   return {
     name,
     owes,
-    kind: ({ carryOut, onGivenUp, ...rule }: OwedWorkRule<Piece>): OwedWorkKindOf<Piece> => ({
+    kind: ({
+      beforeTakeUp,
+      carryOut,
+      onGivenUp,
+      ...rule
+    }: OwedWorkRule<Piece>): OwedWorkKindOf<Piece> => ({
       ...rule,
       name,
       owes,
-      carryOut: (sessionId, text) =>
-        Effect.flatMap(decode(text), (owed) => carryOut(sessionId, owed)),
+      ...(beforeTakeUp === undefined
+        ? null
+        : {
+            beforeTakeUp: (due) =>
+              Effect.flatMap(
+                Effect.forEach(due, ({ saved: text, sessionId }) =>
+                  Effect.map(decode(text), (owed) => ({ sessionId, piece: owed })),
+                ),
+                beforeTakeUp,
+              ),
+          }),
+      carryOut: (sessionId, text, isLastTry) =>
+        Effect.flatMap(decode(text), (owed) => carryOut(sessionId, owed, isLastTry)),
       ...(onGivenUp === undefined
         ? null
         : {

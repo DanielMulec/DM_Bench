@@ -131,6 +131,10 @@ _Avoid_: Sync, reconcile, import
 **Turn**:
 One stretch of work by a **Harness**, from when it starts working until it stops. A Turn can start without a message from the user.
 
+**Continuation**:
+A **Turn** that DM Bench starts with a message of its own, so that a **Harness** goes on with the Turn that a stop or a crash of the **Host** cut.
+_Avoid_: Resume, retry, auto-continue
+
 **Snapshot**:
 The state of a **Session**'s **Working Folder** as DM Bench captured it at one moment, before or after a **Turn**, kept as a commit in the **Project**'s Git repository that no branch points to.
 _Avoid_: Checkpoint

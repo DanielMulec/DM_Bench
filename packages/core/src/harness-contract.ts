@@ -214,7 +214,10 @@ type StreamInputs = Stream.Stream<StreamInput>;
  */
 interface ResumePositionMoved {
   readonly _tag: "ResumePositionMoved";
-  /** The Harness's own id of the conversation. */
+  /**
+   * The Harness's own id of the conversation. A new one is told as the Harness takes its first
+   * message, whose place is the position then, so that a first Turn cut later can be gone on with.
+   */
   readonly conversationId: string;
   readonly position: string;
 }

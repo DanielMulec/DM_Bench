@@ -17,7 +17,20 @@ import { refuse, refuseHeldBack, refuseTaken, refuseToEndTasks } from "./refusal
 import { settingsForTurn } from "./settings-change.ts";
 import { startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
+import { isUnhandedContinuation } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
+
+/**
+ * Whether a Turn of the Session is open that a message of the user's meets: a continuation whose
+ * message was handed to no Harness gives way to it.
+ */
+export const turnIsOpen = (state: SendingState, sessionId: SessionId): Effect.Effect<boolean> =>
+  Effect.suspend(() => {
+    const stream = state.streams.get(sessionId);
+    return stream !== undefined && isUnhandedContinuation(stream)
+      ? Effect.succeed(false)
+      : Effect.map(state.records.openTurnOf(sessionId), Option.isSome);
+  });
 
 const checkMessage = Effect.fnUntraced(function* (state: SendingState, message: SentMessage) {
   const { records, settings, slot } = state;
@@ -39,7 +52,7 @@ const checkMessage = Effect.fnUntraced(function* (state: SendingState, message: 
     harness: slot.value,
     folder: found.value.folder,
     requestOpen: Option.isSome(yield* records.openRequestOf(message.sessionId)),
-    turnOpen: Option.isSome(yield* records.openTurnOf(message.sessionId)),
+    turnOpen: yield* turnIsOpen(state, message.sessionId),
   };
 });
 

@@ -130,7 +130,13 @@ interface ShownMessage {
   readonly state: "sending" | "saved" | "notSent";
 }
 
-export type ShownEntry = ShownMessage | ShownTurn;
+/** That DM Bench asked the Harness to go on with a cut Turn, shown where the Turn that does begins. */
+interface ShownContinuation {
+  readonly _tag: "Continuation";
+  readonly id: SessionItemId;
+}
+
+export type ShownEntry = ShownMessage | ShownTurn | ShownContinuation;
 
 export const turnEnded = (turn: ShownTurn): boolean => (turn.turn?.end ?? null) !== null;
 
@@ -384,7 +390,7 @@ export const openTaskOf = (
 export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>
   subagentTaskIn(record?.items ?? [], item);
 
-type InOrder = ShownMessage | { readonly _tag: "Turn"; readonly id: TurnId };
+type InOrder = ShownMessage | ShownContinuation | { readonly _tag: "Turn"; readonly id: TurnId };
 
 const withItemlessTurnsAfterTheTurnBefore = (
   entries: Array<InOrder>,
@@ -424,6 +430,23 @@ const amongTheSaved = (
   ];
 };
 
+const openerOf = ({ content, id }: SessionItem): ShownMessage | ShownContinuation | undefined => {
+  switch (content._tag) {
+    case "UserMessage":
+      return {
+        _tag: "Message",
+        id,
+        text: content.text,
+        images: content.images,
+        state: content.notSent ? "notSent" : "saved",
+      };
+    case "ContinuationMessage":
+      return { _tag: "Continuation", id };
+    default:
+      return undefined;
+  }
+};
+
 /**
  * What the session view shows of a Session, in the order it happened, the messages still on their
  * way last. A Turn the Harness started by itself follows the Turn before it; a Session Item of a
@@ -448,18 +471,13 @@ export const shownSession = (
       item.content._tag === "UserMessage" &&
       item.turnId !== null &&
       (turnItems.has(item.turnId) || (turns.get(item.turnId)?.harnessStarted ?? null) !== null);
-    if (item.content._tag === "UserMessage" && !sentInto) {
-      messagesAndTurnsInOrder.push({
-        _tag: "Message",
-        id: item.id,
-        text: item.content.text,
-        images: item.content.images,
-        state: item.content.notSent ? "notSent" : "saved",
-      });
+    const opener = sentInto ? undefined : openerOf(item);
+    if (opener !== undefined) {
+      messagesAndTurnsInOrder.push(opener);
     }
     if (item.turnId !== null) {
       startTurn(item.turnId);
-      if (item.content._tag !== "UserMessage" || sentInto) {
+      if (opener === undefined) {
         turnItems.get(item.turnId)?.push(item);
       }
     }

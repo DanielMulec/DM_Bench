@@ -75,8 +75,8 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
 
 /**
  * What stands still in the Host's process, such as `theNextMessage` behind a stream that takes none, or
- * the process itself before it hands a message to a second stream. A stream that ends takes an hour,
- * `theTitles`, calls and names handed to a stream, get no answer, and no wait on `theClock` is ever over.
+ * the process itself before it hands a message to a second stream. `theTitles`, calls and names handed to
+ * a stream, get no answer, no wait on `theClock` is ever over, and `theContinuation` works on.
  */
 export const StandsStill = Schema.Literals([
   "theStreamAsked",
@@ -86,6 +86,8 @@ export const StandsStill = Schema.Literals([
   "theStreamAsItEnds",
   "theClock",
   "nothingAndNamesAreRefused",
+  "theContinuation",
+  "whatComesBeforeAStream",
 ]);
 export type StandsStill = typeof StandsStill.Type;
 
@@ -266,7 +268,9 @@ export const runKillableHost = (
         onNone: () => refuseToStart,
         onSome: ({ folder, still }) => {
           const host = runHostOn(folder, moduleWhere(still, folder));
-          return still === "theClock" ? onAClockThatStands(host) : host;
+          return still === "theClock" || still === "whatComesBeforeAStream"
+            ? onAClockThatStands(host)
+            : host;
         },
       },
     ).pipe(Effect.provideService(Logger.LogToStderr, true)),

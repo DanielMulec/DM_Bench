@@ -2,9 +2,11 @@ import { Console, Duration, Effect } from "effect";
 import { writeSync } from "node:fs";
 
 import type { HostModule } from "../host.ts";
+import { goingOn } from "./continuations.ts";
 import { runKillableHost, tellTheTest } from "./host-process.ts";
 import type { StandsStill } from "./host-process.ts";
-import { warmAdapterFixture } from "./warm-streams.ts";
+import { adapterWith } from "./queues.ts";
+import { warmAdapterFixture, worksOn } from "./warm-streams.ts";
 
 const stopTheProcessWhereItIs = Effect.sync(() => {
   writeSync(process.stdout.fd, `${tellTheTest({ _tag: "ReplacementWaits" })}\n`);
@@ -39,6 +41,10 @@ const moduleWhere = (still: StandsStill): HostModule => {
       ).module;
     case "theClock":
       return warmAdapterFixture().module;
+    case "theContinuation":
+      return goingOn(warmAdapterFixture(), worksOn).module;
+    case "whatComesBeforeAStream":
+      return adapterWith(warmAdapterFixture(), { recordTrust: () => Effect.never }).module;
     case "theTitles":
       return warmAdapterFixture(undefined, undefined, {
         makeTitle: () =>

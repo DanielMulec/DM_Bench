@@ -13,7 +13,7 @@ import {
 import type { Fiber } from "effect";
 
 import { Database } from "./database/database.ts";
-import type { OwedPiece, OwedWorkKind } from "./owed-work/kinds.ts";
+import type { OwedPiece, OwedWorkKind, SavedPiece } from "./owed-work/kinds.ts";
 import type { SessionId } from "./shapes.ts";
 
 const triesInAll = 5;
@@ -61,6 +61,8 @@ export class OwedWork extends Context.Service<
     readonly oweAnew: (sessionId: SessionId, piece: OwedPiece) => Effect.Effect<void>;
     /** As `owe`, unless the Session's list holds the same piece. */
     readonly oweOnce: (sessionId: SessionId, piece: OwedPiece) => Effect.Effect<void>;
+    /** Takes the Session's pieces of a kind off the list, inside a transaction, before it is taken up. */
+    readonly drop: (sessionId: SessionId, kind: string) => Effect.Effect<void>;
     /** Whether the piece is the oldest of its kind that the Session's list holds. */
     readonly isNext: (sessionId: SessionId, piece: OwedPiece) => Effect.Effect<boolean>;
     /** Keeps how far a piece has come: each try from now on is handed `by`, also after a restart. */
@@ -134,17 +136,20 @@ export class OwedWork extends Context.Service<
               VALUES (${sessionId}, ${kind}, ${saved})`.pipe(Effect.asVoid, Effect.orDie);
 
         const oweAnew = (sessionId: SessionId, piece: OwedPiece) =>
-          Effect.andThen(
-            Effect.orDie(sql`DELETE FROM owed_work WHERE session_id = ${sessionId}
-                             AND kind = ${piece.kind} AND piece = ${piece.saved}`),
-            owe(sessionId, piece),
-          );
+          sql`DELETE FROM owed_work WHERE session_id = ${sessionId} AND kind = ${piece.kind}
+              AND piece = ${piece.saved}`.pipe(Effect.orDie, Effect.andThen(owe(sessionId, piece)));
 
         const oweOnce = (sessionId: SessionId, { kind, saved }: OwedPiece) =>
           sql`INSERT INTO owed_work (session_id, kind, piece)
               SELECT ${sessionId}, ${kind}, ${saved}
               WHERE NOT EXISTS (SELECT 1 FROM owed_work WHERE session_id = ${sessionId}
                 AND kind = ${kind} AND piece = ${saved})`.pipe(Effect.asVoid, Effect.orDie);
+
+        const drop = (sessionId: SessionId, kind: string) =>
+          sql`DELETE FROM owed_work WHERE session_id = ${sessionId} AND kind = ${kind}`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          );
 
         const replace = (sessionId: SessionId, { kind, saved }: OwedPiece, by: OwedPiece) =>
           sql`UPDATE owed_work SET piece = ${by.saved} WHERE session_id = ${sessionId}
@@ -219,7 +224,9 @@ export class OwedWork extends Context.Service<
             return yield* giveUpWhereListed(kind, sessionId, row, lastFailure);
           }
           const { piece, tries } = next;
-          const tried = yield* Effect.exit(Effect.suspend(() => kind.carryOut(sessionId, piece)));
+          const tried = yield* Effect.exit(
+            Effect.suspend(() => kind.carryOut(sessionId, piece, tries >= triesOf(kind))),
+          );
           return Exit.isSuccess(tried)
             ? tried.value
             : yield* afterAFailedTry(kind, sessionId, row, { tries, cause: tried.cause });
@@ -420,6 +427,14 @@ export class OwedWork extends Context.Service<
             Effect.forEach(lostKinds(), (kind) => cancel(sessionId, kind), { discard: true }),
           );
 
+        const tellWhatIsDue = Effect.fnUntraced(function* ({ beforeTakeUp, name }: OwedWorkKind) {
+          const now = yield* Clock.currentTimeMillis;
+          const due = yield* sql<SavedPiece>`
+            SELECT session_id AS "sessionId", piece AS saved FROM owed_work
+            WHERE kind = ${name} AND COALESCE(available_at, 0) <= ${now} ORDER BY id`;
+          yield* beforeTakeUp?.(due) ?? Effect.void;
+        });
+
         const takeUp = Effect.gen(function* () {
           const listed = yield* sql`SELECT name FROM sqlite_schema
                                     WHERE type = 'table' AND name = 'owed_work'`;
@@ -428,6 +443,9 @@ export class OwedWork extends Context.Service<
           }
           const left = yield* sql<{ readonly session_id: SessionId }>`
             SELECT DISTINCT session_id FROM owed_work`;
+          if (left.length > 0) {
+            yield* Effect.forEach(kinds.values(), tellWhatIsDue, { discard: true });
+          }
           yield* Effect.forEach(left, ({ session_id }) => wake(session_id), { discard: true });
         }).pipe(Effect.orDie);
 
@@ -436,6 +454,7 @@ export class OwedWork extends Context.Service<
           owe,
           oweAnew,
           oweOnce,
+          drop,
           replace,
           onceNoneOf,
           isNext,

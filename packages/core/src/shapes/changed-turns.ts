@@ -21,6 +21,12 @@ export class OpenedByHarness extends Schema.TaggedClass<
   after: Schema.NullOr(BackgroundTaskKind),
 }) {}
 
+/** A Turn DM Bench started to have the Harness go on after a restart. */
+export class OpenedByContinuation extends Schema.TaggedClass<
+  OpenedByContinuation,
+  { readonly brand: unique symbol }
+>()("OpenedByContinuation", {}) {}
+
 /** A Turn whose list of changes names at least one file. */
 export class ChangedTurn extends Schema.Class<ChangedTurn, { readonly brand: unique symbol }>(
   "ChangedTurn",
@@ -28,7 +34,7 @@ export class ChangedTurn extends Schema.Class<ChangedTurn, { readonly brand: uni
   id: TurnId,
   /** Its number in the Session, counted from 1 over every Turn in the order they started. */
   number: Schema.Int,
-  opening: Schema.Union([OpenedByMessage, OpenedByHarness]),
+  opening: Schema.Union([OpenedByMessage, OpenedByHarness, OpenedByContinuation]),
   fileCount: Schema.Int,
   added: Schema.Int,
   removed: Schema.Int,

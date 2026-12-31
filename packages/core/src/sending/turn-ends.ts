@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 
 import type { HarnessReport } from "../harness-contract.ts";
 import { takeBackNotTaken } from "./handing.ts";
@@ -16,13 +16,14 @@ export const stoppedBeforeTheHarness: TurnEnded = {
 };
 
 // Neither app restarts a stream that goes on because the Harness dropped a message, and a new stream
-// would meet a stop reason again, such as a Harness that is missing (#101).
+// would meet a stop reason again, such as a Harness that is missing (#101). Each try of a continuation
+// takes a new stream (#108).
 const newStreamTakesTheTurn = (stream: StreamState, end: TurnEnded): boolean => {
   const { first, started, stopping } = stream.turn;
   return (
     end.stopReason === null &&
-    stream.endsUnread &&
     first !== null &&
+    (stream.endsUnread || first.outcome !== null) &&
     !first.moved &&
     !stopping &&
     started.reportedNeverRead(first.owed.message.id)
@@ -52,6 +53,9 @@ export const takingTurnEnds =
           return Effect.succeed(false);
         }
         stream.draining = true;
+        if (!stream.endsUnread) {
+          Deferred.doneUnsafe(stream.endNow, Effect.void);
+        }
         return Effect.as(takeBack, true);
       });
       const taken = turn.started.take(end);

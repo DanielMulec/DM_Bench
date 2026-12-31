@@ -74,6 +74,7 @@ const removeOnceStopped = (
         yield* state.records.remove(sessionId, owes);
         yield* state.settings.gone(sessionId);
         yield* state.owedWork.endRemoved(sessionId);
+        yield* state.startPlaces.expectNoMore(sessionId);
         state.owedMessages.delete(sessionId);
         state.secondSnapshots.delete(sessionId);
         yield* state.owedWork.wake(sessionId);

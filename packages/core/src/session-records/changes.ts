@@ -55,6 +55,8 @@ export interface TurnWrite {
   readonly harnessStarted: HarnessStarted | null;
   /** The Permission Mode it runs in, as last known; null while it is not known. */
   readonly permissionMode: PermissionMode | null;
+  /** The cut Turn it goes on with, where DM Bench's own message started it. */
+  readonly continues?: TurnId;
 }
 
 /** A Harness Conversation of a Session, by DM Bench's own id for it. */

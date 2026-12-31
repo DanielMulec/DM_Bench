@@ -1015,11 +1015,11 @@ const kindNoting = (name: string, atHostStart: OwedWorkKind["atHostStart"], done
 /** The kind, whose pieces that say "throw" throw as they are begun, before there is an effect. */
 const throwing = (kind: ReturnType<typeof kindNoting>): ReturnType<typeof kindNoting> => ({
   ...kind,
-  carryOut: (sessionId, saved) => {
+  carryOut: (sessionId, saved, isLastTry) => {
     if (saved.includes("throw")) {
       throw new Error("This piece throws.");
     }
-    return kind.carryOut(sessionId, saved);
+    return kind.carryOut(sessionId, saved, isLastTry);
   },
 });
 

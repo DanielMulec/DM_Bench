@@ -24,6 +24,7 @@ import { Projects } from "./projects.ts";
 import { Receipts } from "./receipts.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
+import { oweContinuationOf } from "./sending/continuation-pieces.ts";
 import { oweSecondSnapshotsOf } from "./sending/second-snapshots.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
@@ -268,7 +269,10 @@ export const startHost = Effect.fn("startHost")(function* (
 
   yield* Effect.gen(function* () {
     const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
-    yield* records.closeLeftOpen(oweSecondSnapshotsOf(owedWork));
+    yield* records.closeLeftOpen({
+      secondSnapshots: oweSecondSnapshotsOf(owedWork),
+      continuation: oweContinuationOf(owedWork),
+    });
     yield* owedWork.takeUp;
   }).pipe(Effect.provideContext(services));
   const removeOldUnnamed = Effect.flatMap(StoredImages, (images) => images.removeOldUnnamed).pipe(

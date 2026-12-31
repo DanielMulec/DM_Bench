@@ -12,6 +12,7 @@ import {
   Stream,
 } from "effect";
 import type { Result } from "effect";
+import { cpus } from "node:os";
 
 import { BenchSettingsStore } from "./bench-settings.ts";
 import { HarnessSlot } from "./harness-slot.ts";
@@ -48,6 +49,7 @@ import type {
   SessionItemRequest,
   SessionRequest,
 } from "./sending/client-requests.ts";
+import { continuingTurns } from "./sending/continuing.ts";
 import { deleteSession, removingLeftovers } from "./sending/deleting.ts";
 import { handingOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
@@ -62,6 +64,7 @@ import { editQueued, moveQueued, removeQueued, resumeQueue } from "./sending/que
 import { inStepsUnderItsId, makeSendLane } from "./sending/send-lane.ts";
 import { sendQueuedNow } from "./sending/send-now.ts";
 import type { SendNow } from "./sending/send-now.ts";
+import { makeStartPlaces } from "./sending/start-places.ts";
 import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { mayFreeTheNext, takeNextQueued } from "./sending/queue.ts";
 import { turnRuns } from "./sending/stream-state.ts";
@@ -72,6 +75,9 @@ import { refuse } from "./sending/refusals.ts";
 import { renameSession, tellSeen } from "./sending/row-changes.ts";
 import { takeSettings } from "./sending/settings-change.ts";
 import type { SendingState } from "./sending/state.ts";
+
+// Orca bounds what its restart starts at once in the same way (#108).
+const continuationsStartingAtOnce = Math.max(1, Math.min(6, cpus().length));
 
 const clientMadeId = Schema.decodeUnknownOption(ClientRequestId);
 
@@ -172,6 +178,7 @@ export class Sending extends Context.Service<
         receipts,
         records,
         settings,
+        benchSettings,
         snapshots,
         images,
         owedWork,
@@ -187,6 +194,7 @@ export class Sending extends Context.Service<
         titleCalls: new Map(),
         secondSnapshots: new Map(),
         deletions: new Map(),
+        startPlaces: makeStartPlaces(continuationsStartingAtOnce),
         hostStops: false,
       };
       const { streams } = state;
@@ -201,6 +209,7 @@ export class Sending extends Context.Service<
         takingSecondSnapshots(state),
         lookingForSecondSnapshots(state),
         removingLeftovers(state),
+        continuingTurns(state),
       ];
       yield* Effect.forEach(kinds, owedWork.add, { discard: true });
       yield* FiberSet.run(

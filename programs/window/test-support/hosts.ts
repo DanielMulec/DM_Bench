@@ -13,7 +13,7 @@ import {
   stoppingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import type { UsersOwnCommand } from "@dm-bench/host-program/test-modules";
-import { Exit, ManagedRuntime, Redacted, Schema, Scope } from "effect";
+import { Effect, Exit, ManagedRuntime, Redacted, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -152,6 +152,21 @@ const stopHost = async (url: string): Promise<void> => {
   if (started !== undefined) {
     await stop(started);
   }
+};
+
+const stopHostMovingClock = async (url: string): Promise<void> => {
+  const started = running.get(url);
+  if (started !== undefined) {
+    await started.runtime.runPromise(
+      Effect.gen(function* () {
+        const stopping = yield* Effect.forkChild(Scope.close(started.scope, Exit.void));
+        while (stopping.pollUnsafe() === undefined) {
+          yield* TestClock.adjust("100 millis");
+        }
+      }),
+    );
+  }
+  await stopHost(url);
 };
 
 const endHosts = async (): Promise<void> => {
@@ -321,6 +336,8 @@ export const hostCommands = {
   startHost: (_context: unknown, options?: HostOptions) => startHost(options),
   advanceClock: (_context: unknown, url: string, millis: number) => advanceClock(url, millis),
   stopHost: (_context: unknown, url: string) => stopHost(url),
+  /** As `stopHost`, for a recording in which Claude Code answers the stop, which takes it time. */
+  stopHostMovingClock: (_context: unknown, url: string) => stopHostMovingClock(url),
   readByTheHarness: (_context: unknown, url: string, message: string) =>
     running.get(url)?.read.includes(JSON.stringify(message)) ?? false,
   endHosts: () => endHosts(),

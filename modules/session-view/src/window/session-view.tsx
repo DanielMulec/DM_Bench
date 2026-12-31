@@ -41,6 +41,7 @@ import { Bubble } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { MessageImageReader, MessageImages } from "./message-images.tsx";
 import { QueueDock } from "./queue-dock.tsx";
+import { ContinuedLine } from "./quiet-notices.tsx";
 import { RequestCard } from "./request-card.tsx";
 import { openedAt, SessionColumns } from "./session-columns.tsx";
 import { useSlashMenu } from "./slash-menu.tsx";
@@ -60,14 +61,22 @@ const Entry = ({
   readonly harness: MainViewProps["harness"];
   readonly actions: NoticeActions;
   readonly onShowChanges: (at: PanelOpening) => void;
-}) =>
-  entry._tag === "Message" ? (
-    <Bubble id={entry.id} state={entry.state} images={<MessageImages images={entry.images} />}>
-      {entry.text}
-    </Bubble>
-  ) : (
-    <TurnView shown={entry} harness={harness} actions={actions} onShowChanges={onShowChanges} />
-  );
+}) => {
+  switch (entry._tag) {
+    case "Message":
+      return (
+        <Bubble id={entry.id} state={entry.state} images={<MessageImages images={entry.images} />}>
+          {entry.text}
+        </Bubble>
+      );
+    case "Continuation":
+      return <ContinuedLine id={entry.id} />;
+    case "Turn":
+      return (
+        <TurnView shown={entry} harness={harness} actions={actions} onShowChanges={onShowChanges} />
+      );
+  }
+};
 
 /** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {

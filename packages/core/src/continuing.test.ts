@@ -1,0 +1,987 @@
+/**
+ * What the Host's start has a Harness go on with (#108): the Turns that its last run was cut in, by a
+ * clean stop or by a kill of its process, and what of DM Bench's own message is tried again.
+ */
+import { assert, describe, it } from "@effect/vitest";
+import { Clock, DateTime, Deferred, Effect, Option, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { cpus } from "node:os";
+import { join } from "node:path";
+
+import type { HostClient } from "./client/connection.ts";
+import type { HarnessAdapter, HarnessReport, TurnStart } from "./harness-contract.ts";
+import { ConversationGone, HarnessMissing, NotSignedIn, UsageLimit } from "./shapes.ts";
+import type { SessionId, SessionItemId, StopReason, WholeSession } from "./shapes.ts";
+import {
+  askedIn,
+  endsWithContinuations,
+  goingOn,
+  goOn,
+  goOnWithoutTheTasks,
+  isOwed,
+} from "./test-support/continuations.ts";
+import { inDatabase, knownOf } from "./test-support/client-requests.ts";
+import { killableHost } from "./test-support/host-process.ts";
+import { adapterWith, queue, textsIn, waitingIn } from "./test-support/queues.ts";
+import {
+  asksInItsTurn,
+  backgroundTask,
+  breaksUnread,
+  connect,
+  conversation,
+  dropped,
+  ended,
+  givenUpRequest,
+  hostOfItsOwn,
+  itsWords,
+  neverReadAnywhere,
+  newSession,
+  notRead,
+  send,
+  startsATask,
+  taken,
+  takenInSilence,
+  throwawayDataFolder,
+  untilDoneOnTheClock,
+  untilEnded,
+  untilSeen,
+  untilTurns,
+  untilWhole,
+  warmAdapterFixture,
+  wholeOf,
+  worksOn,
+} from "./test-support/warm-streams.ts";
+import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
+
+/** As `hostOfItsOwn`, at the time it is: Hosts in processes of their own ran before on the real clock. */
+const hostNow = (fixture: ReturnType<typeof adapterWith>, dataFolder: string) =>
+  TestClock.withLive(Clock.currentTimeMillis).pipe(
+    Effect.flatMap(TestClock.setTime),
+    Effect.andThen(hostOfItsOwn(fixture, dataFolder)),
+  );
+
+const isConfirmed = (dataFolder: string, id: SessionItemId) => () =>
+  knownOf(dataFolder, id) === "confirmed";
+
+/** Leaves a Turn running in a Session whose conversation the Turn before it began. */
+const leaveRunning = Effect.fnUntraced(function* (
+  client: HostClient,
+  dataFolder: string,
+  text = worksOn,
+) {
+  const sessionId = yield* newSession(client);
+  yield* send(client, sessionId, "Hello.");
+  yield* untilEnded(client, sessionId, 1);
+  const running = yield* send(client, sessionId, text);
+  if (text !== takenInSilence) {
+    yield* untilSeen(client, isConfirmed(dataFolder, running));
+  }
+  return sessionId;
+});
+
+const killedWhileATurnRuns = Effect.fnUntraced(function* (text = worksOn) {
+  const dataFolder = yield* throwawayDataFolder;
+  const { client, kill } = yield* killableHost(dataFolder, "theClock");
+  const sessionId = yield* leaveRunning(client, dataFolder, text);
+  yield* kill;
+  return { dataFolder, sessionId };
+});
+
+const quitWhileATurnRuns = Effect.fnUntraced(function* (
+  text = worksOn,
+  fixture: ReturnType<typeof adapterWith> = warmAdapterFixture(),
+) {
+  const dataFolder = yield* throwawayDataFolder;
+  const { client, stopHost } = yield* hostNow(fixture, dataFolder);
+  const sessionId = yield* leaveRunning(client, dataFolder, text);
+  yield* stopHost;
+  return { dataFolder, sessionId };
+});
+
+const changeSetting = (client: HostClient, on: boolean) =>
+  client.ChangeBenchSettings({ continueCutTurns: on });
+
+/** The Session a while after a start in which nothing goes on. */
+const leftAlone = Effect.fnUntraced(function* (dataFolder: string, sessionId: SessionId) {
+  const going = goingOn(warmAdapterFixture(), worksOn);
+  const { client } = yield* hostNow(going, dataFolder);
+  yield* TestClock.adjust("10 minutes");
+  const whole = yield* wholeOf(client, sessionId);
+  assert.isFalse(isOwed(dataFolder, sessionId));
+  return { asked: going.asked.length, ends: endsWithContinuations(whole) };
+});
+
+describe("a Turn that DM Bench's stop cut", { timeout: 60_000 }, () => {
+  for (const [how, cut] of [
+    ["a kill of the Host", killedWhileATurnRuns],
+    ["the Host's clean stop", quitWhileATurnRuns],
+  ] as const) {
+    it.effect(
+      `goes on once after ${how}, in a new Turn on a new stream that resumes the conversation at its end, handed DM Bench's message alone`,
+      () =>
+        Effect.gen(function* () {
+          const { dataFolder, sessionId } = yield* cut();
+          const fixture = warmAdapterFixture();
+          const going = goingOn(fixture, (start) => start.message.text);
+          const { client, stopHost } = yield* hostNow(going, dataFolder);
+          const whole = yield* untilEnded(client, sessionId, 3);
+          yield* TestClock.adjust("10 minutes");
+          yield* stopHost;
+          const again = goingOn(warmAdapterFixture(), worksOn);
+          const { client: later } = yield* hostNow(again, dataFolder);
+          yield* TestClock.adjust("10 minutes");
+          const afterwards = yield* wholeOf(later, sessionId);
+
+          assert.deepStrictEqual(
+            going.asked.map(({ message, resume }) => ({ text: message.text, resume })),
+            [{ text: goOn, resume: { conversationId: conversation, resumeAt: null } }],
+          );
+          assert.deepStrictEqual(
+            fixture.starts.map(({ message }) => message.text),
+            [goOn],
+          );
+          assert.deepStrictEqual(fixture.seen.startTurns, []);
+          assert.deepStrictEqual(endsWithContinuations(whole), [
+            "completed",
+            "hostStopped",
+            "goes on: completed",
+          ]);
+          assert.strictEqual(whole.turns[2]?.conversation.id, whole.turns[1]?.conversation.id);
+          assert.deepStrictEqual(textsIn(whole), ["Hello.", worksOn]);
+          assert.deepStrictEqual(again.asked, []);
+          assert.deepStrictEqual(afterwards.turns, whole.turns);
+          assert.isFalse(isOwed(dataFolder, sessionId));
+        }),
+    );
+  }
+
+  it.effect("goes on too where the Harness had begun it by itself", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const fixture = warmAdapterFixture();
+      const { client, stopHost } = yield* hostNow(fixture, dataFolder);
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      yield* Queue.offer(fixture.control, "startsATurn");
+      yield* untilTurns(client, sessionId, 2);
+      yield* stopHost;
+
+      const { client: back } = yield* hostNow(warmAdapterFixture(), dataFolder);
+      const whole = yield* untilEnded(back, sessionId, 3);
+
+      assert.isNotNull(whole.turns[1]?.harnessStarted);
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "goes on: completed",
+      ]);
+    }),
+  );
+});
+
+describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 }, () => {
+  it.effect(
+    "names the ended Background Tasks where some were cut with the Turn, at every try",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, kill } = yield* killableHost(dataFolder, "theClock");
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        yield* send(client, sessionId, startsATask);
+        yield* untilEnded(client, sessionId, 2);
+        const running = yield* send(client, sessionId, worksOn);
+        yield* untilSeen(client, isConfirmed(dataFolder, running));
+        yield* kill;
+
+        const going = goingOn(warmAdapterFixture(), breaksUnread);
+        const { client: back } = yield* hostNow(going, dataFolder);
+        yield* untilDoneOnTheClock(back, () => going.asked.length === 3);
+
+        assert.notStrictEqual(goOnWithoutTheTasks, goOn);
+        assert.deepStrictEqual(
+          going.asked.map(({ message }) => message.text),
+          [goOnWithoutTheTasks, goOnWithoutTheTasks, goOnWithoutTheTasks],
+        );
+      }),
+  );
+
+  it.effect("names those that the Harness gave up at the Host's clean stop", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture();
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, stopHost } = yield* hostNow(
+        givingUpAtTheStop(fixture, [backgroundTask("interrupted")]),
+        dataFolder,
+      );
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      yield* send(client, sessionId, startsATask);
+      yield* untilEnded(client, sessionId, 2);
+      const running = yield* send(client, sessionId, worksOn);
+      yield* untilSeen(client, isConfirmed(dataFolder, running));
+      yield* stopHost;
+
+      const going = goingOn(warmAdapterFixture(), worksOn);
+      const { client: back } = yield* hostNow(going, dataFolder);
+      yield* untilSeen(back, () => going.asked.length === 1);
+
+      assert.deepStrictEqual(
+        going.asked.map(({ message }) => message.text),
+        [goOnWithoutTheTasks],
+      );
+    }),
+  );
+
+  it.effect(
+    "is a Session Item that is not the user's: it makes no title, and its Turn has its Snapshots, its end, its changes and its mark",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* throwawayDataFolder;
+        const git = (...args: ReadonlyArray<string>) =>
+          execFileSync("git", ["-C", folder, ...args], { timeout: 10_000 });
+        git("init", "-q");
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, kill } = yield* killableHost(dataFolder, "theClock");
+        const project = yield* client.ProjectForFolder({ folder });
+        const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        const running = yield* send(client, sessionId, worksOn);
+        yield* untilSeen(client, isConfirmed(dataFolder, running));
+        yield* kill;
+        inDatabase(dataFolder, (db) => db.exec("UPDATE sessions SET title = NULL"));
+
+        const going = goingOn(warmAdapterFixture(), (start) => {
+          writeFileSync(join(folder, "made.txt"), "made\n");
+          return start.message.text;
+        });
+        const { client: back } = yield* hostNow(going, dataFolder);
+        const whole = yield* untilWhole(
+          back,
+          sessionId,
+          ({ turns }) => turns.length === 3 && turns[2]?.changes !== null,
+        );
+        const list = yield* Stream.runHead(back.OpenList());
+        const changed = yield* Stream.runHead(back.OpenChangedTurns({ sessionId }));
+
+        const goesOn = whole.turns[2];
+        const items = whole.items.filter(({ turnId }) => turnId === goesOn?.id);
+        assert.deepStrictEqual(
+          items.map(({ closing, content }) => [content._tag, closing]),
+          [
+            ["ContinuationMessage", "completed"],
+            ["AnswerText", "completed"],
+          ],
+        );
+        assert.deepStrictEqual(
+          [goesOn?.snapshots?.before._tag, goesOn?.snapshots?.after?._tag],
+          ["SnapshotTaken", "SnapshotTaken"],
+        );
+        assert.deepStrictEqual(
+          goesOn?.changes?.files.map(({ path }) => path),
+          ["made.txt"],
+        );
+        const row =
+          list._tag === "Some" && list.value._tag === "WholeList"
+            ? list.value.projects.flatMap(({ sessions }) => sessions)[0]
+            : undefined;
+        assert.deepStrictEqual(
+          [row?.title, row?.state, row?.turnEnd?.turn, row?.turnEnd?.reason],
+          [null, "idle", goesOn?.id, "completed"],
+        );
+        assert.deepStrictEqual(
+          changed._tag === "Some" ? changed.value.turns.map(({ opening }) => opening._tag) : [],
+          ["OpenedByContinuation"],
+        );
+      }),
+  );
+});
+
+/** The stand-in, whose Harness gives up what the reports say as the stop of its Turn is handed over. */
+const givingUpAtTheStop = (
+  fixture: WarmAdapterFixture,
+  givenUp: ReadonlyArray<HarnessReport>,
+): ReturnType<typeof adapterWith> => {
+  const { runTurn } = fixture.module.harnessAdapter();
+  return adapterWith(fixture, {
+    runTurn: (start, inputs) => {
+      const { reports, takesTurn } = runTurn(start, inputs);
+      return {
+        takesTurn,
+        reports: Stream.flatMap(reports, (report) =>
+          Stream.fromIterable(
+            report._tag === "TurnEnded" && report.reason === "interrupted"
+              ? [...givenUp, report]
+              : [report],
+          ),
+        ),
+      };
+    },
+  });
+};
+
+describe("a cut Turn does not go on", { timeout: 60_000 }, () => {
+  it.effect("where the user had asked to stop it", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture();
+      fixture.holdTheStop();
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, stopHost } = yield* hostNow(fixture, dataFolder);
+      const sessionId = yield* leaveRunning(client, dataFolder);
+      yield* client.StopTurn({ sessionId });
+      yield* stopHost;
+
+      assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
+        asked: 0,
+        ends: ["completed", "hostStopped"],
+      });
+    }),
+  );
+
+  it.effect("where a Harness Request of it was open at a kill of the Host", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns(asksInItsTurn);
+
+      assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
+        asked: 0,
+        ends: ["completed", "hostStopped"],
+      });
+    }),
+  );
+
+  it.effect("where the Harness gave its open request up at the Host's clean stop", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture();
+      const { dataFolder, sessionId } = yield* quitWhileATurnRuns(
+        asksInItsTurn,
+        givingUpAtTheStop(fixture, [givenUpRequest]),
+      );
+
+      assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
+        asked: 0,
+        ends: ["completed", "hostStopped"],
+      });
+    }),
+  );
+
+  it.effect("where it is not its Session's newest", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, kill } = yield* killableHost(dataFolder, "theClock");
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      yield* send(client, sessionId, "And again.");
+      yield* untilEnded(client, sessionId, 2);
+      yield* kill;
+      inDatabase(dataFolder, (db) =>
+        db.exec(`UPDATE turns SET end_reason = NULL, ended_at = NULL
+                 WHERE rowid = (SELECT MIN(rowid) FROM turns)`),
+      );
+
+      assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
+        asked: 0,
+        ends: ["hostStopped", "completed"],
+      });
+    }),
+  );
+
+  it.effect("where its first message was not confirmed", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, kill } = yield* killableHost(dataFolder, "theClock");
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      const inDoubt = yield* send(client, sessionId, takenInSilence);
+      yield* untilSeen(client, () => knownOf(dataFolder, inDoubt) === "possibly handed over");
+      yield* kill;
+
+      assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
+        asked: 0,
+        ends: ["completed", "hostStopped"],
+      });
+    }),
+  );
+
+  it.effect("while the setting is off, nor once it is on again after that start", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      inDatabase(dataFolder, (db) => db.exec("UPDATE bench_settings SET continue_cut_turns = 0"));
+      const whileOff = yield* leftAlone(dataFolder, sessionId);
+      const { client, stopHost } = yield* hostNow(warmAdapterFixture(), dataFolder);
+      yield* changeSetting(client, true);
+      yield* stopHost;
+
+      assert.deepStrictEqual(
+        [whileOff, yield* leftAlone(dataFolder, sessionId)],
+        [
+          { asked: 0, ends: ["completed", "hostStopped"] },
+          { asked: 0, ends: ["completed", "hostStopped"] },
+        ],
+      );
+    }),
+  );
+
+  it.effect("where the setting is switched off before it started", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const going = goingOn(warmAdapterFixture(), breaksUnread);
+      const { client } = yield* hostNow(going, dataFolder);
+      yield* untilDoneOnTheClock(client, () => going.asked.length === 5);
+      yield* untilEnded(client, sessionId, 3);
+      yield* changeSetting(client, false);
+      yield* TestClock.adjust("1 hour");
+      yield* wholeOf(client, sessionId);
+
+      assert.lengthOf(going.asked, 5);
+      assert.isFalse(isOwed(dataFolder, sessionId));
+    }),
+  );
+});
+
+/** A Host whose first try to go on no Harness read: its Turn waits for the next, on a clock that stands. */
+const betweenTwoTries = Effect.fnUntraced(function* (dataFolder: string, sessionId: SessionId) {
+  const going = goingOn(warmAdapterFixture(), breaksUnread);
+  const { client, stopHost } = yield* hostNow(going, dataFolder);
+  const isGoOnUnread = () =>
+    inDatabase(dataFolder, (db) =>
+      db
+        .prepare(
+          `SELECT 1 FROM session_items i JOIN message_hand_overs h ON h.item_id = i.id
+           WHERE i.kind = 'ContinuationMessage' AND h.handing_at IS NULL`,
+        )
+        .all(),
+    ).length === 1;
+  yield* untilSeen(client, isGoOnUnread);
+  const whole = yield* wholeOf(client, sessionId);
+  assert.deepStrictEqual(endsWithContinuations(whole).at(-1), "goes on: null");
+  return { asked: going.asked, client, stopHost };
+});
+
+/** The stand-in, which starts no stream until the gate is open: DM Bench's message waits unhanded. */
+const waitingAtAGate = () => {
+  const gate = Deferred.makeUnsafe<void>();
+  const fixture = warmAdapterFixture();
+  const going = goingOn(fixture, worksOn, { recordTrust: () => Deferred.await(gate) });
+  return { fixture, going, open: Deferred.succeed(gate, undefined) };
+};
+
+describe(
+  "a message of the user's before DM Bench's own was handed over",
+  { timeout: 60_000 },
+  () => {
+    it.effect("takes its place: it starts its Turn, and nothing of the other is shown", () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const { fixture, going, open } = waitingAtAGate();
+        const { client } = yield* hostNow(going, dataFolder);
+        yield* client.DescribeHost();
+        const before = yield* wholeOf(client, sessionId);
+        const owedBefore = isOwed(dataFolder, sessionId);
+        yield* send(client, sessionId, "Something else.");
+        const owedAfter = isOwed(dataFolder, sessionId);
+        yield* open;
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* TestClock.adjust("10 minutes");
+        const later = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(endsWithContinuations(before), ["completed", "hostStopped"]);
+        assert.deepStrictEqual([owedBefore, owedAfter], [true, false]);
+        assert.deepStrictEqual(going.asked, []);
+        assert.deepStrictEqual(
+          fixture.starts.map(({ message }) => message.text),
+          ["Something else."],
+        );
+        assert.deepStrictEqual(endsWithContinuations(whole), [
+          "completed",
+          "hostStopped",
+          "completed",
+        ]);
+        assert.deepStrictEqual(textsIn(whole), ["Hello.", worksOn, "Something else."]);
+        assert.deepStrictEqual(later.turns, whole.turns);
+      }),
+    );
+
+    it.effect("takes its place between two of its tries, whose Turn then ends", () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+        yield* send(client, sessionId, "Something else.");
+        const whole = yield* untilEnded(client, sessionId, 4);
+        yield* TestClock.adjust("10 minutes");
+        yield* wholeOf(client, sessionId);
+
+        assert.lengthOf(asked, 1);
+        assert.deepStrictEqual(endsWithContinuations(whole), [
+          "completed",
+          "hostStopped",
+          "goes on: interrupted",
+          "completed",
+        ]);
+        assert.isFalse(isOwed(dataFolder, sessionId));
+      }),
+    );
+
+    it.effect(
+      "is not needed to end it for good between two of its tries: the user's Stop does",
+      () =>
+        Effect.gen(function* () {
+          const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+          const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+          yield* client.StopTurn({ sessionId });
+          const whole = yield* untilEnded(client, sessionId, 3);
+          yield* TestClock.adjust("10 minutes");
+          const later = yield* wholeOf(client, sessionId);
+
+          assert.lengthOf(asked, 1);
+          assert.deepStrictEqual(endsWithContinuations(whole), [
+            "completed",
+            "hostStopped",
+            "goes on: interrupted",
+          ]);
+          assert.deepStrictEqual(later.turns, whole.turns);
+          assert.isFalse(isOwed(dataFolder, sessionId));
+        }),
+    );
+
+    it.effect("drops it for good, also where a crash returns the user's message to the queue", () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const { client, kill } = yield* killableHost(dataFolder, "whatComesBeforeAStream");
+        assert.isTrue(isOwed(dataFolder, sessionId));
+        const sent = yield* send(client, sessionId, "Something else.");
+        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
+        yield* kill;
+
+        const alone = yield* leftAlone(dataFolder, sessionId);
+        const { client: back } = yield* hostNow(warmAdapterFixture(), dataFolder);
+
+        assert.deepStrictEqual(alone, { asked: 0, ends: ["completed", "hostStopped"] });
+        assert.deepStrictEqual(waitingIn(yield* wholeOf(back, sessionId)), {
+          held: true,
+          texts: ["Something else."],
+        });
+      }),
+    );
+
+    it.effect("goes into the Turn once DM Bench's own was handed over", () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostNow(goingOn(fixture, worksOn), dataFolder);
+        yield* untilTurns(client, sessionId, 3);
+        yield* send(client, sessionId, "And this.");
+        const whole = yield* untilEnded(client, sessionId, 3);
+
+        assert.deepStrictEqual(fixture.seen.sentInto, ["And this."]);
+        assert.deepStrictEqual(endsWithContinuations(whole), [
+          "completed",
+          "hostStopped",
+          "goes on: completed",
+        ]);
+      }),
+    );
+  },
+);
+
+describe("a continuation that is cut again", { timeout: 120_000 }, () => {
+  const cutAgain = Effect.fnUntraced(function* (
+    dataFolder: string,
+    sessionId: SessionId,
+    turns: number,
+    how: "kill" | "quit",
+  ) {
+    const confirmed = (whole: WholeSession) =>
+      whole.turns.length === turns &&
+      whole.items.some(
+        ({ closing, content, turnId }) =>
+          content._tag === "ContinuationMessage" &&
+          closing === "completed" &&
+          turnId === whole.turns.at(-1)?.id,
+      );
+    if (how === "kill") {
+      const { client, kill } = yield* killableHost(dataFolder, "theContinuation");
+      yield* untilWhole(client, sessionId, confirmed);
+      yield* kill;
+    } else {
+      const going = goingOn(warmAdapterFixture(), worksOn);
+      const { client, stopHost } = yield* hostNow(going, dataFolder);
+      yield* untilWhole(client, sessionId, confirmed);
+      yield* stopHost;
+    }
+  });
+
+  it.effect(
+    "by crashes goes on three times in a row and not a fourth, until a message of the user's",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        for (const turns of [3, 4, 5]) {
+          yield* cutAgain(dataFolder, sessionId, turns, "kill");
+        }
+        const alone = yield* leftAlone(dataFolder, sessionId);
+        const { client, stopHost } = yield* hostNow(warmAdapterFixture(), dataFolder);
+        const next = yield* send(client, sessionId, worksOn);
+        yield* untilSeen(client, isConfirmed(dataFolder, next));
+        yield* stopHost;
+        yield* cutAgain(dataFolder, sessionId, 7, "kill");
+        yield* cutAgain(dataFolder, sessionId, 8, "kill");
+
+        assert.deepStrictEqual(alone, {
+          asked: 0,
+          ends: [
+            "completed",
+            "hostStopped",
+            "goes on: hostStopped",
+            "goes on: hostStopped",
+            "goes on: hostStopped",
+          ],
+        });
+      }),
+  );
+
+  it.effect("by a clean stop between crashes is not counted", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const cuts = ["kill", "quit", "kill", "quit", "kill"] as const;
+      for (const [at, how] of cuts.entries()) {
+        yield* cutAgain(dataFolder, sessionId, at + 3, how);
+      }
+
+      const { asked, ends } = yield* leftAlone(dataFolder, sessionId);
+
+      assert.strictEqual(asked, 0);
+      assert.lengthOf(ends, 7);
+    }),
+  );
+
+  it.effect("is counted anew once one of them completed", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      yield* cutAgain(dataFolder, sessionId, 3, "kill");
+      yield* cutAgain(dataFolder, sessionId, 4, "kill");
+      const { client, stopHost } = yield* hostNow(warmAdapterFixture(), dataFolder);
+      yield* untilEnded(client, sessionId, 5);
+      const next = yield* send(client, sessionId, worksOn);
+      yield* untilSeen(client, isConfirmed(dataFolder, next));
+      yield* stopHost;
+      for (const turns of [7, 8, 9]) {
+        yield* cutAgain(dataFolder, sessionId, turns, "kill");
+      }
+
+      const { asked, ends } = yield* leftAlone(dataFolder, sessionId);
+
+      assert.strictEqual(asked, 0);
+      assert.lengthOf(ends, 9);
+    }),
+  );
+});
+
+const failedFor =
+  (stopReason: StopReason) =>
+  (start: TurnStart): ReadonlyArray<HarnessReport> => [
+    notRead(start.message.id, true),
+    { _tag: "TurnEnded", reason: "failed", message: null, stopReason, usage: null },
+  ];
+
+describe("a continuation whose start fails", { timeout: 60_000 }, () => {
+  for (const [how, as] of [
+    ["ends its stream", breaksUnread],
+    ["ends its stream and tells no end", neverReadAnywhere],
+    ["drops the message and goes on", dropped],
+  ] as const) {
+    it.effect(
+      `is tried five times, then after 60 s and after 180 s, and no more, where the Harness ${how}`,
+      () =>
+        Effect.gen(function* () {
+          const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+          const going = goingOn(warmAdapterFixture(), as);
+          const { client } = yield* hostNow(going, dataFolder);
+          const triesAfter = Effect.fnUntraced(function* (time: `${number} seconds`) {
+            yield* TestClock.adjust(time);
+            yield* wholeOf(client, sessionId);
+            yield* client.DescribeHost();
+            return going.asked.length;
+          });
+          yield* untilDoneOnTheClock(client, () => going.asked.length === 5);
+          const atFirst = yield* untilEnded(client, sessionId, 3);
+          const tries = [yield* triesAfter("59 seconds")];
+          yield* untilDoneOnTheClock(client, () => going.asked.length === 6);
+          yield* untilEnded(client, sessionId, 4);
+          tries.push(yield* triesAfter("179 seconds"));
+          yield* untilDoneOnTheClock(client, () => going.asked.length === 7);
+          const whole = yield* untilEnded(client, sessionId, 5);
+          tries.push(yield* triesAfter("3600 seconds"));
+
+          assert.deepStrictEqual(tries, [5, 6, 7]);
+          assert.deepStrictEqual(askedIn(atFirst), [goOn]);
+          assert.deepStrictEqual(endsWithContinuations(whole), [
+            "completed",
+            "hostStopped",
+            "goes on: failed",
+            "goes on: failed",
+            "goes on: failed",
+          ]);
+          assert.deepStrictEqual(
+            whole.turns.slice(2).map(({ end }) => end?.message),
+            Array.from({ length: 3 }, () => (as === neverReadAnywhere ? null : itsWords)),
+          );
+          assert.isFalse(isOwed(dataFolder, sessionId));
+        }),
+    );
+  }
+
+  it.effect("keeps its tries and its wait over a restart", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const before = goingOn(warmAdapterFixture(), breaksUnread);
+      const { client, stopHost } = yield* hostNow(before, dataFolder);
+      yield* untilDoneOnTheClock(client, () => before.asked.length === 5);
+      yield* untilEnded(client, sessionId, 3);
+      yield* TestClock.adjust("20 seconds");
+      yield* stopHost;
+
+      const after = goingOn(warmAdapterFixture(), worksOn);
+      const { client: back } = yield* hostNow(after, dataFolder);
+      yield* TestClock.adjust("30 seconds");
+      yield* wholeOf(back, sessionId);
+      const early = after.asked.length;
+      yield* untilDoneOnTheClock(back, () => after.asked.length === 1);
+      yield* untilTurns(back, sessionId, 4);
+
+      assert.strictEqual(early, 0);
+    }),
+  );
+
+  it.effect(
+    "goes on in a new Turn where the Host stops between two tries, and shows no other",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const { stopHost } = yield* betweenTwoTries(dataFolder, sessionId);
+        yield* stopHost;
+
+        const { client: back } = yield* hostNow(warmAdapterFixture(), dataFolder);
+        yield* untilDoneOnTheClock(back, () => !isOwed(dataFolder, sessionId));
+        const whole = yield* untilEnded(back, sessionId, 3);
+
+        assert.deepStrictEqual(askedIn(whole), [goOn]);
+        assert.deepStrictEqual(endsWithContinuations(whole), [
+          "completed",
+          "hostStopped",
+          "goes on: completed",
+        ]);
+        assert.deepStrictEqual(waitingIn(whole), { held: false, texts: [] });
+      }),
+  );
+
+  it.effect("goes on with the Turn that failed at first, once the Harness reads the message", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const going: ReturnType<typeof goingOn> = goingOn(warmAdapterFixture(), ({ message }) =>
+        going.asked.length < 3 ? breaksUnread : message.text,
+      );
+      const { client } = yield* hostNow(going, dataFolder);
+      yield* untilDoneOnTheClock(client, () => going.asked.length === 3);
+      const whole = yield* untilEnded(client, sessionId, 3);
+      yield* TestClock.adjust("1 hour");
+      yield* wholeOf(client, sessionId);
+
+      assert.lengthOf(going.asked, 3);
+      assert.deepStrictEqual(askedIn(whole), [goOn]);
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "goes on: completed",
+      ]);
+    }),
+  );
+
+  for (const stopReason of [
+    new UsageLimit({ resetsAt: DateTime.makeUnsafe(1_800_000_000_000) }),
+    new NotSignedIn(),
+    new HarnessMissing(),
+    new ConversationGone(),
+  ]) {
+    it.effect(`is not tried again for ${stopReason._tag}`, () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const going = goingOn(warmAdapterFixture(), failedFor(stopReason));
+        const { client } = yield* hostNow(going, dataFolder);
+        yield* untilEnded(client, sessionId, 3);
+        yield* TestClock.adjust("1 hour");
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.lengthOf(going.asked, 1);
+        assert.deepStrictEqual(whole.turns[2]?.end?.stopReason, stopReason);
+        assert.isFalse(isOwed(dataFolder, sessionId));
+      }),
+    );
+  }
+
+  it.effect("is never handed over again where the Host stops before the Harness read it", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { client, stopHost } = yield* hostNow(
+        goingOn(warmAdapterFixture(), takenInSilence),
+        dataFolder,
+      );
+      yield* untilTurns(client, sessionId, 3);
+      yield* stopHost;
+
+      assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
+        asked: 0,
+        ends: ["completed", "hostStopped", "goes on: hostStopped"],
+      });
+    }),
+  );
+
+  for (const [how, reports] of [
+    ["fails once it was read", ({ id }: TurnStart["message"]) => [taken(id), ended("failed")]],
+    ["fails with no word of the message", () => [ended("failed")]],
+    ["ends its stream with no word at all", () => []],
+  ] as const) {
+    it.effect(`is never handed over again where the Harness ${how}`, () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+        const going = goingOn(warmAdapterFixture(), ({ message }) => reports(message));
+        const { client, stopHost } = yield* hostNow(going, dataFolder);
+        const whole = yield* untilEnded(client, sessionId, 3);
+        yield* TestClock.adjust("1 hour");
+        yield* wholeOf(client, sessionId);
+        yield* stopHost;
+
+        assert.lengthOf(going.asked, 1);
+        assert.strictEqual(whole.turns[2]?.end?.reason, "failed");
+        assert.strictEqual((yield* leftAlone(dataFolder, sessionId)).asked, 0);
+      }),
+    );
+  }
+});
+
+describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
+  it.effect(
+    "start six at once at most, the one cut first at first, and another once one was handed over or failed",
+    () =>
+      Effect.gen(function* () {
+        const atOnce = Math.min(6, cpus().length);
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, kill } = yield* killableHost(dataFolder, "theClock");
+        const sessions = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+          leaveRunning(client, dataFolder),
+        );
+        yield* kill;
+        // Cut in another order than they were started and are listed in.
+        const cutInOrder = [...sessions.slice(3), ...sessions.slice(0, 3)];
+        inDatabase(dataFolder, (db) => {
+          for (const [at, id] of cutInOrder.entries()) {
+            db.prepare("UPDATE sessions SET changed_at = ? WHERE id = ?").run(
+              4_000_000_000_000 + at,
+              id,
+            );
+          }
+        });
+        const outcomes = new Map<number, Deferred.Deferred<"read" | "failed">>();
+        const asked = new Array<string>();
+        const fixture = warmAdapterFixture();
+        const { runTurn } = fixture.module.harnessAdapter();
+        const module: Partial<HarnessAdapter> = {
+          runTurn: (start, inputs) => {
+            const outcome = Deferred.makeUnsafe<"read" | "failed">();
+            outcomes.set(asked.length, outcome);
+            asked.push(start.message.id);
+            const reports = Stream.unwrap(
+              Effect.map(Deferred.await(outcome), (how) =>
+                how === "read"
+                  ? runTurn({ ...start, message: { ...start.message, text: worksOn } }, inputs)
+                      .reports
+                  : Stream.fromIterable(failedFor(new NotSignedIn())(start)),
+              ),
+            );
+            return { reports, takesTurn: () => Effect.succeed(false) };
+          },
+        };
+        const { client: back } = yield* hostNow(adapterWith(fixture, module), dataFolder);
+        const sessionOf = (message: string | undefined) =>
+          inDatabase(dataFolder, (db) =>
+            db.prepare("SELECT session_id FROM session_items WHERE id = ?").get(message ?? ""),
+          )?.["session_id"];
+        const settle = (at: number, how: "read" | "failed") =>
+          Deferred.succeed(outcomes.get(at) ?? assert.fail("It did not start."), how);
+        yield* untilSeen(back, () => asked.length === atOnce);
+        yield* TestClock.adjust("1 minute");
+        yield* back.DescribeHost();
+        const first = asked.map(sessionOf);
+        yield* settle(0, "read");
+        yield* untilSeen(back, () => asked.length === atOnce + 1);
+        yield* TestClock.adjust("1 minute");
+        yield* back.DescribeHost();
+        const afterOne = asked.length;
+        yield* settle(1, "failed");
+        yield* untilSeen(back, () => asked.length === Math.min(8, atOnce + 2));
+
+        assert.sameMembers(first, cutInOrder.slice(0, atOnce));
+        assert.strictEqual(afterOne, atOnce + 1);
+        assert.deepStrictEqual(
+          asked.slice(atOnce).map(sessionOf),
+          cutInOrder.slice(atOnce, atOnce + 2),
+        );
+      }),
+  );
+});
+
+describe("a held queue", { timeout: 60_000 }, () => {
+  it.effect("stays held as the Turn before it goes on and completes", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, kill } = yield* killableHost(dataFolder, "theClock");
+      const sessionId = yield* leaveRunning(client, dataFolder);
+      yield* queue(client, sessionId, "Queued.");
+      yield* kill;
+
+      const fixture = warmAdapterFixture();
+      const { client: back } = yield* hostNow(fixture, dataFolder);
+      const whole = yield* untilEnded(back, sessionId, 3);
+      yield* TestClock.adjust("10 minutes");
+      const later = yield* wholeOf(back, sessionId);
+
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "goes on: completed",
+      ]);
+      assert.deepStrictEqual(waitingIn(later), { held: true, texts: ["Queued."] });
+      assert.deepStrictEqual(fixture.seen.startTurns, []);
+    }),
+  );
+});
+
+describe("the setting for going on with cut Turns", () => {
+  it.effect("is on at first, is told to every Client and outlasts the Host", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client, host, stopHost } = yield* hostNow(warmAdapterFixture(), dataFolder);
+      const other = yield* connect(host);
+      const told = yield* Queue.unbounded<boolean>();
+      yield* other.OpenBenchSettings().pipe(
+        Stream.runForEach(({ continueCutTurns }) => Queue.offer(told, continueCutTurns)),
+        Effect.forkScoped,
+      );
+      const atFirst = yield* Queue.take(told);
+      yield* changeSetting(client, false);
+      const changed = yield* Queue.take(told);
+      yield* stopHost;
+      const { client: later } = yield* hostNow(warmAdapterFixture(), dataFolder);
+      const kept = yield* Effect.map(Stream.runHead(later.OpenBenchSettings()), Option.getOrThrow);
+
+      assert.deepStrictEqual([atFirst, changed, kept.continueCutTurns], [true, false, false]);
+    }),
+  );
+});

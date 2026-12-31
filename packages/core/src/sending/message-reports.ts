@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import type { HarnessReport } from "../harness-contract.ts";
+import { tellOutcome } from "./stream-state.ts";
 import type { StreamState, StreamTurn } from "./stream-state.ts";
 
 export type MessageReport = Extract<
@@ -36,7 +37,16 @@ export const takingMessageReports =
         turn.overtook = false;
       }
       if (report._tag === "MessageTaken") {
-        return Effect.andThen(turn.started.take(report), whileTaking(stamp));
+        return turn.started.take(report).pipe(
+          Effect.andThen(whileTaking(stamp)),
+          Effect.andThen(
+            Effect.sync(() => {
+              if (report.id === turn.first?.owed.message.id) {
+                tellOutcome(turn, "over");
+              }
+            }),
+          ),
+        );
       }
       stream.endsUnread ||= report.streamEnds;
       const noted = Effect.suspend(() =>

@@ -12,6 +12,9 @@ const turnLabel = (turn: ChangedTurn, harness: HarnessDescription | null): strin
       ? text("session.changes.turnNumber", { number })
       : text("session.changes.turnBegins", { number, begins: opening.begins });
   }
+  if (opening._tag === "OpenedByContinuation") {
+    return text("session.changes.continued", { number });
+  }
   if (opening.after !== null) {
     return text(afterText(opening.after), { number });
   }

@@ -55,6 +55,9 @@ const english = {
     "What Enter does with your message while a Turn runs; ⌘Enter does the other. Sent into the Turn, the Harness takes it up as it works. Queued, it waits above the message box until the Turn has ended.",
   "settings.enter.send": "Send into the Turn",
   "settings.enter.queue": "Queue the message",
+  "settings.continueCutTurns": "Go on after a restart",
+  "settings.continueCutTurns.about":
+    "When DM Bench stops while a Harness works, it asks the Harness at its next start to go on with that work. Your own message is not sent again. Switched off, the Turn stays cut off until you send a message.",
   "frame.delete": "Delete",
   "frame.deleteQuestion": "Delete “{session}”?",
   "frame.deleteForGood": "The Session is removed from DM Bench for good.",
@@ -87,6 +90,7 @@ const english = {
   "session.tool.unfinished": "Did not finish",
   "session.tool.noResult": "No result.",
   "session.subagent": "Subagent: {task}",
+  "session.continued": "After a restart, DM Bench asked the Harness to go on",
   "session.compacted": "Context compacted",
   "session.compactedTokens": "Context compacted from {before} to {after} tokens",
   "session.queue": "Queued messages",
@@ -349,6 +353,7 @@ const english = {
   "session.changes.after.subagent": "Turn {number}: after a subagent",
   "session.changes.after.workflowRun": "Turn {number}: after a workflow run",
   "session.changes.after.watch": "Turn {number}: after a watch",
+  "session.changes.continued": "Turn {number}: after a restart of DM Bench",
   "session.changes.wentOnByItself": "Turn {number}: {harness} went on by itself",
   "session.changes.wentOnByItselfUnnamed": "Turn {number}: the Harness went on by itself",
   "fault.sidebar": "The sidebar ran into a problem.",
@@ -383,6 +388,10 @@ const english = {
   "session.reportedBack.watch": "A watch reported back. Worked for {duration}",
   "session.wentOnByItself": "{harness} went on by itself. Worked for {duration}",
   "session.wentOnByItselfUnnamed": "The Harness went on by itself. Worked for {duration}",
+  "harness.goOn":
+    "This message is from DM Bench, the program you run in, not from the user. DM Bench was restarted in the middle of your work, which ended before it was done. Take the work up again and finish it. The last command you ran or file you changed may be done, half done or still under way: look at how things stand before you do it a second time.",
+  "harness.goOn.tasksEnded":
+    "The background tasks that were still running in this conversation were ended by the restart. They report nothing any more: start again those you still need.",
 } as const;
 
 export type TextKey = keyof typeof english;

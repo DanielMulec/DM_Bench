@@ -1,7 +1,7 @@
 import { text } from "@dm-bench/core/texts";
-import type { PermissionMode, SessionItem } from "@dm-bench/core/shapes";
+import type { PermissionMode, SessionItem, SessionItemId } from "@dm-bench/core/shapes";
 import { cn } from "@dm-bench/ui/class-names";
-import { TriangleAlertIcon } from "@dm-bench/ui/icons";
+import { RotateCwIcon, TriangleAlertIcon } from "@dm-bench/ui/icons";
 import type { ReactNode } from "react";
 
 import { itemData } from "./item-data.ts";
@@ -59,4 +59,16 @@ export const AnswerUnconfirmedLine = ({
   <QuietNotice marker={itemData(item)} className="my-2">
     {text(turnRuns ? "session.answerUnconfirmed.turnRuns" : "session.answerUnconfirmed")}
   </QuietNotice>
+);
+
+/** The line in the conversation where DM Bench asked the Harness to go on with a cut Turn. */
+export const ContinuedLine = ({ id }: { readonly id: SessionItemId }) => (
+  <p
+    data-item-id={id}
+    data-kind="ContinuationMessage"
+    className="mt-2 flex items-start gap-2 text-[13px] text-pretty text-muted-foreground"
+  >
+    <RotateCwIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+    {text("session.continued")}
+  </p>
 );

@@ -337,7 +337,10 @@ const openTurnIn = (dataFolder: string) =>
 const owedASecond = (dataFolder: string) =>
   Effect.gen(function* () {
     const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
-    yield* records.closeLeftOpen(oweSecondSnapshotsOf(owedWork));
+    yield* records.closeLeftOpen({
+      secondSnapshots: oweSecondSnapshotsOf(owedWork),
+      continuation: () => Effect.void,
+    });
     return inDatabase(dataFolder, (db) =>
       db
         .prepare("SELECT piece ->> '$.turn' AS turn FROM owed_work WHERE kind = 'secondSnapshot'")

@@ -178,7 +178,10 @@ export const planRequest = (answer: PlanAnswer | null, id = planRequestId): Harn
   closing: answer === null ? null : "completed",
 });
 
-export const backgroundTask = (closing: "completed" | null, id = taskId): HarnessReport => ({
+export const backgroundTask = (
+  closing: "completed" | "interrupted" | null,
+  id = taskId,
+): HarnessReport => ({
   _tag: "ItemReported",
   id,
   rawId: null,
@@ -220,7 +223,7 @@ const permissionRequest = (
   closing: answer === null ? null : "completed",
 });
 
-const givenUpRequest: HarnessReport = {
+export const givenUpRequest: HarnessReport = {
   ...permissionRequest(null, turnRequestId),
   closing: "interrupted",
 };

@@ -8,6 +8,7 @@ import {
   ChangedTurn,
   ChangedTurns,
   HarnessStarted,
+  OpenedByContinuation,
   OpenedByHarness,
   OpenedByMessage,
   SessionItemId,
@@ -26,6 +27,7 @@ const ChangedTurnRow = Schema.Struct({
   added: Schema.Int,
   removed: Schema.Int,
   harness_started: Schema.NullOr(Schema.fromJsonString(HarnessStarted)),
+  continues: Schema.NullOr(TurnId),
 });
 
 const encodeChangedTurns = Schema.encodeSync(Schema.fromJsonString(ChangedTurns));
@@ -44,8 +46,8 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
     Request: Schema.String,
     Result: ChangedTurnRow,
     execute: (sessionId) =>
-      sql`SELECT id, number, file_count, added, removed, harness_started FROM (
-            SELECT id, harness_started,
+      sql`SELECT id, number, file_count, added, removed, harness_started, continues FROM (
+            SELECT id, harness_started, continues,
               ROW_NUMBER() OVER (ORDER BY started_at, rowid) AS number,
               json_extract(changes, '$.fileCount') AS file_count,
               json_extract(changes, '$.added') AS added,
@@ -89,8 +91,11 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
     row: typeof ChangedTurnRow.Type,
     messages: ReadonlyMap<TurnId, string>,
     kinds: ReadonlyMap<SessionItemId, BackgroundTaskKind>,
-  ) =>
-    row.harness_started === null
+  ) => {
+    if (row.continues !== null) {
+      return new OpenedByContinuation();
+    }
+    return row.harness_started === null
       ? new OpenedByMessage({ begins: beginningOf(messages.get(row.id) ?? "") })
       : new OpenedByHarness({
           after:
@@ -98,6 +103,7 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
               ? null
               : (kinds.get(row.harness_started.task) ?? null),
         });
+  };
 
   const changedTurnsOf = Effect.fnUntraced(
     function* (sessionId: SessionId) {

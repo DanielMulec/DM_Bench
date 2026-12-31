@@ -5,7 +5,7 @@ import { isSqlError } from "effect/sql/SqlError";
 import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
 import { firstTitle } from "../titles.ts";
-import { HarnessRequest, SessionChange, TodoList } from "../shapes.ts";
+import { ContinuationMessage, HarnessRequest, SessionChange, TodoList } from "../shapes.ts";
 import type { SessionId, SessionQueue, TurnId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
@@ -58,6 +58,8 @@ export const recordStatements = (sql: Database["Service"]) => {
             content FROM session_items
           WHERE session_id = ${sessionId}
           ${ids === null ? sql`` : sql`AND id IN ${sql.in(ids)}`}
+            AND NOT (kind = ${ContinuationMessage.identifier} AND turn_id IN (
+              SELECT t.id FROM turns t WHERE NOT ${sql.literal(shownTurnCondition("t"))}))
           ORDER BY position`,
   });
 
@@ -105,13 +107,14 @@ export const recordStatements = (sql: Database["Service"]) => {
   const writeTurn = (sessionId: SessionId, turn: TurnWrite) =>
     sql`INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at,
           end_reason, end_message, stop_reason, not_sent, usage, snapshots, changes,
-          harness_started, permission_mode)
+          harness_started, permission_mode, continues)
         VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
           ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
           ${encodeStopReason(turn.end?.stopReason ?? null)},
           ${encodeNotSent(turn.end?.notSent ?? null)}, ${encodeUsage(turn.usage)},
           ${encodeSnapshots(turn.snapshots)}, ${encodeChanges(turn.changes)},
-          ${encodeHarnessStarted(turn.harnessStarted)}, ${turn.permissionMode})
+          ${encodeHarnessStarted(turn.harnessStarted)}, ${turn.permissionMode},
+          ${turn.continues ?? null})
         ON CONFLICT (id) DO UPDATE SET
           harness_conversation_id = excluded.harness_conversation_id,
           ended_at = excluded.ended_at, end_reason = excluded.end_reason,

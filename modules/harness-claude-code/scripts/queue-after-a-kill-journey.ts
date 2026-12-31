@@ -96,7 +96,7 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
     Effect.gen(function* () {
       const { outlivedIt, pid, captureBelowIt, url } = yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
-      yield* client.ChangeBenchSettings({ projectTrust: false });
+      yield* client.ChangeBenchSettings({ projectTrust: false, continueCutTurns: false });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
       yield* awaitStartUp(client, sessionId);

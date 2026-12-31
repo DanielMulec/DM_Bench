@@ -5,7 +5,7 @@ import type { SessionId, SessionItemId } from "../shapes.ts";
 import type { ItemWrite, SentWith } from "./changes.ts";
 import { encodePicks, placeKept } from "./queue.ts";
 
-/** The two marks of each message of the user's on its way to a Harness (ADR 0025). */
+/** The two marks of each message on its way to a Harness (ADR 0025), the user's or DM Bench's own. */
 export const handOverStatements = (sql: Database["Service"]) => {
   const unmarked = (
     sessionId: SessionId,
@@ -22,6 +22,15 @@ export const handOverStatements = (sql: Database["Service"]) => {
               ${sentWith === undefined ? null : encodePicks(sentWith.picks)},
               ${sentWith === undefined ? null : sentWith.plan ? 1 : 0})`,
       { discard: true },
+    ).pipe(
+      Effect.andThen(
+        Effect.forEach(
+          newItems.filter(({ content }) => content._tag === "ContinuationMessage"),
+          ({ id }) =>
+            sql`INSERT INTO message_hand_overs (session_id, item_id) VALUES (${sessionId}, ${id})`,
+          { discard: true },
+        ),
+      ),
     );
 
   const handing = (sessionId: SessionId, id: SessionItemId) =>

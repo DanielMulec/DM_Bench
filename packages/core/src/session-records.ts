@@ -27,10 +27,14 @@ import type {
 } from "./session-records/changes.ts";
 import { conversationNames } from "./session-records/conversation-names.ts";
 import type { ConversationName } from "./session-records/conversation-names.ts";
+import { cutTurnStatements } from "./session-records/cut-turns.ts";
 import { handOverStatements } from "./session-records/hand-overs.ts";
+import { hostRunStatements } from "./session-records/host-runs.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
 import { queueStatements } from "./session-records/queue.ts";
+import { sortingOut } from "./session-records/sorting-out.ts";
+import type { OwedAtTheStart } from "./session-records/sorting-out.ts";
 import type { WaitingMessage } from "./session-records/queue.ts";
 import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
 import { writingOf } from "./session-records/writing.ts";
@@ -123,8 +127,8 @@ export class SessionRecords extends Context.Service<
      */
     readonly keepTitleGivenUp: (sessionId: SessionId, titleRevision: number) => Effect.Effect<void>;
     /**
-     * Saves the first mark of a message of the user's, before it is handed to the Harness Adapter
-     * (ADR 0025). Like the second, it is no change of the Session Record, and no Client is told.
+     * Saves the first mark of a message, before it is handed to the Harness Adapter (ADR 0025). Like
+     * the second, it is no change of the Session Record, and no Client is told.
      */
     readonly markHanding: (sessionId: SessionId, message: SessionItemId) => Effect.Effect<void>;
     /**
@@ -165,13 +169,15 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Per Session, in one step: holds the queue, ends open Turns at the latest of start, last change and just
-     * after last seen, runs `keep` with those shown, cancels lost owed work. What was never handed over waits first,
-     * hidden with a Turn of it alone; after the user's Stop where it was sent, or in the Turn if it started that.
+     * Sorts out what the last run left, Session by Session, as `sortingOut` says. From then on this run counts
+     * as one that crashed, until what stands on these records has ended as the Host stops.
      */
-    readonly closeLeftOpen: (
-      keep: (sessionId: SessionId, ended: ReadonlyArray<Turn>) => Effect.Effect<void>,
-    ) => Effect.Effect<void>;
+    readonly closeLeftOpen: (owes: OwedAtTheStart) => Effect.Effect<void>;
+    /**
+     * Whether DM Bench's own message is still to have the Harness go on with the cut Turn: nothing newer
+     * came in the Session, and no such message for it was handed over.
+     */
+    readonly stillToContinue: (sessionId: SessionId, cut: TurnId) => Effect.Effect<boolean>;
     /**
      * Saves the second Snapshot of a Turn that awaited it, and the list of its changes, as one
      * change of its Session, unless the Turn has its second by now or is gone; whether it saved.
@@ -201,6 +207,9 @@ export class SessionRecords extends Context.Service<
       const names = conversationNames(sql, statements);
       const leftOpen = leftOpenStatements(sql, statements, queue);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
+      const cutTurns = cutTurnStatements(sql);
+      const hostRuns = hostRunStatements(sql);
+      const sortOut = sortingOut(leftOpen, cutTurns, owedWork);
 
       const publishChange = (sessionId: SessionId, change: SessionChange) =>
         Effect.flatMap(
@@ -405,23 +414,17 @@ export class SessionRecords extends Context.Service<
           }),
         );
 
-      const sortOut = Effect.fnUntraced(function* (
-        sessionId: SessionId,
-        keep: Parameters<SessionRecords["Service"]["closeLeftOpen"]>[0],
-      ) {
-        const change = yield* leftOpen.closeSession(sessionId);
-        if (Option.isSome(change)) {
-          yield* keep(sessionId, change.value.turns);
-        }
-        yield* owedWork.cancelLost(sessionId);
-        return change;
-      });
+      let isSortedOut = false;
+      yield* Effect.addFinalizer(() =>
+        isSortedOut ? Effect.orDie(hostRuns.noteCleanStop) : Effect.void,
+      );
 
       const closeLeftOpen: SessionRecords["Service"]["closeLeftOpen"] = Effect.fnUntraced(
-        function* (keep) {
-          if (!(yield* leftOpen.keepsQueues)) {
+        function* (owes) {
+          if (!(yield* leftOpen.notesHostRuns)) {
             return;
           }
+          const afterACrash = !(yield* hostRuns.lastStoppedCleanly);
           const sessions = new Set([
             ...(yield* leftOpen.sessionsLeftOpen()).map((left) => left.session_id),
             ...(yield* owedWork.sessionsWithLost),
@@ -431,7 +434,7 @@ export class SessionRecords extends Context.Service<
               projects.savingSession(
                 sessionId,
                 Effect.tap(
-                  sql.withTransaction(sortOut(sessionId, keep)),
+                  sql.withTransaction(sortOut(sessionId, owes, afterACrash)),
                   Option.match({
                     onNone: () => Effect.void,
                     onSome: (change) => publishChange(sessionId, change),
@@ -440,6 +443,8 @@ export class SessionRecords extends Context.Service<
               ),
             );
           }
+          yield* hostRuns.noteRunning;
+          isSortedOut = true;
         },
         Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
       );
@@ -487,6 +492,7 @@ export class SessionRecords extends Context.Service<
         inOneStep,
         turn,
         closeLeftOpen,
+        stillToContinue: cutTurns.stillToContinue,
         saveSecondSnapshot,
         remove,
       });

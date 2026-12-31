@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { Deferred, Fiber, FiberSet, Semaphore } from "effect";
 
+import type { BenchSettingsStore } from "../bench-settings.ts";
 import type { OwedWork } from "../owed-work.ts";
 import type { OwedWorkKindOf } from "../owed-work/kinds.ts";
 import type { HarnessSlot } from "../harness-slot.ts";
@@ -13,6 +14,7 @@ import type { SessionId, SessionItemId, TurnId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendLane } from "./send-lane.ts";
+import type { StartPlaces } from "./start-places.ts";
 import type { OpenStream, StreamState } from "./stream-state.ts";
 
 export interface SendingState {
@@ -21,6 +23,7 @@ export interface SendingState {
   readonly receipts: Receipts["Service"];
   readonly records: SessionRecords["Service"];
   readonly settings: Settings["Service"];
+  readonly benchSettings: BenchSettingsStore["Service"];
   readonly snapshots: Snapshots["Service"];
   readonly images: StoredImages["Service"];
   readonly owedWork: OwedWork["Service"];
@@ -65,6 +68,8 @@ export interface SendingState {
   >;
   /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
+  /** Where the continuations of all Sessions wait to start. */
+  readonly startPlaces: StartPlaces;
   hostStops: boolean;
 }
 

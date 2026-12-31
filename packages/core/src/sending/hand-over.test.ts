@@ -62,8 +62,8 @@ const handOvers = Effect.gen(function* () {
     );
     yield* owedWork.add({
       ...kind,
-      carryOut: (session, saved) =>
-        Effect.andThen(Queue.offer(begun, saved), kind.carryOut(session, saved)),
+      carryOut: (session, saved, isLastTry) =>
+        Effect.andThen(Queue.offer(begun, saved), kind.carryOut(session, saved, isLastTry)),
     });
     const pieceOf = ({ message }: OwedMessage) => kind.owes({ message: message.id });
     return {

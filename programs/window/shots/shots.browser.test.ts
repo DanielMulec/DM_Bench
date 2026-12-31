@@ -30,6 +30,7 @@ declare module "vite-plus/test/browser" {
     startHost: (options?: HostOptions) => Promise<RunningHost>;
     advanceClock: (url: string, millis: number) => Promise<void>;
     stopHost: (url: string) => Promise<void>;
+    stopHostMovingClock: (url: string) => Promise<void>;
     endHosts: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
     recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
@@ -466,6 +467,7 @@ describe("the Window's states, in Light and Dark", () => {
   it("the sidebar with every mark", async () => {
     const recording = "permission-allowed";
     const host = await startHost({ recording });
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: false }));
     const message = await commands.recordedMessage(recording);
     const open = await startSession(host, app, recording);
     await rename(host, open, "Tests for the scripts and a docs site");
@@ -1259,6 +1261,7 @@ describe("the Window's states, in Light and Dark", () => {
       "dm-bench",
     );
     const host = await startHost({ recording });
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: false }));
     const id = await startSession(host, folder, recording);
     await rename(host, id, "Tests for the scripts and a docs site");
     await sendTo(host, id, await commands.recordedMessage(recording));
@@ -1284,6 +1287,38 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByRole("region", { name: "2 files changed" }))
       .toBeVisible();
     await shoot(opened, "52-changes-card-after-a-cut");
+  });
+
+  it("the line where DM Bench asked the Harness to go on, under a Turn cut by a restart of the Host", async () => {
+    const recording = "continued-turn";
+    const { host, id } = await oneSession(recording, "Wait for the harbour");
+    const { picks } = await commands.recordedSettings(recording);
+    // A pick is taken once the Harness has said what it can be set to.
+    await expect
+      .poll(async () => {
+        await commands.advanceClock(host.url, 1000);
+        return askHost(host, (client) =>
+          Effect.isSuccess(client.ChangeSessionSettings({ sessionId: id, picks })),
+        );
+      })
+      .toBe(true);
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, (saved) =>
+      saved.items.some(({ content }) => content._tag === "ToolCall"),
+    );
+    await commands.stopHostMovingClock(host.url);
+    const again = await startHost({
+      recording,
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      clockAt: 60_000,
+    });
+    const opened = openWindow(await addressOf(again, id));
+    await playUntil(again, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await expect.element(opened.window.getByText(text("session.continued"))).toBeVisible();
+    await expect.element(opened.window.getByText("harbour", { exact: true })).toBeVisible();
+    await shoot(opened, "143-continued-after-a-restart");
   });
 
   it("the Changes control disabled while the Session has no changes, and enabled once a Turn changed files", async () => {
@@ -2390,7 +2425,7 @@ const sidebarOf = ({ window }: OpenedWindow) =>
 
 const switchIn = (
   { window }: OpenedWindow,
-  name: "settings.notifications" | "settings.projectTrust",
+  name: "settings.notifications" | "settings.projectTrust" | "settings.continueCutTurns",
 ) => window.getByRole("switch", { name: text(name) });
 
 describe("the Settings page, in Light and Dark", () => {
@@ -2499,6 +2534,18 @@ describe("the Settings page, in Light and Dark", () => {
       opened.window.getByRole("option", { name: text("settings.enter.queue") }),
     );
     await shoot(opened, "129-settings-enter-open");
+  });
+
+  it("the row of going on after a restart, with its switch on", async () => {
+    const { opened } = await threeProjects();
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    const goesOn = switchIn(opened, "settings.continueCutTurns");
+    await expect.element(goesOn).toBeChecked();
+    goesOn.element().scrollIntoView({ block: "center" });
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "144-settings-continue-cut-turns");
   });
 
   it("the soft message of a fault in the Settings page", async () => {

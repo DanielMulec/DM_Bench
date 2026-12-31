@@ -30,6 +30,7 @@ export {
   PauseIcon,
   PencilIcon,
   PlusIcon,
+  RotateCwIcon,
   SearchIcon,
   SettingsIcon,
   ShieldIcon,

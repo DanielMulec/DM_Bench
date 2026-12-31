@@ -10,7 +10,7 @@ import type {
   SendRefused,
   SessionItemId,
 } from "../shapes.ts";
-import { isBeingStopped, sendIntoRunningTurn, startsItsOwnTurn } from "./admission.ts";
+import { isBeingStopped, sendIntoRunningTurn, startsItsOwnTurn, turnIsOpen } from "./admission.ts";
 import { sendNowRequest } from "./client-requests.ts";
 import type { QueuedMessageRequest } from "./client-requests.ts";
 import { readImagesOfMessage } from "./images.ts";
@@ -175,7 +175,7 @@ const sendOrSayWhatFirst = Effect.fnUntraced(function* (
     item: asSessionItem(sessionId, waiting.value.message, asked.answered),
     read,
   };
-  if (Option.isSome(yield* records.openTurnOf(sessionId))) {
+  if (yield* turnIsOpen(state, sessionId)) {
     const outcome = yield* sendIntoTheTurnOrToTheFront(state, prepared, keep);
     if (outcome !== "turnEnded") {
       return outcome;
@@ -234,7 +234,7 @@ export const sendQueuedNow = (state: SendingState, asked: SendNow) => {
     }),
   );
   const send = Effect.gen(function* () {
-    let startsATurn = Option.isNone(yield* state.records.openTurnOf(asked.sessionId));
+    let startsATurn = !(yield* turnIsOpen(state, asked.sessionId));
     for (;;) {
       if (startsATurn) {
         yield* untilDeclared;

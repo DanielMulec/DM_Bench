@@ -359,6 +359,7 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
       return <CompactionLine compaction={item.content} />;
     case "AnswerUnconfirmed":
       return <AnswerUnconfirmedLine item={item} turnRuns />;
+    case "ContinuationMessage":
     case "OtherKind":
       return null;
   }

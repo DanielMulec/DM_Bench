@@ -1599,6 +1599,7 @@ describe("DM Bench's own settings", () => {
           projectTrust: true,
           idleTime: 30,
           enterWhileTurnRuns: "send",
+          continueCutTurns: true,
         }),
       );
     }),
@@ -1619,6 +1620,7 @@ describe("DM Bench's own settings", () => {
           projectTrust: true,
           idleTime: 30,
           enterWhileTurnRuns: "send",
+          continueCutTurns: true,
         }),
       );
     }),
@@ -1660,12 +1662,14 @@ describe("DM Bench's own settings", () => {
           projectTrust: true,
           idleTime: 30,
           enterWhileTurnRuns: "send",
+          continueCutTurns: true,
         });
         const on = new BenchSettings({
           notifications: true,
           projectTrust: true,
           idleTime: 30,
           enterWhileTurnRuns: "send",
+          continueCutTurns: true,
         });
         assert.deepStrictEqual(toldOff, [off, off]);
         assert.deepStrictEqual(afterRestartOff, off);
@@ -1701,12 +1705,14 @@ describe("DM Bench's own settings", () => {
               projectTrust: true,
               idleTime: 30,
               enterWhileTurnRuns: "send",
+              continueCutTurns: true,
             }),
             new BenchSettings({
               notifications: true,
               projectTrust: true,
               idleTime: 30,
               enterWhileTurnRuns: "send",
+              continueCutTurns: true,
             }),
           ],
         );
@@ -1733,12 +1739,14 @@ describe("DM Bench's own settings", () => {
               projectTrust: true,
               idleTime: 30,
               enterWhileTurnRuns: "send",
+              continueCutTurns: true,
             }),
             new BenchSettings({
               notifications: true,
               projectTrust: true,
               idleTime: 30,
               enterWhileTurnRuns: "send",
+              continueCutTurns: true,
             }),
           ],
         );
@@ -1848,6 +1856,7 @@ describe("the idle time in DM Bench's own settings", () => {
             projectTrust: true,
             idleTime: 15,
             enterWhileTurnRuns: "send",
+            continueCutTurns: true,
           }),
         );
         assert.strictEqual(toldNever, null);
@@ -1917,6 +1926,7 @@ describe("the idle time in DM Bench's own settings", () => {
             projectTrust: true,
             idleTime: 15,
             enterWhileTurnRuns: "send",
+            continueCutTurns: true,
           }),
         );
         assert.deepStrictEqual(told[0], told[1]);
@@ -2007,6 +2017,7 @@ describe("the switches for Project Trust", () => {
             projectTrust: true,
             idleTime: 30,
             enterWhileTurnRuns: "send",
+            continueCutTurns: true,
           }),
         );
         assert.deepStrictEqual(
@@ -2128,12 +2139,14 @@ describe("the switches for Project Trust", () => {
           projectTrust: true,
           idleTime: 30,
           enterWhileTurnRuns: "send",
+          continueCutTurns: true,
         });
         const bothOff = new BenchSettings({
           notifications: false,
           projectTrust: false,
           idleTime: 30,
           enterWhileTurnRuns: "send",
+          continueCutTurns: true,
         });
         assert.deepStrictEqual(told, [
           [notificationsOff, bothOff],

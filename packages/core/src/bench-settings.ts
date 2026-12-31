@@ -10,6 +10,7 @@ const SettingsInDatabase = Schema.Struct({
   project_trust: Schema.Literals([0, 1]),
   idle_minutes: IdleTime,
   enter_while_turn_runs: EnterWhileTurnRuns,
+  continue_cut_turns: Schema.Literals([0, 1]),
 });
 
 const asColumn = (value: boolean | undefined) => (value === undefined ? undefined : value ? 1 : 0);
@@ -21,6 +22,7 @@ const columnsNamed = (asked: BenchSettingsChange) =>
       project_trust: asColumn(asked.projectTrust),
       idle_minutes: asked.idleTime,
       enter_while_turn_runs: asked.enterWhileTurnRuns,
+      continue_cut_turns: asColumn(asked.continueCutTurns),
     }).filter(([, value]) => value !== undefined),
   );
 
@@ -57,7 +59,8 @@ export class BenchSettingsStore extends Context.Service<
         Request: Schema.Void,
         Result: SettingsInDatabase,
         execute: () =>
-          sql`SELECT notifications, project_trust, idle_minutes, enter_while_turn_runs
+          sql`SELECT notifications, project_trust, idle_minutes, enter_while_turn_runs,
+                continue_cut_turns
               FROM bench_settings WHERE id = 1`,
       });
       const current = Effect.map(
@@ -68,6 +71,7 @@ export class BenchSettingsStore extends Context.Service<
             projectTrust: row.project_trust === 1,
             idleTime: row.idle_minutes,
             enterWhileTurnRuns: row.enter_while_turn_runs,
+            continueCutTurns: row.continue_cut_turns === 1,
           }),
       ).pipe(Effect.orDie);
 
@@ -91,12 +95,14 @@ export class BenchSettingsStore extends Context.Service<
                 projectTrust: asked.projectTrust ?? before.projectTrust,
                 idleTime: asked.idleTime === undefined ? before.idleTime : asked.idleTime,
                 enterWhileTurnRuns: asked.enterWhileTurnRuns ?? before.enterWhileTurnRuns,
+                continueCutTurns: asked.continueCutTurns ?? before.continueCutTurns,
               });
               if (
                 after.notifications === before.notifications &&
                 after.projectTrust === before.projectTrust &&
                 after.idleTime === before.idleTime &&
-                after.enterWhileTurnRuns === before.enterWhileTurnRuns
+                after.enterWhileTurnRuns === before.enterWhileTurnRuns &&
+                after.continueCutTurns === before.continueCutTurns
               ) {
                 return;
               }

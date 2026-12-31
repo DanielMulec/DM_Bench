@@ -8,6 +8,7 @@ import { Console, Duration, Effect } from "effect";
 import { agentSdk } from "../src/host.ts";
 import { recordingThrough } from "../src/recordings.ts";
 import type { Entry } from "../src/recordings.ts";
+import { liveContinuation } from "./continuation-journey.ts";
 import { cutChecks, liveCutJourney } from "./cut-journey.ts";
 import type { CutJourneyOptions } from "./cut-journey.ts";
 import {
@@ -76,6 +77,7 @@ import {
   outsideTurnChecks,
   outsideTurnHeading,
 } from "./live-checks/outside-turn.ts";
+import { continuationChecks, continuationHeading } from "./live-checks/continuation.ts";
 import { queueAfterAKillChecks, queueAfterAKillHeading } from "./live-checks/queue-after-a-kill.ts";
 import { sentAgainChecks, sentAgainHeading } from "./live-checks/sent-again.ts";
 import { described } from "./processes.ts";
@@ -135,6 +137,9 @@ const program = Effect.gen(function* () {
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const sentAgain = yield* Effect.scoped(liveSentAgain(agentSdk));
   const queued = yield* Effect.scoped(liveQueueAfterAKill(agentSdk));
+  const continued = yield* Effect.forEach(["killed", "quit"] as const, (how) =>
+    Effect.scoped(liveContinuation(agentSdk, how)),
+  );
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
   const wentOnOutsideOnceEnded = yield* Effect.scoped(liveOutsideTurn(agentSdk, "ended"));
   const titleEntries: Array<Entry> = [];
@@ -226,6 +231,9 @@ const program = Effect.gen(function* () {
     )),
     ...(yield* report(sentAgainHeading, sentAgainChecks(sentAgain))),
     ...(yield* report(queueAfterAKillHeading, queueAfterAKillChecks(queued))),
+    ...(yield* Effect.forEach(continued, (seen) =>
+      report(continuationHeading[seen.how], continuationChecks(seen)),
+    )).flat(),
     ...(yield* report(outsideTurnHeading.idle, outsideTurnChecks(wentOnOutside))),
     ...(yield* report(outsideTurnHeading.ended, outsideTurnChecks(wentOnOutsideOnceEnded))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),

@@ -52,6 +52,7 @@ export {
 export {
   OpenedByMessage,
   OpenedByHarness,
+  OpenedByContinuation,
   ChangedTurn,
   ChangedTurns,
 } from "./shapes/changed-turns.ts";
@@ -85,6 +86,7 @@ export {
 export {
   ItemClosing,
   UserMessage,
+  ContinuationMessage,
   AnswerText,
   Thinking,
   ToolCall,
@@ -210,7 +212,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 42;
+export const connectionVersion = 43;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";

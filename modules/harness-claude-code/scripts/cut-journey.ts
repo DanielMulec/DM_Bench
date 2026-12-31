@@ -98,6 +98,7 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
           ? { url: (yield* hostHere).url, captureBelowIt: claudeProcesses, outlivedIt: () => [] }
           : yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
+      yield* client.ChangeBenchSettings({ continueCutTurns: false });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
       yield* client.ChangeSessionSettings({ sessionId: session.id, picks: cheapPicks });

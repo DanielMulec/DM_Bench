@@ -257,7 +257,7 @@ export const queueStatements = (sql: Database["Service"]) => {
 
   // Only what provably never reached the Harness may be sent later (ADR 0025).
   const neverHandedInATurn = (which: Fragment) => sql`
-    h.handing_at IS NULL AND h.confirmed_at IS NULL
+    i.kind = ${UserMessage.identifier} AND h.handing_at IS NULL AND h.confirmed_at IS NULL
       AND (i.closing IS NULL
         OR (i.closing = 'cancelled' AND (i.content ->> '$.backInQueue') IS NOT 1))
       AND EXISTS (SELECT 1 FROM turns t WHERE t.id = i.turn_id AND ${which})`;

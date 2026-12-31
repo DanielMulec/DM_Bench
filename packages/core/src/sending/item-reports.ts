@@ -20,6 +20,13 @@ interface ItemSteps extends Pick<StreamSteps, "passedOver" | "stamp" | "whileTak
   readonly hostStops: () => boolean;
 }
 
+// A stopped Harness gives up what it asked and ran. The Host's next start closes both, as after a crash,
+// and tells by them whether and how the Turn goes on (#108).
+const isGivenUp = ({ closing, content }: ItemReported): boolean =>
+  closing === "interrupted" &&
+  (content._tag === "BackgroundTask" ||
+    (content._tag === "HarnessRequest" && content.request.answer === null));
+
 /**
  * Saves what the Harness Adapter reports of a Session Item into the Turn that holds it, each report
  * wholly under the permit of `taking`, which the save of the user's answer has too: neither replaces
@@ -31,24 +38,25 @@ export const takingItemReports = (
 ) => {
   const turnThatTakes = () => (turnTakesReports(stream) ? stream.turn.started : undefined);
 
+  const unlessTheHostsStopEndedIt = (report: ItemReported, take: () => Effect.Effect<void>) =>
+    whileTaking(Effect.suspend(() => (hostStops() && isGivenUp(report) ? Effect.void : take())));
+
   const takeTask = (report: ItemReported): Effect.Effect<void> =>
-    whileTaking(
-      Effect.suspend(() => {
-        const holder = stream.tasks.get(report.id) ?? turnThatTakes();
-        noteHolder(stream, report, holder);
-        if (holder === undefined) {
-          return passedOver(report);
-        }
-        const endsWithTheTask = ({ answered }: AnsweredRequest) =>
-          report.closing !== null && taskOfSubagent(stream, answered.subagent)?.task === report.id;
-        return tellEachUnconfirmed(stream, endsWithTheTask, hostStops()).pipe(
-          Effect.andThen(holder.take(report)),
-          Effect.andThen(holder.save),
-          Effect.andThen(stamp),
-          Effect.uninterruptible,
-        );
-      }),
-    );
+    unlessTheHostsStopEndedIt(report, () => {
+      const holder = stream.tasks.get(report.id) ?? turnThatTakes();
+      noteHolder(stream, report, holder);
+      if (holder === undefined) {
+        return passedOver(report);
+      }
+      const endsWithTheTask = ({ answered }: AnsweredRequest) =>
+        report.closing !== null && taskOfSubagent(stream, answered.subagent)?.task === report.id;
+      return tellEachUnconfirmed(stream, endsWithTheTask, hostStops()).pipe(
+        Effect.andThen(holder.take(report)),
+        Effect.andThen(holder.save),
+        Effect.andThen(stamp),
+        Effect.uninterruptible,
+      );
+    });
 
   const answerSettledBy = (report: ItemReported, contradicted: boolean) =>
     Effect.suspend(() => {
@@ -64,28 +72,26 @@ export const takingItemReports = (
   // Plan turns off in the step that saves its approval, so that a pick made once a Client sees the
   // approval is kept (#94).
   const takeItem = (report: ItemReported): Effect.Effect<void> =>
-    whileTaking(
-      Effect.suspend(() => {
-        const ofTask = taskOfSubagentNoted(stream, report, withTasks);
-        const holder = ofTask?.holder ?? turnThatTakes();
-        const answeredIn = stream.unconfirmed.get(report.id)?.holder ?? holder;
-        const contradicted = contradicts(report, answeredIn?.answerGiven(report.id) ?? null);
-        const settled = answerSettledBy(report, contradicted);
-        if (
-          holder === undefined ||
-          (ofTask !== undefined && opensARequestOfAnEndedTask(stream, report, ofTask))
-        ) {
-          return Effect.andThen(settled, passedOver(report));
-        }
-        return settled.pipe(
-          Effect.andThen(holder.take(report)),
-          Effect.andThen(ofTask === undefined ? Effect.void : holder.save),
-          Effect.andThen(stamp),
-          Effect.andThen(approvesPlan(report) && !contradicted ? planApproved : Effect.void),
-          Effect.uninterruptible,
-        );
-      }),
-    );
+    unlessTheHostsStopEndedIt(report, () => {
+      const ofTask = taskOfSubagentNoted(stream, report, withTasks);
+      const holder = ofTask?.holder ?? turnThatTakes();
+      const answeredIn = stream.unconfirmed.get(report.id)?.holder ?? holder;
+      const contradicted = contradicts(report, answeredIn?.answerGiven(report.id) ?? null);
+      const settled = answerSettledBy(report, contradicted);
+      if (
+        holder === undefined ||
+        (ofTask !== undefined && opensARequestOfAnEndedTask(stream, report, ofTask))
+      ) {
+        return Effect.andThen(settled, passedOver(report));
+      }
+      return settled.pipe(
+        Effect.andThen(holder.take(report)),
+        Effect.andThen(ofTask === undefined ? Effect.void : holder.save),
+        Effect.andThen(stamp),
+        Effect.andThen(approvesPlan(report) && !contradicted ? planApproved : Effect.void),
+        Effect.uninterruptible,
+      );
+    });
 
   return { takeItem, takeTask };
 };

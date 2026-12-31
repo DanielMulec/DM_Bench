@@ -24,7 +24,14 @@ import { takingMessageReports } from "./message-reports.ts";
 import { stoppedBeforeTheHarness, takingTurnEnds } from "./turn-ends.ts";
 import { takeTheMode } from "./taken-mode.ts";
 import { closeOpenTasks, taskOfSubagent } from "./stream-tasks.ts";
-import { giveTurn, isOver, messagesOf, turnRuns, turnTakesReports } from "./stream-state.ts";
+import {
+  giveTurn,
+  isOver,
+  messagesOf,
+  tellOutcomeAtItsEnd,
+  turnRuns,
+  turnTakesReports,
+} from "./stream-state.ts";
 import type { AnsweredRequest, StreamState, StreamTurn } from "./stream-state.ts";
 import { tellEachUnconfirmed } from "./unconfirmed-answers.ts";
 
@@ -188,6 +195,7 @@ export const runStream = (
             Effect.sync(() => {
               if (turn.started.ended()) {
                 leaveTheList(messagesOf(turn));
+                tellOutcomeAtItsEnd(turn);
               }
             }),
           ),
@@ -407,4 +415,5 @@ export const runStream = (
       ),
     );
     leaveTheList(messagesOf(last));
+    tellOutcomeAtItsEnd(last);
   });

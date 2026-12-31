@@ -666,6 +666,7 @@ describe("the Claude Code Harness Adapter", () => {
         const before = yield* Effect.scoped(
           Effect.gen(function* () {
             const client = yield* connect(yield* hostOn(dataFolder, { sdk: watched.sdk }));
+            yield* client.ChangeBenchSettings({ continueCutTurns: false });
             const sessionId = yield* startSession(client);
             const follower = yield* follow(client, sessionId);
             yield* send(client, sessionId);
@@ -679,7 +680,7 @@ describe("the Claude Code Harness Adapter", () => {
         const reopened = Option.getOrThrow(
           yield* client.OpenSession({ sessionId: before.sessionId }).pipe(Stream.runHead),
         );
-        // Nothing goes on after the start: the cut Turn is not continued.
+        // Nothing goes on after the start: going on with cut Turns is switched off.
         yield* TestClock.adjust("10 seconds");
         const later = yield* newestNumber(client, before.sessionId);
 
@@ -738,6 +739,7 @@ describe("the Claude Code Harness Adapter", () => {
         const firstRun = yield* Scope.make();
         const host = yield* hostOn(dataFolder).pipe(Scope.provide(firstRun));
         const client = yield* connect(host);
+        yield* client.ChangeBenchSettings({ continueCutTurns: false });
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
         const held = yield* Queue.unbounded<HeldRecord>();
@@ -5370,6 +5372,7 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
         const cutId = yield* Effect.scoped(
           Effect.gen(function* () {
             const client = yield* connect(yield* hostOn(dataFolder));
+            yield* client.ChangeBenchSettings({ continueCutTurns: false });
             const sessionId = yield* startSession(client);
             const follower = yield* follow(client, sessionId);
             yield* send(client, sessionId);

@@ -16,7 +16,10 @@ import type {
   RequestAnswer,
   SessionId,
   SessionItemId,
+  StopReason,
+  TurnEndReason,
   TurnId,
+  TurnUsage,
 } from "./shapes.ts";
 
 /** How DM Bench closes a Background Task left open: interrupted by the user's stop, else cancelled. */
@@ -27,13 +30,27 @@ export interface TurnToRecord {
   readonly workingFolder: string;
   readonly turn: TurnWrite;
   readonly conversation: ConversationWrite;
-  /** The message the Turn started with, as saved; null for a Turn the Harness started. */
+  /** The message the Turn started with; null for a Turn the Harness started. */
   readonly message: ItemWrite | null;
+  /**
+   * When the Turn is saved with that message: before it is recorded, or in the step that saves the
+   * message's first mark, so that one never handed over leaves nothing of the Turn.
+   */
+  readonly saved: "before" | "withTheFirstMark";
+  /** Whether the Turn's Session is there. */
+  readonly sessionHere: Effect.Effect<boolean>;
   /**
    * Owes the Turn's second Snapshot, run in the transaction that saves the Turn's end; not for one
    * whose first capture found no repository or no Git.
    */
   readonly oweSecondSnapshot: Effect.Effect<void>;
+}
+
+export interface TurnEnding {
+  readonly reason: TurnEndReason;
+  readonly message: string | null;
+  readonly stopReason: StopReason | null;
+  readonly usage: TurnUsage | null;
 }
 
 export type MessageTaking =
@@ -65,6 +82,8 @@ export interface StartedTurn {
   readonly save: Effect.Effect<void>;
   /** Whether the Turn has ended: its end is taken, and saved or being saved. */
   readonly ended: () => boolean;
+  /** Whether the Turn ended as failed, with no reason known that the next one would meet again. */
+  readonly failedUnexplained: () => boolean;
   /** Whether the Host's stop cut the Turn, which stays open for the Host's next start. */
   readonly cutByHost: () => boolean;
   /** The Harness Conversation the Turn runs on, as it stands. */
@@ -130,7 +149,7 @@ export interface StartedTurn {
    */
   readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
   /**
-   * Saves that a message of the user's is about to be handed to the Harness Adapter, from when it
+   * Saves that a message is about to be handed to the Harness Adapter, from when it
    * counts as possibly handed over (ADR 0025); false, and nothing is saved, once the Turn is over.
    */
   readonly handing: (message: SessionItemId) => Effect.Effect<boolean>;

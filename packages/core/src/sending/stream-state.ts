@@ -6,7 +6,7 @@ import type { HarnessStream, NameAnswer, StreamInput, TurnIdentity } from "../ha
 import type { ItemWrite } from "../session-records/changes.ts";
 import type { SessionItemId } from "../shapes.ts";
 import type { StartedTurn } from "../started-turn.ts";
-import type { FirstMessage, OwedMessage } from "./owed-message.ts";
+import type { FirstMessage, OwedMessage, TryOutcome } from "./owed-message.ts";
 import type { StreamTasks } from "./stream-tasks.ts";
 
 /** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
@@ -39,7 +39,7 @@ export interface StreamTurn {
    * is not known; null for none.
    */
   pendingModeRequest: SessionItemId | null;
-  /** The user's message it started with; null for a Turn the Harness started. */
+  /** The message it started with; null for a Turn the Harness started. */
   first: FirstMessage | null;
   /** The user's messages sent into it, in their order. */
   sentInto: ReadonlyArray<OwedMessage>;
@@ -165,6 +165,36 @@ export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
   const given = { turn, namesHandedAtTurn: stream.namesHanded } satisfies Partial<StreamState>;
   Object.assign(stream, given);
   stream.turnRunning.openUnsafe();
+};
+
+/**
+ * Whether the stream's Turn is to go on with a cut one and its message is handed to no Harness yet: one
+ * of the user's then takes its place.
+ */
+export const isUnhandedContinuation = (stream: StreamState): boolean => {
+  const { first, started } = stream.turn;
+  return (
+    first !== null &&
+    first.outcome !== null &&
+    turnRuns(stream) &&
+    started.neverHanded(first.owed.message.id)
+  );
+};
+
+/** Tells the list of owed work how the Turn's try came out, where it is a continuation. */
+export const tellOutcome = ({ first }: Pick<StreamTurn, "first">, outcome: TryOutcome): void => {
+  if (first !== null && first.outcome !== null) {
+    Deferred.doneUnsafe(first.outcome, Effect.succeed(outcome));
+  }
+};
+
+/** As `tellOutcome`, for a Turn that has ended. */
+export const tellOutcomeAtItsEnd = ({ first, started, stopping }: StreamTurn): void => {
+  if (first !== null && started.ended()) {
+    const mayGoOnLater =
+      !stopping && started.failedUnexplained() && started.neverHanded(first.owed.message.id);
+    tellOutcome({ first }, mayGoOnLater ? "neverRead" : "over");
+  }
 };
 
 /** Whether the stream has nothing more to run. */

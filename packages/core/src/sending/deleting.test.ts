@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, FiberSet, Layer, Schema, Semaphore } from "effect";
 
+import { BenchSettingsStore } from "../bench-settings.ts";
 import { HarnessSlot } from "../harness-slot.ts";
 import { OwedWork } from "../owed-work.ts";
 import { owedWorkKind } from "../owed-work/kinds.ts";
@@ -19,6 +20,7 @@ import { deleteSession, removingLeftovers } from "./deleting.ts";
 import { handingOver, handOverNext, oweHandOver } from "./hand-over.ts";
 import { owedMessage } from "./owed-message.ts";
 import { makeSendLane } from "./send-lane.ts";
+import { makeStartPlaces } from "./start-places.ts";
 import type { SendingState } from "./state.ts";
 
 /** Work of a Session's under way that never ends, behind which the rest of its list waits. */
@@ -48,6 +50,7 @@ const sendingState = Effect.gen(function* () {
     receipts: yield* Receipts,
     records: yield* SessionRecords,
     settings: yield* Settings,
+    benchSettings: yield* BenchSettingsStore,
     snapshots: yield* Snapshots,
     images: yield* StoredImages,
     owedWork,
@@ -63,6 +66,7 @@ const sendingState = Effect.gen(function* () {
     titleCalls: new Map(),
     secondSnapshots: new Map(),
     deletions: new Map(),
+    startPlaces: makeStartPlaces(1),
     hostStops: false,
   };
   return state;
@@ -87,10 +91,10 @@ describe("a deleted Session", () => {
           yield* state.owedWork.add(removingLeftovers(state));
           yield* state.owedWork.add({
             ...state.handingOver,
-            carryOut: (sessionId, saved) =>
+            carryOut: (sessionId, saved, isLastTry) =>
               Effect.andThen(
                 Effect.sync(() => handOversBegun.push(sessionId)),
-                state.handingOver.carryOut(sessionId, saved),
+                state.handingOver.carryOut(sessionId, saved, isLastTry),
               ),
           });
           const owing = Effect.gen(function* () {

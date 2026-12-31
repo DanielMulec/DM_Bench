@@ -44,6 +44,18 @@ export class UserMessage extends Schema.TaggedClass<
   ),
 }) {}
 
+/**
+ * What DM Bench itself hands a Harness to have it go on with a Turn that DM Bench's stop cut. It starts
+ * a Turn as a message of the user's does, and is none of his.
+ */
+export class ContinuationMessage extends Schema.TaggedClass<
+  ContinuationMessage,
+  { readonly brand: unique symbol }
+>()("ContinuationMessage", {
+  /** As the Harness was handed it. */
+  text: Schema.String,
+}) {}
+
 /** The text of a Harness's answer, as far as it has arrived. */
 export class AnswerText extends Schema.TaggedClass<AnswerText, { readonly brand: unique symbol }>()(
   "AnswerText",
@@ -170,6 +182,7 @@ export class OtherKind extends Schema.TaggedClass<OtherKind, { readonly brand: u
 
 const knownKinds = [
   UserMessage,
+  ContinuationMessage,
   AnswerText,
   Thinking,
   ToolCall,

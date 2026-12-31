@@ -6,12 +6,19 @@
 import { Clock, Effect, Exit, Option, Predicate, Semaphore } from "effect";
 import { randomUUID } from "node:crypto";
 
+import { capturingOnce } from "./first-snapshot.ts";
 import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
 import { RecordedItems } from "./recorded-items.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { ItemWrite } from "./session-records/changes.ts";
-import type { MessageTaking, StartedTurn, TaskClosing, TurnToRecord } from "./started-turn.ts";
+import type {
+  MessageTaking,
+  StartedTurn,
+  TaskClosing,
+  TurnEnding,
+  TurnToRecord,
+} from "./started-turn.ts";
 import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
 import {
   isAnsweredRequest,
@@ -21,20 +28,7 @@ import {
   toolCallOfTask,
 } from "./turn-items.ts";
 import { usageOfBothEnds } from "./turn-usage.ts";
-import type {
-  PermissionMode,
-  SessionItemId,
-  StopReason,
-  TurnEndReason,
-  TurnUsage,
-} from "./shapes.ts";
-
-interface TurnEnding {
-  readonly reason: TurnEndReason;
-  readonly message: string | null;
-  readonly stopReason: StopReason | null;
-  readonly usage: TurnUsage | null;
-}
+import type { PermissionMode, SessionItemId } from "./shapes.ts";
 
 /** Starts recording a Turn, from the moment its message is saved. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
@@ -51,11 +45,15 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   let hostStopping = false;
   let cutByHost = false;
   let endToSave = false;
+  let isSaved = run.saved === "before";
 
   const saving = yield* Semaphore.make(1);
   const saveChangedWith = (keep: Effect.Effect<void>) =>
     Effect.uninterruptible(
       Effect.suspend(() => {
+        if (!isSaved) {
+          return keep;
+        }
         const changed = items.takeChanges();
         const withTurn = turnChanged;
         const withEnd = endToSave;
@@ -261,13 +259,15 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const place = { folder: run.workingFolder, sessionId: run.sessionId, turnId: run.turn.id };
 
-  const turnHere = Effect.map(
-    Effect.suspend(() => records.turn(run.sessionId, turn.id)),
-    Option.isSome,
+  const turnHere = Effect.suspend(() =>
+    isSaved
+      ? Effect.map(records.turn(run.sessionId, turn.id), Option.isSome)
+      : Effect.map(run.sessionHere, (here) => here && turn.end === null),
   );
 
-  const capturingBefore = (after: Effect.Effect<void>) =>
-    Effect.flatMap(snapshots.captureFirst(place, turnHere, after), (taken) =>
+  const captureBefore = capturingOnce(
+    (after) => snapshots.captureFirst(place, turnHere, after),
+    (taken) =>
       saving.withPermit(
         Effect.sync(() => {
           if (Option.isSome(taken)) {
@@ -276,16 +276,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           }
         }),
       ),
-    );
-  let beforeBegun = false;
-  const captureBefore = (after: Effect.Effect<void>) =>
-    Effect.uninterruptible(
-      Effect.suspend(() => {
-        const first = !beforeBegun;
-        beforeBegun = true;
-        return first ? capturingBefore(after) : Effect.void;
-      }),
-    );
+  );
 
   const inMode = (permissionMode: PermissionMode | null) => ({
     turns: [{ ...turn, permissionMode }],
@@ -322,6 +313,24 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
+  const saveTheFirstMark = (message: SessionItemId) => {
+    const mark = records.markHanding(run.sessionId, message);
+    if (isSaved) {
+      return mark;
+    }
+    const newItems = run.message === null ? [] : [run.message];
+    const whole = { conversations: [conversation], turns: [turn], newItems };
+    return records.save(run.sessionId, whole, { keep: () => mark }).pipe(
+      Effect.orDie,
+      Effect.andThen(
+        Effect.sync(() => {
+          isSaved = true;
+          turnChanged = false;
+        }),
+      ),
+    );
+  };
+
   const handing = (message: SessionItemId) =>
     saving.withPermit(
       Effect.uninterruptible(
@@ -329,7 +338,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           turn.end !== null || cutByHost
             ? Effect.succeed(false)
             : Effect.andThen(
-                records.markHanding(run.sessionId, message),
+                saveTheFirstMark(message),
                 Effect.sync(() => {
                   messages.set(message, "handed");
                   return true;
@@ -395,6 +404,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     take,
     save,
     ended: () => turn.end !== null,
+    failedUnexplained: () => turn.end?.reason === "failed" && turn.end.stopReason === null,
     cutByHost: () => cutByHost,
     conversation: () => conversation,
     afterTheHarness,

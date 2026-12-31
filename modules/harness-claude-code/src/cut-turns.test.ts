@@ -41,6 +41,7 @@ const folder = "/Users/someone/code/app";
 const plainTextAnswer = "plain-text-answer";
 const secondTurn = "second-turn";
 const stoppedTurn = "stopped-turn";
+const continuedTurn = "continued-turn";
 
 const throwawayDataFolder = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -319,6 +320,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         const client = yield* connect(
           yield* hostOn(dataFolder, watched.sdk).pipe(Scope.provide(run)),
         );
+        yield* client.ChangeBenchSettings({ continueCutTurns: false });
         const sessionId = yield* startSession(client, stoppedTurn);
         yield* send(client, sessionId, task);
         yield* playUntil(client, sessionId, answerOpen);
@@ -361,41 +363,99 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
   );
 
   it.effect(
-    "a first Turn cut before Claude Code settled a place leaves no conversation to resume: the next message starts a new one, named by the Session's title",
+    "a first Turn cut before Claude Code settled a place leaves the conversation it began, which the next message resumes at its end",
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const [task = ""] = recordedMessages(plainTextAnswer);
-        const watched = noting(replayRecording(plainTextAnswer));
+        const [first = "", second = ""] = recordedMessages(secondTurn);
+        const watched = noting(replayRecording(secondTurn));
         const run = yield* Scope.make();
         const client = yield* connect(
           yield* hostOn(dataFolder, watched.sdk).pipe(Scope.provide(run)),
         );
-        const sessionId = yield* startSession(client, plainTextAnswer);
-        yield* send(client, sessionId, task);
-        yield* playUntil(client, sessionId, answerOpen);
+        yield* client.ChangeBenchSettings({ continueCutTurns: false });
+        const sessionId = yield* startSession(client, secondTurn);
+        const taken = yield* send(client, sessionId, first);
+        yield* playUntil(
+          client,
+          sessionId,
+          (received) => itemsIn(received).get(taken)?.closing === "completed",
+        );
 
         yield* Scope.close(run, Exit.void);
         const back = yield* connect(yield* hostOn(dataFolder, watched.sdk));
         const cut = yield* wholeOf(back, sessionId);
-        yield* send(back, sessionId, task);
+        yield* send(back, sessionId, second);
         const after = yield* playUntil(back, sessionId);
 
-        assert.isNull(cut.turns[0]?.conversation.conversationId ?? null);
-        const [first, second] = watched.queries;
-        assert.deepStrictEqual([first?.resume, second?.resume], [undefined, undefined]);
-        assert.isString(second?.title);
+        const conversation = conversationOf(secondTurn);
+        assert.strictEqual(cut.turns[0]?.conversation.conversationId, conversation);
+        assert.deepStrictEqual(
+          watched.queries.map(({ resume, resumeSessionAt }) => ({ resume, resumeSessionAt })),
+          [
+            { resume: undefined, resumeSessionAt: undefined },
+            { resume: conversation, resumeSessionAt: undefined },
+          ],
+        );
         const turns = [...turnsIn(after).values()];
         assert.deepStrictEqual(
           turns.map((turn) => turn.end?.reason),
           ["hostStopped", "completed"],
         );
-        assert.strictEqual(turns[1]?.conversation.conversationId, conversationOf(plainTextAnswer));
-        const reopened = yield* wholeOf(back, sessionId);
-        assert.isNull(reopened.turns[0]?.conversation.conversationId ?? null);
-        assert.notStrictEqual(
-          reopened.turns[0]?.conversation.id,
-          reopened.turns[1]?.conversation.id,
+        assert.deepStrictEqual(turns[1]?.conversation, turns[0]?.conversation);
+      }),
+  );
+
+  it.effect(
+    "a first Turn cut while its command ran goes on by itself at the next start, where Claude Code resumes the conversation at its end, at no place and with no message of the user's",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const [first = ""] = recordedMessages(continuedTurn);
+        const watched = noting(
+          replayRecording(continuedTurn, {
+            startedWith: (start) => ({ ...start, model: "default" }),
+          }),
+        );
+        const run = yield* Scope.make();
+        const client = yield* connect(
+          yield* hostOn(dataFolder, watched.sdk).pipe(Scope.provide(run)),
+        );
+        const sessionId = yield* startSession(client, continuedTurn);
+        yield* send(client, sessionId, first);
+        yield* playUntil(client, sessionId, (received) =>
+          [...itemsIn(received).values()].some(({ content }) => content._tag === "ToolCall"),
+        );
+
+        yield* stopHostMovingClock(run);
+        const back = yield* connect(yield* hostOn(dataFolder, watched.sdk));
+        const after = yield* playUntil(
+          back,
+          sessionId,
+          (received) =>
+            turnsIn(received).size === 2 &&
+            ![...turnsIn(received).values()].some(({ end }) => end === null),
+        );
+
+        const items = [...itemsIn(after).values()];
+        assert.deepStrictEqual(
+          watched.queries.map(({ resume, resumeSessionAt }) => ({ resume, resumeSessionAt })),
+          [
+            { resume: undefined, resumeSessionAt: undefined },
+            { resume: conversationOf(continuedTurn), resumeSessionAt: undefined },
+          ],
+        );
+        assert.deepStrictEqual(
+          [...turnsIn(after).values()].map((turn) => turn.end?.reason),
+          ["hostStopped", "completed"],
+        );
+        assert.lengthOf(
+          items.filter(({ content }) => content._tag === "UserMessage"),
+          1,
+        );
+        assert.lengthOf(
+          items.filter(({ content }) => content._tag === "ContinuationMessage"),
+          1,
         );
       }),
   );
@@ -411,6 +471,7 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         const client = yield* connect(
           yield* hostOn(dataFolder, watched.sdk).pipe(Scope.provide(run)),
         );
+        yield* client.ChangeBenchSettings({ continueCutTurns: false });
         const sessionId = yield* startSession(client, secondTurn);
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId);

@@ -6,6 +6,7 @@ import type { SavedChange } from "../session-records.ts";
 import type { Declarations } from "../settings/declarations.ts";
 import { HeldBack, heldBackCommandOf, ImagesNotRead, SessionItemId } from "../shapes.ts";
 import type { QueuedMessage, SessionId, SessionSettings } from "../shapes.ts";
+import { turnIsOpen } from "./admission.ts";
 import { readImagesOfMessage } from "./images.ts";
 import type { ImageOfMessage, ImagesRefused } from "./images.ts";
 import type { Message } from "./message.ts";
@@ -31,7 +32,7 @@ export const mayFreeTheNext = ({ change }: SavedChange): boolean =>
 const freeToGo = Effect.fnUntraced(function* (state: SendingState, sessionId: SessionId) {
   const free =
     !state.hostStops &&
-    Option.isNone(yield* state.records.openTurnOf(sessionId)) &&
+    !(yield* turnIsOpen(state, sessionId)) &&
     Option.isNone(yield* state.records.openRequestOf(sessionId));
   return free ? yield* state.records.nextQueued(sessionId) : Option.none<WaitingMessage>();
 });

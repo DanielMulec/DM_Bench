@@ -7,10 +7,13 @@ import type { ItemClosing, SessionItemId } from "./shapes.ts";
  */
 type HandOverState = "owed" | "handed" | "neverRead" | "confirmed";
 
+const isMessage = ({ content }: ItemWrite) =>
+  content._tag === "UserMessage" || content._tag === "ContinuationMessage";
+
 const isOpenMessage = (item: ItemWrite) =>
   item.content._tag === "UserMessage" && item.closing === null;
 
-/** The user's messages of one Turn: the one it started with, if any, and those sent into it. */
+/** The messages of one Turn: the one it started with, if any, and those the user sent into it. */
 export class TurnMessages {
   readonly first: SessionItemId | null;
   readonly #states = new Map<SessionItemId, HandOverState>();
@@ -55,8 +58,7 @@ export class TurnMessages {
   // A message in doubt stays an ordinary one, as in Orca (#101).
   /** How an open Session Item of the Turn closes as the Turn ends. */
   closingAtTheEnd(item: ItemWrite): ItemClosing {
-    return item.content._tag !== "UserMessage" ||
-      (item.id !== this.first && this.neverHanded(item.id))
+    return !isMessage(item) || (item.id !== this.first && this.neverHanded(item.id))
       ? "interrupted"
       : "cancelled";
   }

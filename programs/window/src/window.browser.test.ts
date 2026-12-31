@@ -30,6 +30,7 @@ declare module "vite-plus/test/browser" {
     startHost: (options?: HostOptions) => Promise<RunningHost>;
     advanceClock: (url: string, millis: number) => Promise<void>;
     stopHost: (url: string) => Promise<void>;
+    stopHostMovingClock: (url: string) => Promise<void>;
     endHosts: () => Promise<void>;
     recordedMessage: (recording?: string) => Promise<string>;
     recordedMessages: (recording?: string) => Promise<ReadonlyArray<string>>;
@@ -76,6 +77,8 @@ const toolCalls = "tool-calls";
 const subagent = "subagent";
 // The recording of a Turn the user stopped while its answer streamed, and a message after it.
 const stoppedTurn = "stopped-turn";
+// The recording of a Turn the Host's stop cut while its command ran, and the one that goes on with it.
+const continuedTurn = "continued-turn";
 // The recordings of a permission Claude Code asked for: allowed, denied with words, and
 // stopped; and of two subagents whose permissions waited at once.
 const permissionAllowed = "permission-allowed";
@@ -1300,6 +1303,7 @@ describe("the session view", () => {
 
   it("marks a Turn as cut after DM Bench stopped in the middle of it, with the answer so far", async () => {
     const { host, playUntil, window } = await sessionInWindow();
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: false }));
     await sendIn(window, await commands.recordedMessage());
     await playUntil(answerArriving);
 
@@ -1312,6 +1316,47 @@ describe("the session view", () => {
     await messageBoxIn(again.window).fill("And now?");
     await expect.element(sendButtonIn(again.window)).toBeEnabled();
     expect(stopButtonIn(again.window).query()).toBeNull();
+  });
+
+  it("shows a cut Turn as cut off, and after it the line of DM Bench's asking where the Turn that goes on begins, in no bubble, with the queue still paused", async () => {
+    const { all, host, items, playUntil, sessionId, window } = await sessionInWindow({
+      recording: continuedTurn,
+    });
+    await sendIn(window, await commands.recordedMessage(continuedTurn));
+    await playUntil((saved) => toolCallIn(saved.items, "Bash") !== undefined);
+    await askHost(host, (client) =>
+      client.SendMessage({
+        sessionId: sessionId(),
+        itemId: SessionItemId.make(crypto.randomUUID()),
+        text: "And after that?",
+        queue: true,
+      }),
+    );
+
+    await commands.stopHostMovingClock(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      recording: continuedTurn,
+      clockAt: 60_000,
+    });
+    const line = regionIn(window).getByText(text("session.continued"));
+    await playUntilIn(back, sessionId)((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+
+    await expect.element(line, { timeout: 10_000 }).toBeVisible();
+    await expect.element(regionIn(window).getByText("harbour", { exact: true })).toBeVisible();
+    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
+    expect(
+      all(
+        "[data-kind=UserMessage], [data-turn-end], [data-kind=ContinuationMessage], [data-turn]",
+      ).map(
+        (each) => each.getAttribute("data-kind") ?? each.getAttribute("data-turn-end") ?? "Turn",
+      ),
+    ).toEqual(["UserMessage", "Turn", "hostStopped", "ContinuationMessage", "Turn"]);
+    expect(items().map(({ text: shown }) => shown)).not.toContain(text("harness.goOn"));
+    expect(window.getByText(text("harness.goOn")).query()).toBeNull();
+    await expect.element(window.getByText(text("session.queue.paused"))).toBeVisible();
   });
 
   it("shows Stop beside Send while a Turn runs; Stop ends the Turn, which says the user stopped it with its answer so far, and the next message goes on", async () => {
@@ -1357,6 +1402,7 @@ describe("the session view", () => {
 
   it("shows the Session as the Host holds it once the lost connection is back, with no item twice and none missing", async () => {
     const { host, items, playUntil, sessionId, shownAnswer, window } = await sessionInWindow();
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: false }));
     await sendIn(window, await commands.recordedMessage());
     await playUntil(answerArriving);
 
@@ -5375,6 +5421,7 @@ describe("the marks finished and unread and failed", () => {
 
   it("shows Failed on the row of a Session whose Turn the Host's stop cut, once the Host was started again, until the Session was seen", async () => {
     const { all, host, inSite, window } = await twoSessionsInWindow();
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: false }));
     await sendIn(window, await commands.recordedMessage());
     await switchTo(window, "app");
     await playUntilIn(host, () => inSite)(answerArriving);
@@ -5644,6 +5691,7 @@ describe("system notifications", () => {
 
   it("asks for nothing for a list that arrives whole: at connect, and after a lost connection for a Turn DM Bench's stop cut and one that ended meanwhile", async () => {
     const host = await startHost();
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: false }));
     const endedBefore = await turnElsewhere(host, app);
     setInFront(false);
     const { all, window } = openWindow();
@@ -6194,6 +6242,58 @@ describe("the Settings page", () => {
     await expect.element(shown).toHaveTextContent(text("settings.enter.queue"));
     await askHost(host, (client) => client.ChangeBenchSettings({ enterWhileTurnRuns: "send" }));
     await expect.element(shown).toHaveTextContent(text("settings.enter.send"));
+  });
+
+  it("switches going on after a restart off and on, on at first, keeps it across a reload, and shows another Client's change; switched off, a cut Turn stays cut", async () => {
+    const { host, playUntil, reload, sessionId, window } = await sessionInWindow({
+      recording: continuedTurn,
+    });
+    const shown = settingsPageIn(window).getByRole("switch", {
+      name: text("settings.continueCutTurns"),
+    });
+    const atHost = async (of: RunningHost) =>
+      (await askHost(of, (client) => client.OpenBenchSettings().pipe(Stream.runHead))).pipe(
+        Option.map(({ continueCutTurns }) => continueCutTurns),
+        Option.getOrUndefined,
+      );
+
+    await openSettingsIn(window);
+    await expect.element(shown).toBeChecked();
+    await expect
+      .element(shown)
+      .toHaveAccessibleDescription(text("settings.continueCutTurns.about"));
+    await shown.click();
+    await expect.element(shown).not.toBeChecked();
+    await expect.poll(() => atHost(host)).toBe(false);
+    await reload();
+    await openSettingsIn(window);
+    await expect.element(shown).not.toBeChecked();
+    await askHost(host, (client) => client.ChangeBenchSettings({ continueCutTurns: true }));
+    await expect.element(shown).toBeChecked();
+    await shown.click();
+    await expect.poll(() => atHost(host)).toBe(false);
+    await closeSettingsIn(window);
+    await sendIn(window, await commands.recordedMessage(continuedTurn));
+    await playUntil((saved) => toolCallIn(saved.items, "Bash") !== undefined);
+
+    await commands.stopHostMovingClock(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      recording: continuedTurn,
+      clockAt: 60_000,
+    });
+    await expect
+      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
+      .toBeVisible();
+    await commands.advanceClock(back.url, 300_000);
+
+    expect((await savedSession(back, sessionId()))?.turns).toHaveLength(1);
+    expect(regionIn(window).getByText(text("session.continued")).query()).toBeNull();
+    await openSettingsIn(window);
+    await shown.click();
+    await expect.poll(() => atHost(back)).toBe(true);
   });
 
   it("a pick of the idle time that does not reach the Host leaves it as it was, and the frame says why", async () => {

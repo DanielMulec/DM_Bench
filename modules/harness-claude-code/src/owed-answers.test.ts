@@ -139,6 +139,7 @@ describe("an answer on its way to Claude Code", { timeout: 30_000 }, () => {
           "theStreamAsked",
           { program },
         );
+        yield* client.ChangeBenchSettings({ continueCutTurns: false });
         const { asked, sessionId } = yield* TestClock.withLive(
           untilAskedInItsOwnTime(client, permissionDenied),
         );
@@ -150,7 +151,11 @@ describe("an answer on its way to Claude Code", { timeout: 30_000 }, () => {
 
         const inputs = new Array<string>();
         const later = yield* throwawayDataFolder;
-        const { sdk } = notingAnswers(replayRecording(permissionAllowed), later);
+        const { conversationId } = asked.turns[0]?.conversation ?? assert.fail("No Turn asked.");
+        const resuming = replayRecording(permissionAllowed, {
+          startedWith: (start) => ({ ...start, resume: conversationId }),
+        });
+        const { sdk } = notingAnswers(resuming, later);
         const again = yield* connect(
           yield* hostOn(dataFolder, sdk, {}, (module) =>
             notingInputs(inputs)(withoutTitles(module)),

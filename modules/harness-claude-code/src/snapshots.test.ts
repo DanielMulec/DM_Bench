@@ -1001,6 +1001,7 @@ const cutTurn = Effect.gen(function* () {
   const held = yield* heldSdk(replayRecording(stoppedTurn));
   const run = yield* Scope.make();
   const client = yield* connect(yield* hostOn(dataFolder, held.sdk).pipe(Scope.provide(run)));
+  yield* client.ChangeBenchSettings({ continueCutTurns: false });
   const sessionId = yield* startSession(client, folder, stoppedTurn);
   const follower = yield* follow(client, sessionId);
   const [message = ""] = recordedMessages(stoppedTurn);
@@ -1996,7 +1997,11 @@ const backgroundCommand = "background-command-finished";
 const listedTurnsOf = (listed: ChangedTurns) =>
   listed.turns.map((turn) => [
     turn.number,
-    turn.opening._tag === "OpenedByMessage" ? turn.opening.begins : turn.opening.after,
+    turn.opening._tag === "OpenedByHarness"
+      ? turn.opening.after
+      : turn.opening._tag === "OpenedByMessage"
+        ? turn.opening.begins
+        : assert.fail("DM Bench's own message opened the Turn."),
     turn.fileCount,
     turn.added,
     turn.removed,

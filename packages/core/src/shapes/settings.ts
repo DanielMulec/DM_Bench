@@ -140,6 +140,8 @@ export class BenchSettings extends Schema.Class<BenchSettings, { readonly brand:
    */
   idleTime: IdleTime,
   enterWhileTurnRuns: EnterWhileTurnRuns,
+  /** Whether the Host's start has the Harness go on with the Turns that DM Bench's stop cut. */
+  continueCutTurns: Schema.Boolean,
 }) {}
 
 /** A change of DM Bench's own settings; what it does not name stays as it is. */
@@ -148,6 +150,7 @@ export const BenchSettingsChange = Schema.Struct({
   projectTrust: Schema.optionalKey(Schema.Boolean),
   idleTime: Schema.optionalKey(IdleTime),
   enterWhileTurnRuns: Schema.optionalKey(EnterWhileTurnRuns),
+  continueCutTurns: Schema.optionalKey(Schema.Boolean),
 });
 export type BenchSettingsChange = typeof BenchSettingsChange.Type;
 

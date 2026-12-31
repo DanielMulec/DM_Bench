@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { firstTitle } from "../titles.ts";
 import type { Migration } from "./database.ts";
+import { continuingCutTurns } from "./continuing-cut-turns.ts";
 import { owedWorkOfEveryKind } from "./owed-work-of-every-kind.ts";
 
 /**
@@ -444,4 +445,5 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  continuingCutTurns,
 ];

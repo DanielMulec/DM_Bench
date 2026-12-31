@@ -26,8 +26,12 @@ const conversationOf = (messages: ReadonlyArray<SDKMessage>): string | undefined
     message.type === "system" && message.subtype === "init" ? [message.session_id] : [],
   )[0];
 
-const translated = (messages: ReadonlyArray<SDKMessage>, messageId = "a-message") => {
-  const translation = new Translation(messageId, false, [], () => 0);
+const translated = (
+  messages: ReadonlyArray<SDKMessage>,
+  messageId = "a-message",
+  resumed = false,
+) => {
+  const translation = new Translation(messageId, resumed, [], () => 0);
   return messages.flatMap((message) => translation.read(message));
 };
 
@@ -63,6 +67,27 @@ describe("the place a later Turn resumes Claude Code's conversation at", () => {
     // Reported once the result came, just before the Turn's end.
     assert.strictEqual(moved[0]?.[1], (ended[0] ?? 0) - 1);
     assert.strictEqual(conversationOf(second), conversationOf(first));
+  });
+
+  it("is the first message of a new conversation as Claude Code takes it, before the message counts as taken, and is not told so where the Turn resumes one", () => {
+    const messages = delivered("plain-text-answer");
+    const message = messages.find((each) => each.type === "user")?.uuid ?? "-";
+    const beforeTheAnswer = messages.slice(
+      0,
+      messages.findIndex((each) => each.type === "assistant"),
+    );
+
+    const begun = translated(beforeTheAnswer, message);
+    const resumed = translated(beforeTheAnswer, message, true);
+
+    const taken = begun.findIndex((report) => report._tag === "MessageTaken");
+    assert.deepStrictEqual(placesIn(begun), {
+      named: [[conversationOf(messages) ?? "-", taken - 1]],
+      moved: [[message, taken - 1]],
+      ended: [],
+    });
+    assert.isTrue(resumed.some((report) => report._tag === "MessageTaken"));
+    assert.deepStrictEqual(placesIn(resumed), { named: [], moved: [], ended: [] });
   });
 
   it("settles nothing while the answer streams, before Claude Code's result, also for a message it delivered whole", () => {

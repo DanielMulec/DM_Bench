@@ -179,6 +179,12 @@ const BenchRows = ({
         enter={settings.enterWhileTurnRuns}
         onPick={(enterWhileTurnRuns) => change({ enterWhileTurnRuns })}
       />
+      <SwitchRow
+        label={text("settings.continueCutTurns")}
+        about={text("settings.continueCutTurns.about")}
+        on={settings.continueCutTurns}
+        onChange={(on) => change({ continueCutTurns: on })}
+      />
     </Group>
   );
 };

@@ -65,6 +65,14 @@ export class ResumePosition {
     };
   }
 
+  /** At the message a new conversation begins with, by its `uuid`: that message, in its conversation. */
+  begins(uuid: string): ReadonlyArray<HarnessReport> {
+    const conversationId = this.#conversation;
+    return conversationId === null
+      ? []
+      : [{ _tag: "ResumePositionMoved", conversationId, position: uuid }];
+  }
+
   /**
    * At a result: the place that settled, in its conversation, or nothing. `completed` tells
    * whether the result completed Claude Code's work, which answers every message before it.

@@ -2,7 +2,7 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { SessionId, SnapshotOutcome } from "../shapes.ts";
+import { ContinuationMessage, SessionId, SnapshotOutcome } from "../shapes.ts";
 import type { TurnChanges, TurnId } from "../shapes.ts";
 import { encodeChanges } from "./rows.ts";
 import type { queueStatements } from "./queue.ts";
@@ -27,14 +27,17 @@ export const leftOpenStatements = (
           UNION ${queue.sessionsToSortOut}`,
   });
 
-  const keepsQueues = Effect.map(
-    sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'queued_messages'`,
+  const notesHostRuns = Effect.map(
+    sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'host_runs'`,
     (tables) => tables.length > 0,
   );
 
-  const holdsOnlyMessagesBackInQueue = sql`harness_started IS NULL AND NOT EXISTS (
+  const holdsOnlyMessagesNeverHandedOver = sql`harness_started IS NULL AND NOT EXISTS (
     SELECT 1 FROM session_items i WHERE i.session_id = turns.session_id AND i.turn_id = turns.id
-      AND (i.content ->> '$.backInQueue') IS NOT 1)`;
+      AND (i.content ->> '$.backInQueue') IS NOT 1
+      AND NOT (i.kind = ${ContinuationMessage.identifier} AND EXISTS (
+        SELECT 1 FROM message_hand_overs h
+        WHERE h.session_id = i.session_id AND h.item_id = i.id AND h.handing_at IS NULL)))`;
 
   const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
     const back = yield* queue.takeBackNeverHanded(sessionId);
@@ -52,7 +55,7 @@ export const leftOpenStatements = (
     const neverBegan = yield* sql<{ readonly id: string }>`
       UPDATE turns SET never_began = 1
       WHERE session_id = ${sessionId} AND end_reason = 'hostStopped'
-        AND ${shown} AND ${holdsOnlyMessagesBackInQueue} RETURNING id`;
+        AND ${shown} AND ${holdsOnlyMessagesNeverHandedOver} RETURNING id`;
     if (back.length + items.length + ended.length === 0 && !held) {
       return Option.none();
     }
@@ -91,5 +94,5 @@ export const leftOpenStatements = (
       : Option.some(yield* statements.nextChange(sessionId, [], [turnId]));
   });
 
-  return { sessionsLeftOpen, keepsQueues, closeSession, writeSecond };
+  return { sessionsLeftOpen, notesHostRuns, closeSession, writeSecond };
 };
