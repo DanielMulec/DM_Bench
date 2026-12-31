@@ -5,7 +5,7 @@ import type { Migration } from "./database.ts";
 
 // `owed_work` refers to no Session, as a deleted one's leftovers are owed after it (ADR 0024). `tries`
 // counts a piece's begun tries, `available_at` is when the next may begin after a failed one, in ms
-// since 1970. `title_revision` numbers the titles set, and `name_given_up` is one no try wrote.
+// since 1970. `title_revision` numbers the titles set, and `title_given_up` is the one no try wrote.
 export const owedWorkOfEveryKind: Migration = {
   id: 24,
   name: "owed-work-of-every-kind",
@@ -36,6 +36,6 @@ export const owedWorkOfEveryKind: Migration = {
       ORDER BY started_at, rowid
     `;
     yield* sql`ALTER TABLE sessions ADD COLUMN title_revision INTEGER NOT NULL DEFAULT 0`;
-    yield* sql`ALTER TABLE harness_conversations ADD COLUMN name_given_up INTEGER`;
+    yield* sql`ALTER TABLE sessions ADD COLUMN title_given_up INTEGER`;
   }),
 };

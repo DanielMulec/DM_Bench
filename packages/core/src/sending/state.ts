@@ -25,8 +25,8 @@ export interface SendingState {
   readonly owedWork: OwedWork["Service"];
   /** The kind of owed work that hands a message to a Harness (`handingOver`). */
   readonly handingOver: OwedWorkKindOf<{ readonly message: SessionItemId }>;
-  /** The messages whose hand-over is on the list of owed work, from their save on. */
-  readonly owedMessages: Map<SessionItemId, OwedMessage>;
+  /** The messages of each Session whose hand-over is on the list of owed work, from their save on. */
+  readonly owedMessages: Map<SessionId, Map<SessionItemId, OwedMessage>>;
   /**
    * The open streams, the idle sweep, the asks whether a stream takes the next Turn, title calls,
    * name writes, second Snapshots and deletes, in a scope the Host's stop closes.

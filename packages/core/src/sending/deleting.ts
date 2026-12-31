@@ -7,11 +7,9 @@ import { ImageId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import { deleteRequest } from "./client-requests.ts";
 import type { SessionRequest } from "./client-requests.ts";
-import { owedNoMore } from "./hand-over.ts";
 import { keepWhileRunning } from "./on-its-way.ts";
 import { stopGrace } from "./open-streams.ts";
 import { endStream, stopForDelete } from "./stream-stops.ts";
-import { messagesOf } from "./stream-state.ts";
 import type { OpenStream } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -63,7 +61,6 @@ const removeOnceStopped = (
   runningThen: RunningForSession,
 ) =>
   Effect.gen(function* () {
-    const { stream } = runningThen;
     const stopped = yield* Effect.timeoutOption(endRunning(runningThen), stopGrace);
     if (Option.isNone(stopped)) {
       yield* Effect.logWarning(
@@ -77,7 +74,7 @@ const removeOnceStopped = (
         yield* state.records.remove(sessionId, owes);
         yield* state.settings.gone(sessionId);
         yield* state.owedWork.endRemoved(sessionId);
-        yield* owedNoMore(state, stream === undefined ? [] : messagesOf(stream.turn));
+        state.owedMessages.delete(sessionId);
         state.secondSnapshots.delete(sessionId);
         yield* state.owedWork.wake(sessionId);
       }),

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, Exit, Fiber, Option, Queue, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -45,6 +46,7 @@ import {
   refusalOf,
   savedOf,
 } from "./test-support/client-requests.ts";
+import { held } from "./test-support/served-requests.ts";
 import { settingsOf, untilDeclared } from "./test-support/settings.ts";
 import {
   access,
@@ -1310,6 +1312,80 @@ describe("the images of a Queued Message", () => {
       assert.deepStrictEqual(left, []);
       assert.strictEqual(fixture.starts.length, 1);
       assert.deepStrictEqual(startedTexts(fixture), []);
+    }),
+  );
+});
+
+/** A Session being deleted, which the Host holds open until its stream's end is given up. */
+const deleting = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const deletion = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+  return {
+    /** What is there once every start that the Host has begun with is through, the delete still open. */
+    whileItIsOpen: Effect.fnUntraced(function* (dataFolder: string, fixture: WarmAdapterFixture) {
+      const message = { sessionId, itemId: newMessageId(), text: "Is it here?" };
+      const refused = refusalOf(yield* Effect.exit(client.SendMessage(message)));
+      yield* Effect.forEach(Array.from({ length: 20 }), () => client.DescribeHost());
+      const rowsOf = (table: "queued_messages" | "turns") =>
+        inDatabase(dataFolder, (db) => db.prepare(`SELECT * FROM ${table}`).all());
+      return {
+        refused,
+        isOpen: deletion.pollUnsafe() === undefined,
+        turnEnds: rowsOf("turns").map((row) => row["end_reason"]),
+        queued: rowsOf("queued_messages").length,
+        starts: fixture.starts.length,
+        startedInTheStream: startedTexts(fixture),
+      };
+    }),
+    letGo: Effect.andThen(TestClock.adjust("10 seconds"), Fiber.join(deletion)),
+  };
+});
+
+const nothingStarted = {
+  refused: "sessionNotFound",
+  isOpen: true,
+  turnEnds: ["completed"],
+  queued: 1,
+  starts: 1,
+  startedInTheStream: [],
+};
+
+describe("a Queued Message of a Session whose delete is under way", () => {
+  it.effect("starts no Turn as the running one ends", () =>
+    Effect.gen(function* () {
+      const fixture = warmAdapterFixture("1 hour");
+      fixture.holdTheStop();
+      const { client, dataFolder, sessionId } = yield* working(fixture);
+      yield* queue(client, sessionId, "Next.");
+      const deletion = yield* deleting(client, sessionId);
+      yield* untilSeen(client, () => fixture.seen.inputs.includes("StopTurn"));
+
+      yield* Queue.offer(fixture.control, "endsItsTurn");
+      yield* untilSeen(client, () => fixture.seen.ending === 1);
+      const meanwhile = yield* deletion.whileItIsOpen(dataFolder, fixture);
+      yield* deletion.letGo;
+
+      assert.deepStrictEqual(meanwhile, nothingStarted);
+      assert.strictEqual(fixture.starts.length, 1);
+    }),
+  );
+
+  it.effect("starts no Turn where the Host was already asking the open stream to take it", () =>
+    Effect.gen(function* () {
+      const asked = held();
+      const fixture = warmAdapterFixture("1 hour", () => Effect.as(asked.pass, true));
+      const { client, dataFolder, sessionId } = yield* working(fixture);
+      yield* queue(client, sessionId, "Next.");
+      yield* Queue.offer(fixture.control, "endsItsTurn");
+      yield* asked.reached;
+      const deletion = yield* deleting(client, sessionId);
+      yield* untilSeen(client, () => fixture.seen.ending === 1);
+
+      yield* asked.letGo;
+      const meanwhile = yield* deletion.whileItIsOpen(dataFolder, fixture);
+      yield* deletion.letGo;
+
+      assert.deepStrictEqual(meanwhile, nothingStarted);
+      assert.strictEqual(fixture.starts.length, 1);
     }),
   );
 });

@@ -182,9 +182,14 @@ export const killableHost = Effect.fnUntraced(function* (
   );
   const url = yield* untilTold(host, host.ready);
   const client = yield* connect({ url });
+  const { pid } = host.child;
+  if (pid === undefined) {
+    return yield* Effect.die(new Error("The Host's process has no id."));
+  }
   return {
     client,
     url,
+    processId: pid,
     kill: signalOnceKilled(host),
     holdTheListOf: (sessionId: SessionId) =>
       Effect.sync(() => {

@@ -206,16 +206,8 @@ export const namingIntoFile = (state: SendingState): OwedWorkKind =>
             ),
           );
     },
-    onGivenUp: Effect.fnUntraced(function* (sessionId, { titleRevision }) {
-      const harness = Option.getOrUndefined(state.slot)?.id;
-      const conversation =
-        harness === undefined
-          ? Option.none()
-          : yield* state.records.conversationNameOf(sessionId, harness);
-      if (Option.isSome(conversation)) {
-        yield* state.records.keepNameGivenUp(conversation.value.id, titleRevision);
-      }
-    }),
+    onGivenUp: (sessionId, { titleRevision }) =>
+      state.records.keepTitleGivenUp(sessionId, titleRevision),
   });
 
 /**
@@ -254,7 +246,7 @@ export const oweNameNotWritten = Effect.fnUntraced(function* (
   const toWrite = Option.getOrUndefined(yield* nameToWrite(nameWriteOf(state, sessionId, slot.id)));
   if (
     toWrite !== undefined &&
-    toWrite.conversation.titleRevision !== toWrite.conversation.nameGivenUp
+    toWrite.conversation.titleRevision !== toWrite.conversation.titleGivenUp
   ) {
     yield* oweIntoFile(state, sessionId, state.owedWork.oweOnce);
   }

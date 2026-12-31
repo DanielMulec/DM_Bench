@@ -170,8 +170,8 @@ export const recordStatements = (sql: Database["Service"]) => {
     Request: Schema.Struct({ sessionId: Schema.String, harness: Schema.String }),
     Result: ConversationRow,
     execute: ({ harness, sessionId }) =>
-      sql`SELECT c.id, c.harness, c.conversation_id, c.resume_at, c.name_written, c.name_given_up,
-            s.title, s.title_revision
+      sql`SELECT c.id, c.harness, c.conversation_id, c.resume_at, c.name_written,
+            s.title, s.title_revision, s.title_given_up
           FROM harness_conversations c JOIN sessions s ON s.id = c.session_id
           WHERE c.session_id = ${sessionId} AND c.harness = ${harness}
           ORDER BY c.rowid DESC LIMIT 1`,

@@ -7,15 +7,17 @@ import type { SessionId } from "../shapes.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendingState } from "./state.ts";
 
-/** Forgets the messages, apart from one owed anew since. */
-export const owedNoMore = (
+const forgetUnlessOwedAnew = (
   { owedMessages }: Pick<SendingState, "owedMessages">,
-  messages: ReadonlyArray<OwedMessage>,
+  sessionId: SessionId,
+  owed: OwedMessage,
 ) =>
   Effect.sync(() => {
-    for (const owed of messages) {
-      if (owedMessages.get(owed.message.id) === owed) {
-        owedMessages.delete(owed.message.id);
+    const ofSession = owedMessages.get(sessionId);
+    if (ofSession?.get(owed.message.id) === owed) {
+      ofSession.delete(owed.message.id);
+      if (ofSession.size === 0) {
+        owedMessages.delete(sessionId);
       }
     }
   });
@@ -38,7 +40,7 @@ export const handingOver = (
         // first of them first: one let go out of that order would wait for the first for good (#101).
         // That can be while its answer is waited for, so it is looked at again as it is let go.
         const owedNext = Effect.map(owedWork.isNext(sessionId, kind.owes({ message })), (next) =>
-          next ? state.owedMessages.get(message) : undefined,
+          next ? state.owedMessages.get(sessionId)?.get(message) : undefined,
         );
         const owed = yield* state.taking.withPermit(owedNext);
         if (owed === undefined) {
@@ -54,7 +56,7 @@ export const handingOver = (
           if (letGo) {
             yield* Deferred.await(owed.left);
           }
-        }).pipe(Effect.ensuring(owedNoMore(state, [owed])));
+        }).pipe(Effect.ensuring(forgetUnlessOwedAnew(state, sessionId, owed)));
       }),
   });
   return kind;
@@ -91,8 +93,10 @@ export const handOverNext = (
 ) =>
   Effect.andThen(
     Effect.sync(() => {
+      const ofSession = state.owedMessages.get(sessionId) ?? new Map<SessionItemId, OwedMessage>();
+      state.owedMessages.set(sessionId, ofSession);
       for (const each of owed) {
-        state.owedMessages.set(each.message.id, each);
+        ofSession.set(each.message.id, each);
       }
     }),
     state.owedWork.wake(sessionId),

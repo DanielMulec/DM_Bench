@@ -12,6 +12,7 @@ import { startedSession } from "../test-support/host-services.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
 import { handingOver } from "./hand-over.ts";
 import { leaveTheList, owedAnew, owedMessage } from "./owed-message.ts";
+import type { SessionItemId } from "../shapes.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendingState } from "./state.ts";
 
@@ -49,6 +50,8 @@ const handOvers = Effect.gen(function* () {
     const begun = yield* Queue.unbounded<string>();
     const looked = yield* Queue.unbounded<void>();
     const owedMessages: SendingState["owedMessages"] = new Map();
+    const ofSession = new Map<SessionItemId, OwedMessage>();
+    owedMessages.set(sessionId, ofSession);
     const kind = handingOver(
       { owedMessages, taking },
       {
@@ -68,7 +71,7 @@ const handOvers = Effect.gen(function* () {
       looked: Queue.take(looked),
       owe: (owed: OwedMessage) =>
         Effect.gen(function* () {
-          owedMessages.set(owed.message.id, owed);
+          ofSession.set(owed.message.id, owed);
           yield* owedWork.owe(sessionId, pieceOf(owed));
           yield* owedWork.wake(sessionId);
         }),
@@ -77,10 +80,11 @@ const handOvers = Effect.gen(function* () {
         Effect.gen(function* () {
           for (const owed of again) {
             yield* owedWork.oweAnew(sessionId, pieceOf(owed));
-            owedMessages.set(owed.message.id, owed);
+            ofSession.set(owed.message.id, owed);
           }
           leaveTheList(before);
         }),
+      ofSession,
       owedMessages,
       /** As a delete does, which removes the Session's list with it. */
       removeTheList: Effect.gen(function* () {
@@ -108,21 +112,21 @@ describe("the hand-overs of a Session's messages", () => {
   ] as const) {
     it.effect(`one cut because its Session was deleted ${what}`, () =>
       Effect.gen(function* () {
-        const { looked, owe, owedMessages, removeTheList } = yield* handOvers;
+        const { looked, ofSession, owe, removeTheList } = yield* handOvers;
         const { owed } = sent();
         yield* owe(owed);
         yield* looked;
-        const before = owedMessages.get(owed.message.id);
+        const before = ofSession.get(owed.message.id);
         const again = owedAnew(owed);
         if (replaced) {
-          owedMessages.set(owed.message.id, again);
+          ofSession.set(owed.message.id, again);
         }
 
         yield* removeTheList;
         yield* Effect.forEach(Array.from({ length: 100 }), () => Effect.yieldNow);
 
         assert.strictEqual(before, owed);
-        assert.strictEqual(owedMessages.get(owed.message.id), replaced ? again : undefined);
+        assert.strictEqual(ofSession.get(owed.message.id), replaced ? again : undefined);
         assert.isFalse(Deferred.isDoneUnsafe(owed.go));
       }),
     );

@@ -6,20 +6,19 @@ import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import { NoSnapshot, SnapshotTaken, TurnId } from "../shapes.ts";
 import type { SessionId, SnapshotOutcome, Turn } from "../shapes.ts";
 import { secondIsWorthTrying } from "../snapshots.ts";
+import type { PlaceOfTurn } from "../snapshots/capture.ts";
 import { joinedUnlessHostStops } from "./on-its-way.ts";
 import type { SendingState } from "./state.ts";
 
 const SecondSnapshot = Schema.Struct({
   turn: TurnId,
-  captured: Schema.NullOr(SnapshotTaken),
+  captured: Schema.NullOr(SnapshotTaken).annotate({
+    description:
+      "The Snapshot once it is taken: its list of changes is then all that is left to make.",
+  }),
 });
+type SecondSnapshotOwed = typeof SecondSnapshot.Type;
 const secondSnapshotPieces = owedPieces("secondSnapshot", SecondSnapshot);
-
-interface SecondSnapshotOwed {
-  readonly turn: TurnId;
-  /** The Snapshot once it is taken: its list of changes is then all that is left to make. */
-  readonly captured: SnapshotTaken | null;
-}
 
 const owes = (turn: TurnId, captured: SnapshotTaken | null = null) =>
   secondSnapshotPieces.owes({ turn, captured });
@@ -66,11 +65,18 @@ const settled = ({ secondSnapshots }: SendingState, sessionId: SessionId, turn: 
     }
   });
 
+const takenBefore = (
+  { snapshots }: SendingState,
+  place: PlaceOfTurn,
+  { captured }: SecondSnapshotOwed,
+) => (captured === null ? snapshots.secondStanding(place) : Effect.succeedSome(captured));
+
 const captureFromRecord = Effect.fnUntraced(function* (
-  { owedWork, projects, records, snapshots }: SendingState,
+  state: SendingState,
   sessionId: SessionId,
   piece: SecondSnapshotOwed,
 ) {
+  const { owedWork, projects, records, snapshots } = state;
   const turnId = piece.turn;
   const found = yield* projects.session(sessionId);
   const kept = Option.getOrUndefined(yield* records.turn(sessionId, turnId))?.snapshots;
@@ -79,13 +85,17 @@ const captureFromRecord = Effect.fnUntraced(function* (
   }
   const { before } = kept;
   const { folder } = found.value;
+  const place = { folder, sessionId, turnId };
   const stillThere = Effect.map(projects.session(sessionId), Option.isSome);
   const keepCaptured = (captured: SnapshotTaken) =>
     owedWork.replace(sessionId, secondSnapshotPieces.owes(piece), owes(turnId, captured));
-  const captured: Option.Option<SnapshotOutcome> =
-    piece.captured === null
-      ? yield* snapshots.captureSecond({ folder, sessionId, turnId }, stillThere, keepCaptured)
-      : Option.some(piece.captured);
+  const taken = yield* takenBefore(state, place, piece);
+  if (piece.captured === null && Option.isSome(taken)) {
+    yield* keepCaptured(taken.value);
+  }
+  const captured: Option.Option<SnapshotOutcome> = Option.isSome(taken)
+    ? taken
+    : yield* snapshots.captureSecond(place, stillThere, keepCaptured);
   if (Option.isNone(captured)) {
     return;
   }
@@ -95,6 +105,31 @@ const captureFromRecord = Effect.fnUntraced(function* (
       ? yield* snapshots.changesBetween(folder, before, after)
       : null;
   yield* records.saveSecondSnapshot(sessionId, turnId, after, changes);
+});
+
+const settleGivenUp = Effect.fnUntraced(function* (
+  state: SendingState,
+  sessionId: SessionId,
+  piece: SecondSnapshotOwed,
+) {
+  const found = yield* state.projects.session(sessionId);
+  const taken = Option.isNone(found)
+    ? Option.none()
+    : yield* takenBefore(
+        state,
+        { folder: found.value.folder, sessionId, turnId: piece.turn },
+        piece,
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning("Git could not tell whether a Snapshot was taken.", error),
+            Option.none(),
+          ),
+        ),
+      );
+  const after = Option.getOrElse(taken, () => new NoSnapshot({ reason: "failed" }));
+  yield* state.records.saveSecondSnapshot(sessionId, piece.turn, after, null);
+  yield* settled(state, sessionId, piece.turn);
 });
 
 /**
@@ -114,11 +149,5 @@ export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
         Effect.flatMap((capturing) => joinedUnlessHostStops(state, capturing)),
         Effect.andThen(settled(state, sessionId, piece.turn)),
       ),
-    onGivenUp: (sessionId, { captured, turn }) => {
-      const after = captured ?? new NoSnapshot({ reason: "failed" });
-      return Effect.andThen(
-        state.records.saveSecondSnapshot(sessionId, turn, after, null),
-        settled(state, sessionId, turn),
-      );
-    },
+    onGivenUp: (sessionId, piece) => settleGivenUp(state, sessionId, piece),
   });

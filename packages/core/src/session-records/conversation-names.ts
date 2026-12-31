@@ -12,12 +12,11 @@ export interface ConversationName {
   readonly conversationId: string | null;
   /** The name last written into it, or it was started with; null while there is none. */
   readonly nameWritten: string | null;
-  /** The `titleRevision` that no try could write into the conversation's file; null for none. */
-  readonly nameGivenUp: number | null;
-  /** The Session's title, null while it has none. */
   readonly title: string | null;
   /** Tells this title from every other the Session had, also one of the same words. */
   readonly titleRevision: number;
+  /** The newest `titleRevision` that no try could write into a conversation's file; null for none. */
+  readonly titleGivenUp: number | null;
 }
 
 /** The names of the Harness Conversations, as `SessionRecords` tells and keeps them. */
@@ -29,9 +28,9 @@ export const conversationNames = (sql: Database["Service"], statements: RecordSt
           id: row.id,
           conversationId: row.conversation_id,
           nameWritten: row.name_written,
-          nameGivenUp: row.name_given_up,
           title: row.title,
           titleRevision: row.title_revision,
+          titleGivenUp: row.title_given_up,
         })),
       ),
       Effect.orDie,
@@ -43,8 +42,9 @@ export const conversationNames = (sql: Database["Service"], statements: RecordSt
       Effect.orDie,
     );
 
-  const keepGivenUp = (conversation: string, titleRevision: number) =>
-    sql`UPDATE harness_conversations SET name_given_up = ${titleRevision} WHERE id = ${conversation}`.pipe(
+  const keepGivenUp = (sessionId: SessionId, titleRevision: number) =>
+    sql`UPDATE sessions SET title_given_up = title_revision
+        WHERE id = ${sessionId} AND title_revision = ${titleRevision}`.pipe(
       Effect.asVoid,
       Effect.orDie,
     );

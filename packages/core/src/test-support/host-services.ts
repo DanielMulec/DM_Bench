@@ -22,15 +22,14 @@ import { newRequestId } from "./client-requests.ts";
 export interface Around {
   readonly receipts?: (receipts: Receipts["Service"]) => Receipts["Service"];
   readonly records?: (records: SessionRecords["Service"]) => SessionRecords["Service"];
-  /** The database in the file. */
   readonly database?: (file: string) => ReturnType<typeof Database.layer>;
   readonly owedWork?: ReadonlyArray<OwedWorkKind>;
 }
 
 const asItIs = <A>(service: A): A => service;
 
-/** Sending and what it stands on, as the Host builds them, with no connection before them. */
-export const servicesOn = (
+/** What Sending stands on, as the Host builds it. */
+export const servicesUnderSending = (
   adapter: HarnessAdapter,
   dataFolder: string,
   {
@@ -40,8 +39,7 @@ export const servicesOn = (
     records = asItIs,
   }: Around = {},
 ) =>
-  Sending.layer.pipe(
-    Layer.provideMerge(BenchSettingsStore.layer),
+  BenchSettingsStore.layer.pipe(
     Layer.provideMerge(Snapshots.layer(dataFolder)),
     Layer.provideMerge(StoredImages.layer(dataFolder)),
     Layer.provideMerge(Settings.layer),
@@ -62,6 +60,10 @@ export const servicesOn = (
     // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the Host's own file system (host.ts)
     Layer.provide(NodeFileSystem.layer),
   );
+
+/** Sending and what it stands on, as the Host builds them, with no connection before them. */
+export const servicesOn = (...under: Parameters<typeof servicesUnderSending>) =>
+  Sending.layer.pipe(Layer.provideMerge(servicesUnderSending(...under)));
 
 export const startedSession = Effect.gen(function* () {
   const projects = yield* Projects;

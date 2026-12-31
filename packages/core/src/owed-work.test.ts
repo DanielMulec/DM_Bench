@@ -22,9 +22,8 @@ import {
   refusalOf,
 } from "./test-support/client-requests.ts";
 import {
-  repositoryWithAGitThatFails,
   repositoryWithAGitThatHangs,
-  untilTheGit,
+  repositoryWithAGitThatStopsItsHost,
 } from "./test-support/hanging-git.ts";
 import { alwaysFails, killableHost } from "./test-support/host-process.ts";
 import { held, servedRequests, until } from "./test-support/served-requests.ts";
@@ -420,7 +419,7 @@ describe("an answer on its way while the list is read", () => {
 /** What the list holds of its oldest piece. */
 const firstOwedIn = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
-    db.prepare("SELECT kind, tries, available_at FROM owed_work ORDER BY id LIMIT 1").get(),
+    db.prepare("SELECT kind, piece, tries, available_at FROM owed_work ORDER BY id LIMIT 1").get(),
   );
 
 /** Two pieces on a Session's list, one of which no try goes through, as a killable Host takes them. */
@@ -521,9 +520,12 @@ describe("a Host killed while owed work is tried again", { timeout: 30_000 }, ()
 });
 
 /** The Host's requests, served on the stand-in below the Core whose stream stays open. */
-const servedOn = Effect.fnUntraced(function* (fixture: WarmAdapterFixture) {
+const servedOn = Effect.fnUntraced(function* (
+  fixture: WarmAdapterFixture,
+  around: Parameters<typeof servedRequests>[2] = {},
+) {
   const dataFolder = yield* throwawayDataFolder;
-  return { dataFolder, ...(yield* servedRequests(fixture.module, dataFolder)) };
+  return { dataFolder, ...(yield* servedRequests(fixture.module, dataFolder, around)) };
 });
 
 describe("the order of what a Session owes", () => {
@@ -721,32 +723,55 @@ describe("a Stop, among what its Session owes", () => {
   );
 
   it.effect(
-    "of a Background Task is taken by the Harness Adapter behind an answer offered to it before, which it had not taken yet",
+    "of a Background Task is taken by the Harness Adapter behind an answer offered to it before, also while a message holds up what else the stream is to hand over",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
         fixture.takeAnswersClosingNothing();
-        const dataFolder = yield* throwawayDataFolder;
-        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-        const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, worksOnThenReads);
+        const list = heldList();
+        const served = yield* servedOn(fixture, { owedWork: [list.kind] });
+        const { ask, dataFolder, holdAnswer, send: say, session } = served;
+        const sessionId = yield* session;
+        const sent = holdAnswer("3");
+        yield* say(0, "1", { sessionId, itemId: newMessageId(), text: worksOnThenReads });
+        yield* until(() => fixture.starts.length === 1 && owedIn(dataFolder).length === 0);
         yield* Queue.offerAll(fixture.control, [backgroundTask(null), "asks"]);
-        yield* untilOpen(client, sessionId, backgroundRequestId);
-
-        yield* client.AnswerRequest({
+        yield* until(() => isOpenIn(dataFolder, backgroundRequestId));
+        list.hold(dataFolder, sessionId);
+        yield* ask(1, "2", "AnswerRequest", {
+          requestId: newRequestId(),
           sessionId,
           itemId: backgroundRequestId,
-          answer: new Allow({}),
+          answer: { _tag: "Allow" },
         });
-        yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
-        yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
-        yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
+        yield* until(() => owedIn(dataFolder).length === 2);
+        yield* say(0, "3", { sessionId, itemId: newMessageId(), text: "And this." });
+        yield* sent.reached;
+        const owedAtFirst = owedIn(dataFolder);
+
+        yield* list.letGo;
+        yield* until(() => owedIn(dataFolder).length === 1);
+        const owedOnceOffered = owedIn(dataFolder);
+        yield* ask(1, "4", "StopBackgroundTask", {
+          requestId: newRequestId(),
+          sessionId,
+          itemId: taskId,
+        });
+        yield* until(() => served.out.some(({ id }) => id === "4"));
+        yield* until(() => owedIn(dataFolder).length === 1);
         const takenBefore = [...fixture.seen.inputs];
         yield* fixture.openTheGate;
-        yield* untilSeen(client, () => fixture.seen.inputs.length === 2);
+        yield* until(() => fixture.seen.inputs.length === 2);
+        const [takenBehind, owedBehind] = [[...fixture.seen.inputs], owedIn(dataFolder)];
+        yield* sent.letGo;
+        yield* until(() => owedIn(dataFolder).length === 0);
 
+        assert.deepStrictEqual(owedAtFirst, ["held", "answerRequest", "handOver"]);
+        assert.deepStrictEqual(owedOnceOffered, ["handOver"]);
         assert.deepStrictEqual(takenBefore, []);
-        assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest", "StopTask"]);
+        assert.deepStrictEqual(takenBehind, ["AnswerRequest", "StopTask"]);
+        assert.deepStrictEqual(owedBehind, ["handOver"]);
+        assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest", "StopTask", "SendMessage"]);
       }),
   );
 
@@ -1124,6 +1149,52 @@ describe("a title on its way to an open stream", () => {
         assert.deepStrictEqual(owedTwice, ["nameIntoFile", "nameIntoFile"]);
         assert.strictEqual(triedForTheFirst, 5);
         assert.lengthOf(tried, 6);
+      }),
+  );
+
+  it.effect(
+    "that no try could write is tried no more in another conversation the Harness goes on in, and the next one given is",
+    () =>
+      Effect.gen(function* () {
+        const tried = new Array<string>();
+        const fixture = failingToName((name) =>
+          Effect.sync(() => {
+            tried.push(name);
+            return name === "Mine";
+          }),
+        );
+        const dataFolder = yield* throwawayDataFolder;
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, "Hello.");
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.RenameSession({ sessionId, title: "Mine" });
+        yield* Queue.offer(fixture.control, "ends");
+        yield* untilDoneOnTheClock(client, () => owedIn(dataFolder).length === 0);
+        const triedInTheFirst = tried.length;
+
+        yield* send(client, sessionId, worksOn);
+        yield* Queue.offerAll(fixture.control, [
+          { _tag: "ResumePositionMoved", conversationId: "another-conversation", position: "p" },
+          "endsItsTurn",
+          "ends",
+        ]);
+        yield* untilEnded(client, sessionId, 2);
+        yield* untilSeen(client, () => fixture.seen.open === 0);
+        yield* untilDoneOnTheClock(client, () => owedIn(dataFolder).length === 0);
+        yield* TestClock.adjust("1 hour");
+        yield* client.DescribeHost();
+        const triedInAll = tried.length;
+        const conversations = allRows(dataFolder, "harness_conversations").map(
+          (row) => row["conversation_id"],
+        );
+        yield* client.RenameSession({ sessionId, title: "Next" });
+        yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
+
+        assert.strictEqual(triedInTheFirst, 5);
+        assert.deepStrictEqual(conversations, [conversation, "another-conversation"]);
+        assert.strictEqual(triedInAll, 5);
+        assert.deepStrictEqual(tried.slice(5), ["Next"]);
       }),
   );
 
@@ -1521,14 +1592,19 @@ describe("a Host killed", { timeout: 30_000 }, () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const repository = yield* repositoryWithAGitThatFails("diff-tree", 5);
-        const { client, kill } = yield* killableHost(dataFolder, "theStreamAsked", repository);
+        const repository = yield* repositoryWithAGitThatStopsItsHost("diff-tree", {
+          last: 5,
+          fails: true,
+        });
+        const host = yield* killableHost(dataFolder, "theStreamAsked", repository);
+        const { client, kill } = host;
+        yield* repository.stopsAtTheLast(host.processId);
         const sessionId = yield* sessionIn(client, repository.folder);
         yield* send(client, sessionId, worksOn);
         yield* untilThere(client, () => repository.refsWithCommits().length === 1);
         writeFileSync(join(repository.folder, "b.txt"), "two\n");
         yield* send(client, sessionId, "And this.");
-        yield* untilTheGit(repository, repository.hasStoppedItsHost);
+        yield* repository.untilTheHostStands;
         yield* kill;
         const [left, captured] = [firstOwedIn(dataFolder), repository.refsWithCommits()];
         writeFileSync(join(repository.folder, "later.txt"), "three\n");
@@ -1548,6 +1624,56 @@ describe("a Host killed", { timeout: 30_000 }, () => {
         assert.deepStrictEqual(repository.refsWithCommits(), captured);
       }),
   );
+
+  for (const [when, last, changed] of [
+    ["at its first try, and lists what the Turn changed", 1, ["b.txt"]],
+    ["at its fifth try, and gives up on the list alone", 5, null],
+  ] as const) {
+    it.effect(
+      `right after Git published a second Snapshot, before the Host kept that, saves that one at its next start and no later state of the folder: ${when}`,
+      () =>
+        Effect.gen(function* () {
+          const dataFolder = yield* throwawayDataFolder;
+          const repository = yield* repositoryWithAGitThatStopsItsHost(
+            `update-ref --no-deref refs/"*"/after`,
+            { last, fails: false },
+          );
+          const host = yield* killableHost(dataFolder, "theStreamAsked", repository);
+          const { client, kill } = host;
+          yield* repository.stopsAtTheLast(host.processId);
+          const sessionId = yield* sessionIn(client, repository.folder);
+          yield* send(client, sessionId, worksOn);
+          yield* untilThere(client, () => repository.refsWithCommits().length === 1);
+          writeFileSync(join(repository.folder, "b.txt"), "two\n");
+          yield* send(client, sessionId, "And this.");
+          yield* repository.untilTheHostStands;
+          yield* kill;
+          const [left, published] = [firstOwedIn(dataFolder), repository.refsWithCommits()];
+          writeFileSync(join(repository.folder, "later.txt"), "three\n");
+
+          const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+          yield* untilThere(again, () => owedIn(dataFolder).length === 0);
+          const [turn] = (yield* wholeOf(again, sessionId)).turns;
+          const after = turn?.snapshots?.after;
+
+          assert.deepStrictEqual([left?.["kind"], left?.["tries"]], ["secondSnapshot", last]);
+          assert.deepStrictEqual(JSON.parse(String(left?.["piece"])), {
+            turn: turn?.id,
+            captured: null,
+          });
+          assert.lengthOf(published, 2);
+          assert.include(
+            published,
+            `refs/dm-bench/snapshots/${sessionId}/${turn?.id}/after ${after?._tag === "SnapshotTaken" ? after.commit : after?.reason}`,
+          );
+          assert.deepStrictEqual(repository.refsWithCommits(), published);
+          assert.deepStrictEqual<ReadonlyArray<string> | null>(
+            turn?.changes?.files.map(({ path }) => path) ?? null,
+            changed,
+          );
+        }),
+    );
+  }
 
   it.effect(
     "in the middle of removing a deleted Session with Queued Messages leaves none of them, and its next start removes their stored files but one that another Session's names",

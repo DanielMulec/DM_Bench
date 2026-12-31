@@ -1,5 +1,4 @@
-import { Context, Effect, Layer } from "effect";
-import type { Option } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
 import { join, resolve } from "node:path";
 
 import { ChangesUnavailable } from "./shapes.ts";
@@ -11,11 +10,10 @@ import type {
   TurnChanges,
   TurnId,
 } from "./shapes.ts";
-import { refOf } from "./snapshots/capture.ts";
+import { commitAtRef } from "./snapshots/capture.ts";
 import type { PlaceOfTurn, TurnSide } from "./snapshots/capture.ts";
 import { makeCaptures } from "./snapshots/captures.ts";
 import type { SnapshotNotTaken } from "./snapshots/captures.ts";
-import { git } from "./snapshots/git.ts";
 import type { GitFailed } from "./snapshots/git.ts";
 import { linesBetween } from "./snapshots/lines.ts";
 import { changesBetween } from "./snapshots/list.ts";
@@ -42,9 +40,9 @@ export interface TurnOfFolder {
 // The objects of a Snapshot whose ref is gone stay until Git's own cleanup
 // (https://git-scm.com/docs/git-gc); the Snapshot counts as gone with its ref (#63).
 const stillThere = (turn: TurnOfFolder, side: TurnSide) => {
-  const args = ["rev-parse", "--verify", "--quiet", `${refOf({ ...turn, side })}^{commit}`];
-  return git(turn.folder, args).pipe(
-    Effect.map((printed) => printed.trim() === turn[side].commit),
+  const { commit } = turn[side];
+  return commitAtRef({ ...turn, side }).pipe(
+    Effect.map(Option.exists((standing) => standing === commit)),
     Effect.orElseSucceed(() => false),
   );
 };
@@ -85,6 +83,13 @@ export class Snapshots extends Context.Service<
       wanted: Effect.Effect<boolean>,
       keep: (taken: SnapshotTaken) => Effect.Effect<void>,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>, SnapshotNotTaken>;
+    /**
+     * The Snapshot after a Turn whose ref stands, as a Host that ended before `keep` was done leaves
+     * it. `captureSecond` replaces none, and fails where one stands.
+     */
+    readonly secondStanding: (
+      turn: PlaceOfTurn,
+    ) => Effect.Effect<Option.Option<SnapshotTaken>, GitFailed>;
     /**
      * Removes the refs of the Session's Snapshots from the folder's repository, found as Git
      * finds it, also once the folder itself is gone, after the captures in the folder that run

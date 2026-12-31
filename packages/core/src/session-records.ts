@@ -114,8 +114,11 @@ export class SessionRecords extends Context.Service<
      * and no Client is told.
      */
     readonly keepNameWritten: (conversation: string, name: string | null) => Effect.Effect<void>;
-    /** As `keepNameWritten`, the `titleRevision` that no try could write into the conversation's file. */
-    readonly keepNameGivenUp: (conversation: string, titleRevision: number) => Effect.Effect<void>;
+    /**
+     * As `keepNameWritten`, that no try could write the Session's title of that `titleRevision`,
+     * whichever Harness Conversation the Session goes on in; a title set since is not given up.
+     */
+    readonly keepTitleGivenUp: (sessionId: SessionId, titleRevision: number) => Effect.Effect<void>;
     /**
      * Saves the first mark of a message of the user's, before it is handed to the Harness Adapter
      * (ADR 0025). Like the second, it is no change of the Session Record, and no Client is told.
@@ -440,7 +443,7 @@ export class SessionRecords extends Context.Service<
         conversationOf,
         conversationNameOf: names.of,
         keepNameWritten: names.keepWritten,
-        keepNameGivenUp: names.keepGivenUp,
+        keepTitleGivenUp: names.keepGivenUp,
         markHanding: handOvers.handing,
         markNeverRead: handOvers.neverRead,
         openTurnOf,

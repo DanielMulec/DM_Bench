@@ -1,4 +1,5 @@
 import { Data, Effect } from "effect";
+import type { Option } from "effect";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
@@ -6,7 +7,7 @@ import { join } from "node:path";
 
 import type { SessionId, TurnId } from "../shapes.ts";
 import { git, recordsOf, unreadable } from "./git.ts";
-import type { GitRun } from "./git.ts";
+import type { GitFailed, GitRun } from "./git.ts";
 import { filtersOf, refusedAsOutsideAWorkTree, repositoryOf } from "./repository.ts";
 
 export type TurnSide = "before" | "after";
@@ -29,8 +30,7 @@ class IndexFileFailed extends Data.TaggedError("IndexFileFailed")<{
 
 const refsOfSession = (sessionId: SessionId) => `refs/dm-bench/snapshots/${sessionId}/`;
 
-/** The ref that points at a Snapshot, under a name of DM Bench's own. */
-export const refOf = ({ sessionId, side, turnId }: Omit<SnapshotPlace, "folder">): string =>
+const refOf = ({ sessionId, side, turnId }: Omit<SnapshotPlace, "folder">): string =>
   `${refsOfSession(sessionId)}${turnId}/${side}`;
 
 const objectId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
@@ -165,9 +165,39 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
     }),
   );
 
-/** Points the Snapshot's ref at the commit `commitOf` answered, which makes it the Snapshot. */
+// An empty old value has `update-ref` write no ref that stands already
+// (https://git-scm.com/docs/git-update-ref).
+/**
+ * Points the Snapshot's ref at the commit `commitOf` answered, which makes it the Snapshot. The ref of
+ * one after a Turn is written once: this fails where it stands already.
+ */
 export const pointRefAt = (place: SnapshotPlace, commit: string) =>
-  Effect.asVoid(git(place.folder, ["update-ref", "--no-deref", refOf(place), commit]));
+  Effect.asVoid(
+    git(place.folder, [
+      "update-ref",
+      "--no-deref",
+      refOf(place),
+      commit,
+      ...(place.side === "after" ? [""] : []),
+    ]),
+  );
+
+/**
+ * The commit the Snapshot's ref points at; none where it has no ref, the folder is in no repository or
+ * there is no Git.
+ */
+export const commitAtRef = (
+  place: SnapshotPlace,
+): Effect.Effect<Option.Option<string>, GitFailed> => {
+  const args = ["rev-parse", "--verify", "--quiet", `${refOf(place)}^{commit}`];
+  return objectIdPrinted(place.folder, args).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (failed) => failed.code === 1 || failed.missing || refusedAsOutsideAWorkTree(failed),
+      () => Effect.succeedNone,
+    ),
+  );
+};
 
 /** Removes the Snapshot's ref again, while it still points at the commit `pointRefAt` wrote. */
 export const dropRefAt = (place: SnapshotPlace, commit: string) =>

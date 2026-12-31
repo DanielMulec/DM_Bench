@@ -75,7 +75,7 @@ export const writeNameIntoFile = Effect.fnUntraced(function* (
     return;
   }
   const { conversation, title, workingFolder } = toWrite.value;
-  if (conversation.titleRevision !== titleRevision || conversation.nameGivenUp === titleRevision) {
+  if (conversation.titleRevision !== titleRevision || conversation.titleGivenUp === titleRevision) {
     return;
   }
   yield* nameConversation({

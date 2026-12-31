@@ -1,15 +1,25 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Scope } from "effect";
+import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { repositoryWithAGitThatHangs, untilTheGit } from "./hanging-git.ts";
+import {
+  repositoryWithAGitThatHangs,
+  repositoryWithAGitThatStopsItsHost,
+  untilTheGit,
+} from "./hanging-git.ts";
+import { throwawayDataFolder } from "./warm-streams.ts";
 
 type Repository = Effect.Success<ReturnType<typeof repositoryWithAGitThatHangs>>;
 
+// Above the largest process id of macOS and of Linux.
+const idOfNoProcess = 2 ** 31 - 1;
+
 /** The stand-in's `git status`, started as a Host does, in a process group of its own, and how it ends. */
-const launched = ({ folder, gitProgram }: Repository) =>
+const launched = ({ folder, gitProgram }: Pick<Repository, "folder" | "gitProgram">) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const child = spawn(gitProgram, ["status"], { cwd: folder, detached: true, stdio: "ignore" });
@@ -88,6 +98,72 @@ describe("the git that hangs", { timeout: 30_000 }, () => {
       const ending = yield* Effect.exit(repository.endTheHangingGit);
 
       assert.isTrue(Exit.isSuccess(ending));
+    }),
+  );
+});
+
+/** The watchers of this process, of which one that was closed goes a moment later. */
+const watchers = () =>
+  process.getActiveResourcesInfo().filter((resource) => resource === "FSEventWrap").length;
+
+const untilWatching = (count: number) =>
+  Effect.gen(function* () {
+    while (watchers() !== count) {
+      yield* Effect.yieldNow;
+    }
+  }).pipe(Effect.timeout("10 seconds"), Effect.orDie, TestClock.withLive);
+
+describe("the wait for something of the stand-in git", { timeout: 30_000 }, () => {
+  for (const [how, end] of [
+    [
+      "what it waited for is there",
+      (wrapper: string, waiting: Fiber.Fiber<void>) =>
+        Effect.andThen(
+          Effect.sync(() => writeFileSync(join(wrapper, "there"), "")),
+          Fiber.join(waiting),
+        ),
+    ],
+    [
+      "it is interrupted",
+      (_wrapper: string, waiting: Fiber.Fiber<void>) => Fiber.interrupt(waiting),
+    ],
+  ] as const) {
+    it.effect(`watches the folder no more once ${how}`, () =>
+      Effect.gen(function* () {
+        const wrapper = yield* throwawayDataFolder;
+        const before = watchers();
+        const waiting = yield* Effect.forkChild(
+          untilTheGit({ wrapper }, () => existsSync(join(wrapper, "there"))),
+        );
+        yield* untilWatching(before + 1);
+
+        yield* end(wrapper, waiting);
+
+        yield* untilWatching(before);
+        assert.strictEqual(watchers(), before);
+      }),
+    );
+  }
+});
+
+describe("the git that stops its Host", { timeout: 30_000 }, () => {
+  it.effect("tells that the Host was not stopped where the signal reached no process", () =>
+    Effect.gen(function* () {
+      const repository = yield* repositoryWithAGitThatStopsItsHost("status", {
+        last: 1,
+        fails: true,
+      });
+      yield* repository.stopsAtTheLast(idOfNoProcess);
+      const { ended } = yield* launched(repository);
+
+      const waited = yield* Effect.exit(repository.untilTheHostStands);
+      yield* howItEnds(ended);
+
+      assert.isTrue(Exit.isFailure(waited));
+      assert.include(
+        Exit.isFailure(waited) ? Cause.pretty(waited.cause) : "",
+        "The Host was not stopped",
+      );
     }),
   );
 });

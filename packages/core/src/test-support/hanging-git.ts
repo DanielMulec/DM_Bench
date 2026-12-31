@@ -28,9 +28,9 @@ const processIdIn = (file: string): number | undefined =>
     : undefined;
 
 // `ps` ends with 1 where it found no process (https://man7.org/linux/man-pages/man1/ps.1p.html).
-const commandOf = (id: number): string => {
+const toldOf = (id: number, what: "args" | "state"): string => {
   try {
-    return execFileSync("/bin/ps", ["-p", String(id), "-o", "args="], {
+    return execFileSync("/bin/ps", ["-p", String(id), "-o", `${what}=`], {
       encoding: "utf8",
       timeout: fixtureCommandMillis,
     }).trim();
@@ -55,24 +55,36 @@ const killUnlessEnded = (id: number) => {
   }
 };
 
-const endProcess = Effect.fnUntraced(function* (
-  id: number,
-  isTheGit: (command: string) => boolean,
-) {
-  if (!isTheGit(commandOf(id))) {
-    return;
-  }
-  killUnlessEnded(id);
+// A process that ended stays as a zombie, `Z`, until the one that started it takes its end, which one
+// stopped by a signal, `T`, does not (https://man7.org/linux/man-pages/man1/ps.1.html).
+const hasEnded = (id: number) => /^(?:Z|$)/u.test(toldOf(id, "state"));
+const isStopped = (id: number) => toldOf(id, "state").startsWith("T");
+
+const untilItIsSo = Effect.fnUntraced(function* (isSo: () => boolean, otherwise: string) {
   const givenUpAt = (yield* Clock.currentTimeMillis) + 5000;
-  while (isTheGit(commandOf(id))) {
+  while (!isSo()) {
     if ((yield* Clock.currentTimeMillis) > givenUpAt) {
-      return yield* Effect.die(new Error(`The git that hangs, process ${id}, did not end.`));
+      return yield* Effect.die(new Error(otherwise));
     }
   }
 }, TestClock.withLive);
 
+const endProcess = Effect.fnUntraced(function* (
+  id: number,
+  isTheGit: (command: string) => boolean,
+) {
+  if (!isTheGit(toldOf(id, "args"))) {
+    return;
+  }
+  killUnlessEnded(id);
+  yield* untilItIsSo(
+    () => !isTheGit(toldOf(id, "args")),
+    `The git that hangs, process ${id}, did not end.`,
+  );
+});
+
 const repositoryWithAGit = Effect.fnUntraced(function* (
-  scriptBeforeTheRealGit: (folder: string) => string,
+  scriptBeforeTheRealGit: (folder: string, realGit: string) => string,
 ) {
   const folder = realpathSync(yield* throwawayDataFolder);
   const wrapper = realpathSync(yield* throwawayDataFolder);
@@ -90,7 +102,7 @@ const repositoryWithAGit = Effect.fnUntraced(function* (
   const gitProgram = join(wrapper, "git");
   writeFileSync(
     gitProgram,
-    `#!/bin/sh\n${scriptBeforeTheRealGit(wrapper)}\nexec "${realGit}" "$@"\n`,
+    `#!/bin/sh\n${scriptBeforeTheRealGit(wrapper, realGit)}\nexec "${realGit}" "$@"\n`,
   );
   chmodSync(gitProgram, 0o755);
   return {
@@ -105,18 +117,37 @@ const repositoryWithAGit = Effect.fnUntraced(function* (
   };
 });
 
+// Under load, macOS tells a watcher of no change made right after its start, as measured for #102: so
+// changes of the wait's own are made until one is told, and what came before is seen then.
 /** Waits, in real time and asking no Host, until something of the stand-in `git` in `wrapper` is there. */
 export const untilTheGit = ({ wrapper }: { readonly wrapper: string }, there: () => boolean) =>
-  Effect.callback<void>((resume) => {
-    const look = () => {
-      if (there()) {
-        resume(Effect.void);
-      }
-    };
-    const watching = watch(wrapper, look);
-    look();
-    return Effect.sync(() => watching.close());
-  }).pipe(Effect.timeout("20 seconds"), Effect.orDie, TestClock.withLive);
+  Effect.acquireUseRelease(
+    Effect.sync(() => watch(wrapper)),
+    (watching) =>
+      Effect.suspend(() => {
+        let isTold = false;
+        const isThere = Effect.callback<void>((resume) => {
+          const look = () => {
+            if (there()) {
+              resume(Effect.void);
+            }
+          };
+          watching.on("change", () => {
+            isTold = true;
+            look();
+          });
+          look();
+        });
+        const changeUntilTold = Effect.gen(function* () {
+          while (!isTold) {
+            writeFileSync(join(wrapper, "watched"), "");
+            yield* Effect.yieldNow;
+          }
+        });
+        return Effect.raceFirst(isThere, Effect.andThen(changeUntilTold, Effect.never));
+      }),
+    (watching) => Effect.sync(() => watching.close()),
+  ).pipe(Effect.timeout("20 seconds"), Effect.orDie, TestClock.withLive);
 
 const filesIn = (wrapper: string) => ({
   told: join(wrapper, "hang"),
@@ -182,24 +213,51 @@ export const repositoryWithAGitThatHangs = Effect.fnUntraced(function* (at: stri
   };
 });
 
+const filesAtTheLast = (wrapper: string) => ({
+  host: join(wrapper, "host"),
+  refused: join(wrapper, "refused"),
+  stopped: join(wrapper, "stopped"),
+});
+
 /**
- * As `repositoryWithAGitThatHangs`, one whose `git` fails each time at `at`, and has the process that
- * ran it, a Host's of the test's own, stand still with `SIGSTOP` right before the `last` failure.
+ * As `repositoryWithAGitThatHangs`, one whose `git` fails at each `at`, a shell pattern, until the
+ * `last`: that one, which `fails` or not, has the Host named by `stopsAtTheLast` stand still with
+ * `SIGSTOP` and then ends, of which the Host learns nothing. `untilTheHostStands` waits for both.
  */
-export const repositoryWithAGitThatFails = Effect.fnUntraced(function* (at: string, last: number) {
-  const repository = yield* repositoryWithAGit((wrapper) =>
-    [
+export const repositoryWithAGitThatStopsItsHost = Effect.fnUntraced(function* (
+  at: string,
+  { fails, last }: { readonly last: number; readonly fails: boolean },
+) {
+  const repository = yield* repositoryWithAGit((wrapper, realGit) => {
+    const { host, refused, stopped } = filesAtTheLast(wrapper);
+    return [
       `case " $* " in *" ${at} "*)`,
       `  echo >> "${wrapper}/called"`,
-      `  if [ "$(wc -l < "${wrapper}/called")" -eq ${last} ]; then`,
-      `    kill -STOP $PPID; touch "${wrapper}/stopped"`,
-      `  fi`,
-      `  exit 1;;`,
+      `  if [ "$(wc -l < "${wrapper}/called")" -ne ${last} ]; then exit 1; fi`,
+      `  ${fails ? "false" : `"${realGit}" "$@"`}; ends=$?`,
+      `  if kill -STOP "$(cat "${host}")" 2> "${refused}.told"; then`,
+      `    echo $$ > "${stopped}.told"; mv "${stopped}.told" "${stopped}"`,
+      `  else mv "${refused}.told" "${refused}"; fi`,
+      `  exit $ends;;`,
       `esac`,
-    ].join("\n"),
-  );
+    ].join("\n");
+  });
+  const { host, refused, stopped } = filesAtTheLast(repository.wrapper);
   return {
     ...repository,
-    hasStoppedItsHost: () => existsSync(join(repository.wrapper, "stopped")),
+    stopsAtTheLast: (processId: number) =>
+      Effect.sync(() => writeFileSync(host, String(processId))),
+    untilTheHostStands: Effect.gen(function* () {
+      yield* untilTheGit(repository, () => existsSync(stopped) || existsSync(refused));
+      const [theHost, theGit] = [processIdIn(host), processIdIn(stopped)];
+      if (theHost === undefined || theGit === undefined) {
+        const why = readFileSync(refused, "utf8").trim();
+        return yield* Effect.die(new Error(`The Host was not stopped: ${why}`));
+      }
+      return yield* untilItIsSo(
+        () => isStopped(theHost) && hasEnded(theGit),
+        `The Host, process ${theHost}, does not stand still, or its git ${theGit} did not end.`,
+      );
+    }),
   };
 });

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { NoSnapshot, SnapshotTaken } from "../shapes.ts";
 import type { SessionId, SnapshotOutcome } from "../shapes.ts";
-import { commitOf, dropRefAt, pointRefAt, removeRefsOf } from "./capture.ts";
+import { commitAtRef, commitOf, dropRefAt, pointRefAt, removeRefsOf } from "./capture.ts";
 import type { PlaceOfTurn, SnapshotPlace } from "./capture.ts";
 import { GitFailed } from "./git.ts";
 import { makeFirstSnapshotPauses } from "./timeouts.ts";
@@ -91,6 +91,12 @@ const published = (place: SnapshotPlace, commit: string, publishing: Publishing)
       yield* dropRefAt(place, commit);
       return Option.none<SnapshotOutcome>();
     }),
+  );
+
+const secondStanding = (ofTurn: PlaceOfTurn) =>
+  Effect.map(
+    commitAtRef({ ...ofTurn, side: "after" }),
+    Option.map((commit) => new SnapshotTaken({ commit })),
   );
 
 /**
@@ -212,5 +218,5 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
           );
   };
 
-  return { captureFirst, captureSecond, removeSnapshotsOf };
+  return { captureFirst, captureSecond, secondStanding, removeSnapshotsOf };
 };
