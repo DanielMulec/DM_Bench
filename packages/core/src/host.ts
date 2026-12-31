@@ -213,8 +213,8 @@ const serveConnection = Effect.fnUntraced(function* (
 
 /**
  * Starts the Host: one WebSocket carrying Effect RPC (ADR 0008), and images over HTTP on its port.
- * Before a Client can connect, it closes what the last run left open, continuing no cut Turn, takes
- * up the list of owed work, and removes old stored files that no saved message names, then daily.
+ * Before a Client can connect, it sorts out what the last run left (`SessionRecords.closeLeftOpen`),
+ * takes up the list of owed work, and removes old stored files no saved message names, then daily.
  */
 export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,

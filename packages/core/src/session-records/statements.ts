@@ -71,7 +71,7 @@ export const recordStatements = (sql: Database["Service"]) => {
             t.not_sent, t.usage, t.snapshots, t.changes, t.harness_started, t.permission_mode, t.stopping,
             c.id AS conversation, c.harness, c.conversation_id
           FROM turns t JOIN harness_conversations c ON c.id = t.harness_conversation_id
-          WHERE t.session_id = ${sessionId}
+          WHERE t.session_id = ${sessionId} AND t.never_began = 0
           ${ids === null ? sql`` : sql`AND t.id IN ${sql.in(ids)}`}
           ORDER BY t.started_at, t.rowid`,
   });

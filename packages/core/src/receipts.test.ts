@@ -21,6 +21,7 @@ import {
 import type { ListUpdate, ProjectWithSessions, SessionItem, WholeSession } from "./shapes.ts";
 import {
   inDatabase,
+  knownOf,
   newMessageId,
   newRequestId,
   onItsWay,
@@ -1414,7 +1415,7 @@ describe("an id under which a request is still being carried out", () => {
 });
 
 describe("a Host killed", { timeout: 30_000 }, () => {
-  it.effect("right after it answered answers the same requests from their Receipts", () =>
+  it.effect("after it answered answers the same requests from their Receipts", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
       const { client, kill } = yield* killableHost(dataFolder);
@@ -1429,6 +1430,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
       const undeclared = yield* Effect.exit(client.ChangeSessionSettings(pick));
       const message = { sessionId, itemId: newMessageId(), text: worksOn };
       yield* client.SendMessage(message);
+      yield* untilSeen(client, () => knownOf(dataFolder, message.itemId) === "confirmed");
       const signal = yield* kill;
 
       const next = warmAdapterFixture();

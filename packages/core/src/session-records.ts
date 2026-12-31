@@ -158,9 +158,9 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Holds each queue with a message and closes what a run of the Host left open: open Session Items as
-     * cancelled, open Turns as ended because DM Bench stopped, at the latest of the start, the Session's
-     * last change and just after the user last saw it. `keep` runs in each transaction, with those Turns.
+     * Holds each queue and closes what is open, each Session in one step, which runs `keep` with the Turns
+     * ended. A message never handed over waits first in its queue; it is shown no more, nor a Turn of it
+     * alone. Another Turn ends as DM Bench stopped, by its Session's last change or just after it was seen.
      */
     readonly closeLeftOpen: (
       keep: (sessionId: SessionId, ended: ReadonlyArray<Turn>) => Effect.Effect<void>,
@@ -191,7 +191,7 @@ export class SessionRecords extends Context.Service<
       const write = writingOf(sql, statements, queue);
       const inOneStep = inOneStepOf(sql);
       const names = conversationNames(sql, statements);
-      const leftOpen = leftOpenStatements(sql, statements);
+      const leftOpen = leftOpenStatements(sql, statements, queue);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
 
       const publishChange = (sessionId: SessionId, change: SessionChange) =>

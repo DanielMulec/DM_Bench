@@ -207,6 +207,23 @@ export const readingOneMessage = (
   };
 };
 
+/** Claude Code that completes each message of its prompt. `read` holds the texts it read, of every query. */
+export const completingEach = (sdk: AgentSdk) => {
+  const read = new Array<unknown>();
+  const completing: AgentSdk = {
+    ...sdk,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => ({
+        ...running,
+        messages: Stream.fromEffectRepeat(readingInto(read, params)).pipe(
+          Stream.takeWhile(Option.isSome),
+          Stream.map((id) => resultThat("completed", [idOrBlank(id)])),
+        ),
+      })),
+  };
+  return { sdk: completing, read };
+};
+
 /**
  * Claude Code that completes the first message of its prompt, gives a failed result tied to nothing
  * and lists the command `listed` at `fails`, reads the next message at `readsOn` and then breaks in

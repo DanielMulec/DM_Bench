@@ -1,12 +1,9 @@
 import { connectToHost } from "@dm-bench/core/client";
-import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
+import type { SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Clock, Data, DateTime, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
-import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import { Clock, DateTime, Effect, FileSystem, Redacted } from "effect";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +12,7 @@ import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
 import { throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
+import { followUntil, hostProgram, turnEnded, wholeOf } from "./host-program.ts";
 import { cheapPicks } from "./journey.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 
@@ -26,10 +24,6 @@ const cutTask = `Use the Bash tool once to run the command \`echo redone >> ${ma
 
 const afterTheCut =
   "Do not use any tool. In one short sentence: what was the code word, and what was the last thing I asked you to do before this message?";
-
-class HostProgramFailed extends Data.TaggedError("HostProgramFailed")<{
-  readonly message: string;
-}> {}
 
 export interface CutJourneyOptions {
   /** When the task's Turn is cut: once Claude Code took its message, or once its answer streams. */
@@ -56,31 +50,6 @@ export interface CutJourneyResult {
   readonly leftAtTheEnd: ReadonlyArray<string>;
 }
 
-const followUntil = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  done: (updates: ReadonlyArray<SessionUpdate>) => boolean,
-) {
-  const received = yield* Queue.unbounded<SessionUpdate>();
-  yield* client.OpenSession({ sessionId }).pipe(
-    Stream.runForEach((update) => Queue.offer(received, update)),
-    Effect.forkScoped,
-  );
-  const updates: Array<SessionUpdate> = [];
-  yield* Effect.gen(function* () {
-    while (!done(updates)) {
-      updates.push(yield* Queue.take(received));
-    }
-  }).pipe(Effect.timeout("3 minutes"));
-  return updates;
-});
-
-const turnEnded = (turnOf: SessionItemId) => (updates: ReadonlyArray<SessionUpdate>) => {
-  const { items, turns } = heldOf(updates);
-  const turnId = items.get(turnOf)?.turnId;
-  return turnId !== undefined && turnId !== null && (turns.get(turnId)?.end ?? null) !== null;
-};
-
 const cutDue =
   (message: SessionItemId, when: CutJourneyOptions["when"]) =>
   (updates: ReadonlyArray<SessionUpdate>): boolean => {
@@ -94,88 +63,6 @@ const cutDue =
         item.turnId === sent?.turnId && item.content._tag === "AnswerText" && item.closing === null,
     );
   };
-
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map((head) =>
-      Option.isSome(head) && head.value._tag === "WholeSession" ? head.value : undefined,
-    ),
-  );
-
-const killed = (child: ChildProcess) =>
-  Effect.callback<void>((resume) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      resume(Effect.void);
-      return;
-    }
-    const onExit = () => resume(Effect.void);
-    child.once("exit", onExit);
-    child.kill("SIGKILL");
-    return Effect.sync(() => child.off("exit", onExit));
-  }).pipe(
-    Effect.timeoutOption("10 seconds"),
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.die(new Error(`The Host program ${child.pid} did not end.`)),
-        onSome: () => Effect.void,
-      }),
-    ),
-  );
-
-const addressOf = (child: ChildProcess) =>
-  Effect.callback<string, HostProgramFailed>((resume) => {
-    let told = "";
-    const onData = (chunk: Buffer) => {
-      told += chunk.toString();
-      const url = /listening on (ws:\/\/\S+)\r?\n/u.exec(told)?.[1];
-      if (url !== undefined) {
-        resume(Effect.succeed(url));
-      }
-    };
-    const onEnd = (code: number | null) =>
-      resume(Effect.fail(new HostProgramFailed({ message: `The Host ended with ${code}.` })));
-    const onError = (error: Error) =>
-      resume(Effect.fail(new HostProgramFailed({ message: error.message })));
-    child.stdout?.on("data", onData);
-    child.once("exit", onEnd);
-    child.once("error", onError);
-    return Effect.sync(() => {
-      child.stdout?.off("data", onData);
-      child.off("exit", onEnd);
-      child.off("error", onError);
-    });
-  });
-
-const hostProgram = Effect.fnUntraced(function* (
-  dataFolder: string,
-  access: Redacted.Redacted<string>,
-) {
-  const program = join(import.meta.dirname, "../../../programs/host/src/main.ts");
-  const child = yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      spawn(
-        process.execPath,
-        [program, "--port", "0", "--data-folder", dataFolder, "--stop-when-input-ends"],
-        {
-          env: { ...process.env, DM_BENCH_HOST_ACCESS: Redacted.value(access) },
-          stdio: ["pipe", "pipe", "inherit"],
-        },
-      ),
-    ),
-    killed,
-  );
-  return yield* addressOf(child).pipe(
-    Effect.timeoutOption("1 minute"),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.fail(new HostProgramFailed({ message: "The Host gave out no address in time." })),
-        onSome: Effect.succeed,
-      }),
-    ),
-  );
-});
 
 /**
  * Runs the journey of a Turn cut by the Host's stop or by killing the Host's process, and of
@@ -200,7 +87,9 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
   const cutting = yield* Effect.scoped(
     Effect.gen(function* () {
       const url =
-        options.how === "stop" ? (yield* hostHere).url : yield* hostProgram(dataFolder, access);
+        options.how === "stop"
+          ? (yield* hostHere).url
+          : (yield* hostProgram(dataFolder, access)).url;
       const client = yield* connectToHost({ url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });

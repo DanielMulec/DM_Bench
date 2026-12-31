@@ -76,7 +76,9 @@ import {
   outsideTurnChecks,
   outsideTurnHeading,
 } from "./live-checks/outside-turn.ts";
+import { queueAfterAKillChecks, queueAfterAKillHeading } from "./live-checks/queue-after-a-kill.ts";
 import { sentAgainChecks, sentAgainHeading } from "./live-checks/sent-again.ts";
+import { liveQueueAfterAKill } from "./queue-after-a-kill-journey.ts";
 import { liveSentAgain } from "./sent-again-journey.ts";
 import { warmChecks } from "./live-checks/warm.ts";
 import { liveWarmJourney } from "./warm-journey.ts";
@@ -129,6 +131,7 @@ const program = Effect.gen(function* () {
   const twoMessages = yield* liveTwoMessages(agentSdk);
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const sentAgain = yield* Effect.scoped(liveSentAgain(agentSdk));
+  const queued = yield* Effect.scoped(liveQueueAfterAKill(agentSdk));
   const plansWritten = watchPlans();
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
   const wentOnOutsideOnceEnded = yield* Effect.scoped(liveOutsideTurn(agentSdk, "ended"));
@@ -221,6 +224,7 @@ const program = Effect.gen(function* () {
       warmChecks(warm),
     )),
     ...(yield* report(sentAgainHeading, sentAgainChecks(sentAgain))),
+    ...(yield* report(queueAfterAKillHeading, queueAfterAKillChecks(queued))),
     ...(yield* report(outsideTurnHeading.idle, outsideTurnChecks(wentOnOutside))),
     ...(yield* report(outsideTurnHeading.ended, outsideTurnChecks(wentOnOutsideOnceEnded))),
     ...(yield* report("The Host stopped in the middle of a Turn:", stoppingChecks(stopped))),
@@ -318,6 +322,7 @@ const program = Effect.gen(function* () {
   for (const left of [
     ...twoMessages.result.leftAfterStop,
     ...warm.leftAfterStop,
+    ...queued.leftAtTheEnd,
     ...wentOnOutside.result.leftAfterStop,
     ...wentOnOutsideOnceEnded.result.leftAfterStop,
     ...stopped.leftAfterStop,

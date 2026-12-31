@@ -106,7 +106,7 @@ export const rowChangeOf = (
 
 export const rowSource = `(SELECT s.*, s.rowid AS session_order,
     (SELECT t.id FROM turns t WHERE t.session_id = s.id AND t.end_reason IS NOT NULL
-      ORDER BY t.rowid DESC LIMIT 1) AS ended_turn
+      AND t.never_began = 0 ORDER BY t.rowid DESC LIMIT 1) AS ended_turn
     FROM sessions s) AS sessions
   LEFT JOIN turns ended ON ended.id = sessions.ended_turn`;
 

@@ -6,7 +6,11 @@ import { coreMigrations } from "../host.ts";
 import type { HostModule } from "../host.ts";
 import { hostOfItsOwn, throwawayDataFolder } from "./warm-streams.ts";
 
-const heldDatabase = () => {
+/**
+ * A Host's one connection to its database, for a Host started with its `migrations`, which hand it
+ * over: as `hostWithItsDatabase` has it, also for a Host that the test starts by itself.
+ */
+export const heldDatabase = () => {
   // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the client a migration is given (database.ts)
   const handedOver = Deferred.makeUnsafe<SqlClient.SqlClient>();
   const migrations: ReadonlyArray<Migration> = [

@@ -42,6 +42,12 @@ declare module "vite-plus/test/browser" {
       recording: string,
     ) => Promise<ReadonlyArray<{ readonly type: string; readonly base64: string }>>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
+    /** `marked` says whether the Host had saved the message's first mark. */
+    leaveAsKilledAtTheHandOver: (
+      dataFolder: string,
+      message: string,
+      marked: boolean,
+    ) => Promise<void>;
     readByTheHarness: (url: string, message: string) => Promise<boolean>;
     copyDataFolder: (
       dataFolder: string,
@@ -3197,6 +3203,27 @@ const sessionAtWork = async (recording = "second-turn") => {
   return { ...opened, second };
 };
 
+/**
+ * A Session with an ended Turn, opened again after its Host was killed as it handed over the message
+ * that starts the next: before that message's first mark was saved, or once it was `marked`.
+ */
+const openedAfterAKill = async (marked: boolean) => {
+  const { host, playUntil, second, sessionId, window } = await sessionAtWork();
+  await playUntil(allTurnsEnded);
+  await sendIn(window, second);
+  const working = await playUntil((saved) => saved.turns.length === 2);
+  await queueByHost(host, sessionId(), ["Later."]);
+  await commands.stopHost(host.url);
+  const [first, last] = userMessagesIn(working);
+  await commands.leaveAsKilledAtTheHandOver(host.dataFolder, last?.id ?? "", marked);
+  const next = await startHost({ dataFolder: host.dataFolder });
+  const again = openWindow();
+  await expect
+    .element(queueIn(again.window).getByRole("button", { name: text("session.queue.paused") }))
+    .toBeVisible();
+  return { ...again, next, first, last, second };
+};
+
 describe("the queue above the message box", () => {
   it("⌘Enter queues while a Turn runs: the message stands in the queue and not in the conversation, and once the Turn has ended it starts the next one and leaves the queue", async () => {
     const { all, host, playUntil, second, sessionId, window } = await sessionAtWork();
@@ -3543,6 +3570,38 @@ describe("the queue above the message box", () => {
       .toBeVisible();
     const saved = await savedSession(next, sessionIdIn(again.address()));
     expect(saved?.queue).toMatchObject({ held: false, messages: [{ text: "Behind it." }] });
+  });
+
+  it("reads Paused after a crash and lists a message never handed over first, which the conversation shows no more, nor the Turn it was to start", async () => {
+    const { address, all, first, last, next, second, window } = await openedAfterAKill(false);
+
+    await expect
+      .poll(() => queuedRowsIn(all))
+      .toEqual([
+        { state: "waiting", line: second },
+        { state: "waiting", line: "Later." },
+      ]);
+    await expect.poll(() => bubbleOf(first?.id)?.dataset["state"]).toBe("saved");
+    expect(regionIn(window).getByText(second, { exact: true }).query()).toBeNull();
+    expect(bubbleOf(last?.id)).toBeUndefined();
+    expect(all("[data-turn]")).toHaveLength(1);
+    expect(regionIn(window).getByText(text("session.turn.cut")).query()).toBeNull();
+    const saved = await savedSession(next, sessionIdIn(address()));
+    expect(userMessagesIn(saved).map(({ id }) => id)).toContain(last?.id);
+  });
+
+  it("shows a message possibly handed over before a crash as any other, with no mark and no control, above the Turn that was cut off", async () => {
+    const { all, first, last, second, window } = await openedAfterAKill(true);
+
+    await expect.poll(() => bubbleOf(last?.id)?.textContent).toBe(second);
+    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
+    const drawn = (message: SessionItem | undefined) =>
+      bubbleOf(message?.id)
+        ?.outerHTML.replace(message?.id ?? "", "its id")
+        .replace(bubbleOf(message?.id)?.textContent ?? "", "its text");
+    expect(drawn(last)).toBe(drawn(first));
+    expect(bubbleOf(last?.id)?.querySelector("button")).toBeNull();
   });
 
   it("says on the row of a message that waits for the background tasks why it does, while the head reads Paused and gives no reason", async () => {

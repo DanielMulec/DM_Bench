@@ -183,6 +183,27 @@ const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
   }
 };
 
+const leaveAsKilledAtTheHandOver = (dataFolder: string, message: string, marked: boolean): void => {
+  refuseOtherOrRunningFolder(dataFolder);
+  const db = new DatabaseSync(join(dataFolder, databaseFileName));
+  try {
+    db.prepare(
+      `UPDATE turns SET ended_at = NULL, end_reason = NULL, end_message = NULL
+       WHERE id = (SELECT turn_id FROM session_items WHERE id = ?)`,
+    ).run(message);
+    db.prepare(
+      `DELETE FROM session_items WHERE kind <> 'UserMessage'
+         AND turn_id = (SELECT turn_id FROM session_items WHERE id = ?)`,
+    ).run(message);
+    db.prepare("UPDATE session_items SET closing = NULL, raw_id = NULL WHERE id = ?").run(message);
+    db.prepare(
+      "UPDATE message_hand_overs SET handing_at = ?, confirmed_at = NULL WHERE item_id = ?",
+    ).run(marked ? 0 : null, message);
+  } finally {
+    db.close();
+  }
+};
+
 const settleBackgroundTasks = (
   dataFolder: string,
   sessionId: string,
@@ -260,6 +281,12 @@ export const hostCommands = {
   recordedImages: (_context: unknown, recording: string) => recordedImages(recording),
   saveItemOfUnknownKind: (_context: unknown, dataFolder: string, sessionId: string) =>
     saveItemOfUnknownKind(dataFolder, sessionId),
+  leaveAsKilledAtTheHandOver: (
+    _context: unknown,
+    dataFolder: string,
+    message: string,
+    marked: boolean,
+  ) => leaveAsKilledAtTheHandOver(dataFolder, message, marked),
   settleBackgroundTasks: (
     _context: unknown,
     dataFolder: string,

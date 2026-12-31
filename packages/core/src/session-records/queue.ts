@@ -1,5 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
+import type { Fragment } from "effect/sql/Statement";
 
 import type { Database } from "../database/database.ts";
 import {
@@ -71,6 +72,9 @@ export const placeKept = (
     ? nextPlace(sql, sessionId)
     : sql`(SELECT place FROM queued_messages
            WHERE session_id = ${sessionId} AND id = ${queuedAs})`;
+
+const placeOfTheFirst = (sql: Database["Service"], sessionId: SessionId) =>
+  sql`(SELECT COALESCE(MIN(place), 1) FROM queued_messages WHERE session_id = ${sessionId})`;
 
 const holdsOrReleases = ({ _tag }: QueueChange) => _tag === "Held" || _tag === "Released";
 
@@ -170,6 +174,16 @@ export const queueStatements = (sql: Database["Service"]) => {
                    WHERE session_id = ${sessionId} AND id = ${id} RETURNING id`;
   });
 
+  const queueFromTheirItems = (sessionId: SessionId, place: Fragment, which: Fragment) =>
+    sql<{ readonly id: string }>`
+      INSERT INTO queued_messages (session_id, id, place, text, images, sent_by, picks, plan)
+      SELECT h.session_id, h.item_id, ${place}, i.content ->> '$.text',
+        i.content -> '$.images', i.content ->> '$.sentBy', h.picks, h.plan
+      FROM message_hand_overs h
+        JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
+      WHERE h.session_id = ${sessionId} AND ${which}
+      RETURNING id`;
+
   const writeOne = (sessionId: SessionId, change: QueueChange) => {
     switch (change._tag) {
       case "AddedLast": {
@@ -181,14 +195,7 @@ export const queueStatements = (sql: Database["Service"]) => {
             RETURNING id`;
       }
       case "BackFromItsTurn":
-        return sql`INSERT INTO queued_messages
-              (session_id, id, place, text, images, sent_by, picks, plan)
-            SELECT h.session_id, h.item_id, h.place, i.content ->> '$.text',
-              i.content -> '$.images', i.content ->> '$.sentBy', h.picks, h.plan
-            FROM message_hand_overs h
-              JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
-            WHERE h.session_id = ${sessionId} AND h.item_id = ${change.item}
-            RETURNING id`;
+        return queueFromTheirItems(sessionId, sql`h.place`, sql`h.item_id = ${change.item}`);
       case "Edited":
         return sql`UPDATE queued_messages
                    SET text = ${change.text}, images = ${encodeImages(change.images)}
@@ -240,8 +247,25 @@ export const queueStatements = (sql: Database["Service"]) => {
     return messagesChanged || now.messages.length > 0 ? now : null;
   });
 
+  // As in Orca, a message a crash left provably never handed over (ADR 0025) goes back ahead of those
+  // that wait, in the order they were sent, into a queue that is held (#106).
+  const takeBackNeverHanded = Effect.fnUntraced(function* (sessionId: SessionId) {
+    const back = yield* queueFromTheirItems(
+      sessionId,
+      sql`${placeOfTheFirst(sql, sessionId)} - ROW_NUMBER() OVER (ORDER BY i.position DESC)`,
+      sql`h.handing_at IS NULL AND i.closing IS NULL`,
+    );
+    if (back.length === 0) {
+      return null;
+    }
+    yield* sql`UPDATE session_items SET content = json_set(content, '$.backInQueue', json('true'))
+               WHERE session_id = ${sessionId} AND id IN ${sql.in(back.map(({ id }) => id))}`;
+    yield* setHeld(sessionId, 1);
+    return yield* queueOf(sessionId);
+  });
+
   const holdEach = sql`UPDATE sessions SET queue_held = 1
                        WHERE id IN (SELECT session_id FROM queued_messages)`;
 
-  return { queueOf, nextOf, messageOf, writeAndReadIfChanged, holdEach };
+  return { queueOf, nextOf, messageOf, writeAndReadIfChanged, takeBackNeverHanded, holdEach };
 };

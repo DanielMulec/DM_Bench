@@ -47,7 +47,7 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
               json_extract(changes, '$.fileCount') AS file_count,
               json_extract(changes, '$.added') AS added,
               json_extract(changes, '$.removed') AS removed
-            FROM turns WHERE session_id = ${sessionId})
+            FROM turns WHERE session_id = ${sessionId} AND never_began = 0)
           WHERE file_count > 0 ORDER BY number`,
   });
 
@@ -78,7 +78,7 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
     Request: Schema.String,
     Result: Schema.Struct({ snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)) }),
     execute: (sessionId) =>
-      sql`SELECT snapshots FROM turns WHERE session_id = ${sessionId}
+      sql`SELECT snapshots FROM turns WHERE session_id = ${sessionId} AND never_began = 0
           ORDER BY started_at DESC, rowid DESC LIMIT 1`,
   });
 

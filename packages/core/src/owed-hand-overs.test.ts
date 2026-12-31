@@ -56,6 +56,8 @@ const backInTheQueue = (id: SessionItemId) => (whole: WholeSession) =>
   closingOf(whole, id) === "interrupted" &&
   whole.queue.messages.some((message): boolean => message.id === QueuedMessageId.make(id));
 
+const waitingIds = ({ queue }: WholeSession) => queue.messages.map(({ id }): string => id);
+
 const answersIn = (whole: WholeSession) =>
   whole.items.flatMap(({ content }) => (content._tag === "AnswerText" ? [content.text] : []));
 
@@ -229,7 +231,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
   );
 
   it.effect(
-    "a message that was to start a Turn on an open stream, whose Harness Adapter asks for it only after the Host's stop began, is handed to nothing, and the Turn is cut off",
+    "a message that was to start a Turn on an open stream, whose Harness Adapter asks for it only after the Host's stop began, is handed to nothing, and waits in the queue at the next start",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -257,7 +259,8 @@ describe("a sent message and the hand-over the Host owes it", () => {
 
         assert.deepStrictEqual(fixture.seen.inputs, []);
         assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
-        assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped"]);
+        assert.deepStrictEqual(endsOf(whole), ["completed"]);
+        assert.deepStrictEqual(waitingIds(whole), [sent]);
       }),
   );
 
@@ -912,8 +915,9 @@ describe("a Host killed", { timeout: 30_000 }, () => {
 
         assert.strictEqual(signal, "SIGKILL");
         assert.deepStrictEqual(saved, { receipts: 1, messages: 1, owed: 1 });
-        assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped"]);
+        assert.deepStrictEqual(endsOf(whole), ["completed"]);
         assert.strictEqual(closingOf(whole, sent), "cancelled");
+        assert.deepStrictEqual(waitingIds(whole), [sent]);
         assert.deepStrictEqual(next.starts, []);
         assert.strictEqual(savedOf(dataFolder, sent).owed, 0);
         assert.deepStrictEqual(
@@ -967,7 +971,8 @@ describe("a Host killed", { timeout: 30_000 }, () => {
 
         assert.deepStrictEqual(saved, { receipts: 1, messages: 1, owed: 1 });
         assert.strictEqual(known, "never handed over");
-        assert.deepStrictEqual(endsOf(whole), ["hostStopped"]);
+        assert.deepStrictEqual(endsOf(whole), []);
+        assert.deepStrictEqual(waitingIds(whole), [sent]);
         assert.strictEqual(savedOf(dataFolder, sent).owed, 0);
         assert.deepStrictEqual(next.starts, []);
       }),

@@ -44,6 +44,7 @@ import {
   backgroundTask,
   conversation,
   endsOf,
+  hostAt,
   hostOfItsOwn,
   neverReadAtTheGate,
   newSession,
@@ -1288,10 +1289,13 @@ describe("a Data Folder saved before every kind of work was owed", () => {
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
       const before = coreMigrations.filter(({ id }) => id < 24);
-      const first = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder, before);
-      const sessionId = yield* newSession(first.client);
-      yield* first.stopHost;
+      yield* Effect.scoped(hostAt(warmAdapterFixture(), dataFolder, before));
+      const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
       inDatabase(dataFolder, (db) => {
+        db.exec("INSERT INTO projects (id, folder) VALUES ('p', '/Users/someone/code/app')");
+        db.prepare("INSERT INTO sessions (id, project_id, changed_at) VALUES (?, 'p', 1)").run(
+          sessionId,
+        );
         const [cut, whole] = [
           { before: noSnapshot, after: null },
           { before: noSnapshot, after: noSnapshot },

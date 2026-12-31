@@ -417,4 +417,31 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   owedWorkOfEveryKind,
+  /**
+   * `turns.never_began`: 1 for a Turn whose messages were provably never handed over, which the
+   * Session Record keeps and no Client is told of. A message from before `picks` and `plan` were
+   * kept gets what its Session is set to, with which it can wait as a Queued Message.
+   */
+  {
+    id: 25,
+    name: "turns-that-never-began",
+    up: Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        ALTER TABLE turns ADD COLUMN
+          never_began INTEGER NOT NULL DEFAULT 0 CHECK (never_began IN (0, 1))
+      `;
+      yield* sql`
+        UPDATE message_hand_overs SET
+          picks = (SELECT json_group_object(p.option, p.value)
+            FROM session_items i JOIN turns t ON t.id = i.turn_id
+              JOIN harness_conversations c ON c.id = t.harness_conversation_id
+              JOIN harness_option_picks p ON p.session_id = i.session_id AND p.harness = c.harness
+            WHERE i.session_id = message_hand_overs.session_id
+              AND i.id = message_hand_overs.item_id),
+          plan = (SELECT s.plan FROM sessions s WHERE s.id = message_hand_overs.session_id)
+        WHERE picks IS NULL
+      `;
+    }),
+  },
 ];

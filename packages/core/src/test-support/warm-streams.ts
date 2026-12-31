@@ -610,14 +610,15 @@ export const throwawayDataFolder = Effect.acquireRelease(
   (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
 );
 
-const hostAt = (
+export const hostAt = (
   fixture: { readonly module: HostModule },
   dataFolder: string,
   migrations?: HostOptions["migrations"],
+  port = 0,
 ) =>
   startHost({
     dataFolder,
-    port: 0,
+    port,
     access,
     modules: [fixture.module],
     ...(migrations === undefined ? null : { migrations }),

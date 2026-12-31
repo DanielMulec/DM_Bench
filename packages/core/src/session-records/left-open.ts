@@ -5,11 +5,16 @@ import type { Database } from "../database/database.ts";
 import { SnapshotOutcome } from "../shapes.ts";
 import type { SessionId, TurnChanges, TurnId } from "../shapes.ts";
 import { encodeChanges } from "./rows.ts";
+import type { queueStatements } from "./queue.ts";
 import type { RecordStatements } from "./statements.ts";
 
 const encodeOutcome = Schema.encodeSync(Schema.fromJsonString(SnapshotOutcome));
 
-export const leftOpenStatements = (sql: Database["Service"], statements: RecordStatements) => {
+export const leftOpenStatements = (
+  sql: Database["Service"],
+  statements: RecordStatements,
+  queue: ReturnType<typeof queueStatements>,
+) => {
   const sessionsLeftOpen = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ session_id: Schema.String }),
@@ -29,17 +34,28 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
   const sessionRecordTables = () =>
     Effect.map(tables(), (rows): ReadonlySet<string> => new Set(rows.map(({ name }) => name)));
 
+  const holdsOnlyMessagesBackInQueue = sql`harness_started IS NULL AND NOT EXISTS (
+    SELECT 1 FROM session_items i WHERE i.session_id = turns.session_id AND i.turn_id = turns.id
+      AND (i.content ->> '$.backInQueue') IS NOT 1)`;
+
   const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
+    const queueNow = yield* queue.takeBackNeverHanded(sessionId);
     const items = yield* sql<{ readonly id: string }>`
       UPDATE session_items SET closing = 'cancelled'
       WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
-    const turns = yield* sql<{ readonly id: string; readonly ended_at: number }>`
+    const closed = yield* sql<{
+      readonly id: string;
+      readonly ended_at: number;
+      readonly never_began: 0 | 1;
+    }>`
       UPDATE turns SET
         ended_at = MAX(started_at,
           (SELECT MAX(changed_at, COALESCE(last_seen + 1, 0)) FROM sessions
            WHERE id = ${sessionId})),
-        end_reason = 'hostStopped', end_message = NULL, stop_reason = NULL
-      WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id, ended_at`;
+        end_reason = 'hostStopped', end_message = NULL, stop_reason = NULL,
+        never_began = ${holdsOnlyMessagesBackInQueue}
+      WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id, ended_at, never_began`;
+    const turns = closed.filter(({ never_began }) => never_began === 0);
     const endedAt = turns.reduce<number | null>(
       (latest, turn) => Math.max(latest ?? turn.ended_at, turn.ended_at),
       null,
@@ -49,6 +65,7 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
       sessionId,
       items.map((item) => item.id),
       turns.map((turn) => turn.id),
+      queueNow,
     );
   });
 

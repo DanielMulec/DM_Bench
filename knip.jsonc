@@ -33,7 +33,7 @@
     },
     "modules/harness-claude-code": {
       // As the Core's, on the Claude Code Harness Adapter.
-      "entry": ["src/test-support/killable-host.ts"],
+      "entry": ["src/test-support/{killable,never-reading}-host.ts"],
     },
     "programs/shell": {
       // The entry of the Shell's bundle in the built app, which the build names by its path, and

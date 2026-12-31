@@ -48,7 +48,8 @@ const losingConnectionsAfterTheMessage = Effect.acquireRelease(
     }),
 ).pipe(Effect.map(({ frames }) => frames));
 
-const userEntriesOf = (folder: string) =>
+/** The user's entries in Claude Code's conversations in the folder. */
+export const userEntriesOf = (folder: string) =>
   userEntriesIn(
     (existsSync(folder) ? readdirSync(folder) : [])
       .filter((file) => file.endsWith(".jsonl"))
