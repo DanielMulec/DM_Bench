@@ -36,6 +36,9 @@ const SettingsRow = Schema.Struct({
 
 const PickRow = Schema.Struct({ option: Schema.String, value: Schema.String });
 
+const settledOf = (declared: Declarations, settings: SessionSettings, revision: number) =>
+  new SettingsOfSession({ ...declared.settle(settings), revision });
+
 /**
  * A save of a Session's settings, a new declaration of the Harness in a Working Folder, which
  * every Session there shows, or that a Session was deleted.
@@ -213,16 +216,6 @@ export class Settings extends Context.Service<
           declarationsOf(fixed, inFolder),
         );
 
-      const settledOf = (told: {
-        readonly settings: SessionSettings;
-        readonly inFolder: KeptInFolder;
-        readonly revision: number;
-      }) =>
-        new SettingsOfSession({
-          ...declarationsOf(fixed, told.inFolder).settle(told.settings),
-          revision: told.revision,
-        });
-
       const writePicks = (sessionId: SessionId, picks: OptionPicks) =>
         Option.match(harness, {
           onNone: () => Effect.void,
@@ -376,9 +369,15 @@ export class Settings extends Context.Service<
         }).pipe(Effect.uninterruptible);
 
       const ensureDeclarations = (folder: string) =>
-        Effect.flatMap(keptIn(Option.some(folder)), ({ answer }) =>
-          Option.isSome(answer) ? Effect.void : Effect.flatMap(askOnce(folder), Deferred.await),
-        );
+        savesInOrder
+          .withPermit(
+            Effect.flatMap(keptIn(Option.some(folder)), ({ answer }) =>
+              Option.isSome(answer)
+                ? Effect.succeed(Effect.void)
+                : Effect.map(askOnce(folder), Deferred.await),
+            ),
+          )
+          .pipe(Effect.flatten);
 
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
@@ -431,7 +430,11 @@ export class Settings extends Context.Service<
                 revision: firstRevision,
               }),
               later,
-            ).pipe(Stream.map(settledOf));
+            ).pipe(
+              Stream.map((told) =>
+                settledOf(declarationsOf(fixed, told.inFolder), told.settings, told.revision),
+              ),
+            );
           }),
         );
 
@@ -439,10 +442,10 @@ export class Settings extends Context.Service<
         savesInOrder.withPermit(
           Effect.gen(function* () {
             const saved = yield* of(sessionId);
-            const inFolder = yield* keptIn(yield* folderOf(sessionId));
+            const declared = yield* declarations(sessionId);
             return Option.map(saved, (settings) => ({
-              settled: settledOf({ settings, inFolder, revision }),
-              declared: declarationsOf(fixed, inFolder),
+              settled: settledOf(declared, settings, revision),
+              declared,
             }));
           }),
         );

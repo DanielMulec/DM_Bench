@@ -16,7 +16,6 @@ import type { ChangeOfSession } from "./client-requests.ts";
 import { refuse, refuseSettings } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
-/** Why DM Bench hands a message, or a change of the settings, to no Harness. */
 export interface NotSentWithDetail {
   readonly reason: NotSentReason;
   /** The same in the Host's words, with the values. */

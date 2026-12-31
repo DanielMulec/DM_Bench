@@ -40,9 +40,9 @@ export interface PanelAt extends PanelOpening {
   readonly openings: number;
 }
 
-/** One press of Stop: the Turn it was for, and which of the page's presses in the Session it was. */
 interface StopAsked {
   readonly turnId: TurnId;
+  /** Tells two presses for one Turn apart: the older one that fails leaves the newer one standing. */
   readonly attempt: number;
 }
 

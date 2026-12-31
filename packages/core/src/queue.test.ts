@@ -51,6 +51,7 @@ import {
   asksInItsTurn,
   asksInTheBackground,
   connect,
+  declaresAndWorksOn,
   dropped,
   ended,
   endsOf,
@@ -1128,7 +1129,7 @@ describe("a message sent while the Host waits for what the Harness declares, to 
     yield* send(client, sessionId, "Now.");
     yield* untilSeen(client, () => asks === 1);
     yield* untilEnded(client, sessionId, 2);
-    return { answers, asks: () => asks, client, fixture, sessionId };
+    return { answers, asks: () => asks, client, sessionId };
   });
 
   it.effect("starts its Turn before any answer where Stop has the queue held", () =>
@@ -1168,13 +1169,12 @@ describe("a message sent while the Host waits for what the Harness declares, to 
     }),
   );
 
-  it.effect("has that wait end where a Turn in the same Working Folder declares it", () =>
+  it.effect("has that wait end where another Session's Turn in the same folder declares it", () =>
     Effect.gen(function* () {
-      const { asks, client, fixture, sessionId } = yield* askedForDeclarations;
+      const { asks, client, sessionId } = yield* askedForDeclarations;
       const beside = yield* newSession(client);
 
-      yield* send(client, beside, worksOn);
-      yield* Queue.offer(fixture.control, { _tag: "HarnessAnswered", answer: declaring });
+      yield* send(client, beside, declaresAndWorksOn);
       const whole = yield* untilEnded(client, sessionId, 3);
 
       assert.deepStrictEqual(textsIn(whole), [worksOn, "Now.", "Waits."]);

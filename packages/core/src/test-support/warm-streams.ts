@@ -51,6 +51,8 @@ export const access = Redacted.make("the-windows-access-for-this-test");
 
 /** Its Turn runs until it is stopped or a message is sent into it. */
 export const worksOn = "Work on.";
+/** As `worksOn`, and its own stream reports what the Harness declares as the Turn starts. */
+export const declaresAndWorksOn = "Declare and work on.";
 /** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
 export const asksInTheBackground = "Ask in the background.";
 /** Its Turn asks for a permission, which offers Allow for this Session, and runs on. */
@@ -234,6 +236,11 @@ const stepOf = (message: TurnStart["message"]): Step => {
   switch (message.text) {
     case worksOn:
       return { reports: [taken(message.id)], ends: false };
+    case declaresAndWorksOn:
+      return {
+        reports: [taken(message.id), { _tag: "HarnessAnswered", answer: declaresAModel }],
+        ends: false,
+      };
     case takenInSilence:
       return { reports: [], ends: false };
     case dropped:

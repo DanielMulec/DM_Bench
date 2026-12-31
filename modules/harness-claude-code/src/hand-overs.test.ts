@@ -746,7 +746,7 @@ describe("a message sent into a running Turn", () => {
   );
 
   it.effect(
-    "that Claude Code had not read when the user stopped the Turn was not taken, and is handed to Claude Code no more",
+    "that Claude Code had not read when the user stopped the Turn closes as not taken, unread to the Turn's end",
     () =>
       Effect.gen(function* () {
         const stopping = readingOneMessage(replayRecording(plainAnswer), () => [

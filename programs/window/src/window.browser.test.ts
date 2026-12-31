@@ -8825,7 +8825,6 @@ describe("a message on its way to the Host", () => {
   });
 });
 
-/** The ids of the messages the Host has in the Session's queue. */
 const queuedByTheHost = async ({
   host,
   sessionId,
@@ -8836,17 +8835,33 @@ describe("a message on its way to the queue", () => {
   const saving = { state: "saving", line: "Next." };
   const waiting = { state: "waiting", line: "Next." };
 
-  /** Whether the one message meant for the queue is an ordinary row of it alone, and not handed back. */
-  const expectOneOrdinaryRow = async ({
-    all,
-    sessionId,
-    window,
-  }: Awaited<ReturnType<typeof sessionAtWork>>) => {
-    await expect.poll(() => queuedRowsIn(all)).toEqual([waiting]);
+  const expectOneOrdinaryRow = async (
+    { all, sessionId, window }: Awaited<ReturnType<typeof sessionAtWork>>,
+    behindIt: ReadonlyArray<ReturnType<typeof queuedRowsIn>[number]> = [],
+  ) => {
+    await expect.poll(() => queuedRowsIn(all)).toEqual([waiting, ...behindIt]);
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
     expect(regionIn(window).getByText("Next.", { exact: true }).query()).toBeNull();
+  };
+
+  const expectOneRowAsTheHostsWordComes = async (
+    opened: Awaited<ReturnType<typeof sessionAtWork>>,
+  ) => {
+    const { all, host, sessionId } = opened;
+    const rows: Array<ReturnType<typeof queuedRowsIn>> = [];
+    new MutationObserver(() => rows.push(queuedRowsIn(all))).observe(
+      all("body")[0] ?? expect.fail("The page has no body."),
+      { childList: true, subtree: true, attributes: true },
+    );
+    letThrough();
+    // The Host's word of this one comes behind that of the message sent before, on one stream.
+    await queueByHost(host, sessionId(), ["Behind it."]);
+    await expectOneOrdinaryRow(opened, [{ state: "waiting", line: "Behind it." }]);
+    expect(rows.map((shown) => shown.filter(({ line }) => line === "Next."))).toEqual(
+      rows.map(() => [waiting]),
+    );
   };
 
   it("is an ordinary row once 30 s passed without word from the Host that has it, and is one row once that word comes", async () => {
@@ -8863,20 +8878,7 @@ describe("a message on its way to the queue", () => {
     await passTheWait(() => expect(queuedRowsIn(all)).toEqual([saving]));
 
     await expectOneOrdinaryRow(opened);
-    const rows: Array<ReturnType<typeof queuedRowsIn>> = [];
-    new MutationObserver(() => rows.push(queuedRowsIn(all))).observe(
-      all("body")[0] ?? expect.fail("The page has no body."),
-      { childList: true, subtree: true, attributes: true },
-    );
-    letThrough();
-    // Its row stands behind the Host's word of the first one, on the same stream.
-    await queueByHost(opened.host, opened.sessionId(), ["Behind it."]);
-    await expect
-      .poll(() => queuedRowsIn(all))
-      .toEqual([waiting, { state: "waiting", line: "Behind it." }]);
-    expect(rows.map((shown) => shown.filter(({ line }) => line === "Next."))).toEqual(
-      rows.map(() => [waiting]),
-    );
+    await expectOneRowAsTheHostsWordComes(opened);
     expect(messagesSent()).toHaveLength(2);
   });
 
@@ -8910,9 +8912,9 @@ describe("a message on its way to the queue", () => {
       expect(again).toEqual(first);
       expect(choicesToQueueSent()).toEqual([false, true, true]);
       await expect.poll(() => queuedByTheHost(opened)).toEqual([first?.id]);
-      letThrough();
-      await expectOneOrdinaryRow(opened);
-      expect(await queuedByTheHost(opened)).toEqual([first?.id]);
+      await expectOneRowAsTheHostsWordComes(opened);
+      expect((await queuedByTheHost(opened))?.[0]).toBe(first?.id);
+      expect(messagesSent()).toHaveLength(3);
     },
   );
 

@@ -123,10 +123,10 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   return undefined;
 });
 
-const takeOrSayWhereUndeclared = Effect.fnUntraced(function* (
+const takeOrSayFolderToCheck = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
-  askedIn: string | undefined,
+  checkedFolder: string | undefined,
 ) {
   const next = yield* freeToGo(state, sessionId);
   const here = yield* sessionHere(state, sessionId);
@@ -134,7 +134,7 @@ const takeOrSayWhereUndeclared = Effect.fnUntraced(function* (
     return undefined;
   }
   const { folder } = here.value;
-  if (folder !== askedIn) {
+  if (folder !== checkedFolder) {
     return folder;
   }
   const { adapter } = state.slot.value;
@@ -162,15 +162,15 @@ export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
   sessionId: SessionId,
   afterTheMessagesBefore: <A, E>(taking: Effect.Effect<A, E>) => Effect.Effect<A, E>,
 ) {
-  let askedIn: string | undefined;
+  let checkedFolder: string | undefined;
   for (;;) {
-    const undeclaredIn: string | undefined = yield* afterTheMessagesBefore(
-      takeOrSayWhereUndeclared(state, sessionId, askedIn),
+    const folderToCheck: string | undefined = yield* afterTheMessagesBefore(
+      takeOrSayFolderToCheck(state, sessionId, checkedFolder),
     );
-    if (undeclaredIn === undefined) {
+    if (folderToCheck === undefined) {
       return;
     }
-    yield* state.settings.ensureDeclarations(undeclaredIn);
-    askedIn = undeclaredIn;
+    yield* state.settings.ensureDeclarations(folderToCheck);
+    checkedFolder = folderToCheck;
   }
 });
