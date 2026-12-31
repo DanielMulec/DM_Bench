@@ -1,7 +1,9 @@
 import { dateAndTime, text } from "@dm-bench/core/texts";
 import type { TextKey } from "@dm-bench/core/texts";
+import { modelOption, thinkingLevelOption } from "@dm-bench/core/shapes";
 import type {
   HarnessDescription,
+  NotSentReason,
   StopReason,
   TurnEnd as SavedTurnEnd,
 } from "@dm-bench/core/shapes";
@@ -81,6 +83,34 @@ const dividerTexts = {
   interrupted: "session.turn.stopped",
   hostStopped: "session.turn.cut",
 } as const satisfies Record<string, TextKey>;
+
+const pickedOption = (option: string): string => {
+  switch (option) {
+    case modelOption:
+      return text("session.queue.notSent.option", { option: text("session.model") });
+    case thinkingLevelOption:
+      return text("session.queue.notSent.option", { option: text("session.thinkingLevel") });
+    default:
+      return text("session.queue.notSent.otherOption");
+  }
+};
+
+const notSentText = (why: NotSentReason): string => {
+  switch (why._tag) {
+    case "HeldBack":
+      return text("session.queue.notSent.heldBack", { command: why.command });
+    case "ModeNotRunnable":
+      return text("session.queue.notSent.permissionMode", {
+        mode: text(`session.permissionMode.${why.permissionMode}`),
+      });
+    case "OptionNotDeclared":
+      return pickedOption(why.option);
+    case "PlanNotDeclared":
+      return text("session.queue.notSent.plan");
+    case "ImagesNotRead":
+      return text(`session.refused.${why.refusal}`);
+  }
+};
 
 const noticeOf = (stop: StopReason, harness: HarnessDescription) => {
   switch (stop._tag) {
@@ -178,6 +208,13 @@ export const EndOfTurn = ({
   readonly harness: HarnessDescription | null;
   readonly actions: NoticeActions;
 }) => {
+  if (end.notSent !== null) {
+    return (
+      <AlertCard tone="error" data-turn-end="failed">
+        <p className="text-pretty">{notSentText(end.notSent)}</p>
+      </AlertCard>
+    );
+  }
   if (end.stopReason !== null && harness !== null) {
     return <Notice stop={end.stopReason} harness={harness} words={end.message} actions={actions} />;
   }

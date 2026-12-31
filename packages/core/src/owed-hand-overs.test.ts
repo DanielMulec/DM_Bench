@@ -7,7 +7,7 @@ import type { HostClient } from "./client/connection.ts";
 import type { HarnessReport } from "./harness-contract.ts";
 import { owedWorkKind } from "./host.ts";
 import type { OwedWorkKind } from "./host.ts";
-import { NotSignedIn } from "./shapes.ts";
+import { NotSignedIn, QueuedMessageId } from "./shapes.ts";
 import type { SessionId, SessionItemId, WholeSession } from "./shapes.ts";
 import { inDatabase, knownOf, newMessageId, savedOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
@@ -37,6 +37,7 @@ import {
   throwawayDataFolder,
   untilEnded,
   untilSeen,
+  untilWhole,
   warmAdapterFixture,
   wholeOf,
   worksOn,
@@ -48,6 +49,11 @@ const closingOf = (whole: WholeSession, id: SessionItemId) => {
   const item = whole.items.find((found) => found.id === id);
   return item === undefined ? assert.fail("The Session does not hold the message.") : item.closing;
 };
+
+/** Whether the message waits in the queue again, and is closed where it stood. */
+const backInTheQueue = (id: SessionItemId) => (whole: WholeSession) =>
+  closingOf(whole, id) === "interrupted" &&
+  whole.queue.messages.some((message): boolean => message.id === QueuedMessageId.make(id));
 
 const answersIn = (whole: WholeSession) =>
   whole.items.flatMap(({ content }) => (content._tag === "AnswerText" ? [content.text] : []));
@@ -823,15 +829,17 @@ describe("what the Harness tells of a message after its Turn has ended", () => {
         }
 
         yield* Queue.offerAll(fixture.control, [taken(read), notRead(unread, false)]);
-        yield* untilSeen(client, () => knownOf(dataFolder, unread) === "never handed over");
-        const after = yield* wholeOf(client, sessionId);
+        const after = yield* untilWhole(client, sessionId, backInTheQueue(unread));
 
         assert.deepStrictEqual(knownBefore, ["possibly handed over", "possibly handed over"]);
         assert.deepStrictEqual(
           [read, unread].map((id) => closingOf(before, id)),
           ["cancelled", "cancelled"],
         );
-        assert.strictEqual(knownOf(dataFolder, read), "confirmed");
+        assert.deepStrictEqual(
+          [read, unread].map((id) => knownOf(dataFolder, id)),
+          ["confirmed", "never handed over"],
+        );
         assert.deepStrictEqual(
           [read, unread].map((id) => closingOf(after, id)),
           ["completed", "interrupted"],
@@ -862,8 +870,8 @@ describe("a message the Harness never read, as it tells once its Turn has failed
       const failed = yield* untilEnded(client, sessionId, 1);
 
       yield* Queue.offer(fixture.control, notRead(unread, false));
-      yield* untilSeen(client, () => knownOf(dataFolder, unread) === "never handed over");
-      const told = yield* wholeOf(client, sessionId);
+      const told = yield* untilWhole(client, sessionId, backInTheQueue(unread));
+      const known = knownOf(dataFolder, unread);
       yield* send(client, sessionId, "Next.");
       yield* untilSeen(client, () => fixture.seen.startTurns.length === 2);
 
@@ -873,7 +881,7 @@ describe("a message the Harness never read, as it tells once its Turn has failed
         { held: told.queue.held, ids: told.queue.messages.map(({ id }): string => id) },
         { held: true, ids: [unread] },
       );
-      assert.strictEqual(closingOf(told, unread), "interrupted");
+      assert.strictEqual(known, "never handed over");
       assert.deepStrictEqual(
         fixture.seen.startTurns.map(({ message }) => message.text),
         ["Next.", takenInSilence],

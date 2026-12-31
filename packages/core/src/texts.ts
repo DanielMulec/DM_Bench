@@ -100,6 +100,16 @@ const english = {
   "session.queue.images": "{count} images",
   "session.queue.waitsForBackgroundTasks":
     "Waits: its Turn needs a new Harness, and starting one would end the background tasks still running.",
+  "session.queue.notSent.heldBack":
+    "Not sent: /{command} is not available in DM Bench yet. A new Session gives a fresh conversation.",
+  "session.queue.notSent.permissionMode":
+    "Not sent: the Harness does not report that it can run this message's Model in the Permission Mode “{mode}”. Pick another of the two and send it again.",
+  "session.queue.notSent.option":
+    "Not sent: the Harness does not report that it offers the {option} picked for this message. Pick another and send it again.",
+  "session.queue.notSent.otherOption":
+    "Not sent: the Harness does not report that it offers what was picked for this message. Pick again and send it again.",
+  "session.queue.notSent.plan":
+    "Not sent: the Harness does not report that it offers Plan. Switch Plan off and send it again.",
   "session.todoList": "Todo list",
   "session.todoList.updated": "Updated the todo list",
   "session.todoList.done": "{done} of {total}",

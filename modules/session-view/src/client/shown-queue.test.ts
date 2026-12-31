@@ -2,6 +2,8 @@ import {
   BackgroundTask,
   emptyQueue,
   HarnessDescription,
+  HarnessRequest,
+  Permission,
   QueuedMessage,
   QueuedMessageId,
   SessionItem,
@@ -17,7 +19,7 @@ import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sendingBy, shownQueue, whileTurnRunsOf } from "./shown-queue.ts";
-import { shownSession } from "./shown-session.ts";
+import { shownSession, unansweredFromNow } from "./shown-session.ts";
 
 const turnId = TurnId.make("a-turn");
 const turnWith = ({ stopping }: { readonly stopping: boolean }) =>
@@ -64,6 +66,22 @@ const task = (closing: SessionItem["closing"]) =>
     closing,
   );
 
+const openRequest = itemOf(
+  "a-request",
+  new HarnessRequest({
+    request: new Permission({
+      toolCall: SessionItemId.make("a-tool-call"),
+      tool: "Bash",
+      asked: "ls",
+      sentence: null,
+      reason: null,
+      blockedPath: null,
+      offersAllowForSession: false,
+      answer: null,
+    }),
+  }),
+);
+
 const queued = (id: string, waitsForBackgroundTasks = false) =>
   new QueuedMessage({
     id: QueuedMessageId.make(id),
@@ -102,6 +120,16 @@ describe("the queue as the session view shows it", () => {
       ["saved", false],
       ["on-its-way", true],
     ]);
+  });
+
+  it("keeps a message in the list as any other once the wait for the Host's answer is over", () => {
+    const record = recordWith([]);
+    const unanswered = unansweredFromNow(record, pending("sent", "queue"));
+
+    expect(shownQueue(record, [unanswered]).messages).toMatchObject([
+      { id: "sent", saving: false },
+    ]);
+    expect(shownSession(record, [unanswered])).toEqual([]);
   });
 
   it("leaves a message on its way out of the conversation where it waits, and one that went back to the queue", () => {
@@ -143,6 +171,7 @@ describe("what becomes of a message while a Turn runs", () => {
     draft: "Hello",
     harness: harnessWith(["messageWhileTurnRuns"]),
     setting: "send",
+    stopAsked: null,
   } as const;
   const onlyWaits = { enter: "queue", offersBoth: false };
 
@@ -155,12 +184,24 @@ describe("what becomes of a message while a Turn runs", () => {
     });
   });
 
-  it("is to wait, on both keys, for a Slash Command, where the Harness takes none meanwhile and once the Turn is being stopped", () => {
+  it("is to wait, on both keys, for a Slash Command, where the Harness takes none meanwhile, while it waits for an answer and once the Turn is being stopped", () => {
     expect(whileTurnRunsOf({ ...now, draft: "/compact" })).toEqual(onlyWaits);
     expect(whileTurnRunsOf({ ...now, harness: harnessWith([]) })).toEqual(onlyWaits);
     const stopping = recordWith([], emptyQueue, [stoppingTurn]);
     expect(whileTurnRunsOf({ ...now, record: stopping })).toEqual(onlyWaits);
+    const asking = recordWith([openRequest], emptyQueue, [running]);
+    expect(whileTurnRunsOf({ ...now, record: asking })).toEqual(onlyWaits);
     expect(whileTurnRunsOf({ ...now, draft: "/compact", setting: null })).toEqual(onlyWaits);
+  });
+
+  it("is to wait from this Client's own Stop on, before the Host tells of it, and for that Turn alone", () => {
+    const before = TurnId.make("the-turn-before");
+
+    expect(whileTurnRunsOf({ ...now, stopAsked: turnId })).toEqual(onlyWaits);
+    expect(whileTurnRunsOf({ ...now, stopAsked: before })).toEqual({
+      enter: "send",
+      offersBoth: true,
+    });
   });
 
   it("is not known while the Host has not told the setting", () => {
@@ -186,7 +227,11 @@ const bothKeys = (now: Parameters<typeof sendingBy>[1]) => [
 ];
 
 const keysSetTo = (setting: "send" | "queue", offersBoth: boolean) =>
-  bothKeys({ record, setting, whileTurnRuns: { enter: setting, offersBoth } });
+  bothKeys({
+    record,
+    setting,
+    whileTurnRuns: offersBoth ? { enter: setting, offersBoth } : { enter: "queue", offersBoth },
+  });
 
 const recordWaiting = (held: boolean) =>
   recordWith([], new SessionQueue({ held, messages: [queued("next")] }));
@@ -195,18 +240,37 @@ describe("how a key sends a message", () => {
   const into = { chosen: "send", goesTo: "conversation" };
   const toTheQueue = { chosen: "queue", goesTo: "queue" };
 
-  it("is by the setting on Enter and the other way on ⌘Enter, and to the queue on both where it can only wait", () => {
+  const mustWait = { chosen: "send", goesTo: "queue" };
+
+  it("is by the setting on Enter and the other way on ⌘Enter", () => {
     expect(keysSetTo("send", true)).toEqual([into, toTheQueue]);
     expect(keysSetTo("queue", true)).toEqual([toTheQueue, into]);
-    expect(keysSetTo("queue", false)).toEqual([toTheQueue, toTheQueue]);
   });
 
-  it("is none while a Turn runs, or may, and the setting is not told; with no Turn both keys send", () => {
+  it("is to the queue on both keys where it can only wait, and says all the same what the user chose", () => {
+    expect(keysSetTo("send", false)).toEqual([mustWait, toTheQueue]);
+    expect(keysSetTo("queue", false)).toEqual([toTheQueue, mustWait]);
+  });
+
+  it("is to the queue while a Harness Request waits though no Turn runs", () => {
+    const now = {
+      record: recordWith([openRequest]),
+      setting: "send",
+      whileTurnRuns: null,
+    } as const;
+
+    expect(sendingBy("Enter", now)).toEqual(mustWait);
+  });
+
+  it("is none while a Turn runs, or may, and the setting is not told, also where it can only wait; with no Turn both keys send", () => {
     const setting = null;
 
-    expect(bothKeys({ record, setting, whileTurnRuns: { enter: null, offersBoth: true } })).toEqual(
-      [null, null],
-    );
+    for (const whileTurnRuns of [
+      { enter: null, offersBoth: true },
+      { enter: "queue", offersBoth: false },
+    ] as const) {
+      expect(bothKeys({ record, setting, whileTurnRuns })).toEqual([null, null]);
+    }
     expect(bothKeys({ record: undefined, setting, whileTurnRuns: null })).toEqual([null, null]);
     expect(bothKeys({ record: recordWith([]), setting, whileTurnRuns: null })).toEqual([
       into,

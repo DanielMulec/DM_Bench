@@ -4,11 +4,17 @@ import {
   HostId,
   ImageId,
   ProjectId,
+  QueuedMessage,
+  QueuedMessageId,
   Session,
   SessionId,
   SessionItem,
   SessionItemId,
+  SessionQueue,
   StoredImage,
+  Turn,
+  TurnConversation,
+  TurnId,
   UserMessage,
   WholeSession,
 } from "@dm-bench/core/shapes";
@@ -44,7 +50,7 @@ const lost = new RpcClientError.RpcClientError({
   reason: new Socket.SocketCloseError({ code: 1006 }),
 });
 
-const sessionHolding = (id: string, text: string) =>
+const sessionHolding = (held: Partial<Pick<WholeSession, "items" | "queue" | "turns">>) =>
   new WholeSession({
     session: new Session({
       id: session.sessionId,
@@ -52,18 +58,20 @@ const sessionHolding = (id: string, text: string) =>
       newestChange: 1,
       changedAt: DateTime.makeUnsafe(0),
     }),
-    items: [
-      new SessionItem({
-        id: SessionItemId.make(id),
-        rawId: null,
-        turnId: null,
-        closing: "completed",
-        position: 0,
-        subagent: null,
-        content: new UserMessage({ text, sentBy: "window" }),
-      }),
-    ],
+    items: [],
     turns: [],
+    ...held,
+  });
+
+const messageItem = (id: string, queuedAs: QueuedMessageId | null = null) =>
+  new SessionItem({
+    id: SessionItemId.make(id),
+    rawId: null,
+    turnId: null,
+    closing: "completed",
+    position: 0,
+    subagent: null,
+    content: new UserMessage({ text: "Hello", sentBy: "window", queuedAs }),
   });
 
 /** A Window whose kept draft is told once the test says so, and what the Session's box asks of it. */
@@ -73,7 +81,8 @@ const windowReading = () => {
   const sent: Array<{ readonly itemId: string }> = [];
   const connectionOpen = Effect.runSync(SubscriptionRef.make(true));
   const updates = Effect.runSync(Queue.unbounded<SessionUpdate>());
-  const answer = { next: Effect.void as Effect.Effect<void, RpcClientError.RpcClientError> };
+  const answered: Effect.Effect<void, RpcClientError.RpcClientError> = Effect.void;
+  const answer = { next: answered, stop: answered };
   const window: WindowClient["Service"] = Object.assign(Object.create(null), {
     unsent: {
       kept: () => Deferred.await(kept),
@@ -88,6 +97,7 @@ const windowReading = () => {
             return Effect.andThen(tellItWentOut, answer.next);
           }),
         OpenSession: () => Stream.fromQueue(updates),
+        StopTurn: () => answer.stop,
       },
       connectionOpen,
     }),
@@ -138,51 +148,113 @@ describe("sending a Session's message", () => {
     expect(registry.get(atoms.draft)).toBe("");
   });
 
-  it("does not send again a message that went out and waits for the connection once the Session Record shows it", async () => {
-    const { answer, connectionOpen, kept, layer, sent, updates } = windowReading();
-    Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
-    const clock = ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" }));
-    const onTheClock = Layer.succeed(Clock.Clock)(clock.runSync(Clock.Clock));
-    const atoms = makeSessionAtoms(Atom.runtime(Layer.merge(layer, onTheClock)))(session);
+  it.each([
+    {
+      as: "as a Session Item",
+      heldAs: (id: string) => sessionHolding({ items: [messageItem(id)] }),
+    },
+    {
+      as: "in the queue",
+      heldAs: (id: string) =>
+        sessionHolding({
+          queue: new SessionQueue({
+            held: false,
+            messages: [
+              new QueuedMessage({
+                id: QueuedMessageId.make(id),
+                text: "Hello",
+                images: [],
+                sentBy: "window",
+                waitsForBackgroundTasks: false,
+              }),
+            ],
+          }),
+        }),
+    },
+    {
+      as: "as the Session Item it became after it waited in the queue",
+      heldAs: (id: string) =>
+        sessionHolding({ items: [messageItem("by-the-host", QueuedMessageId.make(id))] }),
+    },
+  ])(
+    "does not send again a message that went out and waits for the connection once the Session Record shows it $as",
+    async ({ heldAs }) => {
+      const { answer, connectionOpen, kept, layer, sent, updates } = windowReading();
+      Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
+      const clock = ManagedRuntime.make(TestClock.layer({ warningDelay: "1 hour" }));
+      const onTheClock = Layer.succeed(Clock.Clock)(clock.runSync(Clock.Clock));
+      const atoms = makeSessionAtoms(Atom.runtime(Layer.merge(layer, onTheClock)))(session);
+      const registry = AtomRegistry.make();
+      onTestFinished(async () => {
+        registry.dispose();
+        await clock.dispose();
+      });
+      registry.mount(atoms.send);
+      registry.set(atoms.draft, "Hello");
+      const loses = Deferred.makeUnsafe<void>();
+      answer.next = Deferred.await(loses).pipe(
+        Effect.andThen(SubscriptionRef.set(connectionOpen, false)),
+        Effect.andThen(Effect.fail(lost)),
+      );
+      // Nothing is sent before the kept draft is read.
+      await expect
+        .poll(() => {
+          registry.set(atoms.send, { chosen: "send", goesTo: "conversation" });
+          return sent.length;
+        })
+        .toBe(1);
+      const waitingForTheConnection = () => connectionOpen.pubsub.subscribers.size;
+      expect(waitingForTheConnection()).toBe(0);
+      Deferred.doneUnsafe(loses, Effect.void);
+      await expect.poll(waitingForTheConnection).toBe(1);
+      // Only a message that went out is an ordinary one after 30 s: one that never did is handed back.
+      await clock.runPromise(TestClock.adjust("30 seconds"));
+      await expect.poll(() => registry.get(atoms.pending)[0]?.unanswered).toBeDefined();
+      expect(registry.get(atoms.send).waiting).toBe(true);
+      expect(waitingForTheConnection()).toBe(1);
+      expect(sent).toHaveLength(1);
+
+      Queue.offerUnsafe(updates, heldAs(sent[0]?.itemId ?? "none"));
+      await expect.poll(() => registry.get(atoms.send).waiting).toBe(false);
+      answer.next = Effect.void;
+      Effect.runSync(SubscriptionRef.set(connectionOpen, true));
+      await clock.runPromise(TestClock.adjust("30 seconds"));
+
+      expect(registry.get(atoms.send)._tag).toBe("Success");
+      expect(sent).toHaveLength(1);
+      expect(registry.get(atoms.notSent)).toBeUndefined();
+      expect(registry.get(atoms.draft)).toBe("");
+    },
+  );
+});
+
+describe("the stop of a Session's Turn", () => {
+  it("is known for the Turn from its press on, and no longer once the Host did not take it", async () => {
+    const { answer, kept, layer, updates } = windowReading();
+    const atoms = makeSessionAtoms(Atom.runtime(layer))(session);
     const registry = AtomRegistry.make();
-    onTestFinished(async () => {
+    onTestFinished(() => {
       registry.dispose();
-      await clock.dispose();
+      Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
     });
-    registry.mount(atoms.send);
-    registry.set(atoms.draft, "Hello");
-    const loses = Deferred.makeUnsafe<void>();
-    answer.next = Deferred.await(loses).pipe(
-      Effect.andThen(SubscriptionRef.set(connectionOpen, false)),
-      Effect.andThen(Effect.fail(lost)),
-    );
-    // Nothing is sent before the kept draft is read.
-    await expect
-      .poll(() => {
-        registry.set(atoms.send, { chosen: "send", goesTo: "conversation" });
-        return sent.length;
-      })
-      .toBe(1);
-    const waitingForTheConnection = () => connectionOpen.pubsub.subscribers.size;
-    expect(waitingForTheConnection()).toBe(0);
-    Deferred.doneUnsafe(loses, Effect.void);
-    await expect.poll(waitingForTheConnection).toBe(1);
-    // Only a message that went out is an ordinary one after 30 s: one that never did is handed back.
-    await clock.runPromise(TestClock.adjust("30 seconds"));
-    await expect.poll(() => registry.get(atoms.pending)[0]?.unanswered).toBeDefined();
-    expect(registry.get(atoms.send).waiting).toBe(true);
-    expect(waitingForTheConnection()).toBe(1);
-    expect(sent).toHaveLength(1);
+    registry.mount(atoms.stop);
+    registry.mount(atoms.record);
+    const running = new Turn({
+      id: TurnId.make("a-turn"),
+      conversation: new TurnConversation({ id: "one", harness: "a-harness", conversationId: null }),
+      startedAt: DateTime.makeUnsafe(0),
+      end: null,
+      usage: null,
+    });
+    Queue.offerUnsafe(updates, sessionHolding({ turns: [running] }));
+    await expect.poll(() => registry.get(atoms.record)._tag).toBe("Success");
+    const fails = Deferred.makeUnsafe<void>();
+    answer.stop = Effect.andThen(Deferred.await(fails), Effect.fail(lost));
 
-    Queue.offerUnsafe(updates, sessionHolding(sent[0]?.itemId ?? "none", "Hello"));
-    await expect.poll(() => registry.get(atoms.send).waiting).toBe(false);
-    answer.next = Effect.void;
-    Effect.runSync(SubscriptionRef.set(connectionOpen, true));
-    await clock.runPromise(TestClock.adjust("30 seconds"));
+    registry.set(atoms.stop, undefined);
 
-    expect(registry.get(atoms.send)._tag).toBe("Success");
-    expect(sent).toHaveLength(1);
-    expect(registry.get(atoms.notSent)).toBeUndefined();
-    expect(registry.get(atoms.draft)).toBe("");
+    await expect.poll(() => registry.get(atoms.stopAsked)).toBe(running.id);
+    Deferred.doneUnsafe(fails, Effect.void);
+    await expect.poll(() => registry.get(atoms.stopAsked)).toBeNull();
   });
 });

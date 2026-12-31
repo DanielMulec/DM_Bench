@@ -592,6 +592,20 @@ export const wholeOf = (client: HostClient, sessionId: SessionId) =>
     Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
   );
 
+export const untilWhole = Effect.fnUntraced(function* (
+  client: HostClient,
+  sessionId: SessionId,
+  holds: (whole: WholeSession) => boolean,
+) {
+  for (let asked = 0; asked < 1000; asked += 1) {
+    const whole = yield* wholeOf(client, sessionId);
+    if (holds(whole)) {
+      return whole;
+    }
+  }
+  return assert.fail("The Session did not come to stand as waited for.");
+});
+
 export const untilEnded = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,

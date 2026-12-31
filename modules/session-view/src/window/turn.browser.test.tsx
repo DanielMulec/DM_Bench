@@ -1,7 +1,13 @@
 import {
   AnswerText,
   HarnessDescription,
+  HeldBack,
+  ImagesNotRead,
+  modelOption,
+  ModeNotRunnable,
   NotSignedIn,
+  OptionNotDeclared,
+  PlanNotDeclared,
   SessionItem,
   SessionItemId,
   Thinking,
@@ -11,7 +17,7 @@ import {
   TurnId,
   UserMessage,
 } from "@dm-bench/core/shapes";
-import type { StopReason } from "@dm-bench/core/shapes";
+import type { NotSentReason, StopReason } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { DateTime } from "effect";
 import { createRoot } from "react-dom/client";
@@ -35,7 +41,11 @@ const harness = new HarnessDescription({
   conversationRetentionSetting: "keepDays",
 });
 
-const failedTurn = (words: string | null, stopReason: StopReason | null) =>
+const failedTurn = (
+  words: string | null,
+  stopReason: StopReason | null,
+  notSent: NotSentReason | null = null,
+) =>
   new Turn({
     id: TurnId.make("a-turn"),
     conversation: new TurnConversation({
@@ -49,6 +59,7 @@ const failedTurn = (words: string | null, stopReason: StopReason | null) =>
       reason: "failed",
       message: words,
       stopReason,
+      notSent,
     }),
     usage: null,
   });
@@ -129,6 +140,36 @@ describe("the end of a Turn that failed", () => {
       .toEqual([text("session.turn.failed"), "Not signed in."]);
     expect(container.querySelector("[data-stop-reason]")).toBeNull();
   });
+
+  const modelThere = text("session.queue.notSent.option", { option: text("session.model") });
+  for (const { notSent, says } of [
+    {
+      notSent: new HeldBack({ command: "new" }),
+      says: text("session.queue.notSent.heldBack", { command: "new" }),
+    },
+    {
+      notSent: new ModeNotRunnable({ permissionMode: "fullAccess" }),
+      says: text("session.queue.notSent.permissionMode", {
+        mode: text("session.permissionMode.fullAccess"),
+      }),
+    },
+    { notSent: new OptionNotDeclared({ option: modelOption }), says: modelThere },
+    {
+      notSent: new OptionNotDeclared({ option: "some-option-of-its-own" }),
+      says: text("session.queue.notSent.otherOption"),
+    },
+    { notSent: new PlanNotDeclared({}), says: text("session.queue.notSent.plan") },
+    {
+      notSent: new ImagesNotRead({ refusal: "imageNotFound" }),
+      says: text("session.refused.imageNotFound"),
+    },
+  ]) {
+    it(`says in DM Bench's own words alone why its message went to no Harness: “${says}”`, async () => {
+      const container = draw(failedTurn(null, null, notSent), harness);
+
+      await expect.poll(() => endOf(container)).toEqual([says]);
+    });
+  }
 });
 
 // A Turn that completed after three seconds.

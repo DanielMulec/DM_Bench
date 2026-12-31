@@ -135,6 +135,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       draft,
       harness,
       setting: enterSetting,
+      stopAsked: useAtomValue(atoms.stopAsked),
     });
     const sending = (key: SendKey) =>
       sendingBy(key, { record, setting: enterSetting, whileTurnRuns });

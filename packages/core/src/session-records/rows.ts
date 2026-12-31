@@ -5,6 +5,7 @@ import {
   ItemClosing,
   ItemContent,
   ItemSubagent,
+  NotSentReason,
   PermissionMode,
   SessionItem,
   SessionItemId,
@@ -37,6 +38,7 @@ export const TurnRow = Schema.Struct({
   end_reason: Schema.NullOr(TurnEndReason),
   end_message: Schema.NullOr(Schema.String),
   stop_reason: Schema.NullOr(Schema.fromJsonString(StopReason)),
+  not_sent: Schema.NullOr(Schema.fromJsonString(NotSentReason)),
   usage: Schema.NullOr(Schema.fromJsonString(TurnUsage)),
   snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)),
   changes: Schema.NullOr(Schema.fromJsonString(TurnChanges)),
@@ -87,6 +89,7 @@ export const toTurn = (row: typeof TurnRow.Type) =>
             reason: row.end_reason,
             message: row.end_message,
             stopReason: row.stop_reason,
+            notSent: row.not_sent,
           }),
     stopping: row.stopping === 1 && row.end_reason === null,
     usage: row.usage,
@@ -105,6 +108,7 @@ export const encodeChanges = Schema.encodeSync(Schema.NullOr(Schema.fromJsonStri
 export const encodeHarnessStarted = Schema.encodeSync(
   Schema.NullOr(Schema.fromJsonString(HarnessStarted)),
 );
+export const encodeNotSent = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(NotSentReason)));
 export const encodeStopReason = Schema.encodeSync(Schema.NullOr(Schema.fromJsonString(StopReason)));
 
 export const savedKindOf = (content: ItemContent): string =>

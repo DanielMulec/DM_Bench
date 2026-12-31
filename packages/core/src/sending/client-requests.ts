@@ -78,9 +78,8 @@ const withoutContent =
   });
 
 /**
- * The request that sends the message, under the message's own id as `id` has it checked. One not
- * chosen to wait is the same request as one that says nothing of it, as every Receipt from before
- * the choice has it.
+ * The request that sends the message, under the message's own id as `id` has it checked. `queue` left
+ * out and `queue: false` are one and the same request.
  */
 export const messageRequest = (
   id: ClientRequestId,

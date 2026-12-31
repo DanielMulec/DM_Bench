@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { SessionItemId, TurnId } from "./ids.ts";
+import { MessageImagesRefusal } from "./refusals.ts";
 import { PermissionMode } from "./settings.ts";
 import { TurnChanges, TurnSnapshots } from "./snapshots.ts";
 
@@ -43,16 +44,53 @@ export class ConversationGone extends Schema.TaggedClass<
 export const StopReason = Schema.Union([HarnessMissing, NotSignedIn, UsageLimit, ConversationGone]);
 export type StopReason = typeof StopReason.Type;
 
+/** A command DM Bench holds back, by its name without the slash. */
+export class HeldBack extends Schema.TaggedClass<HeldBack, { readonly brand: unique symbol }>()(
+  "HeldBack",
+  { command: Schema.String },
+) {}
+
+/** The Harness does not report that it can run the Session's Permission Mode with the picks. */
+export class ModeNotRunnable extends Schema.TaggedClass<
+  ModeNotRunnable,
+  { readonly brand: unique symbol }
+>()("ModeNotRunnable", { permissionMode: PermissionMode }) {}
+
+/** The Harness Adapter does not declare the Harness Option, or the value picked of it. */
+export class OptionNotDeclared extends Schema.TaggedClass<
+  OptionNotDeclared,
+  { readonly brand: unique symbol }
+>()("OptionNotDeclared", { option: Schema.String }) {}
+
+export class PlanNotDeclared extends Schema.TaggedClass<
+  PlanNotDeclared,
+  { readonly brand: unique symbol }
+>()("PlanNotDeclared", {}) {}
+
+export class ImagesNotRead extends Schema.TaggedClass<
+  ImagesNotRead,
+  { readonly brand: unique symbol }
+>()("ImagesNotRead", { refusal: MessageImagesRefusal }) {}
+
+/** Why no Harness can be handed a Queued Message as it was sent (#103). */
+export const NotSentReason = Schema.Union([
+  HeldBack,
+  ModeNotRunnable,
+  OptionNotDeclared,
+  PlanNotDeclared,
+  ImagesNotRead,
+]);
+export type NotSentReason = typeof NotSentReason.Type;
+
 export class TurnEnd extends Schema.Class<TurnEnd, { readonly brand: unique symbol }>("TurnEnd")({
   at: Schema.DateTimeUtcFromMillis,
   reason: TurnEndReason,
-  /**
-   * The Harness's own words on why the Turn ended, when it gave any; the Host's, for the Turn of a
-   * Queued Message that it handed to no Harness.
-   */
+  /** The Harness's own words on why the Turn ended, when it gave any. */
   message: Schema.NullOr(Schema.String),
   /** What stopped the Turn, when its Harness Adapter knew it; null for every other end. */
   stopReason: Schema.NullOr(StopReason).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
+  /** Why the Host handed the Queued Message the Turn is for to no Harness; null for every other end. */
+  notSent: Schema.NullOr(NotSentReason).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
 }) {}
 
 export class TurnConversation extends Schema.Class<

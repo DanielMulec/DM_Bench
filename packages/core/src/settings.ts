@@ -1,5 +1,6 @@
 import {
   Context,
+  Deferred,
   Effect,
   FiberSet,
   Layer,
@@ -78,6 +79,21 @@ export class Settings extends Context.Service<
      */
     readonly settledNow: (sessionId: SessionId) => Effect.Effect<Option.Option<SettingsOfSession>>;
     /**
+     * The Permission Mode the Session is told to be set to now, as `settledNow` has it, with what is
+     * declared at that same moment, if there is such a Session.
+     */
+    readonly forQueued: (sessionId: SessionId) => Effect.Effect<
+      Option.Option<{
+        readonly permissionMode: PermissionMode;
+        readonly declarations: Declarations;
+      }>
+    >;
+    /**
+     * Waits until the Harness was asked once in the Host's run what it declares in the Working
+     * Folder and its answer is kept, or it gave none; at once where an answer is kept already.
+     */
+    readonly ensureDeclarations: (folder: string) => Effect.Effect<void>;
+    /**
      * Saves what the Session is set to, its picks replaced whole, and tells the Clients after
      * the save, also when the saver is interrupted; a Session that is gone takes nothing.
      */
@@ -131,7 +147,7 @@ export class Settings extends Context.Service<
       let revision = 0;
       const kept = yield* Ref.make<ReadonlyMap<string, KeptInFolder>>(new Map());
       const asking = yield* FiberSet.make<void>();
-      const asked = new Set<string>();
+      const asked = new Map<string, Deferred.Deferred<void>>();
       const harness = Option.map(slot, ({ id }) => id);
 
       const fixed = Option.match(slot, {
@@ -328,26 +344,37 @@ export class Settings extends Context.Service<
 
       const askOnce = (folder: string) =>
         Effect.suspend(() => {
-          if (asked.has(folder) || Option.isNone(slot)) {
-            return Effect.void;
+          const before = asked.get(folder);
+          if (before !== undefined) {
+            return Effect.succeed(before);
           }
-          asked.add(folder);
-          const { adapter } = slot.value;
-          return FiberSet.run(
-            asking,
-            recordProjectTrust(
-              adapter,
-              folder,
-              (beside) => FiberSet.run(asking, beside),
-              projects.projectTrustOn,
-            ).pipe(
-              Effect.andThen(() => adapter.askDeclarations(folder)),
-              Effect.flatMap((answer) =>
-                answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),
+          const done = Deferred.makeUnsafe<void>();
+          asked.set(folder, done);
+          const ask = Option.match(slot, {
+            onNone: () => Effect.void,
+            onSome: ({ adapter }) =>
+              recordProjectTrust(
+                adapter,
+                folder,
+                (beside) => FiberSet.run(asking, beside),
+                projects.projectTrustOn,
+              ).pipe(
+                Effect.andThen(() => adapter.askDeclarations(folder)),
+                Effect.flatMap((answer) =>
+                  answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),
+                ),
               ),
-            ),
-          ).pipe(Effect.asVoid);
-        });
+          });
+          return Effect.as(
+            FiberSet.run(asking, Effect.ensuring(ask, Deferred.succeed(done, undefined))),
+            done,
+          );
+        }).pipe(Effect.uninterruptible);
+
+      const ensureDeclarations = (folder: string) =>
+        Effect.flatMap(keptIn(Option.some(folder)), ({ answer }) =>
+          Option.isSome(answer) ? Effect.void : Effect.flatMap(askOnce(folder), Deferred.await),
+        );
 
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
@@ -413,10 +440,24 @@ export class Settings extends Context.Service<
           }),
         );
 
+      const forQueued = (sessionId: SessionId) =>
+        savesInOrder.withPermit(
+          Effect.gen(function* () {
+            const saved = yield* of(sessionId);
+            const now = yield* declarations(sessionId);
+            return Option.map(saved, (settings) => ({
+              permissionMode: now.settle(settings).settings.permissionMode,
+              declarations: now,
+            }));
+          }),
+        );
+
       return Settings.of({
         of,
         declarations,
         settledNow,
+        forQueued,
+        ensureDeclarations,
         save,
         change,
         open,

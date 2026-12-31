@@ -37,6 +37,17 @@ export class SessionNotFound extends Schema.TaggedError<
   sessionId: SessionId,
 }) {}
 
+/** Why the images a message names cannot be handed to the Harness. */
+export const MessageImagesRefusal = Schema.Literals([
+  "imagesNotTaken",
+  "imageNotFound",
+  "imageTypeNotTaken",
+  "imageTooLarge",
+  "tooManyImages",
+  "imagesTooLarge",
+]);
+export type MessageImagesRefusal = typeof MessageImagesRefusal.Type;
+
 /**
  * Why a message was neither taken nor queued: `imageTypeNotTaken` for an
  * image no longer of its type, `itemIdTaken` for an id used before, `permissionModeChanged` into a Turn in another or an unknown mode,
@@ -48,12 +59,7 @@ export const SendRefusal = Schema.Literals([
   "sessionNotFound",
   "permissionModeChanged",
   "itemIdTaken",
-  "imagesNotTaken",
-  "imageNotFound",
-  "imageTypeNotTaken",
-  "imageTooLarge",
-  "tooManyImages",
-  "imagesTooLarge",
+  ...MessageImagesRefusal.literals,
   "commandHeldBack",
   "backgroundTasksRunning",
   "hostStopping",

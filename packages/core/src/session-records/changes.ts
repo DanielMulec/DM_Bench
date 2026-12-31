@@ -5,6 +5,7 @@ import type {
   HarnessStarted,
   ItemClosing,
   ItemContent,
+  NotSentReason,
   OptionPicks,
   PermissionMode,
   QueuedMessage,
@@ -40,6 +41,7 @@ export interface TurnWrite {
     readonly reason: TurnEndReason;
     readonly message: string | null;
     readonly stopReason: StopReason | null;
+    readonly notSent: NotSentReason | null;
   } | null;
   readonly usage: TurnUsage | null;
   /** Its Snapshots or why it lacks them, null before its first capture. */

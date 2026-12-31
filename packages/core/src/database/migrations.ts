@@ -404,6 +404,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       yield* sql`
         ALTER TABLE turns ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0 CHECK (stopping IN (0, 1))
       `;
+      yield* sql`ALTER TABLE turns ADD COLUMN not_sent TEXT`;
       yield* sql`ALTER TABLE message_hand_overs ADD COLUMN place INTEGER`;
       yield* sql`ALTER TABLE message_hand_overs ADD COLUMN picks TEXT`;
       yield* sql`ALTER TABLE message_hand_overs ADD COLUMN plan INTEGER`;

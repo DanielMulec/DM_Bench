@@ -226,7 +226,12 @@ export class Sending extends Context.Service<
         const read = yield* Effect.result(
           Option.match(slot, {
             onNone: () => Effect.succeed([]),
-            onSome: ({ adapter }) => readImagesOfMessage(images, adapter, message.images ?? []),
+            onSome: ({ adapter }) =>
+              readImagesOfMessage(images, adapter, message.images ?? []).pipe(
+                Effect.catchTag("ImagesRefused", (refused) =>
+                  refuse(refused.reason, refused.message),
+                ),
+              ),
           }),
         );
         let asked: Asked | undefined;

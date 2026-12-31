@@ -15,6 +15,7 @@ import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
 import { makeSendingAtoms } from "./sending.ts";
+import { openTurnOf } from "./shown-session.ts";
 import { makeUnsentAtoms } from "./unsent-message.ts";
 
 export type NotAnswered =
@@ -81,12 +82,16 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     draft,
     imagesToSend,
   });
+  const stopAsked = Atom.keepAlive(Atom.make<TurnId | null>(null));
   const stop = Atom.keepAlive(
     runtime.fn(
-      () =>
-        Effect.flatMap(connection, ({ client }) =>
+      (_: void, get) => {
+        const held = AsyncResult.getOrElse(get(record), () => undefined);
+        get.set(stopAsked, openTurnOf(held)?.id ?? null);
+        return Effect.flatMap(connection, ({ client }) =>
           client.StopTurn({ sessionId: ref.sessionId }).pipe(Effect.mapError(notCarriedOutOf)),
-        ),
+        ).pipe(Effect.onError(() => Effect.sync(() => get.set(stopAsked, null))));
+      },
       { concurrent: true },
     ),
   );
@@ -197,6 +202,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     image: attachedAtoms.image,
     send,
     stop,
+    stopAsked,
     stoppingTasks,
     stopTask,
     stopAllTasks,

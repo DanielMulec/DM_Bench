@@ -86,15 +86,15 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
 
   const messageUntaken = () => items.some((item) => messages.holdsTheEnd(item));
 
-  const closeTurn = (ending: TurnEnding, at: number) => {
+  const closeTurn = ({ message, reason, stopReason, usage }: TurnEnding, at: number) => {
     items.closeAtTheEnd(Predicate.not(isTaskOrItsWork(items.byId)), !stopping);
-    if (ending.reason === "failed") {
+    if (reason === "failed") {
       items.holdTheQueue();
     }
     turn = {
       ...turn,
-      end: { at, reason: ending.reason, message: ending.message, stopReason: ending.stopReason },
-      usage: ending.usage,
+      end: { at, reason, message, stopReason, notSent: null },
+      usage,
     };
     turnChanged = true;
     heldEnd = null;

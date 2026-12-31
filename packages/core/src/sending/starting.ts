@@ -12,7 +12,7 @@ import type {
   TurnWrite,
 } from "../session-records/changes.ts";
 import { HarnessStarted, SessionItemId, SessionSettings, TurnId } from "../shapes.ts";
-import type { PermissionMode, QueuedMessage, SessionId } from "../shapes.ts";
+import type { NotSentReason, PermissionMode, QueuedMessage, SessionId } from "../shapes.ts";
 import { fittedTitle } from "../titles.ts";
 import { startTurn } from "../turns.ts";
 import type { ImageOfMessage } from "./images.ts";
@@ -368,7 +368,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
 });
 
 /**
- * Takes the Queued Message as a Turn that failed for `why`, handed to no Harness, which holds the
+ * Takes the Queued Message as a Turn that failed for `notSent`, handed to no Harness, which holds the
  * rest of the queue as any failed Turn does. Run under the permit of `taking`.
  */
 export const failQueued = Effect.fnUntraced(function* (
@@ -383,7 +383,7 @@ export const failQueued = Effect.fnUntraced(function* (
     readonly message: QueuedMessage;
     readonly setTo: SessionSettings;
   },
-  why: string,
+  notSent: NotSentReason,
 ) {
   const conversation = yield* conversationToResume(state, sessionId, harness.id);
   const turn = yield* newTurn(conversation, setTo.permissionMode);
@@ -396,7 +396,13 @@ export const failQueued = Effect.fnUntraced(function* (
       turns: [
         {
           ...turn,
-          end: { at: turn.startedAt, reason: "failed", message: why, stopReason: null },
+          end: {
+            at: turn.startedAt,
+            reason: "failed",
+            message: null,
+            stopReason: null,
+            notSent,
+          },
         },
       ],
       newItems: [{ ...saved, closing: "cancelled" }],

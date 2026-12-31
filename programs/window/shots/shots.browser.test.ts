@@ -66,10 +66,13 @@ const shell: {
   throwing: Array<string>;
   /** What the page's reads of a stored image wait on, while a shot holds them. */
   imageReads: Promise<void> | undefined;
+  /** Whether what the page sends the Host is dropped on its way. */
+  sendsNothing: boolean;
 } = {
   host: undefined,
   throwing: [],
   imageReads: undefined,
+  sendsNothing: false,
 };
 const standIn: ShellChannel = {
   hostAddress: async () => {
@@ -89,6 +92,14 @@ const standIn: ShellChannel = {
 Reflect.set(globalThis, installShellName, (child: Window) => {
   Reflect.set(child, shellChannelName, standIn);
   Reflect.set(child, surfacesThrowingName, shell.throwing);
+  const page: Window & typeof globalThis = Object.assign(child);
+  page.WebSocket = class extends page.WebSocket {
+    override send(data: Parameters<WebSocket["send"]>[0]) {
+      if (!shell.sendsNothing) {
+        super.send(data);
+      }
+    }
+  };
   const held = shell.imageReads;
   if (held !== undefined) {
     const fetchOfThePage = child.fetch.bind(child);
@@ -106,6 +117,7 @@ afterEach(async () => {
   shell.host = undefined;
   shell.throwing = [];
   shell.imageReads = undefined;
+  shell.sendsNothing = false;
   localStorage.clear();
   await commands.endHosts();
 });
@@ -2056,17 +2068,14 @@ describe("the queue above the message box, in Light and Dark", () => {
     const { host, id, opened, window } = await sessionAtWork();
     await queueTo(host, id, linedUp.slice(0, 2));
     await expect.element(queueOf(opened)).toBeVisible();
-    const page = opened.doc()?.defaultView;
-    if (page !== null && page !== undefined) {
-      page.WebSocket.prototype.send = () => {};
-    }
+    shell.sendsNothing = true;
     await window
       .getByRole("textbox", { name: text("session.messageBox") })
       .fill("Then open the docs site and check its links.");
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
-    await expect.element(queueOf(opened).getByText(text("session.queue.saving"))).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
     await shoot(opened, "124-queue-message-being-saved");
+    await expect.element(queueOf(opened).getByText(text("session.queue.saving"))).toBeVisible();
   });
 
   it("long, scrolling", async () => {
@@ -2116,6 +2125,28 @@ describe("the queue above the message box, in Light and Dark", () => {
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
     await shoot(opened, "127-queue-under-todo-list");
+  });
+
+  it("paused, below a Queued Message that went to no Harness", async () => {
+    const recording = "second-turn";
+    const { host, id, opened, window } = await oneSession(recording, "Tests for the scripts");
+    const [first = ""] = await commands.recordedMessages(recording);
+    const { store } = hostImagesOf({ url: host.url, access: Redacted.make(host.access) });
+    const picture = bytesOf(await drawnPicture(640, 400, "#2563eb"));
+    const image = (await Effect.runPromise(store(picture))).id;
+    await sendTo(host, id, first);
+    await queueTo(host, id, [
+      { text: "Compare this screenshot with the page.", images: [image] },
+      ...linedUp.slice(1),
+    ]);
+    await commands.removeStoredImage(host.dataFolder, image);
+    await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await expect
+      .element(window.getByText(text("session.refused.imageNotFound"), { exact: true }))
+      .toBeVisible();
+    await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "131-queued-message-not-sent");
   });
 });
 

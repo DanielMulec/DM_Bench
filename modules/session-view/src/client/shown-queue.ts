@@ -1,8 +1,19 @@
 import type { HeldRecord } from "@dm-bench/core/client";
 import { QueuedMessageId, startsWithSlashCommand } from "@dm-bench/core/shapes";
-import type { EnterWhileTurnRuns, HarnessDescription, QueuedMessage } from "@dm-bench/core/shapes";
+import type {
+  EnterWhileTurnRuns,
+  HarnessDescription,
+  QueuedMessage,
+  TurnId,
+} from "@dm-bench/core/shapes";
 
-import { openTasksOf, openTurnOf, turnRunning, unsavedOf } from "./shown-session.ts";
+import {
+  openTasksOf,
+  openTurnOf,
+  turnRunning,
+  unsavedOf,
+  waitingRequests,
+} from "./shown-session.ts";
 import type { Destination, PendingMessage } from "./shown-session.ts";
 
 export interface ShownQueued extends Pick<QueuedMessage, "id" | "images" | "text"> {
@@ -50,6 +61,8 @@ export const shownQueue = (
   };
 };
 
+const requestOpen = (record: HeldRecord | undefined): boolean => waitingRequests(record).length > 0;
+
 /** What becomes of a message sent while a Turn runs. */
 export interface WhileTurnRuns {
   /** What Enter does, and so Send; null while the Host has not told the setting that decides it. */
@@ -58,13 +71,17 @@ export interface WhileTurnRuns {
   readonly offersBoth: boolean;
 }
 
-/** What becomes of the message being written while a Turn runs, or null while none does. */
+/**
+ * What becomes of the message being written while a Turn runs, or null while none does. A message on
+ * its way into the conversation may be starting one, and counts as one.
+ */
 export const whileTurnRunsOf = ({
   draft,
   harness,
   pending,
   record,
   setting,
+  stopAsked,
 }: {
   readonly record: HeldRecord | undefined;
   readonly pending: ReadonlyArray<PendingMessage>;
@@ -72,14 +89,18 @@ export const whileTurnRunsOf = ({
   readonly harness: HarnessDescription | null;
   /** DM Bench's own setting for Enter, or null while the Host has not told it. */
   readonly setting: EnterWhileTurnRuns | null;
+  /** The Turn this Client asked the Host to stop last, or null for none and for a failed ask. */
+  readonly stopAsked: TurnId | null;
 }): WhileTurnRuns | null => {
   if (!turnRunning(record, pending)) {
     return null;
   }
+  const openTurn = openTurnOf(record);
   const canOnlyWait =
+    requestOpen(record) ||
     startsWithSlashCommand(draft) ||
     harness?.capabilities.includes("messageWhileTurnRuns") !== true ||
-    openTurnOf(record)?.stopping === true;
+    (openTurn !== undefined && (openTurn.stopping || openTurn.id === stopAsked));
   return canOnlyWait ? { enter: "queue", offersBoth: false } : { enter: setting, offersBoth: true };
 };
 
@@ -88,8 +109,9 @@ export type SendKey = "Enter" | "CommandEnter";
 
 /** How a message is sent. */
 export interface Sending {
-  /** What the user chose for it where a Turn runs. */
+  /** What the user chose for it where a Turn runs, by the key and the setting alone. */
   readonly chosen: EnterWhileTurnRuns;
+  /** Where it is shown until the Host has it, which queues some whatever was chosen. */
   readonly goesTo: Destination;
 }
 
@@ -98,12 +120,13 @@ const theOther = { send: "queue", queue: "send" } as const satisfies Record<
   EnterWhileTurnRuns
 >;
 
-const oneIsFreeToGo = (record: HeldRecord | undefined): boolean =>
-  record !== undefined && !record.queue.held && record.queue.messages.length > 0;
+const waitsWithNoTurn = (record: HeldRecord | undefined): boolean =>
+  requestOpen(record) ||
+  (record !== undefined && !record.queue.held && record.queue.messages.length > 0);
 
 /**
  * How the key sends the message, or null where a Turn runs, or may run, and the Host has not told
- * which of the two the key does.
+ * which of the two the key chooses.
  */
 export const sendingBy = (
   key: SendKey,
@@ -117,15 +140,15 @@ export const sendingBy = (
     readonly whileTurnRuns: WhileTurnRuns | null;
   },
 ): Sending | null => {
-  if (whileTurnRuns === null) {
-    return record === undefined && setting === null
+  if (setting === null) {
+    return record === undefined || whileTurnRuns !== null
       ? null
-      : { chosen: setting ?? "send", goesTo: oneIsFreeToGo(record) ? "queue" : "conversation" };
+      : { chosen: "send", goesTo: waitsWithNoTurn(record) ? "queue" : "conversation" };
   }
-  const { enter, offersBoth } = whileTurnRuns;
-  if (enter === null) {
-    return null;
-  }
-  const chosen = offersBoth && key === "CommandEnter" ? theOther[enter] : enter;
-  return { chosen, goesTo: chosen === "queue" ? "queue" : "conversation" };
+  const chosen = key === "CommandEnter" ? theOther[setting] : setting;
+  const waits =
+    whileTurnRuns === null
+      ? waitsWithNoTurn(record)
+      : !whileTurnRuns.offersBoth || chosen === "queue";
+  return { chosen, goesTo: waits ? "queue" : "conversation" };
 };
