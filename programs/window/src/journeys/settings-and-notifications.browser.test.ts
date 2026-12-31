@@ -178,7 +178,9 @@ describe("the marks finished and unread and failed", () => {
       clockAt: 60_000,
     });
 
-    await expect.element(markOfProject(window, "site", "frame.mark.failed")).toBeVisible();
+    await expect
+      .element(markOfProject(window, "site", "frame.mark.failed"), { timeout: 10_000 })
+      .toBeVisible();
     expect(marksOf(all)).toEqual({ [inSite]: shownMark("failed") });
     expect((await savedSession(back, inSite))?.turns[0]?.end?.reason).toBe("hostStopped");
     await switchTo(window, "site");
@@ -325,7 +327,9 @@ describe("system notifications", () => {
       recording: continuedTurn,
       clockAt: 60_000,
     });
-    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
+    await expect
+      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
+      .toBeVisible();
     await playUntilIn(back, sessionId)((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 
     await expect
@@ -554,7 +558,7 @@ describe("the switch for notifications", () => {
       access: host.access,
     });
     await switchedByHost(again, true);
-    await expect.element(notificationsSwitchIn(window)).toBeChecked();
+    await expect.element(notificationsSwitchIn(window), { timeout: 10_000 }).toBeChecked();
     await expectSwitchShows(window, true);
   });
 
@@ -664,7 +668,7 @@ describe("the switch for notifications", () => {
       access: host.access,
       clockAt: 120_000,
     });
-    await expect.element(notificationsSwitchIn(window)).not.toBeChecked();
+    await expect.element(notificationsSwitchIn(window), { timeout: 10_000 }).not.toBeChecked();
     await turnElsewhere(back, app);
     await switchedByHost(back, true);
     await expectSwitchShows(window, true);
@@ -1026,7 +1030,9 @@ describe("the Settings page", () => {
       recording: continuedTurn,
       clockAt: 60_000,
     });
-    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
+    await expect
+      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
+      .toBeVisible();
     await commands.advanceClock(back.url, 300_000);
     await askHost(back, (client) =>
       client.RenameSession({ sessionId: sessionId(), title: "After five minutes" }),

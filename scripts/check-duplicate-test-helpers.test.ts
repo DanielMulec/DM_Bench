@@ -1,24 +1,19 @@
-import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vite-plus/test";
 
 import { duplicateHelpers } from "./check-duplicate-test-helpers.ts";
 import {
-  childTimeoutMillis,
   copyWithLinkedPackages,
   plant,
   repo,
+  runCheck,
 } from "./test-support/working-tree-copies.ts";
 
-const check = (folder: string) => {
-  const run = spawnSync(process.execPath, ["scripts/check-duplicate-test-helpers.ts"], {
-    cwd: folder,
-    encoding: "utf8",
-    timeout: childTimeoutMillis,
-  });
-  return { status: run.status, output: `${run.stdout}${run.stderr}` };
-};
+const check = (folder: string) => runCheck(folder, "scripts/check-duplicate-test-helpers.ts");
 
 const steps = "  const first = 1;\n  return first + 1;\n";
+
+const returning = (value: string) =>
+  `const two = () => {\n  const first = ${value};\n  return first;\n};\n`;
 
 const placesOf = (first: string, second: string) =>
   duplicateHelpers([
@@ -31,10 +26,13 @@ describe("the check for copied test helpers", () => {
     const arrow = `const two = () => {\n${steps}};\n`;
     const others = {
       declaration: `function deux() {\n${steps}}\n`,
+      exportedAsDefault: `export default function deux() {\n${steps}}\n`,
+      exportedWithoutName: `export default function () {\n${steps}}\n`,
       exported: `export const zwei = (): number => {\n${steps}};\n`,
       expression: `const two = function () {\n${steps}};\n`,
       handedToACall: `const two = Effect.fnUntraced(function* () {\n${steps}});\n`,
       otherWhitespace: `const two = () => {\n\n    const first = 1;\n\n    return first\n + 1;\n};\n`,
+      noWhitespace: `const two = () => {\n${steps.replace("first + 1", "first+1")}};\n`,
     };
 
     for (const [name, code] of Object.entries(others)) {
@@ -43,6 +41,13 @@ describe("the check for copied test helpers", () => {
     expect(placesOf(`\n${arrow}`, others.declaration)).toEqual([
       ["a.test.ts:2 two", "b.test.ts:1 deux"],
     ]);
+  });
+
+  it("passes bodies whose strings differ in whitespace alone, or whose bigints differ, and finds equal ones", () => {
+    expect(placesOf(returning('"a b"'), returning('"a  b"'))).toEqual([]);
+    expect(placesOf(returning('"a b"'), returning('"a b"'))).toHaveLength(1);
+    expect(placesOf(returning("1n"), returning("2n"))).toEqual([]);
+    expect(placesOf(returning("1n"), returning("1n"))).toHaveLength(1);
   });
 
   it("finds a copied expression of four lines", () => {

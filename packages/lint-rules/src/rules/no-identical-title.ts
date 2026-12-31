@@ -1,6 +1,8 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { memberName, staticText } from "../static-text.ts";
+
 const testRoots = new Set(["it", "test"]);
 const groupRoots = new Set(["describe", "suite"]);
 
@@ -20,14 +22,14 @@ const testVariants = new Set([
   "todo",
 ]);
 
-type Callee = { readonly root: string; readonly members: ReadonlyArray<string> };
+type Callee = { readonly root: string; readonly members: ReadonlyArray<string | undefined> };
 
 const calleeOf = (call: ESTree.CallExpression): Callee => {
-  const members: Array<string> = [];
+  const members: Array<string | undefined> = [];
   let current: ESTree.Node = call.callee;
   for (;;) {
     if (current.type === "MemberExpression") {
-      members.unshift(current.property.type === "Identifier" ? current.property.name : "");
+      members.unshift(memberName(current));
       current = current.object;
     } else if (current.type === "CallExpression") {
       current = current.callee;
@@ -41,16 +43,10 @@ const calleeOf = (call: ESTree.CallExpression): Callee => {
 
 const isTest = (call: ESTree.CallExpression): boolean => {
   const { root, members } = calleeOf(call);
-  return testRoots.has(root) && members.every((member) => testVariants.has(member));
-};
-
-const staticText = (node: ESTree.Node | undefined): string | undefined => {
-  if (node?.type === "Literal" && typeof node.value === "string") {
-    return node.value;
-  }
-  return node?.type === "TemplateLiteral" && node.expressions.length === 0
-    ? (node.quasis[0]?.value.cooked ?? undefined)
-    : undefined;
+  return (
+    testRoots.has(root) &&
+    members.every((member) => member !== undefined && testVariants.has(member))
+  );
 };
 
 const groupAround = (node: ESTree.Node): ESTree.Node | undefined => {
@@ -62,10 +58,7 @@ const groupAround = (node: ESTree.Node): ESTree.Node | undefined => {
   return undefined;
 };
 
-/**
- * No two tests of one `describe`, or of a file outside every `describe`, have the same title.
- * `vitest/no-identical-title` does not know the testers of `@effect/vitest`, such as `it.effect`.
- */
+/** A group is one `describe`, without those inside it, or a file's tests outside every `describe`. */
 export const noIdenticalTitle = defineRule({
   meta: {
     type: "problem",

@@ -4,7 +4,7 @@ import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
-import { wholeOf } from "@dm-bench/core/test-requests";
+import { newSession, wholeOf } from "@dm-bench/core/test-requests";
 import { assert } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Option, Queue, Redacted, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -99,8 +99,7 @@ export const settingsOf = (client: HostClient, sessionId: SessionId) =>
 /** A new Session in `inFolder`, set to what the recording was made with. */
 export const startSession = (client: HostClient, played: string, inFolder = folder) =>
   Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder: inFolder });
-    const { id } = yield* client.StartSession({ projectId: project.id });
+    const id = yield* newSession(client, inFolder);
     const { permissionMode, plan } = recordedSettings(played);
     yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
     return id;

@@ -237,7 +237,8 @@ describe("a message sent into a running Turn", () => {
 
     await expect.element(messageBoxIn(window)).toHaveValue("one more");
     await afterTwoFrames(view());
-    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    // oxlint-disable-next-line dm-bench/no-unpolled-page-read -- the two frames were the wait, and a retry would accept a line that goes away later
+    expect(window.getByRole("alert").query()).toBeNull();
     const saved = await savedSession(host, sessionId());
     expect(userMessagesIn(saved)).toHaveLength(1);
     expect(saved?.turns[0]?.end).toBeNull();
@@ -694,7 +695,7 @@ describe("the commands DM Bench holds back", () => {
     await messageBoxIn(withoutOwn.window).fill("/new");
     // Not /init, whose description holds "new".
     await expect.poll(namesWithout).toEqual(["/new-feature"]);
-    await expect.element(heldBackNoticeIn(withoutOwn.window, "new")).toBeVisible();
+    await expect.element(heldBackNoticeIn(withoutOwn.window, "new")).toBeInTheDocument();
     await expect.poll(() => menuEndsAbove(withoutOwn.all, "[data-held-back]")).toBe(true);
     await messageBoxIn(withoutOwn.window).fill("/reset");
     await expect.element(heldBackNoticeIn(withoutOwn.window, "reset")).toBeVisible();

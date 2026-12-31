@@ -626,7 +626,7 @@ describe("questions and plan approvals in the session view", () => {
       .toBeVisible();
     await expect.element(card.getByRole("heading", { name: "Steps" })).toBeVisible();
     await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
-    await expect.element(card).not.toHaveTextContent("## Steps");
+    await expect.element(card).not.toMatchTextContent("## Steps");
 
     await buttonIn(window, "session.request.approve").click();
 

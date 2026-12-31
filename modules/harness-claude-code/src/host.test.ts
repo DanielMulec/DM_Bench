@@ -3,7 +3,6 @@ import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import {
   coreMigrations,
   databaseFileName,
-  firstTitle,
   nameLimit,
   startHost,
   titleInstruction,
@@ -221,7 +220,9 @@ const openRequestsIn = (updates: ReadonlyArray<SessionUpdate>): ReadonlyArray<Se
 const playToTheEnd = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
-  follower: { readonly upTo: (number: number) => Effect.Effect<ReadonlyArray<SessionUpdate>> },
+  follower: {
+    readonly waitUntilAtLeast: (number: number) => Effect.Effect<ReadonlyArray<SessionUpdate>>;
+  },
   options: {
     readonly step?: Duration.Input;
     readonly until?: (
@@ -234,7 +235,7 @@ const playToTheEnd = Effect.fnUntraced(function* (
   const started = yield* Clock.currentTimeMillis;
   const steps: Array<Step> = [];
   const answered = new Set<string>();
-  let received = yield* follower.upTo(yield* newestNumber(client, sessionId));
+  let received = yield* follower.waitUntilAtLeast(yield* newestNumber(client, sessionId));
   const { answer } = options;
   const answerOpen = Effect.fnUntraced(function* () {
     for (const request of answer === undefined ? [] : openRequestsIn(received)) {
@@ -252,7 +253,7 @@ const playToTheEnd = Effect.fnUntraced(function* (
   while (!allEnded(received) && !(options.until?.(steps, received) ?? false)) {
     const seen = received.length;
     yield* TestClock.adjust(options.step ?? "100 millis");
-    received = yield* follower.upTo(yield* newestNumber(client, sessionId));
+    received = yield* follower.waitUntilAtLeast(yield* newestNumber(client, sessionId));
     steps.push({ at: (yield* Clock.currentTimeMillis) - started, changes: received.slice(seen) });
     yield* answerOpen();
   }
@@ -418,7 +419,7 @@ describe("the Claude Code Harness Adapter", () => {
             yield* TestClock.adjust("100 millis");
             const updates = yield* Effect.forEach(sessions, (sessionId, index) =>
               Effect.flatMap(newestNumber(client, sessionId), (number) =>
-                followers[index]!.upTo(number),
+                followers[index]!.waitUntilAtLeast(number),
               ),
             );
             if (updates.every(ended)) {
@@ -3997,7 +3998,13 @@ const rowsOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
       : [],
   );
 
-const cutShort = (message: string) => firstTitle(message) ?? "";
+/** The titles that the first messages of the recordings give, cut short. */
+const cutTitles = {
+  plainTextAnswer: 'Answer in Markdown and use no tools: a heading "Te…',
+  messageIntoTurn: "Use the Bash tool once to run the command sleep 5.…",
+  titleCall: "Write a short story of about two hundred words abo…",
+  secondTurn: "Remember the code word teapot. Reply with the sing…",
+};
 
 describe("the list of Projects and Sessions with the Claude Code Harness Adapter", () => {
   it.effect(
@@ -4018,10 +4025,9 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
         const atEnd = yield* list.allSoFar;
         const whole = yield* wholeOf(client, sessionId);
 
-        const title = cutShort(recorded.message);
+        const title = cutTitles.plainTextAnswer;
         const end = whole.turns[0]?.end;
         assert.isAbove(recorded.message.length, 50);
-        assert.strictEqual(title.length, 51);
         assert.deepStrictEqual(rowsOf(sessionId, started), [
           { tag: "SessionStarted", title: null, at: 1000 },
         ]);
@@ -4047,7 +4053,6 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
           yield* hostOn(yield* throwawayDataFolder, { recording: messageIntoTurn }),
         );
         const list = yield* followList(client);
-        const [first = ""] = recordedMessages(messageIntoTurn);
 
         const { follower, sessionId } = yield* sentIntoTurn(client, messageIntoTurn, toolRunning);
         const sentAt = yield* Clock.currentTimeMillis;
@@ -4060,9 +4065,9 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
           rows.map(({ tag, title }) => [tag, title]),
           [
             ["SessionStarted", null],
-            ["SessionRowChanged", cutShort(first)],
-            ["SessionRowChanged", cutShort(first)],
-            ["SessionRowChanged", cutShort(first)],
+            ["SessionRowChanged", cutTitles.messageIntoTurn],
+            ["SessionRowChanged", cutTitles.messageIntoTurn],
+            ["SessionRowChanged", cutTitles.messageIntoTurn],
           ],
         );
         const [, atFirst, atSecond, atTurnEnd] = rows.map(({ at }) => at);
@@ -4094,12 +4099,12 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
           whole.flatMap(({ sessions }) =>
             sessions.map((row) => [row.id, row.title, DateTime.toEpochMillis(row.lastActivity)]),
           ),
-          [[sessionId, cutShort(recorded.message), 1000]],
+          [[sessionId, cutTitles.plainTextAnswer, 1000]],
         );
         assert.deepStrictEqual(rowsOf(sessionId, after), [
           {
             tag: "SessionRowChanged",
-            title: cutShort(recorded.message),
+            title: cutTitles.plainTextAnswer,
             at: end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at),
           },
         ]);
@@ -4234,7 +4239,7 @@ const otherFolder = "/Users/someone/code/site";
 interface Followed {
   readonly sessionId: SessionId;
   readonly follower: {
-    readonly upTo: (number: number) => Effect.Effect<ReadonlyArray<SessionUpdate>>;
+    readonly waitUntilAtLeast: (number: number) => Effect.Effect<ReadonlyArray<SessionUpdate>>;
   };
 }
 
@@ -4247,7 +4252,7 @@ const playSessions = Effect.fnUntraced(function* (
   until: (received: ReadonlyArray<ReadonlyArray<SessionUpdate>>) => boolean = () => false,
 ) {
   const receivedNow = Effect.forEach(sessions, ({ follower, sessionId }) =>
-    Effect.flatMap(newestNumber(client, sessionId), follower.upTo),
+    Effect.flatMap(newestNumber(client, sessionId), follower.waitUntilAtLeast),
   );
   let received = yield* receivedNow;
   while (!received.every(allEnded) && !until(received)) {
@@ -4741,7 +4746,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const made = recordedTitleOf(titleCall);
         assert.strictEqual(made, "Cat Who Learned to Bake Bread");
         assert.deepStrictEqual(rowsOf(sessionId, atMessage), [
-          { tag: "SessionRowChanged", title: cutShort(message), at: sentAt },
+          { tag: "SessionRowChanged", title: cutTitles.titleCall, at: sentAt },
         ]);
         assert.deepStrictEqual(rowsOf(sessionId, whileRunning), [
           { tag: "SessionRowChanged", title: made, at: sentAt },
@@ -4828,7 +4833,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
           "Baker's apprentice",
           "Baker\u2019s bread",
           `${"x".repeat(199)}🍞`,
-          cutShort(recorded.message),
+          cutTitles.plainTextAnswer,
         ]);
         // The empty answer counts as a failed call, which is tried three times.
         assert.strictEqual(noting.asked.length, answers.length - 1 + 3);
@@ -4859,9 +4864,9 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         );
         assert.deepStrictEqual(
           rows.map(({ title }) => title),
-          rows.map(() => cutShort(recorded.message)),
+          rows.map(() => cutTitles.plainTextAnswer),
         );
-        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutTitles.plainTextAnswer);
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         assert.strictEqual(
           textOf(whole.items.find((item) => item.content._tag === "AnswerText")),
@@ -4893,7 +4898,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         assert.deepStrictEqual(justBefore, { started: 1, ended: 0 });
         assert.deepStrictEqual(atTheLimit, { started: 1, ended: 1 });
         assert.deepStrictEqual(silent.processes, { started: 1, ended: 1 });
-        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutTitles.plainTextAnswer);
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
       }),
   );
@@ -4923,7 +4928,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const endedAt = end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at);
         assert.deepStrictEqual(untilEnd.at(-1), {
           tag: "SessionRowChanged",
-          title: cutShort(recordedOf(titleCall).message),
+          title: cutTitles.titleCall,
           at: endedAt,
         });
         assert.deepStrictEqual(after, [
@@ -4995,7 +5000,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
           [first, first, first].map(askedToName),
         );
         assert.deepStrictEqual(after.asked, []);
-        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(first));
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutTitles.secondTurn);
       }),
   );
 
@@ -5011,7 +5016,7 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const sessionId = yield* titledSession(client);
 
         assert.deepStrictEqual(noting.asked, []);
-        assert.strictEqual(yield* listedTitle(client, sessionId), cutShort(recorded.message));
+        assert.strictEqual(yield* listedTitle(client, sessionId), cutTitles.plainTextAnswer);
       }),
   );
 
@@ -5128,7 +5133,7 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
         const list = yield* followList(client);
         const { message } = recordedOf(titleCall);
         const sessions = [];
-        for (const name of [ourName, cutShort(message)]) {
+        for (const name of [ourName, cutTitles.titleCall]) {
           const sessionId = yield* startSession(client, titleCall);
           const follower = yield* follow(client, sessionId);
           yield* send(client, sessionId, message);
@@ -5242,7 +5247,7 @@ describe("renaming a Session with the Claude Code Harness Adapter", () => {
         const made = yield* listedTitle(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower);
 
-        assert.strictEqual(atMessage, cutShort(message));
+        assert.strictEqual(atMessage, cutTitles.titleCall);
         assert.strictEqual(made, recordedTitleOf(titleCall));
       }),
   );
@@ -5688,7 +5693,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(playback.names, [
-          startedWith(recordedOf(secondTurn).conversation, cutShort(firstOfTwo)),
+          startedWith(recordedOf(secondTurn).conversation, cutTitles.secondTurn),
         ]);
         assert.deepStrictEqual(
           whole.turns.map((turn) => turn.end?.reason),
@@ -5720,7 +5725,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
 
         assert.strictEqual(made, recordedTitleOf(titleCall));
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(message)),
+          startedWith(conversation, cutTitles.titleCall),
           handedToQuery(conversation, recordedTitleOf(titleCall)),
         ]);
         assert.isNull(endWhenNamed);
@@ -5747,7 +5752,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* playToTheEnd(client, sessionId, follower);
 
         assert.deepStrictEqual(named, [
-          startedWith(recorded.conversation, cutShort(recorded.message)),
+          startedWith(recorded.conversation, cutTitles.plainTextAnswer),
           handedToQuery(recorded.conversation, ourName),
         ]);
         assert.isNull(endWhenNamed);
@@ -5776,7 +5781,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const [first, second] = whole.turns;
 
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           handedToQuery(conversation, ourName),
         ]);
         assert.deepStrictEqual(queriesWhenNamed, { started: 1, ended: 0 });
@@ -5816,9 +5821,9 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const named = yield* playback.namesUpTo(3);
         yield* TestClock.adjust("1 second");
 
-        assert.deepStrictEqual(whileWriting, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(whileWriting, [startedWith(conversation, cutTitles.secondTurn)]);
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           handedToQuery(conversation, "Title A"),
           handedToQuery(conversation, "Title C"),
         ]);
@@ -5856,10 +5861,10 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.strictEqual(titleThen, ourName);
         assert.strictEqual(end?.reason, "completed");
         assert.deepStrictEqual(namesAtTheEnd, [
-          startedWith(recorded.conversation, cutShort(recorded.message)),
+          startedWith(recorded.conversation, cutTitles.plainTextAnswer),
         ]);
         assert.deepStrictEqual(named, [
-          startedWith(recorded.conversation, cutShort(recorded.message)),
+          startedWith(recorded.conversation, cutTitles.plainTextAnswer),
           written(recorded.conversation, ourName),
         ]);
         assert.deepStrictEqual(renaming.renames, { tried: 1, givenUp: 0 });
@@ -5904,12 +5909,12 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.strictEqual(titleAtTheLimit, ourName);
         assert.deepStrictEqual(justBefore, {
           renames: { tried: 1, givenUp: 0 },
-          names: [startedWith(recorded.conversation, cutShort(recorded.message))],
+          names: [startedWith(recorded.conversation, cutTitles.plainTextAnswer)],
         });
         // The unanswered call goes on until the stream ends, so that a late refusal is noted.
         assert.deepStrictEqual(renaming.renames, { tried: 2, givenUp: 0 });
         assert.deepStrictEqual(named, [
-          startedWith(recorded.conversation, cutShort(recorded.message)),
+          startedWith(recorded.conversation, cutTitles.plainTextAnswer),
           handedToQuery(recorded.conversation, "Title B"),
         ]);
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[0]?.end?.reason, "completed");
@@ -5980,7 +5985,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
 
         assert.isBelow(ended - released, Duration.toMillis(nameLimit));
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           written(conversation, "Title A"),
           written(conversation, "Title B"),
         ]);
@@ -6001,7 +6006,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         );
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
-        const first = cutShort(recorded.message);
+        const first = cutTitles.plainTextAnswer;
         yield* send(client, sessionId);
 
         yield* client.RenameSession({ sessionId, title: "Title B" });
@@ -6050,7 +6055,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const named = yield* playback.namesUpTo(3);
 
         assert.deepStrictEqual(named, [
-          startedWith(recorded.conversation, cutShort(recorded.message)),
+          startedWith(recorded.conversation, cutTitles.plainTextAnswer),
           handedToQuery(recorded.conversation, "Title B"),
           handedToQuery(recorded.conversation, "Title C"),
         ]);
@@ -6139,7 +6144,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const ended = yield* endedWhileNaming(null);
 
         assert.deepStrictEqual(ended.named, [
-          startedWith(ended.conversation, cutShort(firstOfTwo)),
+          startedWith(ended.conversation, cutTitles.secondTurn),
           written(ended.conversation, ourName),
         ]);
         assert.deepStrictEqual(ended.renames, { tried: 1, givenUp: 0 });
@@ -6154,7 +6159,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const ended = yield* endedWhileNaming("Title B");
 
         assert.deepStrictEqual(ended.named, [
-          startedWith(ended.conversation, cutShort(firstOfTwo)),
+          startedWith(ended.conversation, cutTitles.secondTurn),
           written(ended.conversation, "Title B"),
         ]);
         assert.deepStrictEqual(ended.renames, { tried: 1, givenUp: 0 });
@@ -6185,9 +6190,9 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const named = yield* playback.namesUpTo(2);
         const whole = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(beforeTheStop, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(beforeTheStop, [startedWith(conversation, cutTitles.secondTurn)]);
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           written(conversation, ourName),
         ]);
         assert.deepStrictEqual(
@@ -6218,7 +6223,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const whole = yield* wholeOf(client, sessionId);
 
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           written(conversation, ourName),
         ]);
         assert.deepStrictEqual(playback.names, named);
@@ -6271,7 +6276,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const turns = (yield* wholeOf(client, sessionId)).turns;
 
         assert.deepStrictEqual(before.names, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           handedToQuery(conversation, ourName),
         ]);
         assert.deepStrictEqual(
@@ -6325,7 +6330,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.deepStrictEqual(afterTheEnd, { tried: 5, givenUp: 0 });
         assert.deepStrictEqual(failing.writes, { tried: 6, givenUp: 0 });
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           written(conversation, "Title B"),
         ]);
         assert.strictEqual(yield* listedTitle(client, sessionId), "Title B");
@@ -6374,7 +6379,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.deepStrictEqual(atTheLimit, { tried: 1, givenUp: 1 });
         assert.deepStrictEqual(silent.writes, { tried: 2, givenUp: 1 });
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           written(conversation, ourName),
         ]);
         assert.deepStrictEqual(playback.names, named);
@@ -6424,9 +6429,9 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
 
-        assert.deepStrictEqual(whileOpen, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(whileOpen, [startedWith(conversation, cutTitles.secondTurn)]);
         assert.deepStrictEqual(named, [
-          startedWith(conversation, cutShort(firstOfTwo)),
+          startedWith(conversation, cutTitles.secondTurn),
           written(conversation, ourName),
         ]);
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[1]?.end?.reason, "completed");
@@ -6462,7 +6467,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.strictEqual(made, "A title Claude Code made");
         assert.deepStrictEqual(counted.writes, { tried: 0, givenUp: 0 });
         assert.deepStrictEqual(onQuery.renames, { tried: 0, givenUp: 0 });
-        assert.deepStrictEqual(playback.names, [startedWith(conversation, cutShort(firstOfTwo))]);
+        assert.deepStrictEqual(playback.names, [startedWith(conversation, cutTitles.secondTurn)]);
         assert.strictEqual(yield* listedTitle(client, sessionId), ourName);
         assert.deepStrictEqual(
           whole.turns.map((turn) => [turn.end?.reason, turn.conversation.conversationId]),
@@ -6706,7 +6711,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         yield* Deferred.succeed(titleGate, undefined);
         yield* TestClock.adjust("1 minute");
 
-        assert.deepStrictEqual(playback.names, [startedWith(conversation, cutShort(message))]);
+        assert.deepStrictEqual(playback.names, [startedWith(conversation, cutTitles.titleCall)]);
         assert.deepStrictEqual(listChangesOf(named, yield* list.allSoFar), ["SessionGone"]);
         assert.deepStrictEqual(listChangesOf(untitled, yield* otherList.allSoFar), ["SessionGone"]);
       }),
@@ -6737,7 +6742,7 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
 
         assert.isBelow(took, Duration.toMillis(nameLimit));
         assert.deepStrictEqual(playback.names, [
-          startedWith(recorded.conversation, cutShort(recorded.message)),
+          startedWith(recorded.conversation, cutTitles.plainTextAnswer),
         ]);
         assert.deepStrictEqual(playback.queries(), { started: 1, ended: 1 });
         assert.strictEqual(listChangesOf(sessionId, yield* list.allSoFar).at(-1), "SessionGone");

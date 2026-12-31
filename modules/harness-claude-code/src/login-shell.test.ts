@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { claudeCodeAdapter } from "./host.ts";
 import { withoutTitles, withoutTrust } from "./test-support/adapters.ts";
 import { throwawayFolder } from "./test-support/throwaway-folders.ts";
-import { sleepDueAt } from "./test-support/sleeps.ts";
+import { sleepDueIn } from "./test-support/sleeps.ts";
 import { isRunning } from "./test-support/processes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
@@ -386,7 +386,7 @@ describe("the login shell's environment", () => {
         yield* send(client, sessionId);
         yield* turnRunning(client, sessionId);
         yield* until(client, () => shellRuns().length === 1);
-        for (let asked = 0; !(yield* sleepDueAt(5000)); asked += 1) {
+        for (let asked = 0; !(yield* sleepDueIn(5000)); asked += 1) {
           assert.isBelow(asked, 20_000, "The capture's limit did not begin.");
           yield* client.DescribeHost();
         }

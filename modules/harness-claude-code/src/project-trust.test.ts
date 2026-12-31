@@ -31,7 +31,7 @@ import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
 import { gitIn, throwawayFolder } from "./test-support/throwaway-folders.ts";
-import { sleepDueAt } from "./test-support/sleeps.ts";
+import { sleepDueIn } from "./test-support/sleeps.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "plain-text-answer";
@@ -182,7 +182,7 @@ const throwing = (): Effect.Effect<void> => {
 };
 
 const untilSleepDueAt = Effect.fnUntraced(function* (client: HostClient, millis: number) {
-  for (let asked = 0; !(yield* sleepDueAt(millis)); asked += 1) {
+  for (let asked = 0; !(yield* sleepDueIn(millis)); asked += 1) {
     if (asked > 100_000) {
       return yield* Effect.die(new Error("The wait for the operation did not begin."));
     }

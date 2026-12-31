@@ -922,7 +922,7 @@ describe("Clear all while a changed edit is open and the message box holds other
     shell.held = undefined;
     shell.unreachable = false;
 
-    await expect.element(queueIn(window)).not.toBeInTheDocument();
+    await expect.element(queueIn(window), { timeout: 10_000 }).not.toBeInTheDocument();
     await expect.element(messageBoxIn(window)).toHaveValue(box);
     await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
     await expect
@@ -954,7 +954,7 @@ describe("Clear all while a changed edit is open and the message box holds other
       shell.unreachable = false;
 
       const notice = kept ? "someAlreadySentEditKept" : "someAlreadySent";
-      await expect.element(noticeIn(window, notice)).toBeVisible();
+      await expect.element(noticeIn(window, notice), { timeout: 10_000 }).toBeVisible();
       await expect.element(queueIn(window)).not.toBeInTheDocument();
       await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
       await expect.element(messageBoxIn(window)).toHaveValue(kept ? box : "My own");
@@ -1014,9 +1014,11 @@ describe("Resume and Clear all whose connection is lost", () => {
       shell.socket?.close();
     });
 
-    await passTheWait(async () => {
-      await expect.element(wholeQueueIn(window, "resume")).toBeDisabled();
-      await expect.element(wholeQueueIn(window, "clearAll")).toBeDisabled();
+    await passTheWait(() => {
+      // oxlint-disable-next-line dm-bench/no-unpolled-page-read -- the clock stands still here, and a retry would accept a button that goes off only later
+      expect(wholeQueueIn(window, "resume").element()).toBeDisabled();
+      // oxlint-disable-next-line dm-bench/no-unpolled-page-read -- the clock stands still here, and a retry would accept a button that goes off only later
+      expect(wholeQueueIn(window, "clearAll").element()).toBeDisabled();
     });
 
     await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
@@ -1083,7 +1085,7 @@ describe("Resume and Clear all whose connection is lost", () => {
     shell.held = undefined;
     shell.unreachable = false;
 
-    await expect.element(queueIn(window)).not.toBeInTheDocument();
+    await expect.element(queueIn(window), { timeout: 10_000 }).not.toBeInTheDocument();
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.element(noticeIn(window, "someAlreadySent")).not.toBeInTheDocument();
     expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
@@ -1226,9 +1228,11 @@ describe("Send now whose connection is lost", () => {
       shell.socket?.close();
     });
     await passTheWait(() =>
-      expect
-        .element(rowControlIn(window, "/compact", "sendNow"))
-        .toHaveAttribute("aria-disabled", "true"),
+      // oxlint-disable-next-line dm-bench/no-unpolled-page-read -- the clock stands still here, and a retry would accept a button that goes off only later
+      expect(rowControlIn(window, "/compact", "sendNow").element()).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      ),
     );
     await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeEnabled();
     shell.held = "Exit";

@@ -45,7 +45,6 @@ const effectNativeRules = [
 const switchedOff = (rules: ReadonlyArray<string>): Rules =>
   Object.fromEntries(rules.map((rule) => [rule, "off" as const]));
 
-// Holds an agent's temporary scripts and logs.
 const scratchFolder = ".scratch/**";
 
 const testFiles = ["**/*.test.ts", "**/*.test.tsx"];
@@ -63,7 +62,6 @@ const testFilesOverTheCap = [
   "programs/window/shots/shots.browser.test.ts",
 ];
 
-// A new text or migration adds to its list and changes nothing before it.
 const listsThatOnlyGrow = [
   "packages/core/src/texts.ts",
   "packages/core/src/database/migrations.ts",
@@ -186,12 +184,10 @@ export default defineConfig({
         rules: { "dm-bench/no-real-time-wait-in-tests": "error" },
       },
       {
-        // A journey waits for every state it checks.
         files: browserTestFiles,
         rules: { "dm-bench/no-unpolled-page-read": "error" },
       },
       {
-        // The same rule of Vitest's plugin misses the testers of @effect/vitest.
         files: testFiles,
         rules: { "dm-bench/no-identical-title": "error" },
       },
@@ -256,7 +252,6 @@ export default defineConfig({
         test: {
           ...workers,
           name: "node",
-          // Many of these tests start real processes, which take longest on CI's computers.
           testTimeout: (process.env["CI"] ?? "") === "" ? 30_000 : 60_000,
           include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
           exclude: ["**/node_modules/**", "**/*.browser.test.ts"],
@@ -300,8 +295,7 @@ export default defineConfig({
           name: "browser",
           include: ["src/**/*.browser.test.ts"],
           globalSetup: [buildBeforeJourneys],
-          // For `expect.poll`, whose own default is 1 s. An `expect.element` without a limit waits
-          // for as long as its test may run (seen with Vitest 5.1.2).
+          // Vitest 5.1.2 applies this limit to `expect.poll` alone, not to `expect.element`.
           expect: { poll: { timeout: 10_000 } },
           browser: {
             enabled: true,

@@ -115,6 +115,15 @@ export const repositoryForTests = () => {
   return repository;
 };
 
+export const runCheck = (folder: string, script: string) => {
+  const run = spawnSync(process.execPath, [script], {
+    cwd: folder,
+    encoding: "utf8",
+    timeout: childTimeoutMillis,
+  });
+  return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
 export const unusedCheck = (copy: string) => {
   const run = spawnSync("pnpm", ["run", "check:unused"], {
     cwd: copy,

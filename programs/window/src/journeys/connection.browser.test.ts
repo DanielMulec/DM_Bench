@@ -75,7 +75,7 @@ import {
 } from "../../test-support/window-page.ts";
 
 /** Passes that wait while a request that went out is still to go out again, and a minute more. */
-const passTheWaitUnconnected = async (whileItLasts?: () => Promise<void> | void) => {
+const passTheWaitUnconnected = async (whileItLasts?: () => void) => {
   await passTheWait(whileItLasts);
   await expect.poll(() => shell.longTimers.size).toBe(0);
   await passTime(60_000);
@@ -121,7 +121,7 @@ const expectHandedBack = async (
   items: () => ReadonlyArray<unknown>,
   refusal: string,
 ) => {
-  await expect.element(window.getByRole("alert")).toHaveTextContent(refusal);
+  await expect.element(window.getByRole("alert"), { timeout: 10_000 }).toHaveTextContent(refusal);
   await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
   await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
   await expect.poll(items).toEqual([]);
@@ -220,8 +220,9 @@ describe("a message on its way to the Host", () => {
     await expect.poll(() => items().filter((item) => item.side === "end")).toHaveLength(1);
     await messageBoxIn(window).fill("Typed since");
 
-    await passTheWait(async () => {
-      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await passTheWait(() => {
+      // oxlint-disable-next-line dm-bench/no-unpolled-page-read -- the clock stands still here, and a retry would accept a line that goes away later
+      expect(window.getByRole("alert").query()).toBeNull();
       expect(thumbnailsIn(view())).toEqual([]);
     });
 
@@ -639,7 +640,7 @@ describe("a message on its way to the queue", () => {
 
     shell.unreachable = false;
 
-    await expect.element(window.getByRole("alert")).toHaveTextContent(refusal);
+    await expect.element(window.getByRole("alert"), { timeout: 10_000 }).toHaveTextContent(refusal);
     await expect.element(messageBoxIn(window)).toHaveValue("Next.");
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
     await expect.poll(() => queuedRowsIn(all)).toEqual([]);

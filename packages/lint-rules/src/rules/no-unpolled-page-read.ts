@@ -1,31 +1,37 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { memberName } from "../static-text.ts";
+
 const pageReads = new Set(["query", "element", "elements", "all"]);
 
-const isPageRead = (call: ESTree.CallExpression): boolean =>
-  call.arguments.length === 0 &&
-  call.callee.type === "MemberExpression" &&
-  !call.callee.computed &&
-  call.callee.property.type === "Identifier" &&
-  pageReads.has(call.callee.property.name);
+/** A call around a page read, and the argument of it that the read stands in. */
+interface Around {
+  readonly call: ESTree.CallExpression;
+  readonly argument: ESTree.Node;
+}
 
-const isPlainExpect = ({ callee }: ESTree.CallExpression): boolean =>
+const isPageRead = ({ arguments: handed, callee }: ESTree.CallExpression): boolean => {
+  const name = callee.type === "MemberExpression" ? memberName(callee) : undefined;
+  return handed.length === 0 && name !== undefined && pageReads.has(name);
+};
+
+const isPlainExpect = ({ call: { callee } }: Around): boolean =>
   callee.type === "Identifier" && callee.name === "expect";
 
-const isPollingExpect = ({ callee }: ESTree.CallExpression): boolean =>
-  callee.type === "MemberExpression" &&
-  callee.object.type === "Identifier" &&
-  callee.object.name === "expect" &&
-  callee.property.type === "Identifier" &&
-  callee.property.name === "poll";
+const isCalledAgainByPoll = ({ argument, call }: Around): boolean =>
+  call.callee.type === "MemberExpression" &&
+  call.callee.object.type === "Identifier" &&
+  call.callee.object.name === "expect" &&
+  memberName(call.callee) === "poll" &&
+  call.arguments[0] === argument;
 
-const callsAround = (node: ESTree.Node): ReadonlyArray<ESTree.CallExpression> => {
-  const calls: Array<ESTree.CallExpression> = [];
+const callsAround = (node: ESTree.Node): ReadonlyArray<Around> => {
+  const calls: Array<Around> = [];
   let inside = node;
   for (let current = node.parent; current !== null; current = current.parent) {
     if (current.type === "CallExpression" && current.callee !== inside) {
-      calls.push(current);
+      calls.push({ call: current, argument: inside });
     }
     inside = current;
   }
@@ -34,7 +40,7 @@ const callsAround = (node: ESTree.Node): ReadonlyArray<ESTree.CallExpression> =>
 
 /**
  * A plain `expect(…)` around `.query()`, `.element()`, `.elements()` or `.all()` reads the page
- * once, before the Window may have drawn the state. The matchers that wait read it until it holds.
+ * once, before the Window may have drawn the state.
  */
 export const noUnpolledPageRead = defineRule({
   meta: {
@@ -49,8 +55,8 @@ export const noUnpolledPageRead = defineRule({
           return;
         }
         const around = callsAround(node);
-        const plain = around.find(isPlainExpect);
-        if (plain === undefined || reported.has(plain) || around.some(isPollingExpect)) {
+        const plain = around.find(isPlainExpect)?.call;
+        if (plain === undefined || reported.has(plain) || around.some(isCalledAgainByPoll)) {
           return;
         }
         reported.add(plain);

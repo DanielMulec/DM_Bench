@@ -41,7 +41,7 @@ const playToTheEnd = Effect.fnUntraced(function* (
   } = {},
 ) {
   const answered = new Set<string>();
-  let received = yield* follower.upTo(yield* newestNumber(client, sessionId));
+  let received = yield* follower.waitUntilAtLeast(yield* newestNumber(client, sessionId));
   const answerOpen = Effect.fnUntraced(function* () {
     const open = [...itemsIn(received).values()].filter(
       (item) => item.content._tag === "HarnessRequest" && item.closing === null,
@@ -60,7 +60,7 @@ const playToTheEnd = Effect.fnUntraced(function* (
   yield* answerOpen();
   while (!allEnded(received) && !(options.until?.(received) ?? false)) {
     yield* TestClock.adjust("100 millis");
-    received = yield* follower.upTo(yield* newestNumber(client, sessionId));
+    received = yield* follower.waitUntilAtLeast(yield* newestNumber(client, sessionId));
     yield* answerOpen();
   }
 });

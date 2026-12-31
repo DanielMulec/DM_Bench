@@ -21,7 +21,7 @@ import {
   throwawayDataFolder,
   turnsEnded,
 } from "./test-support/next-message.ts";
-import { isOut } from "./test-support/system-messages.ts";
+import { isSystemMessageOfSubtype } from "./test-support/system-messages.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const secondTurn = "second-turn";
@@ -38,9 +38,9 @@ const fortyMinutes = 40 * 60 * 1000;
 const aCommandOfFortyMinutes: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
-    const ends = lines.findIndex((line) => isOut(line, "task_updated"));
+    const ends = lines.findIndex((line) => isSystemMessageOfSubtype(line, "task_updated"));
     const left = lines.findIndex(
-      (line, at) => at > ends && isOut(line, "background_tasks_changed"),
+      (line, at) => at > ends && isSystemMessageOfSubtype(line, "background_tasks_changed"),
     );
     return [
       ...lines.slice(0, second),

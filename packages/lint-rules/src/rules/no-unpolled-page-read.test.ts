@@ -25,6 +25,11 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } }).run(
         name: "a plain expect inside the function that expect.poll calls again",
         code: "await expect.poll(() => { expect(rows.all()).toHaveLength(2); return true; }).toBe(true);",
       },
+      {
+        name: 'a plain expect inside the function that expect["poll"] calls again',
+        code: 'await expect["poll"](() => { expect(rows.all()).toHaveLength(2); return true; }).toBe(true);',
+      },
+      { name: "a member named by a variable", code: "expect(alert[query]()).toBeNull();" },
       { name: "a read outside every expect", code: "row.element().focus();" },
       {
         name: "a plain expect on what is no page read",
@@ -51,6 +56,16 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } }).run(
         errors: [readsOnce],
       },
       { name: "elements", code: "expect(rows.elements().length).toBe(2);", errors: [readsOnce] },
+      {
+        name: "query in brackets",
+        code: 'expect(alert["query"]()).toBeNull();',
+        errors: [readsOnce],
+      },
+      {
+        name: "a plain expect in the options of expect.poll, which are read once",
+        code: "await expect.poll(() => true, { message: String(expect(alert.query()).toBeNull()) }).toBe(true);",
+        errors: [readsOnce],
+      },
       { name: "all", code: "expect(rows.all()).toHaveLength(2);", errors: [readsOnce] },
       {
         name: "a read behind an optional chain",

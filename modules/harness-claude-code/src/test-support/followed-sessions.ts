@@ -1,19 +1,20 @@
 import type { HostClient } from "@dm-bench/core/client";
 import type { SessionId, SessionItem, SessionUpdate, Turn } from "@dm-bench/core/shapes";
-import { Effect, Queue, Stream } from "effect";
+import { Effect, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-/** The number of the Session's newest change; -1 where the Host tells nothing of it. */
 export const newestNumber = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map((head) => (head._tag === "Some" ? numberOf(head.value) : -1)),
-  );
+  client
+    .OpenSession({ sessionId })
+    .pipe(Stream.runHead, Effect.map(Option.getOrThrow), Effect.map(numberOf));
 
-/** Follows the Session as a Client does; `upTo` gives every update up to the change of that number. */
+/**
+ * Follows the Session as a Client does; `waitUntilAtLeast` gives every update received once the change
+ * of that number, or a later one, is among them.
+ */
 export const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -25,14 +26,14 @@ export const follow = Effect.fnUntraced(function* (client: HostClient, sessionId
     const newest = updates.at(-1);
     return newest !== undefined && numberOf(newest) >= number;
   };
-  const upTo = (number: number) =>
+  const waitUntilAtLeast = (number: number) =>
     Effect.gen(function* () {
       while (!isAt(number)) {
         updates.push(yield* Queue.take(received));
       }
       return [...updates];
     });
-  return { upTo };
+  return { waitUntilAtLeast };
 });
 
 /** The Session Items as the updates so far tell them, by id, in the order they were first told. */
@@ -68,10 +69,10 @@ export const playUntilHeld = Effect.fnUntraced(function* (
   until: (held: Held) => boolean,
 ) {
   const follower = yield* follow(client, sessionId);
-  const newest = Effect.flatMap(newestNumber(client, sessionId), follower.upTo);
+  const newest = Effect.flatMap(newestNumber(client, sessionId), follower.waitUntilAtLeast);
   let received = yield* newest;
   for (let step = 0; !until(heldOf(received)); step += 1) {
-    if (step > 600) {
+    if (step >= 600) {
       return yield* Effect.die(new Error("The Session did not come to the state awaited."));
     }
     yield* TestClock.adjust("100 millis");

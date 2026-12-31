@@ -34,7 +34,7 @@ import {
   untilDeclared,
   wholeOf,
 } from "./test-support/next-message.ts";
-import { isOut } from "./test-support/system-messages.ts";
+import { isSystemMessageOfSubtype } from "./test-support/system-messages.ts";
 
 const messageIntoTurn = "message-into-turn";
 const [startsTheTool = "", intoTheTurn = ""] = recordedMessages(messageIntoTurn);
@@ -197,7 +197,7 @@ const stoppedWhileTheModeIsSet = Effect.fnUntraced(function* (stopHeld: boolean)
 const withoutTheMessageMeanwhile: PlaybackOptions = {
   edit: (lines) => {
     const meanwhile = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
-    const ends = lines.findIndex((line) => isOut(line, "task_updated"));
+    const ends = lines.findIndex((line) => isSystemMessageOfSubtype(line, "task_updated"));
     return [...lines.slice(0, meanwhile), ...lines.slice(ends)];
   },
 };

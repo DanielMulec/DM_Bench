@@ -31,7 +31,7 @@ import {
   untilStill,
   wholeOf,
 } from "./test-support/next-message.ts";
-import { isOut } from "./test-support/system-messages.ts";
+import { isSystemMessageOfSubtype } from "./test-support/system-messages.ts";
 
 const backgroundCommand = "background-command-finished";
 const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
@@ -42,9 +42,9 @@ const [, rememberedWord = ""] = recordedMessages(secondTurn);
 const endingWithNoTurnAfter: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
-    const ends = lines.findIndex((line) => isOut(line, "task_updated"));
+    const ends = lines.findIndex((line) => isSystemMessageOfSubtype(line, "task_updated"));
     const left = lines.findIndex(
-      (line, at) => at > ends && isOut(line, "background_tasks_changed"),
+      (line, at) => at > ends && isSystemMessageOfSubtype(line, "background_tasks_changed"),
     );
     return [...lines.slice(0, second), ...lines.slice(ends, left + 1)];
   },
@@ -60,7 +60,9 @@ const toldMarker = "after-the-task-was-told";
  */
 const toldAfterTheTurn = (subtypes: ReadonlyArray<string>): PlaybackOptions => ({
   edit: (lines) => {
-    const moved = subtypes.map((subtype) => lines.find((line) => isOut(line, subtype)));
+    const moved = subtypes.map((subtype) =>
+      lines.find((line) => isSystemMessageOfSubtype(line, subtype)),
+    );
     const result = lines.find((line) => "out" in line && line.out.type === "result");
     if (result === undefined || !("t" in result)) {
       return lines;

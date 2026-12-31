@@ -71,7 +71,7 @@ const playUntil = Effect.fnUntraced(function* (
   until: (received: ReadonlyArray<SessionUpdate>) => boolean = () => false,
 ) {
   const follower = yield* follow(client, sessionId);
-  const newest = Effect.flatMap(newestNumber(client, sessionId), follower.upTo);
+  const newest = Effect.flatMap(newestNumber(client, sessionId), follower.waitUntilAtLeast);
   let received = yield* newest;
   while (!allEnded(received) && !until(received)) {
     yield* TestClock.adjust("100 millis");

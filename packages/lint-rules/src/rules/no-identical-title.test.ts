@@ -51,6 +51,10 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } }).run(
         name: "a member of it that starts no test",
         code: 'it.layer("holds");\nit.layer("holds");',
       },
+      {
+        name: "a member of it named by a variable",
+        code: 'it[effect]("holds", run);\nit[effect]("holds", run);',
+      },
     ],
     invalid: [
       ...[
@@ -71,6 +75,9 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } }).run(
         "it.effect.each([1, 2])",
         "it.live.each([1, 2])",
         "it.skipIf(slow)",
+        'it["effect"]',
+        "it[`effect`]",
+        'it["effect"]["skip"]',
       ].map(twice),
       {
         name: "two testers in one group",

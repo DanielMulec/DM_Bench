@@ -13,18 +13,19 @@ type Statement = ReturnType<typeof parseSync>["program"]["body"][number];
 
 interface Body {
   readonly name: string;
-  readonly start: number;
-  readonly end: number;
+  readonly node: { readonly start: number; readonly end: number };
 }
 
 const declaredBy = (statement: Statement) =>
-  statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+  statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration"
+    ? statement.declaration
+    : statement;
 
 const bodiesIn = (statement: Statement): ReadonlyArray<Body> => {
   const declared = declaredBy(statement);
   if (declared?.type === "FunctionDeclaration") {
     const { body, id } = declared;
-    return body === null ? [] : [{ name: id?.name ?? "", start: body.start, end: body.end }];
+    return body === null ? [] : [{ name: id?.name ?? "default", node: body }];
   }
   if (declared?.type !== "VariableDeclaration") {
     return [];
@@ -38,30 +39,37 @@ const bodiesIn = (statement: Statement): ReadonlyArray<Body> => {
     )[0];
     return body === null || body === undefined
       ? []
-      : [{ name: id.type === "Identifier" ? id.name : "", start: body.start, end: body.end }];
+      : [{ name: id.type === "Identifier" ? id.name : "", node: body }];
   });
 };
 
+const syntaxOf = (node: Body["node"]): string =>
+  JSON.stringify(node, (key, value: unknown) => {
+    if (key === "start" || key === "end") {
+      return undefined;
+    }
+    return typeof value === "bigint" ? String(value) : value;
+  });
+
 const helpersIn = ({ code, file }: Source) =>
   parseSync(file, code).program.body.flatMap((statement) =>
-    bodiesIn(statement).flatMap(({ end, name, start }) => {
-      const body = code.slice(start, end);
-      const line = code.slice(0, start).split("\n").length;
-      return body.split("\n").length < fewestLines
+    bodiesIn(statement).flatMap(({ name, node }) => {
+      const line = code.slice(0, node.start).split("\n").length;
+      return code.slice(node.start, node.end).split("\n").length < fewestLines
         ? []
-        : [{ file, place: `${file}:${line} ${name}`, words: body.replaceAll(/\s+/gu, " ") }];
+        : [{ file, place: `${file}:${line} ${name}`, syntax: syntaxOf(node) }];
     }),
   );
 
 /**
  * The places of each function body of four lines or more that stands in several of the files, at
- * their top level, whatever its whitespace; also the body of a function handed to a call, as to
+ * their top level, however it is laid out; also the body of a function handed to a call, as to
  * `Effect.fnUntraced`.
  */
 export const duplicateHelpers = (
   sources: ReadonlyArray<Source>,
 ): ReadonlyArray<ReadonlyArray<string>> =>
-  [...Map.groupBy(sources.flatMap(helpersIn), ({ words }) => words).values()].flatMap((same) =>
+  [...Map.groupBy(sources.flatMap(helpersIn), ({ syntax }) => syntax).values()].flatMap((same) =>
     new Set(same.map(({ file }) => file)).size > 1 ? [same.map(({ place }) => place)] : [],
   );
 
