@@ -168,23 +168,41 @@ export class OwedWork extends Context.Service<
           sessionId: SessionId,
           row: OwedRow,
           lastFailure: Cause.Cause<unknown> | null,
-        ) {
+        ): Effect.fn.Return<OwedPiece | void> {
           const [listed] = yield* Effect.orDie(
             sql<{ readonly piece: string }>`SELECT piece FROM owed_work WHERE id = ${row.id}`,
           );
           if (listed === undefined) {
-            return;
+            return undefined;
           }
           yield* Effect.logWarning("A piece of owed work failed.", row.kind, lastFailure);
           const settled = yield* Effect.exit(
             Effect.suspend(() => kind.onGivenUp?.(sessionId, listed.piece) ?? Effect.void),
           );
-          if (Exit.isFailure(settled)) {
-            yield* Cause.hasInterruptsOnly(settled.cause)
-              ? Effect.interrupt
-              : Effect.logWarning("Given up owed work was not settled.", row.kind, settled.cause);
+          if (Exit.isSuccess(settled)) {
+            return settled.value === undefined
+              ? undefined
+              : yield* carryOutInItsPlace(sessionId, row, settled.value);
           }
+          if (Cause.hasInterruptsOnly(settled.cause)) {
+            return yield* Effect.interrupt;
+          }
+          yield* Effect.logWarning("Given up owed work was not settled.", row.kind, settled.cause);
+          return undefined;
         });
+
+        const carryOutInItsPlace = (
+          sessionId: SessionId,
+          { id }: OwedRow,
+          { kind, saved }: OwedPiece,
+        ): Effect.Effect<OwedPiece | void> =>
+          sql`UPDATE owed_work SET kind = ${kind}, piece = ${saved}, tries = 0, available_at = NULL
+              WHERE id = ${id}`.pipe(
+            Effect.orDie,
+            Effect.andThen(
+              Effect.suspend(() => carryOut(sessionId, { id, kind, available_at: null })),
+            ),
+          );
 
         const tryUntilDone = Effect.fnUntraced(function* (
           kind: OwedWorkKind,

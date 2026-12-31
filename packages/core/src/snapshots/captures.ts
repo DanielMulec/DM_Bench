@@ -1,44 +1,18 @@
 import { Clock, Duration, Effect, Fiber, Option, Semaphore } from "effect";
 import type { Scope } from "effect";
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
 
 import { NoSnapshot, SnapshotTaken } from "../shapes.ts";
 import type { SessionId, SnapshotOutcome } from "../shapes.ts";
 import { commitAtRef, commitOf, dropRefAt, pointRefAt, removeRefsOf } from "./capture.ts";
 import type { PlaceOfTurn, SnapshotPlace } from "./capture.ts";
 import { GitFailed } from "./git.ts";
+import { folderOfItsRepository, physicalPathOf, topOfRepositoryAt } from "./repository.ts";
 import { makeFirstSnapshotPauses } from "./timeouts.ts";
 
 // A Turn waits for its first Snapshot 5 seconds at most, and a capture may finish in the
 // background within a minute (#63).
 const firstWaitsAtMost = Duration.seconds(5);
 const captureRunsAtMost = Duration.minutes(1);
-
-const physicalPathOf = (folder: string): string => {
-  try {
-    return realpathSync(folder);
-  } catch {
-    return folder;
-  }
-};
-
-// Git finds a repository from a folder by looking for `.git` in it and in each folder above it
-// (https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES).
-const topOfRepositoryAt = (folder: string): string | undefined => {
-  let at = folder;
-  while (!existsSync(at) && dirname(at) !== at) {
-    at = dirname(at);
-  }
-  for (at = physicalPathOf(at); ; at = dirname(at)) {
-    if (existsSync(join(at, ".git"))) {
-      return at;
-    }
-    if (dirname(at) === at) {
-      return undefined;
-    }
-  }
-};
 
 type CaptureFailure = Effect.Error<ReturnType<typeof commitOf>>;
 
@@ -81,9 +55,10 @@ const published = (place: SnapshotPlace, commit: string, publishing: Publishing)
       if (!(yield* publishing.begin)) {
         return Option.none<SnapshotOutcome>();
       }
-      yield* restore(pointRefAt(place, commit)).pipe(
-        Effect.onError(() => Effect.ignore(dropRefAt(place, commit))),
-      );
+      const pointing = restore(pointRefAt(place, commit));
+      yield* place.side === "after"
+        ? pointing
+        : Effect.onError(pointing, () => Effect.ignore(dropRefAt(place, commit)));
       const taken = new SnapshotTaken({ commit });
       if (yield* publishing.keep(taken)) {
         return Option.some<SnapshotOutcome>(taken);
@@ -93,11 +68,15 @@ const published = (place: SnapshotPlace, commit: string, publishing: Publishing)
     }),
   );
 
-const secondStanding = (ofTurn: PlaceOfTurn) =>
-  Effect.map(
-    commitAtRef({ ...ofTurn, side: "after" }),
-    Option.map((commit) => new SnapshotTaken({ commit })),
-  );
+const secondStanding = (ofTurn: PlaceOfTurn) => {
+  const folder = folderOfItsRepository(ofTurn.folder);
+  return folder === undefined
+    ? Effect.succeedNone
+    : Effect.map(
+        commitAtRef({ ...ofTurn, folder, side: "after" }),
+        Option.map((commit) => new SnapshotTaken({ commit })),
+      );
+};
 
 /**
  * The captures of Working Folders and the removal of a deleted Session's refs, one at a time in

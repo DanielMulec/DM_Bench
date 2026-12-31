@@ -1,13 +1,26 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Option } from "effect";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SessionId, TurnId } from "../shapes.ts";
 import { Snapshots } from "../snapshots.ts";
-import { repositoryWithAGitThatHangs } from "../test-support/hanging-git.ts";
+import { repositoryWithAGitThatHangs, standInGit } from "../test-support/hanging-git.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
+
+const withSearchPath = (searchPath: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const before = process.env["PATH"];
+      process.env["PATH"] = searchPath;
+      return before;
+    }),
+    (before) =>
+      Effect.sync(() => {
+        process.env["PATH"] = before;
+      }),
+  );
 
 describe("the Snapshot after a Turn", () => {
   it.live("is told once its ref stands, and no later capture replaces it", () =>
@@ -35,6 +48,40 @@ describe("the Snapshot after a Turn", () => {
         assert.lengthOf(refs, 1);
         assert.deepStrictEqual(repository.refsWithCommits(), refs);
         assert.deepStrictEqual(yield* snapshots.secondStanding(turn), taken);
+      }).pipe(Effect.provideContext(context));
+    }),
+  );
+
+  it.live("stays where a capture that comes to the same commit is refused", () =>
+    Effect.gen(function* () {
+      const git = yield* standInGit((wrapper) =>
+        [
+          `export GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"`,
+          `case " $* " in *" update-ref "*) echo "$*" >> "${wrapper}/updates";; esac`,
+        ].join("\n"),
+      );
+      yield* withSearchPath(git.searchPath);
+      const repository = yield* repositoryWithAGitThatHangs("never-run");
+      const context = yield* Layer.build(Snapshots.layer(yield* throwawayDataFolder));
+      const turn = {
+        folder: repository.folder,
+        sessionId: SessionId.make(randomUUID()),
+        turnId: TurnId.make(randomUUID()),
+      };
+      yield* Effect.gen(function* () {
+        const snapshots = yield* Snapshots;
+        const capture = snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+        yield* capture;
+        const refs = repository.refsWithCommits();
+
+        const again = yield* Effect.exit(capture);
+        const updates = readFileSync(join(git.wrapper, "updates"), "utf8").split("\n").slice(0, -1);
+
+        assert.isTrue(Exit.isFailure(again));
+        assert.lengthOf(refs, 1);
+        assert.deepStrictEqual(repository.refsWithCommits(), refs);
+        assert.lengthOf(updates, 2);
+        assert.strictEqual(updates[0], updates[1]);
       }).pipe(Effect.provideContext(context));
     }),
   );

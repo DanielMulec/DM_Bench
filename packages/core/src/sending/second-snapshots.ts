@@ -19,6 +19,7 @@ const SecondSnapshot = Schema.Struct({
 });
 type SecondSnapshotOwed = typeof SecondSnapshot.Type;
 const secondSnapshotPieces = owedPieces("secondSnapshot", SecondSnapshot);
+const standingSnapshotPieces = owedPieces("standingSnapshot", Schema.Struct({ turn: TurnId }));
 
 const owes = (turn: TurnId, captured: SnapshotTaken | null = null) =>
   secondSnapshotPieces.owes({ turn, captured });
@@ -69,7 +70,14 @@ const takenBefore = (
   { snapshots }: SendingState,
   place: PlaceOfTurn,
   { captured }: SecondSnapshotOwed,
-) => (captured === null ? snapshots.secondStanding(place) : Effect.succeedSome(captured));
+) =>
+  captured === null
+    ? Effect.catchIf(
+        snapshots.secondStanding(place),
+        ({ missing }) => missing,
+        () => Effect.succeedNone,
+      )
+    : Effect.succeedSome(captured);
 
 const captureFromRecord = Effect.fnUntraced(function* (
   state: SendingState,
@@ -107,30 +115,21 @@ const captureFromRecord = Effect.fnUntraced(function* (
   yield* records.saveSecondSnapshot(sessionId, turnId, after, changes);
 });
 
-const settleGivenUp = Effect.fnUntraced(function* (
+const saveWithoutChanges = (
   state: SendingState,
   sessionId: SessionId,
-  piece: SecondSnapshotOwed,
-) {
-  const found = yield* state.projects.session(sessionId);
-  const taken = Option.isNone(found)
-    ? Option.none()
-    : yield* takenBefore(
-        state,
-        { folder: found.value.folder, sessionId, turnId: piece.turn },
-        piece,
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.as(
-            Effect.logWarning("Git could not tell whether a Snapshot was taken.", error),
-            Option.none(),
-          ),
-        ),
-      );
-  const after = Option.getOrElse(taken, () => new NoSnapshot({ reason: "failed" }));
-  yield* state.records.saveSecondSnapshot(sessionId, piece.turn, after, null);
-  yield* settled(state, sessionId, piece.turn);
-});
+  turn: TurnId,
+  taken: SnapshotTaken | null,
+) =>
+  Effect.andThen(
+    state.records.saveSecondSnapshot(
+      sessionId,
+      turn,
+      taken ?? new NoSnapshot({ reason: "failed" }),
+      null,
+    ),
+    settled(state, sessionId, turn),
+  );
 
 /**
  * A Turn's second Snapshot with the list of its changes, which this list alone starts. It is captured
@@ -149,5 +148,26 @@ export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
         Effect.flatMap((capturing) => joinedUnlessHostStops(state, capturing)),
         Effect.andThen(settled(state, sessionId, piece.turn)),
       ),
-    onGivenUp: (sessionId, piece) => settleGivenUp(state, sessionId, piece),
+    onGivenUp: (sessionId, { captured, turn }) =>
+      captured === null
+        ? Effect.succeed(standingSnapshotPieces.owes({ turn }))
+        : saveWithoutChanges(state, sessionId, turn, captured),
+  });
+
+/**
+ * Looking whether Git holds the second Snapshot of a Turn whose capture was given up, as a crash right
+ * after Git wrote it leaves it. It captures and compares nothing.
+ */
+export const lookingForSecondSnapshots = (state: SendingState): OwedWorkKind =>
+  standingSnapshotPieces.kind({
+    atHostStart: "takenUpAgain",
+    carryOut: Effect.fnUntraced(function* (sessionId, { turn }) {
+      const found = yield* state.projects.session(sessionId);
+      if (Option.isSome(found)) {
+        const { folder } = found.value;
+        const standing = yield* state.snapshots.secondStanding({ folder, sessionId, turnId: turn });
+        yield* saveWithoutChanges(state, sessionId, turn, Option.getOrNull(standing));
+      }
+    }),
+    onGivenUp: (sessionId, { turn }) => saveWithoutChanges(state, sessionId, turn, null),
   });

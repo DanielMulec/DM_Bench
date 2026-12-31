@@ -1,4 +1,4 @@
-import { Clock, Effect, Option, Schema } from "effect";
+import { Clock, Deferred, Effect, Option, Schedule, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import {
@@ -83,18 +83,11 @@ const endProcess = Effect.fnUntraced(function* (
   );
 });
 
-const repositoryWithAGit = Effect.fnUntraced(function* (
+/** A `git` first on `searchPath` that runs the script and then, unless that ended it, the real one. */
+export const standInGit = Effect.fnUntraced(function* (
   scriptBeforeTheRealGit: (folder: string, realGit: string) => string,
 ) {
-  const folder = realpathSync(yield* throwawayDataFolder);
   const wrapper = realpathSync(yield* throwawayDataFolder);
-  const git = (...args: ReadonlyArray<string>) =>
-    execFileSync("git", args, { cwd: folder, encoding: "utf8", timeout: fixtureCommandMillis });
-  git("init", "--quiet");
-  writeFileSync(join(folder, "a.txt"), "one\n");
-  git("add", ".");
-  const [name, email] = ["user.name=Someone", "user.email=someone@example.com"];
-  git("-c", name, "-c", email, "commit", "--quiet", "--no-verify", "-m", "First");
   const realGit = execFileSync("which", ["git"], {
     encoding: "utf8",
     timeout: fixtureCommandMillis,
@@ -105,49 +98,46 @@ const repositoryWithAGit = Effect.fnUntraced(function* (
     `#!/bin/sh\n${scriptBeforeTheRealGit(wrapper, realGit)}\nexec "${realGit}" "$@"\n`,
   );
   chmodSync(gitProgram, 0o755);
+  return { wrapper, gitProgram, searchPath: `${wrapper}:${process.env["PATH"] ?? ""}` };
+});
+
+const repositoryWithAGit = Effect.fnUntraced(function* (
+  scriptBeforeTheRealGit: Parameters<typeof standInGit>[0],
+) {
+  const folder = realpathSync(yield* throwawayDataFolder);
+  const git = (...args: ReadonlyArray<string>) =>
+    execFileSync("git", args, { cwd: folder, encoding: "utf8", timeout: fixtureCommandMillis });
+  git("init", "--quiet");
+  writeFileSync(join(folder, "a.txt"), "one\n");
+  git("add", ".");
+  const [name, email] = ["user.name=Someone", "user.email=someone@example.com"];
+  git("-c", name, "-c", email, "commit", "--quiet", "--no-verify", "-m", "First");
   return {
+    ...(yield* standInGit(scriptBeforeTheRealGit)),
     folder,
-    wrapper,
-    gitProgram,
     refsWithCommits: () =>
       git("for-each-ref", "--format=%(refname) %(objectname)", "refs/dm-bench/")
         .split("\n")
         .filter((line) => line !== ""),
-    searchPath: `${wrapper}:${process.env["PATH"] ?? ""}`,
   };
 });
 
-// Under load, macOS tells a watcher of no change made right after its start, as measured for #102: so
-// changes of the wait's own are made until one is told, and what came before is seen then.
 /** Waits, in real time and asking no Host, until something of the stand-in `git` in `wrapper` is there. */
 export const untilTheGit = ({ wrapper }: { readonly wrapper: string }, there: () => boolean) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => watch(wrapper)),
-    (watching) =>
-      Effect.suspend(() => {
-        let isTold = false;
-        const isThere = Effect.callback<void>((resume) => {
-          const look = () => {
-            if (there()) {
-              resume(Effect.void);
-            }
-          };
-          watching.on("change", () => {
-            isTold = true;
-            look();
-          });
-          look();
-        });
-        const changeUntilTold = Effect.gen(function* () {
-          while (!isTold) {
-            writeFileSync(join(wrapper, "watched"), "");
-            yield* Effect.yieldNow;
-          }
-        });
-        return Effect.raceFirst(isThere, Effect.andThen(changeUntilTold, Effect.never));
-      }),
-    (watching) => Effect.sync(() => watching.close()),
-  ).pipe(Effect.timeout("20 seconds"), Effect.orDie, TestClock.withLive);
+  Effect.suspend(() => {
+    const isThere = Deferred.makeUnsafe<void>();
+    const look = () => {
+      if (there()) {
+        Deferred.doneUnsafe(isThere, Effect.void);
+      }
+    };
+    const lookAgain = Effect.repeat(Effect.sync(look), Schedule.spaced("20 millis"));
+    return Effect.acquireUseRelease(
+      Effect.sync(() => watch(wrapper, look)),
+      () => Effect.raceFirst(Deferred.await(isThere), Effect.asVoid(lookAgain)),
+      (watching) => Effect.sync(() => watching.close()),
+    );
+  }).pipe(Effect.timeout("20 seconds"), Effect.orDie, TestClock.withLive);
 
 const filesIn = (wrapper: string) => ({
   told: join(wrapper, "hang"),

@@ -626,7 +626,10 @@ describe("the Claude Code Harness Adapter", () => {
         yield* playToTheEnd(client, sessionId, follower, {
           until: (_steps, received) => userMessagesIn([...itemsIn(received).values()]).length === 2,
         });
-        const whole = yield* wholeOf(client, sessionId);
+        const whole = yield* Effect.repeat(wholeOf(client, sessionId), {
+          until: ({ items }) => userMessagesIn(items).length === 2,
+          times: 1000,
+        });
 
         assert.deepStrictEqual(queuedIn(waiting), [second]);
         assert.strictEqual(userMessagesIn(waiting.items).length, 1);

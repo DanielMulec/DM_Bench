@@ -17,6 +17,7 @@ import type { SnapshotNotTaken } from "./snapshots/captures.ts";
 import type { GitFailed } from "./snapshots/git.ts";
 import { linesBetween } from "./snapshots/lines.ts";
 import { changesBetween } from "./snapshots/list.ts";
+import { folderOfItsRepository } from "./snapshots/repository.ts";
 
 const snapshotIndexFolder = "snapshot-indexes";
 
@@ -85,7 +86,8 @@ export class Snapshots extends Context.Service<
     ) => Effect.Effect<Option.Option<SnapshotOutcome>, SnapshotNotTaken>;
     /**
      * The Snapshot after a Turn whose ref stands, as a Host that ended before `keep` was done leaves
-     * it. `captureSecond` replaces none, and fails where one stands.
+     * it, also once the folder itself is gone. It fails where Git does not tell whether one stands.
+     * `captureSecond` neither replaces nor removes one, and fails where one stands.
      */
     readonly secondStanding: (
       turn: PlaceOfTurn,
@@ -99,7 +101,7 @@ export class Snapshots extends Context.Service<
       folder: string,
       sessionId: SessionId,
     ) => Effect.Effect<void, GitFailed>;
-    /** The list of changes from one Snapshot to the other. */
+    /** The list of changes from one Snapshot to the other, also once the folder itself is gone. */
     readonly changesBetween: (
       folder: string,
       before: SnapshotTaken,
@@ -120,7 +122,12 @@ export class Snapshots extends Context.Service<
       Snapshots,
       Effect.map(Effect.scope, (background) => {
         const captures = makeCaptures(join(resolve(dataFolder), snapshotIndexFolder), background);
-        return Snapshots.of({ ...captures, changesBetween, linesOf: linesOfTurn });
+        return Snapshots.of({
+          ...captures,
+          changesBetween: (folder, before, after) =>
+            changesBetween(folderOfItsRepository(folder) ?? folder, before, after),
+          linesOf: linesOfTurn,
+        });
       }),
     );
 }

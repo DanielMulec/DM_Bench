@@ -8,7 +8,12 @@ import { join } from "node:path";
 import type { SessionId, TurnId } from "../shapes.ts";
 import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
-import { filtersOf, refusedAsOutsideAWorkTree, repositoryOf } from "./repository.ts";
+import {
+  filtersOf,
+  foundNoRepository,
+  refusedAsOutsideAWorkTree,
+  repositoryOf,
+} from "./repository.ts";
 
 export type TurnSide = "before" | "after";
 
@@ -182,10 +187,9 @@ export const pointRefAt = (place: SnapshotPlace, commit: string) =>
     ]),
   );
 
-/**
- * The commit the Snapshot's ref points at; none where it has no ref, the folder is in no repository or
- * there is no Git.
- */
+// `rev-parse --verify --quiet` ends with 1 and says nothing where there is no such ref
+// (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the ref.
+/** The commit the Snapshot's ref points at; none where Git finds no such ref, or no repository. */
 export const commitAtRef = (
   place: SnapshotPlace,
 ): Effect.Effect<Option.Option<string>, GitFailed> => {
@@ -193,7 +197,7 @@ export const commitAtRef = (
   return objectIdPrinted(place.folder, args).pipe(
     Effect.asSome,
     Effect.catchIf(
-      (failed) => failed.code === 1 || failed.missing || refusedAsOutsideAWorkTree(failed),
+      (failed) => (failed.code === 1 && failed.stderr === "") || foundNoRepository(failed),
       () => Effect.succeedNone,
     ),
   );

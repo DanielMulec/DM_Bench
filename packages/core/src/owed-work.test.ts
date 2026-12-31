@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, Context, Deferred, Effect, Exit, Layer, Queue, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { chmodSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -24,6 +24,7 @@ import {
 import {
   repositoryWithAGitThatHangs,
   repositoryWithAGitThatStopsItsHost,
+  standInGit,
 } from "./test-support/hanging-git.ts";
 import { alwaysFails, killableHost } from "./test-support/host-process.ts";
 import { held, servedRequests, until } from "./test-support/served-requests.ts";
@@ -255,6 +256,28 @@ describe("owed work safe to repeat that fails", () => {
 
       assert.lengthOf(kinds.tries, 2);
     }),
+  );
+
+  it.effect(
+    "may leave another piece in its place as it is given up, which has tries of its own",
+    () =>
+      Effect.gen(function* () {
+        const kinds = triedKinds(7);
+        const failsFirst = {
+          ...kinds.fails,
+          onGivenUp: (_sessionId: SessionId, saved: string) =>
+            Effect.succeed(
+              saved === kinds.fails.owes({ say: "in its place" }).saved
+                ? undefined
+                : kinds.fails.owes({ say: "in its place" }),
+            ),
+        };
+        const { client, dataFolder } = yield* leftOwing({ ...kinds, fails: failsFirst });
+        yield* untilDoneOnTheClock(client, () => owedIn(dataFolder).length === 0);
+
+        assert.deepStrictEqual(kinds.done, ["elsewhere", "in its place", "behind"]);
+        assert.lengthOf(kinds.tries, 8);
+      }),
   );
 });
 
@@ -1293,6 +1316,53 @@ describe("a Data Folder saved before every kind of work was owed", () => {
   );
 });
 
+/** A Host killed as Git had published a Turn's second Snapshot at its `last` try, and before it knew. */
+const killedAsItPublished = Effect.fnUntraced(function* (last: number) {
+  const dataFolder = yield* throwawayDataFolder;
+  const repository = yield* repositoryWithAGitThatStopsItsHost(
+    `update-ref --no-deref refs/"*"/after`,
+    { last, fails: false },
+  );
+  const folder = join(repository.folder, "app");
+  mkdirSync(folder);
+  const host = yield* killableHost(dataFolder, "theStreamAsked", repository);
+  const { client, kill } = host;
+  yield* repository.stopsAtTheLast(host.processId);
+  const sessionId = yield* sessionIn(client, folder);
+  yield* send(client, sessionId, worksOn);
+  yield* untilThere(client, () => repository.refsWithCommits().length === 1);
+  writeFileSync(join(folder, "b.txt"), "two\n");
+  yield* send(client, sessionId, "And this.");
+  yield* repository.untilTheHostStands;
+  yield* kill;
+  const [left, published] = [firstOwedIn(dataFolder), repository.refsWithCommits()];
+  return { dataFolder, folder, left, published, repository, sessionId };
+});
+
+const refOfSecond = (sessionId: SessionId, turn: WholeSession["turns"][number] | undefined) => {
+  const after = turn?.snapshots?.after;
+  return `refs/dm-bench/snapshots/${sessionId}/${turn?.id}/after ${after?._tag === "SnapshotTaken" ? after.commit : after?.reason}`;
+};
+
+/** A `git` that cannot tell of a second Snapshot's ref the first `failures` times it is asked. */
+const gitThatFailsToLook = Effect.fnUntraced(function* (failures: number) {
+  const git = yield* standInGit((wrapper) =>
+    [
+      `echo "$*" >> "${wrapper}/calls"`,
+      `case " $* " in *" rev-parse --verify --quiet refs/"*"/after^{commit} "*)`,
+      `  echo >> "${wrapper}/looks"`,
+      `  if [ "$(wc -l < "${wrapper}/looks")" -le ${failures} ]; then`,
+      `    echo "fatal: cannot read the ref" >&2; exit 128`,
+      `  fi;;`,
+      `esac`,
+    ].join("\n"),
+  );
+  return {
+    ...git,
+    calls: () => readFileSync(join(git.wrapper, "calls"), "utf8").trim().split("\n"),
+  };
+});
+
 describe("a Host killed", { timeout: 30_000 }, () => {
   it.effect("while it makes a Session's title makes it at its next start", () =>
     Effect.gen(function* () {
@@ -1625,36 +1695,37 @@ describe("a Host killed", { timeout: 30_000 }, () => {
       }),
   );
 
-  for (const [when, last, changed] of [
-    ["at its first try, and lists what the Turn changed", 1, ["b.txt"]],
-    ["at its fifth try, and gives up on the list alone", 5, null],
+  for (const [when, last, isRemoved, changed] of [
+    ["at its first try, and lists what the Turn changed", 1, false, ["b.txt"]],
+    ["at its fifth try, and gives up on the list alone", 5, false, null],
+    [
+      "at its first try, also where the Session's folder is gone from its repository since",
+      1,
+      true,
+      ["b.txt"],
+    ],
+    [
+      "at its fifth try, also where the Session's folder is gone from its repository since",
+      5,
+      true,
+      null,
+    ],
   ] as const) {
     it.effect(
       `right after Git published a second Snapshot, before the Host kept that, saves that one at its next start and no later state of the folder: ${when}`,
       () =>
         Effect.gen(function* () {
-          const dataFolder = yield* throwawayDataFolder;
-          const repository = yield* repositoryWithAGitThatStopsItsHost(
-            `update-ref --no-deref refs/"*"/after`,
-            { last, fails: false },
-          );
-          const host = yield* killableHost(dataFolder, "theStreamAsked", repository);
-          const { client, kill } = host;
-          yield* repository.stopsAtTheLast(host.processId);
-          const sessionId = yield* sessionIn(client, repository.folder);
-          yield* send(client, sessionId, worksOn);
-          yield* untilThere(client, () => repository.refsWithCommits().length === 1);
-          writeFileSync(join(repository.folder, "b.txt"), "two\n");
-          yield* send(client, sessionId, "And this.");
-          yield* repository.untilTheHostStands;
-          yield* kill;
-          const [left, published] = [firstOwedIn(dataFolder), repository.refsWithCommits()];
-          writeFileSync(join(repository.folder, "later.txt"), "three\n");
+          const { dataFolder, folder, left, published, repository, sessionId } =
+            yield* killedAsItPublished(last);
+          if (isRemoved) {
+            rmSync(folder, { recursive: true });
+          } else {
+            writeFileSync(join(folder, "later.txt"), "three\n");
+          }
 
           const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
           yield* untilThere(again, () => owedIn(dataFolder).length === 0);
           const [turn] = (yield* wholeOf(again, sessionId)).turns;
-          const after = turn?.snapshots?.after;
 
           assert.deepStrictEqual([left?.["kind"], left?.["tries"]], ["secondSnapshot", last]);
           assert.deepStrictEqual(JSON.parse(String(left?.["piece"])), {
@@ -1662,15 +1733,42 @@ describe("a Host killed", { timeout: 30_000 }, () => {
             captured: null,
           });
           assert.lengthOf(published, 2);
-          assert.include(
-            published,
-            `refs/dm-bench/snapshots/${sessionId}/${turn?.id}/after ${after?._tag === "SnapshotTaken" ? after.commit : after?.reason}`,
-          );
+          assert.include(published, refOfSecond(sessionId, turn));
           assert.deepStrictEqual(repository.refsWithCommits(), published);
           assert.deepStrictEqual<ReadonlyArray<string> | null>(
             turn?.changes?.files.map(({ path }) => path) ?? null,
             changed,
           );
+        }),
+    );
+  }
+
+  for (const [what, failures, looks] of [
+    ["saves it once Git tells of it, though a first look failed", 1, 2],
+    ["saves none once five looks failed", 5, 5],
+  ] as const) {
+    it.effect(
+      `right after Git published a second Snapshot at the fifth try only looks for that at its next start, and ${what}`,
+      () =>
+        Effect.gen(function* () {
+          const { dataFolder, folder, published, repository, sessionId } =
+            yield* killedAsItPublished(5);
+          writeFileSync(join(folder, "later.txt"), "three\n");
+          const git = yield* gitThatFailsToLook(failures);
+
+          const { client: again } = yield* killableHost(dataFolder, "theStreamAsked", git);
+          yield* untilThere(again, () => owedIn(dataFolder).length === 0);
+          const [turn] = (yield* wholeOf(again, sessionId)).turns;
+
+          assert.strictEqual(published.includes(refOfSecond(sessionId, turn)), looks > failures);
+          assert.strictEqual(
+            turn?.snapshots?.after?._tag,
+            looks > failures ? "SnapshotTaken" : "NoSnapshot",
+          );
+          assert.isNull(turn?.changes);
+          assert.lengthOf(git.calls(), looks);
+          assert.isTrue(git.calls().every((call) => call.includes("rev-parse")));
+          assert.deepStrictEqual(repository.refsWithCommits(), published);
         }),
     );
   }

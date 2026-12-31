@@ -56,7 +56,7 @@ import type { SentMessage } from "./sending/message.ts";
 import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { mayFreeTheNext, takeNextQueued } from "./sending/queue.ts";
 import { turnRuns } from "./sending/stream-state.ts";
-import { takingSecondSnapshots } from "./sending/second-snapshots.ts";
+import { lookingForSecondSnapshots, takingSecondSnapshots } from "./sending/second-snapshots.ts";
 import { stopAllTasks, stoppingTasks, stoppingTurns, stopTask, stopTurn } from "./sending/stops.ts";
 import { endStream, stopForHost } from "./sending/stream-stops.ts";
 import { refuse } from "./sending/refusals.ts";
@@ -169,6 +169,7 @@ export class Sending extends Context.Service<
         namingIntoFile(state),
         makingTitles(state),
         takingSecondSnapshots(state),
+        lookingForSecondSnapshots(state),
         removingLeftovers(state),
       ];
       yield* Effect.forEach(kinds, owedWork.add, { discard: true });

@@ -54,7 +54,7 @@ interface Holding {
 export const servedRequests = Effect.fnUntraced(function* (
   module: HostModule,
   dataFolder: string,
-  around: Pick<Around, "database" | "owedWork"> = {},
+  around: Omit<Around, "receipts"> = {},
 ) {
   const answersHeld = new Map<string, Held>();
   const holding: Holding = {
@@ -94,13 +94,16 @@ export const servedRequests = Effect.fnUntraced(function* (
       codecFor,
     });
   });
-  const records = (service: SessionRecords["Service"]): SessionRecords["Service"] => ({
-    ...service,
-    markHanding: (sessionId, message) =>
-      Effect.tap(service.markHanding(sessionId, message), () =>
-        Effect.suspend(() => holding.nextMark?.pass ?? Effect.void),
-      ),
-  });
+  const records = (asSaved: SessionRecords["Service"]): SessionRecords["Service"] => {
+    const service = around.records?.(asSaved) ?? asSaved;
+    return {
+      ...service,
+      markHanding: (sessionId, message) =>
+        Effect.tap(service.markHanding(sessionId, message), () =>
+          Effect.suspend(() => holding.nextMark?.pass ?? Effect.void),
+        ),
+    };
+  };
   const receipts = (service: Receipts["Service"]): Receipts["Service"] => ({
     once: (asked, carryOut) =>
       service.once(asked, (keep, holdId) =>
