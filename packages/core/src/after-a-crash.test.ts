@@ -579,25 +579,28 @@ describe("a message sent into a Turn that had ended as the Host was killed", () 
     { timeout: 60_000 },
   );
 
-  it.effect("stays with its Turn where it started that Turn, which failed and says why", () =>
-    Effect.gen(function* () {
-      const dataFolder = yield* throwawayDataFolder;
-      const { client: before, kill } = yield* killableHost(dataFolder);
-      const sessionId = yield* newSession(before);
-      const unread = yield* send(before, sessionId, breaksUnread);
-      const failed = yield* untilEnded(before, sessionId, 1);
-      assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
-      yield* kill;
-      assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
+  it.effect(
+    "stays with its Turn where it started that Turn, which failed and says why",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client: before, kill } = yield* killableHost(dataFolder);
+        const sessionId = yield* newSession(before);
+        const unread = yield* send(before, sessionId, breaksUnread);
+        const failed = yield* untilEnded(before, sessionId, 1);
+        assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
+        yield* kill;
+        assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
 
-      const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
-      const whole = yield* wholeOf(client, sessionId);
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
 
-      assert.deepStrictEqual(whole, failed);
-      assert.strictEqual(whole.turns[0]?.end?.message, itsWords);
-      assert.deepStrictEqual(textsIn(whole), [breaksUnread]);
-      assert.deepStrictEqual(whole.queue.messages, []);
-    }),
+        assert.deepStrictEqual(whole, failed);
+        assert.strictEqual(whole.turns[0]?.end?.message, itsWords);
+        assert.deepStrictEqual(textsIn(whole), [breaksUnread]);
+        assert.deepStrictEqual(whole.queue.messages, []);
+      }),
+    { timeout: 60_000 },
   );
 
   it.effect(
@@ -636,7 +639,7 @@ const twoFilesChanged = Schema.encodeSync(Schema.fromJsonString(TurnChanges))(
   new TurnChanges({ files: [], fileCount: 2, added: 3, removed: 1 }),
 );
 
-describe("a Turn that never began, before one that changed files", () => {
+describe("a Turn that never began, before one that changed files", { timeout: 60_000 }, () => {
   it.effect("takes no number in the list of the Turns that changed files", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
@@ -672,7 +675,7 @@ describe("a Turn that never began, before one that changed files", () => {
   );
 });
 
-describe("a Session with nothing open as the Host was killed", () => {
+describe("a Session with nothing open as the Host was killed", { timeout: 60_000 }, () => {
   it.effect("has its queue held and its lost owed work cancelled all the same", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;

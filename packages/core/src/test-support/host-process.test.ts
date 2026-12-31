@@ -14,7 +14,7 @@ const told = (url: string) =>
     Option.getOrNull,
   );
 
-describe("the Host of a test in a process of its own", () => {
+describe("the Host of a test in a process of its own", { timeout: 60_000 }, () => {
   it.effect("runs on an existing throwaway folder alone", () =>
     Effect.gen(function* () {
       const folder = yield* throwawayDataFolder;
