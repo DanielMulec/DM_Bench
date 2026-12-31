@@ -51,10 +51,15 @@ const stillThere = (turn: TurnOfFolder, side: TurnSide) => {
 const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
   Effect.gen(function* () {
     const unavailable = new ChangesUnavailable({ turnId: turn.turnId });
-    if (!(yield* stillThere(turn, "before")) || !(yield* stillThere(turn, "after"))) {
+    const folder = yield* Effect.orElseSucceed(folderOfItsRepository(turn.folder), Option.none);
+    if (Option.isNone(folder)) {
       return yield* unavailable;
     }
-    return yield* linesBetween(turn.folder, turn.before, turn.after, changes);
+    const there = { ...turn, folder: folder.value };
+    if (!(yield* stillThere(there, "before")) || !(yield* stillThere(there, "after"))) {
+      return yield* unavailable;
+    }
+    return yield* linesBetween(there.folder, turn.before, turn.after, changes);
   });
 
 /**
@@ -86,8 +91,8 @@ export class Snapshots extends Context.Service<
     ) => Effect.Effect<Option.Option<SnapshotOutcome>, SnapshotNotTaken>;
     /**
      * The Snapshot after a Turn whose ref stands, as a Host that ended before `keep` was done leaves
-     * it, also once the folder itself is gone. It fails where Git does not tell whether one stands.
-     * `captureSecond` neither replaces nor removes one, and fails where one stands.
+     * it, also once the folder itself is gone. It fails where that cannot be told, as in a folder no
+     * access is given to. `captureSecond` neither replaces nor removes one, and fails where one is.
      */
     readonly secondStanding: (
       turn: PlaceOfTurn,
@@ -109,7 +114,8 @@ export class Snapshots extends Context.Service<
     ) => Effect.Effect<TurnChanges, GitFailed>;
     /**
      * The list with the lines of each of its files from the Turn's Snapshot before to the one
-     * after, or that they are no longer available, as the Turn's refs are gone.
+     * after, also once the folder itself is gone, or that they are no longer available, as the
+     * Turn's refs are gone.
      */
     readonly linesOf: (
       turn: TurnOfFolder,
@@ -125,7 +131,13 @@ export class Snapshots extends Context.Service<
         return Snapshots.of({
           ...captures,
           changesBetween: (folder, before, after) =>
-            changesBetween(folderOfItsRepository(folder) ?? folder, before, after),
+            Effect.flatMap(folderOfItsRepository(folder), (found) =>
+              changesBetween(
+                Option.getOrElse(found, () => folder),
+                before,
+                after,
+              ),
+            ),
           linesOf: linesOfTurn,
         });
       }),

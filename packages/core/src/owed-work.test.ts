@@ -1,8 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, Context, Deferred, Effect, Exit, Layer, Queue, Schema } from "effect";
+import { Clock, Context, Deferred, Effect, Exit, Layer, Option, Queue, Schema } from "effect";
 import { TestClock } from "effect/testing";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { HostClient } from "./client/connection.ts";
@@ -11,7 +19,7 @@ import { Database } from "./database/database.ts";
 import type { ConversationNaming } from "./harness-contract.ts";
 import { coreMigrations, owedWorkKind } from "./host.ts";
 import { OwedWork } from "./owed-work.ts";
-import { Allow, Deny, SessionId } from "./shapes.ts";
+import { Allow, Deny, NoSnapshot, SessionId } from "./shapes.ts";
 import type { RequestAnswer, SessionItemId, WholeSession } from "./shapes.ts";
 import { filesFolderName } from "./stored-images.ts";
 import {
@@ -25,6 +33,7 @@ import {
   repositoryWithAGitThatHangs,
   repositoryWithAGitThatStopsItsHost,
   standInGit,
+  withSearchPath,
 } from "./test-support/hanging-git.ts";
 import { alwaysFails, killableHost } from "./test-support/host-process.ts";
 import { held, servedRequests, until } from "./test-support/served-requests.ts";
@@ -1339,9 +1348,15 @@ const killedAsItPublished = Effect.fnUntraced(function* (last: number) {
   return { dataFolder, folder, left, published, repository, sessionId };
 });
 
-const refOfSecond = (sessionId: SessionId, turn: WholeSession["turns"][number] | undefined) => {
+/** The ref of the second Snapshot that the Turn holds, with its commit, as `refsWithCommits` lists it. */
+const publishedRefLine = (
+  sessionId: SessionId,
+  turn: WholeSession["turns"][number] | undefined,
+) => {
   const after = turn?.snapshots?.after;
-  return `refs/dm-bench/snapshots/${sessionId}/${turn?.id}/after ${after?._tag === "SnapshotTaken" ? after.commit : after?.reason}`;
+  return after?._tag === "SnapshotTaken"
+    ? `refs/dm-bench/snapshots/${sessionId}/${turn?.id}/after ${after.commit}`
+    : assert.fail("The Turn holds no second Snapshot.");
 };
 
 /** A `git` that cannot tell of a second Snapshot's ref the first `failures` times it is asked. */
@@ -1359,7 +1374,10 @@ const gitThatFailsToLook = Effect.fnUntraced(function* (failures: number) {
   );
   return {
     ...git,
-    calls: () => readFileSync(join(git.wrapper, "calls"), "utf8").trim().split("\n"),
+    calls: () => {
+      const file = join(git.wrapper, "calls");
+      return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+    },
   };
 });
 
@@ -1683,13 +1701,9 @@ describe("a Host killed", { timeout: 30_000 }, () => {
         yield* untilThere(again, () => owedIn(dataFolder).length === 0);
         const whole = yield* wholeOf(again, sessionId);
         const turn = whole.turns[0];
-        const after = turn?.snapshots?.after;
 
         assert.deepStrictEqual([left?.["kind"], left?.["tries"]], ["secondSnapshot", 5]);
-        assert.include(
-          captured,
-          `refs/dm-bench/snapshots/${sessionId}/${turn?.id}/after ${after?._tag === "SnapshotTaken" ? after.commit : after?.reason}`,
-        );
+        assert.include(captured, publishedRefLine(sessionId, turn));
         assert.isNull(turn?.changes);
         assert.deepStrictEqual(repository.refsWithCommits(), captured);
       }),
@@ -1726,6 +1740,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
           yield* untilThere(again, () => owedIn(dataFolder).length === 0);
           const [turn] = (yield* wholeOf(again, sessionId)).turns;
+          const opened = yield* Effect.option(again.ChangesOfTurn({ sessionId, turnId: turn!.id }));
 
           assert.deepStrictEqual([left?.["kind"], left?.["tries"]], ["secondSnapshot", last]);
           assert.deepStrictEqual(JSON.parse(String(left?.["piece"])), {
@@ -1733,11 +1748,18 @@ describe("a Host killed", { timeout: 30_000 }, () => {
             captured: null,
           });
           assert.lengthOf(published, 2);
-          assert.include(published, refOfSecond(sessionId, turn));
+          assert.include(published, publishedRefLine(sessionId, turn));
           assert.deepStrictEqual(repository.refsWithCommits(), published);
           assert.deepStrictEqual<ReadonlyArray<string> | null>(
             turn?.changes?.files.map(({ path }) => path) ?? null,
             changed,
+          );
+          assert.deepStrictEqual(
+            Option.getOrNull(opened)?.files.map(({ hunks, path }) => [
+              path,
+              hunks.flatMap(({ lines }) => lines.map(({ sign, text }) => `${sign}${text}`)),
+            ]) ?? null,
+            changed && [["b.txt", ["+two"]]],
           );
         }),
     );
@@ -1760,14 +1782,68 @@ describe("a Host killed", { timeout: 30_000 }, () => {
           yield* untilThere(again, () => owedIn(dataFolder).length === 0);
           const [turn] = (yield* wholeOf(again, sessionId)).turns;
 
-          assert.strictEqual(published.includes(refOfSecond(sessionId, turn)), looks > failures);
-          assert.strictEqual(
-            turn?.snapshots?.after?._tag,
-            looks > failures ? "SnapshotTaken" : "NoSnapshot",
-          );
+          if (looks > failures) {
+            assert.include(published, publishedRefLine(sessionId, turn));
+          } else {
+            assert.deepStrictEqual(turn?.snapshots?.after, new NoSnapshot({ reason: "failed" }));
+          }
           assert.isNull(turn?.changes);
           assert.lengthOf(git.calls(), looks);
           assert.isTrue(git.calls().every((call) => call.includes("rev-parse")));
+          assert.deepStrictEqual(repository.refsWithCommits(), published);
+        }),
+    );
+  }
+
+  for (const [which, closedFor] of [
+    ["the folder above the repository", (repository: string) => dirname(repository)],
+    ["the repository's own folder", (repository: string) => repository],
+  ] as const) {
+    it.effect(
+      `right after Git published a second Snapshot at the fifth try, whose folder is gone since, saves that one once it may enter ${which} again`,
+      () =>
+        Effect.gen(function* () {
+          // Root enters a folder whatever its mode
+          // (https://man7.org/linux/man-pages/man7/capabilities.7.html).
+          assert.notStrictEqual(process.getuid?.(), 0, "This test needs a user other than root.");
+          const { dataFolder, folder, published, repository, sessionId } =
+            yield* killedAsItPublished(5);
+          rmSync(folder, { recursive: true });
+          const git = yield* gitThatFailsToLook(0);
+          yield* withSearchPath(git.searchPath);
+          const closed = closedFor(repository.folder);
+
+          const { again, meanwhile } = yield* Effect.gen(function* () {
+            chmodSync(closed, 0o000);
+            const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+            yield* untilThere(client, () => {
+              const owed = firstOwedIn(dataFolder);
+              return owed === undefined || owed["available_at"] !== null;
+            });
+            const [turn] = (yield* wholeOf(client, sessionId)).turns;
+            const owed = firstOwedIn(dataFolder);
+            return {
+              again: client,
+              meanwhile: {
+                owed: [owed?.["kind"], owed?.["tries"]],
+                after: turn?.snapshots?.after,
+                calls: git.calls(),
+              },
+            };
+          }).pipe(Effect.ensuring(Effect.sync(() => chmodSync(closed, 0o755))));
+          yield* untilDoneOnTheClock(again, () => firstOwedIn(dataFolder)?.["tries"] !== 1);
+          yield* untilThere(again, () => owedIn(dataFolder).length === 0);
+          const [turn] = (yield* wholeOf(again, sessionId)).turns;
+
+          assert.deepStrictEqual(meanwhile, {
+            owed: ["standingSnapshot", 1],
+            after: null,
+            calls: [],
+          });
+          assert.include(published, publishedRefLine(sessionId, turn));
+          assert.isNull(turn?.changes);
+          assert.lengthOf(git.calls(), 1);
+          assert.include(git.calls()[0], "rev-parse --verify --quiet refs/");
           assert.deepStrictEqual(repository.refsWithCommits(), published);
         }),
     );

@@ -1,26 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Option } from "effect";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SessionId, TurnId } from "../shapes.ts";
 import { Snapshots } from "../snapshots.ts";
-import { repositoryWithAGitThatHangs, standInGit } from "../test-support/hanging-git.ts";
+import {
+  repositoryWithAGitThatHangs,
+  standInGit,
+  withSearchPath,
+} from "../test-support/hanging-git.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
-
-const withSearchPath = (searchPath: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const before = process.env["PATH"];
-      process.env["PATH"] = searchPath;
-      return before;
-    }),
-    (before) =>
-      Effect.sync(() => {
-        process.env["PATH"] = before;
-      }),
-  );
 
 describe("the Snapshot after a Turn", () => {
   it.live("is told once its ref stands, and no later capture replaces it", () =>
@@ -84,5 +75,35 @@ describe("the Snapshot after a Turn", () => {
         assert.strictEqual(updates[0], updates[1]);
       }).pipe(Effect.provideContext(context));
     }),
+  );
+});
+
+describe("the removal of a deleted Session's Snapshots", () => {
+  it.live(
+    "fails while the repository's folder may not be entered, and goes through after that",
+    () =>
+      Effect.gen(function* () {
+        const { folder, refs } = yield* repositoryWithAGitThatHangs("never-run");
+        const context = yield* Layer.build(Snapshots.layer(yield* throwawayDataFolder));
+        const sessionId = SessionId.make(randomUUID());
+        const turn = { folder, sessionId, turnId: TurnId.make(randomUUID()) };
+        yield* Effect.gen(function* () {
+          const snapshots = yield* Snapshots;
+          yield* snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+          const captured = refs().length;
+          const removal = snapshots.removeSnapshotsOf(folder, sessionId);
+
+          chmodSync(folder, 0o000);
+          const refused = yield* Effect.ensuring(
+            Effect.exit(removal),
+            Effect.sync(() => chmodSync(folder, 0o755)),
+          );
+          const left = refs().length;
+          yield* removal;
+
+          assert.isTrue(Exit.isFailure(refused));
+          assert.deepStrictEqual([captured, left, refs().length], [1, 1, 0]);
+        }).pipe(Effect.provideContext(context));
+      }),
   );
 });

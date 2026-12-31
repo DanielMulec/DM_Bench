@@ -68,15 +68,14 @@ const published = (place: SnapshotPlace, commit: string, publishing: Publishing)
     }),
   );
 
-const secondStanding = (ofTurn: PlaceOfTurn) => {
-  const folder = folderOfItsRepository(ofTurn.folder);
-  return folder === undefined
-    ? Effect.succeedNone
-    : Effect.map(
-        commitAtRef({ ...ofTurn, folder, side: "after" }),
-        Option.map((commit) => new SnapshotTaken({ commit })),
-      );
-};
+const secondStanding = Effect.fnUntraced(function* (ofTurn: PlaceOfTurn) {
+  const folder = yield* folderOfItsRepository(ofTurn.folder);
+  if (Option.isNone(folder)) {
+    return Option.none<SnapshotTaken>();
+  }
+  const standing = yield* commitAtRef({ ...ofTurn, folder: folder.value, side: "after" });
+  return Option.map(standing, (commit) => new SnapshotTaken({ commit }));
+});
 
 /**
  * The captures of Working Folders and the removal of a deleted Session's refs, one at a time in
@@ -180,22 +179,26 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       Effect.catchIf((failure) => noSnapshotFor(failure).reason === "gitMissing", outcomeOf),
     );
 
-  const removeSnapshotsOf = (folder: string, sessionId: SessionId) => {
-    const there = topOfRepositoryAt(folder);
-    return there === undefined
-      ? Effect.void
-      : permitFor(physicalPathOf(folder))
-          .withPermit(removeRefsOf(there, sessionId))
-          .pipe(
-            Effect.timeoutOrElse({
-              duration: Duration.minutes(1),
-              orElse: () => Effect.fail(ranAMinute),
-            }),
-            Effect.tapError((failed) =>
-              Effect.logWarning("The refs of a deleted Session's Snapshots stay.", failed),
-            ),
-          );
-  };
+  const removeSnapshotsOf = (folder: string, sessionId: SessionId) =>
+    topOfRepositoryAt(folder).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (top) =>
+            permitFor(physicalPathOf(folder))
+              .withPermit(removeRefsOf(top, sessionId))
+              .pipe(
+                Effect.timeoutOrElse({
+                  duration: Duration.minutes(1),
+                  orElse: () => Effect.fail(ranAMinute),
+                }),
+              ),
+        }),
+      ),
+      Effect.tapError((failed) =>
+        Effect.logWarning("The refs of a deleted Session's Snapshots stay.", failed),
+      ),
+    );
 
   return { captureFirst, captureSecond, secondStanding, removeSnapshotsOf };
 };

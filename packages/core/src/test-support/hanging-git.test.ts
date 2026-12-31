@@ -3,7 +3,7 @@ import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -144,6 +144,24 @@ describe("the wait for something of the stand-in git", { timeout: 30_000 }, () =
       }),
     );
   }
+
+  it.effect("ends also where no change in the folder tells that it is there", () =>
+    Effect.gen(function* () {
+      const wrapper = yield* throwawayDataFolder;
+      let isThere = false;
+      const comesLater = Effect.sync(() => {
+        isThere = true;
+      }).pipe(Effect.delay("50 millis"), TestClock.withLive);
+
+      yield* Effect.all([untilTheGit({ wrapper }, () => isThere), comesLater], {
+        concurrency: "unbounded",
+        discard: true,
+      });
+
+      assert.isTrue(isThere);
+      assert.deepStrictEqual(readdirSync(wrapper), []);
+    }),
+  );
 });
 
 describe("the git that stops its Host", { timeout: 30_000 }, () => {

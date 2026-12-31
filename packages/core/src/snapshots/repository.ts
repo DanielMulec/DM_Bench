@@ -1,9 +1,8 @@
-import { Data, Effect } from "effect";
-import { existsSync, realpathSync } from "node:fs";
+import { Data, Effect, Option } from "effect";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { git, recordsOf, unreadable } from "./git.ts";
-import type { GitFailed } from "./git.ts";
+import { git, GitFailed, recordsOf, unreadable } from "./git.ts";
 
 class NotARepository extends Data.TaggedError("NotARepository")<{
   readonly folder: string;
@@ -27,33 +26,58 @@ export const physicalPathOf = (folder: string): string => {
   }
 };
 
-// Git finds a repository from a folder by looking for `.git` in it and in each folder above it
-// (https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES).
-export const topOfRepositoryAt = (folder: string): string | undefined => {
-  let at = folder;
-  while (!existsSync(at) && dirname(at) !== at) {
-    at = dirname(at);
-  }
-  for (at = physicalPathOf(at); ; at = dirname(at)) {
-    if (existsSync(join(at, ".git"))) {
-      return at;
+const lookFailed = (error: unknown) =>
+  new GitFailed({ args: [], missing: false, code: null, stderr: String(error) });
+
+const tellsOfNothingThere = (error: unknown) =>
+  error instanceof Error &&
+  "code" in error &&
+  (error.code === "ENOENT" || error.code === "ENOTDIR");
+
+const standsOrThrows = (path: string): boolean => {
+  try {
+    statSync(path);
+    return true;
+  } catch (error) {
+    if (tellsOfNothingThere(error)) {
+      return false;
     }
-    if (dirname(at) === at) {
-      return undefined;
-    }
+    throw error;
   }
 };
 
-/** Where Git finds the folder's repository: in the folder or, once that is gone, at the top of it. */
-export const folderOfItsRepository = (folder: string): string | undefined =>
-  existsSync(folder) ? folder : topOfRepositoryAt(folder);
+const isThere = (path: string) =>
+  Effect.try({ try: () => standsOrThrows(path), catch: lookFailed });
 
-/** Whether `git` found no repository from the folder it ran in. */
+// Git finds a repository from a folder by looking for `.git` in it and in each folder above it
+// (https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES).
+/** None only where no folder on the way up holds a `.git`; it fails where one of them may. */
+export const topOfRepositoryAt = Effect.fnUntraced(function* (folder: string) {
+  let at = folder;
+  while (!(yield* isThere(at)) && dirname(at) !== at) {
+    at = dirname(at);
+  }
+  const lowest = at;
+  at = yield* Effect.try({ try: () => realpathSync(lowest), catch: lookFailed });
+  while (!(yield* isThere(join(at, ".git")))) {
+    if (dirname(at) === at) {
+      return Option.none<string>();
+    }
+    at = dirname(at);
+  }
+  return Option.some(at);
+});
+
+/** Where Git finds the folder's repository: in the folder or, once that is gone, at the top of it. */
+export const folderOfItsRepository = (folder: string) =>
+  Effect.flatMap(isThere(folder), (stands) =>
+    stands ? Effect.succeedSome(folder) : topOfRepositoryAt(folder),
+  );
+
 export const foundNoRepository = (failed: GitFailed) =>
   failed.code === 128 && failed.stderr.includes("not a git repository");
 
-/** Whether `git` refused the folder as no folder of a repository's work tree, or as missing. */
-export const refusedAsOutsideAWorkTree = (failed: GitFailed) =>
+const refusedAsMissingOrOutsideAWorkTree = (failed: GitFailed) =>
   foundNoRepository(failed) || (failed.code === 128 && failed.stderr.includes("cannot change to"));
 
 // `rev-parse` prints one line for each option in their order; `--show-prefix` an empty one at
@@ -78,7 +102,9 @@ export const repositoryOf = (folder: string) =>
       return yield* new NotARepository({ folder });
     }
     const printed = yield* git(folder, discovery).pipe(
-      Effect.catchIf(refusedAsOutsideAWorkTree, () => Effect.fail(new NotARepository({ folder }))),
+      Effect.catchIf(refusedAsMissingOrOutsideAWorkTree, () =>
+        Effect.fail(new NotARepository({ folder })),
+      ),
     );
     const lines = printed.split("\n");
     const [inside, top, prefix, index, rest] = lines;

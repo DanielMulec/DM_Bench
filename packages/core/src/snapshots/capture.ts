@@ -1,19 +1,13 @@
 import { Data, Effect } from "effect";
 import type { Option } from "effect";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { SessionId, TurnId } from "../shapes.ts";
 import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
-import {
-  filtersOf,
-  foundNoRepository,
-  refusedAsOutsideAWorkTree,
-  repositoryOf,
-} from "./repository.ts";
+import { filtersOf, foundNoRepository, repositoryOf } from "./repository.ts";
 
 export type TurnSide = "before" | "after";
 
@@ -209,19 +203,16 @@ export const dropRefAt = (place: SnapshotPlace, commit: string) =>
 
 /**
  * Removes every ref of the Session's Snapshots from the folder's repository, and no other; a
- * folder that is gone or no repository holds none.
+ * folder in no repository holds none.
  */
 export const removeRefsOf = (folder: string, sessionId: SessionId) =>
   Effect.gen(function* () {
-    if (!existsSync(folder)) {
-      return;
-    }
     // `for-each-ref` takes a pattern that ends in `/` as every ref below it, and
     // `update-ref --stdin` makes its changes all or none
     // (https://git-scm.com/docs/git-for-each-ref, https://git-scm.com/docs/git-update-ref).
     const listing = ["for-each-ref", "--format=%(refname)", refsOfSession(sessionId)];
     const listed = yield* git(folder, listing).pipe(
-      Effect.catchIf(refusedAsOutsideAWorkTree, () => Effect.succeed("")),
+      Effect.catchIf(foundNoRepository, () => Effect.succeed("")),
     );
     const refs = yield* recordsOf(listing, listed, "\n");
     const ofTheSession = (ref: string) =>

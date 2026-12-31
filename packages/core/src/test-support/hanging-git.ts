@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -101,10 +102,25 @@ export const standInGit = Effect.fnUntraced(function* (
   return { wrapper, gitProgram, searchPath: `${wrapper}:${process.env["PATH"] ?? ""}` };
 });
 
+/** Has the Hosts of this process find programs on the search path until the scope ends. */
+export const withSearchPath = (searchPath: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const before = process.env["PATH"];
+      process.env["PATH"] = searchPath;
+      return before;
+    }),
+    (before) =>
+      Effect.sync(() => {
+        process.env["PATH"] = before;
+      }),
+  );
+
 const repositoryWithAGit = Effect.fnUntraced(function* (
   scriptBeforeTheRealGit: Parameters<typeof standInGit>[0],
 ) {
-  const folder = realpathSync(yield* throwawayDataFolder);
+  const folder = join(realpathSync(yield* throwawayDataFolder), "repository");
+  mkdirSync(folder);
   const git = (...args: ReadonlyArray<string>) =>
     execFileSync("git", args, { cwd: folder, encoding: "utf8", timeout: fixtureCommandMillis });
   git("init", "--quiet");
