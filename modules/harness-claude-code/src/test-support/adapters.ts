@@ -2,6 +2,9 @@ import type { HarnessAdapter, HostModule } from "@dm-bench/core/host";
 
 import { claudeCodeAdapter } from "../host.ts";
 import type { AgentSdk } from "../host.ts";
+import { refuseTheUsersFolder } from "./users-folder.ts";
+
+refuseTheUsersFolder(process.env["CLAUDE_CONFIG_DIR"]);
 
 export const withAdapter = (
   module: HostModule,

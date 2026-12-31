@@ -13,9 +13,13 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const environmentAwayFromTheUsersHarnessFiles = () => ({
-  CLAUDE_CONFIG_DIR: join(tmpdir(), `dm-bench-tests-${randomUUID()}`, "no-claude-config"),
-});
+export const environmentAwayFromTheUsersHarnessFiles = () => {
+  const folder = join(tmpdir(), `dm-bench-tests-${randomUUID()}`);
+  return {
+    CLAUDE_CONFIG_DIR: join(folder, "no-claude-config"),
+    CLAUDE_CODE_TMPDIR: join(folder, "no-claude-temporary-files"),
+  };
+};
 
 const withoutTrust = (module: HostModule): HostModule => {
   const { harnessAdapter } = module;
@@ -190,4 +194,12 @@ export const recordedMessage = (recording: string): string => recordedMessages(r
 /** The environment under which the Host program's Harness keeps its own files in `folder`. */
 export const harnessFilesIn = (folder: string): Readonly<Record<string, string>> => ({
   CLAUDE_CONFIG_DIR: folder,
+  CLAUDE_CODE_TMPDIR: folder,
 });
+
+export {
+  HarnessFiles,
+  harnessFilesNow,
+  newHarnessFiles,
+  newHarnessFilesOf,
+} from "@dm-bench/harness-claude-code/leftovers";

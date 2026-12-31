@@ -19,6 +19,13 @@
       "entry": [
         // pi loads each of the agent harness's extensions by its index.ts.
         ".pi/extensions/*/index.ts",
+        // Started by hand and by agents, by their paths.
+        "scripts/{claude-leftovers,mutate}.ts",
+        "scripts/qa/{client,crash,drive,machine-state,start,stop}.ts",
+        // Started by scripts/mutate.ts, by its path.
+        "scripts/mutate/restore-guard.ts",
+        // The command that `pnpm test` runs under the lock of scripts/solo.ts.
+        "scripts/run-tests.ts",
       ],
       "ignoreDependencies": [
         // The name under which effect-tsgo reads its options in tsconfig.json, not a package.

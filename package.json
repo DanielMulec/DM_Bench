@@ -11,8 +11,8 @@
     "dev": "node programs/shell/src/development-copy.ts",
     "launch-test": "node scripts/launch-test.ts",
     "prepare": "effect-tsgo vp config --no-agent && playwright install --only-shell chromium",
-    "test": "effect-tsgo vp test run && node --test .pi/extensions/*/*.test.ts",
-    "shots": "effect-tsgo vp test run --config programs/window/vite.shots.config.ts",
+    "test": "node scripts/solo.ts node scripts/run-tests.ts",
+    "shots": "node scripts/solo.ts effect-tsgo vp test run --config programs/window/vite.shots.config.ts",
     "installed-copy": "node programs/shell/src/installed-copy.ts"
   },
   "devDependencies": {

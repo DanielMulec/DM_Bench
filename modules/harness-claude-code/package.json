@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./host": "./src/host.ts",
+    "./leftovers": "./scripts/leftovers.ts",
     "./recordings": "./src/recordings.ts"
   },
   "scripts": {

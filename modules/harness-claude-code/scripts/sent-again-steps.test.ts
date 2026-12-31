@@ -16,6 +16,7 @@ import { AgentSdkFailed } from "../src/agent-sdk.ts";
 import { agentSdkSearching } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
 import { replayRecording } from "../src/recordings.ts";
+import { refuseTheUsersFolder } from "../src/test-support/users-folder.ts";
 import { conversationsFolderOf } from "./claude-folder.ts";
 import { liveSentAgain } from "./sent-again-journey.ts";
 import {
@@ -25,6 +26,8 @@ import {
   userEntriesIn,
   withinThreeMinutes,
 } from "./sent-again-steps.ts";
+
+refuseTheUsersFolder(process.env["CLAUDE_CONFIG_DIR"]);
 
 const access = Redacted.make("the-access-of-this-test");
 const text = "Reply with the single word lighthouse.";

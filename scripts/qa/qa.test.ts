@@ -1,0 +1,196 @@
+import { harnessNames } from "@dm-bench/lint-rules/harness-names";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import {
+  describeEnding,
+  portIn,
+  shellNamedIn,
+  startCommand,
+  targetOf,
+} from "./development-copy.ts";
+import { isOfARun, isTemporaryOfARun, leftSince, machineStateNow } from "./machine.ts";
+import { openRunFolder } from "./run-folder.ts";
+import { collectTroubles, photographer, shotFile } from "./window.ts";
+
+let folder = "";
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "dm-bench-qa-test-"));
+});
+
+afterEach(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
+
+const seen = (pid: number, command: string) => ({ pid, command, started: "Thu Jan 1 1970" });
+const root = seen(1, "node development-copy.ts");
+const shell = seen(2, "/x/Electron.app/Contents/MacOS/Electron /x/programs/shell");
+const host = seen(3, "node /x/programs/shell/../host/src/main.ts --port 0");
+const realHost = seen(4, "node /x/programs/host/src/main.ts --port 0");
+
+describe("a QA run's folder", () => {
+  it("keeps the copy started last", () => {
+    const run = openRunFolder(join(folder, "run"), folder);
+    const before = run.started();
+
+    run.noteStarted({ root, log: "a.log", shell: 2 });
+
+    expect(before).toBeUndefined();
+    expect(openRunFolder(join(folder, "run"), folder).started()).toEqual({
+      root,
+      log: "a.log",
+      shell: 2,
+    });
+  });
+
+  it("is refused at or in the Installed Copy's Data Folder, also through a link", () => {
+    mkdirSync(join(folder, ".dmbench"));
+    symlinkSync(join(folder, ".dmbench"), join(folder, "link"));
+
+    for (const named of [".dmbench", ".dmbench/qa", "link", "link/qa"]) {
+      expect(() => openRunFolder(join(folder, named), folder), named).toThrow(/Installed Copy/u);
+    }
+  });
+});
+
+const built = () => "/built/DM Bench";
+
+describe("a Development Copy for QA", () => {
+  it("starts as pnpm dev does, or as it was built last where the Shell is given switches", () => {
+    expect(startCommand("/run/data", [], built).slice(1)).toEqual([
+      expect.stringMatching(/programs\/shell\/src\/development-copy\.ts$/u),
+      "--data-folder=/run/data",
+    ]);
+    expect(startCommand("/run/data", ["--no-modules"], built)).toEqual([
+      "/built/DM Bench",
+      expect.stringMatching(/programs\/shell$/u),
+      "--data-folder=/run/data",
+      "--no-modules",
+    ]);
+  });
+
+  it.each(["--data-folder=/elsewhere", "--data-folder", "elsewhere"])(
+    "is not started with %j, which could name another Data Folder",
+    (given) => {
+      expect(() => startCommand("/run/data", ["--no-modules", given], () => "")).toThrow(
+        /Data Folder is `data`/u,
+      );
+    },
+  );
+
+  it("is found by its printed process and its debugging port", () => {
+    writeFileSync(join(folder, "debugging-port"), "4711\n");
+
+    expect(portIn(folder)).toBe(4711);
+    expect(portIn(join(folder, "missing"))).toBeUndefined();
+    writeFileSync(join(folder, "debugging-port"), "99999");
+    expect(portIn(folder)).toBeUndefined();
+    expect(
+      shellNamedIn("built\nDM Bench Development Copy: Shell process 812, Data Folder /x, hidden\n"),
+    ).toBe(812);
+    expect(shellNamedIn("built\n")).toBeUndefined();
+  });
+
+  it("has its Shell quit, and its Shell or its Host killed", () => {
+    const started = { root, log: "a.log", shell: 2 };
+    const tree = [root, shell, realHost];
+
+    expect(targetOf("quit", started, tree)).toBe(2);
+    expect(targetOf("quit", { root, log: "a.log" }, tree)).toBe(1);
+    expect(targetOf("crash the Shell", started, tree)).toBe(2);
+    expect(targetOf("crash the Host", started, tree)).toBe(4);
+    expect(() => targetOf("crash the Host", started, [root, shell])).toThrow(/no process/u);
+  });
+
+  it("says which processes outlived its end", () => {
+    const told = describeEnding("quit", { signalled: 2, processes: 5, seconds: 30, left: [host] });
+
+    expect(told).toContain("1 of the copy's 5 processes were left");
+    expect(told).toContain(`left, and killed now: 3 ${host.command}`);
+  });
+});
+
+describe("the Window's screenshots and errors", () => {
+  it("are named by letters, digits and dashes, inside the run's folder", () => {
+    expect(shotFile("/shots", "settings-page.v2")).toBe("/shots/settings-page.v2.png");
+    for (const name of ["", "../out", "a/b", ".hidden"]) {
+      expect(() => shotFile("/shots", name), name).toThrow(/screenshot's name/u);
+    }
+  });
+
+  it("are taken in Light and Dark, and the page follows the system again, also after a failure", async () => {
+    const schemes: Array<unknown> = [];
+    let fails = false;
+    const page = {
+      emulateMedia: async (media?: { colorScheme?: unknown }) => {
+        schemes.push(media?.colorScheme);
+      },
+      screenshot: async () => {
+        if (fails) {
+          throw new Error("no page");
+        }
+        return Buffer.from("");
+      },
+    };
+    const { shootBoth } = photographer(page, "/shots");
+
+    const paths = await shootBoth("a");
+    fails = true;
+    await expect(shootBoth("b")).rejects.toThrow("no page");
+
+    expect(paths).toEqual(["/shots/a-light.png", "/shots/a-dark.png"]);
+    expect(schemes).toEqual(["light", "dark", null, "light", null]);
+  });
+});
+
+describe("what a QA run leaves on the Mac", () => {
+  it("is told by the processes and temporary names of a run", () => {
+    expect(isOfARun(shell)).toBe(true);
+    expect(isOfARun(realHost)).toBe(true);
+    expect(isOfARun({ command: "/Applications/DM Bench.app/Contents/MacOS/DM Bench" })).toBe(true);
+    expect(isOfARun({ command: "vim /x/programs/host/src/modules.ts" })).toBe(false);
+    for (const name of harnessNames) {
+      expect(isOfARun({ command: `/Users/someone/.local/bin/${name} --print` }), name).toBe(true);
+      expect(isOfARun({ command: `grep ${name} notes.md` }), name).toBe(false);
+    }
+    expect(isTemporaryOfARun("dm-bench-live-work-a1")).toBe(true);
+    expect(isTemporaryOfARun("dm-bench-check.lock")).toBe(false);
+    expect(isTemporaryOfARun("com.apple.launchd")).toBe(false);
+  });
+
+  it("is each thing that came since the state before", async () => {
+    const before = await machineStateNow();
+    const known = Object.keys(before.temporary)[0] ?? "";
+    const nothing = (await leftSince(before)).filter((line) => line.includes(folder));
+    const own = (before.temporary[known] ?? []).filter((name) => !folder.endsWith(name));
+
+    const left = await leftSince({ ...before, temporary: { [known]: own } });
+
+    expect(nothing).toEqual([]);
+    expect(left).toContain(`temporary: ${folder}`);
+  });
+});
+
+describe("the page's troubles", () => {
+  it("are its errors, its warnings and what it threw, in real Chromium", async () => {
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const troubles = collectTroubles(page);
+      const thrown = page.waitForEvent("pageerror");
+
+      await page.addScriptTag({
+        content: 'console.log("a"); console.warn("b"); console.error("c"); throw new Error("d");',
+      });
+      await thrown;
+
+      expect(troubles).toEqual(["console warning: b", "console error: c", "uncaught: d"]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+});
