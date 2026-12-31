@@ -19,7 +19,6 @@ export type {
   PanelOpening,
   SessionAtoms,
 } from "./client/session-atoms.ts";
-export type { QueueWideAction } from "./client/queue-claims.ts";
 export type { QueueNotChanged, QueueNotice } from "./client/queue-outcomes.ts";
 export { sendingBy, sendNowDoesOf, shownQueue, whileTurnRunsOf } from "./client/shown-queue.ts";
 export type {

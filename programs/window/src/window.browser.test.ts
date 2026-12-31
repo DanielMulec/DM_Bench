@@ -3146,11 +3146,13 @@ describe("a message sent into a running Turn", () => {
     const [, unread, sentAgain] = userMessagesIn(next);
     expect(next.turns.map((turn) => turn.end?.reason)).toEqual(["completed", "failed"]);
     expect(sentAgain?.turnId).toBe(next.turns[1]?.id);
-    await expect.poll(() => bubbleOf(sentAgain?.id)?.dataset["state"]).toBe("notSent");
-    expect(bubbleOf(unread?.id)).toBeUndefined();
-    expect(
-      regionIn(window).getByText("And one more thing", { exact: true }).elements(),
-    ).toHaveLength(1);
+    await expect
+      .poll(() => ({
+        sentAgain: bubbleOf(sentAgain?.id)?.dataset["state"],
+        unread: bubbleOf(unread?.id),
+        shown: regionIn(window).getByText("And one more thing", { exact: true }).elements().length,
+      }))
+      .toEqual({ sentAgain: "notSent", unread: undefined, shown: 1 });
   });
 
   it("queues a message that starts with a Slash Command while a Turn runs, and says that Enter does; sends a path into the Turn", async () => {
@@ -9331,8 +9333,10 @@ const noticeIn = (
   window: FrameLocator,
   notice:
     | "alreadySent"
+    | "notQueued"
     | "someAlreadySent"
     | "clearedEditKept"
+    | "someAlreadySentEditKept"
     | "waitsInFront"
     | "waitsInPausedFront"
     | "editedOneSent"
@@ -9357,15 +9361,26 @@ const sessionWithHeldQueue = async (queued: (next: string) => ReadonlyArray<stri
 
 const requestsNamed = (name: string) => shell.requestIds.filter((sent) => sent.name === name);
 
-/** Has another Client send the Queued Message now, as one that was taken meanwhile. */
-const takenMeanwhile = async (
-  { host, sessionId }: Pick<Awaited<ReturnType<typeof sessionAtWork>>, "host" | "sessionId">,
-  message: string,
-) => {
+type SessionAtTheHost = Pick<Awaited<ReturnType<typeof sessionAtWork>>, "host" | "sessionId">;
+
+const queuedAtHost = async ({ host, sessionId }: SessionAtTheHost, message: string) => {
   const saved = await savedSession(host, sessionId());
   const queued = saved?.queue.messages.find((one) => one.text === message);
-  const messageId = queued?.id ?? expect.fail(`Nothing is queued as ${message}`);
-  await askHost(host, (client) => client.SendQueuedNow({ sessionId: sessionId(), messageId }));
+  return {
+    sessionId: sessionId(),
+    messageId: queued?.id ?? expect.fail(`Nothing is queued as ${message}`),
+  };
+};
+
+/** Has another Client send the Queued Message now, as one that was taken meanwhile. */
+const takenMeanwhile = async (session: SessionAtTheHost, message: string) => {
+  const queued = await queuedAtHost(session, message);
+  await askHost(session.host, (client) => client.SendQueuedNow(queued));
+};
+
+const removedMeanwhile = async (session: SessionAtTheHost, message: string) => {
+  const queued = await queuedAtHost(session, message);
+  await askHost(session.host, (client) => client.RemoveQueuedMessage(queued));
 };
 
 describe("the controls on a row of the queue", () => {
@@ -9828,6 +9843,35 @@ describe("the edit of a Queued Message", () => {
     },
   );
 
+  it.each([
+    { hears: "from the Session Record", saves: false },
+    { hears: "from the answer to its save", saves: true },
+  ])(
+    "whose message another Client removed is kept behind the own text, and is not told as sent, where the page hears of it $hears",
+    async ({ saves }) => {
+      const opened = await editingWhileATurnRuns("Edited.", "My own");
+      const { all, second, sessionId, window } = opened;
+      shell.held = saves ? "Chunk" : undefined;
+
+      await removedMeanwhile(opened, second);
+      if (saves) {
+        await expect.poll(() => linesIn(all)).toEqual([second]);
+        await userEvent.keyboard("{Enter}");
+      }
+
+      const box = "My own\n\nEdited.";
+      await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
+      await expect.element(messageBoxIn(window)).toHaveValue(box);
+      letThrough();
+      await expect.poll(() => linesIn(all)).toEqual([]);
+      await expect.element(messageBoxIn(window)).toHaveValue(box);
+      await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
+      await expect
+        .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+        .toEqual([box]);
+    },
+  );
+
   it("whose message is taken as it was sent leaves nothing in the message box, and a notice says so", async () => {
     const opened = await editingWhileATurnRuns("", "");
     const { second, sessionId, window } = opened;
@@ -10005,6 +10049,29 @@ describe("an action on a Queued Message that was already sent", () => {
   });
 });
 
+describe("a change of a Queued Message that another Client removed", () => {
+  it.each(["remove", "moveDown"] as const)(
+    "says on $0 that it had been removed, and not that it was sent",
+    async (control) => {
+      const opened = await sessionWithHeldQueue(() => ["One.", "Two."]);
+      const { all, host, sessionId, window } = opened;
+      shell.held = "Chunk";
+      await removedMeanwhile(opened, "One.");
+      const before = await savedSession(host, sessionId());
+      await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+
+      await byPointer.use(window, "One.", control);
+
+      await expect.element(noticeIn(window, "notQueued")).toBeVisible();
+      await expect.element(noticeIn(window, "alreadySent")).not.toBeInTheDocument();
+      expect(await savedSession(host, sessionId())).toEqual(before);
+      letThrough();
+      await expect.poll(() => linesIn(all)).toEqual(["Two."]);
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+});
+
 const wholeQueueIn = (window: FrameLocator, control: "clearAll" | "resume") =>
   queueIn(window).getByRole("button", { name: text(`session.queue.${control}`), exact: true });
 
@@ -10087,12 +10154,16 @@ describe("the head of a held queue", () => {
       "Two.",
       "Three.",
     ]);
-    const ids = (await savedSession(host, sessionId()))?.queue.messages.map(({ id }) => id) ?? [];
+    const waiting = ["One.", "Two.", "Three."];
+    await expect.poll(() => linesIn(all)).toEqual(waiting);
+    await expect
+      .poll(() => waitingAtHost(host, sessionId()))
+      .toEqual({ held: true, texts: waiting });
     shell.held = "Both";
 
     await wholeQueueIn(window, "clearAll").click();
 
-    await expect.poll(() => requestsNamed("RemoveQueuedMessage")).toHaveLength(ids.length);
+    await expect.poll(() => requestsNamed("RemoveQueuedMessage")).toHaveLength(waiting.length);
     await expect.element(wholeQueueIn(window, "resume")).toBeDisabled();
     await expect.element(wholeQueueIn(window, "clearAll")).toBeDisabled();
     await expect.element(rowControlIn(window, "One.", "sendNow")).toBeDisabled();
@@ -10168,6 +10239,90 @@ describe("the head of a held queue", () => {
   });
 });
 
+/** Edits "One.", the first of a held queue, while the message box holds "My own" of the Session's. */
+const editingInAHeldQueue = async (queued: (next: string) => ReadonlyArray<string>) => {
+  const opened = await sessionWithHeldQueue(queued);
+  const { window } = opened;
+  await messageBoxIn(window).fill("My own");
+  await byPointer.use(window, "One.", "edit");
+  await expect.element(messageBoxIn(window)).toHaveValue("One.");
+  await messageBoxIn(window).fill("Edited.");
+  return { ...opened, box: "My own\n\nEdited." };
+};
+
+describe("Clear all while a changed edit is open and the message box holds other text", () => {
+  it("keeps the edit behind that text where another Client removed its message, and tells of none that was sent", async () => {
+    const opened = await editingInAHeldQueue(() => ["One.", "Two."]);
+    const { all, box, sessionId, window } = opened;
+    shell.held = "Chunk";
+    await removedMeanwhile(opened, "One.");
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+
+    await wholeQueueIn(window, "clearAll").click();
+
+    await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue(box);
+    letThrough();
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
+    await expect.element(messageBoxIn(window)).toHaveValue(box);
+    await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+    await expect
+      .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+      .toEqual([box]);
+  });
+
+  it("tells both that another message had been sent and that the edit was kept", async () => {
+    const opened = await editingInAHeldQueue((answered) => ["One.", answered]);
+    const { all, box, host, next, sessionId, window } = opened;
+    shell.held = "Chunk";
+    await takenMeanwhile(opened, next);
+    await askHost(host, (client) => client.StopTurn({ sessionId: sessionId() }));
+    await expect
+      .poll(() => waitingAtHost(host, sessionId()))
+      .toEqual({ held: true, texts: ["One."] });
+    await expect.poll(() => linesIn(all)).toEqual(["One.", next]);
+
+    await wholeQueueIn(window, "clearAll").click();
+
+    await expect.element(noticeIn(window, "someAlreadySentEditKept")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue(box);
+    letThrough();
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
+    await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
+    await expect.element(noticeIn(window, "someAlreadySentEditKept")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue(box);
+  });
+
+  it("keeps the edit behind that text where the Host removed its message and the connection was lost before the answer", async () => {
+    const opened = await editingInAHeldQueue(() => ["One.", "Two."]);
+    const { all, box, host, sessionId, window } = opened;
+    shell.held = "Both";
+    await cutOff(async () => {
+      await wholeQueueIn(window, "clearAll").click();
+      await expect.poll(() => waitingAtHost(host, sessionId())).toEqual({ held: false, texts: [] });
+      shell.heldMessages = [];
+      shell.socket?.close();
+    });
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.notChanged.unreachable"));
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+
+    shell.held = undefined;
+    shell.unreachable = false;
+
+    await expect.element(queueIn(window), { timeout: 10_000 }).not.toBeInTheDocument();
+    await expect.element(messageBoxIn(window)).toHaveValue(box);
+    await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
+    await expect
+      .poll(async () => (await draftsKeptOf(sessionId())).map(({ draft }) => draft.text))
+      .toEqual([box]);
+    expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
+  });
+});
+
 describe("Resume and Clear all whose connection is lost", () => {
   it.each([
     { cut: "before the Host has it", what: "lost", turnsBefore: 1 },
@@ -10206,6 +10361,48 @@ describe("Resume and Clear all whose connection is lost", () => {
       await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     },
   );
+
+  it("both stay off past 30 s without a connection while a Resume that went out is still to go out again, which releases the queue once", async () => {
+    const { all, host, next, playUntil, sessionId, window } = await sessionWithHeldQueue(
+      (answered) => [answered, "Behind it."],
+    );
+    const bothAreOff = async () => {
+      await expect.element(wholeQueueIn(window, "resume")).toBeDisabled();
+      await expect.element(wholeQueueIn(window, "clearAll")).toBeDisabled();
+    };
+    shell.trouble = { name: "ResumeQueue", what: "lost", times: 1 };
+    await cutOff(async () => {
+      await wholeQueueIn(window, "resume").click();
+      await expect.poll(() => requestsNamed("ResumeQueue")).toHaveLength(1);
+      shell.socket?.close();
+    });
+
+    await passTheWait();
+    await expect.poll(() => shell.longTimers.size).toBe(0);
+    await passTime(60_000);
+
+    await wholeQueueIn(window, "resume").click({ force: true });
+    await wholeQueueIn(window, "clearAll").click({ force: true });
+    await bothAreOff();
+    expect(await waitingAtHost(host, sessionId())).toEqual({
+      held: true,
+      texts: [next, "Behind it."],
+    });
+    shell.held = "Both";
+    shell.unreachable = false;
+    await expect.poll(() => requestsNamed("ResumeQueue"), { timeout: 10_000 }).toHaveLength(2);
+    await bothAreOff();
+    letThrough();
+
+    await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
+    const saved = await playUntil((now) => now.turns.length === 2);
+    expect(userMessagesIn(saved)).toHaveLength(2);
+    const [first, again, ...more] = requestsNamed("ResumeQueue");
+    expect(again).toEqual(first);
+    expect(more).toEqual([]);
+    expect(requestsNamed("RemoveQueuedMessage")).toEqual([]);
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
 
   it("Resume says that the Host cannot be reached where it could not be put on the connection for 30 s, and the queue stays paused", async () => {
     const { all, next, window } = await sessionWithHeldQueue((answered) => [answered]);
@@ -10259,21 +10456,21 @@ describe("the caption Not sent", () => {
         bubble.getAttribute("data-state"),
         bubble.textContent.endsWith(text("session.message.notSent")),
       ]);
-    await expect.poll(captioned).toEqual([
+    const both = [
       ["saved", false],
       ["notSent", true],
-    ]);
-    expect(noticesIn(all).map(({ stop }) => stop)).toEqual(["HarnessMissing"]);
+    ];
+    await expect
+      .poll(() => ({ captions: captioned(), stops: noticesIn(all).map(({ stop }) => stop) }))
+      .toEqual({ captions: both, stops: ["HarnessMissing"] });
     await expect.element(queueHeadIn(window, "paused")).toBeVisible();
     await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
     expect(saved.queue.held).toBe(true);
     await reload();
-    await expect.poll(captioned).toHaveLength(2);
-    await expect.poll(() => captioned()[1]).toEqual(["notSent", true]);
+    await expect.poll(captioned).toEqual(both);
 
     await sendIn(window, "A message of its own.");
-    await expect.poll(captioned).toHaveLength(3);
-    await expect.poll(() => captioned()[2]).toEqual(["saved", false]);
+    await expect.poll(captioned).toEqual([...both, ["saved", false]]);
   });
 });
 

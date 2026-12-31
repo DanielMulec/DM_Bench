@@ -82,10 +82,7 @@ export class RecordedItems {
     }
   }
 
-  /**
-   * Closes what the Turn's end closes, messages as `TurnMessages` says: one sent into the Turn and
-   * never handed over goes back to the queue.
-   */
+  /** Closes what the Turn's end closes. */
   closeAtTheEnd(closes: (item: ItemWrite) => boolean): void {
     for (const item of this.#items.values()) {
       if (item.closing === null && closes(item)) {
@@ -94,6 +91,7 @@ export class RecordedItems {
     }
   }
 
+  // Of the messages, only one that was never handed over closes as `interrupted`: it waits again (#101).
   #closeAsItEnds(item: ItemWrite): void {
     const closing = this.messages.closingAtTheEnd(item);
     const { content } = item;

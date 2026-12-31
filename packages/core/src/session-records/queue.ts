@@ -135,6 +135,13 @@ export const queueStatements = (sql: Database["Service"]) => {
   const messageOf = (sessionId: SessionId, id: QueuedMessageId) =>
     Effect.map(one({ sessionId, id }), Option.map(toWaiting));
 
+  const wasSent = (sessionId: SessionId, id: QueuedMessageId) =>
+    Effect.map(
+      sql`SELECT 1 FROM session_items
+          WHERE session_id = ${sessionId} AND content ->> '$.queuedAs' = ${id} LIMIT 1`,
+      (rows) => rows.length > 0,
+    );
+
   const setHeld = (sessionId: SessionId, held: 0 | 1) =>
     sql`UPDATE sessions SET queue_held = ${held}
         WHERE id = ${sessionId} AND queue_held <> ${held} RETURNING id`;
@@ -248,33 +255,41 @@ export const queueStatements = (sql: Database["Service"]) => {
     return messagesChanged || now.messages.length > 0 ? now : null;
   });
 
-  // Only what provably never reached the Harness may be sent later (ADR 0025). A saved Stop overtakes an
-  // unhanded message even where the Turn's end was not saved (ADR 0024). A Turn that ended by itself has
-  // told of the message that started it, which the Host's own stop has not (#106).
-  const canReturnToQueue = sql`h.handing_at IS NULL AND h.confirmed_at IS NULL AND EXISTS (
-    SELECT 1 FROM turns t WHERE t.id = i.turn_id AND t.stopping = 0 AND (
-      i.closing IS NULL OR (
-        i.closing = 'cancelled' AND (i.content ->> '$.backInQueue') IS NOT 1 AND (
-          t.end_reason = 'hostStopped' OR t.harness_started IS NOT NULL OR EXISTS (
-            SELECT 1 FROM session_items earlier
-            WHERE earlier.session_id = i.session_id AND earlier.turn_id = i.turn_id
-              AND earlier.kind = ${UserMessage.identifier} AND earlier.position < i.position)))))`;
+  // Only what provably never reached the Harness may be sent later (ADR 0025).
+  const neverHandedInATurn = (which: Fragment) => sql`
+    h.handing_at IS NULL AND h.confirmed_at IS NULL
+      AND (i.closing IS NULL
+        OR (i.closing = 'cancelled' AND (i.content ->> '$.backInQueue') IS NOT 1))
+      AND EXISTS (SELECT 1 FROM turns t WHERE t.id = i.turn_id AND ${which})`;
+
+  const sentIntoIt = sql`(t.harness_started IS NOT NULL OR EXISTS (
+    SELECT 1 FROM session_items earlier
+    WHERE earlier.session_id = i.session_id AND earlier.turn_id = i.turn_id
+      AND earlier.kind = ${UserMessage.identifier} AND earlier.position < i.position))`;
+
+  // The message that started a Turn stays with it where the user stopped it, and where it ended by
+  // itself, which has told of that message as the Host's own stop has not (#106).
+  const returnsToItsPlace = neverHandedInATurn(sql`t.stopping = 1 AND ${sentIntoIt}`);
+  const returnsToTheFront = neverHandedInATurn(sql`t.stopping = 0
+    AND (i.closing IS NULL OR t.end_reason = 'hostStopped' OR ${sentIntoIt})`);
 
   const sessionsToSortOut = sql`
     SELECT h.session_id FROM message_hand_overs h
       JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
-    WHERE ${canReturnToQueue}
+    WHERE (${returnsToItsPlace}) OR (${returnsToTheFront})
     UNION SELECT q.session_id FROM queued_messages q JOIN sessions s ON s.id = q.session_id
     WHERE s.queue_held = 0`;
 
-  // As Orca places what it recovers (#106).
+  // After a Stop as `BackFromItsTurn` has it (#105), else as Orca places what it recovers (#106). The
+  // front is that of the queue with those already back in their places.
   const takeBackNeverHanded = Effect.fnUntraced(function* (sessionId: SessionId) {
-    const back = yield* queueFromTheirItems(
+    const inPlace = yield* queueFromTheirItems(sessionId, sql`h.place`, returnsToItsPlace);
+    const inFront = yield* queueFromTheirItems(
       sessionId,
       sql`${placeOfTheFirst(sql, sessionId)} - ROW_NUMBER() OVER (ORDER BY i.position DESC)`,
-      canReturnToQueue,
+      returnsToTheFront,
     );
-    const ids = back.map(({ id }) => id);
+    const ids = [...inPlace, ...inFront].map(({ id }) => id);
     if (ids.length > 0) {
       yield* sql`UPDATE session_items SET content = json_set(content, '$.backInQueue', json('true'))
                  WHERE session_id = ${sessionId} AND id IN ${sql.in(ids)}`;
@@ -295,6 +310,7 @@ export const queueStatements = (sql: Database["Service"]) => {
     queueOf,
     nextOf,
     messageOf,
+    wasSent,
     writeAndReadIfChanged,
     sessionsToSortOut,
     takeBackNeverHanded,

@@ -61,7 +61,7 @@ export const useQueue = (
   const saveEdit = useAtomSet(atoms.saveEdit, { mode: "promiseExit" });
   const remove = useAtomSet(atoms.remove, { mode: "promiseExit" });
   const move = useAtomSet(atoms.move, { mode: "promiseExit" });
-  const underWay = useAtomValue(atoms.wide)?.action;
+  const wholeIsBusy = useAtomValue(atoms.wholeIsBusy);
   const clearAll = useAtomSet(atoms.clearAll, { mode: "promiseExit" });
   const resume = useAtomSet(atoms.resume, { mode: "promiseExit" });
 
@@ -103,7 +103,7 @@ export const useQueue = (
   };
 
   const whole: WholeQueue = {
-    underWay,
+    isBusy: wholeIsBusy,
     onClearAll: () => {
       field.current?.focus();
       void change(clearAll);

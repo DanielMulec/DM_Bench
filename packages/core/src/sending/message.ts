@@ -39,7 +39,7 @@ export const savedInTurn = (
   { itemId, queuedAs, sentBy, text }: Pick<Message, "itemId" | "queuedAs" | "sentBy" | "text">,
   images: ReadonlyArray<StoredImage>,
   turnId: TurnId,
-  notSent = false,
+  { notSent = false }: { readonly notSent?: boolean } = {},
 ): ItemWrite => ({
   id: itemId,
   rawId: null,

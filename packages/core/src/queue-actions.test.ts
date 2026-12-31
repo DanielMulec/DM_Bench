@@ -1098,6 +1098,29 @@ describe("an action on a message that no longer waits", () => {
   );
 });
 
+describe("a change of a message that was removed", () => {
+  it.effect(
+    "changes nothing and says that it is not queued, also under the id it was asked by",
+    () =>
+      Effect.gen(function* () {
+        const { client, idOf, sessionId } = yield* heldWhileATurnRuns(["One.", "Two."]);
+        const messageId = queuedAs(idOf("One."));
+        yield* client.RemoveQueuedMessage({ sessionId, messageId });
+        const before = yield* wholeOf(client, sessionId);
+
+        const changes = everyAction(client, sessionId, idOf("One.")).slice(1);
+        const outcomes = yield* Effect.all([...changes, ...changes]);
+        const after = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(
+          outcomes,
+          Array.from({ length: 6 }, () => Exit.succeed("notQueued")),
+        );
+        assert.deepStrictEqual(shownOf(after), shownOf(before));
+      }),
+  );
+});
+
 describe("an action asked twice under one id", () => {
   it.effect("is carried out once, and is refused under it with other content", () =>
     Effect.gen(function* () {

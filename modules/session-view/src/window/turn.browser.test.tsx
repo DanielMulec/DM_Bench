@@ -206,9 +206,11 @@ describe("a message sent into a Turn", () => {
 
       const caption = text("session.message.sentWhileWorking", { harness: harness.name });
       await expect
-        .poll(() => container.querySelector("[data-item-id=a-message]")?.textContent)
-        .toBe(`And this.${caption}`);
-      expect(container.querySelector("[data-state=saved]")).not.toBeNull();
+        .poll(() => {
+          const shown = container.querySelector("[data-item-id=a-message]");
+          return { says: shown?.textContent, state: shown?.getAttribute("data-state") };
+        })
+        .toEqual({ says: `And this.${caption}`, state: "saved" });
     },
   );
 });

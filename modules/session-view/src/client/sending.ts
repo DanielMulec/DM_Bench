@@ -1,10 +1,11 @@
 import { askAgainOnceBack, WindowClient, withHandedBack } from "@dm-bench/core/client";
-import type { HeldRecord } from "@dm-bench/core/client";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { RefusedFor, SendRefusal, Turn } from "@dm-bench/core/shapes";
 import { Effect, Option, Stream, SubscriptionRef } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { heldRecordOf } from "./held-record.ts";
+import type { RecordAtom } from "./held-record.ts";
 import type { AttachedImage } from "./attached-images.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
@@ -67,13 +68,10 @@ interface SendingAtoms {
 export const makeSendingAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   { attached, draft, imagesToSend, ref: box, refusedFiles, release }: WrittenMessage,
-  record: Atom.Atom<AsyncResult.AsyncResult<HeldRecord, unknown>>,
+  record: RecordAtom,
 ): SendingAtoms => {
   const pending = Atom.keepAlive(Atom.make<ReadonlyArray<PendingMessage>>([]));
   const notSent = Atom.keepAlive(Atom.make<NotSent | undefined>(undefined));
-
-  const heldRecord = (registry: AtomRegistry.AtomRegistry) =>
-    AsyncResult.getOrElse(registry.get(record), () => undefined);
 
   const leaveUnanswered = (registry: AtomRegistry.AtomRegistry, id: SessionItemId) =>
     Effect.sync(() =>
@@ -82,7 +80,9 @@ export const makeSendingAtoms = (
         registry
           .get(pending)
           .map((message) =>
-            message.id === id ? unansweredFromNow(heldRecord(registry), message) : message,
+            message.id === id
+              ? unansweredFromNow(heldRecordOf(registry, record), message)
+              : message,
           ),
       ),
     );
@@ -164,7 +164,7 @@ export const makeSendingAtoms = (
               Unanswered: () => leaveUnanswered(registry, id),
             }),
             Effect.catch((error) =>
-              Effect.sync(() => notSentOf(error, openTurnOf(heldRecord(registry)))),
+              Effect.sync(() => notSentOf(error, openTurnOf(heldRecordOf(registry, record)))),
             ),
           );
           const why = yield* Effect.raceFirst(settled, untilSaved(registry, message));

@@ -6,8 +6,10 @@ import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
 
 export type QueueNotice =
   | "alreadySent"
+  | "notQueued"
   | "someAlreadySent"
   | "clearedEditKept"
+  | "someAlreadySentEditKept"
   | "waitsInFront"
   | "editedOneSent"
   | "editKept"

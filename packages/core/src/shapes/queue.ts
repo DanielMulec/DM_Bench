@@ -33,10 +33,10 @@ export const QueueMove = Schema.Literals(["up", "down"]);
 export type QueueMove = typeof QueueMove.Type;
 
 /**
- * What came of an edit, a removal or a move of a Queued Message; `alreadySent` changed nothing, as
- * the message no longer waited.
+ * What came of an edit, a removal or a move of a Queued Message. The other two changed nothing, as the
+ * message no longer waited: `notQueued` for one that was not sent either, as after a removal.
  */
-export const QueueChangeOutcome = Schema.Literals(["changed", "alreadySent"]);
+export const QueueChangeOutcome = Schema.Literals(["changed", "alreadySent", "notQueued"]);
 export type QueueChangeOutcome = typeof QueueChangeOutcome.Type;
 
 /** What came of sending a Queued Message now; `waitsInFront` for one that no running Turn takes. */

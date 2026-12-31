@@ -9,8 +9,9 @@ import type {
   SettingsRefusal,
 } from "@dm-bench/core/shapes";
 import { Effect, Stream } from "effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 
+import { heldRecordOf } from "./held-record.ts";
 import { notCarriedOutOf } from "./not-carried-out.ts";
 import type { NotCarriedOut, SharedRequestFailure } from "./not-carried-out.ts";
 import { makeSendingAtoms } from "./sending.ts";
@@ -82,7 +83,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   const stop = Atom.keepAlive(
     runtime.fn(
       (_: void, { registry }) => {
-        const held = AsyncResult.getOrElse(registry.get(record), () => undefined);
+        const held = heldRecordOf(registry, record);
         const turnId = openTurnOf(held)?.id;
         stopAttempts += 1;
         const attempt = stopAttempts;

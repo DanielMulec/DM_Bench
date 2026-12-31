@@ -1,10 +1,12 @@
 import { askAgainOnceBack, WindowClient } from "@dm-bench/core/client";
-import type { HeldRecord, HostClient } from "@dm-bench/core/client";
+import type { HostClient } from "@dm-bench/core/client";
 import { ClientRequestId } from "@dm-bench/core/shapes";
 import type { QueuedMessageId, QueueChangeOutcome, QueueMove } from "@dm-bench/core/shapes";
 import { Effect, Option, Result, Stream, SubscriptionRef } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { heldRecordOf } from "./held-record.ts";
+import type { RecordAtom } from "./held-record.ts";
 import { makeQueueClaims } from "./queue-claims.ts";
 import { makeQueueEdits } from "./queue-edits.ts";
 import { itemItWasSentAs, notChangedOf, waitsIn } from "./queue-outcomes.ts";
@@ -23,27 +25,22 @@ const newRequestId = () => ClientRequestId.make(globalThis.crypto.randomUUID());
 
 interface OfTheSession {
   readonly messageBox: WrittenMessage;
-  readonly record: Atom.Atom<AsyncResult.AsyncResult<HeldRecord, unknown>>;
+  readonly record: RecordAtom;
   readonly pending: Atom.Writable<ReadonlyArray<PendingMessage>>;
   readonly notSent: Atom.Writable<NotSent | undefined>;
 }
 
-/**
- * The atoms that act on a Session's Queued Messages, each action on a message once at a time.
- * `followQueue`, while mounted, follows an edit, and drops what the Host has saved from `pending`.
- */
+/** `followQueue`, while mounted, follows an edit, and drops what the Host has saved from `pending`. */
 export const makeQueueAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   { messageBox, notSent, pending, record }: OfTheSession,
 ) => {
   const { sessionId } = messageBox.ref;
   const claims = makeQueueClaims();
-  const { busy, notice, onceAtATime, onceAtATimeOnEach, onceAtATimeOnTheWhole, wide } = claims;
+  const { busy, notice, onceAtATime, onceAtATimeOnEach, onceAtATimeOnTheWhole, wholeIsBusy } =
+    claims;
   const edits = makeQueueEdits(runtime, { messageBox, record }, claims);
-  const { beginEdit, cancelEdit, closeEditOfOneCleared, editing, editOf, saveEdit } = edits;
-
-  const heldRecord = (registry: AtomRegistry.AtomRegistry) =>
-    AsyncResult.getOrElse(registry.get(record), () => undefined);
+  const { beginEdit, cancelEdit, closeEditOnceSettled, editing, editOf, saveEdit } = edits;
 
   const untilSentAndLost = (
     registry: AtomRegistry.AtomRegistry,
@@ -89,14 +86,14 @@ export const makeQueueAtoms = (
             ).pipe(
               Effect.catch((error) =>
                 Effect.sync(() => {
-                  if (!waitsIn(heldRecord(registry), id)) {
+                  if (!waitsIn(heldRecordOf(registry, record), id)) {
                     return "alreadySent" as const;
                   }
                   registry.set(
                     notSent,
                     error._tag === "NeverSent"
                       ? notReached
-                      : notSentOf(error, openTurnOf(heldRecord(registry))),
+                      : notSentOf(error, openTurnOf(heldRecordOf(registry, record))),
                   );
                   return undefined;
                 }),
@@ -121,8 +118,8 @@ export const makeQueueAtoms = (
       Effect.gen(function* () {
         const { client } = yield* connection;
         const outcome = yield* Effect.mapError(asking(client), notChangedOf);
-        if (outcome === "alreadySent") {
-          registry.set(notice, "alreadySent");
+        if (outcome !== "changed") {
+          registry.set(notice, outcome);
         }
       }),
     );
@@ -153,15 +150,14 @@ export const makeQueueAtoms = (
       (messageId) => Effect.result(client.RemoveQueuedMessage({ sessionId, messageId })),
       { concurrency: removalsAtOnce },
     );
-    const underEdit = registry.get(editing);
-    const edited = underEdit === null ? undefined : removals[ids.indexOf(underEdit)];
-    if (removals.some((removal) => Option.contains(Result.getSuccess(removal), "alreadySent"))) {
+    const outcomes = removals.map((removal) => Option.getOrNull(Result.getSuccess(removal)));
+    if (outcomes.includes("alreadySent")) {
       registry.set(notice, "someAlreadySent");
     }
-    const wentWithItsEdit =
-      edited !== undefined && Option.contains(Result.getSuccess(edited), "changed");
-    if (underEdit !== null && wentWithItsEdit) {
-      yield* closeEditOfOneCleared(registry, underEdit);
+    const underEdit = registry.get(editing);
+    const edited = underEdit === null ? null : (outcomes[ids.indexOf(underEdit)] ?? null);
+    if (underEdit !== null && edited !== null && edited !== "alreadySent") {
+      yield* closeEditOnceSettled(registry, underEdit, { wasSent: false });
     }
     yield* Effect.mapError(
       Effect.forEach(removals, Effect.fromResult, { discard: true }),
@@ -172,8 +168,8 @@ export const makeQueueAtoms = (
   const clearAll = Atom.keepAlive(
     runtime.fn(
       (_: void, { registry }) => {
-        const waiting = heldRecord(registry)?.queue.messages.map(({ id }) => id) ?? [];
-        return onceAtATimeOnTheWhole("clearAll", () =>
+        const waiting = heldRecordOf(registry, record)?.queue.messages.map(({ id }) => id) ?? [];
+        return onceAtATimeOnTheWhole(() =>
           onceAtATimeOnEach(waiting, () => removeEach(registry, waiting)),
         );
       },
@@ -184,7 +180,7 @@ export const makeQueueAtoms = (
   const resume = Atom.keepAlive(
     runtime.fn(
       (_: void) =>
-        onceAtATimeOnTheWhole("resume", (_registry, free) =>
+        onceAtATimeOnTheWhole(() =>
           Effect.gen(function* () {
             const { client, connectionOpen } = yield* connection;
             if (!(yield* SubscriptionRef.get(connectionOpen))) {
@@ -193,7 +189,6 @@ export const makeQueueAtoms = (
             return yield* askAgainOnceBack({
               ask: client.ResumeQueue({ requestId: newRequestId(), sessionId }),
               connectionOpen,
-              onWaitOver: free,
             }).pipe(
               Effect.catchTag("Unanswered", () => Effect.void),
               Effect.mapError((error) =>
@@ -235,7 +230,7 @@ export const makeQueueAtoms = (
     sendNow,
     remove,
     move,
-    wide,
+    wholeIsBusy,
     clearAll,
     resume,
     beginEdit,

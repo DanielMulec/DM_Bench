@@ -10,6 +10,8 @@ import type { QueuedMessageId } from "@dm-bench/core/shapes";
 import { Effect, Option, Stream } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { heldRecordOf } from "./held-record.ts";
+import type { RecordAtom } from "./held-record.ts";
 import type { QueueClaims } from "./queue-claims.ts";
 import { itemItWasSentAs, notChangedOf, waitsIn } from "./queue-outcomes.ts";
 import { attachedAgain } from "./unsent-message.ts";
@@ -30,21 +32,19 @@ interface OpenEdit {
 const isEmpty = (text: string, images: ReadonlyArray<unknown>): boolean =>
   text.trim() === "" && images.length === 0;
 
-const imageIdsOf = (images: UnsentDraft["images"]): string =>
-  images.map(({ image }) => image.id).join();
-
 const wasSentAsEdited = (
   record: HeldRecord | undefined,
   id: QueuedMessageId,
-  { images, text }: UnsentDraft,
+  edited: UnsentDraft,
 ): boolean => {
   const sent = itemItWasSentAs(record, id);
-  return sent?.text === text && sent.images.map((image) => image.id).join() === imageIdsOf(images);
+  const images = sent?.images.map((image) => ({ image, name: "" })) ?? [];
+  return sent !== undefined && sameDraft({ text: sent.text, images }, edited);
 };
 
 interface EditedIn {
   readonly messageBox: WrittenMessage;
-  readonly record: Atom.Atom<AsyncResult.AsyncResult<HeldRecord, unknown>>;
+  readonly record: RecordAtom;
 }
 
 /**
@@ -65,9 +65,6 @@ export const makeQueueEdits = (
   const settlingWith = Atom.family((id: QueuedMessageId) =>
     Atom.make((get) => get(messageBox.settling) || get(editOf(id).settling)),
   );
-
-  const heldRecord = (registry: AtomRegistry.AtomRegistry) =>
-    AsyncResult.getOrElse(registry.get(record), () => undefined);
 
   const closeEdit = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
@@ -125,7 +122,7 @@ export const makeQueueEdits = (
     const changedNothing =
       attached.length === images.length &&
       ((editedFrom !== undefined && sameDraft(editedFrom, { images, text })) ||
-        wasSentAsEdited(heldRecord(registry), id, { images, text }));
+        wasSentAsEdited(heldRecordOf(registry, record), id, { images, text }));
     return isEmpty(text, attached) || changedNothing;
   };
 
@@ -168,11 +165,10 @@ export const makeQueueEdits = (
     );
 
   // Orca hands the changed text of an edit back behind what its box holds as the message goes (#105).
-  const closeEditOfOneCleared = Effect.fnUntraced(function* (
+  const closeEditOfOneRemoved = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     id: QueuedMessageId,
   ) {
-    yield* untilSettled(registry, id);
     const { unsent } = yield* WindowClient;
     const edited = written(registry, editOf(id));
     if (holdsNothingNew(registry, id, edited)) {
@@ -182,9 +178,22 @@ export const makeQueueEdits = (
     const together = withHandedBack(own, edited);
     write(registry, messageBox, together.text, [...own.attached, ...edited.attached]);
     unsent.handBack(messageBox.ref, { text: edited.text, images: edited.images });
-    registry.set(notice, "clearedEditKept");
+    registry.set(
+      notice,
+      registry.get(notice) === "someAlreadySent" ? "someAlreadySentEditKept" : "clearedEditKept",
+    );
     return yield* closeEdit(registry, id, "imagesMoved");
   });
+
+  const closeEditOnceSettled = (
+    registry: AtomRegistry.AtomRegistry,
+    id: QueuedMessageId,
+    { wasSent }: { readonly wasSent: boolean },
+  ) =>
+    Effect.andThen(
+      untilSettled(registry, id),
+      wasSent ? closeEditOfOneSent(registry, id) : closeEditOfOneRemoved(registry, id),
+    );
 
   const saveEdit = Atom.keepAlive(
     runtime.fn(
@@ -204,9 +213,10 @@ export const makeQueueEdits = (
               const outcome = yield* client
                 .EditQueuedMessage({ sessionId, messageId: id, text: saved.text, images })
                 .pipe(Effect.mapError(notChangedOf));
-              if (outcome === "alreadySent") {
-                yield* untilSettled(registry, id);
-                return yield* closeEditOfOneSent(registry, id);
+              if (outcome !== "changed") {
+                return yield* closeEditOnceSettled(registry, id, {
+                  wasSent: outcome === "alreadySent",
+                });
               }
               return isStillAsWritten(registry, edit, saved)
                 ? yield* closeEdit(registry, id, "releaseImages")
@@ -218,7 +228,7 @@ export const makeQueueEdits = (
     ),
   );
 
-  const editedOneSent = Atom.make((get) => {
+  const editedOneGone = Atom.make((get) => {
     const id = get(editing);
     const held = AsyncResult.getOrElse(get(record), () => undefined);
     const mayClose =
@@ -239,10 +249,12 @@ export const makeQueueEdits = (
       }
     }
     get.subscribe(
-      editedOneSent,
+      editedOneGone,
       (id) => {
         if (id !== null) {
-          Effect.runSyncWith(services)(closeEditOfOneSent(registry, id));
+          const wasSent = itemItWasSentAs(heldRecordOf(registry, record), id) !== undefined;
+          const close = wasSent ? closeEditOfOneSent : closeEditOfOneRemoved;
+          Effect.runSyncWith(services)(close(registry, id));
         }
       },
       { immediate: true },
@@ -255,7 +267,7 @@ export const makeQueueEdits = (
     beginEdit,
     cancelEdit,
     saveEdit,
-    closeEditOfOneCleared,
+    closeEditOnceSettled,
     follow,
   };
 };

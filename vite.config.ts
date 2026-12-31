@@ -180,6 +180,7 @@ export default defineConfig({
           "modules/harness-*/scripts/*.ts",
           "modules/session-view/src/client/session-atoms.ts",
           "modules/session-view/src/client/attached-images.ts",
+          "modules/session-view/src/client/held-record.ts",
           "modules/session-view/src/client/queue-actions.ts",
           "modules/session-view/src/client/queue-claims.ts",
           "modules/session-view/src/client/queue-edits.ts",

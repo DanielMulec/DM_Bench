@@ -3,20 +3,19 @@ import { Button } from "@dm-bench/ui/button";
 import { cn } from "@dm-bench/ui/class-names";
 import { ChevronRightIcon, ClockIcon, PauseIcon } from "@dm-bench/ui/icons";
 
-import type { QueueWideAction, ShownQueue } from "../client.ts";
+import type { ShownQueue } from "../client.ts";
 import { QueuedRow } from "./queue-row.tsx";
 import type { QueueActions } from "./queue-row.tsx";
 
-/** What the user can do with the whole of a held queue, in its head. */
 export interface WholeQueue {
-  readonly underWay: QueueWideAction | undefined;
+  readonly isBusy: boolean;
   readonly onClearAll: () => void;
   readonly onResume: () => void;
 }
 
 const HeldControls = ({
   aRowIsBusy,
-  whole: { onClearAll, onResume, underWay },
+  whole: { isBusy, onClearAll, onResume },
 }: {
   readonly aRowIsBusy: boolean;
   readonly whole: WholeQueue;
@@ -27,18 +26,12 @@ const HeldControls = ({
       variant="ghost"
       size="xs"
       className="text-muted-foreground"
-      disabled={underWay !== undefined || aRowIsBusy}
+      disabled={isBusy || aRowIsBusy}
       onClick={onClearAll}
     >
       {text("session.queue.clearAll")}
     </Button>
-    <Button
-      type="button"
-      variant="outline"
-      size="xs"
-      disabled={underWay !== undefined}
-      onClick={onResume}
-    >
+    <Button type="button" variant="outline" size="xs" disabled={isBusy} onClick={onResume}>
       {text("session.queue.resume")}
     </Button>
   </span>
@@ -75,13 +68,15 @@ export const QueueDock = ({
       className={cn("mx-3 border border-b-0 bg-panel max-md:mx-2", under ? null : "rounded-t-xl")}
     >
       <div className="relative flex min-h-10 items-center gap-2.5 px-3.5 text-[13px]">
-        <button
+        <Button
           type="button"
+          variant="ghost"
           aria-expanded={open}
           onClick={() => onOpen(!open)}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none",
-            "after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50",
+            "h-auto min-w-0 flex-1 justify-start gap-2.5 rounded-none border-0 p-0 text-left text-[13px] font-normal",
+            "after:absolute after:inset-0 hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent",
+            "focus-visible:ring-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 active:not-aria-[haspopup]:translate-y-0",
             under ? null : "after:rounded-t-xl",
           )}
         >
@@ -94,7 +89,7 @@ export const QueueDock = ({
               {text("session.queue.waiting", { count: String(messages.length) })}
             </span>
           )}
-        </button>
+        </Button>
         {held ? (
           <HeldControls
             aRowIsBusy={messages.some(({ id, saving }) => saving || actions.busy.has(id))}

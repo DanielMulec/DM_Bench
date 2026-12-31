@@ -52,7 +52,7 @@ export class TurnMessages {
     return isOpenMessage(item) && item.id !== this.first && this.is(item.id, "handed");
   }
 
-  // A message in doubt stays an ordinary one, as in Orca; `interrupted` sends it back to the queue (#101).
+  // A message in doubt stays an ordinary one, as in Orca (#101).
   /** How an open Session Item of the Turn closes as the Turn ends. */
   closingAtTheEnd(item: ItemWrite): ItemClosing {
     return item.content._tag !== "UserMessage" ||

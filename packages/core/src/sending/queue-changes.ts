@@ -30,8 +30,11 @@ const changeIfItWaits = Effect.fnUntraced(function* <E>(
   keep: KeepReceipt<QueueChangeOutcome>,
 ): Effect.fn.Return<QueueChangeOutcome, E> {
   if (Option.isNone(yield* state.records.queuedMessage(sessionId, messageId))) {
-    yield* keep("alreadySent");
-    return "alreadySent";
+    const outcome = (yield* state.records.queuedWasSent(sessionId, messageId))
+      ? "alreadySent"
+      : "notQueued";
+    yield* keep(outcome);
+    return outcome;
   }
   const change = yield* toChange;
   yield* state.records

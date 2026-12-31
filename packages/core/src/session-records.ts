@@ -141,6 +141,8 @@ export class SessionRecords extends Context.Service<
       sessionId: SessionId,
       id: QueuedMessageId,
     ) => Effect.Effect<Option.Option<WaitingMessage>>;
+    /** Whether a Session Item was made of the Queued Message with that id, which ended its waiting. */
+    readonly queuedWasSent: (sessionId: SessionId, id: QueuedMessageId) => Effect.Effect<boolean>;
     /** The number of the Session's newest saved change, 0 while it has none or is gone. */
     readonly newestChangeOf: (sessionId: SessionId) => Effect.Effect<number>;
     /** Runs a check and what it lets be saved in one transaction, which a failure undoes whole. */
@@ -163,9 +165,9 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Per Session, in one transaction: holds the queue, ends the open Turns at the latest of start, last change
-     * and just after last seen, runs `keep` with those still shown, cancels lost owed work. A message never
-     * handed over waits first in the queue, it and a Turn of it alone hidden, unless the user stopped the Turn.
+     * Per Session, in one step: holds the queue, ends open Turns at the latest of start, last change and just
+     * after last seen, runs `keep` with those shown, cancels lost owed work. What was never handed over waits first,
+     * hidden with a Turn of it alone; after the user's Stop where it was sent, or in the Turn if it started that.
      */
     readonly closeLeftOpen: (
       keep: (sessionId: SessionId, ended: ReadonlyArray<Turn>) => Effect.Effect<void>,
@@ -243,6 +245,9 @@ export class SessionRecords extends Context.Service<
 
       const queuedMessage = (sessionId: SessionId, id: QueuedMessageId) =>
         Effect.orDie(queue.messageOf(sessionId, id));
+
+      const queuedWasSent = (sessionId: SessionId, id: QueuedMessageId) =>
+        Effect.orDie(queue.wasSent(sessionId, id));
 
       const openRequestOf = (sessionId: SessionId) =>
         statements
@@ -465,6 +470,7 @@ export class SessionRecords extends Context.Service<
         saved,
         nextQueued,
         queuedMessage,
+        queuedWasSent,
         open,
         openChangedTurns,
         conversationOf,

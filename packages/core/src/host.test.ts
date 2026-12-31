@@ -387,7 +387,7 @@ describe("the Host", () => {
         assert.strictEqual(receiptsOfMalformed, 0);
         assert.deepStrictEqual(
           wellFormed.map((exit) => (Exit.isSuccess(exit) ? exit.value : exit._tag)),
-          Array.from({ length: 4 }, () => "alreadySent"),
+          ["alreadySent", "notQueued", "notQueued", "notQueued"],
         );
         assert.strictEqual(queueReceipts(), 4);
       }),

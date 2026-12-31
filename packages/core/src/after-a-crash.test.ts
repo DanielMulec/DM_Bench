@@ -428,7 +428,8 @@ describe("the messages of a Turn that ran as the Host was killed", { timeout: 60
 /**
  * A Session killed with its Host between the save of the user's stop of its Turn and that Turn's end:
  * the message that was to start the Turn and one sent into it wait behind a Git that hangs at the
- * Turn's first Snapshot, on a clock that stands, and another message waits in the queue.
+ * Turn's first Snapshot, on a clock that stands. One message was queued before the one sent into the
+ * Turn, and one after it.
  */
 const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
@@ -439,8 +440,9 @@ const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
   const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
   const starting = yield* send(client, sessionId, "Start.");
   yield* untilTheGit(repository, repository.hangs);
+  yield* queue(client, sessionId, "Queued before.");
   const sentInto = yield* send(client, sessionId, "And this.");
-  yield* queue(client, sessionId, "Queued.");
+  yield* queue(client, sessionId, "Queued after.");
   yield* client.StopTurn({ sessionId });
   const saved = () =>
     inDatabase(dataFolder, (db) => ({
@@ -468,26 +470,37 @@ const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
 
 describe("the messages of a Turn the user had stopped as the Host was killed", () => {
   it.effect(
-    "stay in the conversation with that Turn though never handed over, and go to nothing once a new message releases the queue",
+    "never handed over: the one that started it stays with it and goes to nothing, and one sent into it waits in the held queue by when it was sent, once however often the Host starts",
     () =>
       Effect.gen(function* () {
         const { dataFolder, sentInto, sessionId, starting } = yield* killedAsATurnWasStopped();
+        const seen = yield* Effect.forEach([1, 2], () =>
+          Effect.gen(function* () {
+            const { client, stopHost } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+            const whole = yield* wholeOf(client, sessionId);
+            yield* stopHost;
+            return whole;
+          }),
+        );
         const fixture = warmAdapterFixture();
         const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-        const whole = yield* wholeOf(client, sessionId);
 
         yield* send(client, sessionId, "Now.");
-        yield* Effect.promise(() => vi.waitUntil(() => handedTo(fixture).length === 2, 20_000));
+        yield* Effect.promise(() => vi.waitUntil(() => handedTo(fixture).length === 4, 20_000));
         const released = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Queued."] });
-        assert.deepStrictEqual(endsOf(whole), ["hostStopped"]);
-        assert.deepStrictEqual(shownMessages(whole), [
-          { id: starting, text: "Start.", queuedAs: null, closing: "cancelled" },
-          { id: sentInto, text: "And this.", queuedAs: null, closing: "cancelled" },
-        ]);
-        assert.deepStrictEqual(handedTo(fixture), ["Now.", "Queued."]);
-        assert.deepStrictEqual(textsIn(released), ["Start.", "And this.", "Now.", "Queued."]);
+        const inTheirOrder = ["Queued before.", "And this.", "Queued after."];
+        for (const whole of seen) {
+          assert.deepStrictEqual(waitingIn(whole), { held: true, texts: inTheirOrder });
+          assert.strictEqual<string | undefined>(whole.queue.messages[1]?.id, sentInto);
+          assert.deepStrictEqual(endsOf(whole), ["hostStopped"]);
+          assert.deepStrictEqual(shownMessages(whole), [
+            { id: starting, text: "Start.", queuedAs: null, closing: "cancelled" },
+          ]);
+        }
+        assert.deepStrictEqual(seen[1], seen[0]);
+        assert.deepStrictEqual(handedTo(fixture), ["Now.", ...inTheirOrder]);
+        assert.deepStrictEqual(textsIn(released), ["Start.", "Now.", ...inTheirOrder]);
         assert.deepStrictEqual(waitingIn(released), { held: false, texts: [] });
       }),
     { timeout: 60_000 },
@@ -505,7 +518,7 @@ const takeTheFirstMarkBack = (dataFolder: string, id: SessionItemId) => {
 
 /**
  * A Session killed with its Host once its Turn had failed: a message sent into that Turn was given to
- * the Harness Adapter, which said nothing of it, and another waits in the queue.
+ * the Harness Adapter, which said nothing of it, and another, queued before it, waits.
  */
 const killedAfterAFailedTurn = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
@@ -560,21 +573,69 @@ describe("a message sent into a Turn that had ended as the Host was killed", () 
   );
 
   it.effect(
-    "stays in the conversation where it was possibly handed over, or its Turn was stopped by the user",
+    "stays in the conversation where it was possibly handed over",
     () =>
       Effect.gen(function* () {
-        const inDoubt = yield* killedAfterAFailedTurn();
-        const stopped = yield* killedAfterAFailedTurn();
-        takeTheFirstMarkBack(stopped.dataFolder, stopped.followUp);
-        inDatabase(stopped.dataFolder, (db) => db.exec("UPDATE turns SET stopping = 1"));
+        const { dataFolder, sessionId } = yield* killedAfterAFailedTurn();
 
-        for (const { dataFolder, sessionId } of [inDoubt, stopped]) {
-          const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
-          const whole = yield* wholeOf(client, sessionId);
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
 
-          assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Queued."] });
-          assert.deepStrictEqual(textsIn(whole), [worksOn, failsInSilence]);
-        }
+        assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Queued."] });
+        assert.deepStrictEqual(textsIn(whole), [worksOn, failsInSilence]);
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.effect(
+    "waits behind what was queued before it where the user had stopped its Turn, and its first mark was taken back and its return not saved",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, followUp, sessionId } = yield* killedAfterAFailedTurn();
+        takeTheFirstMarkBack(dataFolder, followUp);
+        inDatabase(dataFolder, (db) => db.exec("UPDATE turns SET stopping = 1"));
+
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(waitingIn(whole), {
+          held: true,
+          texts: ["Queued.", failsInSilence],
+        });
+        assert.deepStrictEqual(textsIn(whole), [worksOn]);
+        assert.deepStrictEqual(endsOf(whole), ["failed"]);
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.effect(
+    "waits in its place also behind a later message that no Stop overtook, which goes to the front",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client: before, kill } = yield* killableHost(dataFolder, "theNextMessage");
+        const sessionId = yield* newSession(before);
+        yield* send(before, sessionId, worksOn);
+        const followUp = yield* send(before, sessionId, failsInSilence);
+        yield* untilEnded(before, sessionId, 1);
+        const starting = yield* send(before, sessionId, "Start.");
+        yield* queue(before, sessionId, "Queued.");
+        yield* kill;
+        assert.strictEqual(knownOf(dataFolder, starting), "never handed over");
+        takeTheFirstMarkBack(dataFolder, followUp);
+        inDatabase(dataFolder, (db) =>
+          db.exec("UPDATE turns SET stopping = 1 WHERE end_reason = 'failed'"),
+        );
+
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(waitingIn(whole), {
+          held: true,
+          texts: ["Start.", failsInSilence, "Queued."],
+        });
+        assert.deepStrictEqual(textsIn(whole), [worksOn]);
+        assert.deepStrictEqual(endsOf(whole), ["failed"]);
       }),
     { timeout: 60_000 },
   );

@@ -119,10 +119,13 @@ const english = {
   "session.queue.moveUp": "Move up",
   "session.queue.moveDown": "Move down",
   "session.queue.notice.alreadySent": "Nothing changed: that message had already been sent.",
+  "session.queue.notice.notQueued": "Nothing changed: that message had already been removed.",
   "session.queue.notice.someAlreadySent":
     "Not every message was removed: at least one had already been sent.",
   "session.queue.notice.clearedEditKept":
     "The message you were editing was removed. Your edit is in the message box.",
+  "session.queue.notice.someAlreadySentEditKept":
+    "Not every message was removed: at least one had already been sent. Your edit of one that was removed is in the message box.",
   "session.queue.notice.waitsInFront": "That message moved to the front of the queue.",
   "session.queue.notice.waitsInPausedFront":
     "That message moved to the front of the queue, which is paused.",

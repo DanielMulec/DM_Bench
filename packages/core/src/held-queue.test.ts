@@ -397,9 +397,9 @@ describe("a held queue, while no Turn runs", () => {
   );
 });
 
-describe("a message sent into a Turn that the user stopped", () => {
+describe("a message sent into a Turn that ended early", () => {
   it.effect(
-    "waits once in the held queue where it was never handed over, in the order it was sent, and goes out after Resume",
+    "by the user's Stop waits once in the held queue where it was never handed over, in the order it was sent, and goes out after Resume",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -438,7 +438,7 @@ describe("a message sent into a Turn that the user stopped", () => {
   );
 
   it.effect(
-    "stays in the conversation and is handed to nothing where it was possibly handed over, and waits in the queue where the Harness tells that it never read it",
+    "by the user's Stop stays in the conversation and is handed to nothing where it was possibly handed over, and waits in the queue where the Harness tells before that end that it never read it",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -478,7 +478,7 @@ describe("a message sent into a Turn that the user stopped", () => {
   );
 
   it.effect(
-    "that the Harness tells it never read only after the Turn's end joins the held queue then, behind those queued before it",
+    "by a failure joins the held queue once the Harness tells after that end that it never read it, behind those queued before it",
     () =>
       Effect.gen(function* () {
         const { client, fixture, sessionId } = yield* working();
@@ -488,7 +488,6 @@ describe("a message sent into a Turn that the user stopped", () => {
         yield* queue(client, sessionId, "Queued after.");
         yield* Queue.offer(fixture.control, ended("failed", itsWords));
         const before = yield* untilEnded(client, sessionId, 1);
-        yield* client.StopTurn({ sessionId });
 
         yield* Queue.offer(fixture.control, notRead(unread, false));
         const after = yield* untilWhole(client, sessionId, waits(takenInSilence));

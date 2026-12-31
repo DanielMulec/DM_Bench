@@ -332,10 +332,7 @@ export const HostRpcs = RpcGroup.make(
     success: QueueChangeOutcome,
     error: Schema.Union([SessionNotFound, RequestIdUsed]),
   }),
-  /**
-   * Releases the Session's held queue, whose next Queued Message then goes out as from any other. A
-   * queue that is not held stays as it is.
-   */
+  /** Releases the Session's held queue; one that is not held stays as it is. */
   Rpc.make("ResumeQueue", {
     payload: { requestId, sessionId: SessionId },
     error: Schema.Union([SessionNotFound, RequestIdUsed]),

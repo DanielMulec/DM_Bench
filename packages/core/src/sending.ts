@@ -106,7 +106,6 @@ export class Sending extends Context.Service<
     readonly moveQueued: (
       asked: QueuedMove,
     ) => Effect.Effect<QueueChangeOutcome, SessionNotFound | RequestIdUsed>;
-    /** Releases the Session's held queue; one that is not held stays as it is. */
     readonly resumeQueue: (
       asked: SessionRequest,
     ) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;

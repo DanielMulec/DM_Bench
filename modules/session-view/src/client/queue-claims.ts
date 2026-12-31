@@ -4,9 +4,6 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { QueueNotice } from "./queue-outcomes.ts";
 
-/** What is under way on the whole held queue, during which nothing else begins on the whole of it. */
-export type QueueWideAction = "clearAll" | "resume";
-
 /** One action on the queue; `free` gives up its claim before it is done. */
 type Act<A, E, R> = (
   registry: AtomRegistry.AtomRegistry,
@@ -22,9 +19,7 @@ export const makeQueueClaims = () => {
   const busy = Atom.keepAlive(
     Atom.make<ReadonlyMap<QueuedMessageId, symbol>>(new Map<QueuedMessageId, symbol>()),
   );
-  const wide = Atom.keepAlive(
-    Atom.make<{ readonly action: QueueWideAction } | undefined>(undefined),
-  );
+  const wholeIsBusy = Atom.keepAlive(Atom.make(false));
 
   const freeIfClaimedBy = (registry: AtomRegistry.AtomRegistry, action: symbol) =>
     Effect.sync(() => {
@@ -52,24 +47,23 @@ export const makeQueueClaims = () => {
   const onceAtATime = <A, E, R>(id: QueuedMessageId, act: Act<A, E, R>) =>
     onceAtATimeOnEach([id], act);
 
-  const onceAtATimeOnTheWhole = <A, E, R>(action: QueueWideAction, act: Act<A, E, R>) =>
+  const onceAtATimeOnTheWhole = <A, E, R>(
+    act: (registry: AtomRegistry.AtomRegistry) => Effect.Effect<A, E, R>,
+  ) =>
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry;
-      if (registry.get(wide) !== undefined) {
+      if (registry.get(wholeIsBusy)) {
         return undefined;
       }
-      const claim = { action };
-      const free = Effect.sync(() => {
-        if (registry.get(wide) === claim) {
-          registry.set(wide, undefined);
-        }
-      });
-      registry.set(wide, claim);
+      registry.set(wholeIsBusy, true);
       registry.set(notice, undefined);
-      return yield* Effect.ensuring(act(registry, free), free);
+      return yield* Effect.ensuring(
+        act(registry),
+        Effect.sync(() => registry.set(wholeIsBusy, false)),
+      );
     });
 
-  return { notice, busy, wide, onceAtATime, onceAtATimeOnEach, onceAtATimeOnTheWhole };
+  return { notice, busy, wholeIsBusy, onceAtATime, onceAtATimeOnEach, onceAtATimeOnTheWhole };
 };
 
 export type QueueClaims = ReturnType<typeof makeQueueClaims>;

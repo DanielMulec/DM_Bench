@@ -402,7 +402,9 @@ export const failQueued = Effect.fnUntraced(function* (
   const turn = yield* newTurn(conversation, setTo.permissionMode);
   const { id: queuedAs, images, sentBy, text } = message;
   const itemId = SessionItemId.make(randomUUID());
-  const saved = savedInTurn({ itemId, queuedAs, sentBy, text }, images, turn.id, true);
+  const saved = savedInTurn({ itemId, queuedAs, sentBy, text }, images, turn.id, {
+    notSent: true,
+  });
   yield* state.records
     .save(sessionId, {
       conversations: [conversation],
